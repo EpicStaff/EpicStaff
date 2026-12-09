@@ -49,6 +49,7 @@ import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { fromEvent, Subject } from 'rxjs';
 
+import { CreateFlowTourActions } from '../../features/create-flow-tour/create-flow-tour-actions.service';
 import { CREATE_FLOW_TOUR_ANCHORS } from '../../features/create-flow-tour/create-flow-tour-anchors';
 import { GetGraphLightRequest, GraphContentDto } from '../../features/flows/models/graph.model';
 import { PermissionsService } from '../../services/auth/permissions.service';
@@ -439,6 +440,10 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected readonly keymap = inject(KeymapService);
     private readonly permissions = inject(PermissionsService);
     private readonly destroyRef = inject(DestroyRef);
+    private tourEditorTeardown: (() => void) | null = null;
+    private tourActionsRef: CreateFlowTourActions | null = null;
+    protected readonly tourPaletteReadOnly = computed(() => this.tourActionsRef?.paletteSelectionLocked() ?? false);
+    protected readonly tourPanelReadOnly = computed(() => this.tourActionsRef?.panelSelectionLocked() ?? false);
     private readonly ngZone = inject(NgZone);
     /** Set by `fitAfterNextFlowChange`, used up when the next `flowState` is applied. */
     private fitOnNextFlowChange = false;
@@ -800,6 +805,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         if (this.initialNodeId) {
             this.sidePanelService.setSelectedNodeId(this.initialNodeId);
         }
+        this.registerTourHandles();
     }
 
     public ngOnChanges(changes: SimpleChanges): void {
@@ -837,6 +843,86 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         this.overlayNodesObserver?.disconnect();
         this.destroy$.next();
         this.destroy$.complete();
+        this.tourEditorTeardown?.();
+        this.tourEditorTeardown = null;
+        this.tourActionsRef = null;
+    }
+
+    /**
+     * Wires this editor into the Create Flow tour: signals the tour watches advance on (context menu open,
+     * settings panel open, a Python node exists, Start → latest Python connected), plus the methods the tour's
+     * Back/forward handlers call to put the editor in the right state again.
+     */
+    private registerTourHandles(): void {
+        // Latest Python node by canvas index — the most recently created one is the last of its type in the list.
+        const latestPythonNode = computed(() => {
+            const pythonNodes = this.flowService.nodes().filter((n) => n.type === NodeType.PYTHON);
+            return pythonNodes.length ? pythonNodes[pythonNodes.length - 1] : null;
+        });
+        const startNode = computed(() => this.flowService.nodes().find((n) => n.type === NodeType.START) ?? null);
+        const isContextMenuOpen = computed(() => this.showContextMenu());
+        const isNodeSettingsPanelOpen = computed(() => {
+            const selected = this.sidePanelService.selectedNode();
+            return !!selected && !!PANEL_COMPONENT_MAP[selected.type];
+        });
+        const hasPythonNode = computed(() => latestPythonNode() !== null);
+        const hasConnectionStartToLatestPython = computed(() => {
+            const start = startNode();
+            const python = latestPythonNode();
+            if (!start || !python) return false;
+            return this.flowService
+                .connections()
+                .some((conn) => conn.sourceNodeId === start.id && conn.targetNodeId === python.id);
+        });
+
+        const tourActions = this.injector.get(CreateFlowTourActions);
+        this.tourActionsRef = tourActions;
+        this.tourEditorTeardown = tourActions.registerFlowEditor({
+            isContextMenuOpen,
+            isNodeSettingsPanelOpen,
+            hasPythonNode,
+            hasConnectionStartToLatestPython,
+            closeContextMenu: () => this.onCloseContextMenu(),
+            openContextMenuAtDefaultPosition: () => {
+                const host = this.flowHost().nativeElement.getBoundingClientRect();
+                this.contextMenuPosition.set({
+                    x: host.left + host.width / 2,
+                    y: host.top + host.height / 2,
+                });
+                this.showContextMenu.set(true);
+            },
+            removeLatestPythonNode: () => {
+                // Back step must undo its own node creation; bypass the lock intentionally.
+                const python = latestPythonNode();
+                if (!python) return;
+                this.arrangeAnimator.markUnarranged();
+                this.deleteSelections({
+                    fNodeIds: [python.id],
+                    fGroupIds: [],
+                    fConnectionIds: [],
+                });
+            },
+            closeNodeSettingsPanel: () => this.sidePanelService.clearSelection(),
+            openLatestPythonNodePanel: () => {
+                const python = latestPythonNode();
+                if (python) void this.sidePanelService.trySelectNode(python);
+            },
+            removeConnectionStartToLatestPython: () => {
+                const start = startNode();
+                const python = latestPythonNode();
+                if (!start || !python) return;
+                const connection = this.flowService
+                    .connections()
+                    .find((conn) => conn.sourceNodeId === start.id && conn.targetNodeId === python.id);
+                if (connection) {
+                    this.deleteSelections({
+                        fNodeIds: [],
+                        fGroupIds: [],
+                        fConnectionIds: [connection.id],
+                    });
+                }
+            },
+        });
     }
 
     public onInitialized(): void {
@@ -1028,7 +1114,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             this.flowReadOnly.notifyBlocked();
             return;
         }
-        if (this.isEditingLocked()) {
+        if (this.isEditingLocked() || this.isNodeDeletionLocked()) {
             return;
         }
 
@@ -1042,7 +1128,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             this.flowReadOnly.notifyBlocked();
             return;
         }
-        if (this.isEditingLocked()) {
+        if (this.isEditingLocked() || this.isNodeDeletionLocked()) {
             return;
         }
 
@@ -1062,7 +1148,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             return;
         }
         this.arrangeAnimator.markUnarranged();
-        if (this.isEditingLocked()) {
+        if (this.isEditingLocked() || this.isNodeDeletionLocked()) {
             return;
         }
 
@@ -1071,7 +1157,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     public onDeleteNode(node: NodeModel): void {
-        if (this.isEditingLocked()) {
+        if (this.isEditingLocked() || this.isNodeDeletionLocked()) {
             return;
         }
         this.arrangeAnimator.markUnarranged();
@@ -1845,6 +1931,20 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     // (Saving lock fixes edits made mid-save being discarded when the response is applied.)
     private isEditingLocked(): boolean {
         return this.isDialogOpen() || this.isSaving || this.flowReadOnly.isReadOnly();
+    }
+
+    // Narrower than `isEditingLocked` — just deletion. True while the Create Flow tour has asked for the Python node
+    // to stay put (steps `open-node-settings` through `connect-nodes` all reference it); blocking all editing for
+    // eight steps would also freeze copy / paste / save / undo, which the tour never asked to freeze.
+    private isNodeDeletionLocked(): boolean {
+        return this.tourActionsRef?.nodeDeletionLocked() ?? false;
+    }
+
+    // Reads the tour's editor-chrome lock. Template binds this to `[data-editor-chrome-lock]` on the six buttons the
+    // `connect-nodes` step must keep inert: Domain, Keyboard shortcuts, Extract to Subflow, Export & Import nodes,
+    // Add files, Flow settings.
+    protected isEditorChromeLocked(): boolean {
+        return this.tourActionsRef?.editorChromeLocked() ?? false;
     }
 
     private updateStartNodeInitialState(newState: Record<string, unknown>): void {

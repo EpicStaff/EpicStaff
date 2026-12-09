@@ -197,7 +197,7 @@ export class TourRun {
      */
     private watchEnabledWhen(step: TourStep, subscriptions: Subscription): void {
         const nextSpec = step.buttons?.next;
-        if (typeof nextSpec !== 'object' || !('enabledWhen' in nextSpec)) {
+        if (typeof nextSpec !== 'object' || !nextSpec || !('enabledWhen' in nextSpec) || !nextSpec.enabledWhen) {
             return;
         }
         const predicate = nextSpec.enabledWhen;
@@ -480,11 +480,15 @@ export class TourRun {
             next = nextSpec.label;
             if ('clicksTarget' in nextSpec) {
                 nextProxiesTarget = nextSpec.clicksTarget;
-            } else if ('enabledWhen' in nextSpec) {
-                // The predicate is called here, inside the guarded enterStep path, so a throw fails the run.
-                nextDisabled = !nextSpec.enabledWhen();
-            } else {
+            } else if ('onPress' in nextSpec) {
                 this.nextOnPress = nextSpec.onPress;
+                if (nextSpec.enabledWhen) {
+                    // The predicate is called here, inside the guarded enterStep path, so a throw fails the run.
+                    nextDisabled = !nextSpec.enabledWhen();
+                }
+            } else {
+                // enabledWhen-only variant: Next is a visual affordance disabled until the predicate turns true.
+                nextDisabled = !nextSpec.enabledWhen();
             }
         } else {
             next = nextSpec;

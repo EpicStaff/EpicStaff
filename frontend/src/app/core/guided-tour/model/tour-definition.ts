@@ -186,7 +186,7 @@ export type TourButtonNext =
     | false
     | { readonly label: string; readonly clicksTarget: true }
     | { readonly label: string; readonly enabledWhen: () => boolean }
-    | { readonly label: string; readonly onPress: () => void };
+    | { readonly label: string; readonly onPress: () => void; readonly enabledWhen?: () => boolean };
 
 /** A label shows a button, `false` hides it; leaving one out keeps its default. */
 export interface TourButtons {
@@ -201,7 +201,9 @@ export interface TourButtons {
      *
      * When `onPress` is set, pressing Next runs the side effect first, then advances via the step's own `advance`.
      * The handler is synchronous (a throw fails the run); use it for one-shot cleanups the step bundles into its
-     * Next press (e.g. drop invalid rows before moving on).
+     * Next press (e.g. drop invalid rows before moving on). May be combined with `enabledWhen` to gate the press
+     * on a reactive predicate — useful when `onPress` triggers a user-visible action (e.g. submitting a form) that
+     * must not fire until the inputs are valid.
      *
      * A function form resolves the spec when the step shows — the renderer sees the resolved label/variant and stays
      * static for that showing. Use for state-dependent labels (e.g. "Next" vs "Remove invalid files"). The resolver

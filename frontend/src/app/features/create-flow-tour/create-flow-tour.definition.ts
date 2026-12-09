@@ -102,9 +102,20 @@ export function createCreateFlowTour(): TourDefinition {
                         'Give the flow a name, then press Create. Labels and the description are optional — you can edit them later.',
                     ],
                 },
-                advance: { kind: 'anchor-appears', anchor: CREATE_FLOW_TOUR_ANCHORS.runButton },
+                // `goto` back to this step short-circuits the engine's post-onPress moveOn, so a Next that triggers
+                // the submit does NOT advance the tour until the backend confirms the creation. The real advance
+                // happens from `notifyCreateFlowSubmitting` on the dialog's success path — both for Next and for a
+                // direct Create button click. On an HTTP error the dialog stays open with its inline message and the
+                // tour stays on this step, so the user can fix the name and press Next again.
+                advance: { kind: 'goto', resolve: () => 'create-flow-dialog' },
                 back: { toStep: 'create-flow', onPress: () => tourActions.closeCreateFlowDialog() },
-                buttons: { next: false },
+                buttons: {
+                    next: {
+                        label: 'Next',
+                        enabledWhen: () => tourActions.flowNameIsValid(),
+                        onPress: () => tourActions.submitCreateFlowDialog(),
+                    },
+                },
                 showProgress: true,
             },
             {
@@ -146,6 +157,300 @@ export function createCreateFlowTour(): TourDefinition {
                 showProgress: true,
             },
             {
+                id: 'open-node-palette',
+                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.canvas, side: 'top' },
+                content: {
+                    title: 'Add your first node',
+                    body: ['Right-click anywhere on the canvas to open the node palette.'],
+                },
+                // The context menu appearing is the advance signal. `requireTransition` so a menu already open from
+                // user fiddling does not skip the step — the user has to open it while the step is current. Next is
+                // hidden: the menu-opening gesture is the only way forward, so showing Next would suggest a shortcut
+                // that does not exist.
+                advance: {
+                    kind: 'anchor-appears',
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.contextMenu,
+                    requireTransition: true,
+                },
+                buttons: { next: false },
+                // The step highlights the canvas and waits on the context menu opening; nothing in the editor chrome
+                // (Domain / Settings dialogs, Extract / Export / Add files) should pull focus or mutate state while
+                // the user looks for the right-click gesture.
+                onEnter: () => tourActions.setEditorChromeLocked(true),
+                onLeave: () => tourActions.setEditorChromeLocked(false),
+                showProgress: true,
+            },
+            {
+                id: 'explore-node-palette',
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.contextMenu,
+                    side: 'right',
+                    waitMs: TARGET_WAIT_MS,
+                },
+                content: {
+                    title: 'The node palette',
+                    body: [
+                        'Each entry here is a node type you can drop on the canvas — Python for code, agents and tasks for LLM work, triggers to start a flow, and so on.',
+                        'Press Next and we will add a Python node.',
+                    ],
+                },
+                // Freeze the palette for this orientation step: a click on Python here would create the node and
+                // skip past `pick-python-node`. The engine's `interactive: false` shield does not reliably catch
+                // these clicks (the context menu lives in a CDK overlay pane with its own stacking context), so the
+                // block lives at the app surface via a facade signal the context menu reads.
+                onEnter: () => tourActions.setPaletteSelectionLocked(true),
+                onLeave: () => tourActions.setPaletteSelectionLocked(false),
+                // Back to `open-node-palette` wants the menu closed so the "right-click to open" copy lines up with
+                // the view again.
+                back: {
+                    toStep: 'open-node-palette',
+                    onPress: () => tourActions.closeContextMenu(),
+                },
+                showProgress: true,
+            },
+            {
+                id: 'pick-python-node',
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.pythonNodeMenuItem,
+                    side: 'right',
+                    waitMs: TARGET_WAIT_MS,
+                },
+                content: {
+                    title: 'Pick a Python node',
+                    body: [
+                        'Click Python to drop a Python node on the canvas. It runs the code you give it when the flow reaches this step.',
+                    ],
+                },
+                // Advance once a Python node is on the canvas.
+                advance: {
+                    kind: 'anchor-appears',
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.pythonNodeOnCanvas,
+                    requireTransition: true,
+                },
+                // No Next: the only valid move is a click on Python in the palette, which drops a node and advances.
+                // A Next button here would skip past the Python node being created.
+                buttons: { next: false },
+                // Back goes to the palette-overview step; the menu is still open, so no side effect is needed.
+                back: { toStep: 'explore-node-palette' },
+                showProgress: true,
+            },
+            {
+                id: 'open-node-settings',
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.pythonNodeOnCanvas,
+                    side: 'right',
+                    waitMs: TARGET_WAIT_MS,
+                },
+                content: {
+                    title: 'Open its settings',
+                    body: ['Click the Python node to open its settings panel on the right.'],
+                },
+                advance: {
+                    kind: 'anchor-appears',
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.nodeSettingsPanel,
+                    requireTransition: true,
+                },
+                // No Next: a click on the node is the only way forward — it opens the settings panel and advances.
+                buttons: { next: false },
+                // The Python node is referenced by every step from here through `connect-nodes`; a stray Delete or
+                // trash-chip click would break all of them, so lock deletion for the whole stretch.
+                onEnter: () => tourActions.setNodeDeletionLocked(true),
+                onLeave: () => tourActions.setNodeDeletionLocked(false),
+                // Back removes the node we created and reopens the palette.
+                back: {
+                    toStep: 'pick-python-node',
+                    onPress: () => {
+                        tourActions.removeLatestPythonNode();
+                        tourActions.openContextMenuAtDefaultPosition();
+                    },
+                },
+                showProgress: true,
+            },
+            {
+                id: 'node-settings-fields',
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.nodeSettingsPanel,
+                    side: 'left',
+                    waitMs: TARGET_WAIT_MS,
+                },
+                content: {
+                    title: 'Configure the node',
+                    body: [
+                        'This panel is where a node is configured. We will walk through the main pieces you need for a Python node — press Next to go through them one by one.',
+                    ],
+                },
+                // The panel is locked for the whole walkthrough (this step and the four field-specific sub-steps):
+                // editing fields or closing the panel mid-tour would break the step sequence. `onLeave` unlocks only
+                // when transitioning into or out of the walkthrough group — between adjacent steps the next `onEnter`
+                // flips it straight back on.
+                onEnter: () => {
+                    tourActions.setPanelSelectionLocked(true);
+                    tourActions.setNodeDeletionLocked(true);
+                },
+                onLeave: () => {
+                    tourActions.setPanelSelectionLocked(false);
+                    tourActions.setNodeDeletionLocked(false);
+                },
+                // Back closes the panel (so the previous step's "click to open" makes sense again) and removes the node
+                // so returning to `open-node-settings` lands on a clickable Python node again.
+                back: {
+                    toStep: 'open-node-settings',
+                    onPress: () => tourActions.closeNodeSettingsPanel(),
+                },
+                showProgress: true,
+            },
+            {
+                id: 'node-settings-name',
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.nodeSettingsName,
+                    side: 'left',
+                    waitMs: TARGET_WAIT_MS,
+                },
+                content: {
+                    title: 'Name the node',
+                    body: [
+                        'The node name is a label you pick for this node. Names may repeat — the #N under the name identifies the node uniquely inside the flow.',
+                    ],
+                },
+                onEnter: () => {
+                    tourActions.setPanelSelectionLocked(true);
+                    tourActions.setNodeDeletionLocked(true);
+                },
+                onLeave: () => {
+                    tourActions.setPanelSelectionLocked(false);
+                    tourActions.setNodeDeletionLocked(false);
+                },
+                back: { toStep: 'node-settings-fields' },
+                showProgress: true,
+            },
+            {
+                id: 'node-settings-input-list',
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.nodeSettingsInputList,
+                    side: 'left',
+                    waitMs: TARGET_WAIT_MS,
+                },
+                content: {
+                    title: 'Input list',
+                    body: [
+                        'Input list maps flow variables into the arguments your function receives. Each row pairs an argument name on the left with a variable path on the right.',
+                    ],
+                },
+                onEnter: () => {
+                    tourActions.setPanelSelectionLocked(true);
+                    tourActions.setNodeDeletionLocked(true);
+                },
+                onLeave: () => {
+                    tourActions.setPanelSelectionLocked(false);
+                    tourActions.setNodeDeletionLocked(false);
+                },
+                back: { toStep: 'node-settings-name' },
+                showProgress: true,
+            },
+            {
+                id: 'node-settings-output-path',
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.nodeSettingsOutputPath,
+                    side: 'left',
+                    waitMs: TARGET_WAIT_MS,
+                },
+                content: {
+                    title: 'Output variable path',
+                    body: [
+                        'Output variable path is where the value your function returns is stored in the flow — nodes can read it later from that path. Leave it empty and the return value is discarded.',
+                    ],
+                },
+                onEnter: () => {
+                    tourActions.setPanelSelectionLocked(true);
+                    tourActions.setNodeDeletionLocked(true);
+                },
+                onLeave: () => {
+                    tourActions.setPanelSelectionLocked(false);
+                    tourActions.setNodeDeletionLocked(false);
+                },
+                back: { toStep: 'node-settings-input-list' },
+                showProgress: true,
+            },
+            {
+                id: 'node-settings-code',
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.nodeSettingsCodeEditor,
+                    side: 'left',
+                    waitMs: TARGET_WAIT_MS,
+                },
+                content: {
+                    title: 'The Python editor',
+                    body: [
+                        'This is where you write the code the node runs. The `main` function is the entry point — its arguments come from the Input list, and whatever it returns lands at the Output variable path.',
+                    ],
+                },
+                onEnter: () => {
+                    tourActions.setPanelSelectionLocked(true);
+                    tourActions.setNodeDeletionLocked(true);
+                },
+                onLeave: () => {
+                    tourActions.setPanelSelectionLocked(false);
+                    tourActions.setNodeDeletionLocked(false);
+                },
+                back: { toStep: 'node-settings-output-path' },
+                showProgress: true,
+            },
+            {
+                id: 'close-node-panel',
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.nodeSettingsClose,
+                    side: 'left',
+                    waitMs: TARGET_WAIT_MS,
+                },
+                content: {
+                    title: 'Close the panel',
+                    body: ['Click the X to close the settings panel and get back to the canvas.'],
+                },
+                advance: { kind: 'target-click', timing: 'after-target' },
+                // Next proxies to the X so pressing it closes the panel the same way the target click does. Without
+                // this, Next shows but does nothing — `target-click` only advances on an actual click on the X.
+                buttons: { next: { label: 'Next', clicksTarget: true } },
+                onEnter: () => tourActions.setNodeDeletionLocked(true),
+                onLeave: () => tourActions.setNodeDeletionLocked(false),
+                // Back reopens the walkthrough's last step — the code editor sub-step — so the user can rewind the tour.
+                back: { toStep: 'node-settings-code' },
+                showProgress: true,
+            },
+            {
+                id: 'connect-nodes',
+                // Bounding-box spotlight across Start + the new Python node is not supported by the engine yet, so
+                // highlight the canvas as a whole for now. Follow-up: an engine extension for multi-anchor targets.
+                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.canvas, side: 'top' },
+                content: {
+                    title: 'Connect Start to your node',
+                    body: [
+                        'Drag from the Start node to the Python node to wire them up. A flow runs along these connections, so this is how Start hands off to the first thing you built.',
+                    ],
+                },
+                // `CreateFlowTourActions` advances via the effect when the Start → latest-Python connection appears.
+                // The engine still needs an `advance` entry so Next is hidden; `goto`-to-self pins the step until the
+                // connection shows up.
+                advance: { kind: 'goto', resolve: () => 'connect-nodes' },
+                // The step highlights the canvas as a whole and waits on a wire; nothing in the editor chrome should
+                // pull focus or mutate state (opening Domain / Settings dialogs, firing Extract / Export / Add files)
+                // while the user looks for the drag path.
+                onEnter: () => {
+                    tourActions.setNodeDeletionLocked(true);
+                    tourActions.setEditorChromeLocked(true);
+                },
+                onLeave: () => {
+                    tourActions.setNodeDeletionLocked(false);
+                    tourActions.setEditorChromeLocked(false);
+                },
+                // Back reopens the settings panel the previous step closed.
+                back: {
+                    toStep: 'close-node-panel',
+                    onPress: () => tourActions.openLatestPythonNodePanel(),
+                },
+                buttons: { next: false },
+                showProgress: true,
+            },
+            {
                 id: 'save',
                 target: { anchor: CREATE_FLOW_TOUR_ANCHORS.saveButton, side: 'bottom', interactive: false },
                 content: {
@@ -154,6 +459,11 @@ export function createCreateFlowTour(): TourDefinition {
                         'Flows do not save automatically. Click Save to persist your changes.',
                         'The chevron next to it opens a menu where you can manage flow versions or export a flow.',
                     ],
+                },
+                // Back undoes the Start → Python connection the previous step made the user draw.
+                back: {
+                    toStep: 'connect-nodes',
+                    onPress: () => tourActions.removeConnectionStartToLatestPython(),
                 },
                 showProgress: true,
             },

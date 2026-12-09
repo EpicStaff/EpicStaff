@@ -5,6 +5,7 @@
 >
     <f-flow
         #flowHost
+        [attr.data-tour]="createFlowTourAnchors.canvas"
         appMouseTracker
         (mousePosition)="updateMouseTrackerPosition($event)"
         (contextmenu)="onContextMenu($event)"
@@ -121,6 +122,9 @@
             @for (node of flowService.nodes(); track node.id) {
                 <app-flow-base-node
                     [node]="node"
+                    [attr.data-tour]="node.type === NodeType.PYTHON ? createFlowTourAnchors.pythonNodeOnCanvas : null"
+                    data-tour-no-padding
+                    data-tour-match-radius
                     [multiSelectActive]="selectionManager.multiSelectActive()"
                     [fMinimapClass]="getMinimapClasses(node)"
                     fNode
@@ -304,6 +308,7 @@
                     type="button"
                     class="domain-button"
                     [attr.data-tour]="createFlowTourAnchors.domainButton"
+                    [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                     [matTooltip]="keymap.withShortcut('Configure domain', 'flow.domain')"
                     matTooltipPosition="right"
                     (click)="onDomainClick()"
@@ -325,6 +330,7 @@
                 <div
                     #shortcutsAnchor
                     #shortcutsButton
+                    [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                 >
                     <app-flow-shortcuts-button
                         [tooltip]="keymap.withShortcut('Keyboard shortcuts', 'navigating.shortcuts')"
@@ -351,6 +357,7 @@
                         class="arrange-btn extract-subflow-btn"
                         data-hide-on-overflow
                         aria-label="Extract to Subflow"
+                        [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                         [matTooltip]="keymap.withShortcut('Extract to Subflow', 'flow.extract-subflow')"
                         matTooltipPosition="below"
                         (click)="onExtractToSubflow()"
@@ -361,6 +368,7 @@
                 @if (!isPreview) {
                     <app-flow-export-import-button
                         data-hide-on-overflow
+                        [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                         [selectedCount]="selectionManager.selectedNodeCount()"
                         [allSelectedAreCdt]="selectionManager.allSelectedAreCdt()"
                         (exportSelectedJson)="onExportSelectedAsJson()"
@@ -372,6 +380,7 @@
                 @if (currentFlowId && !isPreview && canReadFiles()) {
                     <app-flow-files-button
                         data-hide-on-overflow
+                        [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                         [flowId]="currentFlowId"
                         [flowName]="flowName"
                     ></app-flow-files-button>
@@ -400,6 +409,7 @@
                     class="arrange-btn settings-icon-btn"
                     data-hide-on-overflow
                     [attr.data-tour]="createFlowTourAnchors.flowSettingsButton"
+                    [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                     (click)="openSettings()"
                     aria-label="Flow settings"
                     [matTooltip]="keymap.withShortcut('Flow settings', 'flow.settings')"
@@ -429,6 +439,7 @@
             [position]="contextMenuPosition()"
             [currentFlowId]="currentFlowId"
             [availableFlows]="availableFlows()"
+            [readOnly]="tourPaletteReadOnly()"
             (nodeSelected)="onAddNodeFromContextMenu($event)"
             (closed)="onCloseContextMenu()"
         >
@@ -437,6 +448,7 @@
 
     <app-node-panel-shell
         [node]="sidePanelService.selectedNode()"
+        [readOnly]="tourPanelReadOnly()"
         [currentFlowId]="currentFlowId"
         (save)="onNodePanelSaved($event)"
         (autosave)="onNodePanelAutosaved($event)"

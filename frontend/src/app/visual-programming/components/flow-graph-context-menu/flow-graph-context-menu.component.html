@@ -3,6 +3,9 @@
          ahead of the tooltip of the focused control, which would take the first one, and of the editor. -->
     <div
         class="context-menu dark-theme"
+        [class.read-only]="readOnly()"
+        [attr.data-tour]="createFlowTourAnchors.contextMenu"
+        data-tour-force-padding
         role="dialog"
         aria-label="Add node"
         cdkTrapFocus

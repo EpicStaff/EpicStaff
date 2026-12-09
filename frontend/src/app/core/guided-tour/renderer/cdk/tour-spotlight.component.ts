@@ -10,16 +10,30 @@ const CDK_OVERLAY_BACKDROP_CLASS = 'cdk-overlay-backdrop';
 const CDK_OVERLAY_TRANSPARENT_BACKDROP_CLASS = 'cdk-overlay-transparent-backdrop';
 const LOCAL_TRANSPARENT_BACKDROP_CLASS = 'transparent-backdrop';
 const TOUR_NO_PADDING_ATTR = 'data-tour-no-padding';
+const TOUR_FORCE_PADDING_ATTR = 'data-tour-force-padding';
+const TOUR_MATCH_RADIUS_ATTR = 'data-tour-match-radius';
 
-/** Corner radius for a target's spotlight hole: zero when the target opts out of padding (its hole hugs the exact
- *  rectangle without rounding), otherwise the default radius. */
+/** Corner radius for a target's spotlight hole. The default radius is used unless the target opts into matching its
+ *  own `border-radius` via `data-tour-match-radius` — then the hole hugs the exact rectangle with the computed radius
+ *  (zero on a square element, rounded on an element with its own corner radius). The opt-in is independent of
+ *  `data-tour-no-padding`: a target that only wants to drop the padding keeps the default radius. */
 export function tourHoleRadius(target: Element): number {
-    return target.hasAttribute(TOUR_NO_PADDING_ATTR) ? 0 : HOLE_RADIUS;
+    if (!target.hasAttribute(TOUR_MATCH_RADIUS_ATTR)) {
+        return HOLE_RADIUS;
+    }
+    const computed = parseFloat(getComputedStyle(target).borderTopLeftRadius);
+    return Number.isFinite(computed) ? computed : 0;
 }
 
 export function tourHolePadding(target: Element): number {
     if (target.hasAttribute(TOUR_NO_PADDING_ATTR)) {
         return 0;
+    }
+    // Opt-in override for targets inside a transparent-backdrop CDK overlay (dropdowns, context menus) that
+    // normally hug the hole to the pane. A tour step that treats such an overlay as its main surface — rather
+    // than as a floating widget — wants the usual breathing room between the dim and the panel edge.
+    if (target.hasAttribute(TOUR_FORCE_PADDING_ATTR)) {
+        return HOLE_PADDING;
     }
     const pane = target.closest(CDK_OVERLAY_PANE_SELECTOR);
     if (!pane) {

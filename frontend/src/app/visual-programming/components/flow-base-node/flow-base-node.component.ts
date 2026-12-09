@@ -23,6 +23,7 @@ import { LlmConfigStorageService } from '@shared/services';
 import { flowUrl } from '@shared/utils';
 
 import { AgentDefinitionsApiService } from '../../../features/agent-definitions/services/agent-definitions-api.service';
+import { CreateFlowTourActions } from '../../../features/create-flow-tour/create-flow-tour-actions.service';
 import { KeyValueTablesStorageService } from '../../../features/key-value-tables/services/key-value-tables-storage.service';
 import { CAPTION_TABLE_NAME_LIMIT, keyValueSummaryParts } from '../../core/constants/key-value-mode-visuals';
 import { NODE_DIFF_BADGES } from '../../core/constants/node-diff-badges';
@@ -94,6 +95,7 @@ export class FlowBaseNodeComponent implements OnInit {
     public readonly isReadOnly = inject(FlowReadOnlyService).isReadOnly;
     private readonly flowDiffState = inject(FlowDiffStateService);
     private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
+    private readonly tourActions = inject(CreateFlowTourActions);
 
     @Input({ required: true }) node!: NodeModel;
     @Output() fNodeSizeChange = new EventEmitter<{
@@ -304,9 +306,9 @@ export class FlowBaseNodeComponent implements OnInit {
         return this.isNumberedNode && this.flowSettings.alwaysShowNodeNumbers();
     }
 
-    public get hasDeleteChip(): boolean {
-        return this.node.type !== NodeType.START && !this.isReadOnly();
-    }
+    public readonly hasDeleteChip = computed(
+        () => this.node.type !== NodeType.START && !this.isReadOnly() && !this.tourActions.nodeDeletionLocked()
+    );
 
     public get keyValueNode(): KeyValueNodeModel | null {
         return this.node.type === NodeType.KEY_VALUE ? (this.node as KeyValueNodeModel) : null;

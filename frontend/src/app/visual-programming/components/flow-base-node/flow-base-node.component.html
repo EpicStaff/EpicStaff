@@ -99,7 +99,7 @@
         class="interactive-node-body"
         [class.is-blocked-llm]="hasMissingAgentLlm || hasMissingAgent"
         [class.has-summary-tab]="keyValueSummaryValue"
-        [class.has-delete-chip]="hasDeleteChip"
+        [class.has-delete-chip]="hasDeleteChip()"
         [class.has-key-value-accent]="keyValueStripeColor"
         [style.--key-value-accent]="keyValueStripeColor"
         appClickOrDrag
@@ -181,7 +181,7 @@
                 }
             </div>
             <!-- Action bar above the node box, hover/selected-only: a Key-Value node's summary tab at left, unpack and delete chips at right -->
-            @if (keyValueSummaryValue || hasDeleteChip) {
+            @if (keyValueSummaryValue || hasDeleteChip()) {
                 <div class="node-action-bar">
                     @if (keyValueSummaryValue) {
                         <div
@@ -228,7 +228,7 @@
                         </div>
                     }
                     <!-- Stops mousedown/mouseup/click so it never bubbles into appClickOrDrag's actualClick (mouseup) and opens the panel. -->
-                    @if (hasDeleteChip) {
+                    @if (hasDeleteChip()) {
                         <div
                             class="actions"
                             (mousedown)="$event.stopPropagation()"
@@ -281,7 +281,7 @@
     }
 }
 <!-- Table roots draw their outline as an inset box-shadow (no header row), so they get their own action bar here instead of inside .interactive-node-body. -->
-@if ((node.type === NodeType.TABLE || node.type === NodeType.CLASSIFICATION_TABLE) && hasDeleteChip) {
+@if ((node.type === NodeType.TABLE || node.type === NodeType.CLASSIFICATION_TABLE) && hasDeleteChip()) {
     <div class="node-action-bar node-action-bar--table">
         <div
             class="actions"

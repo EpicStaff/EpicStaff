@@ -20,6 +20,7 @@ import { merge, Subject } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 
 import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token';
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../../features/create-flow-tour/create-flow-tour-anchors';
 import { BUILDING_STATUSES, Venv } from '../../../../features/virtual-environments/models/venv.model';
 import { VenvsApiService } from '../../../../features/virtual-environments/services/venvs-api.service';
 import { confirmBuildingVenv } from '../../../../features/virtual-environments/utils/confirm-building-venv';
@@ -89,6 +90,7 @@ import { PythonTerminalComponent } from './python-terminal/python-terminal.compo
 })
 export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
     public readonly graphId = input<number | null>(null);
+    protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
     private readonly inputMap = viewChild(InputMapComponent);
     public readonly isFormCollapsed = signal<boolean>(false);
     protected readonly leftColumnWidth = createColumnWidthState('python-node', 406);

@@ -1,6 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, Inject, inject, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
@@ -57,18 +58,27 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
     private labelDropdown?: LabelDropdownComponent;
     private keydownSubscription?: Subscription;
     private unregisterTourDialog?: () => void;
+    private unregisterTourNameValue?: () => void;
 
     constructor(
         public dialogRef: DialogRef<GraphDto | undefined>,
         @Inject(DIALOG_DATA) public data: FlowDialogData
     ) {
-        this.unregisterTourDialog = this.tourActions.registerCreateFlowDialog(() => this.dialogRef.close());
+        this.unregisterTourDialog = this.tourActions.registerCreateFlowDialog(
+            () => this.dialogRef.close(),
+            () => this.onSubmit()
+        );
         this.flowForm = new FormGroup({
             name: new FormControl('', [Validators.required]),
             description: new FormControl(''),
             flow_icon: new FormControl(''),
             label_ids: new FormControl<number[]>([]),
         });
+
+        const nameValue = toSignal(this.flowForm.controls['name'].valueChanges, {
+            initialValue: this.flowForm.controls['name'].value as string,
+        });
+        this.unregisterTourNameValue = this.tourActions.registerFlowNameValue(nameValue);
 
         if (data && data.isEdit && data.flow) {
             this.isEditMode = true;
@@ -106,6 +116,7 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
     ngOnDestroy(): void {
         this.keydownSubscription?.unsubscribe();
         this.unregisterTourDialog?.();
+        this.unregisterTourNameValue?.();
     }
 
     onSubmit(): void {
