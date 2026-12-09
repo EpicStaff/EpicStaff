@@ -63,6 +63,19 @@ export interface RecycleBinTabDefinition {
     pluralNoun: string;
     /** A column with each row's `contentsTotal` (a flow's nodes, an agent's own surfaces). */
     countColumn?: { label: string };
+    /**
+     * Content kinds counted and listed apart from the count column, each in its own column right after it
+     * and under its own heading in the opened row (a flow's versions, apart from its nodes). The count
+     * column then counts only the rest.
+     */
+    contentGroups?: readonly RecycleBinContentGroup[];
+}
+
+/** A kind of content shown apart: its own column and its own list (see RecycleBinTabDefinition.contentGroups). */
+export interface RecycleBinContentGroup {
+    kind: RecycleBinContentKind;
+    /** Column title and list heading: "Versions". */
+    label: string;
 }
 
 export type CanFunction = (resource: ResourceCode, action: ActionCode) => boolean;
@@ -88,6 +101,13 @@ export interface GetRecycleBinContentResponse {
  * storage never has any.
  */
 export interface GetRecycleBinHiddenContentsResponse {
+    /** Same values as GetRecycleBinContentResponse.kind. */
+    kind: string;
+    count: number;
+}
+
+/** How many contents of one kind an item holds. */
+export interface GetRecycleBinContentsCountResponse {
     /** Same values as GetRecycleBinContentResponse.kind. */
     kind: string;
     count: number;
@@ -130,6 +150,8 @@ export interface GetRecycleBinEntryResponse {
     hidden_contents: GetRecycleBinHiddenContentsResponse[];
     /** Every content, hidden ones included. */
     contents_total: number;
+    /** How many contents of each kind, hidden ones included: one per kind present; they add up to `contents_total`. */
+    contents_counts: GetRecycleBinContentsCountResponse[];
     /** The item's owner is in the bin too (a surface's agent, a version's flow); false for items without one. */
     owner_in_bin: boolean;
 }
@@ -195,6 +217,11 @@ export interface RecycleBinItem {
      * `hiddenContentsCount` when the list was capped.
      */
     contentsTotal: number;
+    /**
+     * How many contents of each kind, hidden ones included (`kind` as in `contents`: a flow's are mostly node
+     * types). From the list only: "Show all" keeps them.
+     */
+    contentsCounts: { kind: string; count: number }[];
     /** The owner is in the bin too, so the item comes back without it (a version: as a new flow). */
     ownerInBin: boolean;
 }

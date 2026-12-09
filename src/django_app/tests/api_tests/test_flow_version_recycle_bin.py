@@ -19,7 +19,7 @@ from tables.exceptions import (
 )
 from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Graph, GraphVersion, PythonCode, WebhookTrigger
-from tables.models.graph_models import PythonNode, WebhookTriggerNode
+from tables.models.graph_models import PythonNode, TaskNode, WebhookTriggerNode
 from tables.services.secrets import secret_service
 from tests.api_tests.recycle_bin_cases import FLOW_VERSIONS_BIN_URL, FLOW_VERSIONS_URL, FLOWS_URL
 from tests.custom_role_fixtures import *  # noqa: F401,F403
@@ -82,6 +82,63 @@ def test_version_deleted_with_its_flow_is_listed_and_in_the_flow_contents(
     assert _detail(version_entries[0], "Deleted by") == expected_user_summary(admin_acme)
     flow_entry = _bin(acme_admin_client, FLOWS_URL)[0]
     assert {"name": "Before launch", "kind": "flow_version"} in flow_entry["contents"]
+
+
+def _flow_with_nodes_and_versions(org, name: str, *, tasks: int, python_nodes: int, versions: int) -> Graph:
+    flow = Graph.objects.create(org=org, name=name)
+    for index in range(tasks):
+        TaskNode.objects.create(graph=flow, node_name=f"task {index}")
+    for index in range(python_nodes):
+        PythonNode.objects.create(
+            graph=flow,
+            node_name=f"python {index}",
+            python_code=PythonCode.objects.create(code="def main(**kwargs):\n    return 1\n"),
+        )
+    for index in range(versions):
+        _save_version(flow, f"Version {index}")
+    return flow
+
+
+def test_flow_entry_counts_its_nodes_and_versions_per_kind(acme_admin_client, acme):
+    flow = _flow_with_nodes_and_versions(acme, "Orders", tasks=3, python_nodes=1, versions=3)
+    assert acme_admin_client.delete(f"{FLOWS_URL}{flow.pk}/").status_code == 204
+
+    entry = _bin(acme_admin_client, FLOWS_URL)[0]
+
+    # The tab shows the nodes and the versions in their own columns: one count per kind,
+    # versions last, and together they are the whole contents_total.
+    assert entry["contents_counts"] == [
+        {"kind": "task", "count": 3},
+        {"kind": "python", "count": 1},
+        {"kind": "flow_version", "count": 3},
+    ]
+    assert entry["contents_total"] == 7
+
+
+def test_flow_entry_without_versions_has_no_version_count(acme_admin_client, acme):
+    flow = _flow_with_nodes_and_versions(acme, "Orders", tasks=2, python_nodes=0, versions=0)
+    assert acme_admin_client.delete(f"{FLOWS_URL}{flow.pk}/").status_code == 204
+
+    entry = _bin(acme_admin_client, FLOWS_URL)[0]
+
+    assert entry["contents_counts"] == [{"kind": "task", "count": 2}]
+
+
+def test_contents_filter_counts_a_flows_nodes_not_its_versions(acme_admin_client, acme):
+    only_versions = _flow_with_nodes_and_versions(acme, "Only versions", tasks=0, python_nodes=0, versions=2)
+    with_nodes = _flow_with_nodes_and_versions(acme, "With nodes", tasks=1, python_nodes=0, versions=2)
+    for flow in (only_versions, with_nodes):
+        assert acme_admin_client.delete(f"{FLOWS_URL}{flow.pk}/").status_code == 204
+
+    some = _bin_ids_filtered(acme_admin_client, "some")
+    none = _bin_ids_filtered(acme_admin_client, "none")
+
+    # The versions come back with the flow, yet the filter is the Nodes column's.
+    assert (some, none) == ([with_nodes.pk], [only_versions.pk])
+
+
+def _bin_ids_filtered(client, contents: str) -> list[int]:
+    return [entry["id"] for entry in _results(client.get(f"{FLOWS_URL}recycle-bin/", {"contents": contents}))]
 
 
 def test_restore_with_live_flow_returns_it_to_history(acme_admin_client, acme):

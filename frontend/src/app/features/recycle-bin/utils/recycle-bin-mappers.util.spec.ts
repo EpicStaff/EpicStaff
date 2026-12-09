@@ -18,6 +18,7 @@ function entry(overrides: Partial<GetRecycleBinEntryResponse> = {}): GetRecycleB
         contents: [],
         hidden_contents: [],
         contents_total: 0,
+        contents_counts: [],
         owner_in_bin: false,
         ...overrides,
     };
@@ -38,6 +39,7 @@ describe('recycle bin mappers', () => {
             details: [],
             contents: [],
             hiddenContentsCount: 0,
+            contentsCounts: [],
             contentsTotal: 0,
             ownerInBin: false,
         });
@@ -57,10 +59,14 @@ describe('recycle bin mappers', () => {
         ['collection', 'manual.pdf', 'document'],
         ['python_tool', 'never sent', 'file'],
         ['mcp_tool', 'never sent', 'file'],
-    ])('%s: maps its contents and their total', (source, name, kind) => {
-        const item = toRecycleBinItem(source, entry({ contents: [{ name, kind }], contents_total: 1 }));
+    ])('%s: maps its contents, their total and the count per kind', (source, name, kind) => {
+        const item = toRecycleBinItem(
+            source,
+            entry({ contents: [{ name, kind }], contents_total: 1, contents_counts: [{ kind, count: 1 }] })
+        );
         expect(item.contents).toEqual([{ name, nodeType: kind, key: `${kind}-0` }]);
         expect(item.contentsTotal).toBe(1);
+        expect(item.contentsCounts).toEqual([{ kind, count: 1 }]);
     });
 
     it('keeps a kind the frontend does not know, so the list matches the total', () => {

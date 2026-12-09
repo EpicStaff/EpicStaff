@@ -31,7 +31,8 @@ RECYCLE_BIN_LIST_GET = {
             str,
             enum=list(CONTENTS_FILTERS),
             description="Only items whose restore brings back something (`some`) "
-            "or nothing (`none`), as `contents_total` counts it",
+            "or nothing (`none`), as `contents_total` counts it, except that on flows only "
+            "the nodes count, not the versions",
         ),
     ],
     "responses": RecycleBinPageSerializer,
@@ -59,6 +60,7 @@ RECYCLE_BIN_LIST_GET = {
                         "contents": [],
                         "hidden_contents": [{"kind": "surface", "count": 2}],
                         "contents_total": 2,
+                        "contents_counts": [{"kind": "surface", "count": 2}],
                     }
                 ],
             },

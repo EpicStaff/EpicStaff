@@ -196,6 +196,13 @@ class TestSurfaceTab:
             assert contents["contents"] == [{"name": "Docs", "kind": "knowledge_source"}]
             assert contents["hidden_contents"] == expected_hidden
             assert contents["contents_total"] == 4
+        # Per kind, named and hidden alike, in the tab's content order.
+        assert entry["contents_counts"] == [
+            {"kind": "python_tool", "count": 1},
+            {"kind": "mcp_tool", "count": 1},
+            {"kind": "knowledge_source", "count": 1},
+            {"kind": "file", "count": 1},
+        ]
         assert "Search tool" not in str(entry) + str(show_all)
         assert "Web MCP" not in str(entry) + str(show_all)
 

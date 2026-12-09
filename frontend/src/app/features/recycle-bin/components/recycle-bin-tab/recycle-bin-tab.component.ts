@@ -97,6 +97,7 @@ export class RecycleBinTabComponent implements OnInit {
     protected readonly tab = computed(() => RECYCLE_BIN_TAB_BY_KEY[this.recycleBinTab()]);
     protected readonly showKind = computed(() => recycleBinTabShowsKind(this.tab()));
     protected readonly countLabel = computed(() => this.tab().countColumn?.label ?? null);
+    protected readonly contentGroups = computed(() => this.tab().contentGroups ?? []);
     protected readonly canRestore = computed(() => this.permissionsService.can(this.tab().resource, ActionCode.Create));
     /**
      * Deleting forever is superadmin-only on the server, whatever the role's DELETE grants. Superadmin is a

@@ -42,6 +42,7 @@ from tables.services.recycle_bin.presentation import (
     BinContent,
     BinDetail,
     BinPresentation,
+    ContentCount,
     ContentSource,
     DetailContext,
     HiddenContents,
@@ -53,7 +54,8 @@ from tables.services.recycle_bin.registry import BinResource
 CONTENTS_LIMIT = 100
 # "Show all" sends at most this many; a bigger folder or flow says how many more there are.
 SHOW_ALL_LIMIT = 5000
-# The list's `contents` filter: rows whose restore brings back something, or nothing.
+# The list's `contents` filter: rows whose restore brings back something, or nothing,
+# of the content sources the filter counts (BinPresentation.filtered_content_sources).
 CONTENTS_FILTERS: dict[str, dict[str, int]] = {
     "some": {"contents_count__gt": 0},
     "none": {"contents_count": 0},
@@ -66,6 +68,7 @@ class RecycleBinEntryWithContents(RecycleBinEntry):
     contents: list[BinContent] = field(default_factory=list)
     hidden_contents: list[HiddenContents] = field(default_factory=list)
     contents_total: int = 0
+    contents_counts: list[ContentCount] = field(default_factory=list)
     # The entry's owner is in the bin too: a restore brings it back without that owner.
     owner_in_bin: bool = False
 
@@ -81,12 +84,14 @@ class EntryContents(NamedTuple):
     """What a restore brings back with each entry, keyed by entry id.
 
     `named` lists what the user may see the names of, `hidden` counts per kind what
-    they may not, and `totals` counts everything, both of those included.
+    they may not, and `totals` counts everything, both of those included. `counts`
+    splits `totals` per kind, in the order of the content sources.
     """
 
     named: dict[int, list[BinContent]]
     hidden: dict[int, list[HiddenContents]]
     totals: dict[int, int]
+    counts: dict[int, list[ContentCount]]
 
 
 @dataclass(frozen=True)
@@ -113,13 +118,13 @@ class BinContentsService:
         """The org's bin rows for `resource`, filtered and sorted; pass a page of it to to_entries.
 
         `contents` is "some" or "none" to keep only the rows whose restore brings back
-        something, or nothing (the count to_entries sends as `contents_total`); anything
-        else keeps every row. `search` and `ordering` are RecycleBinService.entry_rows'.
+        something, or nothing, of the presentation's filtered_content_sources (all of
+        them but a flow's versions); anything else keeps every row. `search` and `ordering` are RecycleBinService.entry_rows'.
         """
         binned = RecycleBinService.binned(resource, org_id)
         if contents in CONTENTS_FILTERS:
             binned = binned.annotate(
-                contents_count=cls._contents_count(presentation.content_sources)
+                contents_count=cls._contents_count(presentation.filtered_content_sources)
             ).filter(**CONTENTS_FILTERS[contents])
         return RecycleBinService.entry_rows(resource, binned, search=search, ordering=ordering)
 
@@ -163,6 +168,7 @@ class BinContentsService:
                 contents=contents.named.get(entry.id, []),
                 hidden_contents=contents.hidden.get(entry.id, []),
                 contents_total=contents.totals.get(entry.id, 0),
+                contents_counts=contents.counts.get(entry.id, []),
                 owner_in_bin=entry.id in details.owner_in_bin,
             )
             for entry in entries
@@ -192,7 +198,7 @@ class BinContentsService:
 
     @staticmethod
     def _contents_count(sources: tuple[ContentSource, ...]) -> Expression:
-        """Per bin row, in SQL, how many rows its restore brings back: `_contents`' totals.
+        """Per bin row, in SQL, how many rows of `sources` its restore brings back.
 
         One correlated count per source, of the rows binned in the entry's own batch.
         0 for a resource with nothing inside.
@@ -225,7 +231,7 @@ class BinContentsService:
         names: bool = True,
         limit: int | None = CONTENTS_LIMIT,
     ) -> EntryContents:
-        """Each entry's named, hidden and total contents, in at most two queries per source.
+        """Each entry's named, hidden, total and per-kind contents: at most two queries a source.
 
         Whatever the number of entries; one query for a source without `names` or a
         hidden one. `limit` caps the names per entry (None for all of them). A source
@@ -235,7 +241,9 @@ class BinContentsService:
         restore of the entry brings back. One deleted on its own before has
         another batch and stays in the bin.
         """
-        contents = EntryContents(defaultdict(list), defaultdict(list), defaultdict(int))
+        contents = EntryContents(
+            defaultdict(list), defaultdict(list), defaultdict(int), defaultdict(list)
+        )
         if not batch_by_parent:
             return contents
         batches = set(batch_by_parent.values())
@@ -254,6 +262,7 @@ class BinContentsService:
             }
             for parent_id, count in counts.items():
                 contents.totals[parent_id] += count
+                contents.counts[parent_id].append(ContentCount(kind=source.kind, count=count))
             if not names:
                 continue
             if not may_read(viewer, source.resource_type):

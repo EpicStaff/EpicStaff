@@ -61,6 +61,7 @@ function entry(
         contents: [] as { name: string; kind: string }[],
         hidden_contents: [] as { kind: string; count: number }[],
         contents_total: 0,
+        contents_counts: [] as { kind: string; count: number }[],
         owner_in_bin: false,
         ...overrides,
     };
@@ -179,6 +180,22 @@ describe('RecycleBinTabComponent', () => {
 
     function rowNames(element: HTMLElement): string[] {
         return Array.from(element.querySelectorAll('.bin-name-text'), (cell) => cell.textContent?.trim() ?? '');
+    }
+
+    /** The column titles, in order. */
+    function headerTexts(element: HTMLElement): string[] {
+        return Array.from(
+            element.querySelectorAll('.table-header > .table-cell'),
+            (cell) => cell.textContent?.trim() ?? ''
+        );
+    }
+
+    /** What each cell of a row shows, in column order. */
+    function rowTexts(element: HTMLElement, index: number): string[] {
+        return Array.from(
+            element.querySelectorAll('.table-row')[index].querySelectorAll(':scope > .table-cell'),
+            (cell) => cell.textContent?.trim() ?? ''
+        );
     }
 
     function checkRow(element: HTMLElement, index: number): void {
@@ -687,9 +704,16 @@ describe('RecycleBinTabComponent', () => {
             const element = open('agents');
             httpTesting
                 .expectOne(listUrl(`${API_URL}agent-definitions/recycle-bin/`))
-                .flush(page([entry(4, 'Writer')]));
+                .flush(
+                    page([
+                        { ...entry(4, 'Writer'), contents_total: 2, contents_counts: [{ kind: 'surface', count: 2 }] },
+                    ])
+                );
             fixture.detectChanges();
             expect(countHeader(element)).toBe('Surfaces');
+            // One count column, with every surface: the Agents tab has no separate groups.
+            expect(headerTexts(element)).toEqual(['Name', 'Surfaces', 'Deleted at', 'Days left']);
+            expect(rowTexts(element, 0).slice(1, -2)).toEqual(['2']);
         });
 
         it('has no count column on other tabs', () => {
@@ -698,6 +722,141 @@ describe('RecycleBinTabComponent', () => {
             httpTesting.expectOne(listUrl(`${API_URL}surfaces/recycle-bin/`)).flush(page([entry(8, 'Support chat')]));
             fixture.detectChanges();
             expect(element.querySelector('.bin-count')).toBeNull();
+        });
+    });
+
+    describe('Flows tab: nodes and versions apart', () => {
+        /** A flow with 4 nodes of two kinds and 3 versions; the list names one of each. */
+        const REPORT = {
+            ...entry(5, 'Report'),
+            contents: [
+                { name: 'Parse', kind: 'python' },
+                { name: 'Before launch', kind: 'flow_version' },
+            ],
+            contents_total: 7,
+            contents_counts: [
+                { kind: 'task', count: 3 },
+                { kind: 'python', count: 1 },
+                { kind: 'flow_version', count: 3 },
+            ],
+        };
+
+        function contentLists(element: HTMLElement): HTMLElement[] {
+            return Array.from(element.querySelectorAll<HTMLElement>('app-flow-node-list'));
+        }
+
+        function namesIn(list: HTMLElement): string[] {
+            return Array.from(
+                list.querySelectorAll('.flow-node-list__node-name'),
+                (name) => name.textContent?.trim() ?? ''
+            );
+        }
+
+        /** Each group heading of the expanded row, in order: its whole text and the count it shows. */
+        function groupHeadings(element: HTMLElement): { text: string; count: string }[] {
+            return Array.from(element.querySelectorAll('.bin-expansion .bin-contents-heading'), (heading) => ({
+                text: (heading.textContent ?? '').replace(/\s+/g, ' ').trim(),
+                count: heading.querySelector('.bin-contents-heading__count')?.textContent?.trim() ?? '',
+            }));
+        }
+
+        it('counts the nodes and the versions of each flow in their own columns', () => {
+            grant(ResourceCode.Flows);
+            const element = openFlowsWith([REPORT, entry(6, 'Empty')]);
+
+            expect(headerTexts(element)).toEqual(['Name', 'Nodes', 'Versions', 'Deleted at', 'Days left']);
+            expect(rowTexts(element, 0).slice(1, -2)).toEqual(['4', '3']);
+            expect(rowTexts(element, 1).slice(1, -2)).toEqual(['0', '0']);
+        });
+
+        it('lists the nodes and the versions of an expanded flow apart, each under its count', () => {
+            grant(ResourceCode.Flows);
+            const element = openFlowsWith([
+                {
+                    ...entry(5, 'Report'),
+                    contents: [
+                        { name: 'Parse', kind: 'python' },
+                        { name: 'Write', kind: 'task' },
+                        { name: 'v1', kind: 'flow_version' },
+                        { name: 'v2', kind: 'flow_version' },
+                    ],
+                    contents_total: 4,
+                    contents_counts: [
+                        { kind: 'task', count: 1 },
+                        { kind: 'python', count: 1 },
+                        { kind: 'flow_version', count: 2 },
+                    ],
+                },
+            ]);
+            click(element, 'button.bin-name');
+
+            expect(groupHeadings(element)).toEqual([
+                { text: 'Nodes 2', count: '2' },
+                { text: 'Versions 2', count: '2' },
+            ]);
+            const lists = contentLists(element);
+            expect(lists.map(namesIn)).toEqual([
+                ['Parse', 'Write'],
+                ['v1', 'v2'],
+            ]);
+        });
+
+        it('says how many more each group holds, and "Show all" loads the row once and fills both', () => {
+            grant(ResourceCode.Flows);
+            const element = openFlowsWith([REPORT]);
+            click(element, 'button.bin-name');
+
+            const moreTexts = (): (string | null)[] =>
+                contentLists(element).map(
+                    (list) => list.querySelector('.flow-node-list__more')?.textContent?.trim() ?? null
+                );
+            // Nodes: 4 counted, 1 named; versions: 3 counted, 1 named.
+            expect(moreTexts()).toEqual(['Show all 4', 'Show all 3']);
+
+            click(element, '.flow-node-list__more--action');
+            httpTesting.expectOne(`${API_URL}graphs/5/recycle-bin-contents/`).flush({
+                contents: [
+                    { name: 'Parse', kind: 'python' },
+                    { name: 'Write', kind: 'task' },
+                    { name: 'Send', kind: 'task' },
+                    { name: 'Check', kind: 'task' },
+                    { name: 'Before launch', kind: 'flow_version' },
+                    { name: 'After launch', kind: 'flow_version' },
+                    { name: 'Hotfix', kind: 'flow_version' },
+                ],
+                hidden_contents: [],
+                contents_total: 7,
+            });
+            fixture.detectChanges();
+
+            expect(contentLists(element).map(namesIn)).toEqual([
+                ['Parse', 'Write', 'Send', 'Check'],
+                ['Before launch', 'After launch', 'Hotfix'],
+            ]);
+            expect(moreTexts()).toEqual([null, null]);
+        });
+
+        it('shows the contents of a flow without versions as one list under its nodes heading, with no versions heading', () => {
+            grant(ResourceCode.Flows);
+            const element = openFlowsWith([
+                {
+                    ...entry(5, 'Report'),
+                    contents: [
+                        { name: 'Parse', kind: 'python' },
+                        { name: 'Write', kind: 'task' },
+                    ],
+                    contents_total: 2,
+                    contents_counts: [
+                        { kind: 'task', count: 1 },
+                        { kind: 'python', count: 1 },
+                    ],
+                },
+            ]);
+            click(element, 'button.bin-name');
+
+            expect(contentLists(element).map(namesIn)).toEqual([['Parse', 'Write']]);
+            expect(groupHeadings(element)).toEqual([{ text: 'Nodes 2', count: '2' }]);
+            expect(rowTexts(element, 0).slice(1, -2)).toEqual(['2', '0']);
         });
     });
 

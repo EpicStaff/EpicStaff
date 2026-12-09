@@ -288,6 +288,26 @@
     --flow-node-list-row-hover: transparent;
 }
 
+// A group's heading (icon, "Nodes", 4) above its list, on the same block background, so the heading and
+// its list read as one block. Laid out as the Secret Usage dialog's category titles; label type as the
+// details' labels (.bin-details__label).
+.bin-contents-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 12px 12px 0;
+    background: var(--color-ks-transparent-black-28);
+    color: var(--text-secondary-60);
+    font-size: var(--text-body-medium-size);
+    font-weight: var(--text-body-medium-weight);
+    line-height: var(--text-body-medium-line-height);
+
+    &__count {
+        color: var(--accent-color);
+    }
+}
+
 // Long names end in "…"; the tooltip holds the full name (a storage row's full path).
 .bin-name-text {
     min-width: 0;

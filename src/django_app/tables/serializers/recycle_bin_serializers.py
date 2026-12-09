@@ -19,6 +19,11 @@ class HiddenContentsSerializer(serializers.Serializer):
     count = serializers.IntegerField(min_value=1)
 
 
+class ContentCountSerializer(serializers.Serializer):
+    kind = serializers.CharField(help_text="A content kind, as `contents[].kind`")
+    count = serializers.IntegerField(min_value=1)
+
+
 _HIDDEN_CONTENTS_HELP = (
     "What a restore brings back that the user may not see the names of (no READ on its "
     "resource type, e.g. an agent's surfaces without surfaces:read): how many of each kind. "
@@ -90,6 +95,13 @@ class RecycleBinEntrySerializer(serializers.Serializer):
     hidden_contents = HiddenContentsSerializer(many=True, help_text=_HIDDEN_CONTENTS_HELP)
     contents_total = serializers.IntegerField(
         help_text="How many items a restore brings back with it in all, hidden ones included"
+    )
+    contents_counts = ContentCountSerializer(
+        many=True,
+        help_text="`contents_total` per kind, hidden ones included: one per kind the item has, "
+        "in the tab's content order (a flow's node kinds, then `flow_version`; in storage, "
+        "`file`, then `folder`). Lets a tab show a flow's nodes and versions apart. Sums to "
+        "`contents_total`; empty when it is 0",
     )
     owner_in_bin = serializers.BooleanField(
         help_text="True when the item's owner (a flow version's flow, a surface's agent) is in "

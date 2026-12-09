@@ -156,6 +156,7 @@ class TestFlowRecycleBin:
             "contents",
             "hidden_contents",
             "contents_total",
+            "contents_counts",
             "owner_in_bin",
         }
 

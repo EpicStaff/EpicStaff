@@ -133,6 +133,7 @@ function baseItem(source: RecycleBinSourceKey, kind: string, entry: GetRecycleBi
         contents: toContents(source, entry.contents),
         hiddenContentsCount: hiddenContentsCount(entry.hidden_contents),
         contentsTotal: entry.contents_total,
+        contentsCounts: entry.contents_counts.map(({ kind, count }) => ({ kind, count })),
         ownerInBin: entry.owner_in_bin,
     };
 }

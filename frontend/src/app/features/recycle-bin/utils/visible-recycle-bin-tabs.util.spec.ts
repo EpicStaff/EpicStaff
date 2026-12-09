@@ -21,6 +21,7 @@ describe('visibleRecycleBinTabs', () => {
     it('shows every tab in page order with every permission', () => {
         expect(visibleKeys(() => true)).toEqual([
             'flows',
+            'flow-versions',
             'agents',
             'surfaces',
             'tools',
@@ -47,6 +48,15 @@ describe('visibleRecycleBinTabs', () => {
             [ResourceCode.Flows, ActionCode.Delete],
         ]);
         expect(visibleKeys(can)).toEqual([]);
+    });
+
+    it('shows Flows and Flow versions together, only with READ on flows', () => {
+        expect(visibleKeys(canFrom([[ResourceCode.Flows, ActionCode.Read]]))).toEqual(['flows', 'flow-versions']);
+
+        const everythingButFlows: CanFunction = (resource, action) =>
+            resource !== ResourceCode.Flows && action === ActionCode.Read;
+        expect(visibleKeys(everythingButFlows)).not.toContain('flows');
+        expect(visibleKeys(everythingButFlows)).not.toContain('flow-versions');
     });
 
     it('shows the Key-value tables tab only with READ on key-value tables', () => {

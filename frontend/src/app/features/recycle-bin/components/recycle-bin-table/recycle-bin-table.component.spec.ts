@@ -30,6 +30,7 @@ function binItem(overrides: Partial<RecycleBinItem>): RecycleBinItem {
         details: [],
         contents: [],
         hiddenContentsCount: 0,
+        contentsCounts: [],
         contentsTotal: 0,
         ownerInBin: false,
         ...overrides,

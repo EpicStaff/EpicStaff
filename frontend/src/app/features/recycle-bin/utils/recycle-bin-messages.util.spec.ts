@@ -36,6 +36,7 @@ function binItem(source: RecycleBinItem['source'], name: string): RecycleBinItem
         contentsTotal: 0,
         ownerInBin: false,
         hiddenContentsCount: 0,
+        contentsCounts: [],
     };
 }
 

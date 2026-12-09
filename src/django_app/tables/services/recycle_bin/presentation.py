@@ -46,6 +46,9 @@ class ContentSource:
 
     `resource_type` is the RBAC resource the rows are: a user without READ on it gets
     only how many there are (the entry's `hidden_contents`), never their names.
+    `in_contents_filter` False leaves the rows out of the list's `contents` filter: the tab
+    shows them in a column of their own (a flow's versions, apart from its nodes). A
+    restore brings them back all the same, so `contents_total` still counts them.
     """
 
     model: type[Model]
@@ -53,6 +56,7 @@ class ContentSource:
     name_field: str
     kind: str
     resource_type: ResourceType
+    in_contents_filter: bool = True
 
 
 def _detail_text(text) -> str | None:
@@ -128,6 +132,14 @@ class HiddenContents:
 
 
 @dataclass(frozen=True)
+class ContentCount:
+    """How many contents of one kind a restore brings back, hidden ones included."""
+
+    kind: str
+    count: int
+
+
+@dataclass(frozen=True)
 class BinDetail:
     """One line of basic info about a bin entry. `format` tells the UI how to show `value`."""
 
@@ -166,6 +178,11 @@ class BinPresentation:
     binned_owner_notice: str = (
         "Shared. Its owner is in the recycle bin. Restore the owner to get it back as its own."
     )
+
+    @property
+    def filtered_content_sources(self) -> tuple[ContentSource, ...]:
+        """The content sources the list's `contents` filter counts."""
+        return tuple(source for source in self.content_sources if source.in_contents_filter)
 
 
 # Backend node model -> frontend NodeType value
@@ -403,6 +420,7 @@ def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
                     "name",
                     RecycleBinSource.FLOW_VERSION,
                     ResourceType.FLOWS,
+                    in_contents_filter=False,
                 ),
             ),
         ),
