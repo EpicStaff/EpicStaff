@@ -469,6 +469,63 @@ async def test_cancellation_while_building_marks_rag_cancelled(monkeypatch):
     assert rag.indexing_document_ids == set()
 
 
+async def test_successful_run_stamps_the_rag_as_indexed(monkeypatch):
+    rag = _new_rag()
+    repo = FakeGraphRagRepo(rag=rag, config=_make_config(), documents=[_text_document(7)])
+
+    async def fake_build_index(**kwargs):
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+    started = datetime.now(UTC)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(frozenset({7}))
+    )
+
+    assert started <= rag.indexed_at <= datetime.now(UTC)
+
+
+EARLIER_INDEX = datetime(2026, 1, 15, 9, 30, tzinfo=UTC)
+
+
+async def _failing_build_index(**kwargs):
+    return [_result("extract_graph", ValueError("boom"))]
+
+
+async def _cancelled_build_index(**kwargs):
+    raise asyncio.CancelledError()
+
+
+@pytest.mark.parametrize(
+    ("build_index", "raised"),
+    [
+        (_failing_build_index, ExceptionGroup),
+        (_cancelled_build_index, asyncio.CancelledError),
+    ],
+    ids=["failed", "cancelled"],
+)
+async def test_unfinished_run_keeps_the_rag_indexed_at_of_the_earlier_index(
+    monkeypatch, build_index, raised
+):
+    """A run that adds a document and does not finish leaves the earlier index usable."""
+    rag = Rag(
+        id=1,
+        status=IndexStatusEnum.COMPLETED,
+        indexing_document_ids=set(),
+        indexed_at=EARLIER_INDEX,
+    )
+    repo = FakeGraphRagRepo(rag=rag, config=_make_config(), documents=[_text_document(7)])
+    monkeypatch.setattr(graph_indexer, "build_index", build_index)
+
+    with pytest.raises(raised):
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+            _make_request(frozenset({7}))
+        )
+
+    assert rag.indexed_at == EARLIER_INDEX
+
+
 async def test_graph_rag_never_resolves_to_partial_when_failed_doc_exists(monkeypatch):
     rag = _new_rag()
     document = _text_document(7)
