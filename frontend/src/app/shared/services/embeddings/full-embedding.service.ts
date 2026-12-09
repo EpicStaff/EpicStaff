@@ -1,60 +1,38 @@
-import { Injectable } from '@angular/core';
-import { EmbeddingModel, GetEmbeddingConfigRequest, LLMProvider, ModelTypes } from '@shared/models';
-import { forkJoin, Observable } from 'rxjs';
+import { computed, inject, Injectable, Signal } from '@angular/core';
+import { EmbeddingModel, GetEmbeddingConfigRequest, LLMProvider } from '@shared/models';
+import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 
-import { LlmProvidersStorageService } from '../llms/llm-providers-storage.service';
 import { EmbeddingConfigStorageService } from './embedding-config-storage.service';
-import { EmbeddingModelsStorageService } from './embedding-models-storage.service';
 
 export interface FullEmbeddingConfig extends GetEmbeddingConfigRequest {
-    modelDetails: EmbeddingModel | null;
-    providerDetails: LLMProvider | null;
+    modelDetails: Pick<EmbeddingModel, 'name'> | null;
+    providerDetails: Pick<LLMProvider, 'name'> | null;
 }
 
 @Injectable({
     providedIn: 'root',
 })
 export class FullEmbeddingConfigService {
-    constructor(
-        private embeddingConfigStorage: EmbeddingConfigStorageService,
-        private embeddingModelsStorage: EmbeddingModelsStorageService,
-        private llmProvidersStorage: LlmProvidersStorageService
-    ) {}
+    private readonly embeddingConfigStorage = inject(EmbeddingConfigStorageService);
 
+    /**
+     * Reactive view over embedding configs with their model and provider names, which every config carries itself, so
+     * no model or provider list has to be loaded for a lookup. Recomputes whenever the stored configs change.
+     */
+    public readonly fullEmbeddingConfigs: Signal<FullEmbeddingConfig[]> = computed(() =>
+        this.embeddingConfigStorage.configs().map((config) => ({
+            ...config,
+            modelDetails: config.model_name === null ? null : { name: config.model_name },
+            providerDetails: config.provider === null ? null : { name: config.provider },
+        }))
+    );
+
+    /**
+     * Ensures the configs are loaded and returns the combined list. After the load completes, the
+     * `fullEmbeddingConfigs` signal reflects the same data and keeps tracking later storage updates.
+     */
     getFullEmbeddingConfigs(): Observable<FullEmbeddingConfig[]> {
-        return forkJoin({
-            configs: this.embeddingConfigStorage.getAllConfigs(),
-            models: this.embeddingModelsStorage.getModels(),
-            providers: this.llmProvidersStorage.getProvidersByType(ModelTypes.EMBEDDING),
-        }).pipe(
-            map(({ configs, models, providers }) => {
-                // Create lookup tables for models and providers
-                const modelMap: Record<number, EmbeddingModel> = {};
-                models.forEach((model) => {
-                    modelMap[model.id] = model;
-                });
-
-                const providerMap: Record<number, LLMProvider> = {};
-                providers.forEach((provider) => {
-                    providerMap[provider.id] = provider;
-                });
-
-                const visibleConfigs = configs.filter((config) => config);
-
-                return visibleConfigs.map((config) => {
-                    const modelDetails = modelMap[config.model] || null;
-                    const providerDetails = modelDetails?.embedding_provider
-                        ? providerMap[modelDetails.embedding_provider]
-                        : null;
-
-                    return {
-                        ...config,
-                        modelDetails,
-                        providerDetails,
-                    };
-                });
-            })
-        );
+        return this.embeddingConfigStorage.getAllConfigs().pipe(map(() => this.fullEmbeddingConfigs()));
     }
 }

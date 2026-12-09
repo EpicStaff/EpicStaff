@@ -43,13 +43,13 @@ class KeyValueRuntimeAPIView(APIView):
     def _get_active_session(self, session_id: int) -> Session:
         session = Session.objects.select_related("graph").filter(pk=session_id).first()
         if session is None or session.graph is None:
-            raise NotFound(f"Session {session_id} not found.")
+            raise NotFound("The session wasn't found.")
         if session.status not in Session.ACTIVE_STATUSES:
-            raise KeyValueSessionNotActiveError(session_id)
+            raise KeyValueSessionNotActiveError()
         return session
 
     def _get_accessible_table(self, session: Session, table_id: int) -> KeyValueTable:
         table = KeyValueTable.objects.filter(pk=table_id, org_id=session.graph.org_id).first()
         if table is None or not self.service.session_can_access(session, table):
-            raise KeyValueTableNotFoundError(table_id)
+            raise KeyValueTableNotFoundError()
         return table

@@ -7,6 +7,7 @@ tell a non-member whether the org id exists.
 
 import pytest
 
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 NONEXISTENT_ORG_ID = 999_999
@@ -33,7 +34,7 @@ def test_superadmin_in_nonexistent_org_gets_404(client_as, superadmin, method, u
     response = getattr(client, method)(url, payload, format="json")
 
     assert response.status_code == 404
-    assert response.json()["code"] == "organization_not_found"
+    assert error_codes(response.json()) == ["organization_not_found"]
 
 
 @pytest.mark.django_db
@@ -43,4 +44,4 @@ def test_member_in_nonexistent_org_still_gets_403_not_404(client_as, member_only
     response = client.get("/api/agent-definitions/")
 
     assert response.status_code == 403
-    assert response.json()["code"] == "org_membership_required"
+    assert error_codes(response.json()) == ["org_membership_required"]

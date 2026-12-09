@@ -28,10 +28,11 @@ from tables.models.graph_models import (
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.services.transfer_jobs.job_service import TransferJobService
 from tables.services.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
+from tests.error_envelope import details_by_attr
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
-from utils.exception_handler import flatten_error_detail
+from tables.import_export.utils import flatten_error_detail
 
 
 def _task_with_refused_instructions(graph):
@@ -130,7 +131,7 @@ def test_an_import_with_a_run_refusal_is_a_400_and_creates_no_flow(
     response = acme_client.post(reverse("graphs-import-entity"), {"file": file}, format="multipart")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.data["message"].startswith(refused_field)
+    assert details_by_attr(response.data)[None][0].startswith(refused_field)
     assert Graph.objects.count() == graph_count_before
 
 

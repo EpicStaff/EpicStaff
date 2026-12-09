@@ -16,7 +16,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import timedelta
 
-from ai_models.models import DefaultModels, LLMConfig
+from ai_models.default_model_config import DefaultModelRole
+from ai_models.models import LLMConfig
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from asgiref.sync import sync_to_async
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import close_old_connections, transaction
@@ -205,19 +207,16 @@ class FlowAssistantService:
 
     @staticmethod
     def resolve_llm_config(flow_assistant: FlowAssistant) -> LLMConfig | None:
-        """The LLM config the assistant runs on: its own, else its org's default agent LLM.
+        """The LLM config the assistant runs on: its own, else its org's Flow Assistant default.
 
-        Read on every call, so a change to the org default applies without re-saving the
-        assistant. None when neither is set.
+        An empty `llm_config` means "use the default". Read on every call, so a change to
+        the org default applies without re-saving the assistant. None when neither is set.
         """
         if flow_assistant.llm_config is not None:
             return flow_assistant.llm_config
-        default_models = (
-            DefaultModels.objects.select_related("agent_llm_config__model__llm_provider")
-            .filter(org_id=flow_assistant.graph.org_id)
-            .first()
-        )
-        return default_models.agent_llm_config if default_models else None
+        org_id = flow_assistant.graph.org_id
+        role = DefaultModelRole.FLOW_ASSISTANT
+        return OrgDefaultModelResolver(org_id, roles=(role,)).config_for(role, org_id=org_id)
 
     def start_conversation(self, flow_assistant: FlowAssistant, user) -> FlowAssistantConversation:
         """Create a new conversation of `user`, seeding the system prompt as the first message.
@@ -283,7 +282,7 @@ class FlowAssistantService:
         A reply calls the model as a run would, so it is admitted like one: a config of a
         plugin that is not active in the organization is refused, as in a flow. The config
         admitted is the one the reply calls, `resolve_llm_config`: the assistant's own, else
-        the org's default agent LLM. When neither is set there is nothing to admit, and the
+        the org's Flow Assistant default. When neither is set there is nothing to admit, and the
         reply fails on the missing config.
 
         Raises:

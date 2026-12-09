@@ -173,7 +173,13 @@ describe('WebhookTriggersSectionComponent', () => {
             const dialogOpen = spyOnDialog();
 
             click(editButton());
-            httpMock.expectOne(FLOWS_URL).flush({ detail: 'failed' }, { status: 403, statusText: 'Forbidden' });
+            httpMock.expectOne(FLOWS_URL).flush(
+                {
+                    type: 'client_error',
+                    errors: [{ code: 'permission_denied', detail: 'failed', attr: null, context: null }],
+                },
+                { status: 403, statusText: 'Forbidden' }
+            );
             fixture.detectChanges();
 
             expect(dialogOpen).not.toHaveBeenCalled();
@@ -185,7 +191,13 @@ describe('WebhookTriggersSectionComponent', () => {
             const dialogOpen = spyOnDialog();
 
             click(editButton());
-            httpMock.expectOne(FLOWS_URL).flush({ detail: 'failed' }, { status: 404, statusText: 'Not Found' });
+            httpMock.expectOne(FLOWS_URL).flush(
+                {
+                    type: 'client_error',
+                    errors: [{ code: 'not_found', detail: 'failed', attr: null, context: null }],
+                },
+                { status: 404, statusText: 'Not Found' }
+            );
             fixture.detectChanges();
             httpMock.expectOne(LIST_URL).flush({ results: [] });
             fixture.detectChanges();

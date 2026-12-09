@@ -28,6 +28,7 @@ import {
 } from '@shared/services';
 import {
     deepEqual,
+    extractFieldErrors,
     extractHttpErrorMessage,
     isClientError,
     perMillionToPerToken,
@@ -788,15 +789,9 @@ function splitChangeText(text: string): [string, string] {
     return [text.slice(0, separator).trim(), text.slice(separator + 1).trim()];
 }
 
-/** The errors of a refused save that name a field. */
+/** The errors of a refused save that name a field, as `field` (its dotted path) and `reason`. */
 function responseFieldErrors(error: HttpErrorResponse): ConfigFieldError[] {
-    const errors: unknown = (error.error as { errors?: unknown } | null)?.errors;
-    return Array.isArray(errors) ? (errors as unknown[]).filter(isFieldError) : [];
-}
-
-function isFieldError(item: unknown): item is ConfigFieldError {
-    if (typeof item !== 'object' || item === null || !('field' in item) || !('reason' in item)) return false;
-    return typeof item.reason === 'string' && typeof item.field === 'string';
+    return extractFieldErrors(error).flatMap(({ attr, detail }) => (attr ? [{ field: attr, reason: detail }] : []));
 }
 
 /** The error names a setting or a connection field. */

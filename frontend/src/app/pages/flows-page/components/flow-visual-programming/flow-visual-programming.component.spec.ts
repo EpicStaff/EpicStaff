@@ -894,18 +894,25 @@ describe('FlowVisualProgrammingComponent', () => {
 
         it.each([
             [
-                'its errors list',
-                { code: 'test_run_payload_invalid', errors: ["'edited_message': not a field parent selected"] },
+                'one line per payload problem',
+                [
+                    {
+                        code: 'test_run_payload_invalid',
+                        detail: "'edited_message': not a field parent selected",
+                        attr: 'payload',
+                        context: null,
+                    },
+                ],
                 ["'edited_message': not a field parent selected"],
             ],
             [
-                'its message when it lists no errors',
-                { code: 'invalid', message: 'payload: Test payload must be a JSON object.' },
+                'one line naming the field for another refusal',
+                [{ code: 'invalid', detail: 'Test payload must be a JSON object.', attr: 'payload', context: null }],
                 ['payload: Test payload must be a JSON object.'],
             ],
-        ])('holds a 400 payload refusal against the node, from %s', (_case, error, expectedErrors) => {
+        ])('holds a 400 payload refusal against the node, as %s', (_case, errors, expectedErrors) => {
             runGraph['runTestSession'].mockReturnValue(
-                throwError(() => new HttpErrorResponse({ status: 400, error: { status_code: 400, ...error } }))
+                throwError(() => new HttpErrorResponse({ status: 400, error: { type: 'client_error', errors } }))
             );
 
             testRun.request('webhook-trigger', webhookNode.id, { edited_message: {} });
@@ -915,7 +922,13 @@ describe('FlowVisualProgrammingComponent', () => {
 
         it('starts no run when the save fails', () => {
             flowsApi['bulkSaveGraph'].mockReturnValue(
-                throwError(() => new HttpErrorResponse({ status: 500, error: { message: 'Boom' } }))
+                throwError(
+                    () =>
+                        new HttpErrorResponse({
+                            status: 500,
+                            error: { type: 'server_error', errors: [{ code: 'unknown', detail: 'Boom' }] },
+                        })
+                )
             );
 
             testRun.request('webhook-trigger', webhookNode.id, {});
@@ -1069,7 +1082,12 @@ describe('FlowVisualProgrammingComponent', () => {
         function refusal(): HttpErrorResponse {
             return new HttpErrorResponse({
                 status: 400,
-                error: { errors: { task_node_list: [{ index: 0, errors: { instructions: [REFUSED] } }] } },
+                error: {
+                    type: 'validation_error',
+                    errors: [
+                        { code: 'invalid', detail: REFUSED, attr: 'task_node_list.0.instructions', context: null },
+                    ],
+                },
             });
         }
 
@@ -1103,6 +1121,32 @@ describe('FlowVisualProgrammingComponent', () => {
             sidePanel.requestSaveNode(canvasTask());
 
             expect(saveErrors.errors().size).toBe(0);
+        });
+
+        it.each([
+            [
+                'a server error without a message',
+                new HttpErrorResponse({ status: 500, error: null }),
+                "Couldn't save the flow. Something went wrong on the server.",
+            ],
+            [
+                'a refusal with the reason the server gave',
+                new HttpErrorResponse({
+                    status: 400,
+                    error: {
+                        type: 'client_error',
+                        errors: [{ code: 'unknown', detail: 'The flow is locked.', attr: null, context: null }],
+                    },
+                }),
+                "Couldn't save the flow. The flow is locked.",
+            ],
+        ])('states %s when a save fails', (_case, error, expected) => {
+            flowsApi['bulkSaveGraph'].mockReturnValue(throwError(() => error));
+
+            component.onGraphSave(flowService.getFlowState());
+
+            expect(toast['error']).toHaveBeenCalledExactlyOnceWith(expected);
+            expect(component.hasUnsavedChanges()).toBe(true);
         });
 
         it.each([
@@ -1776,7 +1820,17 @@ describe('FlowVisualProgrammingComponent', () => {
                 () =>
                     new HttpErrorResponse({
                         status: 400,
-                        error: { errors: { task_node_list: [{ index: 0, errors: { instructions: [refused] } }] } },
+                        error: {
+                            type: 'validation_error',
+                            errors: [
+                                {
+                                    code: 'invalid',
+                                    detail: refused,
+                                    attr: 'task_node_list.0.instructions',
+                                    context: null,
+                                },
+                            ],
+                        },
                     })
             )
         );

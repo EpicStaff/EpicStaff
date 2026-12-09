@@ -63,7 +63,7 @@ def test_granting_an_organization_that_already_has_a_grant_conflicts(
 
     response = superadmin_client.post(_grants_url(), {"organization_id": acme.id}, format="json")
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_already_granted")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_already_granted")
     assert PluginGrant.objects.count() == 1
 
 
@@ -81,7 +81,7 @@ def test_granting_to_an_unknown_organization_is_not_found(superadmin_client, run
     response = superadmin_client.post(_grants_url(), {"organization_id": 999999}, format="json")
 
     assert response.status_code == 404
-    assert response.json()["code"] == "organization_not_found"
+    assert response.json()["errors"][0]["code"] == "organization_not_found"
 
 
 def test_granting_to_an_inactive_organization_conflicts(superadmin_client, running_plugin, acme):
@@ -91,7 +91,7 @@ def test_granting_to_an_inactive_organization_conflicts(superadmin_client, runni
     response = superadmin_client.post(_grants_url(), {"organization_id": acme.id}, format="json")
 
     assert response.status_code == 409
-    assert response.json()["code"] == "organization_inactive"
+    assert response.json()["errors"][0]["code"] == "organization_inactive"
 
 
 def test_granting_a_plugin_that_is_not_running_conflicts(superadmin_client, acme):
@@ -100,7 +100,7 @@ def test_granting_a_plugin_that_is_not_running_conflicts(superadmin_client, acme
     response = superadmin_client.post(_grants_url(), {"organization_id": acme.id}, format="json")
 
     assert response.status_code == 409
-    assert response.json()["code"] == "plugin_not_running"
+    assert response.json()["errors"][0]["code"] == "plugin_not_running"
 
 
 def test_the_grant_list_is_paginated_and_sorted_by_organization_name(superadmin_client, running_plugin, grant_to):
@@ -123,7 +123,7 @@ def test_the_grant_list_of_an_unknown_plugin_is_not_found(superadmin_client):
     response = superadmin_client.get(_grants_url("missing"))
 
     assert response.status_code == 404
-    assert response.json()["code"] == "plugin_not_found"
+    assert response.json()["errors"][0]["code"] == "plugin_not_found"
 
 
 def test_the_grant_list_lists_only_that_plugin_s_grants(superadmin_client, running_plugin, grant_to, acme, beta):

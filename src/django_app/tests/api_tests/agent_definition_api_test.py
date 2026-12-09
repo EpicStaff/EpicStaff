@@ -1,8 +1,11 @@
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from agents.models import AgentDefinition, Surface
-from ai_models.models import LLMConfig, LLMModel, Provider
+from agents.serializers.agent_definition_serializers import DUPLICATE_NAME_MESSAGE
+from ai_models.models import DefaultModels, LLMConfig, LLMModel, Provider
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 # field, lowest accepted value, highest accepted value
@@ -33,12 +36,19 @@ def _create(client, **fields):
     )
 
 
-def _assert_invalid(response, field_name, code="invalid"):
+def _assert_invalid(response, field_name, code=None):
+    """A 400 whose envelope has an error item for `field_name`, with `code` when one is given.
+
+    Returns that item.
+    """
     body = response.json()
     assert response.status_code == 400, body
-    assert body["status_code"] == 400
-    assert body["code"] == code
-    assert field_name in body["message"]
+    assert body["type"] == "client_error"
+    field_errors = [item for item in body["errors"] if item["attr"] == field_name]
+    assert field_errors, body
+    if code is not None:
+        assert field_errors[0]["code"] == code
+    return field_errors[0]
 
 
 @pytest.mark.django_db
@@ -48,7 +58,7 @@ class TestAgentDefinitionNameUniqueness:
 
         response = _create(client, name="duplicate-agent")
 
-        _assert_invalid(response, "name")
+        assert _assert_invalid(response, "name")["detail"] == DUPLICATE_NAME_MESSAGE
         assert AgentDefinition.objects.filter(name="duplicate-agent").count() == 1
 
     def test_name_taken_in_another_org_is_created(self, client, beta):
@@ -118,12 +128,21 @@ def _configs(org):
     }
 
 
+CONFIG_FIELDS = ("llm_config", "fallback_llm_config")
+
+
 def _with_configs(fields, configs, as_ids):
     """Replace the config names in `fields` with those configs, or their ids."""
     return {
-        key: (configs[value].id if as_ids else configs[value]) if key.endswith("llm_config") else value
+        key: (configs[value].id if as_ids else configs[value]) if key in CONFIG_FIELDS else value
         for key, value in fields.items()
     }
+
+
+def _set_agent_default(org, config):
+    """Make `config` the organization's default agent model; None leaves it without one."""
+    if config is not None:
+        DefaultModels.objects.create(org=org, agent_llm_config=config)
 
 
 def _patch(client, agent, **fields):
@@ -203,6 +222,94 @@ class TestAgentDefinitionPromptCaching:
         agent.refresh_from_db()
         assert agent.llm_config_id == gpt_config.id
         assert agent.prompt_caching_enabled is False
+
+
+@pytest.mark.django_db
+class TestAgentDefinitionPromptCachingOnTheDefault:
+    """An agent on "Use Default" is judged by the organization's current default agent
+    model; while the organization has none, only the fallback counts."""
+
+    @pytest.mark.parametrize(
+        ("agent_default", "sent", "expected"),
+        [
+            ("claude", {}, True),
+            ("gpt", {}, False),
+            ("gpt", {"fallback_llm_config": "second-gpt"}, False),
+            ("gpt", {"fallback_llm_config": "claude"}, True),
+        ],
+        ids=["claude-default", "other-default", "other-default-other-fallback", "claude-fallback"],
+    )
+    def test_create_judges_the_org_default(self, client, acme, agent_default, sent, expected):
+        configs = _configs(acme)
+        _set_agent_default(acme, configs[agent_default])
+
+        response = _create(
+            client,
+            use_default_llm_config=True,
+            prompt_caching_enabled=True,
+            **_with_configs(sent, configs, as_ids=True),
+        )
+
+        _assert_prompt_caching(response, response.json()["id"], expected)
+        assert response.json()["use_default_llm_config"] is True
+
+    @pytest.mark.parametrize(
+        ("stored", "agent_default", "sent", "expected"),
+        [
+            ({"use_default_llm_config": True}, "claude", {"prompt_caching_enabled": True}, True),
+            ({"use_default_llm_config": True}, "gpt", {"prompt_caching_enabled": True}, False),
+            # The default was removed after the agent chose it.
+            (
+                {"use_default_llm_config": True, "fallback_llm_config": "claude"},
+                None,
+                {"prompt_caching_enabled": True},
+                True,
+            ),
+            ({"use_default_llm_config": True}, None, {"prompt_caching_enabled": True}, False),
+            (
+                {"llm_config": "claude", "prompt_caching_enabled": True},
+                "gpt",
+                {"use_default_llm_config": True},
+                False,
+            ),
+            (
+                {"llm_config": "claude", "prompt_caching_enabled": True},
+                "claude",
+                {"use_default_llm_config": True},
+                True,
+            ),
+        ],
+        ids=[
+            "enabled-on-claude-default",
+            "enabled-on-other-default",
+            "no-default-claude-fallback",
+            "no-default-no-fallback",
+            "switched-to-other-default",
+            "switched-to-claude-default",
+        ],
+    )
+    def test_patch_judges_the_org_default(self, client, acme, stored, agent_default, sent, expected):
+        configs = _configs(acme)
+        _set_agent_default(acme, configs[agent_default] if agent_default else None)
+        agent = AgentDefinition.objects.create(
+            org=acme, name="caching", **_with_configs(stored, configs, as_ids=False)
+        )
+
+        response = _patch(client, agent, **_with_configs(sent, configs, as_ids=True))
+
+        _assert_prompt_caching(response, agent.id, expected)
+
+    def test_a_save_with_caching_off_does_not_read_the_org_default(self, client, acme):
+        configs = _configs(acme)
+        _set_agent_default(acme, configs["claude"])
+        agent = AgentDefinition.objects.create(org=acme, name="caching", use_default_llm_config=True)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = _patch(client, agent, description="changed")
+
+        assert response.status_code == 200, response.json()
+        default_models_table = DefaultModels._meta.db_table
+        assert not [query for query in queries if default_models_table in query["sql"]]
 
 
 @pytest.mark.django_db
@@ -295,3 +402,22 @@ class TestAgentDefinitionInstructionList:
         agent_definition.refresh_from_db()
         assert [item["name"] for item in agent_definition.instruction_list] == ["Second.md", "First.md"]
         assert agent_definition.instructions == "two\n\none"
+
+
+@pytest.mark.django_db
+class TestRemovedFunctionCallingModel:
+    def test_create_ignores_it_and_keeps_the_primary_model(self, client, acme):
+        primary = LLMConfig.objects.create(org=acme, custom_name="primary")
+        stale_client_function_calling_config = LLMConfig.objects.create(
+            org=acme, custom_name="tool calls"
+        )
+
+        response = _create(
+            client,
+            llm_config=primary.id,
+            fcm_llm_config=stale_client_function_calling_config.id,
+        )
+
+        assert response.status_code == 201, response.json()
+        assert "fcm_llm_config" not in response.json()
+        assert AgentDefinition.objects.get(id=response.json()["id"]).llm_config_id == primary.id

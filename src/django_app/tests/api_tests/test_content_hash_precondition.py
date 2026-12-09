@@ -5,6 +5,7 @@ from rest_framework import status
 from tables.models import AgentNode, StartNode
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.python_models import PythonCode
+from tests.error_envelope import error_codes
 from tests.fixtures import *
 
 
@@ -62,7 +63,7 @@ def test_first_save_wins_and_a_second_save_with_the_same_hash_is_refused(
 
     assert first.status_code == status.HTTP_200_OK, first.content
     assert second.status_code == status.HTTP_409_CONFLICT, second.content
-    assert second.data["code"] == "content_hash_conflict"
+    assert error_codes(second.data) == ["content_hash_conflict"]
     agent_node.refresh_from_db()
     assert agent_node.node_name == "user_a_name"
 

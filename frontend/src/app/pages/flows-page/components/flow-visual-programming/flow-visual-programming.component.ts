@@ -34,10 +34,22 @@ import {
     NODE_COLORS,
     NodeType,
     ResourceCode,
-    SystemOnePromptKind,
 } from '@shared/models';
-import { ExecutionTimeoutLimitsStorageService, LABELS_STORE, LlmConfigStorageService } from '@shared/services';
-import { escapeHtml, extractHttpErrorMessage, formatNodeLabel, generateUuid, joinErrorMessages } from '@shared/utils';
+import {
+    DefaultModelsStorageService,
+    ExecutionTimeoutLimitsStorageService,
+    LABELS_STORE,
+    LlmConfigStorageService,
+} from '@shared/services';
+import {
+    escapeHtml,
+    extractApiErrors,
+    extractServerMessage,
+    formatNodeLabel,
+    generateUuid,
+    httpFailureReason,
+    joinErrorMessages,
+} from '@shared/utils';
 import {
     catchError,
     debounceTime,
@@ -98,8 +110,10 @@ import { ConfigService } from '../../../../services/config';
 import { EasterEggTriggerService } from '../../../../services/easter-egg-trigger.service';
 import { ToastService } from '../../../../services/notifications';
 import { getNodeTitle } from '../../../../visual-programming/core/enums/node-title.util';
+import { hasMissingCdtLlmConfig } from '../../../../visual-programming/core/helpers/cdt-default-llm.util';
 import { invalidKeyValueNodeMessages } from '../../../../visual-programming/core/helpers/key-value-node.helpers';
 import { renumberUnsavedNodesHolding } from '../../../../visual-programming/core/helpers/node-number.util';
+import { loadedOrgDefaultConfigId } from '../../../../visual-programming/core/helpers/org-default-models.util';
 import { isTriggerNodeType } from '../../../../visual-programming/core/helpers/trigger-node-type.util';
 import { EditorActionId } from '../../../../visual-programming/core/keymap/editor-actions';
 import {
@@ -230,6 +244,8 @@ export const TEST_RUN_NODE_GONE_MESSAGE = 'This node no longer exists — reload
 export const TEST_RUN_NODE_NOT_SAVED_MESSAGE = 'Click Save in the top panel to save the flow before running a test';
 export const RUN_WHILE_SAVING_MESSAGE = 'The flow is being saved. Run again when it is saved.';
 export const TEST_RUN_PAYLOAD_REJECTED_MESSAGE = 'Test payload rejected — open the node to see why';
+// The code of a 400 that lists every problem with a test-run payload, one item each.
+const TEST_RUN_PAYLOAD_INVALID_CODE = 'test_run_payload_invalid';
 export const extractParentNotUpdatedMessage = (subflowName: string): string =>
     `Subflow "${subflowName}" was created, but another flow was opened before the original flow was updated — the extracted nodes are still in it`;
 export const REMOTE_SAVE_RELOAD_FAILED_MESSAGE = 'Failed to load the latest version of this flow — refresh it';
@@ -307,6 +323,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     protected readonly currentFlowId = computed(() => this.graphState()?.id ?? null);
     /** The as-persisted snapshot used for dirty tracking; shared so panels can compare against it. */
     private readonly savedFlowStateService = inject(SavedFlowStateService);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     protected readonly collaborationEditors = this.wsService.editors;
     public readonly loadedFlowState = computed<FlowModel>(() => {
         const graph = this.graphState();
@@ -608,7 +625,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.queueFullSave(() => this.extractAndSave(graphId, selectedNodeIds, newGraphDto))
                 ),
                 catchError((err: HttpErrorResponse) => {
-                    this.toastService.error(`Extract to subflow failed: ${extractHttpErrorMessage(err)}`);
+                    this.toastService.error(`Couldn't extract the selection into a subflow. ${httpFailureReason(err)}`);
                     return EMPTY;
                 })
             )
@@ -654,7 +671,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 switchMap((subflowFlowModel) =>
                     this.flowApiService.getSubflowUsage(subgraphId).pipe(
                         catchError((err: HttpErrorResponse) => {
-                            this.toastService.error(`Could not check subflow usage: ${extractHttpErrorMessage(err)}`);
+                            this.toastService.error(
+                                `Couldn't check where the subflow is used. ${httpFailureReason(err)}`
+                            );
                             return EMPTY;
                         }),
                         // Step 4: If used elsewhere, show a confirmation dialog; otherwise skip it.
@@ -720,7 +739,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     return of(false);
                 }),
                 catchError((err: HttpErrorResponse) => {
-                    this.toastService.error(`Unpack subflow failed: ${extractHttpErrorMessage(err)}`);
+                    this.toastService.error(`Couldn't unpack the subflow. ${httpFailureReason(err)}`);
                     return EMPTY;
                 })
             )
@@ -871,9 +890,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 this.wsService.connect(graph.id);
             }),
             map(() => void 0),
-            catchError((e) => {
+            catchError((error: unknown) => {
                 if (!isStillRouted()) return EMPTY;
-                this.toastService.error(e.error?.detail || 'Failed to load flow');
+                this.toastService.error(`Couldn't load the flow. ${httpFailureReason(error)}`);
                 void this.router.navigate(['/flows/my']);
                 return EMPTY;
             }),
@@ -914,11 +933,14 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             ];
         } catch (error) {
             console.error('Node validation crashed before save — blocking the save defensively', error);
-            return ['a node failed validation — check the console and try again'];
+            const crashMessage = "Couldn't save the flow. Something went wrong.";
+            this.toastService.error(crashMessage);
+            return [crashMessage];
         }
 
         if (issues.length > 0) {
-            this.toastService.error(`Cannot save flow — fix the following node(s) first: ${issues.join('; ')}.`);
+            // Each issue is a sentence without its final period.
+            this.toastService.error(`Couldn't save the flow. ${issues.map((issue) => `${issue}.`).join(' ')}`);
         }
         return issues;
     }
@@ -1234,11 +1256,11 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 } else if (err.status === 400) {
                     if (!this.isCurrentGraph(graphId)) return EMPTY;
                     // The backend checks every node of the save before refusing it, so these replace all earlier ones.
-                    const refused = mapBulkSaveErrors(payload, err.error?.errors, this.flowService.nodes());
+                    const refused = mapBulkSaveErrors(payload, extractApiErrors(err), this.flowService.nodes());
                     this.nodeSaveErrors.setAll(refused.byNodeId);
-                    this.toastService.error(this.saveRefusedMessage('Failed to save flow', refused, err));
+                    this.toastService.error(this.saveRefusedMessage("Couldn't save the flow", refused, err));
                 } else {
-                    this.toastService.error(`Failed to save flow: ${extractHttpErrorMessage(err)}`);
+                    this.toastService.error(`Couldn't save the flow. ${httpFailureReason(err)}`);
                 }
                 return EMPTY;
             })
@@ -1259,9 +1281,12 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     nodeNumber: node.nodeNumber,
                 })
             );
-        if (labels.length === 0) return `${prefix}: ${extractHttpErrorMessage(error)}`;
-        const fixIn = `${prefix} — fix the refused fields in ${labels.map((label) => `"${label}"`).join(', ')}.`;
-        return refused.unplaced.length > 0 ? `${fixIn} Also: ${joinErrorMessages(refused.unplaced)}` : fixIn;
+        if (labels.length === 0) return `${prefix}. ${httpFailureReason(error)}`;
+        const quoted = labels.map((label) => `"${label}"`).join(', ');
+        const fieldsRefused = `${prefix}. Some fields in ${quoted} were refused.`;
+        return refused.unplaced.length > 0
+            ? `${fieldsRefused} Also: ${joinErrorMessages(refused.unplaced)}`
+            : fieldsRefused;
     }
 
     private onFlowSaved(
@@ -1454,11 +1479,11 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 } else if (err.status === 400) {
                     if (!this.isCurrentGraph(graphId)) return EMPTY;
                     // Only this node was sent; the errors of the others stand.
-                    const refused = mapBulkSaveErrors(payload, err.error?.errors, this.flowService.nodes());
+                    const refused = mapBulkSaveErrors(payload, extractApiErrors(err), this.flowService.nodes());
                     this.nodeSaveErrors.setForNode(nodeId, refused.byNodeId.get(nodeId) ?? []);
-                    this.toastService.error(this.saveRefusedMessage('Failed to save node', refused, err));
+                    this.toastService.error(this.saveRefusedMessage("Couldn't save the node", refused, err));
                 } else {
-                    this.toastService.error(`Failed to save node: ${extractHttpErrorMessage(err)}`);
+                    this.toastService.error(`Couldn't save the node. ${httpFailureReason(err)}`);
                 }
                 return EMPTY;
             })
@@ -1568,7 +1593,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     public handleRunFlow(): void {
         this.runAfterSave(
             () => this.runGraphService.runGraph(this.graph.id, this.graph.start_node_list[0].variables),
-            (error) => this.toastService.error(`Failed to run flow: ${extractHttpErrorMessage(error)}`)
+            (error) => this.toastService.error(`Couldn't run the flow. ${httpFailureReason(error)}`)
         );
     }
 
@@ -1604,12 +1629,13 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     private reportTestRunError(nodeId: string, error: HttpErrorResponse): void {
         if (error.status === 400) {
-            const payloadErrors: unknown = error.error?.errors;
+            // Each problem with the payload on its own line; other refusals of named fields read better joined, with their names.
+            const errors = extractApiErrors(error);
             const isMessageList =
-                Array.isArray(payloadErrors) && payloadErrors.every((message) => typeof message === 'string');
+                errors.length > 0 && errors.every(({ code }) => code === TEST_RUN_PAYLOAD_INVALID_CODE);
             this.flowTestRunService.setServerErrors(
                 nodeId,
-                isMessageList ? payloadErrors : [extractHttpErrorMessage(error)]
+                isMessageList ? errors.map(({ detail }) => detail) : [httpFailureReason(error)]
             );
             // The errors show under that node's test payload editor; say so when it is not on screen.
             if (this.sidePanelService.selectedNodeId() !== nodeId) {
@@ -1625,7 +1651,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.toastService.error("You don't have permission to run tests on this flow.");
             return;
         }
-        this.toastService.error(`Failed to start test run: ${extractHttpErrorMessage(error)}`);
+        this.toastService.error(`Couldn't start the test run. ${httpFailureReason(error)}`);
     }
 
     /**
@@ -1887,10 +1913,14 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         }
 
         const loadedFlow = this.loadedFlowState();
-        this.llmConfigStorageService
-            .getAllConfigs()
+        // The organization's defaults fresh on every load too: new tables follow them, and the CDT and agent "missing
+        // LLM" warnings depend on them. Without them no warning is raised for a node that follows a default.
+        forkJoin([
+            this.llmConfigStorageService.getAllConfigs(),
+            this.defaultModelsStorage.loadDefaultModels(true).pipe(catchError(() => of(null))),
+        ])
             .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((configs) => {
+            .subscribe(([configs]) => {
                 const cdtMissingCount = this.countCdtNodesWithMissingLlmConfig(loadedFlow, configs);
                 if (cdtMissingCount > 0) {
                     this.toastService.warning(
@@ -1911,48 +1941,16 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     }
 
     private countCdtNodesWithMissingLlmConfig(flowModel: FlowModel, configs: GetLlmConfigRequest[]): number {
-        const availableIds = new Set(configs.map((c) => c.id));
-        return flowModel.nodes.filter((node) => {
-            if (node.type !== NodeType.CLASSIFICATION_TABLE) return false;
-            const table = (
-                node as {
-                    data?: {
-                        table?: {
-                            default_llm_config?: number | null;
-                            fallback_llm_config?: number | null;
-                            prompts?: Record<string, { llm_config: number | null; kind?: SystemOnePromptKind }>;
-                        };
-                    };
-                }
-            ).data?.table;
-            if (!table) return false;
-
-            // Any prompt with no LLM config selected counts as missing.
-            if (table.prompts) {
-                for (const prompt of Object.values(table.prompts)) {
-                    if (prompt.kind !== 'system_one' && prompt.llm_config == null) return true;
-                }
-            }
-            // Deleted-config references also count as missing, the fallback included.
-            if (
-                [table.default_llm_config, table.fallback_llm_config].some(
-                    (configId) => configId != null && !availableIds.has(configId)
-                )
-            ) {
-                return true;
-            }
-            if (table.prompts) {
-                for (const prompt of Object.values(table.prompts)) {
-                    if (
-                        prompt.kind !== 'system_one' &&
-                        prompt.llm_config != null &&
-                        !availableIds.has(prompt.llm_config)
-                    )
-                        return true;
-                }
-            }
-            return false;
-        }).length;
+        const availability = {
+            configIds: new Set(configs.map((config) => config.id)),
+            orgDefaultConfigId: loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config'),
+        };
+        return flowModel.nodes.filter(
+            (node) =>
+                node.type === NodeType.CLASSIFICATION_TABLE &&
+                !!node.data.table &&
+                hasMissingCdtLlmConfig(node.data.table, availability)
+        ).length;
     }
 
     private warnIfCdtMissingLlmConfig(flowState: FlowModel): void {
@@ -2092,10 +2090,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             .subscribe({
                 error: (err: HttpErrorResponse) => {
                     // A refusal such as a missing Files permission carries its own explanation.
-                    const serverMessage: unknown = err?.error?.message;
-                    this.toastService.error(
-                        typeof serverMessage === 'string' && serverMessage ? serverMessage : 'Failed to restore version'
-                    );
+                    this.toastService.error(extractServerMessage(err) ?? 'Failed to restore version');
                 },
             });
     }

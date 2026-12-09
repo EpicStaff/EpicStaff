@@ -16,6 +16,7 @@ from rest_framework import status
 
 from agents.models import InlineSurface, Surface
 from tables.models.graph_models import TaskNode
+from tests.error_envelope import details_by_attr
 from tests.fixtures import *  # noqa: F401,F403
 
 
@@ -201,7 +202,7 @@ def test_create_task_node_rejects_cross_org_surface(
 ):
     """`surface_list` is an org-scoped pk field, so another org's surface is
     rejected as an ordinary field error (exactly like a non-existent pk) and
-    lands under errors.task_node_list, before TaskNodeSerializer.validate()
+    is named `task_node_list.0.surface_list`, before TaskNodeSerializer.validate()
     ever sees it."""
     payload = {
         "save_version": graph.save_version,
@@ -216,9 +217,7 @@ def test_create_task_node_rejects_cross_org_surface(
     response = auth_client.post(_save_url(graph.id), payload, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    [node_error] = response.data["errors"]["task_node_list"]
-    assert node_error["index"] == 0
-    assert "surface_list" in node_error["errors"]
+    assert list(details_by_attr(response.data)) == ["task_node_list.0.surface_list"]
     assert not TaskNode.objects.filter(graph=graph, node_name="task-cross-org").exists()
 
 

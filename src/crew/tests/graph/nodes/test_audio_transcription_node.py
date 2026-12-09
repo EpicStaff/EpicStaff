@@ -18,6 +18,8 @@ from services.graph.events import StopEvent
 from services.graph.nodes import audio_transcription_node
 from services.graph.nodes.audio_transcription_node import AudioTranscriptionNode
 
+NODE_FAILED_FACT = 'Audio to text node "transcribe" failed.'
+
 
 class OfflineWhisperModel:
     def __init__(self, model_size_or_path, device="auto", compute_type="default", **kwargs):
@@ -53,6 +55,7 @@ class FakeAudioSegment:
 @pytest.fixture
 def sandbox_libraries(monkeypatch):
     storage_module = types.ModuleType("epicstaff_storage")
+    storage_module.StoragePermissionError = type("StoragePermissionError", (Exception,), {})
     storage_module.storage = types.SimpleNamespace(read_bytes=lambda path: b"ID3 audio")
     pydub_module = types.ModuleType("pydub")
     pydub_module.AudioSegment = FakeAudioSegment
@@ -97,10 +100,16 @@ def test_transcribes_with_the_model_baked_into_the_image(
     ]
 
 
-def test_fails_with_a_clear_error_when_the_image_lacks_the_model(
+def test_a_missing_model_states_that_the_node_failed_and_names_the_cause_in_the_debug_text(
     sandbox_libraries, monkeypatch, tmp_path
 ):
-    monkeypatch.setattr(audio_transcription_node, "WHISPER_MODEL_DIR", str(tmp_path / "absent"))
+    missing_dir = str(tmp_path / "absent")
+    monkeypatch.setattr(audio_transcription_node, "WHISPER_MODEL_DIR", missing_dir)
 
-    with pytest.raises(RuntimeError, match="rebuild the sandbox worker image"):
-        _run_node_code(audio="sessions/1/call.mp3")
+    result = _run_node_code(audio="sessions/1/call.mp3")
+
+    assert result["node.failure"] == NODE_FAILED_FACT
+    assert (
+        f"The Whisper model is missing from {missing_dir}: rebuild the sandbox worker image."
+        in result["node.debug"]
+    )

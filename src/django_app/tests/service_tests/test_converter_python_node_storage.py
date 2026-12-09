@@ -5,6 +5,7 @@ tests/api_tests/test_run_python_code_target.py."""
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from rbac.models import Organization
 from tables.models import Edge, Graph, PythonCode, PythonNode, Session, StartNode
 from tables.models.graph_models import GraphStorageFile, StorageFile, WebhookTriggerNode
@@ -86,7 +87,11 @@ def test_session_graph_data_gives_a_webhook_trigger_node_its_session_folder(org,
 
     # _build_graph_data has no public wrapper; it is the unit that assembles GraphData.
     graph_data = SessionManagerService()._build_graph_data(
-        graph, None, session, start_node=start_node
+        graph,
+        None,
+        session,
+        start_node=start_node,
+        default_model_resolver=OrgDefaultModelResolver(graph.org_id, roles=()),
     )
 
     [node_data] = graph_data.webhook_trigger_node_data_list

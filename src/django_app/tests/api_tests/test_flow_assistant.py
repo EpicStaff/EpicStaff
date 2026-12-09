@@ -26,7 +26,7 @@ from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.models import Graph
-from ai_models.models import LLMConfig, LLMModel, Provider
+from ai_models.models import DefaultModels, LLMConfig, LLMModel, Provider
 from tables.models.flow_assistant_models import (
     FlowAssistant,
     FlowAssistantConversation,
@@ -40,6 +40,7 @@ from tables.services.llm_clients.base import (
     TokenEvent,
     ToolCallEvent,
 )
+from tests.error_envelope import details_by_attr, error_codes
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -370,6 +371,8 @@ def test_cancel_endpoint_refuses_another_users_conversation(
     response = auth_client_b.post(url)
 
     assert response.status_code == 404, response.content
+    assert error_codes(response.json()) == ["not_found"]
+    assert details_by_attr(response.json()) == {None: ["Conversation not found."]}
 
 
 # ── Audit endpoint ────────────────────────────────────────────────────────────
@@ -887,7 +890,7 @@ async def _run_one_tool_call(graph, llm_config, user_a, org_a, default_role, too
     org_user = await sync_to_async(OrganizationUser.objects.create)(user=user_a, org=org_a, role=default_role)
     assistant = await sync_to_async(FlowAssistant.objects.create)(graph=graph, llm_config=llm_config)
     conversation = await sync_to_async(_make_conversation_with_messages)(
-        assistant, org_user, [{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}]
+        assistant, org_user.user, [{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}]
     )
     sent: list[list[dict]] = []
 
@@ -954,7 +957,7 @@ async def _messages_on_last_llm_call(graph, llm_config, user_a, org_a, default_r
     await sync_to_async(graph.save)()
     org_user = await sync_to_async(OrganizationUser.objects.create)(user=user_a, org=org_a, role=default_role)
     assistant = await sync_to_async(FlowAssistant.objects.create)(graph=graph, llm_config=llm_config)
-    conversation = await sync_to_async(_make_conversation_with_messages)(assistant, org_user, history)
+    conversation = await sync_to_async(_make_conversation_with_messages)(assistant, org_user.user, history)
     sent: list[list[dict]] = []
 
     async def fake_stream(messages, tools):
@@ -1217,14 +1220,39 @@ def test_get_node_agent_shows_its_llm_temperature_but_never_its_connection(graph
 
     result = get_node(graph.pk, str(node.pk))
 
-    assert result["agent_definition"]["llm_config_summary"] == {
-        "provider": "openai",
-        "model": "gpt-4o",
-        "temperature": 0.5,
-    }
+    shown_agent = result["agent_definition"]
+    assert (shown_agent["use_default_llm_config"], shown_agent["llm_config_summary"]) == (
+        False,
+        {"provider": "openai", "model": "gpt-4o", "temperature": 0.5},
+    )
     shown = json.dumps(result, default=str)
     assert "gateway.example" not in shown
     assert "GATEWAY_TOKEN" not in shown
+
+
+@pytest.mark.django_db
+def test_get_node_agent_on_the_org_default_names_no_model(graph, llm_config):
+    """The default is resolved when a run starts and may change before then, so the tool
+    says the agent runs on it and names no model, even while the organization has one set."""
+    from agents.models import AgentDefinition
+    from tables.models.graph_models import AgentNode
+    from tables.services.flow_assistant import get_node
+
+    DefaultModels.objects.update_or_create(org=graph.org, defaults={"agent_llm_config": llm_config})
+    agent_definition = AgentDefinition.objects.create(
+        org=graph.org, name="writer", use_default_llm_config=True
+    )
+    node = AgentNode.objects.create(
+        graph=graph, node_name="writer", agent_definition=agent_definition
+    )
+
+    result = get_node(graph.pk, str(node.pk))
+
+    shown_agent = result["agent_definition"]
+    assert (shown_agent["use_default_llm_config"], shown_agent["llm_config_summary"]) == (
+        True,
+        None,
+    )
 
 
 @pytest.mark.django_db
@@ -1619,6 +1647,36 @@ def test_get_session_messages_returns_trace_content(org_a):
         ("agent_node_stream", "my_agent", "I concluded the city is Berlin."),
         ("task_node_stream", "my_task", "Final output: Berlin confirmed."),
     ]
+
+
+@pytest.mark.django_db
+def test_get_session_messages_returns_the_error_item_of_an_error_card(org_a):
+    from django.utils import timezone
+
+    from tables.models.graph_models import GraphSessionMessage
+    from tables.models.session_models import Session
+    from tables.services.flow_assistant.tools import get_session_messages
+
+    graph = Graph.objects.create(name="Failed Flow", description="", org=org_a)
+    now = timezone.now()
+    session = Session.objects.create(graph=graph, status=Session.SessionStatus.ERROR, status_updated_at=now)
+    error_item = {
+        "code": "python_code_failed",
+        "detail": "ZeroDivisionError: division by zero",
+        "attr": None,
+        "context": None,
+    }
+    GraphSessionMessage.objects.create(
+        session=session,
+        name="python #1",
+        created_at=now,
+        uuid=uuid.uuid4(),
+        message_data={"message_type": "error", "error": error_item},
+    )
+
+    [message] = get_session_messages(graph.pk, session.pk)["messages"]
+
+    assert (message["kind"], message["content"], message["extras"]) == ("error", error_item, {})
 
 
 @pytest.mark.django_db

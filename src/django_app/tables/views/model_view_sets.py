@@ -80,7 +80,7 @@ from tables.constants.decision_table_constants import (
 from tables.exceptions import (
     BuiltInToolCopyRequiresVenvCreateError,
     BuiltInToolModificationError,
-    BulkSaveValidationError,
+    GraphNotFoundError,
     ToolUpdateBreaksConnectionsError,
 )
 from tables.filters import (
@@ -316,7 +316,7 @@ from tables.services.tools_usage_service import (
 )
 from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
-from tables.services.twilio_service import TwilioService, TwilioServiceError
+from tables.services.twilio_service import TwilioService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tables.swagger_schemas.audit_filter_preset_schemas import (
     AUDIT_FILTER_PRESET_COPY,
@@ -576,8 +576,7 @@ class PythonCodeToolViewSet(
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
         body = BulkIdsSerializer(data=request.data)
-        if not body.is_valid():
-            return Response({"detail": body.error_message}, status=status.HTTP_400_BAD_REQUEST)
+        body.is_valid(raise_exception=True)
         ids = body.validated_data["ids"]
         # Each binned tool records itself; a request that binned none records nothing.
         mark_request_handled()
@@ -913,19 +912,16 @@ class GraphViewSet(
     @action(detail=True, methods=["post"], url_path="save")
     def save_flow(self, request, pk=None):
         input_serializer = GraphBulkSaveInputSerializer(data=request.data)
-        if not input_serializer.is_valid():
-            return Response({"errors": input_serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+        input_serializer.is_valid(raise_exception=True)
 
         graph = self.get_object()
         # Creating or editing a trigger node, even only moving it, needs USE; deleting
         # one does not. Checked after get_object so a foreign flow stays a 404.
         if any(input_serializer.validated_data[key] for key in TRIGGER_NODE_LIST_KEYS):
             trigger_node_access.assert_may_write(request.user, graph.org_id)
-        try:
-            GraphBulkSaveService().save(graph, input_serializer.validated_data, request=request)
-        except BulkSaveValidationError as exc:
-            return Response({"errors": exc.errors}, status=status.HTTP_400_BAD_REQUEST)
-        # GraphSaveVersionConflictError propagates → DRF returns 409 automatically.
+        # BulkSaveValidationError (400) and GraphSaveVersionConflictError (409) reach the
+        # exception handler, which names each problem by its node list, position and field.
+        GraphBulkSaveService().save(graph, input_serializer.validated_data, request=request)
 
         refreshed = self.get_queryset().get(pk=pk)
 
@@ -961,18 +957,14 @@ class GraphViewSet(
     def delete_by_uuid(self, request, graph_uuid: str):
         try:
             parsed_uuid = uuid.UUID(graph_uuid)
-        except ValueError:
-            return Response(
-                {"message": "Invalid graph UUID format"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        except ValueError as error:
+            raise DRFValidationError(
+                {"graph_uuid": ["Invalid graph UUID format"]}, code="invalid"
+            ) from error
 
         graph = self.get_queryset().filter(uuid=parsed_uuid).first()
         if graph is None:
-            return Response(
-                {"message": "Provided graph does not exist"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            raise GraphNotFoundError()
 
         self.perform_destroy(graph)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -1696,15 +1688,14 @@ class RealtimeAgentChatViewSet(OrgScopedChildViewSetMixin, ReadOnlyModelViewSet)
 
         connection_key = request.data.get("connection_key")
         if not connection_key:
-            return Response(
-                {"detail": "connection_key required"},
-                status=status.HTTP_400_BAD_REQUEST,
+            raise DRFValidationError(
+                {"connection_key": ["This field is required."]}, code="required"
             )
 
         try:
             chat = RealtimeAgentChat.objects.get(connection_key=connection_key)
-        except RealtimeAgentChat.DoesNotExist:
-            return Response({"detail": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+        except RealtimeAgentChat.DoesNotExist as error:
+            raise NotFound() from error
 
         # The first end wins: a repeated call must not overwrite the earlier, more
         # accurate duration and reason. Revoking again stays harmless and retries an
@@ -1837,17 +1828,17 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
         """
         raw_token = request.query_params.get("token")
         if not raw_token:
-            return Response({"error": "token is required"}, status=status.HTTP_400_BAD_REQUEST)
+            raise DRFValidationError({"token": ["This field is required."]}, code="required")
         try:
             token = uuid.UUID(str(raw_token))
-        except (ValueError, AttributeError, TypeError):
-            return Response(status=status.HTTP_404_NOT_FOUND)
+        except (ValueError, AttributeError, TypeError) as error:
+            raise NotFound() from error
 
         channel = (
             RealtimeChannel.enabled_objects.select_related("twilio").filter(token=token).first()
         )
         if channel is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
+            raise NotFound()
         assert_run_admitted(RunSubject(RunKind.VOICE_CHANNEL, channel.pk, channel.org_id))
         return Response(RealtimeChannelInternalSerializer(channel).data)
 
@@ -1893,16 +1884,17 @@ class TwilioChannelViewSet(
         sid = request.query_params.get("sid")
         auth_token_secret_id = request.query_params.get("auth_token_secret_id")
 
-        if not sid or not auth_token_secret_id:
-            return Response(
-                {"error": "Both 'sid' and 'auth_token_secret_id' query parameters are required"},
-                status=status.HTTP_400_BAD_REQUEST,
+        missing = [
+            name
+            for name, value in (("sid", sid), ("auth_token_secret_id", auth_token_secret_id))
+            if not value
+        ]
+        if missing:
+            raise DRFValidationError(
+                {name: ["This query parameter is required."] for name in missing}, code="required"
             )
 
-        try:
-            TwilioService().validate_account_sid(sid)
-        except TwilioServiceError as e:
-            return Response({"error": e.message}, status=e.status_code)
+        TwilioService().validate_account_sid(sid)
 
         # The id is client input: validate it against the active org first, so a
         # foreign or unknown id is a 400 rather than a failed stored-reference
@@ -1911,21 +1903,14 @@ class TwilioChannelViewSet(
             data={"auth_token_secret_id": auth_token_secret_id},
             context={"request": request},
         )
-        if not secret_input.is_valid():
-            return Response(
-                {"error": str(secret_input.errors["auth_token_secret_id"][0])},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        secret_input.is_valid(raise_exception=True)
 
-        try:
-            auth_token = secret_resolver.resolve(
-                secret_id=secret_input.validated_data["auth_token_secret_id"].pk,
-                org_id=resolve_active_org_id(request),
-                context="TwilioChannel.auth_token",
-            )
-            numbers = TwilioService().get_phone_numbers(sid, auth_token)
-        except TwilioServiceError as e:
-            return Response({"error": e.message}, status=e.status_code)
+        auth_token = secret_resolver.resolve(
+            secret_id=secret_input.validated_data["auth_token_secret_id"].pk,
+            org_id=resolve_active_org_id(request),
+            context="TwilioChannel.auth_token",
+        )
+        numbers = TwilioService().get_phone_numbers(sid, auth_token)
 
         return Response({"results": numbers})
 
@@ -2384,8 +2369,7 @@ class McpToolViewSet(
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
         body = BulkIdsSerializer(data=request.data)
-        if not body.is_valid():
-            return Response({"detail": body.error_message}, status=status.HTTP_400_BAD_REQUEST)
+        body.is_valid(raise_exception=True)
         ids = body.validated_data["ids"]
         # Each binned tool records itself; a request that binned none records nothing.
         mark_request_handled()
@@ -3102,13 +3086,10 @@ class TwilioConfigureWebhookView(generics.GenericAPIView):
         phone_sid = request.data.get("phone_sid")
         channel_token = request.data.get("channel_token")
 
-        try:
-            webhook_url = TwilioService().configure_webhook(
-                phone_sid=phone_sid,
-                channel_token=channel_token,
-                org_id=resolve_active_org_id(request),
-            )
-        except TwilioServiceError as e:
-            return Response({"error": e.message}, status=e.status_code)
+        webhook_url = TwilioService().configure_webhook(
+            phone_sid=phone_sid,
+            channel_token=channel_token,
+            org_id=resolve_active_org_id(request),
+        )
 
         return Response({"webhook_url": webhook_url})

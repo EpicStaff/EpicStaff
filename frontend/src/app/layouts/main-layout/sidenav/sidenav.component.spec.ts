@@ -74,6 +74,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
                         resolveStorageTab: () => 'files',
                         canOpenConfigureModelsDialog: () => settingsAllowed,
                         canAccessWorkspace: () => workspaceAllowed,
+                        canOpenDashboard: () => false,
                         resolveDefaultRoute: () => '/agents',
                         isSuperadmin: false,
                     },

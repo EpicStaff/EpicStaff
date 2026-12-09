@@ -7,6 +7,8 @@ from django.urls import reverse
 
 from rbac.models import Organization, OrganizationUser
 
+from tests.error_envelope import details_by_attr
+
 
 def _reset_user(client, body):
     return client.post(reverse("reset_user"), data=body, format="json")
@@ -59,5 +61,5 @@ def test_invalid_reset_user_is_rejected_and_keeps_every_user(superadmin_client, 
     r = _reset_user(superadmin_client, {"email": "new-root@example.com", "password": "AnotherPass456!", **body})
 
     assert r.status_code == 400
-    assert rejected_field in {error["field"] for error in r.json()["errors"]}
+    assert rejected_field in details_by_attr(r.json())
     assert list(get_user_model().objects.values_list("email", flat=True)) == [superadmin_user.email]

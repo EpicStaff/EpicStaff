@@ -17,7 +17,8 @@ from app.emitters import redis_tool_events
 from app.emitters.redis_tool_events import RedisStreamToolEventEmitter
 from app.llm.client import LLMChunk
 from shared.knowledge.target import KnowledgeSearchTarget
-from shared.models.agent_service import LoopResult, TokenUsage, ToolResult
+from app.loop.result import LoopResult
+from shared.models.agent_service import TokenUsage, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
 from shared.models.knowledge import NaiveRagSearchConfig
 from shared.models.knowledge_new import FoundChunk, SearchUsage
@@ -377,7 +378,9 @@ async def test_a_secret_the_run_opened_is_masked_in_the_agent_error():
     await emitter.on_error(RuntimeError(f"provider rejected key {_OPENED}"))
 
     assert published[0]["type"] == "agent.error"
-    assert _decode_payload(published[0])["error"] == "provider rejected key [REDACTED]"
+    # The exception's text never reaches the session; the secret is in no part of it.
+    assert _decode_payload(published[0])["error"]["code"] == "agent_failed"
+    assert _OPENED not in json.dumps(_decode_payload(published[0]))
 
 
 async def test_the_final_result_is_flow_data_and_keeps_what_the_agent_wrote():

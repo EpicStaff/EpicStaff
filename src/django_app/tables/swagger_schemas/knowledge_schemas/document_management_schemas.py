@@ -16,6 +16,7 @@ from tables.serializers.knowledge_serializers import (
 from tables.swagger_schemas.common_schemas import (
     INTERNAL_SERVER_ERROR_500_RESPONSE,
     UNAUTHORIZED_401_RESPONSE,
+    error_example,
 )
 
 DOCUMENTS_LIST_GET = {
@@ -29,7 +30,9 @@ DOCUMENTS_LIST_GET = {
             examples=[
                 OpenApiExample(
                     name="Invalid collection_id",
-                    value={"error": "Invalid collection_id parameter."},
+                    value=error_example(
+                        "error", "Invalid collection_id: 'abc'. Must be a valid integer."
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 )
@@ -42,7 +45,7 @@ DOCUMENTS_LIST_GET = {
             examples=[
                 OpenApiExample(
                     name="Collection not found",
-                    value={"error": "Collection not found."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -114,7 +117,7 @@ DOCUMENTS_RETRIEVE_GET = {
             examples=[
                 OpenApiExample(
                     name="Document not found",
-                    value={"detail": "No DocumentMetadata matches the given query."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -150,7 +153,7 @@ DOCUMENTS_DESTROY_DELETE = {
             examples=[
                 OpenApiExample(
                     name="Document not found",
-                    value={"error": "Document not found."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -200,7 +203,10 @@ DOCUMENTS_UPLOAD_POST = {
             examples=[
                 OpenApiExample(
                     name="Validation error",
-                    value={"error": "Invalid file type."},
+                    value=error_example(
+                        "upload_rejected",
+                        "[0] File 'notes.exe' has invalid type '.exe'. Allowed types: pdf, csv, docx, txt, json, html, md",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 )
@@ -213,7 +219,7 @@ DOCUMENTS_UPLOAD_POST = {
             examples=[
                 OpenApiExample(
                     name="Collection not found",
-                    value={"error": "Collection not found."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -264,7 +270,7 @@ DOCUMENTS_BULK_DELETE_POST = {
             examples=[
                 OpenApiExample(
                     name="Document not found",
-                    value={"error": "Document not found."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -300,7 +306,7 @@ DOCUMENTS_DOWNLOAD_GET = {
             examples=[
                 OpenApiExample(
                     name="Missing parameter",
-                    value={"error": "document_ids query parameter is required"},
+                    value=error_example("invalid", "document_ids query parameter is required"),
                     response_only=True,
                     status_codes=["400"],
                 )
@@ -313,7 +319,9 @@ DOCUMENTS_DOWNLOAD_GET = {
             examples=[
                 OpenApiExample(
                     name="Documents not found",
-                    value={"error": "Documents not found: 5, 6"},
+                    value=error_example(
+                        "documents_not_found", "Documents not found: 5, 6", "document_ids"
+                    ),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -342,7 +350,7 @@ DOCUMENTS_PREVIEW_GET = {
             examples=[
                 OpenApiExample(
                     name="Document not found",
-                    value={"detail": "No DocumentMetadata matches the given query."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -414,13 +422,19 @@ DOCUMENTS_COPY_POST = {
             examples=[
                 OpenApiExample(
                     name="Collection not found",
-                    value={"error": "Source collection with id 15 not found"},
+                    value=error_example(
+                        "collection_not_found",
+                        "Source collection with id 15 not found",
+                        "collection_id",
+                    ),
                     response_only=True,
                     status_codes=["404"],
                 ),
                 OpenApiExample(
                     name="Documents not found",
-                    value={"error": "Documents not found: 5, 6"},
+                    value=error_example(
+                        "documents_not_found", "Documents not found: 5, 6", "document_ids"
+                    ),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -474,11 +488,11 @@ DOCUMENTS_IMPORT_FROM_STORAGE_POST = {
         400: OpenApiResponse(
             response=OpenApiTypes.OBJECT,
             description=(
-                "`{status_code, code, message}`; only `nothing_to_import` adds `skipped`. "
-                "Every 400 this endpoint returns, by `code`:\n"
+                "`{type, errors}`; only `nothing_to_import` fills `errors[0].context.skipped`. "
+                "Every 400 this endpoint returns, by `errors[].code`:\n"
                 "- `nothing_to_import`: every selected file was skipped, or a selected "
-                "folder holds no files; `skipped` lists the skipped files with the same "
-                "items as a 201.\n"
+                "folder holds no files; `context.skipped` lists the skipped files with the "
+                "same items as a 201.\n"
                 "- `storage_import_limit_exceeded`: too many files or bytes selected.\n"
                 "- `upload_rejected`: the downloaded files failed upload validation.\n"
                 "- `invalid`: the body failed validation: `storage_file_ids` missing, "
@@ -491,41 +505,38 @@ DOCUMENTS_IMPORT_FROM_STORAGE_POST = {
             examples=[
                 OpenApiExample(
                     name="Nothing importable",
-                    value={
-                        "status_code": 400,
-                        "code": NothingToImportException.default_code,
-                        "message": NothingToImportException.default_detail,
-                        "skipped": [
-                            {
-                                "storage_file_id": 42,
-                                "path": "reports/data.xlsx",
-                                "reason": "unsupported_type",
-                            },
-                        ],
-                    },
+                    value=error_example(
+                        NothingToImportException.default_code,
+                        NothingToImportException.default_detail,
+                        context={
+                            "skipped": [
+                                {
+                                    "storage_file_id": 42,
+                                    "path": "reports/data.xlsx",
+                                    "reason": "unsupported_type",
+                                },
+                            ]
+                        },
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     name="Limit exceeded",
-                    value={
-                        "status_code": 400,
-                        "code": StorageImportLimitExceededException.default_code,
-                        "message": "Cannot import 2500 files at once; the limit is 2000",
-                    },
+                    value=error_example(
+                        StorageImportLimitExceededException.default_code,
+                        "Cannot import 2500 files at once; the limit is 2000",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     name="Files rejected by upload validation",
-                    value={
-                        "status_code": 400,
-                        "code": UploadRejectedException.default_code,
-                        "message": (
-                            "Upload rejected. Archive 'report.docx' expands to more than "
-                            "52428800 bytes"
-                        ),
-                    },
+                    value=error_example(
+                        UploadRejectedException.default_code,
+                        "Upload rejected. Archive 'report.docx' expands to more than "
+                        "52428800 bytes",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -545,7 +556,7 @@ DOCUMENTS_IMPORT_FROM_STORAGE_POST = {
             examples=[
                 OpenApiExample(
                     name="Not found",
-                    value={"status_code": 404, "code": "not_found", "message": "Not found."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -594,7 +605,9 @@ COLLECTION_DOCUMENTS_LIST_GET = {
             examples=[
                 OpenApiExample(
                     name="Invalid collection_id",
-                    value={"error": "Invalid collection_id parameter."},
+                    value=error_example(
+                        "error", "Invalid collection_id: 'abc'. Must be a valid integer."
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 )
@@ -607,7 +620,7 @@ COLLECTION_DOCUMENTS_LIST_GET = {
             examples=[
                 OpenApiExample(
                     name="Collection not found",
-                    value={"error": "Collection not found."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )

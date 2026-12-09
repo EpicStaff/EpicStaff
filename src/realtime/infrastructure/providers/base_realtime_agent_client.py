@@ -5,6 +5,10 @@ from typing import Any
 
 from domain.ports.i_realtime_agent_client import IRealtimeAgentClient
 
+# Sent to the voice model as the tool result when a tool raises. The exception text
+# may carry credentials or internal details, so it is only logged.
+TOOL_CALL_FAILED_RESULT = "The tool call failed."
+
 
 class BaseRealtimeAgentClient(IRealtimeAgentClient):
     """

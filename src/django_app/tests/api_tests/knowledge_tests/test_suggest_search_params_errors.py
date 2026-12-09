@@ -1,7 +1,7 @@
 """Error contract of the naive and graph `suggest-search-params` endpoints.
 
-The frontend branches on `code` in the standard `{status_code, code, message}`
-envelope, so each failure the user can fix has its own code. Only the knowledge
+The frontend branches on `code` in the standard `{type, errors}` envelope, so each
+failure the user can fix has its own code. Only the knowledge
 service client is replaced; the database, views and exception handler run for real.
 """
 
@@ -14,6 +14,7 @@ from rest_framework import status
 from tables.clients.errors import ClientBadGatewayError
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.knowledge_models import BaseRagType, GraphRag, SourceCollection
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 
 pytestmark = pytest.mark.django_db
@@ -79,7 +80,7 @@ def test_naive_rag_not_indexed_returns_index_not_ready(auth_client, source_colle
     )
 
     assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json()["code"] == "rag_index_not_ready"
+    assert error_codes(response.json()) == ["rag_index_not_ready"]
 
 
 @pytest.mark.parametrize(
@@ -110,7 +111,7 @@ def test_graph_rag_not_ready_returns_its_code_without_calling_the_knowledge_serv
     response = _post_graph(auth_client, collection)
 
     assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json()["code"] == expected_code
+    assert error_codes(response.json()) == [expected_code]
     knowledge_client.metrics.assert_not_called()
 
 
@@ -125,7 +126,7 @@ def test_graph_rag_metrics_unavailable_returns_retryable_rag_error(
     response = _post_graph(auth_client, collection)
 
     assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json()["code"] == "rag_error"
+    assert error_codes(response.json()) == ["rag_error"]
     assert "upstream 500" not in response.content.decode()
 
 
@@ -166,7 +167,7 @@ def test_graph_rag_in_another_org_returns_404_without_revealing_llm_state(
     response = _post_graph(auth_client, collection)
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert response.json()["code"] == "not_found"
+    assert response.json()["errors"][0]["code"] == "not_found"
     knowledge_client.metrics.assert_not_called()
 
 
@@ -187,4 +188,43 @@ def test_collection_without_rag_returns_rag_not_found(
     )
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert response.json()["code"] == expected_code
+    assert response.json()["errors"][0]["code"] == expected_code
+
+
+@pytest.mark.parametrize(
+    ("url", "body", "expected"),
+    [
+        (
+            NAIVE_URL,
+            {"knowledge_collection_id": 0, "unexpected": 1},
+            [("knowledge_collection_id", "greater_than"), ("unexpected", "extra_forbidden")],
+        ),
+        (NAIVE_URL, {}, [("knowledge_collection_id", "missing")]),
+        (
+            GRAPH_URL,
+            {"knowledge_collection_id": 1, "search_method": "no-such-method"},
+            [("search_method", "literal_error")],
+        ),
+    ],
+    ids=["naive-bad-fields", "naive-missing-field", "graph-unknown-method"],
+)
+def test_an_invalid_body_names_each_field_with_its_validation_code(auth_client, url, body, expected):
+    response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert sorted((item["attr"], item["code"]) for item in response.json()["errors"]) == expected
+
+
+@pytest.mark.parametrize("url", [NAIVE_URL, GRAPH_URL], ids=["naive", "graph"])
+def test_a_body_that_is_not_an_object_is_400(auth_client, url):
+    response = auth_client.post(url, [1, 2], format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["errors"] == [
+        {
+            "code": "invalid",
+            "detail": "Request body must be a JSON object.",
+            "attr": None,
+            "context": None,
+        }
+    ]

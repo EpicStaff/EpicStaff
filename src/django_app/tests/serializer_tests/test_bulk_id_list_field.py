@@ -1,13 +1,15 @@
 import pytest
 
-from tables.serializers.utils.bulk_ids import BulkIdListField, BulkIdListSerializer
+from rest_framework import serializers
+
+from tables.serializers.utils.bulk_ids import BulkIdListField
 
 # Nothing here touches the database, but the session-scoped autouse flush in
 # tests/conftest.py needs the test database set up (see test_env_bool.py).
 pytestmark = pytest.mark.django_db
 
 
-class ItemIdsSerializer(BulkIdListSerializer):
+class ItemIdsSerializer(serializers.Serializer):
     item_ids = BulkIdListField()
 
 
@@ -21,6 +23,9 @@ def test_accepts_a_list_of_positive_integers(item_ids):
 
     assert serializer.is_valid(), serializer.errors
     assert serializer.validated_data["item_ids"] == item_ids
+
+
+LIST_OF_IDS = "Must be a list of positive integers."
 
 
 @pytest.mark.parametrize(

@@ -11,12 +11,7 @@ import pytest
 from infrastructure.providers.elevenlabs.elevenlabs_realtime_agent_client import (
     ElevenLabsRealtimeAgentClient,
 )
-from tests.conftest import (
-    INJECTED_TOOL_RESULT,
-    PUBLIC_ERROR_REFERENCE,
-    SECRET_SENTINEL,
-    unwrap_tool_result,
-)
+from tests.conftest import INJECTED_TOOL_RESULT, SECRET_SENTINEL, unwrap_tool_result
 
 
 @pytest.fixture
@@ -70,13 +65,11 @@ async def test_tool_failure_reaches_provider_and_browser_without_the_exception_t
     await client.call_tool("call_1", "search_tool", {"query": "hi"})
 
     (enveloped,) = _provider_tool_results(client)
-    result = unwrap_tool_result(enveloped)
-    assert result.startswith("Tool execution failed")
+    assert unwrap_tool_result(enveloped) == "The tool call failed."
     for call in client.send_server.await_args_list + client.send_client.await_args_list:
         assert SECRET_SENTINEL not in str(call.args[0])
-    # The browser shows the same reference, and support finds the detail under it in the logs.
-    correlation_id = PUBLIC_ERROR_REFERENCE.search(result).group(1)
-    (browser_output,) = _browser_tool_outputs(client)
-    assert correlation_id in browser_output
-    (log,) = [message for message in captured_log_messages if correlation_id in message]
-    assert SECRET_SENTINEL in log
+    assert _browser_tool_outputs(client) == ["The tool call failed."]
+    # Support finds the detail in the logs by the connection and the tool.
+    (log,) = [message for message in captured_log_messages if SECRET_SENTINEL in message]
+    assert "conn_1" in log
+    assert "search_tool" in log

@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 from pathlib import PurePosixPath
 
 from application.ports.artifact_store import AbstractArtifactStore, StoredObject
-from domain.errors import ArtifactStorageError, InvalidArtifactArchiveError
+from domain.errors import ArtifactSizeMismatchError, InvalidArtifactArchiveError
 
 _ALLOWED_TOP_FOLDERS = frozenset({"input", "lancedb", "output"})
 _REQUIRED_MEMBERS = frozenset({"output/documents.parquet", "output/text_units.parquet"})
@@ -69,7 +69,7 @@ async def stream_tar(
             caller chooses what goes in and how it is named.
 
     Raises:
-        ArtifactStorageError: If an object holds more or fewer bytes than its listed
+        ArtifactSizeMismatchError: If an object holds more or fewer bytes than its listed
             size, for example because an indexing run replaced it after the listing.
             The header already promised that size, so the tar would be corrupt.
     """
@@ -83,8 +83,8 @@ async def stream_tar(
             written += len(chunk)
             yield chunk
         if written != stored.size:
-            raise ArtifactStorageError(
-                f"Object {stored.key} size mismatch: expected {stored.size}, got {written}"
+            raise ArtifactSizeMismatchError(
+                key=stored.key, expected_size=stored.size, written_size=written
             )
         yield b"\0" * ((-stored.size) % 512)
     yield b"\0" * 1024

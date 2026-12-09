@@ -7,6 +7,7 @@
         <a
             #tabLink
             [routerLink]="tab.routerLink"
+            [queryParamsHandling]="queryParamsHandling()"
             routerLinkActive="active"
             (isActiveChange)="onActiveChange($event, tabLink)"
             class="route-tab"

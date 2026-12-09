@@ -10,6 +10,7 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import details_by_attr, error_codes
 from tests.knowledge_content import stored_document_content
 
 URL = "/api/process-rag-indexing/estimate/"
@@ -131,6 +132,9 @@ def test_estimate_surfaces_knowledge_service_errors(
     )
 
     assert response.status_code == 404
+    # The upstream's own text stays in the log; the caller gets the fixed one.
+    assert error_codes(response.json()) == ["upstream_resource_not_found"]
+    assert "rag not found" not in response.content.decode()
 
 
 @pytest.mark.django_db
@@ -221,7 +225,7 @@ def test_estimate_forwards_the_override_merged_with_the_stored_config_and_saves_
 
 
 @pytest.mark.django_db
-def test_estimate_override_of_a_config_in_another_orgs_rag_is_404(
+def test_estimate_override_of_a_config_in_another_orgs_rag_is_400_like_a_missing_one(
     acme_client, admin_acme, acme, beta, knowledge_calls
 ):
     rag_id, _ = _naive_rag_with_config(acme)
@@ -240,7 +244,13 @@ def test_estimate_override_of_a_config_in_another_orgs_rag_is_404(
         format="json",
     )
 
-    assert response.status_code == 404
+    assert response.status_code == 400
+    assert details_by_attr(response.json()) == {
+        "document_configs": [
+            f"Configs not found or don't belong to NaiveRag {rag_id}: "
+            f"[{foreign_config.naive_rag_document_id}]"
+        ]
+    }
     assert knowledge_calls == []
     foreign_config.refresh_from_db()
     assert foreign_config.chunk_size == 1000
@@ -283,10 +293,8 @@ def test_estimate_names_the_invalid_document_when_only_one_override_is_invalid(
     )
 
     assert response.status_code == 400
-    errors = response.json()["errors"]
-    assert [(item["document_config_id"], item["field"]) for item in errors] == [
-        (invalid_id, "chunk_overlap")
-    ]
+    # The invalid override is named by its position in `document_configs`: the second one.
+    assert list(details_by_attr(response.json())) == ["document_configs.1.chunk_overlap"]
     assert knowledge_calls == []
 
 

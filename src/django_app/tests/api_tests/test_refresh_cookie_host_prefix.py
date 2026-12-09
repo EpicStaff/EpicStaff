@@ -13,6 +13,7 @@ from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from rbac.identity.refresh_cookie import get_refresh_from_cookie
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tests.error_envelope import details_by_attr, error_codes
 
 HOST_PREFIXED_NAME = "__Host-auth.refresh"
 LEGACY_NAME = "auth.refresh"

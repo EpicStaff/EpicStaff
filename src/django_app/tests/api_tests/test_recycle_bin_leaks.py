@@ -203,9 +203,15 @@ def _assert_refused_as_conflict(response) -> None:
     assert response.status_code == status.HTTP_409_CONFLICT, response.content
     # Only the fixed message: no row, pk or organization the caller could learn from.
     assert response.json() == {
-        "status_code": status.HTTP_409_CONFLICT,
-        "code": "cross_org_cascade",
-        "message": str(CrossOrgCascadeError.default_detail),
+        "type": "client_error",
+        "errors": [
+            {
+                "code": "cross_org_cascade",
+                "detail": str(CrossOrgCascadeError.default_detail),
+                "attr": None,
+                "context": None,
+            }
+        ],
     }
 
 

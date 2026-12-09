@@ -87,7 +87,12 @@ describe('PluginSuspendDialogComponent', () => {
             () =>
                 new HttpErrorResponse({
                     status: 409,
-                    error: { status_code: 409, code: 'grant_not_suspendable', message: 'Not suspendable.' },
+                    error: {
+                        type: 'client_error',
+                        errors: [
+                            { code: 'grant_not_suspendable', detail: 'Not suspendable.', attr: null, context: null },
+                        ],
+                    },
                 })
         );
         const { fixture, element, dialogRef, suspendButton } = render(of(buildSuspendPreview()), refusal);

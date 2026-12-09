@@ -8,4 +8,5 @@ export const environment = {
     isSessionAuditEnabled: false,
     isUserAuditEnabled: false,
     isPluginsEnabled: false,
+    isDashboardEnabled: true,
 };

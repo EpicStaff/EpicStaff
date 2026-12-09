@@ -155,5 +155,5 @@ def test_single_delete_is_blocked_by_an_agent_the_caller_cannot_see(
     resp = deleter_client.delete(f"/api/{OPENAI_ROUTE}/{config.id}/")
 
     assert resp.status_code == 403, resp.data
-    assert resp.data["code"] == "in_use_restricted"
+    assert resp.data["errors"][0]["code"] == "in_use_restricted"
     assert OpenAIRealtimeConfig.objects.filter(id=config.id).exists()

@@ -4,6 +4,7 @@ Contract tests: AgentRequest validation and DataLoader correlation_id injection.
 
 from __future__ import annotations
 
+import copy
 import json
 from unittest.mock import MagicMock
 
@@ -11,7 +12,8 @@ import pytest
 from app.data_loader import DataLoader
 from app.exceptions import DataLoadError
 from app.emitters.redis_batch import RedisStreamBatchEmitter
-from shared.models.agent_service import AgentRequest, LoopResult, RunType, TokenUsage
+from app.loop.result import LoopResult
+from shared.models.agent_service import AgentRequest, RunType, TokenUsage
 
 # ---------------------------------------------------------------------------
 # The canonical example request blob (no correlation_id — DataLoader injects it)
@@ -29,7 +31,6 @@ EXAMPLE_BLOB = {
                 "provider": "openai",
                 "config": {"model": "gpt-4o", "parameters": {"temperature": 0.7}},
             },
-            "fcm_llm": None,
             "max_iter": 15,
             "schema_max_retries": 2,
             "max_rpm": 60,
@@ -149,6 +150,18 @@ def test_agent_request_validates_example_blob():
     assert request.s3_files[0].path == "reports/2026/q1.pdf"
     assert request.payload == {"prompt": "Summarize Q1."}
     assert request.correlation_id == "corr-1"
+
+
+def test_agent_request_ignores_a_removed_agent_field():
+    """A request written before the agent's function calling model was removed still
+    carries `fcm_llm`; it must load, not fail validation, and the key is dropped."""
+    blob = copy.deepcopy(EXAMPLE_BLOB)
+    blob["agents"][0]["fcm_llm"] = {"provider": "openai", "config": {"model": "gpt-4o-mini"}}
+
+    request = AgentRequest(correlation_id="corr-1", **blob)
+
+    assert request.agents[0].llm.config.model == "gpt-4o"
+    assert "fcm_llm" not in request.agents[0].model_dump()
 
 
 # ---------------------------------------------------------------------------

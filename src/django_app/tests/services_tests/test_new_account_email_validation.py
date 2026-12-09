@@ -44,7 +44,7 @@ def test_creation_rejects_unusual_email(validate_creation, email):
     with pytest.raises(FormValidationError) as caught:
         validate_creation({"email": email, "password": PASSWORD})
 
-    assert "email" in {error["field"] for error in caught.value.errors}
+    assert "email" in caught.value.field_errors
 
 
 @pytest.mark.parametrize(

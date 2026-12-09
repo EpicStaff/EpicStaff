@@ -16,6 +16,7 @@ import django_app.urls  # noqa: F401 -- imports every view module, registering e
 from tables.utils.mixins import SSEMixin
 from tables.views.flow_assistant_views import FlowAssistantStreamView
 from tables.views.sse_views import RunSessionSSEView
+from tests.error_envelope import error_codes
 
 
 def _all_subclasses(cls):
@@ -91,8 +92,7 @@ def test_a_refused_stream_answers_with_the_api_error_body(refusal, expected_stat
     response = async_to_sync(view.authorize)(request=None)
 
     assert response.status_code == expected_status
-    body = json.loads(response.content)
-    assert (body["status_code"], body["code"]) == (expected_status, expected_code)
+    assert error_codes(json.loads(response.content)) == [expected_code]
 
 
 def test_a_missing_ticket_is_refused_before_authorize_runs():
@@ -101,4 +101,4 @@ def test_a_missing_ticket_is_refused_before_authorize_runs():
     response = async_to_sync(view)(RequestFactory().get("/stream/"))
 
     assert response.status_code == 401
-    assert json.loads(response.content)["code"] == "invalid_sse_ticket"
+    assert error_codes(json.loads(response.content)) == ["invalid_sse_ticket"]

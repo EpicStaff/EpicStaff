@@ -15,6 +15,16 @@ class OrganizationRetentionUpdateRequestSerializer(serializers.Serializer):
     conversations_days = serializers.IntegerField(required=False, allow_null=True)
     audit_days = serializers.IntegerField(required=False, allow_null=True)
     timezone = serializers.CharField(required=False, allow_null=True)
+    dashboard_refresh_minutes = serializers.IntegerField(required=False, allow_null=True)
+    dashboard_refresh_daily_at = serializers.TimeField(
+        required=False, allow_null=True, format="%H:%M", help_text="UTC time as HH:MM."
+    )
+
+
+class DashboardRefreshPolicySerializer(serializers.Serializer):
+    default_minutes = serializers.IntegerField(read_only=True)
+    min_minutes = serializers.IntegerField(read_only=True)
+    max_minutes = serializers.IntegerField(read_only=True)
 
 
 class RetentionRuleSerializer(serializers.Serializer):
@@ -63,6 +73,20 @@ class OrganizationRetentionResponseSerializer(serializers.Serializer):
     timezone = serializers.CharField(source="retention_timezone", read_only=True, allow_null=True)
     effective_timezone = serializers.SerializerMethodField()
     default_timezone = serializers.SerializerMethodField()
+
+    dashboard_refresh_minutes = serializers.IntegerField(read_only=True, allow_null=True)
+    dashboard_refresh_daily_at = serializers.TimeField(
+        read_only=True, allow_null=True, format="%H:%M"
+    )
+    dashboard_refresh_policy = serializers.SerializerMethodField()
+
+    @extend_schema_field(DashboardRefreshPolicySerializer)
+    def get_dashboard_refresh_policy(self, config: OrganizationConfig) -> dict:
+        return {
+            "default_minutes": settings.DASHBOARD_REFRESH_MINUTES,
+            "min_minutes": settings.DASHBOARD_REFRESH_MINUTES_MIN,
+            "max_minutes": settings.DASHBOARD_REFRESH_MINUTES_MAX,
+        }
 
     @extend_schema_field(OpenApiTypes.STR)
     def get_effective_timezone(self, config: OrganizationConfig) -> str:

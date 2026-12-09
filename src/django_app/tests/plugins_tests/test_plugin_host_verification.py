@@ -25,6 +25,7 @@ from rbac.models import OrganizationUser
 from tests.plugins_tests.conftest import mark_running, upload_file
 from tests.plugins_tests.login_helpers import authorize, session_cookie
 from tests.plugins_tests.package_builder import build_package
+from tests.error_envelope import error_codes
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -141,7 +142,7 @@ def test_a_challenge_that_is_not_43_base64url_characters_is_refused(flat_hosts, 
     response = _ask_for_proof(challenge=challenge)
 
     assert response.status_code == 400
-    assert response.json()["code"] == "invalid_challenge"
+    assert error_codes(response.json()) == ["invalid_challenge"]
 
 
 # ---- the verifier ----
@@ -375,7 +376,7 @@ def member_of_acme_and_beta(member_only, role_member, beta, weather_in_acme, gra
 def _assert_answered_on_epicstaff_s_origin(response):
     assert response.status_code == 503
     assert "Location" not in response
-    assert response.json()["code"] == "plugin_host_not_served_here"
+    assert error_codes(response.json()) == ["plugin_host_not_served_here"]
 
 
 @pytest.mark.parametrize(
@@ -476,7 +477,7 @@ def test_approving_a_plugin_whose_host_another_server_holds_is_refused(flat_host
     )
 
     assert response.status_code == 503
-    assert response.json()["code"] == "plugin_host_not_served_here"
+    assert error_codes(response.json()) == ["plugin_host_not_served_here"]
     assert Plugin.objects.get(identifier="weather").current_package is None
 
 

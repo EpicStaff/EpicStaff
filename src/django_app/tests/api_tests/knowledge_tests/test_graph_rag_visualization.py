@@ -17,6 +17,7 @@ from rest_framework.test import APIClient
 from rbac.models.enums import Permission, ResourceType
 from tables.clients.knowledge import KnowledgeClient
 from tables.models.knowledge_models import BaseRagType, GraphRag, SourceCollection
+from tests.error_envelope import details_by_attr, error_codes
 from tests.rbac_cross_org_fixtures import beta, custom_role_user  # noqa: F401
 
 pytestmark = pytest.mark.django_db
@@ -186,7 +187,7 @@ def test_knowledge_new_failure_reaches_the_browser_as_the_error_envelope(
     response = auth_client.get(_url("visualization", graph_rag))
 
     assert response.status_code == expected_status
-    assert response.json()["code"] == expected_code
+    assert error_codes(response.json()) == [expected_code]
 
 
 @pytest.mark.parametrize(
@@ -251,5 +252,5 @@ def test_invalid_query_is_400_before_knowledge_new_is_called(
     response = auth_client.get(_url(endpoint_name, graph_rag), query)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["message"].startswith(f"{invalid_parameter}:")
+    assert list(details_by_attr(response.json())) == [invalid_parameter]
     assert knowledge_new.requests == []

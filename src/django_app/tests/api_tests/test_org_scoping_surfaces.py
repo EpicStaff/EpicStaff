@@ -17,6 +17,7 @@ from tables.models.python_models import PythonCode, PythonCodeTool
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.models.realtime_models import ElevenLabsRealtimeConfig, OpenAIRealtimeConfig, RealtimeAgentDefinition
+from tests.error_envelope import error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -105,7 +106,7 @@ def _python_tool(org):
 # url, the field named in the error, and body(foreign_org, own_org)
 FOREIGN_REFERENCES = {
     "agentdef-llm-config": ("/api/agent-definitions/", "llm_config", lambda b, a: {"name": "ad", "llm_config": LLMConfig.objects.create(org=b, custom_name="other").id}),
-    "agentdef-fcm-llm-config": ("/api/agent-definitions/", "fcm_llm_config", lambda b, a: {"name": "ad", "fcm_llm_config": LLMConfig.objects.create(org=b, custom_name="other").id}),
+    "agentdef-fallback-llm-config": ("/api/agent-definitions/", "fallback_llm_config", lambda b, a: {"name": "ad", "llm_config": LLMConfig.objects.create(org=a, custom_name="own").id, "fallback_llm_config": LLMConfig.objects.create(org=b, custom_name="other").id}),
     "agentdef-default-surface": ("/api/agent-definitions/", "default_surfaces", lambda b, a: {"name": "ad", "default_surfaces": [{"surface": Surface.objects.create(name="sb", org=b).id, "place": SurfacePlace.ALL}]}),
     "surface-owner-agent": ("/api/surfaces/", "owner_agent", lambda b, a: {"name": "s1", "owner_agent": AgentDefinition.objects.create(name="adb", org=b).id}),
     "surface-python-tool": ("/api/surfaces/", "python_tools", lambda b, a: {"name": "s1", "python_tools": [{"python_tool": _python_tool(b).id, "mode": "allow"}]}),
@@ -123,7 +124,7 @@ def test_create_pointing_at_another_orgs_object_is_400(client_a, org_a, org_b, c
     resp = client_a.post(url, body(org_b, org_a), format="json")
 
     assert resp.status_code == 400
-    assert field in resp.data["message"]
+    assert field in error_text(resp.data)
     assert not Surface.objects.filter(org=org_a).exists()
     assert not RealtimeAgentDefinition.objects.filter(agent_definition__org=org_a).exists()
 

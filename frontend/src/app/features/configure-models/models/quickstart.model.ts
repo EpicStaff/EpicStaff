@@ -24,6 +24,14 @@ export interface CreateQuickstartRequest {
     api_key: string;
 }
 
+/**
+ * `overwrite: false` fills only the default models that are still empty; `true` replaces every default the quickstart
+ * has a model configuration for.
+ */
+export interface ApplyQuickstartRequest {
+    overwrite: boolean;
+}
+
 export interface CreateQuickstartResponse {
     config_name: string;
     configs: QuickstartConfig;
