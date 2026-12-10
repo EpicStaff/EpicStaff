@@ -36,7 +36,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
-from epicstaff_store.contracts.hook_api import KEYLESS_HOOK_KINDS
+from epicstaff_plugin.contracts.hook_api import KEYLESS_HOOK_KINDS
 from loguru import logger
 from src.shared.models.plugin_nodes import (
     DesiredHookJob,

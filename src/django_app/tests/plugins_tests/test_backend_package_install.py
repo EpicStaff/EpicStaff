@@ -60,7 +60,7 @@ def test_a_package_with_a_database_installs(superadmin_client, plugin_node, plug
 @pytest.mark.parametrize(
     ("replaced", "loc"),
     [
-        ({"backend/requirements.lock": b"uvicorn==0.52.3\nepicstaff-store==0.1.0 --hash=sha256:" + b"b" * 64 + b"\n"}, "package.backend/requirements.lock"),
+        ({"backend/requirements.lock": b"uvicorn==0.52.3\nepicstaff-plugin==0.1.0 --hash=sha256:" + b"b" * 64 + b"\n"}, "package.backend/requirements.lock"),
         ({"backend/requirements.lock": b"uvicorn>=0.50 --hash=sha256:" + b"a" * 64 + b"\n"}, "package.backend/requirements.lock"),
         ({"backend/requirements.lock": b"fastapi==0.141.1 --hash=sha256:" + b"c" * 64 + b"\n"}, "package.backend/requirements.lock"),
         ({"backend/wheels/requests-2.0.0-py3-none-any.whl": b"PK"}, "package.backend/wheels/requests-2.0.0-py3-none-any.whl"),

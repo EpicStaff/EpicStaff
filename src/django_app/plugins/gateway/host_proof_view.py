@@ -1,7 +1,7 @@
 import re
 
 from django.http import HttpResponse, JsonResponse
-from epicstaff_store.contracts.manifest import IDENTIFIER_PATTERN
+from epicstaff_plugin.contracts.manifest import IDENTIFIER_PATTERN
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 

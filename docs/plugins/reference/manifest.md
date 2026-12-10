@@ -7,7 +7,7 @@ one; [Trust and signing](../explanation/trust-and-signing.md) explains the signa
 
 EpicStaff checks every rule below when a SuperAdmin uploads a package, and
 `epicstaff-store validate` checks the same rules on your machine: both use the one definition in
-the Python SDK (`epicstaff_store.contracts.manifest`). The machine-readable form is
+the Python SDK (`epicstaff_plugin.contracts.manifest`). The machine-readable form is
 [`manifest.schema.json`](manifest.schema.json) (JSON Schema 2020-12, generated from that
 definition). The schema cannot express the rules that tie two fields together, such as "`access`
 needs `backend`"; those are marked *cross-field* below.
@@ -127,7 +127,7 @@ A manifest with every section filled in:
 |---|---|---|---|
 | `manifest_version` | `1` | yes | Only `1`. |
 | `id` | string | yes | `^[a-z][a-z0-9-]{0,30}[a-z0-9]$` (2–32 characters). Reserved: `www`, `api`, `admin`, `plugins`, `epicstaff`, `static`, `postgres`, `public`, `packages`, and anything starting with `pg`. The plugin's address is built from it and the deployment's `PLUGINS_HOST_TEMPLATE` (`{id}-app.example.com` gives `weather-app.example.com`), so the id never changes between versions. |
-| `version` | string | yes | [SemVer 2.0](https://semver.org/) with ASCII digits, at most 64 characters: `1.2.3`, `1.0.0-beta.1`, `1.0.0+build.5`. For an installed plugin, it must be newer than the latest approved version, in SemVer order: build metadata does not count, so `1.0.0+build.6` is not newer than `1.0.0+build.5`. Otherwise the upload is refused with 409 `plugin_version_not_newer`; there are no downgrades. `epicstaff_store.versions` compares versions the same way. |
+| `version` | string | yes | [SemVer 2.0](https://semver.org/) with ASCII digits, at most 64 characters: `1.2.3`, `1.0.0-beta.1`, `1.0.0+build.5`. For an installed plugin, it must be newer than the latest approved version, in SemVer order: build metadata does not count, so `1.0.0+build.6` is not newer than `1.0.0+build.5`. Otherwise the upload is refused with 409 `plugin_version_not_newer`; there are no downgrades. `epicstaff_plugin.versions` compares versions the same way. |
 | `name` | string | yes | 1–64 characters. Shown in the Apps list and in the app switcher. |
 | `description` | string | yes | 1–500 characters. |
 | `publisher` | object | yes | `name` (1–64 characters, required) and `url` (optional, `https://` only, no credentials). Shown as *claimed* unless the package is Trusted. |

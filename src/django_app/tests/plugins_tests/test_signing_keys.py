@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 from django.core.management import call_command
 from django.utils import timezone
-from epicstaff_store.contracts.gateway_context import Jwks
+from epicstaff_plugin.contracts.gateway_context import Jwks
 from plugins.exceptions import SigningKeyMissingError
 from plugins.identity.signing_keys import PluginSigningKeyService, cached_signing_key
 from plugins.models import PluginSigningKey

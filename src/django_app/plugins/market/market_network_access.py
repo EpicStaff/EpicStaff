@@ -10,7 +10,7 @@ import ssl
 from dataclasses import dataclass
 
 import httpx
-from epicstaff_store.problems import Problem
+from epicstaff_plugin.problems import Problem
 
 from plugins.configuration.market_internal_networks import (
     ENABLED_SETTING,

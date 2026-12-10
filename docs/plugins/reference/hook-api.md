@@ -7,7 +7,7 @@ the plugin's answer decides what happens next. This page is the contract, versio
 (`platform.hook_api: 1` in the manifest). [Write an install hook](../how-to/install-hook.md),
 [Write an upgrade hook](../how-to/upgrade-hook.md) and
 [Delete your data when an organization leaves](../how-to/org-removed-hook.md) show how to build
-them with the [Python SDK](python-sdk.md#epicstaff_storehooks).
+them with the [Python SDK](python-sdk.md#epicstaff_pluginhooks).
 
 ## Kinds
 
@@ -63,7 +63,7 @@ once for each organization that had the plugin, if the new version's manifest de
 | Fails, times out, or the plugin has no handler (501) | Tried again: 1 minute after the first failure, 5 minutes after the second. The grant stays `upgrading` |
 | Fails a third time in a row | `upgrade_failed`: the organization stays off, and the plugin shows "Needs attention" until a SuperAdmin chooses **Retry**, which starts a new series. A newer version of the plugin gives the organization a new upgrade hook too |
 
-The schedule is `UPGRADE_RETRY_DELAYS_SECONDS` in `epicstaff_store.contracts.hook_api`, and
+The schedule is `UPGRADE_RETRY_DELAYS_SECONDS` in `epicstaff_plugin.contracts.hook_api`, and
 `upgrade_retry_delay(failures_in_series)` gives the wait after that many failures in a row, or
 `None` when EpicStaff stops trying on its own.
 
@@ -71,7 +71,7 @@ The schedule is `UPGRADE_RETRY_DELAYS_SECONDS` in `epicstaff_store.contracts.hoo
 versions back: an organization whose hook failed, or that was suspended, skips the versions
 in between. It may name a version without a backend. It is `null` only for an organization that
 never finished installing an earlier version: set it up as the install hook would. Compare
-versions with `epicstaff_store.versions`, never as text.
+versions with `epicstaff_plugin.versions`, never as text.
 
 ## What happens when an organization's data is deleted
 
@@ -95,7 +95,7 @@ the name it had when its deletion started.
 | Still fails after 7 days | Failed. The plugin shows "Needs attention", and the organization's grant stays until a SuperAdmin chooses **Retry** (7 more days of attempts) or **Skip** |
 
 The schedule is `ORG_REMOVED_RETRY_DELAYS_SECONDS` and `ORG_REMOVED_RETRY_WINDOW_SECONDS` in
-`epicstaff_store.contracts.hook_api`, and `org_removed_retry_delay(attempt)` gives the wait
+`epicstaff_plugin.contracts.hook_api`, and `org_removed_retry_delay(attempt)` gives the wait
 after a failed attempt. A SuperAdmin can also skip a waiting job at any time. A skipped hook's
 data stays where the plugin keeps it until the plugin itself is deleted. When the plugin is
 deleted, a failed hook no longer holds anything up: the plugin's database and files are deleted
@@ -122,12 +122,12 @@ The node makes the call only when the process is running and healthy and runs wi
 credentials. For `install` and `upgrade`, its [runtime file](runtime.md#runtime-file) must also
 hold the organization's service-account key already; an `org_removed` call never waits for one,
 since the organization has none any more (`KEYLESS_HOOK_KINDS` in
-`epicstaff_store.contracts.hook_api` lists the kinds that run without a key). A job waiting for
+`epicstaff_plugin.contracts.hook_api` lists the kinds that run without a key). A job waiting for
 the process never times out. The node runs one hook at a time per plugin.
 
 ### The body
 
-The model is `epicstaff_store.contracts.hook_api.HookRequest`; at most 16 KiB.
+The model is `epicstaff_plugin.contracts.hook_api.HookRequest`; at most 16 KiB.
 
 | Field | Meaning |
 |---|---|
@@ -159,7 +159,7 @@ EpicStaff signs a new assertion for every attempt, just before the node makes th
 
 ### Verification
 
-`python -m epicstaff_store.serve` checks every hook call before any of your code runs. A call
+`python -m epicstaff_plugin.serve` checks every hook call before any of your code runs. A call
 passes when all of these hold:
 
 1. there is exactly one `X-EpicStaff-Hook` header;
@@ -173,7 +173,7 @@ passes when all of these hold:
    are the assertion's.
 
 Another plugin on the node can reach your port but cannot forge an assertion, and cannot reuse
-one with another body. `epicstaff_store.hooks.verify_hook_assertion` runs the same checks
+one with another body. `epicstaff_plugin.hooks.verify_hook_assertion` runs the same checks
 outside the runner.
 
 ## The answer

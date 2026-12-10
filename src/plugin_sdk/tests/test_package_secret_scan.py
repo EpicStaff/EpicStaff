@@ -5,15 +5,14 @@ import os
 
 import pytest
 
-from epicstaff_store.package_layout import (
+from epicstaff_plugin.package_layout import (
     SECRET_PROBLEM,
     SECRET_SCAN_BYTES,
     read_package_file,
     secret_problem,
 )
-from epicstaff_store.package_source import collect_source
-from epicstaff_store.problems import PackageProblemsError
-from epicstaff_store.testing import service_account_key, write_runtime_file
+from epicstaff_plugin.problems import PackageProblemsError
+from epicstaff_plugin.testing import service_account_key, write_runtime_file
 from package_helpers import sample_files, write_archive
 
 
@@ -131,21 +130,3 @@ def test_the_archive_reader_does_not_scan_wheels(tmp_path):
 
     # Refused for its place in a frontend-only package, never for its content.
     assert [problem.message for problem in raised.value.problems if problem.message == SECRET_PROBLEM] == []
-
-
-def test_the_source_scan_reads_the_files_pack_would_take(weather_source, signer):
-    write_runtime_file(weather_source / "backend" / "src" / "weather-development-runtime.json", signer=signer)
-    (weather_source / "database" / "migrations" / "004_notes.sql").write_text(f"-- {service_account_key()}\n")
-    # Outside backend/ and database/: never packed, so never scanned.
-    write_runtime_file(weather_source / "weather-development-runtime.json", signer=signer)
-
-    problems = collect_source(weather_source, None).secret_problems()
-
-    assert [(problem.loc, problem.message) for problem in problems] == [
-        ("package.backend/src/weather-development-runtime.json", SECRET_PROBLEM),
-        ("package.database/migrations/004_notes.sql", SECRET_PROBLEM),
-    ]
-
-
-def test_the_weather_sample_holds_no_secret(weather_source):
-    assert collect_source(weather_source, None).secret_problems() == []

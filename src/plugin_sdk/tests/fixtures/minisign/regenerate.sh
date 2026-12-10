@@ -22,7 +22,7 @@ printf "test-password\ntest-password\n" | minisign -G -p /tmp/encrypted.pub -s e
 digest=$(sha256sum CONTENTS.json | cut -d" " -f1)
 comment="plugin=weather version=0.1.0 contents_sha256=$digest"
 minisign -S -s minisign.key -m CONTENTS.json -x CONTENTS.json.minisig \
-  -c "signature from epicstaff-store" -t "$comment"
+  -c "signature from epicstaff-plugin" -t "$comment"
 minisign -S -l -s minisign.key -m CONTENTS.json -x legacy.minisig -t "$comment"
 minisign -V -q -p minisign.pub -m CONTENTS.json -x CONTENTS.json.minisig
 '

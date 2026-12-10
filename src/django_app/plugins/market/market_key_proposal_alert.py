@@ -2,7 +2,7 @@
 
 from django.db import transaction
 from django.utils import timezone
-from epicstaff_store.signing import PublicKey
+from epicstaff_plugin.signing import PublicKey
 from utils.logger import logger
 
 from plugins.audit import log_market_key_proposal_alert

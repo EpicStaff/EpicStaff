@@ -3,7 +3,7 @@
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
-from epicstaff_store.contracts.manifest import (
+from epicstaff_plugin.contracts.manifest import (
     WILDCARD_HOST_PREFIX,
     AccessDeclaration,
     OutboundHost,

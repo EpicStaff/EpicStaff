@@ -10,14 +10,14 @@ import unicodedata
 
 import pytest
 
-from conftest import MINISIGN_FIXTURES
-from epicstaff_store.contracts.market import (
+from plugin_fixtures import MINISIGN_FIXTURES
+from epicstaff_plugin.contracts.market import (
     MAX_INDEX_FILE_BYTES,
     MarketDocument,
     MarketIndex,
     RevocationList,
 )
-from epicstaff_store.market_signing import (
+from epicstaff_plugin.market_signing import (
     MarketFileError,
     index_trusted_comment,
     market_trusted_comment,
@@ -26,8 +26,8 @@ from epicstaff_store.market_signing import (
     revocations_trusted_comment,
     sign_market_file,
 )
-from epicstaff_store.problems import Problem
-from epicstaff_store.signing import (
+from epicstaff_plugin.problems import Problem
+from epicstaff_plugin.signing import (
     KeyProofChallenge,
     PublicKey,
     SecretKey,

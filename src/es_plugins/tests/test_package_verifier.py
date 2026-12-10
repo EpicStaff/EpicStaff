@@ -2,7 +2,7 @@ import json
 import zipfile
 
 import pytest
-from epicstaff_store.signing import generate_secret_key
+from epicstaff_plugin.signing import generate_secret_key
 
 from es_plugins.packages.package_unpacker import unpack_backend
 from es_plugins.packages.package_verifier import PackageVerificationError, verify_package

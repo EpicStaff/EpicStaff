@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from epicstaff_store.contracts.manifest import NavigationItem
+from epicstaff_plugin.contracts.manifest import NavigationItem
 
 from plugins.access.plugin_access import accesses_in_organization
 from plugins.development.development_targets import served_from_development

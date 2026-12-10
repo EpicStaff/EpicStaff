@@ -1,7 +1,7 @@
 """Canonical paths and public-path matching: the gateway decides on the canonical path only."""
 
 import pytest
-from epicstaff_store.contracts.manifest import PublicPath
+from epicstaff_plugin.contracts.manifest import PublicPath
 from plugins.gateway.path_policy import canonical_path, match_public_path
 
 from tests.plugins_tests.conftest import GATEWAY_SECRET, mark_running

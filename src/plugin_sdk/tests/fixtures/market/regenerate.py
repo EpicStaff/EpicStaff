@@ -22,7 +22,7 @@ signing code.
 import json
 from pathlib import Path
 
-from epicstaff_store.signing import KeyProofChallenge, SecretKey, sign_key_proof
+from epicstaff_plugin.signing import KeyProofChallenge, SecretKey, sign_key_proof
 
 HERE = Path(__file__).resolve().parent
 MINISIGN = HERE.parent / "minisign"

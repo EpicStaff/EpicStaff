@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
-from epicstaff_store.contracts.runtime import RuntimeFile
+from epicstaff_plugin.contracts.runtime import RuntimeFile
 from plugins.databases.database_records import app_password_of
 from plugins.identity.service_account_keys import ServiceAccountKeyService
 from plugins.identity.signing_keys import PluginSigningKeyService

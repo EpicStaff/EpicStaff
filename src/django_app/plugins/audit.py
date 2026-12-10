@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
-from epicstaff_store.signing import PublicKey
+from epicstaff_plugin.signing import PublicKey
 from utils.logger import logger
 
 from plugins.models import PluginGrant, PluginPackage

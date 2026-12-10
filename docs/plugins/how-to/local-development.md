@@ -134,12 +134,13 @@ change to one of those takes a new version ([Ship a change](#ship-a-change)).
 ### 1. Make a virtual environment for the plugin
 
 At the plugin's root, never under `backend/`, which `pack` copies into the package as it finds it. Install the
-backend's lock, then the SDK from the checkout, without dependencies: the lock already pins them.
+backend's lock, then the SDK and the `epicstaff-store` tool from the checkout, without dependencies: the lock
+already pins them.
 
 ```bash
 uv venv --python 3.13 plugin-samples/weather/.venv
 uv pip install --python plugin-samples/weather/.venv --require-hashes -r plugin-samples/weather/backend/requirements.lock
-uv pip install --python plugin-samples/weather/.venv --no-deps ./src/plugin_sdk
+uv pip install --python plugin-samples/weather/.venv --no-deps ./src/plugin_sdk ./src/store_cli
 ```
 
 Use the Python your manifest's `backend.python` names. The sample's `plugin-samples/weather/.gitignore` keeps `.venv/`

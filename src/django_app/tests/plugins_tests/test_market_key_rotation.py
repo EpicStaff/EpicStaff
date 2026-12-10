@@ -9,8 +9,8 @@ from datetime import UTC
 import pytest
 from django.core import mail
 from django.utils import timezone
-from epicstaff_store.contracts.market import MarketDocument
-from epicstaff_store.signing import generate_secret_key
+from epicstaff_plugin.contracts.market import MarketDocument
+from epicstaff_plugin.signing import generate_secret_key
 from plugins.market.market_source_keys import MarketSourceKeys
 from plugins.market.market_sync_job import MarketSyncJob
 from plugins.market.market_sync_service import MarketSyncService

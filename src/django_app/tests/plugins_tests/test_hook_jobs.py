@@ -7,9 +7,9 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from epicstaff_store.contracts.hook_api import HookRequest
-from epicstaff_store.contracts.manifest import MAX_HOOK_TIMEOUT_SECONDS
-from epicstaff_store.hooks import verify_hook_assertion
+from epicstaff_plugin.contracts.hook_api import HookRequest
+from epicstaff_plugin.contracts.manifest import MAX_HOOK_TIMEOUT_SECONDS
+from epicstaff_plugin.hooks import verify_hook_assertion
 from plugins.identity.service_account_keys import ServiceAccountKeyService
 from plugins.identity.signing_keys import PluginSigningKeyService
 from plugins.lifecycle.hook_job_service import HookJobService
@@ -164,7 +164,7 @@ def test_a_claim_hands_over_a_signed_call_bound_to_its_body(job, node_client, ac
 
 
 def test_the_assertion_does_not_verify_with_another_body(job, node_client):
-    from epicstaff_store.hooks import HookAssertionRejected
+    from epicstaff_plugin.hooks import HookAssertionRejected
 
     invocation = HookInvocation.model_validate_json(node_client.post(_claim_url(job.pk)).content)
     other_body = invocation.body.replace('"attempt":1', '"attempt":2').encode()

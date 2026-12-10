@@ -2,8 +2,8 @@
 
 import pytest
 
-from conftest import MINISIGN_FIXTURES
-from epicstaff_store.signing import (
+from plugin_fixtures import MINISIGN_FIXTURES
+from epicstaff_plugin.signing import (
     EncryptedSecretKeyError,
     InvalidPackageSignatureError,
     PublicKey,

@@ -9,9 +9,9 @@ import jsonschema
 import pytest
 from pydantic import ValidationError
 
-from conftest import MINISIGN_FIXTURES, REPO_ROOT
-from epicstaff_store.contracts.market import MarketIndex
-from epicstaff_store.signing import (
+from plugin_fixtures import MINISIGN_FIXTURES, REPO_ROOT
+from epicstaff_plugin.contracts.market import MarketIndex
+from epicstaff_plugin.signing import (
     PublicKey,
     SecretKey,
     SignatureFile,

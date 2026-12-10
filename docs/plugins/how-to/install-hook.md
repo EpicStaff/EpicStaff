@@ -27,9 +27,9 @@ Register one async function on the SDK's hook registry, in a module your entrypo
 imports, so it is registered by the time the runner starts:
 
 ```python
-from epicstaff_store.client import OrgClient
-from epicstaff_store.contracts.hook_api import HookRequest
-from epicstaff_store.hooks import hook_registry
+from epicstaff_plugin.client import OrgClient
+from epicstaff_plugin.contracts.hook_api import HookRequest
+from epicstaff_plugin.hooks import hook_registry
 
 
 @hook_registry.on_install
@@ -88,15 +88,15 @@ can record what it made under the `job_id` instead.
 
 ## 4. Test it
 
-`epicstaff_store.testing.HookSigner` signs hook calls as EpicStaff does, and an
+`epicstaff_plugin.testing.HookSigner` signs hook calls as EpicStaff does, and an
 `httpx.MockTransport` stands in for EpicStaff's API:
 
 ```python
 import httpx
-from epicstaff_store.client import EpicStaffClient
-from epicstaff_store.runtime import RuntimeConfig
-from epicstaff_store.serve import build_app
-from epicstaff_store.testing import (
+from epicstaff_plugin.client import EpicStaffClient
+from epicstaff_plugin.runtime import RuntimeConfig
+from epicstaff_plugin.serve import build_app
+from epicstaff_plugin.testing import (
     ContextSigner,
     HookSigner,
     service_account_key,

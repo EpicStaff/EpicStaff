@@ -19,7 +19,7 @@ import re
 
 from django.http import HttpResponse
 from drf_spectacular.utils import OpenApiResponse, extend_schema
-from epicstaff_store.contracts.market import SHA256_PATTERN
+from epicstaff_plugin.contracts.market import SHA256_PATTERN
 from rbac.access.gates import DenyApiKeyAuth, IsSuperadmin
 from rbac.access.org_context import OrgContextService
 from rbac.identity.authentication import ApiKeyAuthentication, JwtAuthentication

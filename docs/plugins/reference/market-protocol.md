@@ -7,7 +7,7 @@ Any HTTPS host that serves files exactly as they are works: a web server, a buck
 hosting service's raw files.
 
 This page is the contract between a market and EpicStaff, version 1. The models are in the
-Python SDK, `epicstaff_store.contracts.market`, and published as JSON Schema:
+Python SDK, `epicstaff_plugin.contracts.market`, and published as JSON Schema:
 [`market.schema.json`](market/market.schema.json), [`index.schema.json`](market/index.schema.json)
 and [`revocations.schema.json`](market/revocations.schema.json). To build a market, see [Publish
 a market](../how-to/publish-a-market.md); to add one to EpicStaff, see [Add a market

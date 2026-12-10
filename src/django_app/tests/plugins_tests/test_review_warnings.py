@@ -1,7 +1,7 @@
 """The warnings next to a package's review, on a first install and on an upgrade alike."""
 
 import pytest
-from epicstaff_store.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.manifest import PluginManifest
 from plugins.access.declared_access import NON_DECLARABLE_RESOURCE_TYPES
 from plugins.models import Trust
 from plugins.packages.review import ACTIONS_THAT_RUN_CODE, access_warnings, review_warnings

@@ -112,7 +112,7 @@ In your backend, run every query inside `org_transaction` from the Python SDK, w
 organization of the request's [gateway context](../reference/gateway-context.md):
 
 ```python
-from epicstaff_store.database import connection_limit, database_url, org_transaction
+from epicstaff_plugin.database import connection_limit, database_url, org_transaction
 from psycopg_pool import AsyncConnectionPool
 
 # In the app's lifespan:
@@ -227,7 +227,7 @@ In your backend, run the work in `job_transaction` from the Python SDK. It switc
 transaction to the job role, and works for no organization:
 
 ```python
-from epicstaff_store.database import job_transaction
+from epicstaff_plugin.database import job_transaction
 
 async with pool.connection() as connection, job_transaction(connection):
     await connection.execute(

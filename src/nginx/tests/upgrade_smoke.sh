@@ -26,7 +26,7 @@
 #   SMOKE_PLUGIN              a running plugin with a backend and a database, granted to SMOKE_ORG_ID, e.g. weather
 #   SMOKE_ORG_ID              an organization the plugin is active in
 #   SMOKE_SAMPLE_DIR          the plugin's sample directory at the installed version, e.g. plugin-samples/weather
-#   SMOKE_SDK_WHEEL           the epicstaff-store wheel the packages are packed with
+#   SMOKE_SDK_WHEEL           the epicstaff-plugin wheel the packages are packed with
 #   SMOKE_PLUGIN_UID          the plugin's user id on the node (its Runtime tab shows it)
 #   SMOKE_SUPERADMIN_EMAIL    a SuperAdmin ...
 #   SMOKE_SUPERADMIN_PASSWORD ... and their password
@@ -46,7 +46,7 @@
 # Usage:
 #   SMOKE_BASE_URL=http://epicstaff.localhost SMOKE_PLUGINS_HOST_TEMPLATE='{id}.plugins.epicstaff.localhost' \
 #   SMOKE_PLUGIN=weather SMOKE_ORG_ID=3 SMOKE_SAMPLE_DIR=plugin-samples/weather \
-#   SMOKE_SDK_WHEEL=/tmp/epicstaff-store-dist/epicstaff_store-0.7.0-py3-none-any.whl SMOKE_PLUGIN_UID=20001 \
+#   SMOKE_SDK_WHEEL=/tmp/epicstaff-plugin-dist/epicstaff_plugin-0.7.0-py3-none-any.whl SMOKE_PLUGIN_UID=20001 \
 #   SMOKE_SUPERADMIN_EMAIL=root@example.com SMOKE_SUPERADMIN_PASSWORD=... \
 #   SMOKE_MEMBER_EMAIL=ada@example.com SMOKE_MEMBER_PASSWORD=... \
 #   bash src/nginx/tests/upgrade_smoke.sh --yes
@@ -64,7 +64,7 @@ host_template=${SMOKE_PLUGINS_HOST_TEMPLATE:?set SMOKE_PLUGINS_HOST_TEMPLATE, e.
 plugin=${SMOKE_PLUGIN:?set SMOKE_PLUGIN to a running plugin with a database, e.g. weather}
 org_id=${SMOKE_ORG_ID:?set SMOKE_ORG_ID}
 sample_dir=${SMOKE_SAMPLE_DIR:?set SMOKE_SAMPLE_DIR to the sample directory of the plugin}
-sdk_wheel=${SMOKE_SDK_WHEEL:?set SMOKE_SDK_WHEEL to the epicstaff-store wheel}
+sdk_wheel=${SMOKE_SDK_WHEEL:?set SMOKE_SDK_WHEEL to the epicstaff-plugin wheel}
 plugin_uid=${SMOKE_PLUGIN_UID:?set SMOKE_PLUGIN_UID to the user id of the plugin on the node}
 superadmin_email=${SMOKE_SUPERADMIN_EMAIL:?set SMOKE_SUPERADMIN_EMAIL}
 superadmin_password=${SMOKE_SUPERADMIN_PASSWORD:?set SMOKE_SUPERADMIN_PASSWORD}
@@ -260,7 +260,7 @@ PYTHON
   for migration in "$@"; do
     printf '%s\n' "${migration#*=}" > "$directory/database/migrations/${migration%%=*}"
   done
-  (cd "$repository" && uv run --frozen --project src/plugin_sdk epicstaff-store pack "$directory" \
+  (cd "$repository" && uv run --frozen --project src/store_cli epicstaff-store pack "$directory" \
     --spa-dir "$spa_dir" --download-wheels --local-wheel "$sdk_wheel" --out "$directory.esplugin") \
     > "$work_dir/pack-$version.log" 2>&1 || {
     # In a command substitution: the message goes to stderr, and the script stops.

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from epicstaff_store.contracts.runtime import (
+from epicstaff_plugin.contracts.runtime import (
     DATABASE_CONNECTIONS_ENVIRONMENT_VARIABLE,
     DATABASE_URL_ENVIRONMENT_VARIABLE,
     ENTRYPOINT_ENVIRONMENT_VARIABLE,
@@ -35,7 +35,7 @@ from src.shared.models.plugin_nodes import DesiredDatabase, DesiredPlacement
 from es_plugins.egress.policy_writer import EGRESS_PROXY_ADDRESS
 from es_plugins.layout import NodeLayout
 
-SERVE_MODULE = "epicstaff_store.serve"
+SERVE_MODULE = "epicstaff_plugin.serve"
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
 
 
@@ -49,7 +49,7 @@ class PlatformCredentials:
 
 
 def plugin_command(venv: Path) -> list[str]:
-    """`<venv>/bin/python -I -m epicstaff_store.serve`: isolated, no script directory on the path."""
+    """`<venv>/bin/python -I -m epicstaff_plugin.serve`: isolated, no script directory on the path."""
     return [str(venv / "bin" / "python"), "-I", "-m", SERVE_MODULE]
 
 

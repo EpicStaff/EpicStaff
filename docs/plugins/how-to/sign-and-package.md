@@ -14,15 +14,15 @@ credentials in configuration files. `epicstaff-store pack` prints this notice ev
 
 ## Get the command-line tool
 
-`epicstaff-store` is part of the Python SDK in the EpicStaff repository, `src/plugin_sdk`
-(Python 3.12 or 3.13). From an EpicStaff checkout, run it through
+`epicstaff-store` is its own package in the EpicStaff repository, `src/store_cli`, built on the
+Python SDK (Python 3.12 or 3.13). From an EpicStaff checkout, run it through
 [uv](https://docs.astral.sh/uv/) without installing anything:
 
 ```bash
-uv run --frozen --project src/plugin_sdk epicstaff-store --help
+uv run --frozen --project src/store_cli epicstaff-store --help
 ```
 
-or install it as a tool once: `uv tool install ./src/plugin_sdk`, then call `epicstaff-store`
+or install it as a tool once: `uv tool install ./src/store_cli`, then call `epicstaff-store`
 directly. The examples below use the short form. Use the EpicStaff version your deployment runs:
 [Get the tools](../README.md#get-the-tools) has the details.
 
@@ -65,7 +65,7 @@ Next: epicstaff-store pack weather --spa-dir weather/spa/dist --out weather-0.7.
 ```
 
 Without `--spa-dir` the app is not checked. For a backend, `validate` checks the lock too, and
-notes when it does not pin `epicstaff-store` yet (`pack --local-wheel` adds it). A problem looks
+notes when it does not pin `epicstaff-plugin` yet (`pack --local-wheel` adds it). A problem looks
 like this, grouped by file (with `--json`, each problem's `loc` is `manifest.id`,
 `package.spa/passwd`):
 
@@ -169,7 +169,7 @@ rules](../reference/manifest.md#backendrequirementslock)). The Weather sample
 ### Compile the lock
 
 List what the backend needs in `backend/requirements.in`. It must include `uvicorn`, which runs
-every backend. Until `epicstaff-store` is published on an index, also list the SDK's own
+every backend. Until `epicstaff-plugin` is published on an index, also list the SDK's own
 requirements (from `src/plugin_sdk/pyproject.toml`): the SDK wheel is added at packing time, and
 the lock must already pin what it needs. The sample's file, which also lists the driver for its
 database:
@@ -202,13 +202,13 @@ From an EpicStaff checkout:
 uv build --project src/plugin_sdk --wheel -o dist
 ```
 
-This writes `dist/epicstaff_store-<version>-py3-none-any.whl`.
+This writes `dist/epicstaff_plugin-<version>-py3-none-any.whl`.
 
 ### Pack with wheels
 
 ```bash
 epicstaff-store pack weather --spa-dir weather/spa/dist \
-  --download-wheels --local-wheel dist/epicstaff_store-0.1.0-py3-none-any.whl \
+  --download-wheels --local-wheel dist/epicstaff_plugin-0.1.0-py3-none-any.whl \
   --key ~/keys/acme-plugins.key --out weather-0.7.0.esplugin
 ```
 
@@ -243,7 +243,7 @@ lines, which name the package.
 ### Upload refusals to expect
 
 A backend package is refused with `invalid_plugin` when the lock has an entry that is not an
-exact, hashed pin, when it does not pin `uvicorn` and `epicstaff-store`, when a wheel in
+exact, hashed pin, when it does not pin `uvicorn` and `epicstaff-plugin`, when a wheel in
 `backend/wheels/` is not pinned by the lock, or when `limits` or a public path asks for more than
 the deployment allows. `epicstaff-store validate <package>` reports all but the last before you
 upload. A wheel for the wrong platform passes upload, but the node refuses to install it and
@@ -310,5 +310,5 @@ describes what the process can rely on.
 manifest model, run from the repository root:
 
 ```bash
-uv run --frozen --project src/plugin_sdk epicstaff-store schema --out docs/plugins/reference/manifest.schema.json
+uv run --frozen --project src/store_cli epicstaff-store schema --out docs/plugins/reference/manifest.schema.json
 ```

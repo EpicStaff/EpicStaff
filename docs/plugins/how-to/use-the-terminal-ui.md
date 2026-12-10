@@ -12,7 +12,7 @@ when you work by hand. Scripts, CI and agents use the commands directly
 From an EpicStaff checkout, install the tool with the `tui` extra:
 
 ```bash
-uv tool install './src/plugin_sdk[tui]'
+uv tool install './src/store_cli[tui]'
 ```
 
 Then go to your plugin's folder, the one holding `manifest.json`, and run `epicstaff-store`

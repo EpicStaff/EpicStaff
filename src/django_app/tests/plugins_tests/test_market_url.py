@@ -1,7 +1,7 @@
 """The market address rules: what a SuperAdmin may add, and the one form it is stored and fetched in."""
 
 import pytest
-from epicstaff_store.contracts.market import MARKET_FILES
+from epicstaff_plugin.contracts.market import MARKET_FILES
 from plugins.exceptions import MarketError
 from plugins.market.market_url import MAX_MARKET_URL_LENGTH, MarketUrl
 

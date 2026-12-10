@@ -1,4 +1,4 @@
-"""`epicstaff_store.database` and the Weather sample's stores against a real PostgreSQL.
+"""`epicstaff_plugin.database` and the Weather sample's stores against a real PostgreSQL.
 
 The database is set up as the plugin node sets one up, with the sample's own migrations:
 three roles, the owner owns the database and runs `database/migrations/` as the session user,
@@ -25,16 +25,16 @@ import pytest
 from psycopg import sql
 
 from asgi_client import send_request
-from conftest import REPO_ROOT
-from epicstaff_store.database import (
+from plugin_fixtures import REPO_ROOT
+from epicstaff_plugin.database import (
     ConnectionInTransactionError,
     NestedOrgTransactionError,
     job_transaction,
     org_transaction,
 )
-from epicstaff_store.runtime import RuntimeConfig
-from epicstaff_store.serve import build_app
-from epicstaff_store.testing import HookSigner, write_runtime_file
+from epicstaff_plugin.runtime import RuntimeConfig
+from epicstaff_plugin.serve import build_app
+from epicstaff_plugin.testing import HookSigner, write_runtime_file
 
 SAMPLE = REPO_ROOT / "plugin-samples" / "weather"
 MIGRATIONS = sorted((SAMPLE / "database" / "migrations").glob("*.sql"))

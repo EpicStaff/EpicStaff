@@ -6,13 +6,13 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import idna
-from epicstaff_store.contracts.market import (
+from epicstaff_plugin.contracts.market import (
     MARKET_PATH_PROBLEM,
     SIGNATURE_SUFFIX,
     MarketFile,
     MarketPath,
 )
-from epicstaff_store.problems import Problem
+from epicstaff_plugin.problems import Problem
 from pydantic import TypeAdapter, ValidationError
 
 from plugins.exceptions import MarketError

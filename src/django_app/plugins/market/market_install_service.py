@@ -21,9 +21,9 @@ import time
 from typing import BinaryIO
 
 from django.utils import timezone
-from epicstaff_store.contracts.market import IndexPlugin
-from epicstaff_store.contracts.versions import is_newer
-from epicstaff_store.problems import Problem, format_loc
+from epicstaff_plugin.contracts.market import IndexPlugin
+from epicstaff_plugin.contracts.versions import is_newer
+from epicstaff_plugin.problems import Problem, format_loc
 from pydantic import ValidationError
 from utils.exceptions import CustomAPIExeption
 

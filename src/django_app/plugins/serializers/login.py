@@ -8,8 +8,8 @@ always a protocol change and never silently ignored. Submitted values are never 
 import re
 
 from django.http import QueryDict
-from epicstaff_store.contracts.manifest import IDENTIFIER_PATTERN
-from epicstaff_store.problems import Problem
+from epicstaff_plugin.contracts.manifest import IDENTIFIER_PATTERN
+from epicstaff_plugin.problems import Problem
 from rest_framework import serializers
 
 from plugins.exceptions import InvalidAuthorizeRequestError, InvalidTokenRequestError

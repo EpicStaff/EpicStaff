@@ -2,7 +2,7 @@
 
 A plugin backend calls EpicStaff's API as the plugin's **service account** in an organization:
 to create flows, run them, store files, read who someone is. It does so alone, or **on behalf of**
-a person who is using the plugin. This page shows how, with `epicstaff_store.client`.
+a person who is using the plugin. This page shows how, with `epicstaff_plugin.client`.
 
 ## Service accounts and declared access
 
@@ -40,7 +40,7 @@ send it anywhere else.
 ## The client
 
 ```python
-from epicstaff_store.client import EpicStaffClient
+from epicstaff_plugin.client import EpicStaffClient
 
 epicstaff = EpicStaffClient()  # this process's runtime file; one per process
 acme = epicstaff.for_org(3)
@@ -151,9 +151,9 @@ Give the client an `httpx.MockTransport` and a runtime file with a key:
 
 ```python
 import httpx
-from epicstaff_store.client import EpicStaffClient
-from epicstaff_store.runtime import RuntimeConfig
-from epicstaff_store.testing import service_account_key, write_runtime_file
+from epicstaff_plugin.client import EpicStaffClient
+from epicstaff_plugin.runtime import RuntimeConfig
+from epicstaff_plugin.testing import service_account_key, write_runtime_file
 
 write_runtime_file(
     path,

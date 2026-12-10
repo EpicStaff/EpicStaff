@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
-from epicstaff_store.hooks import verify_hook_assertion
+from epicstaff_plugin.hooks import verify_hook_assertion
 from plugins.identity.signing_keys import PluginSigningKeyService
 from plugins.lifecycle.hook_job_service import RESULT_GRACE, HookJobService
 from plugins.lifecycle.suspension_service import SUSPENDED_BEFORE_HOOK_FINISHED, PluginSuspensionService

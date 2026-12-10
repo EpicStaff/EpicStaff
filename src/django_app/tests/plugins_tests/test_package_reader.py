@@ -85,7 +85,7 @@ def test_the_uncompressed_total_is_capped_while_streaming(monkeypatch):
 
 
 def test_a_single_file_is_capped(monkeypatch):
-    monkeypatch.setattr("epicstaff_store.package_layout.MAX_FILE_BYTES", len(APP_JS) - 1)
+    monkeypatch.setattr("epicstaff_plugin.package_layout.MAX_FILE_BYTES", len(APP_JS) - 1)
 
     assert "package.spa/assets/app.js" in _locs(build_package())
 
@@ -128,7 +128,7 @@ def test_more_than_two_thousand_spa_files_are_rejected():
 
 
 def test_the_spa_size_is_capped(monkeypatch):
-    monkeypatch.setattr("epicstaff_store.package_layout.MAX_SPA_BYTES", 10)
+    monkeypatch.setattr("epicstaff_plugin.package_layout.MAX_SPA_BYTES", 10)
 
     assert _messages(build_package()) == ["package.spa: holds more than 10 bytes"]
 

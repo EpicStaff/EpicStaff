@@ -7,9 +7,9 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from django.conf import settings
-from epicstaff_store.contracts.manifest import IDENTIFIER_PATTERN, SEMVER_PATTERN
-from epicstaff_store.package_layout import SPA_DIRECTORY
-from epicstaff_store.paths import path_problem
+from epicstaff_plugin.contracts.manifest import IDENTIFIER_PATTERN, SEMVER_PATTERN
+from epicstaff_plugin.package_layout import SPA_DIRECTORY
+from epicstaff_plugin.paths import path_problem
 
 CURRENT_LINK = "current"
 # nginx answers the plugin's SPA paths with the platform's maintenance page while this empty

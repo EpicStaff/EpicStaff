@@ -3,7 +3,7 @@
 # defines it (compose.yaml here extends that service: its image, command, init script and
 # pg_hba.conf), with random passwords, on a free loopback port. Then:
 #
-#   - runs every es_plugins and plugin_sdk test marked `postgres` against it, through
+#   - runs every es_plugins, plugin_sdk and store_cli test marked `postgres` against it, through
 #     ES_PLUGINS_TEST_PG_HOST, _PORT, _ADMIN_PASSWORD and _BACKUP_PASSWORD.
 #     ES_PLUGINS_TEST_ASG_MIGRATIONS_DIR is passed on when it is set; ASG's migrations are skipped
 #     without it;
@@ -20,7 +20,7 @@
 #
 # One `ok -` / `not ok -` line per check. Every run has a Compose project and container name of its
 # own, so runs never collide; it removes every container, volume and network it made.
-# Needs Docker, the es_plugins and plugin_sdk venvs (`make uv-sync svc=<service>`), and python3
+# Needs Docker, the es_plugins, plugin_sdk and store_cli venvs (`make uv-sync svc=<service>`), and python3
 # with PyYAML (scripts/envtool.py writes the env file the extended service needs).
 # Usage, from anywhere: bash src/plugins_db/lab/run.sh
 set -euo pipefail
@@ -118,7 +118,7 @@ if [ -n "${ES_PLUGINS_TEST_ASG_MIGRATIONS_DIR:-}" ]; then
 else
   echo "# ASG's migrations: skipped (ES_PLUGINS_TEST_ASG_MIGRATIONS_DIR is not set)"
 fi
-for service in es_plugins plugin_sdk; do
+for service in es_plugins plugin_sdk store_cli; do
   if ES_PLUGINS_TEST_PG_HOST=127.0.0.1 ES_PLUGINS_TEST_PG_PORT=$port \
     ES_PLUGINS_TEST_PG_ADMIN_PASSWORD=$PLUGINS_DB_ADMIN_PASSWORD \
     ES_PLUGINS_TEST_PG_BACKUP_PASSWORD=$PLUGINS_DB_BACKUP_PASSWORD \

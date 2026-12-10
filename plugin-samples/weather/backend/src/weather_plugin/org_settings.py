@@ -14,7 +14,7 @@ the admin is asked to delete it first.
 
 from typing import Any
 
-from epicstaff_store.client import EpicStaffApiError, OrgClient
+from epicstaff_plugin.client import EpicStaffApiError, OrgClient
 
 LLM_CONFIG_NAME = "Weather summaries"
 SECRET_NAME = "Weather · LLM key"

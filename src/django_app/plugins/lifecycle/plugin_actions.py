@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import get_args
 
-from epicstaff_store.contracts.versions import is_newer
+from epicstaff_plugin.contracts.versions import is_newer
 from src.shared.models.plugin_nodes import RestoreStep
 from utils.exceptions import CustomAPIExeption
 

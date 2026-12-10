@@ -1,4 +1,4 @@
-from epicstaff_store.contracts.manifest import MAX_HOOK_TIMEOUT_SECONDS, PluginManifest
+from epicstaff_plugin.contracts.manifest import MAX_HOOK_TIMEOUT_SECONDS, PluginManifest
 
 
 def hook_timeout_seconds(manifest: PluginManifest, kind: str) -> int:

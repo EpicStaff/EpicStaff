@@ -131,7 +131,7 @@ def test_approval_checks_the_menu_icons_of_the_stored_file_again(superadmin_clie
     # The cap is read when a package is checked, so lowering it after the upload shows whether
     # the approval checks the menu icons of the stored file again.
     lowered_cap = len(MENU_ICON_SVG) - 1
-    monkeypatch.setattr("epicstaff_store.package_layout.MAX_NAVIGATION_ICON_BYTES", lowered_cap)
+    monkeypatch.setattr("epicstaff_plugin.package_layout.MAX_NAVIGATION_ICON_BYTES", lowered_cap)
 
     response = superadmin_client.post(
         f"{PACKAGES_URL}{review['id']}/approve/", {"untrusted_acknowledged": True}, format="json"

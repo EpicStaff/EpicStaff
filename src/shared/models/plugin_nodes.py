@@ -12,7 +12,7 @@ that adds a field does not break an older one:
 Pydantic applies the per-call `extra` to every nested model.
 
 This module is deliberately not exported from `shared.models`: it depends on the
-`epicstaff-store` SDK (the runtime file model), which only django_app and es_plugins
+`epicstaff-plugin` SDK (the runtime file model), which only django_app and es_plugins
 install.
 """
 
@@ -21,19 +21,19 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
 
-from epicstaff_store.contracts.hook_api import (
+from epicstaff_plugin.contracts.hook_api import (
     MAX_HOOK_ASSERTION_LENGTH,
     MAX_HOOK_BODY_BYTES,
     MAX_HOOK_ERROR_MESSAGE_LENGTH,
     HookKind,
 )
-from epicstaff_store.contracts.manifest import (
+from epicstaff_plugin.contracts.manifest import (
     MAX_HOOK_TIMEOUT_SECONDS,
     MAX_OUTBOUND_HOSTS,
     OUTBOUND_HOST_PATTERN,
 )
-from epicstaff_store.contracts.runtime import RuntimeFile
-from epicstaff_store.package_layout import MAX_MIGRATION_NAME_LENGTH, MIGRATION_NAME_PATTERN
+from epicstaff_plugin.contracts.runtime import RuntimeFile
+from epicstaff_plugin.package_layout import MAX_MIGRATION_NAME_LENGTH, MIGRATION_NAME_PATTERN
 from pydantic import (
     AwareDatetime,
     BaseModel,

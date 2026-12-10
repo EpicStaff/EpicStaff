@@ -6,7 +6,7 @@ open a plugin is exactly a role the matrix shows with View.
 
 from collections.abc import Iterable
 
-from epicstaff_store.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.manifest import PluginManifest
 from rbac.access.bitmask import bitmask_to_actions
 from rbac.models import Role
 from rbac.models.enums import BuiltInRole

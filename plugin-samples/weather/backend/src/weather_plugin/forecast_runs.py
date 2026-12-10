@@ -7,7 +7,7 @@ kept for 7 days: the hourly purge (`weather_plugin.retention`) deletes older one
 
 from typing import Annotated, Any, Literal
 
-from epicstaff_store.client import FlowSession
+from epicstaff_plugin.client import FlowSession
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 
 from weather_plugin.database import WeatherDatabase

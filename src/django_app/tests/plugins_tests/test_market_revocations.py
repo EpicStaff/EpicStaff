@@ -12,9 +12,9 @@ from django.core import mail
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from epicstaff_store import market_folder
-from epicstaff_store.market_folder import RevocationRequest
-from epicstaff_store.signing import generate_secret_key
+from epicstaff_plugin import market_folder
+from epicstaff_plugin.market_folder import RevocationRequest
+from epicstaff_plugin.signing import generate_secret_key
 from plugins.market.market_revocation_alert import MarketRevocationAlert
 from plugins.market.market_sync_job import MarketSyncJob
 from plugins.models import GrantState, MarketSource, Plugin, PluginGrant, PluginRevocationNotice, PluginState

@@ -15,10 +15,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
-from epicstaff_store.contracts.hook_api import HookRequest, encode_hook_body
-from epicstaff_store.package_layout import PackageFile, build_contents
-from epicstaff_store.signing import SecretKey, sign_package
-from epicstaff_store.testing import ContextSigner
+from epicstaff_plugin.contracts.hook_api import HookRequest, encode_hook_body
+from epicstaff_plugin.package_layout import PackageFile, build_contents
+from epicstaff_plugin.signing import SecretKey, sign_package
+from epicstaff_plugin.testing import ContextSigner
 from src.shared.models.plugin_nodes import (
     DesiredPlacement,
     DesiredRemoval,
@@ -104,7 +104,7 @@ def backend_wheels(directory: Path) -> list[Path]:
     """Stand-ins for the two distributions every plugin lock must pin."""
     return [
         make_wheel(directory, "uvicorn", "0.52.3"),
-        make_wheel(directory, "epicstaff-store", "0.1.0"),
+        make_wheel(directory, "epicstaff-plugin", "0.1.0"),
     ]
 
 

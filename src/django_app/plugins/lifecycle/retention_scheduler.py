@@ -26,7 +26,7 @@ _owner_lock: FileLock | None = None
 
 
 def _lock_path() -> Path:
-    return Path(tempfile.gettempdir()) / "epicstaff_store_retention.lock"
+    return Path(tempfile.gettempdir()) / "epicstaff_plugin_retention.lock"
 
 
 def run_retention_tick() -> None:

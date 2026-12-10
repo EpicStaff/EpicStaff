@@ -8,8 +8,8 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from epicstaff_store.contracts.market import IndexPlugin
-from epicstaff_store.signing import generate_secret_key
+from epicstaff_plugin.contracts.market import IndexPlugin
+from epicstaff_plugin.signing import generate_secret_key
 from plugins.market.market_updates import MarketUpdate, market_update_of, newest_update
 from plugins.models import (
     GrantState,

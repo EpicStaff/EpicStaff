@@ -6,8 +6,8 @@ once (`lock_concurrency`)."""
 import pytest
 from django.db import transaction
 from django.utils import timezone
-from epicstaff_store.contracts.market import MarketDocument
-from epicstaff_store.signing import generate_secret_key
+from epicstaff_plugin.contracts.market import MarketDocument
+from epicstaff_plugin.signing import generate_secret_key
 from plugins.exceptions import MarketError
 from plugins.market import market_source_keys
 from plugins.market.market_source_keys import MarketSourceKeys

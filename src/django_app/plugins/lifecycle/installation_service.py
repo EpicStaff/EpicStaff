@@ -7,9 +7,9 @@ from typing import BinaryIO
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from epicstaff_store.contracts.manifest import PluginManifest
-from epicstaff_store.package_layout import PackageArchive, icon_media_type_of
-from epicstaff_store.problems import MANIFEST_LOC, Problem
+from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.package_layout import PackageArchive, icon_media_type_of
+from epicstaff_plugin.problems import MANIFEST_LOC, Problem
 from utils.logger import logger
 
 from plugins.access.declared_access import declared_access_problems

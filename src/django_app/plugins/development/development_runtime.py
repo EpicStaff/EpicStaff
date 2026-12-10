@@ -8,7 +8,7 @@ stored or logged; only the number of organizations it holds keys for is recorded
 """
 
 from django.db import transaction
-from epicstaff_store.contracts.runtime import RuntimeFile
+from epicstaff_plugin.contracts.runtime import RuntimeFile
 
 from plugins.activity.recorder import ActivityRecorder
 from plugins.audit import log_development_runtime_file_issued

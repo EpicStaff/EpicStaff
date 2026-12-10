@@ -38,12 +38,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import psycopg
-from epicstaff_store.contracts.database import (
+from epicstaff_plugin.contracts.database import (
     MIGRATION_PLACEHOLDERS,
     MIGRATIONS_LEDGER_SCHEMA,
     MIGRATIONS_LEDGER_TABLE,
 )
-from epicstaff_store.package_layout import MAX_MIGRATION_NAME_LENGTH
+from epicstaff_plugin.package_layout import MAX_MIGRATION_NAME_LENGTH
 from loguru import logger
 from psycopg import sql
 from psycopg.pq import TransactionStatus

@@ -1,0 +1,91 @@
+[project]
+name = "epicstaff-store"
+version = "0.1.0"
+description = "The command-line tool and terminal UI to build, sign and publish EpicStaff plugins."
+authors = [{ name = "EpicStaff" }]
+# A tool on a plugin author's machine: the Pythons a plugin backend may use, as epicstaff-plugin.
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    # Contracts, package rules and signatures. 0.x: a minor release of the library may change
+    # what the tool relies on, so the tool accepts only the minor it was built with.
+    "epicstaff-plugin>=0.1.0,<0.2",
+    # The market service client (epicstaff_store.cli.market_service).
+    "httpx>=0.28,<1",
+    "packaging>=24",
+    "pydantic>=2.13,<3",
+]
+
+[project.optional-dependencies]
+# The terminal UI the bare `epicstaff-store` opens. Optional: the commands run without it, and
+# only `epicstaff_store.tui` imports Textual, on first use.
+tui = ["textual>=8.2,<9"]
+
+[project.scripts]
+epicstaff-store = "epicstaff_store.cli.main:run"
+
+[dependency-groups]
+dev = [
+    "pytest==8.4.2",
+    # `pack --download-wheels` runs pip, which a uv-made environment does not have.
+    "pip==26.0.1",
+    # `epicstaff-store dev` serves the Weather sample backend with a real `epicstaff_plugin.serve`
+    # in the tests, at the versions the other services ship (the shared dependency floor).
+    "anyio==4.14.2",
+    "fastapi==0.141.1",
+    "h11==0.16.0",
+    "idna==3.18",
+    "starlette==1.6.0",
+    "uvicorn==0.52.3",
+    # The `postgres` tests run `epicstaff-store dev --apply-migrations` against a real
+    # PostgreSQL, with the driver and pool django_app ships.
+    "psycopg[binary,pool]==3.3.4",
+    "psycopg-pool==3.3.3",
+    # The market tests check the files `epicstaff-store market` writes against the published
+    # JSON Schemas, with the validator django_app ships.
+    "jsonschema==4.25.1",
+    # The terminal UI's tests drive it headless with Textual's pilot (the `tui` extra).
+    "textual==8.2.8",
+]
+# The versions django_app ships, transitive ones included: django_app's tests install this tool
+# too, so a newer version in this lock would raise the shared dependency floor
+# (.github/dependency-floor.toml) and add a second copy of the package to THIRD-PARTY-NOTICES.md.
+django-app-versions = [
+    "annotated-types==0.8.0",
+    "anyio==4.14.2",
+    # django_app ships 2025.11.12, held below the floor by a recorded exception (miniopy-async);
+    # the floor version, which es_plugins ships with the same httpx, needs no exception here.
+    "certifi==2026.10.23",
+    "cffi==2.1.1",
+    "cryptography==50.0.1",
+    "h11==0.16.0",
+    "httpcore==1.0.9",
+    "httpx==0.28.1",
+    "idna==3.18",
+    "packaging==26.3",
+    "pycparser==3.0",
+    "pydantic-core==2.46.4",
+    "pydantic==2.13.4",
+    "pyjwt==2.15.1",
+    "typing-extensions==4.16.0",
+    "typing-inspection==0.4.4",
+]
+
+[tool.uv.sources]
+# This checkout's library while developing; the published wheel names the version range above.
+epicstaff-plugin = { path = "../plugin_sdk", editable = true }
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The runtime library's test helpers (plugin_fixtures, package_helpers) and its signed fixtures,
+# shared rather than copied: this tool's tests build on the same plugin sources and keys.
+pythonpath = ["../plugin_sdk/tests"]
+markers = [
+    "postgres: needs a plugins_db server (ES_PLUGINS_TEST_PG_HOST, _PORT, _ADMIN_PASSWORD; src/plugins_db/lab/run.sh); skipped otherwise",
+]

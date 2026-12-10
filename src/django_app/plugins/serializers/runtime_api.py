@@ -5,8 +5,8 @@ definition of them, so EpicStaff cannot answer with a shape the SDK does not rea
 lookup body is a DRF serializer, for EpicStaff's usual 400 `invalid`.
 """
 
-from epicstaff_store.contracts.gateway_context import PluginIdentity
-from epicstaff_store.contracts.service_account_api import (
+from epicstaff_plugin.contracts.gateway_context import PluginIdentity
+from epicstaff_plugin.contracts.service_account_api import (
     MAX_PEOPLE_LOOKUP,
     MAX_USER_ID,
     OrganizationRef,

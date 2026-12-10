@@ -3,7 +3,7 @@
 Checked at upload, before anything is stored, and again at the approval that starts the
 upgrade, against the state at that moment. The version must be newer than the latest approved
 version (the open upgrade's target, else the current package's), by SemVer precedence with
-build metadata ignored (`epicstaff_store.contracts.versions`). Then each of `UPGRADE_RULES`
+build metadata ignored (`epicstaff_plugin.contracts.versions`). Then each of `UPGRADE_RULES`
 looks for changes an upgrade cannot carry, against both the running package and the latest
 approved one.
 
@@ -14,9 +14,9 @@ Adding a rule: a function of `UPGRADE_RULES` returning problems located under `m
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from epicstaff_store.contracts.manifest import PluginManifest
-from epicstaff_store.contracts.versions import is_newer
-from epicstaff_store.problems import Problem
+from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.versions import is_newer
+from epicstaff_plugin.problems import Problem
 
 from plugins.exceptions import PluginUpgradeUnavailableError, PluginVersionNotNewerError
 from plugins.lifecycle.open_upgrades import latest_approved_package, open_upgrade_of

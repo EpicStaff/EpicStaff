@@ -44,8 +44,8 @@ database with it.
 Register one async function that takes the request alone:
 
 ```python
-from epicstaff_store.contracts.hook_api import HookRequest
-from epicstaff_store.hooks import hook_registry
+from epicstaff_plugin.contracts.hook_api import HookRequest
+from epicstaff_plugin.hooks import hook_registry
 
 
 @hook_registry.on_org_removed
@@ -131,15 +131,15 @@ database and files are deleted with it.
 
 ## 7. Test it
 
-`epicstaff_store.testing.HookSigner` signs hook calls as EpicStaff does. Call the hook for an
+`epicstaff_plugin.testing.HookSigner` signs hook calls as EpicStaff does. Call the hook for an
 organization your runtime file has no service account for, as EpicStaff will. Here the app's
 lifespan opens a test database that your migrations set up (`test_database_url`, a fixture of
 your own):
 
 ```python
-from epicstaff_store.runtime import RuntimeConfig
-from epicstaff_store.serve import build_app
-from epicstaff_store.testing import ContextSigner, HookSigner, write_runtime_file
+from epicstaff_plugin.runtime import RuntimeConfig
+from epicstaff_plugin.serve import build_app
+from epicstaff_plugin.testing import ContextSigner, HookSigner, write_runtime_file
 from fastapi.testclient import TestClient
 from weather_plugin.app import app
 

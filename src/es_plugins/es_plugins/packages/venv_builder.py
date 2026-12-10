@@ -45,12 +45,12 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from epicstaff_store.problems import PackageProblemsError
-from epicstaff_store.requirements_lock import parse_requirements_lock
+from epicstaff_plugin.problems import PackageProblemsError
+from epicstaff_plugin.requirements_lock import parse_requirements_lock
 
 from es_plugins.packages.wheel_tag_check import check_wheel_tags
 
-SOURCE_PATH_FILE_NAME = "epicstaff-store-source.pth"
+SOURCE_PATH_FILE_NAME = "epicstaff-plugin-source.pth"
 MARKER_FILE_NAME = ".es_plugins-venv.json"
 PIP_TIMEOUT_SECONDS = 15 * 60
 _VENV_TIMEOUT_SECONDS = 5 * 60

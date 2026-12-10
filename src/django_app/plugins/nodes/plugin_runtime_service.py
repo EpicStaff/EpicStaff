@@ -7,7 +7,7 @@ from datetime import timedelta
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-from epicstaff_store.contracts.manifest import OutboundHost
+from epicstaff_plugin.contracts.manifest import OutboundHost
 
 from plugins.activity.recorder import ActivityRecorder
 from plugins.audit import log_restart

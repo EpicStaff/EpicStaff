@@ -6,7 +6,7 @@ the client shows plain fields as text and renders Markdown with its own sanitize
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
-from epicstaff_store.contracts.market import (
+from epicstaff_plugin.contracts.market import (
     BUILD_ORIGINS,
     CHANNELS,
     SLUG_PATTERN,

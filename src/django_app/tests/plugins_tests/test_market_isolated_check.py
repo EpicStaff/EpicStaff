@@ -15,7 +15,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from epicstaff_store.signing import generate_secret_key
+from epicstaff_plugin.signing import generate_secret_key
 from plugins.exceptions import MarketError
 from plugins.market.market_check_child import MAX_PINNED_KEYS
 from plugins.market.market_fetcher import FetchedMarketFile
@@ -167,7 +167,7 @@ def test_the_child_runs_isolated_with_only_path_and_lang(tmp_path, market, marke
         import importlib.util, json
         sys.stdin.buffer.read()
         found = {{name: importlib.util.find_spec(name) is not None
-                 for name in ("epicstaff_store", "plugins", "django_app", "tables", "rbac")}}
+                 for name in ("epicstaff_plugin", "plugins", "django_app", "tables", "rbac")}}
         with open({str(report)!r}, "w") as file:
             json.dump({{"environment": sorted(os.environ), "isolated": sys.flags.isolated,
                        "found": found, "path": sys.path, "cwd": os.getcwd()}}, file)
@@ -181,7 +181,7 @@ def test_the_child_runs_isolated_with_only_path_and_lang(tmp_path, market, marke
     assert [name for name in seen["environment"] if name != "__CF_USER_TEXT_ENCODING"] == ["LANG", "PATH"]
     assert seen["isolated"] == 1
     assert seen["found"] == {
-        "epicstaff_store": True,
+        "epicstaff_plugin": True,
         "plugins": False,
         "django_app": False,
         "tables": False,
@@ -193,7 +193,7 @@ def test_the_child_runs_isolated_with_only_path_and_lang(tmp_path, market, marke
 
 def test_the_real_child_script_imports_without_django_app_on_its_path(tmp_path):
     report = tmp_path / "report.json"
-    # The real child's own imports (epicstaff_store) run under the parent's flags and
+    # The real child's own imports (epicstaff_plugin) run under the parent's flags and
     # environment, from where it lies inside django_app.
     probe = _script(
         tmp_path,
@@ -201,14 +201,14 @@ def test_the_real_child_script_imports_without_django_app_on_its_path(tmp_path):
         sys.stdin.buffer.read()
         with open({str(report)!r}, "w") as file:
             file.write(str(sorted(name for name in sys.modules if name.split(".")[0] in
-                                  ("plugins", "django", "django_app", "tables", "epicstaff_store"))))
+                                  ("plugins", "django", "django_app", "tables", "epicstaff_plugin"))))
         """,
     )
 
     IsolatedMarketCheck(child_script=probe).check({}, [])
 
     imported = report.read_text()
-    assert "'epicstaff_store.market_signing'" in imported
+    assert "'epicstaff_plugin.market_signing'" in imported
     assert "'plugins" not in imported and "'django" not in imported and "'tables" not in imported
 
 

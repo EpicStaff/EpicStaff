@@ -67,7 +67,7 @@ what an earlier version made to this version
 (`plugin-samples/weather/backend/src/weather_plugin/forecast_flow.py` gives the forecast flow
 this version's description and code). Treat `null` as a fresh install.
 
-Compare versions with `epicstaff_store.versions`, never as text: `"0.10.0"` is newer than
+Compare versions with `epicstaff_plugin.versions`, never as text: `"0.10.0"` is newer than
 `"0.9.0"`, and `"0.7.0-rc.1"` is older than `"0.7.0"`. The sample keeps the version that last
 changed its flow in one constant, `FLOW_VERSION`, and skips organizations already at it or later.
 
@@ -104,16 +104,16 @@ and the plugin shows "Needs attention". The SuperAdmin can then:
 
 ## 8. Test it
 
-`epicstaff_store.testing.HookSigner` signs hook calls as EpicStaff does, and an
+`epicstaff_plugin.testing.HookSigner` signs hook calls as EpicStaff does, and an
 `httpx.MockTransport` stands in for EpicStaff's API. Give the organization the `upgrading` grant
 state, as EpicStaff does while the hook runs:
 
 ```python
 import httpx
-from epicstaff_store.client import EpicStaffClient
-from epicstaff_store.runtime import RuntimeConfig
-from epicstaff_store.serve import build_app
-from epicstaff_store.testing import (
+from epicstaff_plugin.client import EpicStaffClient
+from epicstaff_plugin.runtime import RuntimeConfig
+from epicstaff_plugin.serve import build_app
+from epicstaff_plugin.testing import (
     ContextSigner,
     HookSigner,
     service_account_key,

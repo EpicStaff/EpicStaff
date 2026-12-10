@@ -21,10 +21,10 @@ Scripts that wheels put in the environment's `bin/` start the environment's own 
 that fails leaves no environment behind. The node puts `backend/src` on the environment's import path, and starts:
 
 ```
-<venv>/bin/python -I -m epicstaff_store.serve
+<venv>/bin/python -I -m epicstaff_plugin.serve
 ```
 
-`epicstaff_store.serve` reads the runtime file, imports the ASGI app the manifest's
+`epicstaff_plugin.serve` reads the runtime file, imports the ASGI app the manifest's
 `backend.entrypoint` names, and serves it with uvicorn: one worker, no `Server` header, proxy
 headers ignored, lifespan events on (an app that does not handle them fails to start). Importing
 the entrypoint module registers your [hook](hook-api.md) handlers. In front of your app it puts
@@ -73,7 +73,7 @@ made through a 32-bit ABI. So do `unshare`, `setns`, `keyctl`, `add_key`, `reque
 `memfd_create` and `memfd_secret` answer `ENOSYS` too, as on a kernel without them: put such data
 in a file under your TMPDIR, where it counts against your disk cap.
 
-So your lock must pin `uvicorn` and `epicstaff-store` (upload refuses a lock without them), and
+So your lock must pin `uvicorn` and `epicstaff-plugin` (upload refuses a lock without them), and
 your app must be an ASGI app: FastAPI, Starlette, Litestar, Django's ASGI handler and so on.
 uvicorn is installed as your lock pins it; WebSockets need a WebSocket library in the lock
 (`websockets` or `wsproto`), as uvicorn's own documentation describes.
@@ -119,7 +119,7 @@ child process gets all of it unless you start it with a smaller one.
 ## Runtime file
 
 A JSON document at `EPICSTAFF_PLUGIN_RUNTIME_FILE`, readable only by the plugin's user (mode
-0400). Its model is `epicstaff_store.contracts.runtime.RuntimeFile`.
+0400). Its model is `epicstaff_plugin.contracts.runtime.RuntimeFile`.
 
 ```json
 {
@@ -237,7 +237,7 @@ Hence two rules:
   the password on one). Pass secrets in environment variables of the child or in files under
   `HOME`.
 - **Trust a request only through its gateway context or hook assertion.** Another plugin can
-  call your port directly, but it can forge neither: `epicstaff_store.serve` refuses every
+  call your port directly, but it can forge neither: `epicstaff_plugin.serve` refuses every
   request without a valid one, which is why it cannot be turned off.
 
 ## Limits
@@ -260,7 +260,7 @@ differs from the plugin node:
 
 | | On the plugin node | A development backend |
 |---|---|---|
-| Started by | The node: `python -I -m epicstaff_store.serve` | You: `epicstaff-store dev`, which composes the same app |
+| Started by | The node: `python -I -m epicstaff_plugin.serve` | You: `epicstaff-store dev`, which composes the same app |
 | Listens on | The socket the node hands it on `PORT` | `--host` and `--port`, which it binds itself (`127.0.0.1:8001` by default); EpicStaff reaches it at `host.docker.internal:<port>` |
 | Requests | Every request to the plugin's `/api/` | The same, while the backend port is set on the plugin's Development tab |
 | Hooks | Run here | Still run on the installed version on the node, which keeps running |

@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import httpx
-from epicstaff_store.contracts.hook_api import (
+from epicstaff_plugin.contracts.hook_api import (
     HOOK_HEADER,
     HOOK_PATHS,
     MAX_HOOK_ERROR_MESSAGE_LENGTH,

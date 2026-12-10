@@ -6,9 +6,9 @@ import hashlib
 
 import pytest
 
-from conftest import ICON_SVG
-from epicstaff_store.contracts.market import MediaReference
-from epicstaff_store.market_media import media_problem, media_type_of
+from plugin_fixtures import ICON_SVG
+from epicstaff_plugin.contracts.market import MediaReference
+from epicstaff_plugin.market_media import media_problem, media_type_of
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 24

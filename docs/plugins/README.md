@@ -47,16 +47,18 @@ EpicStaff refuses to start with it anywhere else ([Local development](how-to/loc
 The plugin tools are not on PyPI or npm yet. Take them from an EpicStaff checkout at the version
 your deployment runs:
 
-- **The Python SDK and the `epicstaff-store` command**, in `src/plugin_sdk`: run the command with
-  `uv run --frozen --project src/plugin_sdk epicstaff-store`, or install it with
-  `uv tool install ./src/plugin_sdk` ([Command-line tool](reference/cli.md)). Your backend gets the
-  SDK as a wheel you build with `uv build --project src/plugin_sdk --wheel -o dist`, which
-  `pack --local-wheel` adds to the package
-  ([A plugin with a backend](how-to/sign-and-package.md#a-plugin-with-a-backend)).
+- **The `epicstaff-store` command**, in `src/store_cli`: run it with
+  `uv run --frozen --project src/store_cli epicstaff-store`, or install it with
+  `uv tool install ./src/store_cli` ([Command-line tool](reference/cli.md)).
+- **The Python SDK**, `epicstaff-plugin` (module `epicstaff_plugin`), in `src/plugin_sdk`: your
+  backend gets it as a wheel you build with `uv build --project src/plugin_sdk --wheel -o dist`,
+  which `pack --local-wheel` adds to the package
+  ([A plugin with a backend](how-to/sign-and-package.md#a-plugin-with-a-backend)). It holds no
+  command-line code: the tool is a separate install, and your package ships only the library.
 - **The JS SDK**, `@epicstaff/plugin-sdk`, in `plugin-sdk/`: build it with
   `npm --prefix plugin-sdk ci && npm --prefix plugin-sdk run build`, then either depend on the
   directory (`"@epicstaff/plugin-sdk": "file:<checkout>/plugin-sdk"`, as the Weather sample does)
-  or pack it once with `npm pack ./plugin-sdk` and install the `epicstaff-store-sdk-<version>.tgz`
+  or pack it once with `npm pack ./plugin-sdk` and install the `epicstaff-plugin-sdk-<version>.tgz`
   it writes ([JS SDK](reference/js-sdk.md)).
 
 You need Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 24.15 or later.
@@ -78,7 +80,7 @@ You need Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 
 | [Command-line tool](reference/cli.md) | Every `epicstaff-store` command, option, exit code and output, `dev` and `market` included |
 | [Trust and signing](explanation/trust-and-signing.md) | What Trusted and Untrusted mean, how signatures are checked, key ids and fingerprints, market keys |
 | [Give people permissions](how-to/user-permissions.md) | `user_permissions`, built-in role defaults, custom roles in the Roles matrix and their ceiling |
-| [Python SDK](reference/python-sdk.md) | `epicstaff-store` for backends: serving, the context check, the runtime configuration, testing |
+| [Python SDK](reference/python-sdk.md) | `epicstaff-plugin` for backends: serving, the context check, the runtime configuration, testing |
 | [Runtime](reference/runtime.md) | How a backend runs: environment, runtime file, file system, what other plugins can see |
 | [Plugin database](reference/database.md) | The database a backend gets: when it is set up, its names, roles and grants, the environment, limits, the migration ledger |
 | [Write database migrations](how-to/database-migrations.md) | SQL migrations in the package, role placeholders, keeping organizations apart with row-level security, testing them |

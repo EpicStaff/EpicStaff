@@ -1,12 +1,9 @@
-import json
-
 import pytest
 
-from epicstaff_store.cli.main import main
-from epicstaff_store.package_layout import read_package_file
-from epicstaff_store.problems import PackageProblemsError
-from epicstaff_store.requirements_lock import backend_lock_problems, lock_line, parse_requirements_lock
-from package_helpers import sample_files, write_archive, problem_text
+from epicstaff_plugin.package_layout import read_package_file
+from epicstaff_plugin.problems import PackageProblemsError
+from epicstaff_plugin.requirements_lock import backend_lock_problems, lock_line, parse_requirements_lock
+from package_helpers import sample_files, write_archive
 
 HASH_A = "a" * 64
 HASH_B = "b" * 64
@@ -20,7 +17,7 @@ UV_LOCK = f"""\
 colorama==0.4.6 ; sys_platform == 'win32' \\
     --hash=sha256:{HASH_A}
     # via click
-epicstaff-store==0.1.0 --hash=sha256:{HASH_B}
+epicstaff-plugin==0.1.0 --hash=sha256:{HASH_B}
 Uvicorn[standard]==0.52.3 \\
     --hash=sha256:{HASH_B} \\
     --hash=sha256:{HASH_C}
@@ -35,7 +32,7 @@ def test_a_lock_written_by_uv_is_read():
 
     assert [(pin.name, str(pin.version), pin.sha256, pin.line_number) for pin in lock.requirements] == [
         ("colorama", "0.4.6", (HASH_A,), 3),
-        ("epicstaff-store", "0.1.0", (HASH_B,), 6),
+        ("epicstaff-plugin", "0.1.0", (HASH_B,), 6),
         ("uvicorn", "0.52.3", (HASH_B, HASH_C), 7),
     ]
     colorama = lock.pins("Colorama")[0]
@@ -120,7 +117,7 @@ def test_a_coding_word_in_a_comment_after_the_first_two_lines_is_harmless():
 def test_the_canonical_text_is_one_plain_line_per_pin():
     assert parse_requirements_lock(UV_LOCK).canonical_text() == (
         f'colorama==0.4.6 ; sys_platform == "win32" --hash=sha256:{HASH_A}\n'
-        f"epicstaff-store==0.1.0 --hash=sha256:{HASH_B}\n"
+        f"epicstaff-plugin==0.1.0 --hash=sha256:{HASH_B}\n"
         f"uvicorn[standard]==0.52.3 --hash=sha256:{HASH_B} --hash=sha256:{HASH_C}\n"
     )
 
@@ -147,7 +144,7 @@ def test_the_canonical_text_sorts_extras():
 
 
 def test_lock_line_pins_a_wheel_by_its_normalized_name():
-    assert lock_line("EpicStaff_Store", "0.1.0", HASH_A) == f"epicstaff-store==0.1.0 --hash=sha256:{HASH_A}"
+    assert lock_line("EpicStaff_Plugin", "0.1.0", HASH_A) == f"epicstaff-plugin==0.1.0 --hash=sha256:{HASH_A}"
 
 
 def test_a_backend_lock_must_pin_uvicorn_and_the_sdk():
@@ -156,7 +153,7 @@ def test_a_backend_lock_must_pin_uvicorn_and_the_sdk():
     messages = [problem.message for problem in backend_lock_problems(lock, [])]
 
     assert messages == [
-        "does not pin epicstaff-store, which every plugin backend needs",
+        "does not pin epicstaff-plugin, which every plugin backend needs",
         "does not pin uvicorn, which every plugin backend needs",
     ]
 
@@ -205,7 +202,7 @@ def test_an_uploaded_backend_package_passes_with_a_good_lock(tmp_path, manifest_
 
 
 def test_an_uploaded_backend_package_is_checked_against_its_lock(tmp_path, manifest_document):
-    lock = f"uvicorn==0.52.3\nepicstaff-store==0.1.0 --hash=sha256:{HASH_A}\n".encode()
+    lock = f"uvicorn==0.52.3\nepicstaff-plugin==0.1.0 --hash=sha256:{HASH_A}\n".encode()
     package = _backend_package(
         tmp_path, manifest_document, lock, {"backend/wheels/fastapi-0.141.1-py3-none-any.whl": b"wheel"}
     )
@@ -221,32 +218,5 @@ def test_an_uploaded_backend_package_is_checked_against_its_lock(tmp_path, manif
 def test_a_backend_package_whose_lock_misses_the_sdk_is_refused(tmp_path, manifest_document):
     lock = f"uvicorn==0.52.3 --hash=sha256:{HASH_A}\n".encode()
 
-    with pytest.raises(PackageProblemsError, match="does not pin epicstaff-store"):
+    with pytest.raises(PackageProblemsError, match="does not pin epicstaff-plugin"):
         read_package_file(_backend_package(tmp_path, manifest_document, lock))
-
-
-def _backend_source(plugin_source, lock):
-    source, spa = plugin_source
-    manifest = json.loads((source / "manifest.json").read_text())
-    (source / "manifest.json").write_text(json.dumps({**manifest, **BACKEND_MANIFEST_CHANGES}))
-    (source / "backend" / "src" / "weather_plugin").mkdir(parents=True)
-    (source / "backend" / "src" / "weather_plugin" / "app.py").write_text("app = None\n")
-    (source / "backend" / "requirements.lock").write_bytes(lock)
-    return source, spa
-
-
-def test_validating_a_source_without_the_sdk_pin_passes_with_a_note(plugin_source, capsys):
-    source, spa = _backend_source(plugin_source, f"uvicorn==0.52.3 --hash=sha256:{HASH_A}\n".encode())
-
-    assert main(["validate", str(source), "--spa-dir", str(spa)]) == 0
-    assert (
-        "! backend/requirements.lock does not pin epicstaff-store; pack with --local-wheel"
-        in capsys.readouterr().out
-    )
-
-
-def test_validating_a_source_with_a_bad_lock_fails(plugin_source, capsys):
-    source, spa = _backend_source(plugin_source, b"uvicorn>=0.52\n")
-
-    assert main(["validate", str(source), "--spa-dir", str(spa), "--json"]) == 1
-    assert "package.backend/requirements.lock: line 1: uvicorn must be pinned" in problem_text(capsys)

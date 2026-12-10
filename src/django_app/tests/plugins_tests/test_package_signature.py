@@ -3,7 +3,7 @@
 import base64
 
 import pytest
-from epicstaff_store.signing import TrustedKey, generate_secret_key, sign_package
+from epicstaff_plugin.signing import TrustedKey, generate_secret_key, sign_package
 from plugins.exceptions import InvalidPluginError, InvalidSignatureError
 from plugins.models import SignatureStatus, Trust
 from plugins.packages.package_reader import read_uploaded_package

@@ -8,8 +8,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
-from epicstaff_store.contracts.gateway_context import Jwk, Jwks
-from epicstaff_store.contracts.hook_api import (
+from epicstaff_plugin.contracts.gateway_context import Jwk, Jwks
+from epicstaff_plugin.contracts.hook_api import (
     HOOK_ASSERTION_GRACE_SECONDS,
     HOOK_ASSERTION_TYPE,
     HOOK_KINDS,
@@ -29,9 +29,9 @@ from epicstaff_store.contracts.hook_api import (
     org_removed_retry_delay,
     upgrade_retry_delay,
 )
-from epicstaff_store.contracts.manifest import MAX_HOOK_TIMEOUT_SECONDS, Hooks, HookTimeouts
-from epicstaff_store.hooks import HookAssertionRejected, verify_hook_assertion
-from epicstaff_store.testing import ContextSigner, HookSigner
+from epicstaff_plugin.contracts.manifest import MAX_HOOK_TIMEOUT_SECONDS, Hooks, HookTimeouts
+from epicstaff_plugin.hooks import HookAssertionRejected, verify_hook_assertion
+from epicstaff_plugin.testing import ContextSigner, HookSigner
 
 ISSUER = "https://epicstaff.example.com"
 KID = "0123456789abcdef"

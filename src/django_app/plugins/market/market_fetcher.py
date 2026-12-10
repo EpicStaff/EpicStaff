@@ -31,7 +31,7 @@ from typing import BinaryIO, Self
 
 import httpcore
 import httpx
-from epicstaff_store.contracts.market import MAX_MARKET_SIGNATURE_BYTES, MarketFile, MarketFileKind
+from epicstaff_plugin.contracts.market import MAX_MARKET_SIGNATURE_BYTES, MarketFile, MarketFileKind
 
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError

@@ -6,7 +6,7 @@ import pytest
 from django.core import checks
 from django.core.management import call_command
 from django.core.management.base import SystemCheckError
-from epicstaff_store.signing import generate_secret_key
+from epicstaff_plugin.signing import generate_secret_key
 from plugins.checks import check_plugin_platform_settings
 
 from tests.plugins_tests.host_template_cases import ACCEPTED, REFUSED

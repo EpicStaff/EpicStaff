@@ -8,7 +8,7 @@ uninstalled its settings and limits stay editable, for a reinstall; once it is b
 they answer 409 `plugin_uninstalling`, and so does a restart while it is uninstalled.
 """
 
-from epicstaff_store.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.manifest import PluginManifest
 from rbac.identity.authentication import ApiKeyAuthentication, JwtAuthentication
 from rest_framework import status
 from rest_framework.response import Response

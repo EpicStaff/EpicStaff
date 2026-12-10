@@ -3,8 +3,8 @@ from functools import cached_property
 from django.conf import settings
 from django.db import models
 from django.db.models import BooleanField, Count, Exists, ExpressionWrapper, OuterRef, Prefetch, Q
-from epicstaff_store.contracts.manifest import PluginManifest
-from epicstaff_store.contracts.market import BUILD_ORIGINS, CHANNELS, SOURCE_VISIBILITIES
+from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.market import BUILD_ORIGINS, CHANNELS, SOURCE_VISIBILITIES
 
 from plugins.models.enums import GrantState, PluginState, ReviewState, SignatureStatus, Trust
 

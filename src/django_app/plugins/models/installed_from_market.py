@@ -5,7 +5,7 @@ Deployment-wide, like `Plugin`: only Superadmins see them.
 """
 
 from django.db import models
-from epicstaff_store.contracts.versions import version_key
+from epicstaff_plugin.contracts.versions import version_key
 
 from plugins.models.enums import AutomaticUpdateOutcome
 from plugins.models.plugin import MAX_MARKET_SOURCE_URL_LENGTH, Plugin

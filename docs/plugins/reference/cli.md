@@ -2,18 +2,19 @@
 
 `epicstaff-store` checks, packs and signs plugins, runs a plugin's backend on your machine
 against a local EpicStaff, builds a plugin market, and works with a market service as a developer
-or an administrator. It is part of the [Python SDK](python-sdk.md), in the EpicStaff
-repository at `src/plugin_sdk` (Python 3.12 or 3.13), and is not on an index yet:
+or an administrator. It is its own package, `epicstaff-store`, built on the
+[Python SDK](python-sdk.md), in the EpicStaff repository at `src/store_cli` (Python 3.12 or 3.13),
+and is not on an index yet:
 [Get the tools](../README.md#get-the-tools) says how to get it.
 
 From an EpicStaff checkout, run it through [uv](https://docs.astral.sh/uv/) without installing
 anything:
 
 ```bash
-uv run --frozen --project src/plugin_sdk epicstaff-store --help
+uv run --frozen --project src/store_cli epicstaff-store --help
 ```
 
-or install it once with `uv tool install ./src/plugin_sdk` and call `epicstaff-store` directly.
+or install it once with `uv tool install ./src/store_cli` and call `epicstaff-store` directly.
 `epicstaff-store dev` is the exception: it imports your backend, so it runs from your plugin's
 own virtual environment, where your backend's lock is installed
 ([Develop the backend on your machine](../how-to/local-development.md#develop-the-backend-on-your-machine)).
@@ -55,7 +56,7 @@ which adds [Textual](https://textual.textualize.io/). The plain install does not
 neither does a plugin backend:
 
 ```bash
-uv tool install './src/plugin_sdk[tui]'
+uv tool install './src/store_cli[tui]'
 ```
 
 The UI opens only when a person is at a terminal: standard input, output and error are all
@@ -240,7 +241,7 @@ the work pane, and `esc` closes it.
 
 - **Found by itself.** In a plugin folder, Pack finds the built app in `spa/dist` (when the
   manifest has an app) and, for a backend whose lock does not pin the SDK yet, the newest
-  `epicstaff_store-*.whl` in `dist/` of the folder, its parent or the current directory, for
+  `epicstaff_plugin-*.whl` in `dist/` of the folder, its parent or the current directory, for
   `--local-wheel`. It asks only for what it did not find.
 - **Remembered.** For each plugin folder, the UI keeps the market, the profile, the signing key
   path, the last package, whether the folder was validated, and the build you uploaded with the
@@ -407,7 +408,7 @@ The market service commands add their own and the market's codes:
 | `data.warnings[].code` | Command | Meaning |
 |---|---|---|
 | `spa_not_checked` | `validate` | The source has an app and no `--spa-dir` was given |
-| `sdk_not_pinned` | `validate` | `backend/requirements.lock` does not pin `epicstaff-store` yet |
+| `sdk_not_pinned` | `validate` | `backend/requirements.lock` does not pin `epicstaff-plugin` yet |
 | `spa_lock_missing` | `pack` | No `package-lock.json` for the app was found; a market blocks it |
 | `source_version_differs`, `public_paths_differ`, `lock_differs` | `dev` | The source, or this environment, differs from what EpicStaff installed |
 | `row_level_security_not_forced` | `dev` | Row-level security policies do not apply to this backend for the named tables |
@@ -477,7 +478,7 @@ runtime file is refused ([Keep secrets out of a package](../how-to/sign-and-pack
 | `✓ <id> <version> is valid (source)` | A source directory passed |
 | `✓ <id> <version> is valid (package, signed)` or `(package, unsigned)` | A package passed. Whether the signature is trusted is `verify`'s question |
 | `! the single-page app was not checked; pass the built app with --spa-dir` | A source with an `spa` section, without `--spa-dir` |
-| `! backend/requirements.lock does not pin epicstaff-store; pack with --local-wheel <epicstaff-store wheel> to add it` | A source whose lock does not pin the SDK yet. A package must pin it |
+| `! backend/requirements.lock does not pin epicstaff-plugin; pack with --local-wheel <epicstaff-plugin wheel> to add it` | A source whose lock does not pin the SDK yet. A package must pin it |
 | `✗ <target> — <n> problems`, then the problems by file | It breaks a rule, exit `1` |
 
 ## `epicstaff-store pack`
@@ -498,7 +499,7 @@ Usage: `epicstaff-store pack <source> --out <file> [--spa-dir <directory>] [--sp
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-store pack plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_store-0.1.0-py3-none-any.whl --key ~/keys/acme-plugins.key --out weather-0.7.0.esplugin
+epicstaff-store pack plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_plugin-0.1.0-py3-none-any.whl --key ~/keys/acme-plugins.key --out weather-0.7.0.esplugin
 ```
 
 It prints the [open-code notice](../README.md#before-you-start) first, then validates the source,
@@ -612,7 +613,7 @@ Usage: `epicstaff-store schema --out <file> [--json] [--no-input]`
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-uv run --frozen --project src/plugin_sdk epicstaff-store schema --out docs/plugins/reference/manifest.schema.json
+uv run --frozen --project src/store_cli epicstaff-store schema --out docs/plugins/reference/manifest.schema.json
 ```
 
 It prints `wrote <file>`. [`manifest.schema.json`](manifest.schema.json) is generated this way.
@@ -909,7 +910,7 @@ Usage: `epicstaff-store market schema --out-dir <directory> [--json] [--no-input
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-uv run --frozen --project src/plugin_sdk epicstaff-store market schema --out-dir docs/plugins/reference/market
+uv run --frozen --project src/store_cli epicstaff-store market schema --out-dir docs/plugins/reference/market
 ```
 
 It prints `wrote <file>` for each. The [published schemas](market-protocol.md) are generated this
@@ -3284,9 +3285,9 @@ epicstaff-store dev plugin-samples/weather --runtime-file ~/weather-dev/weather-
 
 ### What it runs
 
-It serves your backend exactly as the plugin node composes it, with `epicstaff_store.serve`'s
+It serves your backend exactly as the plugin node composes it, with `epicstaff_plugin.serve`'s
 `create_app()`: the health check, then the hook paths, then the gateway-context check, then your
-app ([Python SDK](python-sdk.md#epicstaff_storeserve)). Every request but the health check and
+app ([Python SDK](python-sdk.md#epicstaff_pluginserve)). Every request but the health check and
 the hook calls needs a gateway context EpicStaff signed, so the backend answers only what comes
 through EpicStaff's gateway. uvicorn runs it with one worker, proxy headers ignored, no `Server`
 header and lifespan events on. uvicorn is your backend's dependency, not the SDK's: install your

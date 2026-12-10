@@ -7,10 +7,10 @@ two documents differ only where they must: the keys and the API address.
 import hashlib
 
 from django.conf import settings
-from epicstaff_store.contracts.gateway_context import Jwks, PluginIdentity
-from epicstaff_store.contracts.manifest import PluginManifest
-from epicstaff_store.contracts.runtime import RUNTIME_FILE_FORMAT
-from epicstaff_store.json_documents import canonical_json
+from epicstaff_plugin.contracts.gateway_context import Jwks, PluginIdentity
+from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.runtime import RUNTIME_FILE_FORMAT
+from epicstaff_plugin.json_documents import canonical_json
 
 from plugins.identity.service_account_keys import MintedKey
 from plugins.models import Plugin

@@ -6,9 +6,9 @@ flow and the file as owned by Weather. Raising fails the hook with the exception
 and a SuperAdmin can retry it: every step looks up what an earlier attempt made first.
 """
 
-from epicstaff_store.client import EpicStaffApiError, OrgClient
-from epicstaff_store.contracts.hook_api import HookRequest
-from epicstaff_store.hooks import hook_registry
+from epicstaff_plugin.client import EpicStaffApiError, OrgClient
+from epicstaff_plugin.contracts.hook_api import HookRequest
+from epicstaff_plugin.hooks import hook_registry
 
 from weather_plugin.forecast_flow import ensure_forecast_flow
 

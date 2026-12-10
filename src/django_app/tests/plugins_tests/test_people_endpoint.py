@@ -1,7 +1,7 @@
 """`/api/plugin-runtime/`: what a plugin's backend learns about itself and about people."""
 
 import pytest
-from epicstaff_store.contracts.service_account_api import (
+from epicstaff_plugin.contracts.service_account_api import (
     PeopleLookupResponse,
     PluginPerson,
     ServiceAccountInfo,

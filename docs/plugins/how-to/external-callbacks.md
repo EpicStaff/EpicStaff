@@ -30,7 +30,7 @@ it in advance. Make that an address of your plugin, on its own origin:
 - **Never hard-code it.** The same package is installed on many deployments, each with its own
   `PLUGINS_HOST_TEMPLATE`, so your plugin's address differs on each. In the page, build it from `location.origin`. In the backend, build it
   from the runtime file's `public_url` (`runtime_config().public_url` in the
-  [Python SDK](../reference/python-sdk.md#epicstaff_storeruntime)), for example when your
+  [Python SDK](../reference/python-sdk.md#epicstaff_pluginruntime)), for example when your
   backend builds the provider's authorize URL itself. Read it when you need it; never store the
   address in your database or settings.
 - **Register the exact address** with the provider, once per deployment. Operators keep

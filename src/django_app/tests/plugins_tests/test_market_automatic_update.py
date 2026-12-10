@@ -15,7 +15,7 @@ from django.core import mail
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from epicstaff_store.signing import generate_secret_key
+from epicstaff_plugin.signing import generate_secret_key
 from plugins.market.automatic_market_updates import MAX_AUTOMATIC_UPDATES_PER_RUN, AutomaticMarketUpdates
 from plugins.exceptions import AutomaticUpdateSkippedError, UntrustedNotAcknowledgedError
 from plugins.lifecycle.installation_service import PluginInstallationService

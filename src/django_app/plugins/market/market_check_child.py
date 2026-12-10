@@ -3,7 +3,7 @@
 Started as `python -I market_check_child.py <cpu seconds> <memory bytes>` with only PATH and
 LANG in its environment: `-I` leaves this directory, the working directory and every PYTHON*
 variable off `sys.path`, so only the standard library and the installed packages
-(`epicstaff_store`) can be imported, never django_app or its settings, and no secret is in
+(`epicstaff_plugin`) can be imported, never django_app or its settings, and no secret is in
 reach. It sets its own limits before it reads any input; the parent cannot set them
 (`preexec_fn` is unsafe in its threaded process).
 
@@ -27,14 +27,14 @@ import os
 import resource
 import sys
 
-from epicstaff_store.contracts.market import (
+from epicstaff_plugin.contracts.market import (
     MARKET_FILE_KINDS,
     MARKET_FILES,
     MAX_MARKET_SIGNATURE_BYTES,
     MAX_SIGNING_KEYS,
 )
-from epicstaff_store.market_signing import read_market_file
-from epicstaff_store.signing import PublicKey, SignatureFormatError
+from epicstaff_plugin.market_signing import read_market_file
+from epicstaff_plugin.signing import PublicKey, SignatureFormatError
 
 EXIT_BAD_INPUT = 2
 EXIT_OUT_OF_MEMORY = 3

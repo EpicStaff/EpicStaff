@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from epicstaff_store.requirements_lock import parse_requirements_lock
+from epicstaff_plugin.requirements_lock import parse_requirements_lock
 
 from es_plugins.packages import venv_builder
 from es_plugins.packages.venv_builder import (

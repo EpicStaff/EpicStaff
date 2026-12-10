@@ -11,7 +11,7 @@ import json
 
 import pytest
 from django.utils import timezone
-from epicstaff_store.contracts.market import IndexPlugin
+from epicstaff_plugin.contracts.market import IndexPlugin
 from plugins.exceptions import MarketListingChangedError
 from plugins.market.market_install_service import MarketInstallService
 from plugins.market.market_sync_job import MarketSyncJob

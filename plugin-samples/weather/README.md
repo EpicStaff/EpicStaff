@@ -16,8 +16,8 @@ You need Python 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 24.15 or
 npm --prefix plugin-sdk ci && npm --prefix plugin-sdk run build
 npm --prefix plugin-samples/weather/spa ci && npm --prefix plugin-samples/weather/spa run build
 uv build --project src/plugin_sdk --wheel -o dist
-uv run --frozen --project src/plugin_sdk epicstaff-store pack plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_store-0.1.0-py3-none-any.whl --out weather-0.7.0.esplugin
-uv run --frozen --project src/plugin_sdk epicstaff-store validate weather-0.7.0.esplugin
+uv run --frozen --project src/store_cli epicstaff-store pack plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_plugin-0.1.0-py3-none-any.whl --out weather-0.7.0.esplugin
+uv run --frozen --project src/store_cli epicstaff-store validate weather-0.7.0.esplugin
 ```
 
 Add `--key <your secret key>` to `pack` to sign it
@@ -34,7 +34,7 @@ and point the installed Weather at them on its **Development** tab
 ```bash
 uv venv --python 3.13 plugin-samples/weather/.venv
 uv pip install --python plugin-samples/weather/.venv --require-hashes -r plugin-samples/weather/backend/requirements.lock
-uv pip install --python plugin-samples/weather/.venv --no-deps ./src/plugin_sdk
+uv pip install --python plugin-samples/weather/.venv --no-deps ./src/plugin_sdk ./src/store_cli
 source plugin-samples/weather/.venv/bin/activate
 epicstaff-store dev plugin-samples/weather --runtime-file ~/weather-dev/weather-development-runtime.json --port 8001 --database-url postgresql://weather_app:choose-a-password@127.0.0.1:5433/weather_development --apply-migrations
 ```

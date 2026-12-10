@@ -3,7 +3,7 @@ FROM python:3.12.10-slim@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5
 
 # Wheels only. UV_NO_BUILD=1 refuses to build source distributions, so no
 # sdist's setup.py / PEP 517 backend runs at install time, meaning resolving
-# never executes arbitrary Python code. foundation and epicstaff-store
+# never executes arbitrary Python code. foundation and epicstaff-plugin
 # (src/plugin_sdk) are the audited exceptions: first-party local path
 # dependencies with no wheel of their own, carved out via `no-binary-package`
 # in django_app's pyproject.toml [tool.uv]. Both are pure Python, so they still
@@ -29,7 +29,7 @@ ENV UV_NO_BUILD=1 \
 WORKDIR /app/src
 
 # Copy only dependency descriptors first (better layer caching).
-# foundation and epicstaff-store are local path dependencies, so their source
+# foundation and epicstaff-plugin are local path dependencies, so their source
 # must exist in the image before `uv sync` runs. pyproject.toml/uv.lock land
 # flattened at /app/src, so "../foundation" and "../plugin_sdk" in
 # [tool.uv.sources] resolve to /app/foundation and /app/plugin_sdk -- one level
@@ -38,7 +38,7 @@ WORKDIR /app/src
 COPY ./django_app/pyproject.toml ./django_app/uv.lock ./
 COPY ./foundation /app/foundation
 COPY ./plugin_sdk/pyproject.toml ./plugin_sdk/uv.lock /app/plugin_sdk/
-COPY ./plugin_sdk/epicstaff_store /app/plugin_sdk/epicstaff_store
+COPY ./plugin_sdk/epicstaff_plugin /app/plugin_sdk/epicstaff_plugin
 
 # Install dependencies into /app/src/.venv.
 # --all-groups is required: transitive-pins (and any other non-dev group) is

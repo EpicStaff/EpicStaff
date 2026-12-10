@@ -5,8 +5,8 @@ from collections import defaultdict
 from datetime import datetime
 
 from django.utils import timezone
-from epicstaff_store.contracts.manifest import PluginManifest
-from epicstaff_store.json_documents import canonical_json
+from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.json_documents import canonical_json
 from src.shared.models.plugin_nodes import (
     CONTRACT_FORMAT,
     DesiredHookJob,

@@ -2,7 +2,7 @@
 installation's.
 
 Provisioning adopts, and the removal drops, only what this installation created. The owner role
-carries the installation marker as its comment, `epicstaff-store-installation:<installation
+carries the installation marker as its comment, `epicstaff-plugin-installation:<installation
 id>`. Roles or a database of these names without the marker are probably left from another
 EpicStaff database; adopting them would show one organization's plugin data to another that got
 the same ids, and dropping them would delete another installation's data.
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import psycopg
 from src.shared.models.plugin_nodes import DesiredDatabase
 
-INSTALLATION_MARKER_PREFIX = "epicstaff-store-installation:"
+INSTALLATION_MARKER_PREFIX = "epicstaff-plugin-installation:"
 _OWNER_MARKER = (
     "SELECT d.description FROM pg_catalog.pg_shdescription d "
     "JOIN pg_catalog.pg_roles r ON r.oid = d.objoid "

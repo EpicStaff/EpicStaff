@@ -11,7 +11,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import clear_url_caches
 from django_redis import get_redis_connection
 from loguru import logger as loguru_logger
-from epicstaff_store.signing import generate_secret_key
+from epicstaff_plugin.signing import generate_secret_key
 from plugins.access.declared_access import package_declared_access_bits
 from plugins.development.development_host import development_host
 from plugins.development.development_targets import page_decision_cache

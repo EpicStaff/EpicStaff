@@ -4,10 +4,10 @@ import json
 import httpx
 import pytest
 
-from epicstaff_store.client import EpicStaffApiError, EpicStaffClient, ServiceAccountUnavailable
-from epicstaff_store.contracts.service_account_api import PluginPerson, ServiceAccountInfo
-from epicstaff_store.runtime import RuntimeConfig
-from epicstaff_store.testing import service_account_key, write_runtime_file
+from epicstaff_plugin.client import EpicStaffApiError, EpicStaffClient, ServiceAccountUnavailable
+from epicstaff_plugin.contracts.service_account_api import PluginPerson, ServiceAccountInfo
+from epicstaff_plugin.runtime import RuntimeConfig
+from epicstaff_plugin.testing import service_account_key, write_runtime_file
 
 ACME_KEY = service_account_key()
 API = "http://epicstaff-api:8081/api/"

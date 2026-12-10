@@ -3,8 +3,8 @@
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from epicstaff_store.market_signing import MarketFileError
-from epicstaff_store.problems import Problem
+from epicstaff_plugin.market_signing import MarketFileError
+from epicstaff_plugin.problems import Problem
 from rest_framework.exceptions import AuthenticationFailed
 from tables.services.run_admission import RunAdmissionRefusedError
 from utils.exceptions import CustomAPIExeption

@@ -7,10 +7,10 @@ import httpx
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from epicstaff_store.contracts.market import SkippedIndexEntry
-from epicstaff_store.market_signing import index_trusted_comment
-from epicstaff_store.problems import Problem
-from epicstaff_store.signing import generate_secret_key, sign
+from epicstaff_plugin.contracts.market import SkippedIndexEntry
+from epicstaff_plugin.market_signing import index_trusted_comment
+from epicstaff_plugin.problems import Problem
+from epicstaff_plugin.signing import generate_secret_key, sign
 from plugins.exceptions import MarketError
 from plugins.market.market_sync_service import MarketSyncService
 from plugins.models import MarketListing, MarketSource

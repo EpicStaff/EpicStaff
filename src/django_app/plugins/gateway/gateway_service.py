@@ -35,8 +35,8 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 from django.db import close_old_connections
-from epicstaff_store.contracts.gateway_context import ContextOrganization, ContextUser
-from epicstaff_store.contracts.manifest import PublicPath
+from epicstaff_plugin.contracts.gateway_context import ContextOrganization, ContextUser
+from epicstaff_plugin.contracts.manifest import PublicPath
 
 from plugins.development.development_host import development_host
 from plugins.development.development_mode import development_mode_on

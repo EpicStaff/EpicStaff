@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core import checks
-from epicstaff_store.signing import SignatureFormatError, parse_trusted_keys
+from epicstaff_plugin.signing import SignatureFormatError, parse_trusted_keys
 
 from plugins.configuration.grace_period import MAX_GRACE_PERIOD_DAYS, grace_period_days
 from plugins.configuration.host_template import (
