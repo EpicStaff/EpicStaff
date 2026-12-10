@@ -13,6 +13,7 @@ import { TokensOverTimeCardComponent } from '../../components/tokens-over-time-c
 import { DashboardTab } from '../../constants/dashboard-tabs';
 import { DashboardRunType } from '../../models/dashboard-filters.model';
 import { DashboardApiService } from '../../services/dashboard-api.service';
+import { DashboardCardColumnsService } from '../../services/dashboard-card-columns.service';
 import { DashboardExportService } from '../../services/dashboard-export.service';
 import { DashboardFiltersService } from '../../services/dashboard-filters.service';
 import { DashboardReportService } from '../../services/dashboard-report.service';
@@ -44,6 +45,7 @@ export class DashboardTokensTabComponent {
     private readonly api = inject(DashboardApiService);
     private readonly filtersService = inject(DashboardFiltersService);
     private readonly reportService = inject(DashboardReportService);
+    private readonly cardColumns = inject(DashboardCardColumnsService);
 
     protected readonly reportResource = this.reportService.resource;
     protected readonly report = this.reportService.report;
@@ -90,6 +92,9 @@ export class DashboardTokensTabComponent {
             range: this.filters(),
             flows: this.usage.value().flows.rows,
             sources: this.usage.value().sources.rows,
+            flowColumns: this.cardColumns.columns().flow,
+            sourceColumns: this.cardColumns.columns().source,
+            periodTotal: this.kpis()?.current.total ?? 0,
             knowledge: report.knowledge_usage,
         });
     });
