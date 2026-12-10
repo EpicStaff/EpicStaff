@@ -9,7 +9,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from agents.models import AgentDefinition
-from tables.models.realtime_models import (
+from realtime.models import (
     OpenAIRealtimeConfig,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
@@ -34,11 +34,11 @@ def _make_chat(org, connection_key):
 @pytest.fixture
 def revoked_chat_ids(monkeypatch):
     """Records the chats whose session credentials the endpoint revokes."""
-    from tables.views import model_view_sets
+    from storage_credentials.services.session_credential_service import session_credential_service
 
     revoked = []
     monkeypatch.setattr(
-        model_view_sets.session_credential_service,
+        session_credential_service,
         "revoke_for_realtime_chat",
         revoked.append,
     )

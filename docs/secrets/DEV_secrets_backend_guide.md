@@ -95,7 +95,7 @@ Two reference styles, and the distinction matters throughout the codebase:
 | `TwilioChannel` | `auth_token_secret` |
 | `WebhookTriggerAuth` | `secret` |
 
-> This table is illustrative. `USAGE_SOURCES` ([secret_usage.md](secret_usage.md) §1) is the
+> This table is illustrative. `usage_sources()` ([secret_usage.md](secret_usage.md) §1) is the
 > authoritative, test-pinned registry of every reference site — if the two disagree, that one
 > is right.
 

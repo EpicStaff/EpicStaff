@@ -29,7 +29,7 @@ from tables.import_export.strategies.nodes.node_maps import (
 from tables.models import Graph
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,

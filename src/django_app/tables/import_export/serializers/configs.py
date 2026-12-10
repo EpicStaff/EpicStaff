@@ -13,11 +13,6 @@ from ai_models.models.llm_models import (
 from rest_framework import serializers
 
 from tables.models import SystemOneConfig
-from tables.models.realtime_models import (
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
-    OpenAIRealtimeConfig,
-)
 from tables.serializers.model_serializers.llm_serializers import (
     SYSTEM_ONE_FORBIDDEN_FIELDS,
     system_one_model_error,
@@ -102,37 +97,6 @@ class EmbeddingConfigImportSerializer(BaseConfigImportSerializer):
         # its own creation time, so re-imports would stop matching it and duplicate it.
         exclude = [*BaseConfigImportSerializer.Meta.exclude, "created_at"]
         extra_kwargs = {"extra_headers": {"validators": [validate_extra_headers]}}
-
-
-# The provider realtime config serializers below keep created_at out of the export, as
-# LLMConfig does: the import never writes it (it is auto_now_add), so exporting it would
-# only carry the source config's creation time into the file.
-class OpenAIRealtimeConfigImportSerializer(serializers.ModelSerializer):
-    """Secrets never travel through import/export -- same convention as
-    BaseConfigImportSerializer's `exclude = [..., "api_key_secret"]` for
-    LLMConfig/EmbeddingConfig. The imported config lands with no key; the
-    destination org's admin must assign one after import."""
-
-    class Meta:
-        model = OpenAIRealtimeConfig
-        exclude = [
-            "created_by",
-            "created_at",
-            "api_key_secret",
-            "transcription_api_key_secret",
-        ]
-
-
-class ElevenLabsRealtimeConfigImportSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ElevenLabsRealtimeConfig
-        exclude = ["created_by", "created_at", "api_key_secret"]
-
-
-class GeminiRealtimeConfigImportSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = GeminiRealtimeConfig
-        exclude = ["created_by", "created_at", "api_key_secret"]
 
 
 class SystemOneConfigImportSerializer(serializers.ModelSerializer):

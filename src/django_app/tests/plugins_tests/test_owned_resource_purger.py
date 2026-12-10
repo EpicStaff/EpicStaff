@@ -34,20 +34,20 @@ from tables.models import (
     McpTool,
     PythonCode,
     PythonCodeTool,
-    RealtimeChannel,
     Session,
     SourceCollection,
     StorageFile,
     SystemOneConfig,
     WebhookTrigger,
 )
+from realtime.models import RealtimeChannel
 from ai_models.models import (
     DefaultModels,
     EmbeddingConfig,
     EmbeddingModel,
     LLMModel,
 )
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
@@ -100,13 +100,13 @@ ROOTS = {
     "tables.SystemOneConfig": lambda organization: SystemOneConfig.objects.create(
         org=organization, custom_name=_unique("Weather decisions"), provider=SystemOneConfig.Provider.LLM
     ),
-    "tables.OpenAIRealtimeConfig": lambda organization: OpenAIRealtimeConfig.objects.create(
+    "realtime.OpenAIRealtimeConfig": lambda organization: OpenAIRealtimeConfig.objects.create(
         org=organization, custom_name=_unique("OpenAI voice")
     ),
-    "tables.ElevenLabsRealtimeConfig": lambda organization: ElevenLabsRealtimeConfig.objects.create(
+    "realtime.ElevenLabsRealtimeConfig": lambda organization: ElevenLabsRealtimeConfig.objects.create(
         org=organization, custom_name=_unique("ElevenLabs voice")
     ),
-    "tables.GeminiRealtimeConfig": lambda organization: GeminiRealtimeConfig.objects.create(
+    "realtime.GeminiRealtimeConfig": lambda organization: GeminiRealtimeConfig.objects.create(
         org=organization, custom_name=_unique("Gemini voice")
     ),
     "ai_models.LLMModel": lambda organization: LLMModel.objects.create(org=organization, name=_unique("weather-llm")),
@@ -117,7 +117,7 @@ ROOTS = {
         org=organization, name=_unique("weather_cache")
     ),
     "tables.Secret": lambda organization: secret_row(organization, _unique("Weather - LLM key")),
-    "tables.RealtimeChannel": lambda organization: RealtimeChannel.objects.create(
+    "realtime.RealtimeChannel": lambda organization: RealtimeChannel.objects.create(
         org=organization, name=_unique("Weather hotline")
     ),
     "tables.WebhookTrigger": lambda organization: WebhookTrigger.objects.create(

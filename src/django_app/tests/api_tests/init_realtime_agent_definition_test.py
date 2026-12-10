@@ -40,7 +40,7 @@ from tables.models.knowledge_models.collection_models import (
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.models.python_models import PythonCode, PythonCodeTool
-from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentDefinition
+from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tests.error_envelope import error_codes, error_text
 from tests.fixtures import *  # noqa: F401,F403
 

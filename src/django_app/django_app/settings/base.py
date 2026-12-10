@@ -26,6 +26,9 @@ INSTALLED_APPS = [
     "dashboard",
     "ai_models",
     "agents",
+    # Before "plugins": PluginsConfig.ready() reads the recycle-bin registry into cached
+    # ownable_models() and owned_purge_order(), so the voice channel bin must be registered.
+    "realtime",
     "plugins",
     "proxies",
     "rest_framework",

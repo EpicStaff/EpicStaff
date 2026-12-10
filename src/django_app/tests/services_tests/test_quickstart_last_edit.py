@@ -6,7 +6,7 @@ from rbac.identity.api_keys.principals import SystemServicePrincipal
 from rbac.models import ResourceLastEdit
 from ai_models.models import Provider
 from tables.models.llm_models import SystemOneConfig
-from tables.models.realtime_models import GeminiRealtimeConfig, OpenAIRealtimeConfig
+from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from tables.services.quickstart_service import QuickstartService
 from tests.ai_models_tests.builtin_models import seed_builtin_models
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

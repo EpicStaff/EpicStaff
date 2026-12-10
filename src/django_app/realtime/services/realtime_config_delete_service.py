@@ -1,15 +1,16 @@
 from rbac.models.enums import ResourceType
-from tables.models.realtime_models import (
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
-    OpenAIRealtimeConfig,
-    RealtimeAgentDefinition,
-)
 from tables.services.delete_services.base_delete_service import BaseDeleteService
 from tables.services.delete_services.usage import (
     BucketCollector,
     UsageReport,
     build_reports,
+)
+
+from realtime.models import (
+    ElevenLabsRealtimeConfig,
+    GeminiRealtimeConfig,
+    OpenAIRealtimeConfig,
+    RealtimeAgentDefinition,
 )
 
 

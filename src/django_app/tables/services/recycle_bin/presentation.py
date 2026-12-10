@@ -28,6 +28,7 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
+from tables.services.recycle_bin.registry import registered_bins
 from tables.services.recycle_bin.sources import RecycleBinSource
 
 # What a detail line that names an item the user may not read says instead of its name.
@@ -310,45 +311,6 @@ def _flow_trigger_details(ids: list[int], context: DetailContext) -> dict[int, l
     return details
 
 
-def _voice_channel_details(ids: list[int], context: DetailContext) -> dict[int, list[BinDetail]]:
-    """One notice per channel about what its restore leaves out or checks.
-
-    Deleting an agent clears the channel's link to it, so a channel can come
-    back with no agent. A phone number is checked by the restore itself
-    (restore_hooks.drop_unavailable_phone_number): with the channel's Twilio account
-    first, then against the live channels. The bin only says the check will happen,
-    in the same words whether or not the number is taken: a number is unique among the
-    live channels of every organization, so naming it taken would tell the caller
-    whether another org holds it.
-    """
-    from tables.models import RealtimeChannel
-
-    # twilio__ joins through the base manager, so it reaches the binned Twilio rows.
-    rows = list(
-        RealtimeChannel.all_objects.filter(pk__in=ids).values_list(
-            "pk",
-            "realtime_agent_definition_id",
-            "twilio__phone_number",
-        )
-    )
-    details: dict[int, list[BinDetail]] = {}
-    for channel_id, agent_definition_id, number in rows:
-        notices = []
-        if agent_definition_id is None:
-            notices.append(
-                "Without an agent: it won't answer calls until you pick one in Settings."
-            )
-        # One notice whether or not a live channel holds the number: the holder may be
-        # a channel of another organization.
-        if number:
-            notices.append(f"Its phone number {number} is checked on restore.")
-        if notices:
-            details[channel_id] = [
-                BinDetail(label="Comes back", value=" ".join(notices), format="notice")
-            ]
-    return details
-
-
 def _secret_usage_details(ids: list[int], context: DetailContext) -> dict[int, list[BinDetail]]:
     """How many resources still link to each secret (a restore reconnects them): a count, never names."""
     from tables.services.secrets import secret_usage_service
@@ -361,7 +323,7 @@ def _secret_usage_details(ids: list[int], context: DetailContext) -> dict[int, l
 
 
 @cache
-def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
+def bin_presentations() -> dict[str, BinPresentation]:
     """Every recycle-bin resource's tab, keyed like `bin_resources()`.
 
     Every field is always sent, null when empty, so a tab shows the same lines
@@ -499,20 +461,9 @@ def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
             ),
             extra_details=_secret_usage_details,
         ),
-        RecycleBinSource.REALTIME_CHANNEL: BinPresentation(
-            detail_fields=(
-                DetailField("Phone number", ("twilio__phone_number",)),
-                DetailField("Account SID", ("twilio__account_sid",)),
-                DetailField(
-                    "Agent",
-                    ("realtime_agent_definition__agent_definition__name",),
-                    names=ResourceType.AGENTS,
-                ),
-            ),
-            extra_details=_voice_channel_details,
-        ),
         RecycleBinSource.WEBHOOK_TRIGGER: BinPresentation(
             detail_fields=(),
             extra_details=_trigger_usage_details,
         ),
+        **{key: registered.presentation for key, registered in registered_bins().items()},
     }

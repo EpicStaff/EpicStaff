@@ -1,6 +1,7 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
-
+from rbac.models.enums import ResourceType
+from tables.swagger_schemas.bulk_delete_schemas import bulk_delete_post_schema
 from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE, error_example
 
 INIT_REALTIME_POST = {
@@ -37,3 +38,14 @@ INIT_REALTIME_POST = {
         401: UNAUTHORIZED_401_RESPONSE,
     },
 }
+
+_REALTIME_CONFIG = {"gate": ResourceType.LLM_CONFIGS, "bucket_types": (ResourceType.AGENTS,)}
+OPENAI_REALTIME_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
+    model_name="OpenAIRealtimeConfig", **_REALTIME_CONFIG
+)
+ELEVENLABS_REALTIME_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
+    model_name="ElevenLabsRealtimeConfig", **_REALTIME_CONFIG
+)
+GEMINI_REALTIME_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
+    model_name="GeminiRealtimeConfig", **_REALTIME_CONFIG
+)

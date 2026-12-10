@@ -13,31 +13,33 @@ from rbac.authorship import (
 )
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUniqueValidator
 from rest_framework import serializers
-from tables.exceptions import TwilioUnavailableError
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES
-from tables.models.realtime_models import (
+from tables.models.secret_models import Secret
+from tables.serializers.utils.soft_delete_fields import (
+    ExcludeSoftDeleteFieldsMixin,
+    KeptLinkPrimaryKeyRelatedField,
+)
+from tables.services.secrets import secret_resolver
+
+from realtime.exceptions import TwilioUnavailableError
+from realtime.models import (
     ConversationRecording,
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
+    RealtimeChannel,
     RealtimeSessionItem,
+    TwilioChannel,
 )
-from tables.models.secret_models import Secret
-from tables.models.webhook_models import RealtimeChannel, TwilioChannel
-from tables.serializers.utils.soft_delete_fields import (
-    ExcludeSoftDeleteFieldsMixin,
-    KeptLinkPrimaryKeyRelatedField,
-)
-from tables.services.secrets import secret_resolver
-from tables.services.twilio_service import (
+from realtime.services.twilio_service import (
     PhoneNumberClaimRefusal,
     TwilioNoAnswerError,
     TwilioPhoneNumberClaimError,
     TwilioService,
 )
-from tables.services.webhook_reachability import twilio_voice_url_error
+from realtime.services.webhook_reachability import twilio_voice_url_error
 
 
 class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
@@ -482,3 +484,8 @@ class ConversationRecordingSerializer(serializers.ModelSerializer):
                 {"connection_key": "No matching RealtimeAgentChat found"}
             ) from error
         return attrs
+
+
+class InitRealtimeSerializer(serializers.Serializer):
+    agent_definition_id = serializers.IntegerField(required=True)
+    config = serializers.DictField(required=False, default=dict)

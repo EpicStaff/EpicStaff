@@ -15,7 +15,6 @@ class TablesConfig(AppConfig):
         from rbac.governance.organization_deletion import register_participant
 
         import tables.import_export.version_conversions.convertions
-        import tables.signals.conversation_recording_signals
         import tables.signals.flow_assistant_signals
         import tables.signals.graph_signals
         import tables.signals.naive_rag_signals
@@ -66,7 +65,6 @@ class TablesConfig(AppConfig):
         from tables.services.converter_service import ConverterService
         from tables.services.organization_deletion import TablesOrganizationDeletion
         from tables.services.organization_run_admission import ActiveOrganizationRunCheck
-        from tables.services.realtime_service import RealtimeService
         from tables.services.redis_service import RedisService
         from tables.services.run_admission import register_run_admission_check
         from tables.services.run_python_code_service import RunPythonCodeService
@@ -85,7 +83,6 @@ class TablesConfig(AppConfig):
             converter_service=converter_service,
         )
         RunPythonCodeService()
-        RealtimeService(redis_service=redis_service, converter_service=converter_service)
         webhook_trigger_service = WebhookTriggerService(
             session_manager_service=session_manager_service,
             redis_service=redis_service,
@@ -109,9 +106,6 @@ class TablesConfig(AppConfig):
         entity_registry.register(llm_models.EmbeddingModelStrategy())
         entity_registry.register(configs.LLMConfigStrategy())
         entity_registry.register(configs.EmbeddingConfigStrategy())
-        entity_registry.register(configs.OpenAIRealtimeConfigStrategy())
-        entity_registry.register(configs.ElevenLabsRealtimeConfigStrategy())
-        entity_registry.register(configs.GeminiRealtimeConfigStrategy())
         entity_registry.register(configs.SystemOneConfigStrategy())
         entity_registry.register(venv.VenvStrategy())
         entity_registry.register(python_tools.PythonCodeToolStrategy())

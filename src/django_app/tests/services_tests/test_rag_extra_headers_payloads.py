@@ -26,7 +26,7 @@ from tables.models.knowledge_models.graphrag_models import (
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.exceptions import ConfigNeedsReviewError
 from tables.services.converter_service import ConverterService
-from tables.services.realtime_surface_service import RealtimeSurfaceService
+from realtime.services.realtime_surface_service import RealtimeSurfaceService
 from tables.services.secrets import secret_resolver, secret_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.sealed_values import open_sealed, open_sealed_headers

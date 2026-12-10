@@ -15,7 +15,7 @@ import pytest
 
 from tables.import_export.enums import EntityType
 from tables.import_export.schemas import ImportSettings
-from tables.models.realtime_models import OpenAIRealtimeConfig
+from realtime.models import OpenAIRealtimeConfig
 from tables.services.import_export_service import ViewSetImportExportService
 from tests.rbac_cross_org_fixtures import beta, superadmin  # noqa: F401
 

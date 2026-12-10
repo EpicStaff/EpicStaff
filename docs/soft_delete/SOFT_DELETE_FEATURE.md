@@ -99,7 +99,7 @@ These models use `SoftDeleteMixin` (their `.delete()` goes to the recycle bin an
 | `Surface` | `agents/models/surface_models.py` |
 | `KeyValueTable` | `tables/models/key_value_models.py` |
 | `Secret` | `tables/models/secret_models.py` |
-| `RealtimeChannel` | `tables/models/webhook_models.py` |
+| `RealtimeChannel` | `realtime/models/channel_models.py` |
 | `WebhookTrigger` | `tables/models/webhook_models.py` |
 
 Everything else that participates in soft delete (nodes, edges, condition groups, surface attachments, RAG documents, a voice channel's `TwilioChannel`, etc.) uses `SoftDeleteFields` only, and is soft-deleted purely as a side effect of a root's cascade.

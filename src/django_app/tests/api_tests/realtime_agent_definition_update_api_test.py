@@ -23,7 +23,7 @@ import pytest
 from django.urls import reverse
 
 from agents.models import AgentDefinition
-from tables.models.realtime_models import RealtimeAgentDefinition
+from realtime.models import RealtimeAgentDefinition
 from tests.fixtures import *  # noqa: F401,F403
 from tests.error_envelope import details_by_attr
 

@@ -10,21 +10,13 @@ from rest_framework.exceptions import ValidationError
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.configs import (
-    ElevenLabsRealtimeConfigImportSerializer,
     EmbeddingConfigImportSerializer,
-    GeminiRealtimeConfigImportSerializer,
     LLMConfigImportSerializer,
-    OpenAIRealtimeConfigImportSerializer,
     SystemOneConfigImportSerializer,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import create_filters, ensure_unique_identifier
 from tables.models import SystemOneConfig
-from tables.models.realtime_models import (
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
-    OpenAIRealtimeConfig,
-)
 from tables.services.secrets import SecretUseDeniedError
 from tables.services.secrets.exceptions import ModelEndpointNotSettableError
 from tables.services.secrets.secret_use_checks import (
@@ -284,7 +276,14 @@ class EmbeddingConfigStrategy(BaseCatalogConfigStrategy):
     secret_use_check = staticmethod(check_embedding_config_write)
 
 
-class BaseProviderRealtimeConfigStrategy(EntityImportExportStrategy):
+class BaseCustomNamedConfigStrategy(EntityImportExportStrategy):
+    """A config owned by one organization, named by `custom_name`, with no model row.
+
+    Subclasses set `entity_type`, `config_model` and `serializer_class`. An import reuses
+    a config of the same `custom_name` and `model_name` in the organization, and renames a
+    new one whose name is taken.
+    """
+
     config_model = None
     serializer_class = None
 
@@ -330,25 +329,7 @@ class BaseProviderRealtimeConfigStrategy(EntityImportExportStrategy):
         return None
 
 
-class OpenAIRealtimeConfigStrategy(BaseProviderRealtimeConfigStrategy):
-    entity_type = EntityType.OPENAI_REALTIME_CONFIG
-    config_model = OpenAIRealtimeConfig
-    serializer_class = OpenAIRealtimeConfigImportSerializer
-
-
-class ElevenLabsRealtimeConfigStrategy(BaseProviderRealtimeConfigStrategy):
-    entity_type = EntityType.ELEVENLABS_REALTIME_CONFIG
-    config_model = ElevenLabsRealtimeConfig
-    serializer_class = ElevenLabsRealtimeConfigImportSerializer
-
-
-class GeminiRealtimeConfigStrategy(BaseProviderRealtimeConfigStrategy):
-    entity_type = EntityType.GEMINI_REALTIME_CONFIG
-    config_model = GeminiRealtimeConfig
-    serializer_class = GeminiRealtimeConfigImportSerializer
-
-
-class SystemOneConfigStrategy(BaseProviderRealtimeConfigStrategy):
+class SystemOneConfigStrategy(BaseCustomNamedConfigStrategy):
     # No Secret Use check: the entity's secret never travels in a file, and it has no markers.
     entity_type = EntityType.SYSTEM_ONE_CONFIG
     config_model = SystemOneConfig

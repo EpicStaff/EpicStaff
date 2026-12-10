@@ -17,12 +17,12 @@ from tables.models.graph_models import (
 )
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
 )
-from tables.models.webhook_models import RealtimeChannel, TwilioChannel
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.serializers.model_serializers import PythonCodeSerializer
 from tables.services.secrets import secret_service
 from tests.error_envelope import details_by_attr, error_text

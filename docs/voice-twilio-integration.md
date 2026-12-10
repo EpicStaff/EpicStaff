@@ -104,8 +104,8 @@ Django
 ## Data Model
 
 Model files:
-- `src/django_app/tables/models/webhook_models.py` — `RealtimeChannel`, `TwilioChannel`
-- `src/django_app/tables/models/realtime_models.py` — provider configs, `RealtimeAgentDefinition`, `RealtimeAgentChat`, `ConversationRecording`
+- `src/django_app/realtime/models/channel_models.py` — `RealtimeChannel`, `TwilioChannel`
+- `src/django_app/realtime/models/realtime_models.py` — provider configs, `RealtimeAgentDefinition`, `RealtimeAgentChat`, `ConversationRecording`
 
 ### `RealtimeChannel` (`db_table = "realtime_channel"`)
 
@@ -191,13 +191,13 @@ Created once per call/conversation; captures the agent's config at session start
 
 Only the realtime service creates recordings: `POST /conversation-recordings/` requires the SYSTEM API key, and any other caller (a JWT session or a USER API key) gets 403. The file must be a WAV of at most `MAX_VOICE_RECORDING_SIZE` (default `22mb`), or the API answers 400. realtime reads the same variable and caps each call direction's audio at that size less the 44-byte WAV header (`MAX_RECORDING_AUDIO_BYTES` in `src/realtime/core/config.py`), so its file always fits. At the default, that is about 48 minutes of 8 kHz µ-law audio per direction.
 
-The file lives on django_app's media volume exactly as long as its row: deleting a recording, directly or through its chat, removes the file once the deletion commits (`tables/signals/conversation_recording_signals.py`). An organization delete removes its recordings' files inside its transaction, before any row goes, and is refused if one cannot be deleted (`TablesOrganizationDeletion._purge_storage`). No URL serves the media volume, not even with `DJANGO_DEBUG` on.
+The file lives on django_app's media volume exactly as long as its row: deleting a recording, directly or through its chat, removes the file once the deletion commits (`realtime/signals.py`). An organization delete removes its recordings' files inside its transaction, before any row goes, and is refused if one cannot be deleted (`RealtimeOrganizationDeletion.sweep` in `realtime/services/organization_deletion.py`). No URL serves the media volume, not even with `DJANGO_DEBUG` on.
 
 ---
 
 ## Django Backend API
 
-Base path: `/api/`. Router in `src/django_app/tables/urls.py`; viewsets in `views/model_view_sets.py`; serializers in `serializers/model_serializers.py`.
+Base path: `/api/`. Router in `src/django_app/realtime/urls.py`; viewsets in `realtime/views.py`; serializers in `realtime/serializers/realtime_serializers.py`.
 
 ### `GET|POST|PATCH|PUT|DELETE /realtime-channels/`
 

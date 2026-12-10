@@ -2,7 +2,6 @@ from django.db import models
 from django.db.models import CheckConstraint, Q
 from tables.models import (
     PythonCodeResult,
-    RealtimeAgentChat,
     Session,
 )
 
@@ -23,7 +22,7 @@ class TemporaryStorageAccount(models.Model):
         blank=True,
     )
     realtime_agent_chat = models.OneToOneField(
-        RealtimeAgentChat,
+        "realtime.RealtimeAgentChat",
         on_delete=models.CASCADE,
         null=True,
         blank=True,

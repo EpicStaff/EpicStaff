@@ -52,14 +52,11 @@ from tables.views.model_view_sets import (
     AudioTranscriptionNodeViewSet,
     AuditFilterPresetViewSet,
     ClassificationDecisionTableNodeModelViewSet,
-    ConversationRecordingViewSet,
     DecisionTableNodeModelViewSet,
     EdgeViewSet,
-    ElevenLabsRealtimeConfigViewSet,
     EndNodeModelViewSet,
     FileExtractorNodeViewSet,
     FlowFilterPresetViewSet,
-    GeminiRealtimeConfigViewSet,
     GraphLightViewSet,
     GraphNoteViewSet,
     GraphOrganizationUserViewSet,
@@ -72,16 +69,10 @@ from tables.views.model_view_sets import (
     KnowledgeNodeViewSet,
     LabelViewSet,
     McpToolViewSet,
-    OpenAIRealtimeConfigViewSet,
     PythonCodeResultReadViewSet,
     PythonCodeToolConfigViewSet,
     PythonCodeToolViewSet,
     PythonNodeViewSet,
-    RealtimeAgentChatViewSet,
-    RealtimeAgentDefinitionViewSet,
-    RealtimeChannelViewSet,
-    RealtimeSessionItemViewSet,
-    RealtimeVoicesView,
     ScheduleTriggerNodeViewSet,
     SecretViewSet,
     StartNodeModelViewSet,
@@ -91,8 +82,6 @@ from tables.views.model_view_sets import (
     TelegramTriggerNodeViewSet,
     ToolFilterPresetViewSet,
     ToolLabelViewSet,
-    TwilioChannelViewSet,
-    TwilioConfigureWebhookView,
     WebhookTriggerNodeViewSet,
     WebhookTriggerViewSet,
 )
@@ -104,7 +93,6 @@ from tables.views.transfer_job_views import TransferJobViewSet
 from tables.views.views import (
     CancelRagIndexingView,
     GetUpdates,
-    InitRealtimeAPIView,
     NotifyEmailView,
     ProcessRagIndexingEstimateView,
     ProcessRagIndexingView,
@@ -153,16 +141,6 @@ router.register(r"graph-session-messages", GraphSessionMessageReadOnlyViewSet)
 
 router.register(r"graph-light", GraphLightViewSet, basename="graphs-light")
 router.register(r"graph-versions", GraphVersionViewSet, basename="graph-versions")
-
-router.register(r"realtime-session-items", RealtimeSessionItemViewSet)
-router.register(r"realtime-agent-definitions", RealtimeAgentDefinitionViewSet)
-router.register(r"realtime-agent-chats", RealtimeAgentChatViewSet)
-router.register(r"openai-realtime-configs", OpenAIRealtimeConfigViewSet)
-router.register(r"elevenlabs-realtime-configs", ElevenLabsRealtimeConfigViewSet)
-router.register(r"gemini-realtime-configs", GeminiRealtimeConfigViewSet)
-router.register(r"realtime-channels", RealtimeChannelViewSet)
-router.register(r"twilio-channels", TwilioChannelViewSet)
-router.register(r"conversation-recordings", ConversationRecordingViewSet)
 
 router.register(r"decision-table-node", DecisionTableNodeModelViewSet)
 router.register(r"classification-decision-table-node", ClassificationDecisionTableNodeModelViewSet)
@@ -218,11 +196,6 @@ urlpatterns = [
         "pythonnodes/<int:pk>/last-session-input/",
         PythonNodeLastTestInputView.as_view(),
         name="python-node-last-session-input",
-    ),
-    path(
-        "init-realtime/",
-        InitRealtimeAPIView.as_view(),
-        name="init-realtime",
     ),
     *[
         path(
@@ -421,16 +394,6 @@ urlpatterns = [
         "telegram-trigger-available-fields/",
         TelegramTriggerNodeAvailableFieldsView.as_view(),
         name="telegram-trigger-available-fields",
-    ),
-    path(
-        "realtime-voices/",
-        RealtimeVoicesView.as_view(),
-        name="realtime-voices",
-    ),
-    path(
-        "twilio/configure-webhook/",
-        TwilioConfigureWebhookView.as_view(),
-        name="twilio-configure-webhook",
     ),
     path(
         "naive-rag/suggest-search-params/",

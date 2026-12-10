@@ -7,11 +7,11 @@ from django.urls import reverse
 
 from agents.models import AgentDefinition
 
-from tables.models.webhook_models import RealtimeChannel, TwilioChannel
-from tables.models.realtime_models import RealtimeAgentDefinition
+from realtime.models import RealtimeChannel, TwilioChannel
+from realtime.models import RealtimeAgentDefinition
 from rbac.models import Organization
 from tables.services.secrets import secret_resolver, secret_service
-from tables.services.webhook_reachability import TWILIO_NEEDS_PUBLIC_HTTPS
+from realtime.services.webhook_reachability import TWILIO_NEEDS_PUBLIC_HTTPS
 from tests.error_envelope import details_by_attr, error_codes
 from tests.sealed_values import open_sealed
 
@@ -144,7 +144,7 @@ class TestTwilioChannelVoiceAddress:
         rc = _make_realtime_channel(db, default_org)
         _make_twilio_channel(rc, default_org, account_sid="AC" + "0" * 32)
 
-        with mock.patch("tables.services.twilio_service._twilio_request") as twilio_request:
+        with mock.patch("realtime.services.twilio_service._twilio_request") as twilio_request:
             response = auth_client.post(
                 reverse("twilio-configure-webhook"),
                 {"phone_sid": "PN" + "0" * 32, "channel_token": str(rc.token)},
@@ -456,7 +456,7 @@ class TestTwilioChannelPhoneNumbersAction:
 
         url = reverse("twiliochannel-phone-numbers")
         with mock.patch(
-            "tables.services.twilio_service._twilio_request",
+            "realtime.services.twilio_service._twilio_request",
             side_effect=self._fake_twilio_response,
         ) as mocked:
             response = auth_client.get(
@@ -484,7 +484,7 @@ class TestTwilioChannelPhoneNumbersAction:
     def test_an_invalid_account_sid_is_400_without_calling_twilio(self, auth_client, default_org):
         secret = _make_secret(default_org, "auth_test")
 
-        with mock.patch("tables.services.twilio_service._twilio_request") as mocked:
+        with mock.patch("realtime.services.twilio_service._twilio_request") as mocked:
             response = auth_client.get(
                 reverse("twiliochannel-phone-numbers"),
                 {"sid": "not-a-valid-sid", "auth_token_secret_id": secret.id},
@@ -495,7 +495,7 @@ class TestTwilioChannelPhoneNumbersAction:
         mocked.assert_not_called()
 
     def test_each_missing_query_parameter_is_named(self, auth_client, db):
-        with mock.patch("tables.services.twilio_service._twilio_request") as mocked:
+        with mock.patch("realtime.services.twilio_service._twilio_request") as mocked:
             response = auth_client.get(reverse("twiliochannel-phone-numbers"))
 
         assert response.status_code == 400, response.content
@@ -513,7 +513,7 @@ class TestTwilioChannelPhoneNumbersAction:
         missing_id = foreign_secret.id + 1000
 
         url = reverse("twiliochannel-phone-numbers")
-        with mock.patch("tables.services.twilio_service._twilio_request") as mocked:
+        with mock.patch("realtime.services.twilio_service._twilio_request") as mocked:
             foreign = auth_client.get(
                 url,
                 {"sid": VALID_ACCOUNT_SID, "auth_token_secret_id": foreign_secret.id},
@@ -556,7 +556,7 @@ class TestTwilioConfigureWebhookInputValidation:
         rc = _make_realtime_channel(db, default_org, is_enabled=enabled)
         _make_twilio_channel(rc, default_org, account_sid=account_sid)
 
-        with mock.patch("tables.services.twilio_service._twilio_request") as mocked:
+        with mock.patch("realtime.services.twilio_service._twilio_request") as mocked:
             response = auth_client.post(
                 reverse("twilio-configure-webhook"),
                 {"phone_sid": phone_sid, "channel_token": token or str(rc.token)},
@@ -574,7 +574,7 @@ class TestTwilioConfigureWebhookInputValidation:
         rc = _make_realtime_channel(db, default_org)
         _make_twilio_channel(rc, default_org, account_sid="AC" + "0" * 32)
 
-        with mock.patch("tables.services.twilio_service._twilio_request") as mocked:
+        with mock.patch("realtime.services.twilio_service._twilio_request") as mocked:
             response = auth_client.post(
                 reverse("twilio-configure-webhook"),
                 {"phone_sid": "PN" + "0" * 32, "channel_token": str(rc.token)},
@@ -611,7 +611,7 @@ class TestTwilioConfigureWebhookInputValidation:
 
         url = reverse("twilio-configure-webhook")
         with mock.patch(
-            "tables.services.twilio_service._twilio_request", side_effect=http_error
+            "realtime.services.twilio_service._twilio_request", side_effect=http_error
         ):
             response = auth_client.post(
                 url,
@@ -634,7 +634,7 @@ class TestTwilioConfigureWebhookInputValidation:
         internal_detail = "egress-proxy.internal.svc:3128 refused the connection"
 
         with mock.patch(
-            "tables.services.twilio_service._twilio_request",
+            "realtime.services.twilio_service._twilio_request",
             side_effect=urllib.error.URLError(internal_detail),
         ):
             response = auth_client.post(

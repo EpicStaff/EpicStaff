@@ -9,7 +9,7 @@ from ai_models.models import LLMConfig
 from agents.models import AgentDefinition, Surface
 from tables.models.label_models import Label
 from rbac.models import Organization
-from tables.models.realtime_models import OpenAIRealtimeConfig
+from realtime.models import OpenAIRealtimeConfig
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.import_service import ImportService

@@ -3,7 +3,6 @@ from django.db import models
 from django.utils import timezone
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
-
 from tables.models.base_models import (
     SoftDeleteFields,
     soft_delete_consistency_constraint,
@@ -34,7 +33,7 @@ class OpenAIRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
 
     custom_name = models.CharField(max_length=250)
     api_key_secret = models.ForeignKey(
-        "Secret",
+        "tables.Secret",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
@@ -46,7 +45,7 @@ class OpenAIRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
         max_length=250, default="whisper-1", null=True, blank=True
     )
     transcription_api_key_secret = models.ForeignKey(
-        "Secret",
+        "tables.Secret",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
@@ -69,7 +68,7 @@ class ElevenLabsRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Mode
 
     custom_name = models.CharField(max_length=250)
     api_key_secret = models.ForeignKey(
-        "Secret",
+        "tables.Secret",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
@@ -98,7 +97,7 @@ class GeminiRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
 
     custom_name = models.CharField(max_length=250)
     api_key_secret = models.ForeignKey(
-        "Secret",
+        "tables.Secret",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
@@ -123,7 +122,12 @@ class RealtimeAgentDefinition(SoftDeleteFields):
         default_manager_name = "objects"
         base_manager_name = "all_objects"
         db_table = "realtime_agent_definition"
-        constraints = [soft_delete_consistency_constraint()]
+        constraints = [
+            # The model moved from tables; the database constraint keeps its name.
+            soft_delete_consistency_constraint(
+                name="tables_realtimeagentdefinition_soft_delete_consistency"
+            )
+        ]
 
     agent_definition = models.OneToOneField(
         "agents.AgentDefinition",

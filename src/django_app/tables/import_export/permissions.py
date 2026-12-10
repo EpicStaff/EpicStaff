@@ -8,8 +8,9 @@ gated as FLOWS), and AUDIT_FILTER_PRESET (a personal saved search over audit dat
 an entry with the same search as the importer's own preset or any shared preset in
 their org is reused, otherwise a private preset is created for the importer with copy
 numbering; no role holds CREATE on AUDIT or USER_AUDIT, and its own import endpoint is
-gated on the read right of the preset's audit domain). Tags map to their parent resource; models and provider realtime
-configs map to LLM_CONFIGS.
+gated on the read right of the preset's audit domain). Tags map to their parent resource; models and provider voice
+configs map to LLM_CONFIGS. The voice config types are listed here although their strategies are
+registered by the `realtime` app: a type missing from this map would import unchecked.
 """
 
 from rbac.access.effective import EffectivePermissions

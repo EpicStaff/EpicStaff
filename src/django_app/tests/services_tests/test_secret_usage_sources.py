@@ -1,6 +1,6 @@
 """Each usage source reports its resource and filters by the resource's org.
 
-Sources are looked up from USAGE_SOURCES rather than constructed locally: the
+Sources are looked up from usage_sources() rather than constructed locally: the
 registry derives half its entries from PYTHON_CODE_SITES, so a wrong secret_path or
 org_path is a live failure mode. Sources the aggregation tests and the usage API
 tests already reach (LLM config, MCP tool, python node, telegram node, decision
@@ -22,12 +22,11 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.webhook_models import (
-    RealtimeChannel,
-    TwilioChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
 )
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import secret_service
 from tables.services.secrets.python_code_sites import NODE_TYPE_WEBHOOK_TRIGGER
 from tables.services.secrets.usage_sources import (
@@ -37,14 +36,14 @@ from tables.services.secrets.usage_sources import (
     HITS_ASSEMBLERS,
     READABLE_ALWAYS,
     SHAPE_PROJECTIONS,
-    USAGE_SOURCES,
+    usage_sources,
 )
 
 DECLARING_CODE = 'def main(**kwargs):\n    return get_secret("USAGE_KEY")\n'
 
 
 def _source(model):
-    matches = [source for source in USAGE_SOURCES if source.model is model]
+    matches = [source for source in usage_sources() if source.model is model]
     assert len(matches) == 1, f"expected one registry source for {model.__name__}"
     return matches[0]
 

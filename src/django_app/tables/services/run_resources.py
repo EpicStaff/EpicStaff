@@ -1,7 +1,8 @@
 """What a run uses: every row it reaches from the row it starts from.
 
-`RUN_REFERENCES` and `RUN_SECRET_MARKERS` are the walk; no other code decides what a run
-touches. A `FollowField` row follows a forward FK, O2O or auto-through M2M by id, whatever the
+`run_references()` and `RUN_SECRET_MARKERS` are the walk; no other code decides what a run
+touches. `run_references()` is `TABLES_RUN_REFERENCES` plus the rows other apps register
+from their `ready()` with `register_run_references`, for their own models. A `FollowField` row follows a forward FK, O2O or auto-through M2M by id, whatever the
 target's recycle-bin state, because a run would use the target or fail on it. A
 `FollowChildren` row follows the live rows of a child model (its default manager) whose FK
 points at a reached row, as a run reads them. A `FollowSecretMarkers` row follows the
@@ -16,7 +17,8 @@ A `FollowOrgDefault` row follows, for a row that uses its organization's default
 starts.
 
 Adding a reference (a new node type, a new FK on a model the walk reaches, a new child row):
-add a `FollowField` or `FollowChildren` row, or an entry in `RUN_REFERENCE_EXEMPTIONS` or
+add a `FollowField` or `FollowChildren` row (to the app's own registered rows for a model
+of another app), or an entry in `RUN_REFERENCE_EXEMPTIONS` or
 `RUN_TRAVERSAL_STOPS` with the reason it is not followed. A new field a run resolves markers
 in (a field whose name ends in `extra_headers` or `connection`) gets a `FollowSecretMarkers`
 row. A model the walk reaches that uses `UsesDefaultModelConfig` gets a `FollowOrgDefault`
@@ -112,7 +114,9 @@ class FollowOrgDefault:
     org_lookup: str
 
 
-RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
+# The walk over the models of the apps that ship with `tables`; other apps add theirs with
+# `register_run_references`. The whole walk is `run_references()`.
+TABLES_RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     # Every node type of a flow, even one without references, so a reference added to it
     # later is caught by the coverage test. Subflows enter through SubGraphNode.subgraph.
     FollowChildren("tables.PythonNode", "graph"),
@@ -214,15 +218,6 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowChildren("agents.AgentDefaultSurface", "agent_definition"),
     FollowField("agents.AgentDefaultSurface", "surface"),
     FollowChildren("agents.Surface", "owner_agent"),
-    FollowChildren("tables.RealtimeAgentDefinition", "agent_definition"),
-    FollowField("tables.RealtimeAgentDefinition", "agent_definition"),
-    FollowField("tables.RealtimeAgentDefinition", "openai_config"),
-    FollowField("tables.RealtimeAgentDefinition", "elevenlabs_config"),
-    FollowField("tables.RealtimeAgentDefinition", "gemini_config"),
-    FollowField("tables.OpenAIRealtimeConfig", "api_key_secret"),
-    FollowField("tables.OpenAIRealtimeConfig", "transcription_api_key_secret"),
-    FollowField("tables.ElevenLabsRealtimeConfig", "api_key_secret"),
-    FollowField("tables.GeminiRealtimeConfig", "api_key_secret"),
     # Tools and code.
     FollowField("tables.PythonCodeTool", "python_code"),
     FollowField("tables.PythonCode", "secrets"),
@@ -247,10 +242,6 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     # Webhooks.
     FollowChildren("tables.WebhookTriggerAuth", "trigger"),
     FollowField("tables.WebhookTriggerAuth", "secret"),
-    # Voice channels.
-    FollowField("tables.RealtimeChannel", "realtime_agent_definition"),
-    FollowChildren("tables.TwilioChannel", "channel"),
-    FollowField("tables.TwilioChannel", "auth_token_secret"),
 )
 
 # Every field whose markers a run resolves (`SecretResolver` fills each payload field whose
@@ -317,17 +308,45 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
     }
 )
 
-# The row each kind of run starts from.
-RUN_START_MODELS: Mapping[RunKind, str] = MappingProxyType(
+# The row each kind of run starts from, for the kinds `tables` starts; other apps add theirs
+# with `register_run_references`. All of them: `run_start_models()`.
+TABLES_RUN_START_MODELS: Mapping[RunKind, str] = MappingProxyType(
     {
         RunKind.FLOW: "tables.Graph",
-        RunKind.REALTIME: "agents.AgentDefinition",
-        RunKind.VOICE_CHANNEL: "tables.RealtimeChannel",
         RunKind.CODE: "tables.PythonCode",
         RunKind.LLM_CONFIG: "ai_models.LLMConfig",
         RunKind.EMBEDDING_CONFIG: "ai_models.EmbeddingConfig",
     }
 )
+
+_registered_references: list[FollowField | FollowChildren] = []
+_registered_start_models: dict[RunKind, str] = {}
+
+
+def register_run_references(
+    references: Iterable[FollowField | FollowChildren],
+    start_models: Mapping[RunKind, str] | None = None,
+) -> None:
+    """Add another app's rows to the walk, and the rows its kinds of run start from.
+
+    Called from the app's `ready()`, before any run is admitted.
+    """
+    _registered_references.extend(references)
+    _registered_start_models.update(start_models or {})
+    _walk_plan.cache_clear()
+    _attached_storage_plan.cache_clear()
+    _code_holder_plan.cache_clear()
+
+
+def run_references() -> tuple[FollowField | FollowChildren, ...]:
+    """Return the whole walk: `TABLES_RUN_REFERENCES` and every registered reference."""
+    return (*TABLES_RUN_REFERENCES, *_registered_references)
+
+
+def run_start_models() -> Mapping[RunKind, str]:
+    """Return the row each kind of run starts from, registered kinds included."""
+    return MappingProxyType({**TABLES_RUN_START_MODELS, **_registered_start_models})
+
 
 _GRAPH = "tables.Graph"
 _DEFAULT_MODELS = "ai_models.DefaultModels"
@@ -341,7 +360,7 @@ _ORGANIZATION_COLUMN = "org_id"
 
 
 class RunResourceCollector:
-    """Collect what runs use by walking `RUN_REFERENCES` from their start rows.
+    """Collect what runs use by walking `run_references()` from their start rows.
 
     The number of queries depends on the table and on how deep references go (subflows
     of subflows), never on how many nodes, flows or rows there are. The walk follows ids,
@@ -366,7 +385,7 @@ class RunResourceCollector:
         Ids are read as integers, so an id given as text still matches its row. Ids of rows
         that do not exist give resources holding only their start ref.
         """
-        start_model = RUN_START_MODELS[kind]
+        start_model = run_start_models()[kind]
         starts = {
             int(subject_id): ResourceRef(start_model, int(subject_id)) for subject_id in subject_ids
         }
@@ -459,23 +478,23 @@ class _WalkPlan:
 
 @cache
 def _walk_plan() -> _WalkPlan:
-    return _build_plan(RUN_REFERENCES, RUN_SECRET_MARKERS, RUN_ORG_DEFAULTS)
+    return _build_plan(run_references(), RUN_SECRET_MARKERS, RUN_ORG_DEFAULTS)
 
 
 @cache
 def _attached_storage_plan() -> _WalkPlan:
     """The part of the walk that reaches a flow's attached files and folders.
 
-    Taken from `RUN_REFERENCES`: the flow's child rows that lead to a storage file, and
+    Taken from `run_references()`: the flow's child rows that lead to a storage file, and
     their fields.
     """
     fields_of: dict[str, list[FollowField]] = defaultdict(list)
-    for reference in RUN_REFERENCES:
+    for reference in run_references():
         if isinstance(reference, FollowField):
             fields_of[reference.model].append(reference)
     attachments = [
         reference
-        for reference in RUN_REFERENCES
+        for reference in run_references()
         if isinstance(reference, FollowChildren)
         and _related_label(reference.child, reference.fk) == _GRAPH
         and any(
@@ -593,7 +612,7 @@ def _model_order(leads_to: Mapping[str, set[str]]) -> tuple[str, ...]:
 
     Reverse depth-first post-order from the start models. A walk pass in this order reaches
     each model's rows before the model's turn, so it queries the model once per pass; only a
-    reference back to an earlier model (a subflow, a realtime definition's agent) waits for
+    reference back to an earlier model (a subflow, the agent a voice settings row extends) waits for
     the next pass.
     """
     visited: set[str] = set()
@@ -607,7 +626,7 @@ def _model_order(leads_to: Mapping[str, set[str]]) -> tuple[str, ...]:
         post_order.append(model)
 
     every_model = set(leads_to).union(*leads_to.values())
-    for model in [*RUN_START_MODELS.values(), *sorted(every_model)]:
+    for model in [*run_start_models().values(), *sorted(every_model)]:
         if model not in visited:
             visit(model)
     return tuple(reversed(post_order))
@@ -620,7 +639,7 @@ def _code_holder_plan() -> tuple[_CodeHolder, ...]:
     A node of a flow is held by its flow; any other model holds the code itself.
     """
     slots: dict[str, list[_CodeSlot]] = defaultdict(list)
-    for reference in RUN_REFERENCES:
+    for reference in run_references():
         if not isinstance(reference, FollowField):
             continue
         field = apps.get_model(reference.model)._meta.get_field(reference.field)
@@ -628,7 +647,7 @@ def _code_holder_plan() -> tuple[_CodeHolder, ...]:
             slots[reference.model].append(_CodeSlot(code_attname=field.attname))
     flow_links = {
         reference.child: apps.get_model(reference.child)._meta.get_field(reference.fk).attname
-        for reference in RUN_REFERENCES
+        for reference in run_references()
         if isinstance(reference, FollowChildren)
         and _related_label(reference.child, reference.fk) == _GRAPH
     }

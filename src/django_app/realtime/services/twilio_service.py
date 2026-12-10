@@ -22,13 +22,14 @@ from typing import NamedTuple
 from django.db import IntegrityError, transaction
 from src.shared.models import UserAction
 from tables.models.secret_models import Secret
-from tables.models.webhook_models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import SecretResolutionError, secret_resolver
-from tables.services.webhook_reachability import twilio_voice_url_error
 from user_audit.recorder import record_user_action
 from utils.exceptions import CustomAPIExeption
 from utils.logger import logger
 from utils.singleton_meta import SingletonMeta
+
+from realtime.models import RealtimeChannel, TwilioChannel
+from realtime.services.webhook_reachability import twilio_voice_url_error
 
 _TWILIO_PHONE_SID_RE = re.compile(r"^PN[0-9a-fA-F]{32}$")
 _TWILIO_ACCOUNT_SID_RE = re.compile(r"^AC[0-9a-fA-F]{32}$")

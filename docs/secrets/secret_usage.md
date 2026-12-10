@@ -20,8 +20,10 @@ Endpoint shapes are in [secrets_endpoints.md](secrets_endpoints.md).
 
 ## 1. The source registry
 
-`tables/services/secrets/usage_sources.py` — `USAGE_SOURCES`, currently **16**
-`UsageSource` entries (`test_every_secret_referencing_field_is_registered_or_exempt` fails
+`tables/services/secrets/usage_sources.py` — `usage_sources()`: `TABLES_USAGE_SOURCES` plus the
+sources other apps add from their `ready()` with `register_usage_sources` (the voice sources
+are `REALTIME_USAGE_SOURCES` in `realtime/services/secret_use.py`), currently **16**
+`UsageSource` entries in all (`test_every_secret_referencing_field_is_registered_or_exempt` fails
 when a model gains a `Secret` reference that is neither registered nor exempt — if this table
 and the registry disagree, the registry is right and this table is stale). One dataclass describes every place the platform can reference a
 `Secret`, so adding a reference site is a registry entry rather than a new query.
@@ -126,7 +128,7 @@ evaluated per row.
 ```python
 first, *rest = [
     source.count_pairs(org_id=..., secret_ids=..., readability=source.readability(...))
-    for source in USAGE_SOURCES
+    for source in usage_sources()
 ]
 for secret_id, usage_key, is_readable in first.union(*rest):
     (readable_keys if is_readable else hidden_keys)[secret_id].add(usage_key)
@@ -270,7 +272,7 @@ accepted rather than avoided.
 ### 3.1 `_collect` skips unreadable sources before querying, not after
 
 ```python
-for source in USAGE_SOURCES:
+for source in usage_sources():
     readability = source.readability(readable_types=readable_types, org_id=org_id)
     if readability == READABLE_NEVER:
         continue
@@ -425,7 +427,8 @@ step 5, and the RBAC guide section above.
 
 ## 7. Adding a source
 
-1. Append a `UsageSource` to `USAGE_SOURCES` with `model`, `secret_path`, `category`,
+1. Append a `UsageSource` to `TABLES_USAGE_SOURCES` (a model of another app: to that app's
+   sources, registered from its `ready()` with `register_usage_sources`) with `model`, `secret_path`, `category`,
    `org_path`, `name_field`, and — for flow nodes — `node_type` and `code_field`.
    A declaration site should instead be added to `PYTHON_CODE_SITES`, which generates its
    source automatically **and** brings the allow-list validator along.

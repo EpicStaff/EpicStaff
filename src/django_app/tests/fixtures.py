@@ -12,7 +12,7 @@ from tables.validators.python_code_tool_config_validator import (
     PythonCodeToolConfigValidator,
 )
 from tables.models.python_models import PythonCodeToolConfig
-from tables.models.realtime_models import OpenAIRealtimeConfig
+from realtime.models import OpenAIRealtimeConfig
 from tables.models.crew_models import (
     DefaultAgentConfig,
 )

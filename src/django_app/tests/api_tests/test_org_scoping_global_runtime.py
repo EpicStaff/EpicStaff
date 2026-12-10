@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 from agents.models import AgentDefinition
 from ai_models.models import DefaultModels, EmbeddingConfig, LLMConfig
 from tables.models.python_models import PythonCode, PythonCodeResult, PythonCodeTool
-from tables.models.realtime_models import (
+from realtime.models import (
     ConversationRecording,
     RealtimeAgentChat,
     RealtimeAgentDefinition,

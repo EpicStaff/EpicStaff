@@ -1,3 +1,5 @@
+from typing import Protocol
+
 from ai_models.default_model_config import DefaultModelRole
 from ai_models.domain.specs import ModelKind
 from ai_models.models import (
@@ -13,12 +15,12 @@ from ai_models.services.catalog_model_resolver import CatalogModelResolver
 from ai_models.services.config_validation import ConfigValidationService
 from ai_models.services.model_access import ModelAccessService
 from django.db import transaction
+from django.db.models import Model
 from loguru import logger
 from rbac.authorship import record_last_edits, resolve_author
 from src.shared.models import UserAction
 from src.shared.system_one.constants import OPENAI_DECISIONS_MODELS, OPENAI_PROVIDER
 from tables.models.llm_models import SystemOneConfig
-from tables.models.realtime_models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from tables.models.secret_models import Secret
 from tables.models.user import User
 from tables.services.secrets import secret_service
@@ -39,6 +41,32 @@ class QuickstartUnsupportedProviderError(QuickstartError):
 
 class QuickstartModelNotAllowedError(QuickstartError):
     """Raised when the organization's model policy blocks one of the provider's preset models."""
+
+
+class QuickstartBundleExtension(Protocol):
+    """Configs another app adds to a quickstart bundle, registered from its `ready()`."""
+
+    config_models: tuple[type[Model], ...]
+    """The app's config models a bundle can create; a bundle name taken by one of their
+    `custom_name`s in the organization is not reused."""
+
+    def create_configs(
+        self, *, provider: str, secret: Secret, config_name: str, org_id: int, author: User | None
+    ) -> list[Model]:
+        """Create the app's configs for `provider`, sharing the bundle's `secret`.
+
+        Runs inside the quickstart's transaction. Returns the created rows, none for a
+        provider the app has no configs for; quickstart records them as created by the user.
+        """
+        ...
+
+
+_bundle_extensions: list[QuickstartBundleExtension] = []
+
+
+def register_quickstart_bundle_extension(extension: QuickstartBundleExtension) -> None:
+    """Add `extension`'s configs to every quickstart bundle, called from the app's `ready()`."""
+    _bundle_extensions.append(extension)
 
 
 class QuickstartService(metaclass=SingletonMeta):
@@ -140,22 +168,21 @@ class QuickstartService(metaclass=SingletonMeta):
                     author=author,
                 )
 
-                realtime_configs = []
+                extension_configs = [
+                    config
+                    for extension in _bundle_extensions
+                    for config in extension.create_configs(
+                        provider=provider,
+                        secret=bundle_secret,
+                        config_name=config_name,
+                        org_id=org_id,
+                        author=author,
+                    )
+                ]
                 system_one_configs = []
                 if provider == "openai":
-                    realtime_configs.append(
-                        self._create_openai_realtime_config(
-                            bundle_secret, config_name, org_id=org_id, author=author
-                        )
-                    )
                     system_one_configs.append(
                         self._create_openai_system_one_config(
-                            bundle_secret, config_name, org_id=org_id, author=author
-                        )
-                    )
-                elif provider == "gemini":
-                    realtime_configs.append(
-                        self._create_gemini_realtime_config(
                             bundle_secret, config_name, org_id=org_id, author=author
                         )
                     )
@@ -166,14 +193,14 @@ class QuickstartService(metaclass=SingletonMeta):
                     org_id=org_id,
                 )
                 record_last_edits(
-                    [llm_config, embedding_config, *realtime_configs, *system_one_configs], user
+                    [llm_config, embedding_config, *extension_configs, *system_one_configs], user
                 )
                 created_secrets = [] if secret else [bundle_secret]
                 for created in [
                     *created_secrets,
                     llm_config,
                     embedding_config,
-                    *realtime_configs,
+                    *extension_configs,
                     *system_one_configs,
                 ]:
                     record_user_action(action=UserAction.CREATED, org_id=org_id, target=created)
@@ -446,17 +473,6 @@ class QuickstartService(metaclass=SingletonMeta):
         service.validate(kind, provider, model_name, parameters, {}, org_id)
         return parameters
 
-    def _create_openai_realtime_config(
-        self, secret: Secret, config_name: str, org_id: int, author: User | None
-    ) -> OpenAIRealtimeConfig:
-        return OpenAIRealtimeConfig.objects.create(
-            custom_name=config_name,
-            api_key_secret=secret,
-            transcription_api_key_secret=secret,
-            org_id=org_id,
-            created_by=author,
-        )
-
     def _create_openai_system_one_config(
         self, secret: Secret, config_name: str, org_id: int, author: User | None
     ) -> SystemOneConfig:
@@ -464,16 +480,6 @@ class QuickstartService(metaclass=SingletonMeta):
             custom_name=config_name,
             provider=OPENAI_PROVIDER,
             model_name=OPENAI_DECISIONS_MODELS[0],
-            api_key_secret=secret,
-            org_id=org_id,
-            created_by=author,
-        )
-
-    def _create_gemini_realtime_config(
-        self, secret: Secret, config_name: str, org_id: int, author: User | None
-    ) -> GeminiRealtimeConfig:
-        return GeminiRealtimeConfig.objects.create(
-            custom_name=config_name,
             api_key_secret=secret,
             org_id=org_id,
             created_by=author,
@@ -533,8 +539,7 @@ class QuickstartService(metaclass=SingletonMeta):
             LLMConfig,
             EmbeddingConfig,
             SystemOneConfig,
-            OpenAIRealtimeConfig,
-            GeminiRealtimeConfig,
+            *(model for extension in _bundle_extensions for model in extension.config_models),
         ]
 
         for model in config_models:

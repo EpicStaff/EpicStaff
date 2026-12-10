@@ -10,12 +10,11 @@ tests below are what hold the two dedup rules together.
 import pytest
 
 from tables.models import (
-    GeminiRealtimeConfig,
     McpTool,
-    OpenAIRealtimeConfig,
     PythonCode,
     PythonCodeTool,
 )
+from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,

@@ -6,7 +6,7 @@ import pytest
 
 from tables.import_export.constants import IMPORT_VERSION
 from tables.import_export.enums import EntityType
-from tables.models.realtime_models import OpenAIRealtimeConfig
+from realtime.models import OpenAIRealtimeConfig
 
 RETIRED_MODEL_NAME = "gpt-4o-realtime-preview-2024-12-17"
 

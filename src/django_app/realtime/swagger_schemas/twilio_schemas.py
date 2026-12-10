@@ -1,8 +1,8 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse
-
-from tables.services.webhook_reachability import TWILIO_NEEDS_PUBLIC_HTTPS
 from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE, error_example
+
+from realtime.services.webhook_reachability import TWILIO_NEEDS_PUBLIC_HTTPS
 
 TWILIO_CHANNEL_PHONE_NUMBERS_GET = {
     "summary": "Return the list of incoming phone numbers from Twilio.",

@@ -20,7 +20,7 @@ from rest_framework.test import APIClient
 
 from agents.models import AgentDefinition
 from rbac.models import Organization
-from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentDefinition
+from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tables.services.secrets import secret_service
 from tests.fixtures import *  # noqa: F401,F403
 from tests.sealed_values import open_sealed

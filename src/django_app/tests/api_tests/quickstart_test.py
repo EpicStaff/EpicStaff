@@ -15,7 +15,7 @@ from ai_models.models import (
     LLMModel,
     Provider,
 )
-from tables.models.realtime_models import OpenAIRealtimeConfig
+from realtime.models import OpenAIRealtimeConfig
 from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
 from ai_models.services.config_validation import ConfigValidationService

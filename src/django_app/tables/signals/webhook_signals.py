@@ -7,13 +7,10 @@ from django.dispatch import receiver
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    RealtimeChannel,
-    TwilioChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
 )
-from tables.services.redis_service import RedisService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 
 
@@ -129,47 +126,6 @@ def _cleanup_orphaned_webhook_node_auth(trigger_id: int | None) -> None:
             webhook_trigger_id=trigger_id
         ).exists(),
     )
-
-
-def _invalidate_realtime_channel_cache(token) -> None:
-    """Publish a cache-invalidation event for `token` so `realtime`'s per-channel config cache stops serving a changed or removed RealtimeChannel."""
-
-    RedisService().publish_channel_invalidation(token)
-
-
-@receiver(post_save, sender=RealtimeChannel)
-def realtime_channel_post_save_handler(sender, instance: RealtimeChannel, **_):
-    """Invalidate the realtime service's cached channel config after every RealtimeChannel save, including cascaded ones."""
-    token = instance.token
-    transaction.on_commit(lambda: _invalidate_realtime_channel_cache(token))
-
-
-@receiver(post_delete, sender=RealtimeChannel)
-def realtime_channel_post_delete_handler(sender, instance: RealtimeChannel, **_):
-    """Invalidate the realtime service's cached channel config after every RealtimeChannel delete, including cascaded ones."""
-    token = instance.token
-    transaction.on_commit(lambda: _invalidate_realtime_channel_cache(token))
-
-
-@receiver(post_save, sender=TwilioChannel)
-def twilio_channel_post_save_handler(sender, instance: TwilioChannel, **_):
-    """Realtime caches a channel's Twilio settings with the channel: drop that entry too.
-
-    Runs for a binned row as well; dropping a cache entry is harmless.
-    """
-    token = instance.channel.token
-    transaction.on_commit(lambda: _invalidate_realtime_channel_cache(token))
-
-
-@receiver(post_delete, sender=TwilioChannel)
-def twilio_channel_post_delete_handler(sender, instance: TwilioChannel, **_):
-    """Drop the cached Twilio settings (incl. the auth token) when the row is hard-deleted.
-
-    A cascade from the parent channel publishes twice (here and in the parent's own
-    handler); dropping a cache entry twice is harmless.
-    """
-    token = instance.channel.token
-    transaction.on_commit(lambda: _invalidate_realtime_channel_cache(token))
 
 
 def _secret_feeds_triggers(secret_id: int) -> bool:

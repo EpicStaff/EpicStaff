@@ -5,7 +5,7 @@ Gemini: with the deprecated model registry gone, no name is checked against a li
 import pytest
 from django.urls import reverse
 
-from tables.models.realtime_models import OpenAIRealtimeConfig
+from realtime.models import OpenAIRealtimeConfig
 
 UNLISTED_MODEL_NAME = "gpt-realtime-future"
 

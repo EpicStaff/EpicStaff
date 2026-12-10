@@ -16,11 +16,11 @@ from tables.models import (
     KeyValueTableEntry,
     PythonCode,
     PythonCodeTool,
-    RealtimeChannel,
     SourceCollection,
     TaskNode,
     WebhookTrigger,
 )
+from realtime.models import RealtimeChannel
 from tables.models.mcp_models import McpTool
 from tables.services.recycle_bin.registry import bin_resources
 from tables.services.secrets.secret_service import secret_service

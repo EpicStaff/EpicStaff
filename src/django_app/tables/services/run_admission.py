@@ -19,8 +19,9 @@ the flow assistant's reply) is admitted like a run of the model config it uses, 
 that may not run in a flow is not used there either.
 
 Adding a run entry point: call `assert_run_admitted` before anything is written. Add a
-`RunKind` only when the run starts from a new kind of row, together with its start model in
-`run_resources.RUN_START_MODELS`.
+`RunKind` only when the run starts from a new kind of row, together with its start model:
+in `run_resources.TABLES_RUN_START_MODELS`, or registered with
+`run_resources.register_run_references` by the app the row belongs to.
 """
 
 from dataclasses import dataclass
@@ -39,7 +40,7 @@ class RunKind(StrEnum):
 
     FLOW = "flow"  # a Graph
     REALTIME = "realtime"  # an AgentDefinition
-    VOICE_CHANNEL = "voice_channel"  # a RealtimeChannel
+    VOICE_CHANNEL = "voice_channel"  # a voice channel
     CODE = "code"  # a PythonCode
     LLM_CONFIG = "llm_config"  # an LLMConfig called outside a flow
     EMBEDDING_CONFIG = "embedding_config"  # an EmbeddingConfig called outside a flow

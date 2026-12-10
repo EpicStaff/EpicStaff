@@ -296,7 +296,7 @@ the concrete runtime resource pools:
 ### Realtime (voice) sessions
 
 `RealtimeSurfaceService.resolve(agent_definition)`
-(`src/django_app/tables/services/realtime_surface_service.py`) does **not** use
+(`src/django_app/realtime/services/realtime_surface_service.py`) does **not** use
 `NodeSurfaceService` — there's no node in a realtime session, only an
 `AgentDefinition`. It builds the surface set directly from
 `AgentDefaultSurface` rows filtered to `place ∈ {ALL, REALTIME}`, plus the same

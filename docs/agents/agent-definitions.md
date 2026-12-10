@@ -100,7 +100,7 @@ Same file as `AgentDefinition`. A singleton (`pk=1`, `load()` classmethod does `
 
 Realtime (voice) settings live on a **separate** model, not on `AgentDefinition` itself:
 
-`RealtimeAgentDefinition` — [`src/django_app/tables/models/realtime_models.py`](../../src/django_app/tables/models/realtime_models.py)
+`RealtimeAgentDefinition` — [`src/django_app/realtime/models/realtime_models.py`](../../src/django_app/realtime/models/realtime_models.py)
 
 | Field | Type | Notes |
 |---|---|---|

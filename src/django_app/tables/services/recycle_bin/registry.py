@@ -10,7 +10,9 @@ Adding a resource to the recycle bin, and the test that fails if a step is misse
    at the model must become a KeptLinkPrimaryKeyRelatedField or get an EXEMPT entry,
    caught by test_kept_reference_coverage.py.
 2. Registry: a RecycleBinSource member (sources.py), and a BinResource under it in
-   `bin_resources()` below.
+   `bin_resources()` below. A model of another app is registered from that app's
+   `ready()` with `register_bin` instead, under a key of its own, with its
+   presentation and its place in the empty order (steps 3 and 5).
 3. Presentation: a BinPresentation in `presentation.bin_presentations()` under the
    same key, even with no contents. Caught by
    test_recycle_bin_api.py::test_every_bin_resource_has_a_presentation. Each
@@ -31,22 +33,29 @@ Adding a resource to the recycle bin, and the test that fails if a step is misse
    perform_destroy records who deleted the row; a destroy that bypasses it, or
    any other delete path (a bulk delete, a service), calls
    deleting.move_to_recycle_bin instead of `delete()`.
-5. Empty order: the key in `empty_service.EMPTY_ORDER`. Caught by
+5. Empty order: the key in `empty_service.TABLES_EMPTY_ORDER`. Caught by
    test_recycle_bin_empty.py::test_empty_names_every_bin_the_registry_has.
 6. Frontend: the key in RecycleBinSourceKey and the maps in
    frontend/src/app/features/recycle-bin/constants (source path and kind, tab).
    The TypeScript build fails on a map that misses it.
 """
 
+from __future__ import annotations
+
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
+from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from django.db.models import Model, Q
 from rbac.models.enums import ResourceType
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.soft_delete import keeps_references as model_keeps_references
+
+if TYPE_CHECKING:
+    from tables.services.recycle_bin.presentation import BinPresentation
 
 
 @dataclass(frozen=True)
@@ -65,14 +74,13 @@ class BinResource:
             surface's `owner_agent`). Restoring the owner brings the row back
             with it; restoring the row on its own while its owner is binned
             brings it back without an owner.
-        unique_names: False when the name isn't unique (voice channels), so a
-            restore never renames.
+        unique_names: False when the name isn't unique, so a restore never renames.
         slug_names: The name can't hold "#" (a webhook path, a secret name): a
             restore renames it to "name-2" instead of "name #2".
         before_restore: Frees unique values other than the name that a restore
-            would collide on, or must not bring back unproven (a Twilio phone
-            number). Called with the root and its batch, inside the restore's
-            transaction.
+            would collide on, or must not bring back unproven (a phone number its
+            account no longer owns). Called with the root and its batch, inside the
+            restore's transaction.
         after_restore: Reconnects what the restore can't bring back by itself
             (a webhook trigger's Telegram bots). Called with the restored root
             once the restore has committed.
@@ -100,14 +108,55 @@ class BinResource:
         return model_keeps_references(self.model)
 
 
+@dataclass(frozen=True)
+class RegisteredBin:
+    """Another app's recycle bin: its resource, how its tab shows it, and where it empties.
+
+    Attributes:
+        empties_after: The key of the bin emptied, and purged for a plugin, just before
+            this one (`empty_service.empty_order`).
+    """
+
+    resource: BinResource
+    presentation: BinPresentation
+    empties_after: str
+
+
+_registered_bins: dict[str, RegisteredBin] = {}
+
+
+def register_bin(
+    key: str, resource: BinResource, presentation: BinPresentation, *, empties_after: str
+) -> None:
+    """Give another app's model a recycle bin under `key`, called from the app's `ready()`.
+
+    Raises:
+        ValueError: `key` is a `RecycleBinSource`, or `empties_after` names no bin.
+    """
+    from tables.services.recycle_bin.presentation import bin_presentations
+
+    tables_keys = {source.value for source in RecycleBinSource}
+    if key in tables_keys:
+        raise ValueError(f"{key} is a bin of tables")
+    if empties_after not in tables_keys and empties_after not in _registered_bins:
+        raise ValueError(f"{empties_after} names no recycle bin")
+    _registered_bins[key] = RegisteredBin(resource, presentation, empties_after)
+    bin_resources.cache_clear()
+    bin_presentations.cache_clear()
+
+
+def registered_bins() -> Mapping[str, RegisteredBin]:
+    """The bins other apps registered, in registration order."""
+    return MappingProxyType(_registered_bins)
+
+
 @cache
-def bin_resources() -> dict[RecycleBinSource, BinResource]:
+def bin_resources() -> dict[str, BinResource]:
     """Every recycle-bin resource, keyed by the name the bin API uses."""
     from agents.models import AgentDefinition, Surface
     from tables.models import (
         Graph,
         KeyValueTable,
-        RealtimeChannel,
         Secret,
         SourceCollection,
         WebhookTrigger,
@@ -116,7 +165,6 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
     from tables.models.python_models import PythonCodeTool
     from tables.services.recycle_bin.purge_hooks import delete_flow_sessions
     from tables.services.recycle_bin.restore_hooks import (
-        drop_unavailable_phone_number,
         end_old_url_unless_still_its_own,
         register_telegram_bots,
     )
@@ -143,14 +191,6 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
         RecycleBinSource.SECRET: BinResource(
             Secret, "name", "org", ResourceType.SECRETS, slug_names=True
         ),
-        RecycleBinSource.REALTIME_CHANNEL: BinResource(
-            RealtimeChannel,
-            "name",
-            "org",
-            ResourceType.VOICE,
-            unique_names=False,
-            before_restore=drop_unavailable_phone_number,
-        ),
         RecycleBinSource.WEBHOOK_TRIGGER: BinResource(
             WebhookTrigger,
             "path",
@@ -160,6 +200,7 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
             before_restore=end_old_url_unless_still_its_own,
             after_restore=register_telegram_bots,
         ),
+        **{key: registered.resource for key, registered in _registered_bins.items()},
     }
 
 

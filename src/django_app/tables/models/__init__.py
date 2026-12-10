@@ -98,16 +98,6 @@ from .python_models import (
     PythonCodeTool,
     PythonCodeToolConfig,
 )
-from .realtime_models import (
-    AudioFormatChoices,
-    ConversationRecording,
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
-    OpenAIRealtimeConfig,
-    RealtimeAgentChat,
-    RealtimeAgentDefinition,
-    RealtimeSessionItem,
-)
 from .secret_models import Secret
 from .session_callback_models import SessionCallback
 from .session_models import (
@@ -128,8 +118,6 @@ from .tool_filter_preset_models import ToolFilterPreset
 from .transfer_job_models import TransferJob
 from .user import User, UserTourProgress
 from .webhook_models import (
-    RealtimeChannel,
-    TwilioChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -146,7 +134,6 @@ __all__ = [
     "AgentPythonCodeTools",
     "AgentSessionMessage",
     "AgentTag",
-    "AudioFormatChoices",
     "AudioTranscriptionNode",
     "AuditFilterPreset",
     "BaseGlobalNode",
@@ -161,7 +148,6 @@ __all__ = [
     "Condition",
     "ConditionGroup",
     "ContentHashMixin",
-    "ConversationRecording",
     "Crew",
     "CrewNode",
     "CrewSessionMessage",
@@ -173,7 +159,6 @@ __all__ = [
     "DocumentContent",
     "DocumentMetadata",
     "Edge",
-    "ElevenLabsRealtimeConfig",
     "EmbedderTask",
     "EnabledToggleFields",
     "EnabledToggleManager",
@@ -183,7 +168,6 @@ __all__ = [
     "FlowAssistantConversation",
     "FlowAssistantMessage",
     "FlowFilterPreset",
-    "GeminiRealtimeConfig",
     "Graph",
     "GraphManager",
     "GraphNote",
@@ -203,7 +187,6 @@ __all__ = [
     "MessageType",
     "MetadataMixin",
     "NextVal",
-    "OpenAIRealtimeConfig",
     "Process",
     "PythonCode",
     "PythonCodeResult",
@@ -211,10 +194,6 @@ __all__ = [
     "PythonCodeToolConfig",
     "PythonCodeToolFavorite",
     "PythonNode",
-    "RealtimeAgentChat",
-    "RealtimeAgentDefinition",
-    "RealtimeChannel",
-    "RealtimeSessionItem",
     "ScheduleTriggerNode",
     "Secret",
     "Session",
@@ -243,7 +222,6 @@ __all__ = [
     "TimestampMixin",
     "ToolFilterPreset",
     "TransferJob",
-    "TwilioChannel",
     "User",
     "UserSessionMessage",
     "UserTourProgress",

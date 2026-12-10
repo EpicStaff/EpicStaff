@@ -1,15 +1,20 @@
 import uuid
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
-from tables.models.realtime_models import (
+from src.shared.models import RealtimeAgentChatData
+from tables.services.converter_service import ConverterService
+from tables.services.redis_service import RedisService
+from tables.services.secrets import secret_resolver
+from utils.logger import logger
+from utils.singleton_meta import SingletonMeta
+
+from realtime.models import (
     RealtimeAgentChat,
     RealtimeAgentDefinition,
 )
-from tables.services.converter_service import ConverterService
-from tables.services.redis_service import RedisService
-from utils.logger import logger
-from utils.singleton_meta import SingletonMeta
+from realtime.services.chat_converter import RealtimeChatConverter
 
 # `config` (from `InitRealtimeSerializer.config`, a bare `DictField`) is
 # client-supplied, and only the keys below are applied onto the already
@@ -51,7 +56,7 @@ class RealtimeService(metaclass=SingletonMeta):
         converter_service: ConverterService,
     ) -> None:
         self.redis_service = redis_service
-        self.converter_service = converter_service
+        self.chat_converter = RealtimeChatConverter(converter_service)
 
     def get_rt_agent_definition(self, agent_definition_id: int) -> RealtimeAgentDefinition:
         rt_agent_definition = get_object_or_404(
@@ -122,15 +127,35 @@ class RealtimeService(metaclass=SingletonMeta):
         rt_agent_definition = self.get_rt_agent_definition(agent_definition_id=agent_definition_id)
         rt_agent_chat = self.create_rt_agent_definition_chat(rt_agent_definition)
 
-        rt_agent_chat_data = self.converter_service.convert_rt_agent_definition_chat_to_pydantic(
+        rt_agent_chat_data = self.chat_converter.convert(
             rt_agent_chat=rt_agent_chat, user_id=user_id
         )
         # Override with provided config (whitelisted keys only, see
         # _apply_config_overrides)
         _apply_config_overrides(rt_agent_chat_data, config)
 
-        self.redis_service.publish_realtime_agent_chat(
+        self.publish_realtime_agent_chat(
             rt_agent_chat_data=rt_agent_chat_data,
             org_id=org_id,
         )
         return rt_agent_chat_data.connection_key
+
+    def publish_realtime_agent_chat(
+        self, *, rt_agent_chat_data: RealtimeAgentChatData, org_id: int
+    ) -> None:
+        """Publish the chat to the `realtime` service, with every secret sealed for transport."""
+        resolved = secret_resolver.resolve_payload(payload=rt_agent_chat_data, org_id=org_id)
+        # Temporary diagnostic checkpoint (visibility only, no behavior
+        # change) for the live org_id-null investigation: confirms whether
+        # `org_id` is still present on the object at the exact instant it's
+        # about to be published, immediately before it crosses into JSON /
+        # Redis. `org_id` alone is safe to log (not a secret).
+        logger.info(
+            "publish_realtime_agent_chat: connection_key={} resolved.org_id={}",
+            resolved.connection_key,
+            resolved.org_id,
+        )
+        self.redis_service.redis_client.publish(
+            settings.REALTIME_AGENTS_SCHEMA_CHANNEL, resolved.model_dump_json()
+        )
+        logger.info("Sent realtime agent chat to: realtime_agents:schema.")

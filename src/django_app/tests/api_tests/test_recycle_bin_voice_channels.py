@@ -8,7 +8,7 @@ import urllib.parse
 from unittest import mock
 
 import pytest
-from tables.models import RealtimeChannel, TwilioChannel
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import secret_service
 from tests.error_envelope import error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -41,7 +41,7 @@ def _twilio_account(numbers: list[str]):
 
 
 def _twilio(fake_or_error):
-    return mock.patch("tables.services.twilio_service._twilio_request", side_effect=fake_or_error)
+    return mock.patch("realtime.services.twilio_service._twilio_request", side_effect=fake_or_error)
 
 
 def _channel(org, name="Support line", phone=NUMBER, account_sid=ACCOUNT_SID, with_token=True):

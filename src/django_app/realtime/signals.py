@@ -4,7 +4,7 @@ from django.dispatch import receiver
 from loguru import logger
 
 
-@receiver(post_delete, sender="tables.ConversationRecording")
+@receiver(post_delete, sender="realtime.ConversationRecording")
 def delete_recording_file(sender, instance, **kwargs):
     """Remove a deleted recording's audio file once the deletion commits.
 
