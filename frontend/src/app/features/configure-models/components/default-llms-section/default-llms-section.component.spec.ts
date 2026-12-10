@@ -164,8 +164,8 @@ describe('DefaultLlmsSectionComponent', () => {
             row.querySelector('.custom-name')!.textContent!.trim(),
         ]);
         expect(rows).toEqual([
-            ['text-embedding-3-small', '(Docs search)'],
-            ['nomic-embed-text', '(Local search)'],
+            ['text-embedding-3-small', 'Docs search'],
+            ['nomic-embed-text', 'Local search'],
         ]);
     });
 

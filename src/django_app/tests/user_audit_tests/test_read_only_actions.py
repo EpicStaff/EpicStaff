@@ -206,6 +206,8 @@ HOOK_RECORDED_ROUTES = frozenset(
         "POST api/admin/organizations/",
         "PATCH api/admin/organizations/<pk>/",
         "POST api/admin/organizations/<pk>/deactivate/",
+        # OrganizationModelPolicyService.update_policy records the policy change.
+        "PATCH api/admin/organizations/<pk>/model-policy/",
         "POST api/admin/organizations/<pk>/reactivate/",
         "PATCH api/admin/organizations/<pk>/retention/",
         "POST api/admin/roles/",
