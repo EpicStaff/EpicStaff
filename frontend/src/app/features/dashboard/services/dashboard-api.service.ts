@@ -48,6 +48,7 @@ export class DashboardApiService {
         runType,
         ordering,
         graphIds,
+        source,
         limit,
         offset,
     }: DashboardFlowsQuery): Observable<DashboardFlowsPage> {
@@ -60,6 +61,7 @@ export class DashboardApiService {
                 graph_id: graphIds,
                 limit,
                 offset,
+                ...(source ? { source_kind: source.kind, source_ref: source.ref } : {}),
             },
         });
         return this.http.get<DashboardFlowsPage>(`${this.configService.apiUrl}dashboard/flows/`, { params });
@@ -69,6 +71,7 @@ export class DashboardApiService {
         range,
         ordering,
         sourceKinds,
+        graphIds = [],
         limit,
         offset,
     }: DashboardSourcesQuery): Observable<DashboardSourcesPage> {
@@ -78,6 +81,7 @@ export class DashboardApiService {
                 to: toIsoDate(range.to),
                 ordering,
                 source_kind: sourceKinds,
+                graph_id: graphIds,
                 limit,
                 offset,
             },

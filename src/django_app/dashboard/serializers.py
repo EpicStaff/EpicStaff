@@ -150,6 +150,8 @@ class DashboardFlowsQuerySerializer(DashboardPeriodQuerySerializer):
         choices=[prefix + key for key in FLOW_ORDERINGS for prefix in ("", "-")], default="-runs"
     )
     graph_id = serializers.ListField(child=serializers.IntegerField(), required=False)
+    source_kind = serializers.CharField(required=False)
+    source_ref = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class DashboardSourcesQuerySerializer(DashboardPeriodQuerySerializer):
@@ -159,6 +161,7 @@ class DashboardSourcesQuerySerializer(DashboardPeriodQuerySerializer):
     source_kind = serializers.ListField(
         child=serializers.ChoiceField(choices=SessionPrincipal.ActionKind.choices), required=False
     )
+    graph_id = serializers.ListField(child=serializers.IntegerField(), required=False)
 
 
 class DashboardActiveTriggersQuerySerializer(serializers.Serializer):

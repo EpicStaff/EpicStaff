@@ -25,6 +25,9 @@
 }
 
 .dashboard-dialog__title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
     font-size: var(--text-h4-size);
     font-weight: var(--text-h4-weight);
@@ -39,6 +42,26 @@
     margin: 4px 0 0;
     font-size: 12px;
     color: var(--color-text-secondary);
+}
+
+.dashboard-dialog__back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-size: 18px;
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color);
+        background-color: var(--color-ghost-btn-hover);
+    }
 }
 
 .dashboard-dialog__close {

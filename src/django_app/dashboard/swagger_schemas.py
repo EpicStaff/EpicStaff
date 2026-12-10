@@ -160,7 +160,9 @@ DASHBOARD_FLOWS_GET = {
         "Runs, success rate, average and p95 duration, and tokens of each flow with finished "
         "sessions from 'from' to 'to' (UTC). 'ordering' sorts by runs, success_rate, "
         "avg_seconds, total or cost_usd; a leading '-' sorts from high to low. Repeat 'graph_id' to show several "
-        "flows. 'flows' lists every flow of the period for a flow filter, and "
+        "flows. 'source_kind' with 'source_ref' counts only sessions of one starter, as /dashboard/sources/ "
+        "returns it (for a trigger, 'source_ref' is the trigger type). 'flows' lists every flow of the period "
+        "for a flow filter, and "
         "'max_avg_seconds' is the longest average duration among them."
     ),
     "parameters": [DashboardFlowsQuerySerializer],
@@ -196,7 +198,8 @@ DASHBOARD_SOURCES_GET = {
         "Sessions and tokens of each starter (user, API key, plugin, or trigger type) from "
         "'from' to 'to' (UTC). Sessions started by a trigger are grouped by trigger type. "
         "'ordering' sorts by sessions, total or cost_usd; a leading '-' sorts from high to "
-        "low. Repeat 'source_kind' to show several kinds."
+        "low. Repeat 'source_kind' to show several kinds. Repeat 'graph_id' to count only "
+        "sessions of these flows."
     ),
     "parameters": [DashboardSourcesQuerySerializer],
     "responses": {

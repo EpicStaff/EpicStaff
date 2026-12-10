@@ -1,5 +1,5 @@
 import { DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, inject, input, model } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input, model, output } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, PaginationControlsComponent } from '@shared/components';
 
@@ -20,6 +20,8 @@ export class DashboardDialogComponent {
     readonly description = input('');
     readonly pageSize = input<number | null>(null);
     readonly page = model(1);
+    readonly canGoBack = input(false);
+    readonly back = output<void>();
 
     protected readonly titleId = `dashboard-dialog-title-${nextId++}`;
 
