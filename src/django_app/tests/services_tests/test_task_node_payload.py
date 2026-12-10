@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from agents.exceptions import SurfaceValidationError
 from agents.models import (
     AgentDefinition,
@@ -315,7 +316,7 @@ class TestSurfaceValidationErrorPropagation:
 
 class TestAgentDefinitionLLMHydration:
     @pytest.mark.django_db
-    def test_agent_llm_hydrated_fcm_llm_absent(
+    def test_agent_llm_hydrated(
         self, graph, task_node, agent, llm_config
     ):
         agent.llm_config = llm_config
@@ -334,7 +335,6 @@ class TestAgentDefinitionLLMHydration:
             task_data.agent_definition.llm.config.api_key_secret_id
             == llm_config.api_key_secret_id
         )
-        assert task_data.agent_definition.fcm_llm is None
         assert task_data.agent_definition.llm_config_id == llm_config.pk
 
 
@@ -410,6 +410,26 @@ class TestAgentDefinitionFallbackLLM:
         data = self.agent_data_for_run(graph, task_node, agent_with_fallback)
 
         assert "sk-plaintext-fallback" not in data.model_dump_json()
+
+    @pytest.mark.django_db
+    def test_blocked_fallback_is_dropped_with_warning(
+        self, graph, task_node, agent_with_fallback, org
+    ):
+        from ai_models.models import OrganizationModelPolicy
+
+        # The primary's gpt-4o stays allowed; the fallback's gpt-3.5-turbo is not.
+        OrganizationModelPolicy.objects.create(
+            org=org, enabled_llm_models=[{"provider": "openai", "model": "gpt-4o"}]
+        )
+
+        data = self.agent_data_for_run(graph, task_node, agent_with_fallback)
+
+        assert data.fallback_llm is None
+        assert data.fallback_llm_warning == (
+            'Fallback LLM config "Key B" is unavailable (ModelNotAllowedError)'
+            " and was skipped."
+        )
+        assert data.llm is not None
 
     @pytest.mark.django_db
     @pytest.mark.parametrize(
@@ -844,7 +864,11 @@ class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
 
         service = TaskNodePayloadService(ConverterService())
         task_data = service.build_task_node_data(
-            task_node, node_name="task-node-payload", graph_id=None, session_id=None
+            task_node,
+            node_name="task-node-payload",
+            graph_id=None,
+            session_id=None,
+            default_model_resolver=OrgDefaultModelResolver(None, roles=()),
         )
 
         assert [f.id for f in task_data.s3_files] == [storage_file.pk]

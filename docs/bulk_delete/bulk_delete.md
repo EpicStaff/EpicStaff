@@ -223,15 +223,32 @@ check and nothing can block it.
 
 Three buckets, each merged from several sources:
 
-- `agents` — `AgentDefinition.llm_config` / `fcm_llm_config`.
-- `flows` — `ClassificationDecisionTableNode.default_llm_config`,
+- `agents` — `AgentDefinition.llm_config`.
+- `flows` — `ClassificationDecisionTableNode.default_llm_config` /
+  `fallback_llm_config`,
   `ClassificationDecisionTablePrompt.llm_config` and `FlowAssistant.llm_config`.
   The sample names the containing flow, not the node, prompt or assistant row.
 - `knowledge_sources` — `GraphRag.llm`. The sample names the containing
   collection.
 
-Not counted: `TemplateAgent` fields and the global default-model singletons,
-which have no resource type to check the caller's visibility against.
+When a config fills one of the organization's LLM defaults (`DefaultModels`),
+deleting it empties that default, so whatever runs on the default is counted
+too, in the same buckets and under the same visibility rule:
+
+- agent default (`agent_llm_config`) — every agent with
+  `use_default_llm_config`, under `agents`;
+- Classification Decision Table default (`cdt_llm_config`) — every flow holding
+  a Classification Decision Table node with `use_default_llm_config`, under
+  `flows`;
+- Flow Assistant default (`flow_assistant_llm_config`) — every flow whose
+  Flow Assistant has no `llm_config` of its own, under `flows`.
+
+The report does not name the default itself: a bucket only holds agents,
+flows or collections.
+
+Not counted: `TemplateAgent` fields, the `DefaultModels` row itself and the
+global default-model singletons, which have no resource type to check the
+caller's visibility against.
 
 ### Embedding Config
 
@@ -240,9 +257,11 @@ One bucket:
 - `knowledge_sources` — `GraphRag.embedder` and `NaiveRag.embedder`, merged. A
   collection with both kinds of RAG on the same embedder is one collection.
 
-Not counted: the global default-model singletons
-(`DefaultModels.memory_embedding_config`, `DefaultCrewConfig.embedding_config`),
-which have no resource type to check the caller's visibility against.
+Not counted: the default-model fields
+(`DefaultModels.embedding_config`, `DefaultCrewConfig.embedding_config`),
+which have no resource type to check the caller's visibility against. Nothing
+runs on the embedding default either: a collection copies it when created, so
+deleting the config behind the default takes no collection's embedder.
 
 ### Realtime voice configs (OpenAI, ElevenLabs, Gemini)
 

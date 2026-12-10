@@ -1,0 +1,66 @@
+// Collapsible groups as the Role Information permissions table draws them: one rounded frame around every group,
+// a 1px divider between groups, each header a chevron (right collapsed, down expanded), the label and an "x / y"
+// count pill, and the expanded content tinted inside the same frame. Shared so the organization dialog's
+// sections and the allowed-models editor's provider groups look the same.
+
+// The frame around all groups. It does not clip: the consumer sets the overflow (hidden, or auto when it
+// scrolls), which keeps the headers and content inside the rounded corners.
+@mixin frame {
+    border: 1px solid var(--color-divider-subtle);
+    border-radius: 10px;
+}
+
+// A 1px divider under each item but the last, which the frame's own border closes: groups, and content rows.
+@mixin divider {
+    border-bottom: 1px solid var(--color-divider-subtle);
+
+    &:last-child {
+        border-bottom: none;
+    }
+}
+
+// The expanded content under a header.
+@mixin body {
+    background: var(--color-ks-transparent-black-28);
+}
+
+// On the header itself: a native button, or a row holding one.
+@mixin header {
+    height: 40px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 8px;
+    width: 100%;
+    background: var(--color-ks-background);
+    border: none;
+    border-bottom: 2px solid var(--color-divider-subtle);
+    color: var(--color-text-primary);
+    font-family: inherit;
+    font-size: 0.75rem;
+    text-align: left;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.15s ease;
+
+    &:is(:hover, :focus-visible) {
+        background: var(--transparent-white-8);
+    }
+
+    // Drawn inside: a scrolling container around the header would clip it.
+    &:focus-visible {
+        outline-offset: -2px;
+    }
+}
+
+@mixin chevron {
+    color: var(--text-secondary-60);
+    flex-shrink: 0;
+}
+
+@mixin count {
+    color: var(--text-secondary-60);
+    background: var(--transparent-white-8);
+    padding: 2px 6px;
+    border-radius: 4px;
+}

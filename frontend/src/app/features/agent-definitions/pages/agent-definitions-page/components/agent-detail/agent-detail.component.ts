@@ -1,3 +1,4 @@
+import { _IdGenerator } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
 import {
     afterRenderEffect,
@@ -20,11 +21,27 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
-import { ActionCode, GetLlmConfigRequest, LabelDto, ResourceCode } from '@shared/models';
-import { FullLLMConfigService } from '@shared/services';
+import {
+    ActionCode,
+    DefaultConfigOption,
+    effectiveLlmConfigId,
+    fromLlmConfigSelection,
+    GetLlmConfigRequest,
+    LabelDto,
+    LlmConfigSelection,
+    noDefaultConfigHint,
+    ResourceCode,
+    toLlmConfigSelection,
+    USE_DEFAULT_CONFIG,
+} from '@shared/models';
+import { DefaultModelsStorageService, FullLLMConfigService } from '@shared/services';
+import { catchError, EMPTY, forkJoin, of } from 'rxjs';
 
+import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../services/notifications';
+import { CREATE_AGENT_TOUR_KEY } from '../../../../../create-agent-tour/create-agent-tour.definition';
+import { CreateAgentTourActions } from '../../../../../create-agent-tour/create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { StorageDragService } from '../../../../../files/services/storage-drag.service';
 import { AgentDefinition, AgentInstruction, AgentSurfacePlace } from '../../../../models/agent-definition.model';
@@ -54,9 +71,10 @@ export interface AgentSavePayload {
     /** Only sent when creating; existing agents save their list via `instructionListChange`. */
     instruction_list?: AgentInstruction[];
     openFirstInstructionInEdit?: boolean;
+    /** Null while `use_default_llm_config` is set: the agent then follows the organization's default agent model. */
     llm_config: number | null;
+    use_default_llm_config: boolean;
     fallback_llm_config: number | null;
-    fcm_llm_config: number | null;
     max_iter?: number;
     max_rpm?: number;
     max_execution_time?: number;
@@ -90,7 +108,7 @@ interface RealtimeProviderConfig {
 interface AgentFormValue {
     name: string;
     description: string;
-    llm_config: number | null;
+    llm_config: LlmConfigSelection;
     fallback_llm_config: number | null;
 }
 
@@ -122,7 +140,10 @@ export class AgentDetailComponent implements OnInit {
     private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
     private readonly permissionService = inject(PermissionsService);
     private readonly realtimeApi = inject(RealtimeAgentDefinitionsApiService);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly llmConfigService = inject(FullLLMConfigService);
+    private readonly createAgentTourActions = inject(CreateAgentTourActions);
+    private readonly guidedTourService = inject(GuidedTourService);
 
     agent = input<AgentDefinition | null>(null);
     isCreating = input<boolean>(false);
@@ -173,18 +194,42 @@ export class AgentDetailComponent implements OnInit {
         );
     });
 
+    /**
+     * True while the Create Agent tour is running: the instructions list suppresses side effects (opening the doc
+     * preview, auto-opening the new instruction's rename) so the tour's target stays on screen.
+     */
+    protected readonly createAgentTourActive = computed<boolean>(
+        () => this.guidedTourService.activeTour()?.key === CREATE_AGENT_TOUR_KEY
+    );
+
     readonly form = this.fb.nonNullable.group({
         name: ['', [Validators.required, Validators.maxLength(255)]],
         description: [''],
-        llm_config: [null as number | null],
+        llm_config: [null as LlmConfigSelection],
         fallback_llm_config: [null as number | null],
     });
 
-    // Live (unsaved) LLM selection — the Surfaces panel's RAG config needs this
+    /** The organization's default agent model; null while it has none or the defaults are not loaded yet. */
+    private readonly agentDefaultConfigId = computed<number | null>(
+        () => this.defaultModelsStorage.defaultModels()?.agent_llm_config ?? null
+    );
+
+    /** "Use Default" for the primary model; whether there is a default is unknown until the defaults load. */
+    protected readonly agentDefaultOption = computed<DefaultConfigOption>(() => ({
+        configId: this.defaultModelsStorage.isDefaultModelsLoaded() ? this.agentDefaultConfigId() : undefined,
+        unavailableHint: noDefaultConfigHint('Agent'),
+    }));
+
+    // Live (unsaved) primary selection — the fallback selector and the Surfaces panel's RAG config need it
     // immediately when creating/editing an agent, not just after autosave round-trips.
-    readonly liveLlmConfigId = toSignal(this.form.controls.llm_config.valueChanges, {
+    protected readonly liveLlmSelection = toSignal(this.form.controls.llm_config.valueChanges, {
         initialValue: this.form.controls.llm_config.value,
     });
+
+    /** The config the agent runs with: its own, or the organization's default while it follows it. */
+    readonly liveLlmConfigId = computed<number | null>(() =>
+        effectiveLlmConfigId(this.liveLlmSelection(), this.agentDefaultConfigId())
+    );
 
     readonly instructionList = computed<AgentInstruction[]>(() => this.agent()?.instruction_list ?? []);
 
@@ -198,6 +243,9 @@ export class AgentDetailComponent implements OnInit {
     private autosaveHeld = false;
 
     private seededKey: string | null = null;
+
+    /** The draft "Use Default" was preselected on, so a draft is preselected once and a user's pick stays. */
+    private defaultPreselectedKey: string | null = null;
 
     private readonly agentNameInput = viewChild<ElementRef<HTMLInputElement>>('agentNameInput');
 
@@ -223,6 +271,18 @@ export class AgentDetailComponent implements OnInit {
         if (this.focusedNameRequest === request) return;
         this.focusedNameRequest = request;
         input.focus();
+    });
+
+    /**
+     * Registers the draft Name input with the Create Agent tour so its `name` step's Next can trigger the same blur
+     * that a user who clicked outside the field would. Re-runs when the input appears or goes away, and the previous
+     * registration is reversed first.
+     */
+    private readonly registerAgentNameBlurrerForTour = afterRenderEffect((onCleanup) => {
+        const input = this.agentNameInput()?.nativeElement;
+        if (!input || !this.isCreating()) return;
+        const unregister = this.createAgentTourActions.registerAgentNameBlurrer(() => input.blur());
+        onCleanup(unregister);
     });
 
     constructor() {
@@ -254,6 +314,15 @@ export class AgentDetailComponent implements OnInit {
             if (wasCreating && a) {
                 untracked(() => this.persist(false));
             }
+        });
+
+        // A new agent follows the organization's default agent model when there is one. The defaults may arrive
+        // after the draft opened, so this also runs once they load.
+        effect(() => {
+            const defaultConfigId = this.agentDefaultConfigId();
+            const draftKey = this.isCreating() ? `${DRAFT_KEY_PREFIX}${this.draftId()}` : null;
+            if (draftKey == null || defaultConfigId == null) return;
+            untracked(() => this.preselectDefaultLlm(draftKey));
         });
 
         effect(() => {
@@ -291,7 +360,15 @@ export class AgentDetailComponent implements OnInit {
     ngOnInit(): void {
         // The LLM data (configs/models/providers) is loaded by the embedded
         // app-llm-model-selector itself, which also shows its own loading spinner — so no
-        // redundant load here.
+        // redundant load here. The organization's defaults decide the "Use Default" option.
+        // A failed load leaves the defaults unknown: "Use Default" stays usable and shows no hint.
+        this.defaultModelsStorage
+            .loadDefaultModels()
+            .pipe(
+                catchError(() => EMPTY),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe();
         this.form.valueChanges
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.dirtyChange.emit(this.hasUnsavedEdits()));
@@ -352,13 +429,27 @@ export class AgentDetailComponent implements OnInit {
         this.autosaveHeld = held;
     }
 
-    /** The backend rejects a fallback with no primary or equal to it, so drop it in the same save. */
+    /**
+     * The backend rejects a fallback with no primary or equal to it, so drop it in the same save. Following the
+     * default counts as a primary; a fallback equal to the default it follows would back nothing up, so it goes too.
+     */
     onPrimaryLlmSelected(): void {
         const { llm_config, fallback_llm_config } = this.form.getRawValue();
-        if (fallback_llm_config != null && (llm_config == null || llm_config === fallback_llm_config)) {
+        const primaryConfigId = effectiveLlmConfigId(llm_config, this.agentDefaultConfigId());
+        if (fallback_llm_config != null && (llm_config == null || primaryConfigId === fallback_llm_config)) {
             this.form.controls.fallback_llm_config.setValue(null);
         }
         this.persist(false);
+    }
+
+    private preselectDefaultLlm(draftKey: string): void {
+        if (this.defaultPreselectedKey === draftKey || this.seededKey !== draftKey) return;
+        this.defaultPreselectedKey = draftKey;
+        const control = this.form.controls.llm_config;
+        if (control.value !== null) return;
+        // Not an edit of the user's: the draft starts this way, so the snapshot moves first and the change reads clean.
+        this.savedSnapshot = { ...this.savedSnapshot, llm_config: USE_DEFAULT_CONFIG };
+        control.setValue(USE_DEFAULT_CONFIG);
     }
 
     private keepSavedNameIfEmptied(): void {
@@ -390,9 +481,8 @@ export class AgentDetailComponent implements OnInit {
             id: a?.id ?? null,
             name: effectiveName,
             description: v.description ?? '',
-            llm_config: v.llm_config,
+            ...fromLlmConfigSelection(v.llm_config),
             fallback_llm_config: v.fallback_llm_config,
-            fcm_llm_config: a?.fcm_llm_config ?? null,
             max_iter: a?.max_iter,
             max_rpm: a?.max_rpm,
             max_execution_time: a?.max_execution_time,
@@ -432,7 +522,7 @@ export class AgentDetailComponent implements OnInit {
         return {
             name: a.name,
             description: a.description ?? '',
-            llm_config: a.llm_config,
+            llm_config: toLlmConfigSelection(a),
             fallback_llm_config: a.fallback_llm_config,
         };
     }
@@ -486,22 +576,30 @@ export class AgentDetailComponent implements OnInit {
     }
 
     private openSettingsDialog(a: AgentDefinition, realtime: RealtimeAgentDefinition | null): void {
-        // The model selectors load the configs only while Basics is open, so they may not be loaded yet.
-        this.llmConfigService
-            .getFullLLMConfigs()
+        // The model selectors load the configs only while Basics is open, so they may not be loaded yet. The
+        // organization's defaults may still be loading too; a failed load leaves the agent's default unknown.
+        forkJoin([
+            this.llmConfigService.getFullLLMConfigs(),
+            this.defaultModelsStorage.loadDefaultModels().pipe(catchError(() => of(null))),
+        ])
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: (configs) => this.showSettingsDialog(a, realtime, this.isPromptCachingAvailable(configs)),
+                next: ([configs]) => this.showSettingsDialog(a, realtime, this.isPromptCachingAvailable(configs)),
                 error: () => this.showSettingsDialog(a, realtime, false),
             });
     }
 
-    /** Whether the primary or fallback config picked in the form takes prompt-cache markers. */
+    /**
+     * Whether the primary or fallback config picked in the form takes prompt-cache markers. An agent following the
+     * default is judged by the organization's current default agent model; with no default only the fallback counts.
+     */
     private isPromptCachingAvailable(configs: GetLlmConfigRequest[]): boolean {
         const { llm_config, fallback_llm_config } = this.form.getRawValue();
+        const primaryConfigId = effectiveLlmConfigId(llm_config, this.agentDefaultConfigId());
         return configs.some(
             (config) =>
-                (config.id === llm_config || config.id === fallback_llm_config) && config.needs_prompt_cache_markers
+                (config.id === primaryConfigId || config.id === fallback_llm_config) &&
+                config.needs_prompt_cache_markers
         );
     }
 
@@ -511,7 +609,6 @@ export class AgentDetailComponent implements OnInit {
         promptCachingAvailable: boolean
     ): void {
         const data: AgentAdditionalSettingsData = {
-            fcm_llm_config: a.fcm_llm_config,
             openai_config: realtime?.openai_config ?? null,
             elevenlabs_config: realtime?.elevenlabs_config ?? null,
             gemini_config: realtime?.gemini_config ?? null,
@@ -553,9 +650,8 @@ export class AgentDetailComponent implements OnInit {
             id: a.id,
             name: v.name.trim() || a.name,
             description: v.description ?? '',
-            llm_config: v.llm_config,
+            ...fromLlmConfigSelection(v.llm_config),
             fallback_llm_config: v.fallback_llm_config,
-            fcm_llm_config: result.fcm_llm_config,
             max_iter: result.max_iter,
             max_rpm: result.max_rpm,
             max_execution_time: result.max_execution_time,
@@ -644,9 +740,8 @@ export class AgentDetailComponent implements OnInit {
             description: v.description ?? '',
             instruction_list: instructionList,
             openFirstInstructionInEdit: true,
-            llm_config: v.llm_config,
+            ...fromLlmConfigSelection(v.llm_config),
             fallback_llm_config: v.fallback_llm_config,
-            fcm_llm_config: null,
         });
     }
 
@@ -672,4 +767,7 @@ export class AgentDetailComponent implements OnInit {
     protected readonly ActionCode = ActionCode;
     protected readonly ResourceCode = ResourceCode;
     protected readonly tourAnchors = CREATE_AGENT_TOUR_ANCHORS;
+    /** Ids of the model fields' labels, which name their model selects for screen readers. */
+    protected readonly primaryLlmLabelId = inject(_IdGenerator).getId('agent-primary-llm-label-');
+    protected readonly fallbackLlmLabelId = inject(_IdGenerator).getId('agent-fallback-llm-label-');
 }

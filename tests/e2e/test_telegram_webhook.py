@@ -23,7 +23,7 @@ import pytest
 
 from fixtures.ui import NODE_SPACING
 from fixtures.webhooks import create_webhook_trigger, post_to_webhook, wait_until_served, webhook_sessions
-from helpers.api import ApiClient
+from helpers.api import ApiClient, assert_error
 from helpers.bootstrap import unique_suffix
 from helpers.flows import CreatedFlow
 from helpers.polling import poll, session_diagnostics, wait_for_session_status
@@ -230,14 +230,13 @@ def test_body_that_is_not_a_json_object_is_refused(
             key_header=TELEGRAM_KEY_HEADER,
             path_suffix="/",
         )
-        assert response.status_code == 400, (body, response.text)
-        assert response.json() == {"detail": "Webhook body must be a JSON object"}
+        error = assert_error(response, 400, "bad_request")
+        assert error["detail"] == "Webhook body must be a JSON object", body
     malformed = anonymous_client.post(
         f"/webhooks/{served_telegram_webhook['public_id']}/{served_telegram_webhook['path']}/",
         content=b"{not json",
         headers={TELEGRAM_KEY_HEADER: telegram_secret_token, "Content-Type": "application/json"},
         expect=None,
     )
-    assert malformed.status_code == 400, malformed.text
-    assert malformed.json() == {"detail": "Invalid JSON body"}
+    assert assert_error(malformed, 400, "bad_request")["detail"] == "Invalid JSON body"
     assert len(telegram_sessions(superadmin_client, telegram_webhook_flow)) == runs_before

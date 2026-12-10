@@ -34,9 +34,13 @@ import {
     NODE_COLORS,
     NodeType,
     ResourceCode,
-    SystemOnePromptKind,
 } from '@shared/models';
-import { ExecutionTimeoutLimitsStorageService, LABELS_STORE, LlmConfigStorageService } from '@shared/services';
+import {
+    DefaultModelsStorageService,
+    ExecutionTimeoutLimitsStorageService,
+    LABELS_STORE,
+    LlmConfigStorageService,
+} from '@shared/services';
 import {
     escapeHtml,
     extractApiErrors,
@@ -48,6 +52,7 @@ import {
 } from '@shared/utils';
 import {
     catchError,
+    concat,
     debounceTime,
     defaultIfEmpty,
     defer,
@@ -56,6 +61,7 @@ import {
     finalize,
     forkJoin,
     groupBy,
+    ignoreElements,
     map,
     mergeMap,
     Observable,
@@ -63,6 +69,7 @@ import {
     Subject,
     switchMap,
     tap,
+    throwError,
 } from 'rxjs';
 import { GraphCollaborationWsService } from 'src/app/features/flows/services/graph-collaboration.ws.service';
 
@@ -106,8 +113,10 @@ import { ConfigService } from '../../../../services/config';
 import { EasterEggTriggerService } from '../../../../services/easter-egg-trigger.service';
 import { ToastService } from '../../../../services/notifications';
 import { getNodeTitle } from '../../../../visual-programming/core/enums/node-title.util';
+import { hasMissingCdtLlmConfig } from '../../../../visual-programming/core/helpers/cdt-default-llm.util';
 import { invalidKeyValueNodeMessages } from '../../../../visual-programming/core/helpers/key-value-node.helpers';
 import { renumberUnsavedNodesHolding } from '../../../../visual-programming/core/helpers/node-number.util';
+import { loadedOrgDefaultConfigId } from '../../../../visual-programming/core/helpers/org-default-models.util';
 import { isTriggerNodeType } from '../../../../visual-programming/core/helpers/trigger-node-type.util';
 import { EditorActionId } from '../../../../visual-programming/core/keymap/editor-actions';
 import {
@@ -317,6 +326,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     protected readonly currentFlowId = computed(() => this.graphState()?.id ?? null);
     /** The as-persisted snapshot used for dirty tracking; shared so panels can compare against it. */
     private readonly savedFlowStateService = inject(SavedFlowStateService);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     protected readonly collaborationEditors = this.wsService.editors;
     public readonly loadedFlowState = computed<FlowModel>(() => {
         const graph = this.graphState();
@@ -669,34 +679,34 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                             );
                             return EMPTY;
                         }),
-                        // Step 4: If used elsewhere, show a confirmation dialog; otherwise skip it.
+                        // Step 4: Ask before unpacking. The subflow is deleted only when the user ticks the box.
                         switchMap(({ parent_flow_ids }) => {
                             const currentGraphId = this.graph!.id;
                             const otherFlowIds = parent_flow_ids.filter((id) => id !== currentGraphId);
-                            if (otherFlowIds.length > 0) {
-                                return this.confirmationDialogService
-                                    .confirmWithOptions({
-                                        title: 'Unpack Subflow',
-                                        message:
-                                            `This subflow is used in ${otherFlowIds.length} other flow(s). ` +
-                                            `Unpack <strong>${escapeHtml(subflowName)}</strong> into the current flow?`,
-                                        confirmText: 'Unpack',
-                                        cancelText: 'Cancel',
-                                        type: 'warning',
-                                        checkbox: {
-                                            label: 'Also delete the subflow (will break other flows that use it)',
-                                        },
-                                    })
-                                    .pipe(
-                                        filter(
-                                            (result): result is Exclude<typeof result, 'close'> =>
-                                                result !== 'close' && result.confirmed
-                                        ),
-                                        map((dialogResult) => dialogResult.checked)
-                                    );
-                            }
-                            // Not used elsewhere — skip dialog, auto-delete after unpack.
-                            return of(true);
+                            const usedElsewhere = otherFlowIds.length > 0;
+                            const unpackQuestion = `Unpack <strong>${escapeHtml(subflowName)}</strong> into the current flow?`;
+                            return this.confirmationDialogService
+                                .confirmWithOptions({
+                                    title: 'Unpack Subflow',
+                                    message: usedElsewhere
+                                        ? `This subflow is used in ${otherFlowIds.length} other flow(s). ${unpackQuestion}`
+                                        : unpackQuestion,
+                                    confirmText: 'Unpack',
+                                    cancelText: 'Cancel',
+                                    type: usedElsewhere ? 'warning' : 'info',
+                                    checkbox: {
+                                        label: usedElsewhere
+                                            ? 'Also delete the subflow (will break other flows that use it)'
+                                            : 'Also move the subflow to the Recycle Bin',
+                                    },
+                                })
+                                .pipe(
+                                    filter(
+                                        (result): result is Exclude<typeof result, 'close'> =>
+                                            result !== 'close' && result.confirmed
+                                    ),
+                                    map((dialogResult) => dialogResult.checked)
+                                );
                         }),
                         map((deleteSubflow) => ({ subflowFlowModel, deleteSubflow }))
                     )
@@ -713,7 +723,11 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                         return this.flowStorageService.bulkDelete([subgraphId]).pipe(
                             map((response) => {
                                 const gone = [...response.deleted_ids, ...response.not_found_ids].includes(subgraphId);
-                                if (!gone) {
+                                if (gone) {
+                                    this.availableFlowLights.update((flows) =>
+                                        flows.filter((flow) => flow.id !== subgraphId)
+                                    );
+                                } else {
                                     const reason = response.skipped.find((entry) => entry.id === subgraphId)?.reason;
                                     this.toastService.warning(
                                         reason === 'in_use_restricted'
@@ -786,8 +800,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         if (!this.isCurrentGraph(graphId)) return EMPTY;
 
         // Step 3: Run the extraction utility.
+        const flowBeforeExtraction = this.currentFlowState();
         const { subflowModel, parentModel } = extractToSubflow(
-            this.currentFlowState(),
+            flowBeforeExtraction,
             selectedNodeIds,
             generateUuid(),
             newGraphDto.id,
@@ -808,8 +823,16 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             newGraphDto.save_version
         );
 
-        // Step 5: Bulk-save the subflow nodes to the server.
+        // Step 5: Bulk-save the subflow nodes to the server. If this save or the parent's fails, the new flow is
+        // deleted, or it would be left unused in the flows list. A parent save that ends silently after another flow
+        // loaded may have succeeded, so then nothing is undone.
         return this.flowApiService.bulkSaveGraph(newGraphDto.id, subflowPayload).pipe(
+            catchError((saveError: unknown) =>
+                concat(
+                    this.deleteExtractedFlow(newGraphDto),
+                    throwError(() => saveError)
+                )
+            ),
             // Step 6: Update the parent flow with the extraction result and save it.
             switchMap(() => {
                 // Another flow opened while the subflow saved: its canvas is not the parent's to
@@ -840,8 +863,32 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 };
 
                 this.flowService.setFlow(normalizeFlowPorts(namedParentModel));
-                return this.sendFlowState(graphId, false).pipe(map(() => newGraphDto.name));
+                return this.sendFlowState(graphId, false).pipe(
+                    map(() => true),
+                    defaultIfEmpty(false),
+                    switchMap((parentSaved) => {
+                        if (parentSaved) return of(newGraphDto.name);
+                        if (!this.isCurrentGraph(graphId)) return EMPTY;
+                        this.flowService.setFlow(flowBeforeExtraction);
+                        return this.deleteExtractedFlow(newGraphDto);
+                    })
+                );
             })
+        );
+    }
+
+    private deleteExtractedFlow(newGraphDto: GraphDto): Observable<never> {
+        const keptMessage = `The new flow "${newGraphDto.name}" could not be deleted, so it was kept`;
+        return this.flowStorageService.bulkDelete([newGraphDto.id]).pipe(
+            tap((response) => {
+                const gone = [...response.deleted_ids, ...response.not_found_ids].includes(newGraphDto.id);
+                if (!gone) this.toastService.warning(keptMessage);
+            }),
+            catchError(() => {
+                this.toastService.warning(keptMessage);
+                return EMPTY;
+            }),
+            ignoreElements()
         );
     }
 
@@ -1906,10 +1953,14 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         }
 
         const loadedFlow = this.loadedFlowState();
-        this.llmConfigStorageService
-            .getAllConfigs()
+        // The organization's defaults fresh on every load too: new tables follow them, and the CDT and agent "missing
+        // LLM" warnings depend on them. Without them no warning is raised for a node that follows a default.
+        forkJoin([
+            this.llmConfigStorageService.getAllConfigs(),
+            this.defaultModelsStorage.loadDefaultModels(true).pipe(catchError(() => of(null))),
+        ])
             .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((configs) => {
+            .subscribe(([configs]) => {
                 const cdtMissingCount = this.countCdtNodesWithMissingLlmConfig(loadedFlow, configs);
                 if (cdtMissingCount > 0) {
                     this.toastService.warning(
@@ -1930,48 +1981,16 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     }
 
     private countCdtNodesWithMissingLlmConfig(flowModel: FlowModel, configs: GetLlmConfigRequest[]): number {
-        const availableIds = new Set(configs.map((c) => c.id));
-        return flowModel.nodes.filter((node) => {
-            if (node.type !== NodeType.CLASSIFICATION_TABLE) return false;
-            const table = (
-                node as {
-                    data?: {
-                        table?: {
-                            default_llm_config?: number | null;
-                            fallback_llm_config?: number | null;
-                            prompts?: Record<string, { llm_config: number | null; kind?: SystemOnePromptKind }>;
-                        };
-                    };
-                }
-            ).data?.table;
-            if (!table) return false;
-
-            // Any prompt with no LLM config selected counts as missing.
-            if (table.prompts) {
-                for (const prompt of Object.values(table.prompts)) {
-                    if (prompt.kind !== 'system_one' && prompt.llm_config == null) return true;
-                }
-            }
-            // Deleted-config references also count as missing, the fallback included.
-            if (
-                [table.default_llm_config, table.fallback_llm_config].some(
-                    (configId) => configId != null && !availableIds.has(configId)
-                )
-            ) {
-                return true;
-            }
-            if (table.prompts) {
-                for (const prompt of Object.values(table.prompts)) {
-                    if (
-                        prompt.kind !== 'system_one' &&
-                        prompt.llm_config != null &&
-                        !availableIds.has(prompt.llm_config)
-                    )
-                        return true;
-                }
-            }
-            return false;
-        }).length;
+        const availability = {
+            configIds: new Set(configs.map((config) => config.id)),
+            orgDefaultConfigId: loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config'),
+        };
+        return flowModel.nodes.filter(
+            (node) =>
+                node.type === NodeType.CLASSIFICATION_TABLE &&
+                !!node.data.table &&
+                hasMissingCdtLlmConfig(node.data.table, availability)
+        ).length;
     }
 
     private warnIfCdtMissingLlmConfig(flowState: FlowModel): void {

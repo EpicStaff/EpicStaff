@@ -26,7 +26,7 @@ from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.models import Graph
-from ai_models.models import LLMConfig, LLMModel, Provider
+from ai_models.models import DefaultModels, LLMConfig, LLMModel, Provider
 from tables.models.flow_assistant_models import (
     FlowAssistant,
     FlowAssistantConversation,
@@ -544,6 +544,35 @@ async def test_stream_reply_refuses_an_invalid_stored_llm_config(
             pass
 
     assert invalid_field in str(excinfo.value.detail)
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_flow_assistant_surfaces_model_not_allowed(
+    graph, gpt4_model, user_a, org_a, default_role, db
+):
+    from ai_models.models import OrganizationModelPolicy
+    from asgiref.sync import sync_to_async
+
+    from tables.exceptions import LLMConfigInvalidError
+
+    await sync_to_async(OrganizationModelPolicy.objects.create)(org=org_a, enabled_llm_models=[])
+    blocked_config = await sync_to_async(LLMConfig.objects.create)(
+        custom_name="blocked-model", model=gpt4_model, org=org_a
+    )
+    user_message = "hi"
+    conversation = await _create_conversation_for_stream(
+        graph, blocked_config, user_a, org_a, default_role, user_message
+    )
+
+    with pytest.raises(LLMConfigInvalidError) as excinfo:
+        async for _event in FlowAssistantService().stream_reply(conversation, user_message):
+            pass
+
+    assert str(excinfo.value.detail) == (
+        "LLM config 'blocked-model' uses model 'gpt-4o'. Model is not allowed in this "
+        "organization. Choose another model in Settings → AI Models and try again."
+    )
 
 
 @pytest.mark.asyncio
@@ -1220,14 +1249,39 @@ def test_get_node_agent_shows_its_llm_temperature_but_never_its_connection(graph
 
     result = get_node(graph.pk, str(node.pk))
 
-    assert result["agent_definition"]["llm_config_summary"] == {
-        "provider": "openai",
-        "model": "gpt-4o",
-        "temperature": 0.5,
-    }
+    shown_agent = result["agent_definition"]
+    assert (shown_agent["use_default_llm_config"], shown_agent["llm_config_summary"]) == (
+        False,
+        {"provider": "openai", "model": "gpt-4o", "temperature": 0.5},
+    )
     shown = json.dumps(result, default=str)
     assert "gateway.example" not in shown
     assert "GATEWAY_TOKEN" not in shown
+
+
+@pytest.mark.django_db
+def test_get_node_agent_on_the_org_default_names_no_model(graph, llm_config):
+    """The default is resolved when a run starts and may change before then, so the tool
+    says the agent runs on it and names no model, even while the organization has one set."""
+    from agents.models import AgentDefinition
+    from tables.models.graph_models import AgentNode
+    from tables.services.flow_assistant import get_node
+
+    DefaultModels.objects.update_or_create(org=graph.org, defaults={"agent_llm_config": llm_config})
+    agent_definition = AgentDefinition.objects.create(
+        org=graph.org, name="writer", use_default_llm_config=True
+    )
+    node = AgentNode.objects.create(
+        graph=graph, node_name="writer", agent_definition=agent_definition
+    )
+
+    result = get_node(graph.pk, str(node.pk))
+
+    shown_agent = result["agent_definition"]
+    assert (shown_agent["use_default_llm_config"], shown_agent["llm_config_summary"]) == (
+        True,
+        None,
+    )
 
 
 @pytest.mark.django_db

@@ -23,8 +23,10 @@ from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
+from ai_models.default_model_config import UsesDefaultModelConfig
 from plugins.ownership.ownership_recorder import ownable_models
 from tables.services.run_resources import (
+    RUN_ORG_DEFAULTS,
     RUN_REFERENCE_EXEMPTIONS,
     RUN_REFERENCES,
     RUN_SECRET_MARKERS,
@@ -279,3 +281,20 @@ def test_every_marker_row_is_a_json_field_of_a_row_that_belongs_to_an_organizati
     ]
 
     assert wrong == []
+
+
+# ---- organization defaults ----
+
+
+def test_every_walk_model_that_can_run_on_an_organization_default_has_it_followed():
+    # A row on its organization's default runs on whatever config the default holds when
+    # the run starts, which no FK of the row names.
+    walk_models = _walk_models_of(RUN_REFERENCES)
+    default_users = {
+        model._meta.label
+        for model in apps.get_models()
+        if issubclass(model, UsesDefaultModelConfig) and model._meta.label in walk_models
+    }
+
+    assert default_users == {"agents.AgentDefinition", "tables.ClassificationDecisionTableNode"}
+    assert default_users == {row.model for row in RUN_ORG_DEFAULTS}

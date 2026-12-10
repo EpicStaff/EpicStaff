@@ -116,7 +116,7 @@ Per-agent configuration with resource references.
 | `name` | `str` | |
 | `instructions` | `str` | |
 | `llm` | `LLMData` | Provider + model config. |
-| `fcm_llm` | `LLMData \| None` | Currently unused by the loop. |
+| `fallback_llm` | `LLMData \| None` | Used when `llm` fails with a fallback-eligible error; `None` → no fallback. |
 | `max_iter` | `int \| None` | `None` → `AGENT_DEFAULT_MAX_ITER` env default. |
 | `schema_max_retries` | `int \| None` | Enforcer tries = `range(n + 1)`; `None` → env default. |
 | `max_rpm` | `int \| None` | Forwarded to `LiteLLMClient` as `runtime_config["max_rpm"]`. |

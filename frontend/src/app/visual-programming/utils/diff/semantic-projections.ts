@@ -4,6 +4,7 @@ import {
     ExecutionTimeoutLimits,
     NodeType,
     SystemOneQuestion,
+    toLlmConfigSelection,
 } from '@shared/models';
 
 import {
@@ -343,7 +344,12 @@ export const SEMANTIC_PROJECTIONS = {
                     (promptKey) => promptKey,
                     (promptKey) => promptProjection(prompts[promptKey])
                 ),
-                default_llm_config: table.default_llm_config,
+                // One value for what the panel shows as one choice: a config id, "Use Default" or none. The
+                // default itself is the organization's, resolved by the server; it is not part of the flow.
+                default_llm_config: toLlmConfigSelection({
+                    llm_config: table.default_llm_config ?? null,
+                    use_default_llm_config: table.use_default_llm_config ?? false,
+                }),
                 // Absent on a node loaded before the field existed: the same "no fallback" as null.
                 fallback_llm_config: table.fallback_llm_config ?? null,
                 default_next_node: context.nodeKey(table.default_next_node),

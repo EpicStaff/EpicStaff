@@ -10,6 +10,8 @@ from collections import defaultdict
 
 import pytest
 from django.apps import apps
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from rbac.models import Organization
@@ -181,7 +183,6 @@ class World:
             name=self.name("agent"),
             org=self.org,
             llm_config=self.llm_config(),
-            fcm_llm_config=self.llm_config(),
             fallback_llm_config=self.llm_config(),
         )
         self.make(
@@ -448,6 +449,83 @@ def test_a_binned_node_is_not_followed(world):
     assert ref(code) not in reached
 
 
+@pytest.fixture
+def other_world(world):
+    """Rows of a second organization, with defaults of its own."""
+    return World(Organization.objects.create(name="Defaults elsewhere"))
+
+
+def _org_defaults(world: World):
+    """Give the organization a default of every LLM role; return (agent, table, assistant)."""
+    agent_default, table_default, assistant_default = (world.llm_config() for _ in range(3))
+    world.make(
+        "ai_models.DefaultModels",
+        org=world.org,
+        agent_llm_config=agent_default,
+        cdt_llm_config=table_default,
+        flow_assistant_llm_config=assistant_default,
+    )
+    return agent_default, table_default, assistant_default
+
+
+def _flow_on_defaults(world: World):
+    """A flow whose agent and classification table run on the organization's defaults."""
+    flow = world.make("tables.Graph", name=world.name("on-defaults"), org=world.org)
+    agent = world.make(
+        "agents.AgentDefinition",
+        name=world.name("agent"),
+        org=world.org,
+        use_default_llm_config=True,
+    )
+    world.make("tables.TaskNode", graph=flow, agent_definition=agent)
+    world.make("tables.ClassificationDecisionTableNode", graph=flow, use_default_llm_config=True)
+    return flow
+
+
+def _flow_on_own_configs(world: World):
+    """A flow whose agent and classification table run on configs of their own."""
+    flow = world.make("tables.Graph", name=world.name("own-configs"), org=world.org)
+    world.make("tables.TaskNode", graph=flow, agent_definition=world.agent_definition())
+    world.make(
+        "tables.ClassificationDecisionTableNode", graph=flow, default_llm_config=world.llm_config()
+    )
+    return flow
+
+
+@pytest.mark.django_db
+def test_a_flow_run_follows_the_org_default_its_rows_run_on_and_only_that(world, other_world):
+    agent_default, table_default, assistant_default = _org_defaults(world)
+    elsewhere_agent_default, elsewhere_table_default, elsewhere_assistant_default = _org_defaults(
+        other_world
+    )
+    on_defaults = _flow_on_defaults(world)
+    elsewhere_on_defaults = _flow_on_defaults(other_world)
+    on_own_configs = _flow_on_own_configs(world)
+    every_default = {
+        ref(config)
+        for config in (
+            agent_default,
+            table_default,
+            assistant_default,
+            elsewhere_agent_default,
+            elsewhere_table_default,
+            elsewhere_assistant_default,
+        )
+    }
+
+    reached = RunResourceCollector().collect_many(
+        RunKind.FLOW, [on_defaults.pk, elsewhere_on_defaults.pk, on_own_configs.pk]
+    )
+
+    assert reached[on_defaults.pk].refs & every_default == {ref(agent_default), ref(table_default)}
+    assert ref(agent_default.api_key_secret) in reached[on_defaults.pk].refs
+    assert reached[elsewhere_on_defaults.pk].refs & every_default == {
+        ref(elsewhere_agent_default),
+        ref(elsewhere_table_default),
+    }
+    assert reached[on_own_configs.pk].refs & every_default == set()
+
+
 @pytest.mark.django_db
 def test_a_binned_forward_target_is_still_followed(world):
     flow = world.make("tables.Graph", name="binned-agent", org=world.org)
@@ -477,6 +555,40 @@ def test_collecting_many_flows_equals_collecting_each(world):
     assert not together[flows[1].pk].refs & together[shared_subflow.pk].refs
 
 
+def _sql_to_collect(kind: RunKind, subject_ids: list[int]) -> list[str]:
+    with CaptureQueriesContext(connection) as queries:
+        RunResourceCollector().collect_many(kind, subject_ids)
+    return [query["sql"] for query in queries.captured_queries]
+
+
+def _reads_org_defaults(sql: str) -> bool:
+    return '"tables_defaultmodels"' in sql
+
+
+def _filters_on_the_default_flag(sql: str) -> bool:
+    return "use_default_llm_config" in sql.partition(" WHERE ")[2]
+
+
+@pytest.mark.django_db
+def test_org_defaults_cost_one_query_and_none_when_no_row_runs_on_one(world, other_world):
+    """The flag and the organization come with each row's own read, so rows on their own
+    configs never make the walk look at the defaults, and the defaults of every
+    organization are looked up together."""
+    _org_defaults(world)
+    _org_defaults(other_world)
+    on_own_configs = [_flow_on_own_configs(world).pk, _flow_on_own_configs(other_world).pk]
+    on_defaults = [_flow_on_defaults(world).pk, _flow_on_defaults(other_world).pk]
+
+    own_sql = _sql_to_collect(RunKind.FLOW, on_own_configs)
+    mixed_sql = _sql_to_collect(RunKind.FLOW, on_own_configs + on_defaults)
+
+    assert [
+        sql for sql in own_sql if _reads_org_defaults(sql) or _filters_on_the_default_flag(sql)
+    ] == []
+    assert sum(_reads_org_defaults(sql) for sql in mixed_sql) == 1
+    assert [sql for sql in mixed_sql if _filters_on_the_default_flag(sql)] == []
+
+
 @pytest.mark.django_db
 def test_a_realtime_start_walks_the_agent_and_its_voice_configs(world):
     agent = world.agent_definition()
@@ -487,7 +599,6 @@ def test_a_realtime_start_walks_the_agent_and_its_voice_configs(world):
     assert {
         ref(agent),
         ref(agent.llm_config),
-        ref(agent.fcm_llm_config),
         ref(agent.fallback_llm_config),
         ref(agent.fallback_llm_config.api_key_secret),
         ref(realtime),

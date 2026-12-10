@@ -56,49 +56,61 @@
                         />
                         <app-validation-errors [control]="form.controls.custom_name" />
                     </div>
-                    <div>
-                        <app-select
-                            class="dialog__provider"
-                            data-test="model-config-provider-select"
-                            formControlName="provider"
-                            label="Provider"
-                            variant="boxed"
-                            placeholder="Select a provider"
-                            tooltipText="The AI provider this configuration uses"
-                            searchPlaceholder="Search providers..."
-                            [required]="true"
-                            [showSearch]="true"
-                            [items]="providerItems()"
-                            (changed)="onProviderChange()"
-                        />
-                        <app-validation-errors [control]="form.controls.provider" />
-                    </div>
-                    <div>
-                        <app-select
-                            class="dialog__model"
-                            data-test="model-config-model-select"
-                            formControlName="model_name"
-                            label="Model"
-                            variant="boxed"
-                            placeholder="Select a model"
-                            tooltipText="The provider's model this configuration uses"
-                            searchPlaceholder="Search models..."
-                            [required]="true"
-                            [showSearch]="true"
-                            [allowCustomValue]="allowsCustomModel()"
-                            [items]="modelItems()"
-                            [grouped]="hasFavoriteModels()"
-                            (searchChange)="onModelSearch($event)"
-                            (changed)="onModelChange()"
-                            (itemAction)="onFavoriteToggle($event)"
-                        />
-                        @if (allowsCustomModel()) {
-                            <app-hint-message
-                                >Not listed? Type the model's name in the search and pick it.</app-hint-message
-                            >
-                        }
-                        <app-validation-errors [control]="form.controls.model_name" />
-                    </div>
+                    <!-- The organization allows no model of this kind: nothing to pick, and so nothing to save. -->
+                    @if (hasNoProviders()) {
+                        <app-hint-message tone="warning">
+                            <strong>No models available</strong><br />
+                            Ask an organization admin to enable models.
+                        </app-hint-message>
+                    } @else {
+                        <div>
+                            <app-select
+                                class="dialog__provider"
+                                data-test="model-config-provider-select"
+                                formControlName="provider"
+                                label="Provider"
+                                variant="boxed"
+                                placeholder="Select a provider"
+                                tooltipText="The AI provider this configuration uses"
+                                searchPlaceholder="Search providers..."
+                                [required]="true"
+                                [showSearch]="true"
+                                [items]="providerItems()"
+                                (changed)="onProviderChange()"
+                            />
+                            <app-validation-errors [control]="form.controls.provider" />
+                        </div>
+                        <div>
+                            <app-select
+                                class="dialog__model"
+                                data-test="model-config-model-select"
+                                formControlName="model_name"
+                                label="Model"
+                                variant="boxed"
+                                placeholder="Select a model"
+                                tooltipText="The provider's model this configuration uses"
+                                searchPlaceholder="Search models..."
+                                [required]="true"
+                                [showSearch]="true"
+                                [allowCustomValue]="allowsCustomModel()"
+                                [items]="modelItems()"
+                                [grouped]="hasFavoriteModels()"
+                                (searchChange)="onModelSearch($event)"
+                                (changed)="onModelChange()"
+                                (itemAction)="onFavoriteToggle($event)"
+                            />
+                            @if (allowsCustomModel()) {
+                                <app-hint-message>
+                                    @if (hasNoListedModels()) {
+                                        No allowed models for this provider. Type a custom model name.
+                                    } @else {
+                                        Not listed? Type the model's name in the search and pick it.
+                                    }
+                                </app-hint-message>
+                            }
+                            <app-validation-errors [control]="form.controls.model_name" />
+                        </div>
+                    }
                 </section>
 
                 @if (schemas(); as current) {

@@ -14,6 +14,7 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
+    AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
     CustomInputComponent,
@@ -21,6 +22,7 @@ import {
     NumberStepperComponent,
     SelectComponent,
     SelectItem,
+    TimePickerComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
 import { EnterSubmitDirective, ServerErrorsDirective, ServerErrorsRef } from '@shared/directives';
@@ -40,16 +42,21 @@ import { ToastService } from '../../../../services/notifications';
 import { AdminOrganizationsService } from '../../services/admin/organizations.service';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import {
+    buildDashboardScheduleUpdate,
     buildRetentionItems,
     buildRetentionUpdate,
+    DashboardScheduleMode,
+    DEFAULT_DASHBOARD_DAILY_AT,
     describeRetentionLowerings,
     findRetentionLowerings,
     rbacErrorMessage,
     RetentionChoice,
     RetentionField,
+    toDashboardScheduleValue,
     toRetentionChoice,
     USE_DEFAULT_RETENTION,
 } from '../../utils';
+import { AllowedModelsSectionComponent } from '../allowed-models-section/allowed-models-section.component';
 import { OrgMembersEditorComponent } from './org-members-editor/org-members-editor.component';
 
 type RetentionUnit = 'unlimited' | 'years' | 'months' | 'days';
@@ -82,6 +89,8 @@ const RETENTION_COLUMNS: RetentionColumnConfig[] = [
     templateUrl: './create-organization-dialog.component.html',
     styleUrls: ['./create-organization-dialog.component.scss'],
     imports: [
+        AllowedModelsSectionComponent,
+        AppSvgIconComponent,
         ButtonComponent,
         CustomInputComponent,
         EnterSubmitDirective,
@@ -91,6 +100,7 @@ const RETENTION_COLUMNS: RetentionColumnConfig[] = [
         ReactiveFormsModule,
         SelectComponent,
         ServerErrorsDirective,
+        TimePickerComponent,
         ValidationErrorsComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -109,8 +119,12 @@ export class CreateOrganizationDialogComponent implements OnInit {
 
     readonly isEditMode = !!this.dialogData;
     readonly organizationId = this.dialogData?.id ?? null;
+    // the saved name, not the field being edited
+    protected readonly organizationName = this.dialogData?.name ?? '';
 
     private membersEditor = viewChild(OrgMembersEditorComponent);
+    // edit mode only, like retention
+    private allowedModelsSection = viewChild(AllowedModelsSectionComponent);
 
     orgNameControl = new FormControl(this.dialogData?.name ?? '', [
         notWhitespaceValidator(),
@@ -126,6 +140,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
     readonly retentionUnit = signal<RetentionUnit>(splitRetentionDays(this.savedRetentionDays).unit);
     readonly retentionAmount = signal(splitRetentionDays(this.savedRetentionDays).amount);
     protected readonly auditVisibilityLabelId = `${this.retentionLabelIdPrefix}-audit-visibility`;
+    protected readonly additionalSettingsId = `${this.retentionLabelIdPrefix}-additional-settings`;
+    protected readonly isAdditionalSettingsExpanded = signal(false);
     readonly retentionUnitItems: SelectItem<RetentionUnit>[] = [
         { name: 'Unlimited', value: 'unlimited' },
         { name: 'Years', value: 'years' },
@@ -159,6 +175,33 @@ export class CreateOrganizationDialogComponent implements OnInit {
             control: this.retentionForm.controls[`${column.type}_days`],
             items: buildRetentionItems(retention, column.type),
         }));
+    });
+
+    protected readonly scheduleLabelId = `${this.retentionLabelIdPrefix}-dashboard-schedule`;
+    protected readonly scheduleForm = new FormGroup({
+        mode: new FormControl<DashboardScheduleMode>('default', { nonNullable: true }),
+        dashboard_refresh_minutes: new FormControl<number | null>(null),
+        dashboard_refresh_daily_at: new FormControl(DEFAULT_DASHBOARD_DAILY_AT, { nonNullable: true }),
+    });
+    protected readonly scheduleErrorsRef = new ServerErrorsRef();
+    protected readonly scheduleMode = toSignal(this.scheduleForm.controls.mode.valueChanges, {
+        initialValue: this.scheduleForm.controls.mode.value,
+    });
+    protected readonly scheduleModeItems = computed<SelectItem<DashboardScheduleMode>[]>(() => [
+        {
+            name: `Default (every ${this.retention()?.dashboard_refresh_policy.default_minutes} minutes)`,
+            value: 'default',
+        },
+        { name: 'Every N minutes', value: 'minutes' },
+        { name: 'Every day at', value: 'daily' },
+    ]);
+    protected readonly scheduleHint = computed(() => {
+        const policy = this.retention()?.dashboard_refresh_policy;
+        if (this.scheduleMode() === 'minutes' && policy) {
+            return `From ${policy.min_minutes} to ${policy.max_minutes} minutes.`;
+        }
+        if (this.scheduleMode() === 'daily') return 'Updated once a day at this time (UTC).';
+        return 'How often the dashboard data of this organization is updated.';
     });
 
     isSubmitting = signal(false);
@@ -202,6 +245,10 @@ export class CreateOrganizationDialogComponent implements OnInit {
         }
     }
 
+    protected toggleAdditionalSettings(): void {
+        this.isAdditionalSettingsExpanded.update((isExpanded) => !isExpanded);
+    }
+
     onCancel(): void {
         this.dialogRef.close();
     }
@@ -215,8 +262,12 @@ export class CreateOrganizationDialogComponent implements OnInit {
         const retention = this.retention();
         const retentionUpdate = retention ? buildRetentionUpdate(retention, this.retentionForm.getRawValue()) : null;
         const lowerings = retention ? findRetentionLowerings(retention, retentionUpdate) : [];
+        const scheduleUpdate = retention
+            ? buildDashboardScheduleUpdate(retention, this.scheduleForm.getRawValue())
+            : null;
+        const update = retentionUpdate || scheduleUpdate ? { ...retentionUpdate, ...scheduleUpdate } : null;
         if (lowerings.length === 0) {
-            this.save(retentionUpdate);
+            this.save(update);
             return;
         }
 
@@ -233,7 +284,7 @@ export class CreateOrganizationDialogComponent implements OnInit {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (result === true) {
-                    this.save(retentionUpdate);
+                    this.save(update);
                 } else {
                     this.isSubmitting.set(false);
                 }
@@ -255,6 +306,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
         orgAction$
             .pipe(
                 switchMap((org) => this.saveRetention(org.id, retentionUpdate).pipe(map(() => org))),
+                // before the members, like retention: a failure stops the chain while a retry is still safe
+                switchMap((org) => (this.allowedModelsSection()?.commit(org.id) ?? of(null)).pipe(map(() => org))),
                 switchMap((org) => this.membersEditor()?.commit(org.id) ?? of(0)),
                 switchMap((failures) => this.profileService.getCurrentUser().pipe(map(() => failures))),
                 takeUntilDestroyed(this.destroyRef),
@@ -285,15 +338,24 @@ export class CreateOrganizationDialogComponent implements OnInit {
         if (!update) return of(null);
 
         this.retentionErrorsRef.clear();
+        this.scheduleErrorsRef.clear();
         return this.organizationsApi.updateRetention(organizationId, update).pipe(
             tap((retention) => this.applyRetention(retention)),
             catchError((err: HttpErrorResponse) => {
                 const fieldErrors = extractFieldErrors(err);
+                const retentionErrors = fieldErrors.filter(
+                    (error) => error.attr !== null && error.attr in this.retentionForm.controls
+                );
+                const scheduleErrors = fieldErrors.filter(
+                    (error) => error.attr !== null && error.attr in this.scheduleForm.controls
+                );
                 const isShownInline =
-                    fieldErrors.length > 0 &&
-                    fieldErrors.every((error) => error.attr !== null && error.attr in this.retentionForm.controls);
+                    fieldErrors.length > 0 && retentionErrors.length + scheduleErrors.length === fieldErrors.length;
                 if (isShownInline) {
-                    this.retentionErrorsRef.setErrors(fieldErrors);
+                    this.retentionErrorsRef.setErrors(retentionErrors);
+                    this.scheduleErrorsRef.setErrors(scheduleErrors);
+                    // the errors sit in Additional settings, which the user may have collapsed
+                    this.isAdditionalSettingsExpanded.set(true);
                     return EMPTY;
                 }
                 return throwError(() => err);
@@ -309,6 +371,7 @@ export class CreateOrganizationDialogComponent implements OnInit {
             audit_days: toRetentionChoice(retention.audit_days, policy.audit.default_days),
             conversations_days: toRetentionChoice(retention.conversations_days, policy.conversations.default_days),
         });
+        this.scheduleForm.setValue(toDashboardScheduleValue(retention));
     }
 }
 

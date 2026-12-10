@@ -930,12 +930,12 @@ class NotificationEmailNotSentError(CustomAPIExeption):
 
 
 class LLMConfigMissingError(CustomAPIExeption):
-    """Raised when the Flow Assistant has no LLM config and its org has no default agent LLM."""
+    """Raised when the Flow Assistant has no LLM config and its org has no Flow Assistant default."""
 
     status_code = 400
     default_detail = (
         "No LLM is set for the Flow Assistant. Choose one in the assistant settings, "
-        "or set a default agent LLM in Settings → AI Models."
+        "or set the Flow Assistant default in Settings → AI Models."
     )
     default_code = "flow_assistant_llm_config_missing"
 
@@ -991,6 +991,29 @@ class ConfigNeedsReviewError(CustomAPIExeption):
             # A problem line may end with its own period.
             f"{'; '.join(problem.rstrip('.') for problem in problems)}. "
             "Edit the config in Settings → AI Models and try again.",
+            code=self.default_code,
+        )
+
+
+class ModelNotAllowedError(CustomAPIExeption):
+    """Raised when a run would use a config whose model the organization's policy does not allow.
+
+    One class for both kinds: only the label in the message differs. `reason` is the
+    policy's own text (the model is not on the lists, or custom models are off).
+    """
+
+    status_code = 400
+    default_detail = "The config's model is not allowed in this organization."
+    default_code = "model_not_allowed"
+
+    def __init__(self, config_kind: str, config_name: str, model_name: str, reason: str):
+        self.config_kind = config_kind
+        self.config_name = config_name
+        self.model_name = model_name
+        self.reason = reason
+        super().__init__(
+            f"{config_kind} config '{config_name}' uses model '{model_name}'. {reason} "
+            "Choose another model in Settings → AI Models and try again.",
             code=self.default_code,
         )
 

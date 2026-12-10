@@ -59,7 +59,8 @@ Suspending takes effect at once:
   a day for the same cause.
 
 A run *uses* a resource the plugin owns when the flow reaches it in any way a run can: a node,
-an agent with its LLM configs, default surfaces and voice configs, a surface's tools, knowledge
+an agent with its LLM configs (the organization's default model when the agent uses it, and
+likewise for a decision table), default surfaces and voice configs, a surface's tools, knowledge
 and files, a knowledge collection with every one of its RAGs' embedders and LLMs, a Secret that
 code or a configuration declares, the venv code runs in, a file under a folder the flow
 attaches, a subflow, and so on. The rule is deliberately broad, so it refuses some runs that
@@ -76,9 +77,9 @@ will be refused, the realtime agents and voice channels that will be refused, th
 settings that point at the plugin's configurations, and the date until which the data is kept.
 
 Default-model settings are not changed by a suspension: new agents and features outside runs
-keep using them. The Agent LLM and Agent Function Calling LLM settings can be repointed in
-**Settings → Default LLMs**; the preview also lists the other default-model settings that point
-at the plugin's configurations, which that page does not show.
+keep using them. The agent, Flow Assistant, Classification Decision Table and embedding defaults
+can be repointed on the **AI Models** page; the preview also lists the voice and transcription
+defaults that point at the plugin's configurations, which that page does not show.
 
 ## What a suspension does not stop
 

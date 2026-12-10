@@ -1,0 +1,45 @@
+@use '../../styles/dashboard-card';
+
+:host {
+    @include dashboard-card.card;
+}
+
+.knowledge-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+}
+
+.knowledge-card__title {
+    @include dashboard-card.card-label;
+}
+
+.knowledge-card__caption {
+    font-size: 12px;
+    color: var(--color-text-secondary);
+}
+
+.knowledge-card__table-wrap {
+    @include dashboard-card.table-wrap;
+}
+
+.knowledge-card__table {
+    @include dashboard-card.table;
+
+    .ti {
+        margin-right: 6px;
+        color: var(--color-text-secondary);
+    }
+
+    .knowledge-card__num {
+        text-align: right;
+        white-space: nowrap;
+    }
+}
+
+.knowledge-card__unknown::after {
+    content: ' *';
+    color: var(--color-text-secondary);
+}

@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import urlencode, urlsplit
 
-from helpers.api import BASE_URL, ApiClient, assert_error
+from helpers.api import BASE_URL, ApiClient, assert_field_error
 from helpers.bootstrap import unique_suffix
 
 VOICE_SOCKET_PATH = "/realtime/"
@@ -41,9 +41,10 @@ class RealtimeProvider:
     update_field: str
     first_value: str
     second_value: str
-    # A value the serializer refuses, with the field it names.
+    # A value the serializer refuses, with the field it names and the error code.
     invalid_field: str
     invalid_value: object
+    invalid_code: str
 
 
 OPENAI = RealtimeProvider(
@@ -55,6 +56,7 @@ OPENAI = RealtimeProvider(
     second_value="Expect medical words.",
     invalid_field="model_name",
     invalid_value="no-such-realtime-model",
+    invalid_code="invalid",
 )
 ELEVENLABS = RealtimeProvider(
     name="elevenlabs",
@@ -66,6 +68,7 @@ ELEVENLABS = RealtimeProvider(
     # `language` is a CharField of at most 10 characters.
     invalid_field="language",
     invalid_value="x" * 11,
+    invalid_code="max_length",
 )
 GEMINI = RealtimeProvider(
     name="gemini",
@@ -77,6 +80,7 @@ GEMINI = RealtimeProvider(
     # `model_name` is a CharField of at most 250 characters.
     invalid_field="model_name",
     invalid_value="m" * 251,
+    invalid_code="max_length",
 )
 REALTIME_PROVIDERS = [OPENAI, ELEVENLABS, GEMINI]
 PROVIDER_IDS = [provider.name for provider in REALTIME_PROVIDERS]
@@ -91,12 +95,9 @@ def create_config(client: ApiClient, provider: RealtimeProvider, **fields: objec
     return client.post(provider.path, json=config_body(**fields), expect=201).json()
 
 
-def assert_field_refused(response, *field_names: str) -> dict:
-    """Assert a serializer 400 whose message names every field (the flattened message starts with it)."""
-    envelope = assert_error(response, 400, "invalid")
-    for field_name in field_names:
-        assert field_name in envelope["message"], envelope
-    return envelope
+def assert_field_refused(response, field_name: str, code: str) -> dict:
+    """Assert a 400 whose error envelope names `field_name` with `code`; return that error."""
+    return assert_field_error(response, 400, field_name, code)
 
 
 def create_secret(client: ApiClient, value: str) -> int:

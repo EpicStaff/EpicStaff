@@ -17,6 +17,8 @@ export interface CollectionDetailsGraphRag {
     status: RagStatus;
     processing_document_ids: number[];
     indexing_usage: IndexingUsage;
+    /** When the RAG last got index data, built here or imported; null while it has none. */
+    indexed_at: string | null;
     created_at: string;
     updated_at: string;
 }

@@ -1,3 +1,5 @@
+@use '../../../../../styles/accordion';
+
 :host {
     display: flex;
     flex-direction: column;
@@ -35,8 +37,7 @@
     overflow: auto;
     // A control tabbed into view stops below the sticky column headers and the pending-permissions banner.
     scroll-padding-top: 100px;
-    border: 1px solid var(--color-divider-subtle);
-    border-radius: 10px;
+    @include accordion.frame;
     position: relative;
 }
 
@@ -78,42 +79,14 @@
 
 .group {
     min-width: max-content;
-    border-bottom: 1px solid var(--color-divider-subtle);
-
-    &:last-child {
-        border-bottom: none;
-    }
+    @include accordion.divider;
 
     .group-header {
-        height: 40px;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 4px 8px;
         min-width: max-content;
-        background: var(--color-ks-background);
-        width: 100%;
-        border: none;
-        border-bottom: 2px solid var(--color-divider-subtle);
-        font-family: inherit;
-        text-align: left;
-        cursor: pointer;
-        user-select: none;
-        transition: background-color 0.15s ease;
-        font-size: 0.75rem;
-
-        &:is(:hover, :focus-visible) {
-            background: var(--transparent-white-8);
-        }
-
-        // Drawn inside: the table scrolls and would clip it.
-        &:focus-visible {
-            outline-offset: -2px;
-        }
+        @include accordion.header;
 
         .collapse-icon {
-            color: var(--text-secondary-60);
-            flex-shrink: 0;
+            @include accordion.chevron;
         }
 
         .group-icon {
@@ -126,15 +99,8 @@
             }
         }
 
-        .group-name {
-            color: var(--color-text-primary);
-        }
-
         .group-count {
-            color: var(--text-secondary-60);
-            background: var(--transparent-white-8);
-            padding: 2px 6px;
-            border-radius: 4px;
+            @include accordion.count;
         }
 
         .group-header__select {
@@ -167,13 +133,9 @@
     align-items: center;
     padding: 0 8px;
     height: 40px;
-    border-bottom: 1px solid var(--color-divider-subtle);
     transition: background-color 0.12s ease;
-    background: var(--color-ks-transparent-black-28);
-
-    &:last-child {
-        border-bottom: none;
-    }
+    @include accordion.body;
+    @include accordion.divider;
 
     &.bulk {
         height: 28px;
