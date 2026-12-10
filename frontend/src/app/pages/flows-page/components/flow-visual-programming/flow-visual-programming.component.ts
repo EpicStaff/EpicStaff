@@ -52,6 +52,7 @@ import {
 } from '@shared/utils';
 import {
     catchError,
+    concat,
     debounceTime,
     defaultIfEmpty,
     defer,
@@ -60,6 +61,7 @@ import {
     finalize,
     forkJoin,
     groupBy,
+    ignoreElements,
     map,
     mergeMap,
     Observable,
@@ -67,6 +69,7 @@ import {
     Subject,
     switchMap,
     tap,
+    throwError,
 } from 'rxjs';
 import { GraphCollaborationWsService } from 'src/app/features/flows/services/graph-collaboration.ws.service';
 
@@ -688,34 +691,34 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                             );
                             return EMPTY;
                         }),
-                        // Step 4: If used elsewhere, show a confirmation dialog; otherwise skip it.
+                        // Step 4: Ask before unpacking. The subflow is deleted only when the user ticks the box.
                         switchMap(({ parent_flow_ids }) => {
                             const currentGraphId = this.graph!.id;
                             const otherFlowIds = parent_flow_ids.filter((id) => id !== currentGraphId);
-                            if (otherFlowIds.length > 0) {
-                                return this.confirmationDialogService
-                                    .confirmWithOptions({
-                                        title: 'Unpack Subflow',
-                                        message:
-                                            `This subflow is used in ${otherFlowIds.length} other flow(s). ` +
-                                            `Unpack <strong>${escapeHtml(subflowName)}</strong> into the current flow?`,
-                                        confirmText: 'Unpack',
-                                        cancelText: 'Cancel',
-                                        type: 'warning',
-                                        checkbox: {
-                                            label: 'Also delete the subflow (will break other flows that use it)',
-                                        },
-                                    })
-                                    .pipe(
-                                        filter(
-                                            (result): result is Exclude<typeof result, 'close'> =>
-                                                result !== 'close' && result.confirmed
-                                        ),
-                                        map((dialogResult) => dialogResult.checked)
-                                    );
-                            }
-                            // Not used elsewhere — skip dialog, auto-delete after unpack.
-                            return of(true);
+                            const usedElsewhere = otherFlowIds.length > 0;
+                            const unpackQuestion = `Unpack <strong>${escapeHtml(subflowName)}</strong> into the current flow?`;
+                            return this.confirmationDialogService
+                                .confirmWithOptions({
+                                    title: 'Unpack Subflow',
+                                    message: usedElsewhere
+                                        ? `This subflow is used in ${otherFlowIds.length} other flow(s). ${unpackQuestion}`
+                                        : unpackQuestion,
+                                    confirmText: 'Unpack',
+                                    cancelText: 'Cancel',
+                                    type: usedElsewhere ? 'warning' : 'info',
+                                    checkbox: {
+                                        label: usedElsewhere
+                                            ? 'Also delete the subflow (will break other flows that use it)'
+                                            : 'Also move the subflow to the Recycle Bin',
+                                    },
+                                })
+                                .pipe(
+                                    filter(
+                                        (result): result is Exclude<typeof result, 'close'> =>
+                                            result !== 'close' && result.confirmed
+                                    ),
+                                    map((dialogResult) => dialogResult.checked)
+                                );
                         }),
                         map((deleteSubflow) => ({ subflowFlowModel, deleteSubflow }))
                     )
@@ -732,7 +735,11 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                         return this.flowStorageService.bulkDelete([subgraphId]).pipe(
                             map((response) => {
                                 const gone = [...response.deleted_ids, ...response.not_found_ids].includes(subgraphId);
-                                if (!gone) {
+                                if (gone) {
+                                    this.availableFlowLights.update((flows) =>
+                                        flows.filter((flow) => flow.id !== subgraphId)
+                                    );
+                                } else {
                                     const reason = response.skipped.find((entry) => entry.id === subgraphId)?.reason;
                                     this.toastService.warning(
                                         reason === 'in_use_restricted'
@@ -805,8 +812,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         if (!this.isCurrentGraph(graphId)) return EMPTY;
 
         // Step 3: Run the extraction utility.
+        const flowBeforeExtraction = this.currentFlowState();
         const { subflowModel, parentModel } = extractToSubflow(
-            this.currentFlowState(),
+            flowBeforeExtraction,
             selectedNodeIds,
             generateUuid(),
             newGraphDto.id,
@@ -827,8 +835,16 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             newGraphDto.save_version
         );
 
-        // Step 5: Bulk-save the subflow nodes to the server.
+        // Step 5: Bulk-save the subflow nodes to the server. If this save or the parent's fails, the new flow is
+        // deleted, or it would be left unused in the flows list. A parent save that ends silently after another flow
+        // loaded may have succeeded, so then nothing is undone.
         return this.flowApiService.bulkSaveGraph(newGraphDto.id, subflowPayload).pipe(
+            catchError((saveError: unknown) =>
+                concat(
+                    this.deleteExtractedFlow(newGraphDto),
+                    throwError(() => saveError)
+                )
+            ),
             // Step 6: Update the parent flow with the extraction result and save it.
             switchMap(() => {
                 // Another flow opened while the subflow saved: its canvas is not the parent's to
@@ -859,8 +875,32 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 };
 
                 this.flowService.setFlow(normalizeFlowPorts(namedParentModel));
-                return this.sendFlowState(graphId, false).pipe(map(() => newGraphDto.name));
+                return this.sendFlowState(graphId, false).pipe(
+                    map(() => true),
+                    defaultIfEmpty(false),
+                    switchMap((parentSaved) => {
+                        if (parentSaved) return of(newGraphDto.name);
+                        if (!this.isCurrentGraph(graphId)) return EMPTY;
+                        this.flowService.setFlow(flowBeforeExtraction);
+                        return this.deleteExtractedFlow(newGraphDto);
+                    })
+                );
             })
+        );
+    }
+
+    private deleteExtractedFlow(newGraphDto: GraphDto): Observable<never> {
+        const keptMessage = `The new flow "${newGraphDto.name}" could not be deleted, so it was kept`;
+        return this.flowStorageService.bulkDelete([newGraphDto.id]).pipe(
+            tap((response) => {
+                const gone = [...response.deleted_ids, ...response.not_found_ids].includes(newGraphDto.id);
+                if (!gone) this.toastService.warning(keptMessage);
+            }),
+            catchError(() => {
+                this.toastService.warning(keptMessage);
+                return EMPTY;
+            }),
+            ignoreElements()
         );
     }
 

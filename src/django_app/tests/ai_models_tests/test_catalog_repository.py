@@ -27,6 +27,12 @@ def test_providers_lists_runnable_providers_recommended_first_then_by_label(repo
     ]
 
 
+def test_providers_include_one_with_only_deprecated_models_on_request(repository):
+    names = _names(repository.providers(ModelKind.LLM, include_deprecated=True))
+
+    assert sorted(names) == ["anthropic", "bedrock", "legacy_ai", "ollama", "openai"]
+
+
 def test_models_are_recommended_first_then_by_name_and_deprecated_only_on_request(repository):
     assert _names(repository.models(ModelKind.LLM, "openai")) == ["gpt-4o", "gpt-4o-mini", "gpt-7"]
     assert _names(repository.models(ModelKind.LLM, "openai", include_deprecated=True)) == [

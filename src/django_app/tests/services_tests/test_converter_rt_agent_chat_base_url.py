@@ -168,3 +168,39 @@ def test_convert_rt_agent_definition_chat_to_pydantic_refuses_a_temperature_the_
 
     (problem,) = refusal.value.problems
     assert problem.startswith("temperature:")
+
+
+@pytest.mark.django_db
+def test_agent_temperature_read_gives_model_not_allowed(converter, default_org, llm_config):
+    from ai_models.models import OrganizationModelPolicy
+    from tables.exceptions import ModelNotAllowedError
+
+    # Only the temperature is read from the LLM config here; the refusal is the run's.
+    OrganizationModelPolicy.objects.create(org=default_org, enabled_llm_models=[])
+    agent_definition = AgentDefinition.objects.create(
+        org=default_org,
+        name="voice-agent-blocked-model",
+        instruction_list=[{"name": "Instruction_1.md", "content": "Be concise and helpful"}],
+        llm_config=llm_config,
+    )
+    config = OpenAIRealtimeConfig.objects.create(
+        custom_name="openai-cfg-def-blocked-model",
+        org=default_org,
+        model_name="gpt-4o-realtime-preview",
+        api_key_secret=_api_key_secret(default_org, "openai-cfg-def-blocked-model-key"),
+    )
+    chat = RealtimeAgentChat.objects.create(
+        rt_agent_definition=RealtimeAgentDefinition.objects.create(
+            agent_definition=agent_definition, openai_config=config
+        ),
+        connection_key="conn-def-blocked-model",
+        openai_config=config,
+    )
+
+    with pytest.raises(ModelNotAllowedError) as refusal:
+        converter.convert_rt_agent_definition_chat_to_pydantic(chat)
+
+    assert str(refusal.value.detail) == (
+        f"LLM config '{llm_config.custom_name}' uses model 'gpt-4o'. Model is not allowed in "
+        "this organization. Choose another model in Settings → AI Models and try again."
+    )

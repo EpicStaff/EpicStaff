@@ -1,21 +1,24 @@
 """Browser (Playwright) resources for the UI journeys.
 
 superadmin_client + other_org + viewer_role_id -> ui_user
-superadmin_client -> ui_editor_role_id -> editor_account -> editor_page -> editor_client
+superadmin_client -> ui_editor_role_id -> editor_account -> editor_login -> editor_page
+  editor_account -> editor_client
 superadmin_client -> ui_no_use_role_id -> no_use_page (flows without the Use action)
-  + viewer_role_id -> viewer_page
+  + viewer_role_id -> viewer_account -> viewer_page
 superadmin_client + bootstrap -> superadmin_page
 user_client -> runnable_python_flow
 browser_context_args: pytest-playwright settings for this stack
 
-The UI journeys log in through the login page as their own users, never as the bootstrap
-user: login is throttled per IP + email, and the API tests already use the bootstrap
-user's logins. A browser session cannot be saved and reused either: refresh tokens are
-single-use (rotated and blacklisted), so every journey logs in a fresh user of its own.
+Login is throttled three ways: 5 a minute per IP + email, 20 a minute per IP and 30 an hour
+per email. Every journey runs from the same IP, so a login per journey runs into the per-IP
+limit once the journeys are quick. So each role's user is created and logged in on the page
+once per session, and its later journeys resume that login (`BrowserLogin`). The UI journeys
+never use the bootstrap user, whose logins the API tests use.
 """
 
+import logging
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pytest
 from playwright.sync_api import Page, Playwright, expect
@@ -31,8 +34,10 @@ from helpers.bootstrap import (
 )
 from helpers.flows import CreatedFlow, create_flow
 from helpers.payloads import python_flow_save_payload
-from helpers.redaction import Secret, protect
+from helpers.redaction import Secret, protect, register_secret
 from helpers.ui import log_in, switch_organization
+
+logger = logging.getLogger(__name__)
 
 # Controls the journeys use carry `data-test="..."` in the frontend; tests find them by it, not by wording.
 TEST_ID_ATTRIBUTE = "data-test"
@@ -41,6 +46,8 @@ VIEWPORT = {"width": 1440, "height": 900}
 # How long `expect(...)` waits (Playwright's default is 5 s). Late in a full run the organization
 # holds hundreds of test flows and sessions, and the lists take longer than 5 s to load.
 UI_EXPECT_TIMEOUT_MS = 15_000
+# Shown on every page of the signed-in app, never on the login page.
+SIGNED_IN_MARKER_TEST_ID = "account-menu-button"
 # Auto-starts for a new user who may apply the quickstart; it would cover the page.
 QUICK_START_TOUR_KEY = "quick-start"
 # The editor's Run starts a session with the Start node's saved variables.
@@ -95,13 +102,57 @@ class UiUser:
     other_org_name: str
 
 
+@dataclass
+class BrowserLogin:
+    """A user's login on the page, carried from one journey to the next.
+
+    The app keeps the access token in memory only and gets a new one from the refresh cookie on
+    every page load; each refresh replaces the cookie and refuses the old one from then on. So a
+    journey resumes from the cookies the previous journey of this user ended with, and hands its
+    own on when it ends. Only the first journey, or one after the chain broke (the cookie expired
+    after 30 idle minutes, or a refresh was cut off when a journey ended), logs in on the page.
+    """
+
+    email: str
+    password: Secret
+    cookies: list[dict] = field(default_factory=list, repr=False)
+
+    def resume(self, page: Page) -> None:
+        """Sign the page in as this user, by the cookies kept from the last journey if they still work."""
+        if self.cookies:
+            page.context.add_cookies(self.cookies)
+            page.goto("/")
+            signed_in = page.get_by_test_id(SIGNED_IN_MARKER_TEST_ID).first
+            login_form = page.get_by_test_id("login-submit-button")
+            expect(signed_in.or_(login_form)).to_be_visible()
+            if signed_in.is_visible():
+                return
+            logger.warning("the kept login of %s no longer works; logging in on the page again", self.email)
+        log_in(page, self.email, self.password)
+
+    def keep(self, page: Page) -> None:
+        """Remember the page's cookies, the refresh cookie among them, for this user's next journey."""
+        cookies = page.context.cookies()
+        for cookie in cookies:
+            register_secret(cookie["value"])
+        self.cookies = cookies
+
+
+def signed_in_page(page: Page, login: BrowserLogin) -> Iterator[Page]:
+    """The page signed in as the login's user for one journey; keeps the login for the next one."""
+    login.resume(page)
+    try:
+        yield page
+    finally:
+        login.keep(page)
+
+
 def create_ui_user(
     superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, role_id: int
 ) -> tuple[UiCredentials, int]:
     """Create a user with `role_id` in the org and finish the auto-start tour; return it and its id.
 
-    Logs in through the API exactly once (to finish the tour), so the journey's own login
-    through the page is the second of the five a minute the throttle allows.
+    Logs in through the API exactly once, to finish the tour before the page is opened.
     """
     credentials = UiCredentials(email=f"e2e-ui-{unique_suffix()}@{EMAIL_DOMAIN}", password=new_password())
     user = superadmin_client.post(
@@ -180,44 +231,49 @@ def ui_no_use_role_id(superadmin_client: ApiClient, org_id: int) -> int:
     ).json()["id"]
 
 
-@pytest.fixture
-def no_use_page(
-    page: Page,
-    superadmin_client: ApiClient,
-    anonymous_client: ApiClient,
-    org_id: int,
-    ui_no_use_role_id: int,
-) -> Page:
-    """The page, logged in as a fresh user who may edit flows but not use them."""
+@pytest.fixture(scope="session")
+def no_use_login(
+    superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, ui_no_use_role_id: int
+) -> BrowserLogin:
+    """The login of a user who may edit flows but not use them."""
     credentials, _ = create_ui_user(superadmin_client, anonymous_client, org_id, ui_no_use_role_id)
-    log_in(page, credentials.email, credentials.password)
-    return page
+    return BrowserLogin(email=credentials.email, password=credentials.password)
 
 
 @pytest.fixture
+def no_use_page(page: Page, no_use_login: BrowserLogin) -> Iterator[Page]:
+    """The page, signed in as the user who may edit flows but not use them."""
+    yield from signed_in_page(page, no_use_login)
+
+
+@pytest.fixture(scope="session")
 def editor_account(
     superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, ui_editor_role_id: int
 ) -> tuple[UiCredentials, int]:
-    """A fresh user with the UI editor role (not logged in on the page): its credentials and id."""
+    """The user with the UI editor role, shared by the editing journeys: its credentials and id."""
     return create_ui_user(superadmin_client, anonymous_client, org_id, ui_editor_role_id)
 
 
-@pytest.fixture
-def editor_page(page: Page, editor_account: tuple[UiCredentials, int]) -> Page:
-    """The page, logged in as a fresh user with the UI editor role (flows, agents, tools, knowledge)."""
+@pytest.fixture(scope="session")
+def editor_login(editor_account: tuple[UiCredentials, int]) -> BrowserLogin:
     credentials, _ = editor_account
-    log_in(page, credentials.email, credentials.password)
-    return page
+    return BrowserLogin(email=credentials.email, password=credentials.password)
 
 
 @pytest.fixture
-def editor_client(
-    editor_page: Page, editor_account: tuple[UiCredentials, int], anonymous_client: ApiClient, org_id: int
-) -> Iterator[ApiClient]:
-    """An API client acting as the editor the page is logged in as.
+def editor_page(page: Page, editor_login: BrowserLogin) -> Iterator[Page]:
+    """The page, signed in as the user with the UI editor role (flows, agents, tools, knowledge)."""
+    yield from signed_in_page(page, editor_login)
 
-    For what only its author sees (saved filter presets). One more login of that user's email:
-    the throttle allows five a minute, and this journey has used two by now.
+
+@pytest.fixture(scope="session")
+def editor_client(
+    editor_account: tuple[UiCredentials, int], anonymous_client: ApiClient, org_id: int
+) -> Iterator[ApiClient]:
+    """An API client acting as the editor `editor_page` is signed in as.
+
+    For what only its author sees (saved filter presets). One login of that user's email per
+    session; e2e.env makes the access token outlive the run.
     """
     credentials, _ = editor_account
     login = protect(
@@ -233,37 +289,50 @@ def editor_client(
         client.close()
 
 
+@pytest.fixture(scope="session")
+def superadmin_login(superadmin_client: ApiClient, bootstrap: Bootstrap) -> BrowserLogin:
+    """The bootstrap superadmin's login on the page, with Quick Start already completed."""
+    superadmin_client.post(f"/api/profile/tours/{QUICK_START_TOUR_KEY}/complete/", expect=200)
+    return BrowserLogin(email=bootstrap.superadmin_email, password=bootstrap.superadmin_password)
+
+
 @pytest.fixture
-def superadmin_page(page: Page, superadmin_client: ApiClient, bootstrap: Bootstrap) -> Page:
-    """The page, logged in as the bootstrap superadmin, active in the bootstrap organization.
+def superadmin_page(
+    page: Page, superadmin_client: ApiClient, bootstrap: Bootstrap, superadmin_login: BrowserLogin
+) -> Iterator[Page]:
+    """The page, signed in as the bootstrap superadmin, active in the bootstrap organization.
 
     Only a superadmin creates users and orgs. The superadmin also works in the other
-    organizations the suite creates, and logs back in to the last one used; the admin lists
+    organizations the suite creates, and the app opens the last one used; the admin lists
     filter by the active organization, so the journey switches to the bootstrap one.
-    Each such journey is one more login of the superadmin's email (5 a minute allowed), so keep
-    them few.
     """
-    superadmin_client.post(f"/api/profile/tours/{QUICK_START_TOUR_KEY}/complete/", expect=200)
     home_organization = superadmin_client.get(f"/api/admin/organizations/{bootstrap.org_id}/").json()
-    log_in(page, bootstrap.superadmin_email, bootstrap.superadmin_password)
-    switch_organization(page, home_organization["name"])
-    return page
+    superadmin_login.resume(page)
+    try:
+        switch_organization(page, home_organization["name"])
+        yield page
+    finally:
+        superadmin_login.keep(page)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def viewer_account(
     superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, viewer_role_id: int
 ) -> tuple[UiCredentials, int]:
-    """A fresh user with the built-in Viewer role (not logged in on the page): its credentials and id."""
+    """The user with the built-in Viewer role, shared by the viewing journeys: its credentials and id."""
     return create_ui_user(superadmin_client, anonymous_client, org_id, viewer_role_id)
 
 
-@pytest.fixture
-def viewer_page(page: Page, viewer_account: tuple[UiCredentials, int]) -> Page:
-    """The page, logged in as a fresh user with the built-in Viewer role."""
+@pytest.fixture(scope="session")
+def viewer_login(viewer_account: tuple[UiCredentials, int]) -> BrowserLogin:
     credentials, _ = viewer_account
-    log_in(page, credentials.email, credentials.password)
-    return page
+    return BrowserLogin(email=credentials.email, password=credentials.password)
+
+
+@pytest.fixture
+def viewer_page(page: Page, viewer_login: BrowserLogin) -> Iterator[Page]:
+    """The page, signed in as the user with the built-in Viewer role."""
+    yield from signed_in_page(page, viewer_login)
 
 
 def runnable_python_flow_save_payload(graph_id: int, save_version: int) -> dict:

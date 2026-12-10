@@ -19,9 +19,11 @@ def log_in(page: Page, email: str, password: str) -> None:
     try:
         expect(page).not_to_have_url(re.compile(r"/login"), timeout=LOGIN_REDIRECT_TIMEOUT_MILLISECONDS)
     except AssertionError:
-        # Login is throttled to 5 a minute per IP + email: say so instead of a bare URL timeout.
+        # Login is throttled: say so instead of a bare URL timeout.
         if page.get_by_test_id("login-error-message").filter(has_text="Too many login attempts").count():
-            pytest.fail(f"login of {email} was throttled (5 a minute per IP + email)", pytrace=False)
+            pytest.fail(
+                f"login of {email} was throttled (5 a minute per IP + email, 20 a minute per IP)", pytrace=False
+            )
         raise
 
 

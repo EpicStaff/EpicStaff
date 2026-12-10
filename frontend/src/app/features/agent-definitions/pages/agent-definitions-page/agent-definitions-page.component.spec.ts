@@ -21,6 +21,7 @@ import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, DefaultConfigOption, LlmConfigSelection, ResourceCode, USE_DEFAULT_CONFIG } from '@shared/models';
 import { of, Subject } from 'rxjs';
 
+import { GuidedTourService } from '../../../../core/guided-tour';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
@@ -131,6 +132,7 @@ function render(
             { provide: ConfirmationDialogService, useValue: {} },
             // The breadcrumb group picker reads the org's groups.
             { provide: AgentGroupsStorageService, useValue: { labelTree: signal([]), loadLabels: () => of([]) } },
+            { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
         ],
     });
     // Only the editor header is under test: the explorer and editor panes stay unrendered custom elements.
@@ -429,6 +431,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
                     },
                 },
                 { provide: ProfileService, useValue: { currentUserSignal: signal({ id: 7 }) } },
+                { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
             ],
         });
         TestBed.overrideComponent(AgentDefinitionsPageComponent, {

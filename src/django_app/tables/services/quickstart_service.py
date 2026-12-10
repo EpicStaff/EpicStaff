@@ -11,6 +11,7 @@ from ai_models.models import (
 )
 from ai_models.services.catalog_model_resolver import CatalogModelResolver
 from ai_models.services.config_validation import ConfigValidationService
+from ai_models.services.model_access import ModelAccessService
 from django.db import transaction
 from loguru import logger
 from rbac.authorship import record_last_edits, resolve_author
@@ -34,6 +35,10 @@ class QuickstartError(Exception):
 
 class QuickstartUnsupportedProviderError(QuickstartError):
     """Raised when the provider exists but quickstart has no model defaults for it."""
+
+
+class QuickstartModelNotAllowedError(QuickstartError):
+    """Raised when the organization's model policy blocks one of the provider's preset models."""
 
 
 class QuickstartService(metaclass=SingletonMeta):
@@ -111,6 +116,7 @@ class QuickstartService(metaclass=SingletonMeta):
 
             config_name = self._generate_unique_quickstart_config_name(provider, org_id=org_id)
             author = resolve_author(user)
+            self._refuse_blocked_models(provider, org_id=org_id, author=author)
             with transaction.atomic():
                 # One Secret backs the whole bundle. Resolved before any config
                 # exists, so every config can set the FK on its INSERT.
@@ -367,6 +373,28 @@ class QuickstartService(metaclass=SingletonMeta):
                 overrides=self.PROVIDER_CONFIGS[provider].get("embedding_config", {}),
             ),
         )
+
+    def _refuse_blocked_models(self, provider: str, *, org_id: int, author: User | None) -> None:
+        """Refuse the run before it creates anything when the policy blocks a preset model.
+
+        Raises:
+            QuickstartModelNotAllowedError: The organization may not use the provider's
+                LLM or embedding preset; the message names the model and the reason.
+            UnknownCatalogModelError: The provider or model has no row and takes no custom models.
+        """
+        access = ModelAccessService()
+        resolver = CatalogModelResolver()
+        for kind, model_key in (
+            (ModelKind.LLM, "llm_model"),
+            (ModelKind.EMBEDDING, "embedding_model"),
+        ):
+            model_name = self.PROVIDER_CONFIGS[provider][model_key]
+            model = resolver.resolve(kind, provider, model_name, org_id=org_id, author=author)
+            reason = access.block_reason(kind, model, org_id)
+            if reason is not None:
+                raise QuickstartModelNotAllowedError(
+                    f"Quickstart model '{model_name}' cannot be used: {reason}"
+                )
 
     def _model(
         self, kind: ModelKind, *, provider: str, org_id: int, author: User | None

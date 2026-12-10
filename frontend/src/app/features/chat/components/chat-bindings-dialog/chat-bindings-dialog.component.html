@@ -202,12 +202,13 @@
                         formControlName="history_window"
                         [min]="0"
                         [max]="200"
-                        tooltipText="Messages passed to the flow as history."
+                        tooltipText="How many earlier messages the flow receives with each new message. A larger window spends more tokens on every reply."
                     />
                     <app-input-number
                         label="Max message length"
                         formControlName="max_message_length"
                         [min]="1"
+                        tooltipText="Longest message a visitor can send, in characters."
                     />
                 </div>
                 <div class="bindings-dialog__row">
@@ -215,7 +216,7 @@
                         label="Max turns per UTC day"
                         formControlName="max_turns"
                         [min]="0"
-                        tooltipText="Per conversation per UTC day. 0 blocks every message."
+                        tooltipText="Bot runs per conversation per UTC day, one for each visitor message the bot handles. 0 turns the bot off."
                     />
                     <app-input-number
                         label="Messages per minute"
@@ -261,10 +262,14 @@
                         />
                     </div>
                 </div>
+                @if (budgetSharingHint(); as hint) {
+                    <app-hint-message>{{ hint }}</app-hint-message>
+                }
                 <app-select
                     label="When the budget is exhausted"
                     formControlName="on_budget_exhausted"
                     [items]="onExhaustedItems"
+                    tooltipText='Applies when a conversation reaches its daily tokens or turns, or the desk reaches its daily tokens. "Hand off to an operator" sends the fixed message instead while handoff is off.'
                 />
                 @if (form.controls.on_budget_exhausted.value === 'reply') {
                     <app-textarea

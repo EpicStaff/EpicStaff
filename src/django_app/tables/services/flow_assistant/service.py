@@ -29,6 +29,7 @@ from tables.exceptions import (
     ConfigNeedsReviewError,
     LLMConfigInvalidError,
     LLMConfigMissingError,
+    ModelNotAllowedError,
 )
 from tables.models.flow_assistant_models import (
     FlowAssistant,
@@ -354,7 +355,12 @@ class FlowAssistantService:
                 # credential can get.
                 principal=None,
             )
-        except (UnsupportedLLMProviderError, InvalidLLMConfigError, ConfigNeedsReviewError) as exc:
+        except (
+            UnsupportedLLMProviderError,
+            InvalidLLMConfigError,
+            ConfigNeedsReviewError,
+            ModelNotAllowedError,
+        ) as exc:
             raise LLMConfigInvalidError(str(exc)) from exc
 
         graph_id = flow_assistant.graph_id
