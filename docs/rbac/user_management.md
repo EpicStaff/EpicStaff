@@ -111,13 +111,14 @@ Links an **existing** account to an organization.
 ```
 
 Provide `org_id`, `role_id`, and **exactly one** of `user_id` or `email`. Pick
-`user_id` from the assignable-users list; use `email` to reach an account outside
-that list.
+`user_id` from the assignable-users list; either field also reaches an account
+outside that list.
 
 - Unknown email/user_id → **404 `user_not_found`**.
 - Already a member → **400 `membership_already_exists`**.
 - Target is a superadmin → **400 `superadmin_not_assignable`**.
 - Target account is deactivated → **400 `user_not_active`**.
+- Unknown role_id → **404 `role_not_found`**.
 - Non-assignable role (the global Superadmin role, or a custom role from another
   org) → **400 `invalid_role_assignment`**.
 - Role grants permissions you do not hold in that org → **403
@@ -127,10 +128,12 @@ that list.
 **201** → the membership row.
 
 **By design:** anyone with `MEMBERSHIPS.CREATE` in an organization can add
-**any** active, non-superadmin user on the deployment to it, by email — not only
-people they can already see. After the add, that user is a member, so the caller
-sees their email and display name like any other member. Grant
-`MEMBERSHIPS.CREATE` only to people you trust with this.
+**any** active, non-superadmin user on the deployment to it, by email or by
+`user_id`, not only people they can already see, and without that user's
+consent. After the add, that user is a member, so the caller sees their email and
+display name like any other member. The distinct errors above also tell such a
+caller whether an email or id is an account, and whether it is a superadmin or
+deactivated. Grant `MEMBERSHIPS.CREATE` only to people you trust with this.
 
 ### PATCH `/api/admin/memberships/{id}/`
 
