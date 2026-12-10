@@ -26,6 +26,11 @@ describe('flow filter preset body', () => {
             { sortOrder: 123, includedFlowIds: 'not-an-array', includedLabelIds: 7, customConditions: {} },
             {},
         ],
+        [
+            'null custom conditions as the default conditions, keeping the other fields',
+            { customConditions: null, includedLabelIds: [5] },
+            { includedLabelIds: [5] },
+        ],
     ])('restores %s', (_case, body, expected) => {
         expect(restoreFlowPresetState(body)).toEqual({ ...EMPTY_FLOWS_FILTER, ...expected });
     });
