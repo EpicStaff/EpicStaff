@@ -39,8 +39,11 @@ __all__ = [
     "ApiClient",
     "UnexpectedStatusError",
     "assert_error",
+    "assert_field_error",
     "body_excerpt",
     "describe_response",
+    "error_attrs",
+    "error_items",
     "page_results",
 ]
 
@@ -220,12 +223,9 @@ def page_results(body: object) -> list:
     return body
 
 
-def assert_error(response: httpx.Response, status_code: int, code: str) -> dict:
-    """Assert the project's error envelope `{type, errors: [{code, detail, attr, context}]}`
-    and return its first error.
-
-    Asserts on `code`, never on the human-readable `detail`.
-    """
+def error_items(response: httpx.Response, status_code: int) -> list[dict]:
+    """Assert the status and the project's error envelope `{type, errors: [{code, detail, attr, context}]}`;
+    return every error in it (one per message: a request can be wrong in several fields)."""
     assert response.status_code == status_code, (
         f"Expected status {status_code}, got {response.status_code}: "
         f"{describe_response(response)}"
@@ -235,7 +235,38 @@ def assert_error(response: httpx.Response, status_code: int, code: str) -> dict:
     assert envelope.get("type") == expected_type, describe_response(response)
     errors = envelope.get("errors")
     assert isinstance(errors, list) and errors, describe_response(response)
-    error = errors[0]
+    return errors
+
+
+def error_attrs(response: httpx.Response, status_code: int) -> set[str | None]:
+    """The fields (`attr`, dotted when nested) the error envelope names; None for an error of no field."""
+    return {error.get("attr") for error in error_items(response, status_code)}
+
+
+def assert_field_error(
+    response: httpx.Response, status_code: int, attr: str, code: str | None = None
+) -> dict:
+    """Assert the error envelope holds an error for the field `attr`, with `code` when given;
+    return that error. For refusals that can name several fields, where the first is not fixed."""
+    errors = error_items(response, status_code)
+    for_field = [error for error in errors if error.get("attr") == attr]
+    assert for_field, f"No error for field {attr!r}: {describe_response(response)}"
+    if code is not None:
+        codes = [error.get("code") for error in for_field]
+        assert code in codes, (
+            f"Expected error code {code!r} for field {attr!r}, got {codes}: {describe_response(response)}"
+        )
+        return next(error for error in for_field if error.get("code") == code)
+    return for_field[0]
+
+
+def assert_error(response: httpx.Response, status_code: int, code: str) -> dict:
+    """Assert the project's error envelope `{type, errors: [{code, detail, attr, context}]}`
+    and return its first error.
+
+    Asserts on `code`, never on the human-readable `detail`.
+    """
+    error = error_items(response, status_code)[0]
     assert error.get("code") == code, (
         f"Expected error code {code!r}, got {error.get('code')!r}: "
         f"{describe_response(response)}"

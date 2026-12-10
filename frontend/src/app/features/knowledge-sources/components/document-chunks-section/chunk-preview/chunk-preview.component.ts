@@ -309,9 +309,12 @@ export class ChunkPreviewComponent implements OnChanges, AfterViewInit {
             const start = isFirst ? 0 : (getStart(chunk) ?? 0);
             const end = isLast ? 0 : (getEnd(chunk) ?? 0);
 
-            const overlap = isFirst ? '' : chunk.text.slice(0, start);
-
-            const text = end ? chunk.text.slice(start, -end) : chunk.text.slice(start);
+            // Overlap indices come from the chunker as Python code-point counts; String.slice
+            // works in UTF-16 code units and would cut a supplementary character (emoji, CJK
+            // extensions) in half, rendering as U+FFFD. Walk the string as code points.
+            const codePoints = Array.from(chunk.text);
+            const overlap = isFirst ? '' : codePoints.slice(0, start).join('');
+            const text = end ? codePoints.slice(start, -end).join('') : codePoints.slice(start).join('');
 
             return {
                 chunkIndex: chunk.chunk_index,

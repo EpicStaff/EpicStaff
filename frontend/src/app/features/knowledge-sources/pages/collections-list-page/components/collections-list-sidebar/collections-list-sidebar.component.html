@@ -36,6 +36,8 @@
                     [exporting]="exportingIds().has(collection.collection_id)"
                     (checkedChange)="setChecked(collection.collection_id, $event)"
                     (exportRequested)="exportCollection(collection.collection_id)"
+                    (viewDetailsClick)="onViewDetails(collection.collection_id, $event)"
+                    (deleteClick)="onDelete(collection)"
                     (click)="onCollectionClick(collection.collection_id)"
                 />
             } @empty {

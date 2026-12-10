@@ -285,6 +285,7 @@ class PythonCodeToolConfigSerializer(
             OrgScopedUniqueTogetherValidator(
                 queryset=PythonCodeToolConfig.objects.all(),
                 fields=["tool", "name"],
+                error_field="name",
                 message="A config with this name already exists for this tool.",
             )
         ]

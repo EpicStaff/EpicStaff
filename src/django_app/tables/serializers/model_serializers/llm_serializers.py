@@ -37,6 +37,7 @@ class RealtimeModelSerializer(AuthorSummarySerializerMixin, serializers.ModelSer
             OrgScopedUniqueTogetherValidator(
                 queryset=RealtimeModel.objects.all(),
                 fields=["name", "provider"],
+                error_field="name",
                 message="A model with this name already exists for this provider.",
             )
         ]
@@ -70,6 +71,7 @@ class RealtimeTranscriptionModelSerializer(
             OrgScopedUniqueTogetherValidator(
                 queryset=RealtimeTranscriptionModel.objects.all(),
                 fields=["name", "provider"],
+                error_field="name",
                 message="A model with this name already exists for this provider.",
             )
         ]

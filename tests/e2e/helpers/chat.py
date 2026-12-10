@@ -110,14 +110,6 @@ def send_visitor_message(conversation: ApiClient, conversation_id: str, content:
     ).json()
 
 
-def assert_chat_error(response: httpx.Response, status_code: int, code: str) -> dict:
-    """The chat service's error body is `{code, message}` (no `status_code`, unlike Django's)."""
-    assert response.status_code == status_code, f"Expected {status_code}, got {response.status_code}: {response.text}"
-    body = response.json()
-    assert body.get("code") == code, f"Expected error code {code!r}, got {body!r}"
-    return body
-
-
 @dataclass
 class InboxWatcher:
     """The operator inbox stream, read on a background thread; events are kept in arrival order."""

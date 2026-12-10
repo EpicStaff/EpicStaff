@@ -6,9 +6,10 @@ set, trigger `parent_flow`) holding the child's output. The node's `input_map` h
 to the child, and its `output_variable_path` stores the child's final variables in the parent's
 `variables.child`.
 
-A child that raises fails the parent: the session ends in `error` and the child's Python node
-leaves an `error` message. No `graph_end` is written for such a run, and the sub-flow sessions
-are created from it, so the failed run leaves no child session behind.
+A child that raises fails the parent: the session ends in `error` and the Sub-flow node leaves an
+error card (`subflow_failed`) in the parent's session; the session's status adds no error of its
+own. No `graph_end` is written for such a run, and the sub-flow sessions are created from it, so
+the failed run leaves no child session behind.
 """
 
 import functools
@@ -125,10 +126,14 @@ def test_failing_child_ends_the_parent_in_error(user_client: ApiClient) -> None:
 
     assert run.status == "error", session_diagnostics(user_client, run.session_id)
     session = user_client.get(f"/api/sessions/{run.session_id}/").json()
-    assert session["status_data"]["error"].startswith("Session execution failed"), session["status_data"]
-    # The parent's session records the subflow's start and nothing after it: the failing child
-    # node's own error message is not kept anywhere, and no child session is created.
+    # The Sub-flow node's card reports the failure; the session's status repeats nothing.
+    assert "error" not in session["status_data"], session["status_data"]
+    # The parent's session records the subflow's start and the Sub-flow node's error card, and no
+    # child session is created.
     messages = fetch_session_messages(user_client, run.session_id)
-    assert [message["message_data"]["message_type"] for message in messages] == ["subgraph_start"]
+    assert [message["message_data"]["message_type"] for message in messages] == ["subgraph_start", "error"], messages
+    subgraph_node_name = runtime_names(parent, "subgraph_node_list")[SUBGRAPH_NODE_NAME]
+    [card_message] = messages_of_type(messages, "error", subgraph_node_name)
+    assert card_message["message_data"]["error"]["code"] == "subflow_failed", card_message
     child_flow_sessions = page_results(user_client.get("/api/sessions/", params={"graph_id": child.graph_id}).json())
     assert [entry for entry in child_flow_sessions if entry["parent_session"] == run.session_id] == []

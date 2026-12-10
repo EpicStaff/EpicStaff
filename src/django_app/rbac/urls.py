@@ -1,3 +1,4 @@
+from ai_models.views.model_policy import OrganizationModelPolicyAdminViewSet
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
@@ -155,6 +156,16 @@ urlpatterns = [
         "api/admin/organizations/<int:pk>/retention/",
         OrganizationRetentionAdminViewSet.as_view({"get": "retrieve", "patch": "partial_update"}),
         name="admin-organization-retention",
+    ),
+    path(
+        "api/admin/organizations/<int:pk>/model-policy/",
+        OrganizationModelPolicyAdminViewSet.as_view({"get": "retrieve", "patch": "partial_update"}),
+        name="admin-organization-model-policy",
+    ),
+    path(
+        "api/admin/organizations/<int:pk>/model-policy/models/",
+        OrganizationModelPolicyAdminViewSet.as_view({"get": "selectable_models"}),
+        name="admin-organization-model-policy-models",
     ),
     path("api/admin/", include(admin_router.urls)),
 ]
