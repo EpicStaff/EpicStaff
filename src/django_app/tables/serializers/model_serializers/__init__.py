@@ -14,12 +14,6 @@ from .graph_serializers import (
     GraphSessionMessageSerializer,
 )
 from .label_serializers import LabelSerializer
-from .llm_serializers import (
-    RealtimeConfigSerializer,
-    RealtimeModelSerializer,
-    RealtimeTranscriptionConfigSerializer,
-    RealtimeTranscriptionModelSerializer,
-)
 from .mcp_serializers import McpToolSerializer
 from .node_serializers import (
     AgentNodeSerializer,
@@ -64,8 +58,6 @@ from .realtime_serializers import (
     OpenAIRealtimeConfigSerializer,
     RealtimeAgentChatSerializer,
     RealtimeAgentDefinitionSerializer,
-    RealtimeAgentReadSerializer,
-    RealtimeAgentWriteSerializer,
     RealtimeChannelInternalSerializer,
     RealtimeChannelSerializer,
     RealtimeSessionItemSerializer,
@@ -132,15 +124,9 @@ __all__ = [
     "PythonNodeSerializer",
     "RealtimeAgentChatSerializer",
     "RealtimeAgentDefinitionSerializer",
-    "RealtimeAgentReadSerializer",
-    "RealtimeAgentWriteSerializer",
     "RealtimeChannelInternalSerializer",
     "RealtimeChannelSerializer",
-    "RealtimeConfigSerializer",
-    "RealtimeModelSerializer",
     "RealtimeSessionItemSerializer",
-    "RealtimeTranscriptionConfigSerializer",
-    "RealtimeTranscriptionModelSerializer",
     "ScheduleTriggerNodeSerializer",
     "SecretNameSerializer",
     "SecretSerializer",

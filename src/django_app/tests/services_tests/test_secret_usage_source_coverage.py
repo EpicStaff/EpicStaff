@@ -32,14 +32,14 @@ pytestmark = pytest.mark.django_db
 #: exemption defeats the point of this test.
 EXEMPT: set[tuple[type, str]] = set()
 
-#: The number of (model, field) pairs the walk discovers today: the 9 single-FK
+#: The number of (model, field) pairs the walk discovers today: the 7 single-FK
 #: non-declaration sources, the one PythonCode.secrets M2M (which covers all six
 #: PYTHON_CODE_SITES entries at once, since they all resolve through that same field),
-#: and the four provider-specific realtime FKs this task registers. A floor, not an
+#: and the four provider-specific realtime FKs. A floor, not an
 #: exact match, so a legitimately new Secret-referencing field can push it up -- but it
 #: must never silently drop, e.g. by a model losing its app_label or a field being
 #: renamed out from under secret_path's string matching.
-MINIMUM_DISCOVERED_SECRET_FIELD_COUNT = 14
+MINIMUM_DISCOVERED_SECRET_FIELD_COUNT = 12
 
 
 def _discover_secret_fk_fields() -> set[tuple[type, str]]:

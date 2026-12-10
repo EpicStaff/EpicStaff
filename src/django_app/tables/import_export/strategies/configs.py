@@ -15,13 +15,11 @@ from tables.import_export.serializers.configs import (
     GeminiRealtimeConfigImportSerializer,
     LLMConfigImportSerializer,
     OpenAIRealtimeConfigImportSerializer,
-    RealtimeConfigImportSerializer,
-    RealtimeTranscriptionConfigImportSerializer,
     SystemOneConfigImportSerializer,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import create_filters, ensure_unique_identifier
-from tables.models import RealtimeConfig, RealtimeTranscriptionConfig, SystemOneConfig
+from tables.models import SystemOneConfig
 from tables.models.realtime_models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
@@ -286,20 +284,6 @@ class EmbeddingConfigStrategy(BaseCatalogConfigStrategy):
     secret_use_check = staticmethod(check_embedding_config_write)
 
 
-class RealtimeConfigStrategy(BaseConfigStrategy):
-    entity_type = EntityType.REALTIME_CONFIG
-    model_entity_type = EntityType.REALTIME_MODEL
-    config_model = RealtimeConfig
-    serializer_class = RealtimeConfigImportSerializer
-
-
-class RealtimeTranscriptionConfigStrategy(BaseConfigStrategy):
-    entity_type = EntityType.REALTIME_TRANSCRIPTION_CONFIG
-    model_entity_type = EntityType.REALTIME_TRANSCRIPTION_MODEL
-    config_model = RealtimeTranscriptionConfig
-    serializer_class = RealtimeTranscriptionConfigImportSerializer
-
-
 class BaseProviderRealtimeConfigStrategy(EntityImportExportStrategy):
     config_model = None
     serializer_class = None
@@ -330,7 +314,7 @@ class BaseProviderRealtimeConfigStrategy(EntityImportExportStrategy):
             base_name=data["custom_name"],
             existing_names=existing_names,
         )
-        serializer = self.serializer_class(data={**data, "org": org_id}, context={"org_id": org_id})
+        serializer = self.serializer_class(data={**data, "org": org_id})
         serializer.is_valid(raise_exception=True)
         return serializer.save(created_by=resolve_author(kwargs.get("user")))
 

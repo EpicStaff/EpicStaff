@@ -20,7 +20,6 @@ function channel(isEnabled: boolean): RealtimeChannel {
         name: 'Support line',
         channel_type: 'twilio',
         token: 'token-8',
-        realtime_agent: null,
         realtime_agent_definition: null,
         is_enabled: isEnabled,
         created_by: null,

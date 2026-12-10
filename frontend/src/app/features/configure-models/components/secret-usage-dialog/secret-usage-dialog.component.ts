@@ -1,5 +1,4 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ComponentType } from '@angular/cdk/overlay';
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -24,18 +23,14 @@ import {
     LoadingSpinnerComponent,
     ModelConfigDialogComponent,
     ModelConfigDialogData,
-    TranscriptionModelConfigDialogComponent,
-    VoiceModelConfigDialogComponent,
 } from '@shared/components';
 import { NodeType, SecretUsageResourceType } from '@shared/models';
 import {
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     RealtimeChannelService,
-    RealtimeConfigStorageService,
     SecretsApiService,
     SystemOneConfigStorageService,
-    TranscriptionConfigStorageService,
 } from '@shared/services';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { Observable } from 'rxjs';
@@ -75,8 +70,6 @@ const NODE_TYPE_LABELS: Partial<Record<NodeType, string>> = {
 const CONFIG_TYPE_LABELS = new Map<SecretUsageResourceType, string>([
     ['llm_config', 'LLM'],
     ['embedding_config', 'Embedding'],
-    ['realtime_config', 'Voice'],
-    ['realtime_transcription_config', 'Transcription'],
     ['system_one_config', 'System One'],
     ['twilio_channel', 'Twilio Channel'],
     ['webhook_trigger_auth', 'Webhook Auth'],
@@ -110,8 +103,6 @@ export class SecretUsageDialogComponent implements OnInit {
     private readonly toastService = inject(ToastService);
     private readonly llmConfigStorageService = inject(LlmConfigStorageService);
     private readonly embeddingConfigStorageService = inject(EmbeddingConfigStorageService);
-    private readonly realtimeConfigStorageService = inject(RealtimeConfigStorageService);
-    private readonly transcriptionConfigStorageService = inject(TranscriptionConfigStorageService);
     private readonly systemOneConfigStorageService = inject(SystemOneConfigStorageService);
     private readonly mcpToolsService = inject(McpToolsService);
     private readonly customToolsService = inject(CustomToolsService);
@@ -258,16 +249,6 @@ export class SecretUsageDialogComponent implements OnInit {
                     configs: () => this.embeddingConfigStorageService.getAllConfigs(),
                     open: (configId) => this.openModelConfig({ kind: 'embedding', configId }),
                 };
-            case 'realtime_config':
-                return {
-                    configs: () => this.realtimeConfigStorageService.getAllConfigs(),
-                    open: (configId) => this.openConfigDialog(VoiceModelConfigDialogComponent, configId),
-                };
-            case 'realtime_transcription_config':
-                return {
-                    configs: () => this.transcriptionConfigStorageService.getAllConfigs(),
-                    open: (configId) => this.openConfigDialog(TranscriptionModelConfigDialogComponent, configId),
-                };
             case 'system_one_config':
                 return {
                     configs: () => this.systemOneConfigStorageService.getAllConfigs(),
@@ -286,16 +267,6 @@ export class SecretUsageDialogComponent implements OnInit {
     /** The System One dialog sizes itself. */
     private openSystemOneConfig(configId: number): void {
         this.dialog.open(SystemOneConfigDialogComponent, { autoFocus: false, data: { configId } });
-    }
-
-    private openConfigDialog(component: ComponentType<unknown>, configId: number): void {
-        this.dialog.open(component, {
-            height: '800px',
-            maxHeight: '90vh',
-            width: '560px',
-            autoFocus: false,
-            data: { configId },
-        });
     }
 
     private navigateToTool(item: SecretUsageResourceItem): void {

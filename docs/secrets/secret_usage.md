@@ -20,18 +20,17 @@ Endpoint shapes are in [secrets_endpoints.md](secrets_endpoints.md).
 
 ## 1. The source registry
 
-`tables/services/secrets/usage_sources.py` — `USAGE_SOURCES`, currently **18**
-`UsageSource` entries (pinned by `test_registry_covers_every_declared_source` /
-`len(USAGE_SOURCES) == 18` — if this table and that count disagree, the count is right and
-this table is stale). One dataclass describes every place the platform can reference a
+`tables/services/secrets/usage_sources.py` — `USAGE_SOURCES`, currently **16**
+`UsageSource` entries (`test_every_secret_referencing_field_is_registered_or_exempt` fails
+when a model gains a `Secret` reference that is neither registered nor exempt — if this table
+and the registry disagree, the registry is right and this table is stale). One dataclass describes every place the platform can reference a
 `Secret`, so adding a reference site is a registry entry rather than a new query.
 
 | Model | Category | Shape | `code_field` | `rbac_resource_types` |
 |---|---|---|---|---|
 | `LLMConfig` | `llm_configs` | named | — | `{llm_configs}` |
+| `SystemOneConfig` | `llm_configs` | named | — | `{llm_configs}` |
 | `EmbeddingConfig` | `llm_configs` | named | — | `{llm_configs}` |
-| `RealtimeConfig` | `llm_configs` | named | — | `{llm_configs}` |
-| `RealtimeTranscriptionConfig` | `llm_configs` | named | — | `{llm_configs}` |
 | `OpenAIRealtimeConfig` (`api_key_secret`) | `llm_configs` | named | — | `{llm_configs}` |
 | `OpenAIRealtimeConfig` (`transcription_api_key_secret`) | `llm_configs` | named | — | `{llm_configs}` |
 | `ElevenLabsRealtimeConfig` | `llm_configs` | named | — | `{llm_configs}` |
@@ -283,17 +282,17 @@ conditional source's rows are filtered (`readable_scoped`, which applies the `Q`
 `.filter()`) before any name is fetched. Nothing readable-but-not-shown ever leaves the
 database — the omission in §3 happens at the query, not by discarding rows in Python.
 
-### 3.2 Two query shapes, not eighteen
+### 3.2 Two query shapes, not sixteen
 
 `_collect` groups sources by `detail_shape` and unions each group:
 
 | Shape | Sources | Columns |
 |---|---|---|
-| named | up to 13 (fewer when some are `READABLE_NEVER` for this caller) | `(secret_id, category, resource_type, name)` |
+| named | up to 11 (fewer when some are `READABLE_NEVER` for this caller) | `(secret_id, category, resource_type, name)` |
 | node | 5 | `(secret_id, node_type, graph_id, graph_name, node_name, code_field)` |
 
 Sources within a shape already share a column list, so each group unions as-is — no NULL
-padding, which is why this beats one eighteen-branch union. Per-source constants
+padding, which is why this beats one sixteen-branch union. Per-source constants
 (`node_type`, `code_field`) are projected as columns so the assembler can tell which source a
 row came from.
 

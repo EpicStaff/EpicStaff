@@ -14,8 +14,6 @@ from rbac.models import Organization
 from tables.models import (
     PythonCode,
     PythonCodeTool,
-    RealtimeConfig,
-    RealtimeTranscriptionConfig,
 )
 from tables.models.graph_models import (
     Graph,
@@ -23,7 +21,6 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.llm_models import RealtimeModel, RealtimeTranscriptionModel
 from tables.models.webhook_models import (
     RealtimeChannel,
     TwilioChannel,
@@ -101,26 +98,6 @@ def _embedding_config(org, secret):
     )
 
 
-def _realtime_config(org, secret):
-    RealtimeConfig.objects.create(
-        custom_name="cfg",
-        realtime_model=RealtimeModel.objects.create(name="rt-usage", org=org),
-        org=org,
-        api_key_secret=secret,
-    )
-
-
-def _realtime_transcription_config(org, secret):
-    RealtimeTranscriptionConfig.objects.create(
-        custom_name="cfg",
-        realtime_transcription_model=RealtimeTranscriptionModel.objects.create(
-            name="rtt-usage", org=org
-        ),
-        org=org,
-        api_key_secret=secret,
-    )
-
-
 def _twilio_channel(org, secret):
     TwilioChannel.objects.create(
         channel=RealtimeChannel.objects.create(name="cfg", org=org),
@@ -151,13 +128,6 @@ def _telegram_node(org, secret):
     [
         pytest.param(LLMConfig, _llm_config, CATEGORY_LLM_CONFIGS, id="llm-config"),
         pytest.param(EmbeddingConfig, _embedding_config, CATEGORY_LLM_CONFIGS, id="embedding-config"),
-        pytest.param(RealtimeConfig, _realtime_config, CATEGORY_LLM_CONFIGS, id="realtime-config"),
-        pytest.param(
-            RealtimeTranscriptionConfig,
-            _realtime_transcription_config,
-            CATEGORY_LLM_CONFIGS,
-            id="realtime-transcription-config",
-        ),
         pytest.param(TwilioChannel, _twilio_channel, CATEGORY_CHANNELS, id="twilio-channel-by-parent-name"),
         pytest.param(WebhookTriggerAuth, _trigger_auth, CATEGORY_CHANNELS, id="trigger-auth-by-path"),
     ],

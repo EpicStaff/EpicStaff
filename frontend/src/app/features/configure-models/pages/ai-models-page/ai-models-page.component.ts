@@ -141,8 +141,6 @@ function noLoadErrors(): Record<LibraryLoadKey, boolean> {
     return {
         llm: false,
         embedding: false,
-        realtime: false,
-        transcription: false,
         openai: false,
         elevenlabs: false,
         gemini: false,
@@ -439,10 +437,6 @@ export class AiModelsPageComponent implements OnInit {
                 return this.llmLibraryService.loadLlmData();
             case 'embedding':
                 return this.llmLibraryService.loadEmbeddingData();
-            case 'realtime':
-                return this.llmLibraryService.loadRealtimeData();
-            case 'transcription':
-                return this.llmLibraryService.loadTranscriptionData();
             case 'system_one':
                 return this.systemOneStorage.getAllConfigs();
             default:
@@ -453,14 +447,7 @@ export class AiModelsPageComponent implements OnInit {
     private loadAll(): void {
         this.status.set(LoadingState.LOADING);
 
-        const keys: LibraryLoadKey[] = [
-            'llm',
-            'embedding',
-            'realtime',
-            'transcription',
-            ...this.voiceProviders.map((p) => p.key),
-            'system_one',
-        ];
+        const keys: LibraryLoadKey[] = ['llm', 'embedding', ...this.voiceProviders.map((p) => p.key), 'system_one'];
         const errors = noLoadErrors();
 
         const tracked = keys.map((key) =>

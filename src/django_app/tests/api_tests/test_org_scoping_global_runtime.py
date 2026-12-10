@@ -117,7 +117,7 @@ def test_default_models_kept_separately_per_org(django_user_model, org_a, org_b)
     assert client_b.get("/api/default-models/").data["agent_llm_config"] == config_b.id
 
 
-# ---- RealtimeAgentChat: scoped via rt_agent -> agent -> org ----
+# ---- RealtimeAgentChat: scoped via rt_agent_definition -> agent_definition -> org ----
 
 
 def _chat(org):

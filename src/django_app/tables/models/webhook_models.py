@@ -2,7 +2,6 @@ import uuid
 from typing import ClassVar
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
@@ -176,7 +175,7 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields, 
 
 class RealtimeChannel(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields, SoftDeleteMixin):
     """
-    A named, typed communication channel linked to a RealtimeAgent.
+    A named, typed communication channel linked to a RealtimeAgentDefinition.
 
     The `token` (UUID) uniquely identifies this channel and is used in
     webhook URLs (e.g. /voice/{token}/) so that incoming calls can be
@@ -221,13 +220,6 @@ class RealtimeChannel(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields,
         max_length=50, choices=ChannelType.choices, default=ChannelType.TWILIO
     )
     token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
-    realtime_agent = models.ForeignKey(
-        "RealtimeAgent",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="channels",
-    )
     realtime_agent_definition = models.ForeignKey(
         "RealtimeAgentDefinition",
         null=True,
@@ -238,15 +230,6 @@ class RealtimeChannel(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields,
     # Nullable because channels created before this column existed have no known
     # creation time; they stay NULL rather than getting a guessed one.
     created_at = models.DateTimeField(auto_now_add=True, null=True)
-
-    def clean(self):
-        # A channel answers to exactly one destination — either a staff
-        # RealtimeAgent or a RealtimeAgentDefinition — never both.
-        if self.realtime_agent_id is not None and self.realtime_agent_definition_id is not None:
-            raise ValidationError(
-                "A RealtimeChannel may have at most one destination set "
-                "(realtime_agent or realtime_agent_definition)."
-            )
 
     def __str__(self):
         return f"{self.name} ({self.channel_type})"

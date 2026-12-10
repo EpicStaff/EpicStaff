@@ -45,7 +45,6 @@ from rbac.authorship import (
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.fields import resolve_active_org_id
 from rbac.scoping.mixins import (
-    BuiltInWriteProtectedMixin,
     OrgScopedChildViewSetMixin,
     OrgScopedHybridViewSetMixin,
     OrgScopedViewSetMixin,
@@ -118,7 +117,6 @@ from tables.models import (
     PythonCodeResult,
     PythonCodeTool,
     PythonNode,
-    RealtimeModel,
     Secret,
     Session,
     StartNode,
@@ -148,12 +146,7 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.label_models import Label
-from tables.models.llm_models import (
-    RealtimeConfig,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-    SystemOneConfig,
-)
+from tables.models.llm_models import SystemOneConfig
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCodeToolConfig, linked_secrets_prefetch
 from tables.models.realtime_models import (
@@ -214,11 +207,7 @@ from tables.serializers.model_serializers import (
     RealtimeAgentDefinitionSerializer,
     RealtimeChannelInternalSerializer,
     RealtimeChannelSerializer,
-    RealtimeConfigSerializer,
-    RealtimeModelSerializer,
     RealtimeSessionItemSerializer,
-    RealtimeTranscriptionConfigSerializer,
-    RealtimeTranscriptionModelSerializer,
     ScheduleTriggerNodeSerializer,
     SecretSerializer,
     SecretValueSerializer,
@@ -300,8 +289,6 @@ from tables.services.secrets.secret_use_checks import (
     check_python_code_tool_config_write,
     check_python_code_tool_write,
     check_python_node_write,
-    check_realtime_config_write,
-    check_realtime_transcription_config_write,
     check_system_one_config_write,
     check_task_node_write,
     check_telegram_trigger_node_write,
@@ -1543,90 +1530,6 @@ class GraphSessionMessageReadOnlyViewSet(OrgScopedChildViewSetMixin, ReadOnlyMod
         return qs
 
 
-class RealtimeModelViewSet(
-    OrgScopedHybridViewSetMixin, BuiltInWriteProtectedMixin, viewsets.ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
-    global_visibility_q = Q(is_custom=False)
-    custom_create_values = {"is_custom": True}
-    queryset = RealtimeModel.objects.prefetch_related(*authorship_prefetches(last_edit=False))
-    serializer_class = RealtimeModelSerializer
-
-
-class RealtimeConfigModelViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, viewsets.ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
-    secret_use_check = check_realtime_config_write
-
-    class RealtimeConfigFilter(filters.FilterSet):
-        model_provider_id = filters.CharFilter(
-            field_name="realtime_model__provider__id", lookup_expr="icontains"
-        )
-
-        class Meta:
-            model = RealtimeConfig
-            fields = [
-                "custom_name",
-                "realtime_model",
-            ]
-
-    queryset = RealtimeConfig.objects.select_related("api_key_secret").prefetch_related(
-        *authorship_prefetches(last_edit=False)
-    )
-    serializer_class = RealtimeConfigSerializer
-
-    filter_backends = [DjangoFilterBackend]
-    filterset_class = RealtimeConfigFilter
-
-
-class RealtimeTranscriptionModelViewSet(
-    OrgScopedHybridViewSetMixin, BuiltInWriteProtectedMixin, viewsets.ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
-    global_visibility_q = Q(is_custom=False)
-    custom_create_values = {"is_custom": True}
-    queryset = RealtimeTranscriptionModel.objects.prefetch_related(
-        *authorship_prefetches(last_edit=False)
-    )
-    serializer_class = RealtimeTranscriptionModelSerializer
-
-
-class RealtimeTranscriptionConfigModelViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, viewsets.ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
-    secret_use_check = check_realtime_transcription_config_write
-
-    class RealtimeTranscriptionConfigFilter(filters.FilterSet):
-        model_provider_id = filters.CharFilter(
-            field_name="realtime_transcription_model__provider__id",
-            lookup_expr="icontains",
-        )
-
-        class Meta:
-            model = RealtimeTranscriptionConfig
-            fields = [
-                "custom_name",
-                "realtime_transcription_model",
-            ]
-
-    queryset = RealtimeTranscriptionConfig.objects.select_related(
-        "api_key_secret"
-    ).prefetch_related(*authorship_prefetches(last_edit=False))
-    serializer_class = RealtimeTranscriptionConfigSerializer
-    filter_backends = [DjangoFilterBackend]
-    filterset_class = RealtimeTranscriptionConfigFilter
-
-
 class RealtimeSessionItemViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
     # Realtime session items hold conversation payloads (incl. base64 audio).
     permission_classes = [IsAuthenticated, HasOrgPermission]
@@ -1793,11 +1696,6 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
     serializer_class = RealtimeChannelSerializer
     filter_backends = [DjangoFilterBackend]
     filterset_fields = [
-        # realtime_agent is read-only for writes (serializer), but stays
-        # filterable so a stranded legacy row can still be located, and so an
-        # existing `?realtime_agent=` caller keeps getting a filtered result
-        # instead of the whole org's channels.
-        "realtime_agent",
         "realtime_agent_definition",
         "channel_type",
         "is_enabled",
@@ -1924,9 +1822,10 @@ class ConversationRecordingViewSet(
     viewsets.GenericViewSet,
 ):
     """
-    Scoped through the recording's chat -> realtime agent to its agent's org
-    (mirrors RealtimeAgentChatViewSet's scoping). Recordings whose chat has no
-    rt_agent (orphaned) are not visible — same accepted trade-off as chat history.
+    Scoped through the recording's chat -> realtime agent definition to its agent
+    definition's org (mirrors RealtimeAgentChatViewSet's scoping). Recordings whose
+    chat has no rt_agent_definition (orphaned) are not visible — same accepted
+    trade-off as chat history.
 
     `create` is reserved for the `realtime` service
     (`voice_call_service._post_recording`), authenticated with a `key_type=SYSTEM`

@@ -1,6 +1,5 @@
 """
-API tests for initializing a realtime session from a RealtimeAgentDefinition
-(the AgentDefinition-based counterpart to the legacy RealtimeAgent flow).
+API tests for initializing a realtime session from a RealtimeAgentDefinition.
 
 Covers:
 - Happy path: agent_definition_id -> 201 + connection_key, redis publish with

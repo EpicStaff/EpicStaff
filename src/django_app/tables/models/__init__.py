@@ -90,13 +90,7 @@ from .knowledge_models.collection_models import (
     SourceCollection,
 )
 from .label_models import Label
-from .llm_models import (
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-    SystemOneConfig,
-)
+from .llm_models import SystemOneConfig
 from .mcp_models import McpTool
 from .python_models import (
     PythonCode,
@@ -107,11 +101,9 @@ from .python_models import (
 from .realtime_models import (
     AudioFormatChoices,
     ConversationRecording,
-    DefaultRealtimeAgentConfig,
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
-    RealtimeAgent,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
     RealtimeSessionItem,
@@ -130,8 +122,6 @@ from .tag_models import (
     AgentTag,
     CrewTag,
     GraphTag,
-    RealtimeConfigTag,
-    RealtimeTranscriptionConfigTag,
     Tag,
 )
 from .tool_filter_preset_models import ToolFilterPreset
@@ -180,7 +170,6 @@ __all__ = [
     "DefaultAgentConfig",
     "DefaultBaseModel",
     "DefaultCrewConfig",
-    "DefaultRealtimeAgentConfig",
     "DocumentContent",
     "DocumentMetadata",
     "Edge",
@@ -222,17 +211,10 @@ __all__ = [
     "PythonCodeToolConfig",
     "PythonCodeToolFavorite",
     "PythonNode",
-    "RealtimeAgent",
     "RealtimeAgentChat",
     "RealtimeAgentDefinition",
     "RealtimeChannel",
-    "RealtimeConfig",
-    "RealtimeConfigTag",
-    "RealtimeModel",
     "RealtimeSessionItem",
-    "RealtimeTranscriptionConfig",
-    "RealtimeTranscriptionConfigTag",
-    "RealtimeTranscriptionModel",
     "ScheduleTriggerNode",
     "Secret",
     "Session",

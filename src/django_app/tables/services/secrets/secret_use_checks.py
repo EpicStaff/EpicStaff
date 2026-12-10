@@ -80,18 +80,6 @@ def check_embedding_model_write(actor: SecretActor | None, instance, data: dict)
     )
 
 
-def check_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of a RealtimeConfig's API-key secret."""
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
-def check_realtime_transcription_config_write(
-    actor: SecretActor | None, instance, data: dict
-) -> None:
-    """Gate a change of a RealtimeTranscriptionConfig's API-key secret."""
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
 def check_openai_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate an OpenAIRealtimeConfig write: its two API-key secrets and its `base_url`.
 

@@ -12,13 +12,7 @@ from tables.validators.python_code_tool_config_validator import (
     PythonCodeToolConfigValidator,
 )
 from tables.models.python_models import PythonCodeToolConfig
-from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgent
-from tables.models.llm_models import (
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-)
+from tables.models.realtime_models import OpenAIRealtimeConfig
 from tables.models.crew_models import (
     DefaultAgentConfig,
 )
@@ -54,20 +48,6 @@ def openai_provider() -> Provider:
     openai_provider = Provider(name="openai")
     openai_provider.save()
     return openai_provider
-
-
-@pytest.fixture
-def openai_realtime_builtin_model(openai_provider: Provider) -> RealtimeModel:
-    """Builtin RealtimeModel row the validate_model_name registry check
-    looks up for OpenAIRealtimeConfig.model_name == 'gpt-realtime-1.5'.
-
-    Distinct from `openai_realtime_model` below, which belongs to the older,
-    deprecated RealtimeConfig/RealtimeModel system and is unrelated to
-    OpenAIRealtimeConfig.model_name validation.
-    """
-    return RealtimeModel.objects.create(
-        name="gpt-realtime-1.5", provider=openai_provider, is_custom=False
-    )
 
 
 @pytest.fixture
@@ -301,52 +281,11 @@ def session_factory(db):
     return create_session
 
 
-@pytest.fixture
-def openai_realtime_model(openai_provider):
-    realtime_model = RealtimeModel.objects.create(
-        name="Test Realtime Model", provider=openai_provider
-    )
-    return realtime_model
-
-
 def _make_secret(org, name, text):
     secret = Secret(org=org, name=name)
     secret_encryption.encrypt(text=text).write_to(secret)
     secret.save()
     return secret
-
-
-@pytest.fixture
-def openai_realtime_model_config(openai_realtime_model, default_org):
-    # Create and return the `RealtimeModelConfig` instance
-    config = RealtimeConfig.objects.create(
-        custom_name="test",
-        api_key_secret=_make_secret(
-            default_org, "openai-realtime-model-config-key", "test"
-        ),
-        realtime_model=openai_realtime_model,
-        org=default_org,
-    )
-    return config
-
-
-@pytest.fixture
-def realtime_transcription_model(openai_provider):
-    return RealtimeTranscriptionModel.objects.create(
-        name="whisper-1", provider=openai_provider
-    )
-
-
-@pytest.fixture
-def realtime_transcription_config(realtime_transcription_model, default_org):
-    return RealtimeTranscriptionConfig.objects.create(
-        custom_name="test_realtime_transcription_config",
-        realtime_transcription_model=realtime_transcription_model,
-        api_key_secret=_make_secret(
-            default_org, "realtime-transcription-config-key", "mock key"
-        ),
-        org=default_org,
-    )
 
 
 @pytest.fixture
@@ -369,18 +308,6 @@ def openai_realtime_provider_config(default_org):
         transcription_api_key_secret=transcription_api_key_secret,
         org=default_org,
     )
-
-
-@pytest.fixture
-def wikipedia_agent_with_configured_realtime(
-    wikipedia_agent, openai_realtime_provider_config
-):
-    RealtimeAgent.objects.create(
-        agent=wikipedia_agent,
-        openai_config=openai_realtime_provider_config,
-    )
-
-    return wikipedia_agent
 
 
 @pytest.fixture
@@ -431,24 +358,6 @@ def llm_config_data(embedding_model, gpt_4o_llm):
 
 
 @pytest.fixture
-def realtime_config_data(openai_realtime_model_config):
-    return {
-        "id": 3,
-        "model": "Test Realtime Model",
-        "custom_name": "RealtimeTest",
-    }
-
-
-@pytest.fixture
-def transcription_config_data(realtime_transcription_config):
-    return {
-        "id": 1,
-        "model": "whisper-1",
-        "custom_name": "TranscriptionModel",
-    }
-
-
-@pytest.fixture
 def agent():
     return Agent.objects.create(role="tester", goal="goal1")
 
@@ -459,18 +368,6 @@ def agents_map(agent):
 
 
 @pytest.fixture
-def realtime_agent_data():
-    return [
-        {
-            "id": 123,
-            "voice": "alloy",
-            "realtime_config": 3,
-            "realtime_transcription_config": 1,
-        }
-    ]
-
-
-@pytest.fixture
 def agents_data():
     return [
         {
@@ -478,7 +375,6 @@ def agents_data():
             "tools": {"python_tools": [], "configured_tools": []},
             "llm_config": None,
             "fcm_llm_config": None,
-            "realtime_agent": 679,
             "entity_type": "Agent",
             "role": "Test",
             "goal": "Test",
@@ -500,7 +396,6 @@ def agents_data():
             "tools": {"python_tools": [1], "configured_tools": []},
             "llm_config": 386,
             "fcm_llm_config": 386,
-            "realtime_agent": 694,
             "entity_type": "Agent",
             "role": "Death Star operator",
             "goal": "Perform Death Star attacks on selected planets",

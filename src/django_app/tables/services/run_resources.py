@@ -274,9 +274,6 @@ RUN_REFERENCE_EXEMPTIONS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("agents.Surface", "owner_agent"): (
             "The owner agent is not used by a node that uses the surface."
         ),
-        ("tables.RealtimeChannel", "realtime_agent"): (
-            "The legacy agent link; calls resolve the agent definition."
-        ),
         ("tables.GraphRag", "agents"): "Legacy crew agents, which never run in a flow.",
         ("tables.NaiveRag", "agents"): "Legacy crew agents, which never run in a flow.",
         ("tables.ClassificationConditionGroup", "prompt"): (

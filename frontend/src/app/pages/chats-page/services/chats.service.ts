@@ -1,5 +1,4 @@
-import { computed, inject, Injectable, signal } from '@angular/core';
-import { FullRealtimeConfigService } from '@shared/services';
+import { computed, Injectable, signal } from '@angular/core';
 
 import { ChatAgent, chatAgentRealtimeConfigId, chatAgentTitle, ChatAgentVM } from '../models/chat-agent.model';
 
@@ -7,8 +6,6 @@ import { ChatAgent, chatAgentRealtimeConfigId, chatAgentTitle, ChatAgentVM } fro
     providedIn: 'root',
 })
 export class ChatsService {
-    private readonly fullRealtimeConfigService = inject(FullRealtimeConfigService);
-
     private selectedChatAgent = signal<ChatAgent | null>(null);
 
     readonly selectedChatAgent$ = computed(() => this.selectedChatAgent());
@@ -17,23 +14,14 @@ export class ChatsService {
         const sel = this.selectedChatAgent();
         if (!sel) return null;
 
-        const realtimeConfigId = chatAgentRealtimeConfigId(sel);
-        let modelName: string | null = null;
-        let customName: string | null = null;
-
-        if (realtimeConfigId != null) {
-            const full =
-                this.fullRealtimeConfigService.fullRealtimeConfigs().find((c) => c.id === realtimeConfigId) ?? null;
-            modelName = full?.modelDetails?.name ?? null;
-            customName = full?.custom_name ?? null;
-        }
-
+        // TODO: fill the names from the active provider config (custom_name, else model_name); until then the
+        // header says "Realtime Model not specified".
         return {
             id: sel.agent.id,
             title: chatAgentTitle(sel),
-            realtimeConfigId,
-            modelName,
-            customName,
+            realtimeConfigId: chatAgentRealtimeConfigId(sel),
+            modelName: null,
+            customName: null,
         };
     });
 

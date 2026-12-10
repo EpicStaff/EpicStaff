@@ -369,8 +369,6 @@ describe('CreateCollectionDialogComponent the Embedder on "Select RAG"', () => {
                 flow_assistant_llm_config: null,
                 cdt_llm_config: null,
                 embedding_config: DEFAULT_EMBEDDER_ID,
-                voice_llm_config: null,
-                transcription_llm_config: null,
             });
         }
         fixture.detectChanges();

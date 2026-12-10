@@ -9,8 +9,6 @@ import {
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     LlmProvidersStorageService,
-    RealtimeConfigStorageService,
-    TranscriptionConfigStorageService,
 } from '@shared/services';
 import { of } from 'rxjs';
 
@@ -45,8 +43,6 @@ const APPLIED_DEFAULTS: GetDefaultModelsResponse = {
     flow_assistant_llm_config: 11,
     cdt_llm_config: 11,
     embedding_config: 12,
-    voice_llm_config: null,
-    transcription_llm_config: null,
 };
 
 const SERVER_ERROR = { status: 500, statusText: 'Server Error' };
@@ -83,8 +79,6 @@ describe('QuickstartSectionComponent activation', () => {
                 },
                 { provide: LlmConfigStorageService, useValue: configStorage },
                 { provide: EmbeddingConfigStorageService, useValue: configStorage },
-                { provide: RealtimeConfigStorageService, useValue: configStorage },
-                { provide: TranscriptionConfigStorageService, useValue: configStorage },
                 { provide: OpenAIRealtimeConfigStorageService, useValue: configStorage },
                 { provide: GeminiRealtimeConfigStorageService, useValue: configStorage },
                 { provide: ElevenLabsRealtimeConfigStorageService, useValue: configStorage },

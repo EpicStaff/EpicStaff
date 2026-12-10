@@ -81,10 +81,9 @@ class RealtimeService(metaclass=SingletonMeta):
     ) -> RealtimeAgentChat:
         connection_key = self.generate_connection_key()
 
-        # RealtimeAgentDefinition (unlike RealtimeAgent) still carries its own
-        # language/voice_recognition_prompt fields — snapshot those directly,
-        # only falling back to the config's own value when the definition
-        # doesn't set one.
+        # RealtimeAgentDefinition carries its own language/voice_recognition_prompt
+        # fields — snapshot those directly, only falling back to the config's own
+        # value when the definition doesn't set one.
         chat_kwargs = {
             "rt_agent_definition": rt_agent_definition,
             "wake_word": rt_agent_definition.wake_word,

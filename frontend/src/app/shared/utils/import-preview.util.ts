@@ -25,8 +25,6 @@ const ENTITY_NAME_KEY: Record<string, string> = {
     GeminiRealtimeConfig: 'custom_name',
     LLMConfig: 'custom_name',
     OpenAIRealtimeConfig: 'custom_name',
-    RealtimeConfig: 'custom_name',
-    RealtimeTranscriptionConfig: 'custom_name',
     SourceCollection: 'collection_name',
     SystemOneConfig: 'custom_name',
     WebhookTrigger: 'path',
@@ -40,8 +38,6 @@ const ENTITY_FILE_FIELDS: Record<string, string[]> = {
     LLMConfig: ['custom_name', 'temperature', 'max_tokens', 'timeout'],
     PythonCodeTool: ['description'],
     MCPTool: ['description', 'transport'],
-    RealtimeModel: ['provider_name', 'is_custom'],
-    RealtimeConfig: ['custom_name'],
 };
 
 const SKIPPED_KEYS = new Set(['main_entity', 'version']);

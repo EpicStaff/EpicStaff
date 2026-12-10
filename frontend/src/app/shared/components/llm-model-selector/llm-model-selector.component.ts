@@ -32,32 +32,26 @@ import {
     USE_DEFAULT_CONFIG_LABEL,
     useDefaultConfigLabel,
 } from '@shared/models';
-import {
-    DropdownManagerService,
-    FullEmbeddingConfigService,
-    FullLLMConfigService,
-    FullRealtimeConfigService,
-} from '@shared/services';
+import { DropdownManagerService, FullEmbeddingConfigService, FullLLMConfigService } from '@shared/services';
 import { getProviderIconPath, providerDisplayName } from '@shared/utils';
 import { catchError, EMPTY, finalize, Observable } from 'rxjs';
 
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons/button/button.component';
-import { ModelConfigDialogComponent, ModelConfigDialogData, VoiceModelConfigDialogComponent } from '../llm-dialogs';
+import { ModelConfigDialogComponent, ModelConfigDialogData } from '../llm-dialogs';
 import {
     getConfigReviewText,
     LlmModelItemComponent,
     ModelSelectorConfig,
 } from './llm-model-item/llm-model-item.component';
 
-export type ModelSelectorKind = 'llm' | 'realtime' | 'embedding';
+export type ModelSelectorKind = 'llm' | 'embedding';
 
 /** Search row + "Create LLM Model" need more room than a narrow trigger (e.g. side-by-side fallbacks). */
 const PANEL_MIN_WIDTH_PX = 280;
 
 const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
     llm: 'Create AI model',
-    realtime: 'Create realtime model',
     embedding: 'Create embedding model',
 };
 
@@ -639,7 +633,6 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     readonly modelSelected = output<LlmConfigSelection>();
 
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
-    private readonly fullRealtimeConfigService = inject(FullRealtimeConfigService);
     private readonly fullEmbeddingConfigService = inject(FullEmbeddingConfigService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dropdownManager = inject(DropdownManagerService);
@@ -665,8 +658,6 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     public readonly configs = computed<ModelSelectorConfig[]>(() => {
         switch (this.kind()) {
-            case 'realtime':
-                return this.fullRealtimeConfigService.fullRealtimeConfigs();
             case 'embedding':
                 return this.fullEmbeddingConfigService.fullEmbeddingConfigs();
             default:
@@ -869,10 +860,6 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     onCreateLlm(): void {
         const kind = this.kind();
-        if (kind === 'realtime') {
-            this.dialog.open(VoiceModelConfigDialogComponent, { autoFocus: false, height: '90vh', width: '600px' });
-            return;
-        }
         const data: ModelConfigDialogData = { kind };
         this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
     }
@@ -896,8 +883,6 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     private loadConfigs(): Observable<unknown> {
         switch (this.kind()) {
-            case 'realtime':
-                return this.fullRealtimeConfigService.getFullRealtimeConfigs();
             case 'embedding':
                 return this.fullEmbeddingConfigService.getFullEmbeddingConfigs();
             default:

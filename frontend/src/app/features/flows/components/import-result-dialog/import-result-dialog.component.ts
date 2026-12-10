@@ -68,8 +68,6 @@ export class ImportResultDialogComponent implements AfterViewInit {
         'LLMModel',
         'LLMConfig',
         'SourceCollection',
-        'RealtimeModel',
-        'RealtimeConfig',
     ];
 
     // Computed signals for dynamic UI
@@ -329,11 +327,6 @@ export class ImportResultDialogComponent implements AfterViewInit {
         ],
         PythonCodeTool: [{ field: 'description', label: 'Description' }],
         MCPTool: [{ field: 'description', label: 'Description' }],
-        RealtimeModel: [
-            { field: 'provider_name', label: 'Provider' },
-            { field: 'is_custom', label: 'Custom' },
-        ],
-        RealtimeConfig: [{ field: 'custom_name', label: 'Model Configuration Name' }],
     };
 
     public getEntityFields(entityType: string, item: ImportResultItem): { label: string; value: string }[] {

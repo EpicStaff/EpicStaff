@@ -8,8 +8,7 @@ from django.urls import reverse
 from agents.models import AgentDefinition
 
 from tables.models.webhook_models import RealtimeChannel, TwilioChannel
-from tables.models import Agent
-from tables.models.realtime_models import RealtimeAgent, RealtimeAgentDefinition
+from tables.models.realtime_models import RealtimeAgentDefinition
 from rbac.models import Organization
 from tables.services.secrets import secret_resolver, secret_service
 from tables.services.webhook_reachability import TWILIO_NEEDS_PUBLIC_HTTPS
@@ -34,7 +33,7 @@ def _make_secret(org, text):
 
 
 def _make_realtime_channel(db, org, **kwargs):
-    """Create a minimal RealtimeChannel (no RealtimeAgent required).
+    """Create a minimal RealtimeChannel with no destination.
 
     RealtimeChannel is org-scoped — every direct ORM
     .create() must pass `org`, same as the API path stamps it via the
@@ -74,21 +73,8 @@ def _reachable_server(server_with_public_https):
     which runs after this autouse fixture and so overrides it."""
 
 
-def _make_realtime_agent(org):
-    """Create a staff RealtimeAgent (the removed legacy destination).
-
-    `RealtimeAgent.agent` is a OneToOneField primary key onto the also-removed
-    staff `Agent` model, so this is the only way to build a value for
-    `RealtimeChannel.realtime_agent` — the model and FK are still on the DB,
-    only their API surface was removed.
-    """
-    agent = Agent.objects.create(role="r", goal="g", backstory="b", org=org)
-    return RealtimeAgent.objects.create(agent=agent)
-
-
 def _make_realtime_agent_definition(org):
-    """Create a RealtimeAgentDefinition — the only supported destination
-    going forward for `RealtimeChannel.realtime_agent_definition`."""
+    """Create a RealtimeAgentDefinition, the destination a channel answers with."""
     agent_definition = AgentDefinition.objects.create(
         org=org, name="voice-agent-definition"
     )
@@ -664,67 +650,30 @@ class TestTwilioConfigureWebhookInputValidation:
 
 
 @pytest.mark.django_db
-class TestRealtimeChannelLegacyAgentPointer:
-    """`RealtimeChannel.realtime_agent` points at the removed staff-agent API
-    surface (`RealtimeAgent`/`Agent`) and can no longer be served. The field
-    and its DB column stay (migrations are frozen on this branch), but the
-    serializer must make it read-only and self-healing so old rows are
-    diagnosable and repairable through the API instead of permanently
-    unrepairable 400s."""
+class TestRealtimeChannelHasNoLegacyAgentPointer:
+    """The deprecated staff `RealtimeAgent` is gone, and with it the channel's
+    `realtime_agent` field: no channel response carries it."""
 
-    def test_patch_realtime_agent_definition_repairs_stranded_channel(
-        self, auth_client, db, default_org
-    ):
-        """A channel whose `realtime_agent` was already set in the DB
-        (simulating a row created on `main`, before this field existed) is
-        repaired by PATCHing `realtime_agent_definition`: the new
-        destination wins and the dead legacy pointer is cleared, instead of
-        the update being rejected as "both set"."""
-        rt_agent = _make_realtime_agent(default_org)
-        stranded_channel = RealtimeChannel.objects.create(
-            name="stranded-channel", org=default_org, realtime_agent=rt_agent
-        )
+    def test_channel_responses_have_no_realtime_agent_key(self, auth_client, db, default_org):
         rt_agent_definition = _make_realtime_agent_definition(default_org)
+        rc = _make_realtime_channel(db, default_org)
 
-        url = reverse("realtimechannel-detail", args=[stranded_channel.pk])
-        response = auth_client.patch(
-            url,
+        detail = auth_client.get(reverse("realtimechannel-detail", args=[rc.pk]))
+        listing = auth_client.get(reverse("realtimechannel-list"))
+        patched = auth_client.patch(
+            reverse("realtimechannel-detail", args=[rc.pk]),
             {"realtime_agent_definition": rt_agent_definition.pk},
             format="json",
         )
 
-        assert response.status_code == 200, response.json()
-
-        stranded_channel.refresh_from_db()
-        assert stranded_channel.realtime_agent_id is None
-        assert stranded_channel.realtime_agent_definition_id == rt_agent_definition.pk
-
-    def test_filter_by_realtime_agent_returns_only_stranded_channel(
-        self, auth_client, db, default_org
-    ):
-        """`realtime_agent` was dropped from filterset_fields at one point
-        with the field itself left read-only, which silently turned
-        `?realtime_agent=<pk>` into a no-op filter — DjangoFilterBackend
-        ignores unknown query params, so the endpoint returned every channel
-        in the org instead of just the one bound to that legacy agent.
-        Regression guard: the filter must still narrow the result set."""
-        rt_agent = _make_realtime_agent(default_org)
-        stranded_channel = RealtimeChannel.objects.create(
-            name="stranded-for-filter", org=default_org, realtime_agent=rt_agent
-        )
-        rt_agent_definition = _make_realtime_agent_definition(default_org)
-        RealtimeChannel.objects.create(
-            name="other-destination-channel",
-            org=default_org,
-            realtime_agent_definition=rt_agent_definition,
-        )
-
-        url = reverse("realtimechannel-list")
-        response = auth_client.get(url, {"realtime_agent": rt_agent.pk})
-
-        assert response.status_code == 200, response.json()
-        results = response.json()["results"]
-        assert [row["id"] for row in results] == [stranded_channel.pk]
+        assert detail.status_code == 200, detail.json()
+        assert listing.status_code == 200, listing.json()
+        assert patched.status_code == 200, patched.json()
+        listed_channel = next(row for row in listing.json()["results"] if row["id"] == rc.pk)
+        assert "realtime_agent" not in detail.json()
+        assert "realtime_agent" not in listed_channel
+        assert "realtime_agent" not in patched.json()
+        assert patched.json()["realtime_agent_definition"] == rt_agent_definition.pk
 
 
 @pytest.mark.django_db

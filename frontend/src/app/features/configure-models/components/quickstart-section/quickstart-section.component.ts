@@ -19,8 +19,6 @@ import {
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     LlmProvidersStorageService,
-    RealtimeConfigStorageService,
-    TranscriptionConfigStorageService,
 } from '@shared/services';
 import { extractHttpErrorMessage, getProviderIconPath, isClientError } from '@shared/utils';
 import { EMPTY, filter, finalize, forkJoin, Observable, of } from 'rxjs';
@@ -56,8 +54,6 @@ export class QuickstartSectionComponent implements OnInit {
     private readonly providersStorageService = inject(LlmProvidersStorageService);
     private readonly llmConfigStorageService = inject(LlmConfigStorageService);
     private readonly embeddingConfigStorageService = inject(EmbeddingConfigStorageService);
-    private readonly realtimeConfigStorageService = inject(RealtimeConfigStorageService);
-    private readonly transcriptionConfigStorageService = inject(TranscriptionConfigStorageService);
     private readonly openaiRealtimeStorage = inject(OpenAIRealtimeConfigStorageService);
     private readonly geminiRealtimeStorage = inject(GeminiRealtimeConfigStorageService);
     private readonly elevenLabsRealtimeStorage = inject(ElevenLabsRealtimeConfigStorageService);
@@ -224,14 +220,6 @@ export class QuickstartSectionComponent implements OnInit {
                         .pipe(takeUntilDestroyed(this.destroyRef))
                         .subscribe();
                     this.embeddingConfigStorageService
-                        .getAllConfigs(true)
-                        .pipe(takeUntilDestroyed(this.destroyRef))
-                        .subscribe();
-                    this.realtimeConfigStorageService
-                        .getAllConfigs(true)
-                        .pipe(takeUntilDestroyed(this.destroyRef))
-                        .subscribe();
-                    this.transcriptionConfigStorageService
                         .getAllConfigs(true)
                         .pipe(takeUntilDestroyed(this.destroyRef))
                         .subscribe();

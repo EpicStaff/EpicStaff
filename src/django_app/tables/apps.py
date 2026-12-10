@@ -107,12 +107,8 @@ class TablesConfig(AppConfig):
         # Register strategies for import/export entities
         entity_registry.register(llm_models.LLMModelStrategy())
         entity_registry.register(llm_models.EmbeddingModelStrategy())
-        entity_registry.register(llm_models.RealtimeModelStrategy())
-        entity_registry.register(llm_models.RealtimeTranscriptionModelStrategy())
         entity_registry.register(configs.LLMConfigStrategy())
         entity_registry.register(configs.EmbeddingConfigStrategy())
-        entity_registry.register(configs.RealtimeConfigStrategy())
-        entity_registry.register(configs.RealtimeTranscriptionConfigStrategy())
         entity_registry.register(configs.OpenAIRealtimeConfigStrategy())
         entity_registry.register(configs.ElevenLabsRealtimeConfigStrategy())
         entity_registry.register(configs.GeminiRealtimeConfigStrategy())

@@ -18,8 +18,6 @@ from tables.models import (
     GeminiRealtimeConfig,
     McpTool,
     OpenAIRealtimeConfig,
-    RealtimeConfig,
-    RealtimeTranscriptionConfig,
     SystemOneConfig,
 )
 from tables.models.graph_models import (
@@ -58,8 +56,6 @@ NODE_TYPE_TELEGRAM_TRIGGER = "telegram-trigger"
 RESOURCE_TYPE_LLM_CONFIG = "llm_config"
 RESOURCE_TYPE_SYSTEM_ONE_CONFIG = "system_one_config"
 RESOURCE_TYPE_EMBEDDING_CONFIG = "embedding_config"
-RESOURCE_TYPE_REALTIME_CONFIG = "realtime_config"
-RESOURCE_TYPE_REALTIME_TRANSCRIPTION_CONFIG = "realtime_transcription_config"
 RESOURCE_TYPE_OPENAI_REALTIME_CONFIG = "openai_realtime_config"
 RESOURCE_TYPE_OPENAI_REALTIME_TRANSCRIPTION_CONFIG = "openai_realtime_transcription_config"
 RESOURCE_TYPE_ELEVENLABS_REALTIME_CONFIG = "elevenlabs_realtime_config"
@@ -423,25 +419,7 @@ USAGE_SOURCES: tuple[UsageSource, ...] = (
         rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
         resource_type=RESOURCE_TYPE_EMBEDDING_CONFIG,
     ),
-    UsageSource(
-        model=RealtimeConfig,
-        secret_path="api_key_secret_id",
-        category=CATEGORY_LLM_CONFIGS,
-        org_path="org_id",
-        name_field="custom_name",
-        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        resource_type=RESOURCE_TYPE_REALTIME_CONFIG,
-    ),
-    UsageSource(
-        model=RealtimeTranscriptionConfig,
-        secret_path="api_key_secret_id",
-        category=CATEGORY_LLM_CONFIGS,
-        org_path="org_id",
-        name_field="custom_name",
-        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        resource_type=RESOURCE_TYPE_REALTIME_TRANSCRIPTION_CONFIG,
-    ),
-    # --- provider-specific realtime configs: distinct models from RealtimeConfig /
+    # --- provider-specific realtime configs
     UsageSource(
         model=OpenAIRealtimeConfig,
         secret_path="api_key_secret_id",

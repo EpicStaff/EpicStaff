@@ -5,8 +5,6 @@ from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
 
 from tables.models.base_models import (
-    AbstractDefaultFillableModel,
-    DefaultBaseModel,
     SoftDeleteFields,
     soft_delete_consistency_constraint,
 )
@@ -118,96 +116,9 @@ class GeminiRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
 
 
 # ---------------------------------------------------------------------------
-# RealtimeAgent
-# ---------------------------------------------------------------------------
-
-
-class RealtimeAgent(AbstractDefaultFillableModel):
-    class Meta:
-        db_table = "realtime_agent"
-
-    agent = models.OneToOneField(
-        "Agent",
-        on_delete=models.CASCADE,
-        primary_key=True,
-        related_name="realtime_agent",
-    )
-    wake_word = models.CharField(max_length=255, null=True, blank=True)
-    stop_prompt = models.CharField(default="stop", max_length=255, null=True, blank=True)
-    voice = models.CharField(max_length=100, default="alloy")
-
-    # Exactly one of these should be non-null; enforced in clean()
-    openai_config = models.ForeignKey(
-        "OpenAIRealtimeConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="realtime_agents",
-    )
-    elevenlabs_config = models.ForeignKey(
-        "ElevenLabsRealtimeConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="realtime_agents",
-    )
-    gemini_config = models.ForeignKey(
-        "GeminiRealtimeConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="realtime_agents",
-    )
-
-    def clean(self):
-        set_count = sum(
-            [
-                self.openai_config_id is not None,
-                self.elevenlabs_config_id is not None,
-                self.gemini_config_id is not None,
-            ]
-        )
-        if set_count > 1:
-            raise ValidationError(
-                "A RealtimeAgent may have at most one provider config set "
-                "(openai_config, elevenlabs_config, or gemini_config)."
-            )
-
-    @property
-    def active_provider_config(self):
-        """Return whichever provider config FK is set, or None."""
-        return self.openai_config or self.elevenlabs_config or self.gemini_config
-
-    @property
-    def provider_name(self) -> str | None:
-        """Return 'openai', 'elevenlabs', 'gemini', or None."""
-        if self.openai_config_id is not None:
-            return "openai"
-        if self.elevenlabs_config_id is not None:
-            return "elevenlabs"
-        if self.gemini_config_id is not None:
-            return "gemini"
-        return None
-
-    def save(self, *args, **kwargs):
-        if self.wake_word is None:
-            if self.agent.role is not None:
-                self.wake_word = self.agent.role
-            else:
-                self.wake_word = "agent"
-        super().save(*args, **kwargs)
-
-    def get_default_model(self):
-        return DefaultRealtimeAgentConfig.load()
-
-
-# ---------------------------------------------------------------------------
 # RealtimeAgentChat  (session snapshot)
 # ---------------------------------------------------------------------------
-class RealtimeAgentDefinition(AbstractDefaultFillableModel, SoftDeleteFields):
+class RealtimeAgentDefinition(SoftDeleteFields):
     class Meta:
         default_manager_name = "objects"
         base_manager_name = "all_objects"
@@ -300,9 +211,6 @@ class RealtimeAgentDefinition(AbstractDefaultFillableModel, SoftDeleteFields):
 
         super().save(*args, **kwargs)
 
-    def get_default_model(self):
-        return DefaultRealtimeAgentConfig.load()
-
 
 class RealtimeAgentChat(models.Model):
     class EndReason(models.TextChoices):
@@ -314,11 +222,6 @@ class RealtimeAgentChat(models.Model):
     class Meta:
         db_table = "realtime_agent_chat"
 
-    rt_agent = models.ForeignKey(
-        "RealtimeAgent",
-        on_delete=models.SET_NULL,
-        null=True,
-    )
     rt_agent_definition = models.ForeignKey(
         "RealtimeAgentDefinition",
         on_delete=models.SET_NULL,
@@ -428,20 +331,3 @@ class RealtimeSessionItem(OrgScopedModel, models.Model):
     connection_key = models.TextField()
     data = models.JSONField()
     created_at = models.DateTimeField(auto_now_add=True)
-
-
-# ---------------------------------------------------------------------------
-# DefaultRealtimeAgentConfig  (singleton defaults — mirrors simplified RealtimeAgent)
-# ---------------------------------------------------------------------------
-
-
-class DefaultRealtimeAgentConfig(DefaultBaseModel):
-    class Meta:
-        db_table = "default_realtime_agent_config"
-
-    wake_word = models.CharField(max_length=255, null=True, blank=True)
-    stop_prompt = models.CharField(default="stop", max_length=255, null=True, blank=True)
-    voice = models.CharField(max_length=100, default="alloy")
-
-    def __str__(self):
-        return "Default Realtime Agent Config"

@@ -190,8 +190,6 @@ const NO_DEFAULTS: GetDefaultModelsResponse = {
     flow_assistant_llm_config: null,
     cdt_llm_config: null,
     embedding_config: null,
-    voice_llm_config: null,
-    transcription_llm_config: null,
 };
 
 /** The Default Models body loads and saves on its own; the page only places it. */
@@ -245,8 +243,6 @@ function render(
         ),
         loadLlmData: () => of(undefined),
         loadEmbeddingData: () => of(undefined),
-        loadRealtimeData: () => of(undefined),
-        loadTranscriptionData: () => of(undefined),
     };
     TestBed.configureTestingModule({
         providers: [

@@ -327,15 +327,14 @@ def _voice_channel_details(ids: list[int], context: DetailContext) -> dict[int, 
     rows = list(
         RealtimeChannel.all_objects.filter(pk__in=ids).values_list(
             "pk",
-            "realtime_agent_id",
             "realtime_agent_definition_id",
             "twilio__phone_number",
         )
     )
     details: dict[int, list[BinDetail]] = {}
-    for channel_id, agent_id, agent_definition_id, number in rows:
+    for channel_id, agent_definition_id, number in rows:
         notices = []
-        if agent_id is None and agent_definition_id is None:
+        if agent_definition_id is None:
             notices.append(
                 "Without an agent: it won't answer calls until you pick one in Settings."
             )
@@ -504,13 +503,9 @@ def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
             detail_fields=(
                 DetailField("Phone number", ("twilio__phone_number",)),
                 DetailField("Account SID", ("twilio__account_sid",)),
-                # A channel answers to a crew agent (named by its role) or an agent definition.
                 DetailField(
                     "Agent",
-                    (
-                        "realtime_agent__agent__role",
-                        "realtime_agent_definition__agent_definition__name",
-                    ),
+                    ("realtime_agent_definition__agent_definition__name",),
                     names=ResourceType.AGENTS,
                 ),
             ),

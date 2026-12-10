@@ -20,14 +20,12 @@ from tables.models.realtime_models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
-    RealtimeAgent,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
     RealtimeSessionItem,
 )
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import RealtimeChannel, TwilioChannel
-from tables.serializers.base_serializer import OpenAIRealtimeModelNameValidationMixin
 from tables.serializers.utils.soft_delete_fields import (
     ExcludeSoftDeleteFieldsMixin,
     KeptLinkPrimaryKeyRelatedField,
@@ -47,8 +45,7 @@ class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
     # org may be referenced.
     agent_definition = OrgScopedPrimaryKeyRelatedField(queryset=AgentDefinition.objects.all())
     # ElevenLabs uses a free-form voice id the frontend clears to '' when the
-    # user hasn't entered one yet -- must accept blank, same as
-    # RealtimeAgentWriteSerializer's identical override below.
+    # user hasn't entered one yet -- must accept blank.
     voice = serializers.CharField(allow_blank=True, max_length=100, default="alloy")
     language = serializers.CharField(
         required=False,
@@ -132,7 +129,6 @@ class RealtimeAgentChatSerializer(serializers.ModelSerializer):
 class OpenAIRealtimeConfigSerializer(
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
-    OpenAIRealtimeModelNameValidationMixin,
     serializers.ModelSerializer,
 ):
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
@@ -379,13 +375,6 @@ class RealtimeChannelSerializer(
     serializers.ModelSerializer,
 ):
     twilio = _TwilioChannelReadSerializer(read_only=True)
-    # Legacy pointer at the removed staff-agent API surface (`RealtimeAgent`).
-    # Kept read-only, never writable: the only supported destination going
-    # forward is `realtime_agent_definition`. It stays in the response so
-    # operators can see which rows on this org are still stranded on the old
-    # destination. It cannot be dropped from the model because migrations are
-    # frozen on this branch.
-    realtime_agent = serializers.PrimaryKeyRelatedField(read_only=True)
     realtime_agent_definition = OrgScopedPrimaryKeyRelatedField(
         queryset=RealtimeAgentDefinition.objects.all(),
         org_lookup="agent_definition__org_id",
@@ -397,18 +386,6 @@ class RealtimeChannelSerializer(
         model = RealtimeChannel
         fields = "__all__"
         read_only_fields = ["org", "created_by", "created_at"]
-
-    def validate(self, attrs):
-        # `realtime_agent` is read-only, so a caller can no longer set both
-        # destinations at once. But a row created on `main` before this field
-        # existed may already carry a legacy `realtime_agent` in the DB — for
-        # such a stranded row, setting `realtime_agent_definition` is the fix,
-        # not a conflict. Let the new destination win and clear the dead
-        # pointer, rather than rejecting the very repair the caller is making.
-        if "realtime_agent_definition" in attrs:
-            attrs["realtime_agent"] = None
-
-        return attrs
 
 
 class _TwilioChannelInternalSerializer(_TwilioChannelReadSerializer):
@@ -504,56 +481,4 @@ class ConversationRecordingSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"connection_key": "No matching RealtimeAgentChat found"}
             ) from error
-        return attrs
-
-
-class RealtimeAgentReadSerializer(serializers.ModelSerializer):
-    openai_config = OpenAIRealtimeConfigSerializer(read_only=True)
-    elevenlabs_config = ElevenLabsRealtimeConfigSerializer(read_only=True)
-    gemini_config = GeminiRealtimeConfigSerializer(read_only=True)
-
-    class Meta:
-        model = RealtimeAgent
-        exclude = ["agent"]
-
-
-class RealtimeAgentWriteSerializer(serializers.ModelSerializer):
-    voice = serializers.CharField(allow_blank=True, max_length=100, default="alloy")
-    openai_config = OrgScopedPrimaryKeyRelatedField(
-        queryset=OpenAIRealtimeConfig.objects.all(), required=False, allow_null=True
-    )
-    elevenlabs_config = OrgScopedPrimaryKeyRelatedField(
-        queryset=ElevenLabsRealtimeConfig.objects.all(),
-        required=False,
-        allow_null=True,
-    )
-    gemini_config = OrgScopedPrimaryKeyRelatedField(
-        queryset=GeminiRealtimeConfig.objects.all(), required=False, allow_null=True
-    )
-
-    class Meta:
-        model = RealtimeAgent
-        exclude = ["agent"]
-
-    def validate(self, attrs):
-        openai_config = attrs.get("openai_config", getattr(self.instance, "openai_config", None))
-        elevenlabs_config = attrs.get(
-            "elevenlabs_config", getattr(self.instance, "elevenlabs_config", None)
-        )
-        gemini_config = attrs.get("gemini_config", getattr(self.instance, "gemini_config", None))
-
-        set_count = sum(
-            [
-                openai_config is not None,
-                elevenlabs_config is not None,
-                gemini_config is not None,
-            ]
-        )
-
-        if set_count > 1:
-            raise serializers.ValidationError(
-                "A RealtimeAgent may have at most one provider config set "
-                "(openai_config, elevenlabs_config, or gemini_config)."
-            )
-
         return attrs

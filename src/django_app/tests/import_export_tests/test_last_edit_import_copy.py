@@ -209,7 +209,7 @@ def test_import_records_importer_on_created_dependencies_only(
     ids=["openai", "elevenlabs", "gemini"],
 )
 def test_import_of_realtime_provider_config_records_importer_with_a_fresh_creation_time(
-    entity_type, model, beta, acme, admin_acme, openai_realtime_builtin_model
+    entity_type, model, beta, acme, admin_acme
 ):
     source = model.objects.create(custom_name="exported-voice", org=beta)
     model._base_manager.filter(pk=source.pk).update(created_at=PREVIOUS_EDIT_AT)

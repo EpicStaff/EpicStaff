@@ -12,19 +12,12 @@ from ai_models.models.llm_models import (
 )
 from rest_framework import serializers
 
-from tables.models import (
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-    SystemOneConfig,
-)
+from tables.models import SystemOneConfig
 from tables.models.realtime_models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
 )
-from tables.serializers.base_serializer import OpenAIRealtimeModelNameValidationMixin
 from tables.serializers.model_serializers.llm_serializers import (
     SYSTEM_ONE_FORBIDDEN_FIELDS,
     system_one_model_error,
@@ -111,36 +104,10 @@ class EmbeddingConfigImportSerializer(BaseConfigImportSerializer):
         extra_kwargs = {"extra_headers": {"validators": [validate_extra_headers]}}
 
 
-class RealtimeConfigImportSerializer(BaseConfigImportSerializer):
-    model_class = RealtimeModel
-    provider_field = "provider"
-    model_fk_field = "realtime_model"
-    config_model = RealtimeConfig
-
-    realtime_model = serializers.PrimaryKeyRelatedField(read_only=True)
-
-    class Meta(BaseConfigImportSerializer.Meta):
-        model = RealtimeConfig
-
-
-class RealtimeTranscriptionConfigImportSerializer(BaseConfigImportSerializer):
-    model_class = RealtimeTranscriptionModel
-    provider_field = "provider"
-    model_fk_field = "realtime_transcription_model"
-    config_model = RealtimeTranscriptionConfig
-
-    realtime_transcription_model = serializers.PrimaryKeyRelatedField(read_only=True)
-
-    class Meta(BaseConfigImportSerializer.Meta):
-        model = RealtimeTranscriptionConfig
-
-
 # The provider realtime config serializers below keep created_at out of the export, as
 # LLMConfig does: the import never writes it (it is auto_now_add), so exporting it would
 # only carry the source config's creation time into the file.
-class OpenAIRealtimeConfigImportSerializer(
-    OpenAIRealtimeModelNameValidationMixin, serializers.ModelSerializer
-):
+class OpenAIRealtimeConfigImportSerializer(serializers.ModelSerializer):
     """Secrets never travel through import/export -- same convention as
     BaseConfigImportSerializer's `exclude = [..., "api_key_secret"]` for
     LLMConfig/EmbeddingConfig. The imported config lands with no key; the

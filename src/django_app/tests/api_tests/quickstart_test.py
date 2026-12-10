@@ -297,7 +297,7 @@ def quickstart_configs(auth_client, quickstart_url, openai_provider_seeded):
 
 
 @pytest.fixture
-def chosen_defaults(default_org, openai_realtime_model_config, realtime_transcription_config):
+def chosen_defaults(default_org):
     """A DefaultModels row whose every default the user already chose."""
     own_llm = LLMConfig.objects.create(custom_name="own llm", org=default_org)
     own_embedding = EmbeddingConfig.objects.create(custom_name="own embedding", org=default_org)
@@ -305,8 +305,6 @@ def chosen_defaults(default_org, openai_realtime_model_config, realtime_transcri
         org=default_org,
         **{field_name: own_llm for field_name in QUICKSTART_LLM_FIELDS},
         embedding_config=own_embedding,
-        voice_llm_config=openai_realtime_model_config,
-        transcription_llm_config=realtime_transcription_config,
     )
     return own_llm, own_embedding
 
@@ -318,8 +316,6 @@ def _default_ids(org) -> dict[str, int | None]:
         for field_name in (
             *QUICKSTART_LLM_FIELDS,
             "embedding_config",
-            "voice_llm_config",
-            "transcription_llm_config",
         )
     }
 
@@ -346,8 +342,6 @@ def test_post_apply_fills_every_quickstart_default_with_the_latest_quickstart(
         "flow_assistant_llm_config": llm.id,
         "cdt_llm_config": llm.id,
         "embedding_config": embedding.id,
-        "voice_llm_config": None,
-        "transcription_llm_config": None,
     }
 
 
@@ -370,20 +364,16 @@ def test_post_apply_without_overwrite_fills_only_empty_defaults(
         "flow_assistant_llm_config": own_llm.id,
         "cdt_llm_config": llm.id,
         "embedding_config": embedding.id,
-        "voice_llm_config": None,
-        "transcription_llm_config": None,
     }
 
 
 @pytest.mark.django_db
-def test_post_apply_with_overwrite_replaces_quickstart_defaults_but_not_voice(
+def test_post_apply_with_overwrite_replaces_chosen_quickstart_defaults(
     auth_client,
     quickstart_apply_url,
     quickstart_configs,
     chosen_defaults,
     default_org,
-    openai_realtime_model_config,
-    realtime_transcription_config,
 ):
     llm, embedding = quickstart_configs
 
@@ -395,8 +385,6 @@ def test_post_apply_with_overwrite_replaces_quickstart_defaults_but_not_voice(
         "flow_assistant_llm_config": llm.id,
         "cdt_llm_config": llm.id,
         "embedding_config": embedding.id,
-        "voice_llm_config": openai_realtime_model_config.id,
-        "transcription_llm_config": realtime_transcription_config.id,
     }
 
 
@@ -452,8 +440,6 @@ def test_post_apply_keeps_a_default_another_request_saved_meanwhile(
         "flow_assistant_llm_config": llm.id,
         "cdt_llm_config": llm.id,
         "embedding_config": embedding.id,
-        "voice_llm_config": None,
-        "transcription_llm_config": None,
     }
 
 
@@ -489,24 +475,3 @@ def test_get_quickstart_is_not_synced_once_any_quickstart_default_differs(
     response = auth_client.get(quickstart_url)
 
     assert response.data["is_synced"] is False
-
-
-@pytest.mark.django_db
-def test_get_quickstart_ignores_voice_and_transcription_for_is_synced(
-    auth_client,
-    quickstart_url,
-    quickstart_apply_url,
-    quickstart_configs,
-    default_org,
-    openai_realtime_model_config,
-    realtime_transcription_config,
-):
-    auth_client.post(quickstart_apply_url, {"overwrite": True}, format="json")
-    DefaultModels.objects.filter(org=default_org).update(
-        voice_llm_config=openai_realtime_model_config,
-        transcription_llm_config=realtime_transcription_config,
-    )
-
-    response = auth_client.get(quickstart_url)
-
-    assert response.data["is_synced"] is True

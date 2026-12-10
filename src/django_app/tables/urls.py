@@ -80,11 +80,7 @@ from tables.views.model_view_sets import (
     RealtimeAgentChatViewSet,
     RealtimeAgentDefinitionViewSet,
     RealtimeChannelViewSet,
-    RealtimeConfigModelViewSet,
-    RealtimeModelViewSet,
     RealtimeSessionItemViewSet,
-    RealtimeTranscriptionConfigModelViewSet,
-    RealtimeTranscriptionModelViewSet,
     RealtimeVoicesView,
     ScheduleTriggerNodeViewSet,
     SecretViewSet,
@@ -158,10 +154,6 @@ router.register(r"graph-session-messages", GraphSessionMessageReadOnlyViewSet)
 router.register(r"graph-light", GraphLightViewSet, basename="graphs-light")
 router.register(r"graph-versions", GraphVersionViewSet, basename="graph-versions")
 
-router.register(r"realtime-models", RealtimeModelViewSet)
-router.register(r"realtime-model-configs", RealtimeConfigModelViewSet)
-router.register(r"realtime-transcription-models", RealtimeTranscriptionModelViewSet)
-router.register(r"realtime-transcription-model-configs", RealtimeTranscriptionConfigModelViewSet)
 router.register(r"realtime-session-items", RealtimeSessionItemViewSet)
 router.register(r"realtime-agent-definitions", RealtimeAgentDefinitionViewSet)
 router.register(r"realtime-agent-chats", RealtimeAgentChatViewSet)

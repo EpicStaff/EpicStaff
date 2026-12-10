@@ -9,8 +9,6 @@ from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.llm_models import (
     EmbeddingModelImportSerializer,
     LLMModelImportSerializer,
-    RealtimeModelImportSerializer,
-    RealtimeTranscriptionModelImportSerializer,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import (
@@ -18,7 +16,6 @@ from tables.import_export.utils import (
     ensure_unique_identifier,
     resolve_import_organization,
 )
-from tables.models import RealtimeModel, RealtimeTranscriptionModel
 
 
 class BaseProviderModelStrategy(EntityImportExportStrategy):
@@ -120,15 +117,3 @@ class EmbeddingModelStrategy(BaseProviderModelStrategy):
     model_class = EmbeddingModel
     serializer_class = EmbeddingModelImportSerializer
     provider_field = "embedding_provider"
-
-
-class RealtimeModelStrategy(BaseProviderModelStrategy):
-    entity_type = EntityType.REALTIME_MODEL
-    model_class = RealtimeModel
-    serializer_class = RealtimeModelImportSerializer
-
-
-class RealtimeTranscriptionModelStrategy(BaseProviderModelStrategy):
-    entity_type = EntityType.REALTIME_TRANSCRIPTION_MODEL
-    model_class = RealtimeTranscriptionModel
-    serializer_class = RealtimeTranscriptionModelImportSerializer

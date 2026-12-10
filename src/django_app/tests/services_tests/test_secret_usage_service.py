@@ -10,6 +10,7 @@ tests below are what hold the two dedup rules together.
 import pytest
 
 from tables.models import (
+    GeminiRealtimeConfig,
     McpTool,
     OpenAIRealtimeConfig,
     PythonCode,
@@ -22,7 +23,6 @@ from tables.models.graph_models import (
     PythonNode,
     TelegramTriggerNode,
 )
-from tables.models.llm_models import RealtimeConfig, RealtimeModel
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
 from rbac.access.effective import EffectivePermissions
@@ -203,7 +203,7 @@ class TestSummary:
         ]
 
     def test_two_configs_of_one_type_sharing_a_name_dedupe(self, org, secret):
-        """RealtimeConfig has no per-org uniqueness on custom_name, so this is
+        """GeminiRealtimeConfig has no per-org uniqueness on custom_name, so this is
         genuinely reachable. Within one type an item is still identified by name
         alone and the dialog tracks by (type, name), so these must collapse or
         Angular raises NG0955.
@@ -212,11 +212,9 @@ class TestSummary:
         count under-reports. Telling them apart would need the item to carry an
         id, which nothing downstream can use yet.
         """
-        realtime_model = RealtimeModel.objects.create(name="rt-dupe", org=org)
         for _ in range(2):
-            RealtimeConfig.objects.create(
+            GeminiRealtimeConfig.objects.create(
                 custom_name="same name",
-                realtime_model=realtime_model,
                 org=org,
                 api_key_secret=secret,
             )
@@ -224,7 +222,7 @@ class TestSummary:
         summary = secret_usage_service.summary(secret=secret, effective=_all_readable())
 
         assert summary["categories"][0]["items"] == [
-            {"name": "same name", "type": "realtime_config"}
+            {"name": "same name", "type": "gemini_realtime_config"}
         ]
         assert summary["readable_total"] == 1
         assert (

@@ -26,8 +26,6 @@ NEUTRAL_CODE = "def main(**kwargs):\n    return 1\n"
 SECRET_USE_CHECK_BY_SERIALIZER: dict[str, str] = {
     "LLMConfigSerializer": "check_llm_config_write",
     "EmbeddingConfigSerializer": "check_embedding_config_write",
-    "RealtimeConfigSerializer": "check_realtime_config_write",
-    "RealtimeTranscriptionConfigSerializer": "check_realtime_transcription_config_write",
     "OpenAIRealtimeConfigSerializer": "check_openai_realtime_config_write",
     "ElevenLabsRealtimeConfigSerializer": "check_elevenlabs_realtime_config_write",
     "GeminiRealtimeConfigSerializer": "check_gemini_realtime_config_write",
@@ -88,7 +86,7 @@ KNOWN_SKIPS = {
 #: replacing a field's `queryset=` with a `get_queryset()` override, would make the
 #: walk lose a field while the "no unchecked field" assertion below stays green, and
 #: this is what would catch that.
-MINIMUM_DISCOVERED_SECRET_FIELDS = 18
+MINIMUM_DISCOVERED_SECRET_FIELDS = 16
 
 
 def _all_serializer_classes():

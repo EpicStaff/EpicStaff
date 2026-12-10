@@ -44,7 +44,8 @@ def convert_to_current_version(export_data: dict) -> dict:
 
     The version conversions trust the file's shape, so it is checked first (see
     `_shape_errors`); the version before that, because a newer release may write
-    another shape. Runs before anything is written.
+    another shape. Keys that name no entity type, such as types whose models were
+    deleted, are never read. Runs before anything is written.
 
     Raises:
         ValidationError: The version is not a whole number, is below 1 or newer

@@ -1,9 +1,4 @@
-import {
-    EmbeddingConfig,
-    GetLlmConfigRequest,
-    GetTranscriptionConfigRequest,
-    RealtimeModelConfig,
-} from '@shared/models';
+import { EmbeddingConfig, GetLlmConfigRequest } from '@shared/models';
 
 export interface GetQuickstartResponse {
     supported_providers: string[];
@@ -15,8 +10,6 @@ export interface QuickstartConfig {
     config_name: string;
     llm_config: GetLlmConfigRequest;
     embedding_config: EmbeddingConfig;
-    realtime_config: RealtimeModelConfig;
-    realtime_transcription_config: GetTranscriptionConfigRequest;
 }
 
 export interface CreateQuickstartRequest {

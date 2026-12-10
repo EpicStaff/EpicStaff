@@ -1068,9 +1068,8 @@ roles are not touched by the migration; the built-in role seeder applies the cha
 Every workspace/config resource is now scoped to the active org and gated by its `resource_type`.
 Two patterns beyond plain org ownership:
 
-- **Hybrid (built-in + custom).** Custom **models** (`llm-models`, `embedding-models`,
-  `realtime-models`, `realtime-transcription-models` via `is_custom`) and **python-code tools**
-  (`python-code-tool` via `built_in`) show *built-ins to every org* + *that org's custom rows*.
+- **Hybrid (built-in + custom).** Custom **models** (`llm-models`, `embedding-models` via
+  `is_custom`) and **python-code tools** (`python-code-tool` via `built_in`) show *built-ins to every org* + *that org's custom rows*.
   Creating one through the API always makes it the org's custom row (never a global built-in).
 - **Global registry, superadmin-only writes.** `providers` and the `default-*` config singletons
   are readable by any member but writable only by a superadmin. Cross-org file `move`/`copy` is

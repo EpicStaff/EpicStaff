@@ -8,16 +8,9 @@ import { filter, finalize } from 'rxjs';
 
 import { PluginGrant } from '../../models/plugin-admin.model';
 import { PluginPreviewItemView, PluginPreviewListView } from '../../models/plugin-preview-view.model';
-import {
-    PluginDefaultModelReference,
-    PluginPreviewTrigger,
-    PluginSuspendPreview,
-} from '../../models/plugin-suspend-preview.model';
+import { PluginPreviewTrigger, PluginSuspendPreview } from '../../models/plugin-suspend-preview.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
-import {
-    PLUGIN_DEFAULT_MODEL_SETTINGS_ON_SETTINGS_PAGE,
-    PLUGIN_PREVIEW_TRIGGER_KIND_LABELS,
-} from '../../utils/plugin-display.util';
+import { PLUGIN_PREVIEW_TRIGGER_KIND_LABELS } from '../../utils/plugin-display.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
 import {
     defaultModelsListView,
@@ -37,12 +30,10 @@ export interface PluginSuspendDialogData {
 /** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
 export const PLUGIN_SUSPEND_DIALOG_TITLE_ID = 'plugin-suspend-dialog-title';
 
-/** Under the default-model settings that point at the plugin's configs. */
+/** Under the default-model settings that point at the plugin's configs; the AI Models page can change every one. */
 export const PLUGIN_DEFAULT_MODELS_HINT =
-    'New agents and features outside runs, such as the flow assistant, keep using these settings.';
-
-/** Added to the hint only when a listed setting is one the AI Models page can change. */
-export const PLUGIN_DEFAULT_MODELS_REPOINT_HINT = 'Repoint them in Settings → AI Models.';
+    'New agents and features outside runs, such as the flow assistant, keep using these settings. ' +
+    'Repoint them in Settings → AI Models.';
 
 /** The preview as the dialog's sections show it. */
 interface SuspendPreviewView {
@@ -165,19 +156,9 @@ function toPreviewView(preview: PluginSuspendPreview): SuspendPreviewView {
         realtimeAgents: toPreviewListView(preview.realtime_agents, previewNamedItem),
         voiceChannels: toPreviewListView(preview.voice_channels, previewNamedItem),
         defaultModels: defaultModelsListView(preview.default_models),
-        defaultModelsHint: defaultModelsHint(preview.default_models),
+        defaultModelsHint: PLUGIN_DEFAULT_MODELS_HINT,
         dataKeptUntil: preview.data_kept_until,
     };
-}
-
-/** The pointer to the settings page only when that page can change one of the settings listed. */
-function defaultModelsHint(references: readonly PluginDefaultModelReference[]): string {
-    const canRepoint = references.some((reference) =>
-        PLUGIN_DEFAULT_MODEL_SETTINGS_ON_SETTINGS_PAGE.has(reference.setting)
-    );
-    return canRepoint
-        ? `${PLUGIN_DEFAULT_MODELS_HINT} ${PLUGIN_DEFAULT_MODELS_REPOINT_HINT}`
-        : PLUGIN_DEFAULT_MODELS_HINT;
 }
 
 function triggerItem(trigger: PluginPreviewTrigger): PluginPreviewItemView {

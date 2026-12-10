@@ -7,8 +7,6 @@ from ai_models.models import (
 )
 from rest_framework import serializers
 
-from tables.models import RealtimeModel, RealtimeTranscriptionModel
-
 
 class BaseModelImportSerializer(serializers.ModelSerializer):
     provider_field = None
@@ -54,29 +52,3 @@ class EmbeddingModelImportSerializer(BaseModelImportSerializer):
     class Meta:
         model = EmbeddingModel
         exclude = ["embedding_provider", "created_by"]
-
-
-class RealtimeModelImportSerializer(BaseModelImportSerializer):
-    provider_field = "provider"
-    provider_id = serializers.PrimaryKeyRelatedField(
-        queryset=Provider.objects.all(),
-        source="provider",
-        write_only=True,
-    )
-
-    class Meta:
-        model = RealtimeModel
-        exclude = ["provider", "created_by"]
-
-
-class RealtimeTranscriptionModelImportSerializer(BaseModelImportSerializer):
-    provider_field = "provider"
-    provider_id = serializers.PrimaryKeyRelatedField(
-        queryset=Provider.objects.all(),
-        source="provider",
-        write_only=True,
-    )
-
-    class Meta:
-        model = RealtimeTranscriptionModel
-        exclude = ["provider", "created_by"]

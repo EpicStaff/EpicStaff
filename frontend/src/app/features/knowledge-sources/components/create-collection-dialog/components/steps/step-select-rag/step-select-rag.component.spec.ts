@@ -47,8 +47,6 @@ function defaultsWithEmbedder(embeddingConfigId: number | null): GetDefaultModel
         flow_assistant_llm_config: null,
         cdt_llm_config: null,
         embedding_config: embeddingConfigId,
-        voice_llm_config: null,
-        transcription_llm_config: null,
     };
 }
 

@@ -87,8 +87,6 @@ Two reference styles, and the distinction matters throughout the codebase:
 |---|---|
 | `LLMConfig` | `api_key_secret` |
 | `EmbeddingConfig` | `api_key_secret` |
-| `RealtimeConfig` | `api_key_secret` |
-| `RealtimeTranscriptionConfig` | `api_key_secret` |
 | `OpenAIRealtimeConfig` | `api_key_secret`, `transcription_api_key_secret` |
 | `ElevenLabsRealtimeConfig` | `api_key_secret` |
 | `GeminiRealtimeConfig` | `api_key_secret` |

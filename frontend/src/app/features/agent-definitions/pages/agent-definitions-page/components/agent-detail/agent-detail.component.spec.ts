@@ -10,12 +10,7 @@ import { By } from '@angular/platform-browser';
 import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
 import { GetDefaultModelsResponse } from '@shared/models';
-import {
-    DefaultModelsStorageService,
-    FullLLMConfig,
-    FullLLMConfigService,
-    FullRealtimeConfigService,
-} from '@shared/services';
+import { DefaultModelsStorageService, FullLLMConfig, FullLLMConfigService } from '@shared/services';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
 import { GuidedTourService } from '../../../../../../core/guided-tour';
@@ -78,8 +73,6 @@ function defaultModels(agentDefault: number | null): GetDefaultModelsResponse {
         flow_assistant_llm_config: null,
         cdt_llm_config: null,
         embedding_config: null,
-        voice_llm_config: null,
-        transcription_llm_config: null,
     };
 }
 
@@ -108,7 +101,6 @@ function render(
                 provide: FullLLMConfigService,
                 useValue: { fullLLMConfigs: signal(CONFIGS), getFullLLMConfigs: () => of(CONFIGS) },
             },
-            { provide: FullRealtimeConfigService, useValue: {} },
             { provide: PermissionsService, useValue: { active: signal(null), can: () => true, canAny: () => true } },
             { provide: ToastService, useValue: {} },
             { provide: RealtimeAgentDefinitionsApiService, useValue: {} },

@@ -110,10 +110,9 @@ Realtime (voice) settings live on a **separate** model, not on `AgentDefinition`
 | `language` | `CharField(2)`, null/blank | ISO-639-1 code. |
 | `voice_recognition_prompt` | `TextField`, null/blank | Guides transcription (e.g. "expect technology terms"). |
 | `voice` | `CharField(100)`, default `VoiceChoices.ALLOY` | |
-| `realtime_config` | FK → `RealtimeConfig`, `SET_NULL`, null | |
-| `realtime_transcription_config` | FK → `RealtimeTranscriptionConfig`, `SET_NULL`, null | |
-
-Note the legacy sibling `RealtimeAgent` (same file) is the equivalent OneToOne wired to the legacy `tables.Agent` instead — same field shape, different owner model.
+| `openai_config` | FK → `OpenAIRealtimeConfig`, `SET_NULL`, null | At most one of the three provider configs may be set (`clean()`). |
+| `elevenlabs_config` | FK → `ElevenLabsRealtimeConfig`, `SET_NULL`, null | |
+| `gemini_config` | FK → `GeminiRealtimeConfig`, `SET_NULL`, null | |
 
 ## 6. Serializers + viewset
 
@@ -233,8 +232,9 @@ classDiagram
         +stop_prompt
         +language
         +voice
-        +realtime_config FK nullable
-        +realtime_transcription_config FK nullable
+        +openai_config FK nullable
+        +elevenlabs_config FK nullable
+        +gemini_config FK nullable
     }
 
     class TaskNode {

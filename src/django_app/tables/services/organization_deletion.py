@@ -45,10 +45,6 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "ai_models.EmbeddingConfig": "embedding_configs",
     "tables.PythonCodeTool": "tools",
     "tables.McpTool": "tools",
-    "tables.RealtimeModel": "realtime_configs",
-    "tables.RealtimeConfig": "realtime_configs",
-    "tables.RealtimeTranscriptionModel": "realtime_configs",
-    "tables.RealtimeTranscriptionConfig": "realtime_configs",
     "tables.OpenAIRealtimeConfig": "realtime_configs",
     "tables.ElevenLabsRealtimeConfig": "realtime_configs",
     "tables.GeminiRealtimeConfig": "realtime_configs",
@@ -180,9 +176,8 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.TwilioChannel",
         # Key-Value table rows, implied by "key_value_tables":
         "tables.KeyValueTableEntry",
-        # RealtimeAgent/RealtimeAgentDefinition are 1:1 extensions of
-        # Agent/AgentDefinition, implied by "agents"/"agent_definitions":
-        "tables.RealtimeAgent",
+        # RealtimeAgentDefinition is a 1:1 extension of AgentDefinition, implied
+        # by "agent_definitions":
         "tables.RealtimeAgentDefinition",
         # Surface sub-detail, implied by "surfaces":
         "agents.AgentDefaultSurface",

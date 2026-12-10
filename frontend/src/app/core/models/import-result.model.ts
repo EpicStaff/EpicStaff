@@ -49,15 +49,6 @@ export interface MCPToolImportResultItem extends ImportResultItem {
     transport?: string | null;
 }
 
-export interface RealtimeModelImportResultItem extends ImportResultItem {
-    provider_name?: string | null;
-    is_custom?: boolean | null;
-}
-
-export interface RealtimeConfigImportResultItem extends ImportResultItem {
-    custom_name?: string | null;
-}
-
 export interface EntityTypeResult<T extends ImportResultItem = ImportResultItem> {
     total: number;
     created: {
@@ -78,8 +69,6 @@ export interface ImportResult {
     LLMConfig?: EntityTypeResult<LLMConfigImportResultItem>;
     PythonCodeTool?: EntityTypeResult<PythonCodeToolImportResultItem>;
     MCPTool?: EntityTypeResult<MCPToolImportResultItem>;
-    RealtimeModel?: EntityTypeResult<RealtimeModelImportResultItem>;
-    RealtimeConfig?: EntityTypeResult<RealtimeConfigImportResultItem>;
     [key: string]: EntityTypeResult | undefined;
 }
 

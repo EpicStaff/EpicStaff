@@ -43,8 +43,7 @@ class QuickstartModelNotAllowedError(QuickstartError):
 
 class QuickstartService(metaclass=SingletonMeta):
     QUICKSTART_TAG = "quickstart:latest"
-    # The DefaultModels roles a quickstart config fills. The voice and transcription
-    # defaults are deliberately left out: quickstart never changes them.
+    # The DefaultModels LLM roles a quickstart config fills.
     QUICKSTART_LLM_DEFAULT_FIELDS = (
         DefaultModelRole.AGENT,
         DefaultModelRole.FLOW_ASSISTANT,
@@ -256,8 +255,7 @@ class QuickstartService(metaclass=SingletonMeta):
         """Point the organization's LLM and embedding defaults at the given quickstart config.
 
         The LLM config goes to every LLM role in `QUICKSTART_LLM_DEFAULT_FIELDS`, the
-        embedding config to `DefaultModelRole.EMBEDDING`. Voice and transcription defaults are never
-        touched.
+        embedding config to `DefaultModelRole.EMBEDDING`.
 
         Creates the organization's row if it has none, then reads it under a row lock held
         until the write commits, so the "fill only empty defaults" check cannot act on a
