@@ -6,13 +6,15 @@ from ai_models.services.config_parameters import (
 )
 from ai_models.services.connection_arguments import (
     embedding_config_connection,
+    embedding_config_main_secret_argument,
     llm_config_connection,
+    llm_config_main_secret_argument,
 )
 from django.db import transaction
 from loguru import logger
+from rest_framework.exceptions import ValidationError
 from tables.exceptions import (
     CollectionNotFoundException,
-    DocumentsNotFoundException,
     GraphRagNotFoundException,
     NaiveRagNotFoundException,
     RagException,
@@ -97,7 +99,10 @@ class IndexingService:
                 "embedder__model__embedding_provider",
             ).get(naive_rag_id=naive_rag_id)
         except NaiveRag.DoesNotExist as e:
-            raise NaiveRagNotFoundException(naive_rag_id) from e
+            raise ValidationError(
+                {"rag_id": [f"NaiveRag with id {naive_rag_id} not found"]},
+                code=NaiveRagNotFoundException.default_code,
+            ) from e
 
         # Get related objects
         base_rag_type = naive_rag.base_rag_type
@@ -113,7 +118,7 @@ class IndexingService:
         document_count = DocumentMetadata.objects.filter(source_collection=collection).count()
 
         if document_count == 0:
-            raise DocumentsNotFoundException(
+            raise RagNotReadyForIndexingException(
                 f"Collection {collection.collection_id} has no documents to index"
             )
 
@@ -147,6 +152,10 @@ class IndexingService:
             "embedder_parameters": embedding_config_parameters(naive_rag.embedder),
             "llm_connection": None,
             "llm_parameters": None,
+            "embedder_main_secret_argument": embedding_config_main_secret_argument(
+                naive_rag.embedder
+            ),
+            "llm_main_secret_argument": "api_key",
         }
 
     @staticmethod
@@ -170,7 +179,10 @@ class IndexingService:
                 "index_config",
             ).get(graph_rag_id=graph_rag_id)
         except GraphRag.DoesNotExist as e:
-            raise GraphRagNotFoundException(graph_rag_id) from e
+            raise ValidationError(
+                {"rag_id": [f"GraphRag with id {graph_rag_id} not found"]},
+                code=GraphRagNotFoundException.default_code,
+            ) from e
 
         # Get related objects
         base_rag_type = graph_rag.base_rag_type
@@ -235,6 +247,10 @@ class IndexingService:
             "embedder_parameters": embedding_config_parameters(graph_rag.embedder),
             "llm_connection": llm_config_connection(graph_rag.llm),
             "llm_parameters": llm_config_parameters(graph_rag.llm),
+            "embedder_main_secret_argument": embedding_config_main_secret_argument(
+                graph_rag.embedder
+            ),
+            "llm_main_secret_argument": llm_config_main_secret_argument(graph_rag.llm),
         }
 
     @staticmethod

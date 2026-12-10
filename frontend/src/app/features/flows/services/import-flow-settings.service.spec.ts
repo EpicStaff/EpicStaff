@@ -24,26 +24,16 @@ describe('ImportFlowSettingsService', () => {
         service.update({ preserveUuids: true, replaceExisting: true });
     });
 
-    it('drops replaceExisting from the request when the user cannot update flows', () => {
+    it.each<[string, boolean, boolean, boolean]>([
+        ['the user cannot update flows', false, true, false],
+        ['preserveUuids is off', true, false, false],
+        ['the user can update flows and preserveUuids is on', true, true, true],
+    ])('sends replaceExisting only when allowed: %s', (_case, canUpdate, preserveUuids, expected) => {
+        canUpdateFlows.set(canUpdate);
+        service.update({ preserveUuids });
+
+        expect(service.requestSettings()).toEqual({ preserveUuids, replaceExisting: expected, importLabels: true });
+        // the stored choice survives, so it comes back once the request may carry it
         expect(service.settings().replaceExisting).toBe(true);
-        expect(service.requestSettings().replaceExisting).toBe(false);
-    });
-
-    it('drops replaceExisting from the request when preserveUuids is off', () => {
-        canUpdateFlows.set(true);
-        service.update({ preserveUuids: false });
-
-        expect(service.settings().replaceExisting).toBe(true);
-        expect(service.requestSettings().replaceExisting).toBe(false);
-    });
-
-    it('sends replaceExisting once flow update permission is granted', () => {
-        canUpdateFlows.set(true);
-
-        expect(service.requestSettings()).toEqual({
-            preserveUuids: true,
-            replaceExisting: true,
-            importLabels: true,
-        });
     });
 });

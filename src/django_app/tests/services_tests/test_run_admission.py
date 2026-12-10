@@ -8,10 +8,8 @@ import json
 from datetime import timedelta
 
 import pytest
-from django.core.cache import cache
 from django.urls import reverse
 from django.utils import timezone
-from loguru import logger
 
 from src.shared.models import trigger_config_id
 from agents.models import AgentDefinition
@@ -35,13 +33,10 @@ from tables.models.realtime_models import (
 from tables.models.session_models import SessionPrincipal, SessionTrigger
 from tables.models.webhook_models import WebhookTrigger
 from tables.services.run_admission import (
-    REFUSAL_LOG_SECONDS,
-    RunAdmission,
     RunKind,
     RunSubject,
     assert_run_admitted,
     assert_still_admitted,
-    log_trigger_refusal_once,
     register_run_admission_check,
     registered_run_admission_checks,
 )
@@ -55,7 +50,7 @@ from tests.fixtures import _make_secret
 from tests.sealed_values import open_sealed
 from tests.services_tests.run_admission_fixtures import *  # noqa: F401,F403
 from tests.services_tests.run_admission_fixtures import (
-    REFUSAL_EXTRA,
+    REFUSAL_CONTEXT,
     REFUSAL_MESSAGE,
     RecordingCheck,
     RefusedForTestError,
@@ -67,27 +62,18 @@ from tests.services_tests.session_trigger_creation_test import (
 )
 
 
-@pytest.fixture
-def logged_warnings():
-    lines: list[str] = []
-    sink_id = logger.add(
-        lambda message: lines.append(message.record["message"]), level="WARNING", format="{message}"
-    )
-    yield lines
-    logger.remove(sink_id)
-
-
-def _refusal_lines(lines: list[str]) -> list[str]:
-    return [line for line in lines if line.startswith("Run refused:")]
-
-
 def _assert_refusal_envelope(response) -> None:
     assert response.status_code == 409, response.content
     assert response.json() == {
-        **REFUSAL_EXTRA,
-        "status_code": 409,
-        "code": "test_refused",
-        "message": REFUSAL_MESSAGE,
+        "type": "client_error",
+        "errors": [
+            {
+                "code": "test_refused",
+                "detail": REFUSAL_MESSAGE,
+                "attr": None,
+                "context": REFUSAL_CONTEXT,
+            }
+        ],
     }
 
 
@@ -99,15 +85,6 @@ def flow(default_org):
 
 
 # --- The seam ---------------------------------------------------------------------------
-
-
-def test_with_no_checks_every_run_is_admitted(run_admission_checks):
-    subject = RunSubject(RunKind.FLOW, 1, 1)
-
-    admission = assert_run_admitted(subject)
-
-    assert admission == RunAdmission(subject=subject, first_looks=())
-    assert assert_still_admitted(admission) is None
 
 
 def test_registering_a_check_class_again_keeps_the_first_check(run_admission_checks):
@@ -135,26 +112,6 @@ def test_checks_run_in_registration_order_and_the_first_refusal_wins(run_admissi
     assert admitting.subjects == [subject]
     assert refusing.subjects == [subject]
     assert after.subjects == []
-
-
-def test_a_subject_reads_its_kind_and_ids_from_text():
-    subject = RunSubject("code", "5", "7")
-
-    assert subject == RunSubject(RunKind.CODE, 5, 7)
-    assert (type(subject.kind), type(subject.subject_id), type(subject.organization_id)) == (
-        RunKind,
-        int,
-        int,
-    )
-
-
-@pytest.mark.parametrize(
-    "kind, subject_id, organization_id",
-    [("no-such-kind", 5, 7), (RunKind.FLOW, None, 7), (RunKind.FLOW, 5, "seven")],
-)
-def test_a_subject_that_names_no_kind_or_id_cannot_be_created(kind, subject_id, organization_id):
-    with pytest.raises((TypeError, ValueError)):
-        RunSubject(kind, subject_id, organization_id)
 
 
 class RemembersWhatItFound(RecordingCheck):
@@ -200,57 +157,7 @@ def test_a_recheck_refuses_with_the_first_check_that_now_refuses(run_admission_c
     assert len(after.subjects) == 1
 
 
-@pytest.mark.django_db
-def test_a_refused_trigger_is_logged_once_per_node_and_cause(logged_warnings):
-    refusal = RefusedForTestError("cause-a")
-
-    log_trigger_refusal_once(trigger="schedule", node_id=5, graph_id=7, error=refusal)
-    log_trigger_refusal_once(trigger="schedule", node_id=5, graph_id=7, error=refusal)
-    log_trigger_refusal_once(trigger="schedule", node_id=6, graph_id=7, error=refusal)
-    log_trigger_refusal_once(
-        trigger="schedule", node_id=5, graph_id=7, error=RefusedForTestError("cause-b")
-    )
-    log_trigger_refusal_once(trigger="webhook", node_id=5, graph_id=7, error=refusal)
-
-    line = f"trigger node 5 of flow 7: {REFUSAL_MESSAGE} (test_refused)"
-    assert _refusal_lines(logged_warnings) == [
-        f"Run refused: schedule {line}",
-        f"Run refused: schedule {line.replace('node 5', 'node 6')}",
-        f"Run refused: schedule {line}",
-        f"Run refused: webhook {line}",
-    ]
-
-
-@pytest.mark.django_db
-def test_a_refusal_is_remembered_for_a_day_and_logged_again_once_forgotten(logged_warnings):
-    refusal = RefusedForTestError("cause")
-    marker = "run_admission:refusal_logged:telegram:1:cause"
-
-    log_trigger_refusal_once(trigger="telegram", node_id=1, graph_id=2, error=refusal)
-
-    assert REFUSAL_LOG_SECONDS - 60 <= cache.ttl(marker) <= REFUSAL_LOG_SECONDS == 24 * 60 * 60
-    cache.delete(marker)
-    log_trigger_refusal_once(trigger="telegram", node_id=1, graph_id=2, error=refusal)
-    assert len(_refusal_lines(logged_warnings)) == 2
-
-
 # --- Flow runs: run_session covers every caller -----------------------------------------
-
-
-@pytest.mark.django_db
-def test_run_session_asks_admission_for_the_flow_in_its_organization(
-    run_admission_checks, flow, regular_user, monkeypatch
-):
-    recording = RecordingCheck()
-    run_admission_checks.append(recording)
-
-    session_id = _stub_publish(monkeypatch).run_session(
-        graph_id=flow.pk, variables={}, user=regular_user, trigger=TriggerSpec.manual()
-    )
-
-    assert Session.objects.filter(pk=session_id).exists()
-    # Once before anything is written, and again just before the publish.
-    assert recording.subjects == [RunSubject(RunKind.FLOW, flow.pk, flow.org_id)] * 2
 
 
 @pytest.mark.django_db
@@ -470,22 +377,6 @@ def test_voice_channel_lookup_answers_a_refusal_with_409(
 
 
 @pytest.mark.django_db
-def test_voice_channel_lookup_of_an_unknown_token_never_asks_admission(
-    refusing_check, api_client, env_api_key
-):
-    raw_key, _ = env_api_key
-    api_client.credentials(HTTP_X_API_KEY=raw_key)
-
-    response = api_client.get(
-        reverse("realtimechannel-lookup-by-token"),
-        {"token": "00000000-0000-0000-0000-000000000000"},
-    )
-
-    assert response.status_code == 404
-    assert refusing_check.subjects == []
-
-
-@pytest.mark.django_db
 def test_realtime_init_is_refused_when_the_agent_s_realtime_config_uses_a_refused_secret(
     run_admission_checks, default_org, auth_client, redis_client_mock
 ):
@@ -546,32 +437,16 @@ def python_node(flow):
 
 
 @pytest.mark.django_db
-def test_code_run_by_id_answers_a_refusal_with_409_and_writes_no_result(
-    refusing_check, python_node, auth_client, redis_client_mock
+@pytest.mark.parametrize("addressed_by", ["code-id", "target"])
+def test_a_refused_code_run_answers_409_and_writes_no_result(
+    refusing_check, python_node, auth_client, redis_client_mock, addressed_by
 ):
-    response = auth_client.post(
-        "/api/run-python-code/",
-        {"python_code_id": python_node.python_code_id, "variables": {}},
-        format="json",
-    )
+    if addressed_by == "code-id":
+        body = {"python_code_id": python_node.python_code_id, "variables": {}}
+    else:
+        body = {"target": {"type": "python_node", "id": python_node.pk}, "variables": {}}
 
-    _assert_refusal_envelope(response)
-    assert not PythonCodeResult.objects.exists()
-    redis_client_mock.publish.assert_not_called()
-    assert refusing_check.subjects == [
-        RunSubject(RunKind.CODE, python_node.python_code_id, python_node.graph.org_id)
-    ]
-
-
-@pytest.mark.django_db
-def test_code_run_of_a_target_answers_a_refusal_with_409_and_writes_no_result(
-    refusing_check, python_node, auth_client, redis_client_mock
-):
-    response = auth_client.post(
-        "/api/run-python-code/",
-        {"target": {"type": "python_node", "id": python_node.pk}, "variables": {}},
-        format="json",
-    )
+    response = auth_client.post("/api/run-python-code/", body, format="json")
 
     _assert_refusal_envelope(response)
     assert not PythonCodeResult.objects.exists()
@@ -605,7 +480,7 @@ def test_a_code_test_run_that_can_read_a_refused_attached_file_is_refused(
     assert not PythonCodeResult.objects.exists()
 
 
-# --- Triggers: refused quietly, logged once ---------------------------------------------
+# --- Triggers: refused quietly ----------------------------------------------------------
 
 
 @pytest.fixture
@@ -625,38 +500,20 @@ def _schedule_state(node: ScheduleTriggerNode) -> tuple:
 
 
 @pytest.mark.django_db
-def test_a_refused_schedule_tick_changes_nothing_and_logs_once(
-    refusing_check, schedule_node, logged_warnings, redis_client_mock
+def test_a_refused_schedule_tick_changes_nothing(
+    refusing_check, schedule_node, redis_client_mock
 ):
     before = _schedule_state(schedule_node)
     redis_client_mock.reset_mock()
 
     ScheduleTriggerService().handle_schedule_trigger(schedule_node.pk)
-    ScheduleTriggerService().handle_schedule_trigger(schedule_node.pk)
 
     assert _schedule_state(schedule_node) == before
     assert not Session.objects.exists()
     redis_client_mock.publish.assert_not_called()
-    assert _refusal_lines(logged_warnings) == [
-        f"Run refused: schedule trigger node {schedule_node.pk} of flow "
-        f"{schedule_node.graph_id}: {REFUSAL_MESSAGE} (test_refused)"
-    ]
     assert refusing_check.subjects == [
         RunSubject(RunKind.FLOW, schedule_node.graph_id, schedule_node.graph.org_id)
-    ] * 2
-
-
-@pytest.mark.django_db
-def test_a_refused_schedule_logs_again_for_another_cause(
-    run_admission_checks, schedule_node, logged_warnings
-):
-    run_admission_checks.append(RefusingCheck(log_key="first-cause"))
-    ScheduleTriggerService().handle_schedule_trigger(schedule_node.pk)
-    run_admission_checks[:] = [RefusingCheck(log_key="second-cause")]
-
-    ScheduleTriggerService().handle_schedule_trigger(schedule_node.pk)
-
-    assert len(_refusal_lines(logged_warnings)) == 2
+    ]
 
 
 @pytest.fixture
@@ -667,60 +524,40 @@ def two_flows_on_one_path(default_org):
 
 
 @pytest.mark.django_db
-def test_a_refused_webhook_node_is_logged_once_and_the_other_node_still_runs(
-    run_admission_checks, two_flows_on_one_path, default_org, logged_warnings, monkeypatch
+def test_a_refused_webhook_node_starts_nothing_and_the_other_node_still_runs(
+    run_admission_checks, two_flows_on_one_path, default_org, monkeypatch
 ):
     refused, admitted = two_flows_on_one_path
-    trigger = WebhookTrigger.objects.create(
-        path="admission-hook", org=default_org
-    )
-    refused_node = WebhookTriggerNode.objects.create(
-        graph=refused,
-        node_name="refused",
-        webhook_trigger=trigger,
-        python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
-    )
-    WebhookTriggerNode.objects.create(
-        graph=admitted,
-        node_name="admitted",
-        webhook_trigger=trigger,
-        python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
-    )
+    trigger = WebhookTrigger.objects.create(path="admission-hook", org=default_org)
+    for graph, node_name in ((refused, "refused"), (admitted, "admitted")):
+        WebhookTriggerNode.objects.create(
+            graph=graph,
+            node_name=node_name,
+            webhook_trigger=trigger,
+            python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
+        )
     run_admission_checks.append(RefusingCheck(refuses=lambda subject: subject.subject_id == refused.pk))
     _stub_publish(monkeypatch)
 
     WebhookTriggerService().handle_webhook_trigger(
         path="admission-hook", payload={}, config_id=trigger_config_id(default_org.id, "admission-hook")
     )
-    WebhookTriggerService().handle_webhook_trigger(
-        path="admission-hook", payload={}, config_id=trigger_config_id(default_org.id, "admission-hook")
-    )
 
     assert not Session.objects.filter(graph=refused).exists()
-    assert Session.objects.filter(graph=admitted).count() == 2
-    assert _refusal_lines(logged_warnings) == [
-        f"Run refused: webhook trigger node {refused_node.pk} of flow {refused.pk}: "
-        f"{REFUSAL_MESSAGE} (test_refused)"
-    ]
-    assert not [line for line in logged_warnings if "could not start graph" in line]
+    assert Session.objects.filter(graph=admitted).count() == 1
 
 
 @pytest.mark.django_db
-def test_a_refused_telegram_node_is_logged_once_and_the_other_node_still_runs(
+def test_a_refused_telegram_node_starts_nothing_and_the_other_node_still_runs(
     run_admission_checks,
     two_flows_on_one_path,
     default_org,
-    logged_warnings,
     monkeypatch,
     mock_telegram_service,
 ):
     refused, admitted = two_flows_on_one_path
-    trigger = WebhookTrigger.objects.create(
-        path="admission-bot", org=default_org
-    )
-    refused_node = TelegramTriggerNode.objects.create(
-        graph=refused, node_name="refused", webhook_trigger=trigger
-    )
+    trigger = WebhookTrigger.objects.create(path="admission-bot", org=default_org)
+    TelegramTriggerNode.objects.create(graph=refused, node_name="refused", webhook_trigger=trigger)
     TelegramTriggerNode.objects.create(graph=admitted, node_name="admitted", webhook_trigger=trigger)
     run_admission_checks.append(RefusingCheck(refuses=lambda subject: subject.subject_id == refused.pk))
     _stub_publish(monkeypatch)
@@ -728,14 +565,6 @@ def test_a_refused_telegram_node_is_logged_once_and_the_other_node_still_runs(
     TelegramTriggerService().handle_telegram_trigger(
         path="admission-bot", payload={}, config_id=trigger_config_id(default_org.id, "admission-bot")
     )
-    TelegramTriggerService().handle_telegram_trigger(
-        path="admission-bot", payload={}, config_id=trigger_config_id(default_org.id, "admission-bot")
-    )
 
     assert not Session.objects.filter(graph=refused).exists()
-    assert Session.objects.filter(graph=admitted).count() == 2
-    assert _refusal_lines(logged_warnings) == [
-        f"Run refused: telegram trigger node {refused_node.pk} of flow {refused.pk}: "
-        f"{REFUSAL_MESSAGE} (test_refused)"
-    ]
-    assert not [line for line in logged_warnings if "could not start graph" in line]
+    assert Session.objects.filter(graph=admitted).count() == 1

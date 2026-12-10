@@ -1,7 +1,3 @@
-// Side-effect import: AuthService's dependency graph reads the `validationErrors` augmentation this module declares
-// (see forbidden.interceptor.spec.ts), so without it the spec program fails to type-check.
-import './validation-errors.interceptor';
-
 import { HttpClient, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
@@ -50,20 +46,13 @@ describe('authInterceptor', () => {
         httpMock.expectOne('/chat/operator/v1/inbox/badges').flush(null, { status: 401, statusText: 'Unauthorized' });
     }
 
-    it('retries a 401 once with the refreshed token', () => {
+    // Only a failed refresh ends the session: a 401 from another service after a good refresh goes to the caller.
+    it('retries a 401 once with the refreshed token and keeps the session when the retry is still rejected', () => {
         const outcome = requestStatus();
         rejectWith401();
         const retry = httpMock.expectOne('/chat/operator/v1/inbox/badges');
         expect(retry.request.headers.get('Authorization')).toBe('Bearer fresh-token');
-        retry.flush({});
-        expect(outcome()).toBe('ok');
-        expect(logout).not.toHaveBeenCalled();
-    });
-
-    it('keeps the session when the refresh works but the retried request is still rejected', () => {
-        const outcome = requestStatus();
-        rejectWith401();
-        httpMock.expectOne('/chat/operator/v1/inbox/badges').flush(null, { status: 401, statusText: 'Unauthorized' });
+        retry.flush(null, { status: 401, statusText: 'Unauthorized' });
         expect(outcome()).toBe(401);
         expect(logout).not.toHaveBeenCalled();
     });

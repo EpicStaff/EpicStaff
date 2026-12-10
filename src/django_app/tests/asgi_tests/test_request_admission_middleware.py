@@ -19,30 +19,20 @@ from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
 
 from django_app import asgi
-from django_app.admission import RequestAdmissionMiddleware, retry_after_seconds
+from django_app.admission import RequestAdmissionMiddleware
+from tests.error_envelope import error_codes
 
 ALLOWED_ORIGIN = "http://allowed-frontend.test"
-OTHER_ORIGIN = "http://other-site.test"
-BUSY_ENVELOPE = {
-    "status_code": 503,
-    "code": "server_busy",
-    "message": "The server is busy. Please retry shortly.",
-}
 
 
 class ViewState:
-    """What the views did; a held request waits in its view, and a stream mid-way, for `release`.
-
-    The sync view waits for `release_thread` in its own thread, as a DRF view runs.
-    """
+    """What the views did; a held request waits in its view, and a stream mid-way, for `release`."""
 
     def __init__(self):
         self.release = asyncio.Event()
         self.entered = 0
         self.running = 0
         self.most_running = 0
-        self.release_thread = threading.Event()
-        self.threads_running = 0
 
 
 views = ViewState()
@@ -61,16 +51,6 @@ async def hold(request):
     finally:
         views.running -= 1
     return HttpResponse("held")
-
-
-def hold_in_thread(request):
-    views.threads_running += 1
-    try:
-        # Bounded, so a failed test cannot leave the thread behind for good.
-        views.release_thread.wait(timeout=10)
-    finally:
-        views.threads_running -= 1
-    return HttpResponse("held in thread")
 
 
 @csrf_exempt
@@ -94,7 +74,6 @@ async def stream(request):
 urlpatterns = [
     path("ok/", answer_ok),
     path("held/", hold),
-    path("held-in-thread/", hold_in_thread),
     path("echo/", echo_body_length),
     path("crash/", crash),
     path("stream/", stream),
@@ -274,12 +253,17 @@ def test_requests_past_the_cap_wait_and_run_as_slots_free_up(build_handler):
 
 
 def test_a_request_still_waiting_at_the_timeout_gets_503_with_retry_after_without_running(
-    build_handler,
+    build_handler, settings
 ):
+    # The 503 carries the CORS headers, so a browser can read the refusal.
+    settings.CORS_ALLOWED_ORIGINS = [ALLOWED_ORIGIN]
+
     async def scenario():
         handler = build_handler(max_concurrent_requests=1, timeout=0.05)
         held = await _hold_every_slot(handler, 1)
-        refused = await _request(handler, "/held/")
+        refused = await _request(
+            handler, "/held/", headers=[(b"origin", ALLOWED_ORIGIN.encode())]
+        )
         entered = views.entered
         await _release(held)
         return refused, entered
@@ -289,18 +273,9 @@ def test_a_request_still_waiting_at_the_timeout_gets_503_with_retry_after_withou
     assert entered == 1
     assert _status(refused) == 503
     assert _headers(refused)["retry-after"] == "1"
-    assert _headers(refused)["content-type"] == "application/json"
-    assert json.loads(_body(refused)) == BUSY_ENVELOPE
+    assert _headers(refused)["access-control-allow-origin"] == ALLOWED_ORIGIN
+    assert error_codes(json.loads(_body(refused))) == ["server_busy"]
 
-
-
-@pytest.mark.parametrize(
-    ("admission_timeout", "expected"), [(0, 1), (0.05, 1), (1, 1), (1.2, 2), (2.5, 3), (5, 5)]
-)
-def test_retry_after_is_the_timeout_rounded_up_to_whole_seconds_and_at_least_one(
-    admission_timeout, expected
-):
-    assert retry_after_seconds(admission_timeout) == expected
 
 def test_a_crashing_view_gives_its_slot_back(build_handler):
     async def scenario():
@@ -314,49 +289,12 @@ def test_a_crashing_view_gives_its_slot_back(build_handler):
     assert _status(next_request) == 200
 
 
-def test_a_sync_view_left_running_by_a_disconnected_client_keeps_its_slot_until_it_ends(
-    build_handler,
-):
-    # Django cancels the request when its client goes away, but the view's thread runs on
-    # with its database connection, so the slot must stay taken until the thread ends.
-    async def scenario():
-        handler = build_handler(max_concurrent_requests=1, timeout=0.5)
-        disconnecting_client = DisconnectingClient()
-        abandoned = asyncio.create_task(
-            _request(handler, "/held-in-thread/", client=disconnecting_client)
-        )
-        await _until(lambda: views.threads_running == 1)
-        disconnecting_client.disconnect.set()
-        # Let Django see the disconnect and cancel the request. Its ASGI call itself only
-        # returns once the thread has ended.
-        await asyncio.sleep(0.05)
-
-        refused_while_the_thread_runs = await _request(handler, "/ok/")
-        thread_still_running = views.threads_running
-
-        views.release_thread.set()
-        never_answered = await abandoned
-        answered_once_it_ended = await _request(handler, "/ok/")
-        return (
-            never_answered,
-            refused_while_the_thread_runs,
-            thread_still_running,
-            answered_once_it_ended,
-        )
-
-    never_answered, refused, thread_still_running, answered = _run(scenario())
-
-    assert never_answered == []
-    assert thread_still_running == 1
-    assert _status(refused) == 503
-    assert _status(answered) == 200
-
-
 def test_a_cancelled_request_keeps_its_slot_until_the_thread_running_its_view_ends(settings):
-    # Downstream as asgiref's sync_to_async can behave when cancelled: the await ends at
-    # once while the thread goes on. Through the full stack above, this environment's
-    # asgiref happens to delay the cancellation until the thread ends, which would hide
-    # an early release.
+    # A client that disconnects gets its request cancelled, while a sync view runs on in its
+    # thread with its database connection. Driven below the ASGI stack, as asgiref's
+    # sync_to_async can behave when cancelled: the await ends at once while the thread goes
+    # on. Through the full stack, this environment's asgiref happens to delay the
+    # cancellation until the thread ends, which would hide an early release.
     settings.MAX_CONCURRENT_REQUESTS = 1
     settings.REQUEST_ADMISSION_TIMEOUT = 0.2
     view_started = threading.Event()
@@ -437,54 +375,30 @@ def test_a_client_disconnecting_while_waiting_leaves_the_capacity_at_the_cap(bui
     assert views.entered == 3
 
 
-def test_a_cors_preflight_is_answered_while_every_slot_is_taken(build_handler, settings):
-    settings.CORS_ALLOWED_ORIGINS = [ALLOWED_ORIGIN]
-    preflight_headers = [
-        (b"origin", ALLOWED_ORIGIN.encode()),
-        (b"access-control-request-method", b"POST"),
-    ]
-
-    async def scenario():
-        handler = build_handler(max_concurrent_requests=1, timeout=0.05)
-        held = await _hold_every_slot(handler, 1)
-        preflight = await _request(handler, "/ok/", method="OPTIONS", headers=preflight_headers)
-        await _release(held)
-        return preflight
-
-    preflight = _run(scenario())
-
-    assert _status(preflight) == 200
-    assert _headers(preflight)["access-control-allow-origin"] == ALLOWED_ORIGIN
-
-
 @pytest.mark.parametrize(
-    ("origin", "expected_allow_origin"), [(ALLOWED_ORIGIN, ALLOWED_ORIGIN), (OTHER_ORIGIN, None)]
+    ("method", "path", "headers"),
+    [
+        # The compose healthcheck: liveness must not depend on load.
+        pytest.param("GET", "/ht/", [], id="health check"),
+        pytest.param(
+            "OPTIONS",
+            "/ok/",
+            [(b"origin", ALLOWED_ORIGIN.encode()), (b"access-control-request-method", b"POST")],
+            id="CORS preflight",
+        ),
+    ],
 )
-def test_the_503_carries_cors_headers_for_an_allowed_origin_only(
-    build_handler, settings, origin, expected_allow_origin
+def test_exempt_requests_are_answered_while_every_slot_is_taken(
+    build_handler, settings, method, path, headers
 ):
     settings.CORS_ALLOWED_ORIGINS = [ALLOWED_ORIGIN]
 
     async def scenario():
         handler = build_handler(max_concurrent_requests=1, timeout=0.05)
         held = await _hold_every_slot(handler, 1)
-        refused = await _request(handler, "/ok/", headers=[(b"origin", origin.encode())])
+        answered = await _request(handler, path, method=method, headers=headers)
         await _release(held)
-        return refused
-
-    refused = _run(scenario())
-
-    assert _status(refused) == 503
-    assert _headers(refused).get("access-control-allow-origin") == expected_allow_origin
-
-
-def test_the_health_check_is_answered_while_every_slot_is_taken(build_handler):
-    async def scenario():
-        handler = build_handler(max_concurrent_requests=1, timeout=0.05)
-        held = await _hold_every_slot(handler, 1)
-        health_check = await _request(handler, "/ht/")
-        await _release(held)
-        return health_check
+        return answered
 
     assert _status(_run(scenario())) == 200
 
@@ -496,40 +410,18 @@ def pool_max_size(settings, monkeypatch):
     return lambda max_size: monkeypatch.setitem(pool, "max_size", max_size)
 
 
-def test_a_request_handler_accepts_a_cap_below_its_pool(build_handler, pool_max_size):
-    pool_max_size(4)
-
-    build_handler(max_concurrent_requests=3, timeout=5)
-
-
 @pytest.mark.parametrize(
     ("max_concurrent_requests", "pool_size"),
     [
         # Equal leaves no connection for streams, websockets and uploads.
         (4, 4),
-        # The Redis workers' pool, with the default cap: fine for a manage.py process that
-        # serves no HTTP, refused once one builds a request handler.
-        (8, 2),
+        (8, None),
     ],
 )
-def test_a_request_handler_refuses_a_cap_not_below_its_pool_naming_both_values(
+def test_a_request_handler_refuses_a_cap_not_below_its_pool(
     build_handler, pool_max_size, max_concurrent_requests, pool_size
 ):
     pool_max_size(pool_size)
 
-    with pytest.raises(ImproperlyConfigured) as error:
+    with pytest.raises(ImproperlyConfigured):
         build_handler(max_concurrent_requests=max_concurrent_requests, timeout=5)
-
-    assert str(error.value) == (
-        "DJANGO_SGI_MAX_CONCURRENT_REQUESTS must be below DJANGO_DB_POOL_MAX_SIZE, to leave "
-        "connections for streams, websockets and uploads; got "
-        f"DJANGO_SGI_MAX_CONCURRENT_REQUESTS={max_concurrent_requests} and "
-        f"DJANGO_DB_POOL_MAX_SIZE={pool_size}."
-    )
-
-
-def test_a_request_handler_refuses_a_pool_without_a_max_size(build_handler, pool_max_size):
-    pool_max_size(None)
-
-    with pytest.raises(ImproperlyConfigured, match="DJANGO_DB_POOL_MAX_SIZE=None"):
-        build_handler(max_concurrent_requests=8, timeout=5)

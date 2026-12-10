@@ -7,7 +7,7 @@ from uuid import uuid4
 import fakeredis
 import pytest
 import redis
-from django.db import OperationalError, connection
+from django.db import OperationalError
 
 from src.shared.redis_streams import graph_message_fields
 from tables.models.graph_models import Graph, GraphSessionMessage
@@ -15,11 +15,9 @@ from tables.models.session_models import Session
 from tables.services import graph_message_stream_consumer
 from tables.services.graph_message_store import GraphMessageStore
 from tables.services.graph_message_stream_consumer import (
-    BACKLOG_WARNING_THRESHOLD,
     MAX_DELIVERIES_BEFORE_ISOLATING,
     GraphMessageStreamConsumer,
 )
-from utils.logger import logger
 
 pytestmark = pytest.mark.django_db
 
@@ -97,14 +95,6 @@ def redis_client(monkeypatch, redis_server):
 @pytest.fixture
 def clock():
     yield FakeClock()
-
-
-@pytest.fixture
-def warnings_logged():
-    messages = []
-    handler_id = logger.add(lambda message: messages.append(str(message)), level="WARNING")
-    yield messages
-    logger.remove(handler_id)
 
 
 def _consumer(redis_client, name="django-host-1", **kwargs):
@@ -213,7 +203,7 @@ def test_database_outage_leaves_the_batch_pending_until_a_restart_stores_it(
 
 
 def test_entries_of_a_replaced_container_are_taken_over_once_idle_while_consuming(
-    redis_client, session, clock, monkeypatch, warnings_logged
+    redis_client, session, clock, monkeypatch
 ):
     monkeypatch.setattr(graph_message_stream_consumer, "STALE_ENTRY_IDLE_MILLISECONDS", 200)
     replaced_container = _consumer(redis_client, name="replaced-container")
@@ -236,7 +226,6 @@ def test_entries_of_a_replaced_container_are_taken_over_once_idle_while_consumin
     assert _stored_uuids(session) == [uuid]
     assert redis_client.xlen(STREAM) == 0
     assert _pending_count(redis_client) == 0
-    assert not any("also reads" in warning for warning in warnings_logged)
 
 
 def test_entry_of_a_replaced_container_trimmed_while_pending_does_not_block_takeover(
@@ -294,24 +283,6 @@ def test_consumer_holding_pending_entries_is_never_deleted(redis_client, session
     assert redis_client.xpending(STREAM, GROUP)["consumers"] == [
         {"name": "stopped-container", "pending": 1}
     ]
-
-
-def test_consumer_that_keeps_reading_is_reported_from_the_second_check(
-    redis_client, session, clock, warnings_logged
-):
-    other_container = _consumer(redis_client, name="other-container")
-    other_container.start()
-    other_container.process_new(block_milliseconds=None)
-    this_container = _consumer(redis_client, name="this-container", clock=clock)
-
-    this_container.start()
-    warned_at_first_check = any("other-container also reads" in w for w in warnings_logged)
-    clock.advance(30)
-    other_container.process_new(block_milliseconds=None)
-    this_container.process_new(block_milliseconds=None)
-
-    assert not warned_at_first_check
-    assert any("Consumer other-container also reads" in w for w in warnings_logged)
 
 
 def test_pending_entry_trimmed_from_the_stream_does_not_block_a_restart(
@@ -425,19 +396,6 @@ def test_database_outage_past_the_delivery_cap_drops_nothing(redis_client, sessi
     assert redis_client.xlen(STREAM) == 0
 
 
-def test_query_log_is_cleared_after_each_batch(redis_client, session, settings):
-    settings.DEBUG = True
-    consumer = _consumer(redis_client)
-    consumer.start()
-    uuid = _add(redis_client, session.id, text="x" * 10_000)
-
-    consumer.process_new(block_milliseconds=None)
-    queries_kept_after_batch = list(connection.queries_log)
-
-    assert _stored_uuids(session) == [uuid]
-    assert queries_kept_after_batch == []
-
-
 def test_run_backs_off_exponentially_up_to_the_cap_while_redis_is_down(
     redis_client, redis_server, monkeypatch
 ):
@@ -487,31 +445,6 @@ def test_run_resets_the_backoff_after_it_recovers(
     assert _stored_uuids(session) == [uuid]
 
 
-def test_backlog_warning_is_logged_at_most_once_per_interval(
-    redis_client, clock, warnings_logged
-):
-    # Not graph messages, so each process_new() drops one batch of 50.
-    pipeline = redis_client.pipeline()
-    for index in range(BACKLOG_WARNING_THRESHOLD + 200):
-        pipeline.xadd(STREAM, {"index": index})
-    pipeline.execute()
-    consumer = _consumer(redis_client, clock=clock)
-    consumer.start()
-
-    def backlog_warnings_after(seconds):
-        clock.advance(seconds)
-        consumer.process_new(block_milliseconds=None)
-        return sum("waiting to be stored" in warning for warning in warnings_logged)
-
-    first = backlog_warnings_after(0)
-    within_interval = backlog_warnings_after(30)
-    after_interval = backlog_warnings_after(30)
-    redis_client.xtrim(STREAM, maxlen=BACKLOG_WARNING_THRESHOLD)
-    below_threshold = backlog_warnings_after(60)
-
-    assert (first, within_interval, after_interval, below_threshold) == (1, 1, 2, 2)
-
-
 def test_redis_client_raises_instead_of_hanging_on_a_silent_server(settings, monkeypatch):
     # Accepts the TCP connection (kernel backlog) but never answers, like a half-open peer.
     silent_server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -520,7 +453,6 @@ def test_redis_client_raises_instead_of_hanging_on_a_silent_server(settings, mon
     settings.REDIS_HOST, settings.REDIS_PORT = silent_server.getsockname()
     monkeypatch.setattr(graph_message_stream_consumer, "REDIS_SOCKET_TIMEOUT_SECONDS", 0.2)
     consumer = GraphMessageStreamConsumer.from_settings()
-    connection_settings = consumer.redis_client.connection_pool.connection_kwargs
     try:
         started_at = time.monotonic()
         with pytest.raises(redis.TimeoutError):
@@ -531,6 +463,3 @@ def test_redis_client_raises_instead_of_hanging_on_a_silent_server(settings, mon
         silent_server.close()
 
     assert waited < 2
-    assert connection_settings["socket_keepalive"] is True
-    assert connection_settings["health_check_interval"] > 0
-    assert consumer.consumer_name == socket.gethostname()

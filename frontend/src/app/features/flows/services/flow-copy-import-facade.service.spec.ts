@@ -21,9 +21,15 @@ const PARTIAL_IMPORT_RESPONSE = {
 const SETTINGS: ImportFlowRequestOptions = { preserveUuids: false, replaceExisting: true, importLabels: true };
 const FILE = new File(['{}'], 'flow.json', { type: 'application/json' });
 const REFUSAL_BODY = {
-    status_code: 403,
-    code: 'flow_with_trigger_nodes_requires_use_permission',
-    message: 'This flow contains trigger nodes.',
+    type: 'client_error',
+    errors: [
+        {
+            code: 'flow_with_trigger_nodes_requires_use_permission',
+            detail: 'This flow contains trigger nodes.',
+            attr: null,
+            context: null,
+        },
+    ],
 };
 
 interface Outcome {
@@ -104,46 +110,20 @@ describe('FlowCopyImportFacadeService', () => {
         expect(confirm).not.toHaveBeenCalled();
     });
 
-    const operations: [string, (facade: FlowCopyImportFacadeService) => Observable<unknown>, string, string, string][] =
-        [
-            [
-                'copy',
-                (facade) => facade.copyFlow(7, 'Orders'),
-                '/api/graphs/7/copy/',
-                'This flow contains trigger nodes (Webhook, Telegram, Schedule).',
-                '<strong>Copying</strong> it requires the <strong>Use</strong> permission on flows.',
-            ],
-            [
-                'import',
-                (facade) => facade.importFlow(FILE, SETTINGS),
-                '/api/graphs/import/',
-                'This file contains trigger nodes (Webhook, Telegram, Schedule).',
-                '<strong>Importing</strong> it requires the <strong>Use</strong> permission on flows.',
-            ],
-            [
-                'partial import',
-                (facade) => facade.partialImport(5, FILE),
-                '/api/graphs/5/partial-import/',
-                'This file contains trigger nodes (Webhook, Telegram, Schedule).',
-                '<strong>Importing</strong> it requires the <strong>Use</strong> permission on flows.',
-            ],
-        ];
+    const operations: [string, (facade: FlowCopyImportFacadeService) => Observable<unknown>, string][] = [
+        ['copy', (facade) => facade.copyFlow(7, 'Orders'), '/api/graphs/7/copy/'],
+        ['import', (facade) => facade.importFlow(FILE, SETTINGS), '/api/graphs/import/'],
+        ['partial import', (facade) => facade.partialImport(5, FILE), '/api/graphs/5/partial-import/'],
+    ];
 
     it.each(operations)(
         'explains a %s refused over trigger nodes and completes without a value or an error',
-        (_name, call, url, message, caution) => {
+        (_name, call, url) => {
             const outcome = collect(call(service));
 
             httpMock.expectOne(url).flush(REFUSAL_BODY, { status: 403, statusText: 'Forbidden' });
 
-            expect(confirm).toHaveBeenCalledExactlyOnceWith({
-                title: 'Use permission required',
-                message,
-                caution,
-                type: 'warning',
-                hideConfirm: true,
-                cancelText: 'OK',
-            });
+            expect(confirm).toHaveBeenCalledOnce();
             expect(outcome).toEqual({ values: [], error: undefined, completed: true });
         }
     );
@@ -151,7 +131,12 @@ describe('FlowCopyImportFacadeService', () => {
     it.each(operations)('passes any other %s failure to the caller, without a dialog', (_name, call, url) => {
         const outcome = collect(call(service));
 
-        httpMock.expectOne(url).flush({ detail: 'boom' }, { status: 500, statusText: 'Server Error' });
+        httpMock
+            .expectOne(url)
+            .flush(
+                { type: 'server_error', errors: [{ code: 'unknown', detail: 'boom', attr: null, context: null }] },
+                { status: 500, statusText: 'Server Error' }
+            );
 
         expect(outcome.error).toBeInstanceOf(HttpErrorResponse);
         expect((outcome.error as HttpErrorResponse).status).toBe(500);

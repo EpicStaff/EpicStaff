@@ -13,8 +13,8 @@ from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Graph, GraphVersion
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 
-BEFORE = [("tables", "0313_session_trigger_dispatch_root_session")]
-AFTER = [("tables", "0314_graphversion_org")]
+BEFORE = [("tables", "0316_backfill_graph_rag_indexed_at")]
+AFTER = [("tables", "0317_graphversion_org")]
 
 
 def _migrate(targets):

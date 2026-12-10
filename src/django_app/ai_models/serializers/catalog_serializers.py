@@ -27,6 +27,8 @@ class CatalogProviderSerializer(serializers.Serializer):
     label = serializers.CharField()
     recommended = serializers.BooleanField()
     custom_models = serializers.BooleanField()
+    main_secret_label = serializers.CharField()
+    main_secret_help_text = serializers.CharField()
 
 
 class CatalogModelSerializer(serializers.Serializer):

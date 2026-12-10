@@ -261,7 +261,7 @@ def test_restore_with_binned_flow_needs_use_for_what_the_snapshot_recreates(
     response = client.post(f"{FLOW_VERSIONS_BIN_URL}{version.pk}/restore/")
 
     assert response.status_code == 403, response.content
-    assert response.data["code"] == denied_code
+    assert response.json()["errors"][0]["code"] == denied_code
     assert Graph.all_objects.count() == flows_before
     assert _bin_ids(acme_admin_client, FLOW_VERSIONS_BIN_URL) == [version.pk]
     assert _bin_ids(acme_admin_client, FLOWS_URL) == [flow.pk]

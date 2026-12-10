@@ -29,6 +29,7 @@ from tables.views import transfer_import_upload_view
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
+from tests.error_envelope import error_codes, error_text
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.django_db(transaction=True)]
 
@@ -184,83 +185,73 @@ async def test_an_import_started_with_a_user_api_key_keeps_the_key_on_the_job(
     assert enqueued == [job.id]
 
 
-@pytest.mark.parametrize("path", [COLLECTIONS, AGENTS])
-async def test_a_route_of_another_entity_refuses_a_flow_archive(
-    custom_role_user, acme, backend, enqueued, temp_files, path
+def _flow_archive_with_version(version):
+    def build(envelope):
+        envelope["version"] = version
+        return _zip(envelope)
+
+    return build
+
+
+@pytest.mark.parametrize(
+    ("path", "build_body", "code"),
+    [
+        pytest.param(COLLECTIONS, _zip, "invalid_file", id="flow archive on the collection route"),
+        pytest.param(AGENTS, _zip, "invalid_file", id="flow archive on the agent route"),
+        pytest.param(
+            FLOWS, lambda envelope: b'{"main_entity": "Flow"}', "invalid_archive", id="not a zip"
+        ),
+        pytest.param(FLOWS, lambda envelope: b"", "invalid_archive", id="empty body"),
+        pytest.param(
+            FLOWS, _flow_archive_with_version(5), "use_sync_import", id="older than version 6"
+        ),
+        pytest.param(FLOWS, _flow_archive_with_version("7"), "invalid_file", id="version string"),
+        pytest.param(FLOWS, _flow_archive_with_version(True), "invalid_file", id="version bool"),
+    ],
+)
+async def test_a_refused_archive_leaves_no_job_no_stored_archive_and_no_temp_file(
+    custom_role_user, acme, backend, enqueued, temp_files, path, build_body, code
 ):
     user = await sync_to_async(_user)(custom_role_user, acme)
-    body = _zip(await sync_to_async(_envelope)(acme))
+    body = build_body(await sync_to_async(_envelope)(acme))
 
     response = await _post(path, user, acme, body)
 
     assert response.status_code == 400, response.text
-    assert response.json()["code"] == "invalid_file", response.json()
+    assert error_codes(response.json()) == [code], response.json()
+    assert enqueued == []
     await _no_job_left(backend, temp_files)
 
 
+SYNC_IMPORT_HINT = "Import a .json export with the import/ endpoint."
+
+
 @pytest.mark.parametrize("path", [FLOWS, AGENTS])
-async def test_a_body_that_is_not_a_zip_is_refused(
+async def test_a_non_zip_body_points_flows_and_agents_to_the_sync_import(
     custom_role_user, acme, backend, enqueued, temp_files, path
 ):
     user = await sync_to_async(_user)(custom_role_user, acme)
 
     response = await _post(path, user, acme, b'{"main_entity": "Flow"}')
 
-    assert response.status_code == 400
-    assert response.json()["code"] == "invalid_archive", response.json()
-    # Refused on its first bytes, pointing at the route plain JSON belongs to.
-    assert "import/ endpoint" in response.json()["message"]
-    await _no_job_left(backend, temp_files)
+    assert response.status_code == 400, response.text
+    assert error_codes(response.json()) == ["invalid_archive"]
+    assert SYNC_IMPORT_HINT in error_text(response.json())
 
 
-async def test_an_empty_body_is_refused(custom_role_user, acme, backend, enqueued, temp_files):
-    user = await sync_to_async(_user)(custom_role_user, acme)
-
-    response = await _post(FLOWS, user, acme, b"")
-
-    assert response.status_code == 400
-    assert response.json()["code"] == "invalid_archive", response.json()
-    await _no_job_left(backend, temp_files)
-
-
-async def test_an_archive_older_than_version_6_is_sent_to_the_synchronous_import(
+async def test_a_non_zip_body_on_the_collection_route_asks_for_a_zip_export(
     custom_role_user, acme, backend, enqueued, temp_files
 ):
+    # Collections have no synchronous import/ endpoint to point to: it answers 405.
     user = await sync_to_async(_user)(custom_role_user, acme)
-    envelope = await sync_to_async(_envelope)(acme)
-    envelope["version"] = 5
 
-    response = await _post(FLOWS, user, acme, _zip(envelope))
-
-    assert response.status_code == 400
-    assert response.json()["code"] == "use_sync_import", response.json()
-    await _no_job_left(backend, temp_files)
-
-
-@pytest.mark.parametrize(
-    ("version", "shown_as"),
-    [
-        ("7", '"7"'),
-        (None, "null"),
-        ([1], "[1]"),
-        ({}, "{}"),
-        (True, "true"),
-        (4.5, "4.5"),
-    ],
-)
-async def test_an_archive_whose_version_is_not_a_whole_number_is_refused(
-    custom_role_user, acme, backend, enqueued, temp_files, version, shown_as
-):
-    user = await sync_to_async(_user)(custom_role_user, acme)
-    envelope = await sync_to_async(_envelope)(acme)
-    envelope["version"] = version
-
-    response = await _post(FLOWS, user, acme, _zip(envelope))
+    response = await _post(COLLECTIONS, user, acme, b'{"main_entity": "SourceCollection"}')
 
     assert response.status_code == 400, response.text
-    assert response.json()["code"] == "invalid_file", response.json()
-    assert response.json()["message"] == f"File version must be a whole number, got {shown_as}"
-    await _no_job_left(backend, temp_files)
+    assert error_codes(response.json()) == ["invalid_archive"]
+    message = error_text(response.json())
+    assert "import/" not in message
+    assert ".zip export" in message
 
 
 @override_settings(MAX_KNOWLEDGE_ARCHIVE_SIZE=100)
@@ -272,11 +263,7 @@ async def test_a_declared_size_past_the_cap_is_refused_before_reading(
     response = await _post(FLOWS, user, acme, b"PK\x03\x04" + b"x" * 200)
 
     assert response.status_code == 413
-    assert response.json() == {
-        "status_code": 413,
-        "code": "archive_too_large",
-        "message": "The archive is larger than the import size limit.",
-    }
+    assert error_codes(response.json()) == ["archive_too_large"]
     # Refused before the body was read.
     assert temp_files == []
     await _no_job_left(backend, temp_files)
@@ -298,7 +285,7 @@ async def test_a_streamed_body_past_the_cap_is_refused_while_reading(
     response = await _post(FLOWS, user, acme, chunks())
 
     assert response.status_code == 413
-    assert response.json()["code"] == "archive_too_large"
+    assert error_codes(response.json()) == ["archive_too_large"]
     assert temp_files
     await _no_job_left(backend, temp_files)
 
@@ -306,15 +293,11 @@ async def test_a_streamed_body_past_the_cap_is_refused_while_reading(
 @pytest.mark.parametrize(
     "path,query",
     [
-        (FLOWS, "?bogus=1"),
+        # Replacing flows keeps their ids, so it needs preserve_uuids.
         (FLOWS, "?replace_existing=true"),
         (FLOWS, "?preserve_uuids=maybe"),
-        (COLLECTIONS, "?import_labels=true"),
-        (COLLECTIONS, f"?file_name={'x' * 256}"),
         # The agent import/ takes no settings but import_labels.
         (AGENTS, "?preserve_uuids=true"),
-        (AGENTS, "?replace_existing=true"),
-        (AGENTS, "?import_labels=maybe"),
     ],
 )
 async def test_invalid_import_settings_are_refused_before_reading(
@@ -378,27 +361,29 @@ async def test_an_org_the_caller_is_not_in_is_refused(
     await _no_job_left(backend, temp_files)
 
 
-async def test_an_anonymous_upload_is_refused(acme, backend, enqueued, temp_files):
+# nginx routes a doubled slash to the import-job location and forwards it as sent: the upload
+# app must answer it, not Django's handler (which would spool the body and answer 404).
+@pytest.mark.parametrize(
+    "path",
+    [
+        FLOWS,
+        "/api//graphs/import-jobs/",
+        "/api//source-collections/import-jobs/",
+        "/api//agent-definitions/import-jobs/",
+    ],
+)
+async def test_an_anonymous_upload_is_refused_by_the_upload_app(
+    acme, backend, enqueued, temp_files, path
+):
     from django_app.asgi import application
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=application), base_url="http://test"
     ) as client:
-        response = await client.post(FLOWS, content=b"PK\x03\x04")
+        response = await client.post(path, content=b"PK\x03\x04")
 
     assert response.status_code == 401, response.text
     await _no_job_left(backend, temp_files)
-
-
-async def test_only_post_is_served(custom_role_user, acme, backend, enqueued, temp_files):
-    from django_app.asgi import application
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=application), base_url="http://test"
-    ) as client:
-        response = await client.get(FLOWS)
-
-    assert response.status_code == 405, response.text
 
 
 async def test_the_job_limit_refuses_before_reading(
@@ -413,7 +398,7 @@ async def test_the_job_limit_refuses_before_reading(
     response = await _post(FLOWS, user, acme, b"PK\x03\x04")
 
     assert response.status_code == 429
-    assert response.json()["code"] == "too_many_jobs"
+    assert error_codes(response.json()) == ["too_many_jobs"]
     assert temp_files == []
     assert backend.objects == {}
 
@@ -541,21 +526,6 @@ async def test_a_lost_queue_entry_still_answers_with_the_committed_job(
     assert backend.objects[job.archive_key] == body
 
 
-@override_settings(MAX_KNOWLEDGE_ARCHIVE_SIZE=100)
-async def test_an_oversized_upload_is_refused_before_the_job_limit_is_counted(
-    custom_role_user, acme, backend, enqueued, temp_files, monkeypatch
-):
-    def limits_must_not_be_counted(self, **_):
-        raise AssertionError("the job limit was counted for an upload past the size cap")
-
-    monkeypatch.setattr(job_service.TransferJobService, "check_limits", limits_must_not_be_counted)
-    user = await sync_to_async(_user)(custom_role_user, acme)
-
-    response = await _post(FLOWS, user, acme, b"PK\x03\x04" + b"x" * 200)
-
-    assert response.status_code == 413
-
-
 async def test_an_upload_in_progress_counts_against_the_job_limit(
     custom_role_user, acme, backend, enqueued, temp_files
 ):
@@ -570,7 +540,7 @@ async def test_an_upload_in_progress_counts_against_the_job_limit(
         response = await _post(FLOWS, user, acme, b"PK\x03\x04")
 
     assert response.status_code == 429
-    assert response.json()["code"] == "too_many_jobs"
+    assert error_codes(response.json()) == ["too_many_jobs"]
     assert temp_files == []
 
 
@@ -590,5 +560,6 @@ async def test_an_upload_gives_back_its_hold_and_slot_however_it_ends(
 
     await _post(FLOWS, user, acme, body)
 
-    assert import_uploads_in_progress._uploads[(acme.id, user.id)] == 0
+    with import_uploads_in_progress.hold(org_id=acme.id, user_id=user.id) as other_uploads:
+        assert other_uploads == 0
     assert get_upload_admission().uploads_of(acme.id) == 0

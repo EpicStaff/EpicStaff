@@ -26,6 +26,7 @@
                         <button
                             type="button"
                             class="data-tables__card-button"
+                            [attr.data-test]="'graph-rag-table-' + table.name"
                             (click)="onSelectTable(table)"
                         >
                             <app-svg-icon
@@ -181,6 +182,7 @@
                         }
                         <app-graph-rag-grid-table
                             class="data-tables__grid"
+                            data-test="graph-rag-grid"
                             [rows]="rows()"
                             [searchTerm]="trimmedSearchTerm()"
                             [columnDefs]="activeColumnDefs()"

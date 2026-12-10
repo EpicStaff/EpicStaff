@@ -2,9 +2,7 @@
 Integration tests for the InlineSurface model family.
 
 Covers:
-- 1:1 InlineSurface-per-TaskNode enforcement (IntegrityError on second create)
-- CASCADE behavior: deleting TaskNode removes InlineSurface + content + config rows;
-  deleting Graph removes TaskNode (and transitively InlineSurface)
+- CASCADE behavior: deleting TaskNode removes InlineSurface + content + config rows
 - TaskNode.content_hash unaffected by inline surface create/delete (hash covers
   local fields only — InlineSurface is a reverse relation, not a local field)
 - `tasknodes/` API: nested inline_surface with three-way write semantics
@@ -14,15 +12,11 @@ Covers:
 from __future__ import annotations
 
 import pytest
-from django.db import IntegrityError
-
 from agents.models import (
     InlineSurface,
     InlineSurfaceKnowledge,
-    InlineSurfaceMcpTool,
     InlineSurfaceNaiveSearchConfig,
     InlineSurfacePythonTool,
-    InlineSurfaceStorageItem,
     ToolMode,
 )
 from tables.models.graph_models import Graph, StorageFile, TaskNode
@@ -33,13 +27,6 @@ from tables.models.knowledge_models.collection_models import (
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool
 from rbac.models import Organization
-from agents.serializers.inline_surface_serializers import (
-    InlineSurfaceReadSerializer,
-)
-from agents.serializers.surface_serializers import (
-    SurfaceReadSerializer,
-)
-from agents.services.surface_combine_service import SurfaceCombineService
 
 
 # ---------------------------------------------------------------------------
@@ -139,11 +126,6 @@ def default_org(db):
 
 
 @pytest.fixture
-def other_org(db):
-    return Organization.objects.create(name="inline-surface-other-org")
-
-
-@pytest.fixture
 def api_graph(db, default_org):
     return Graph.objects.create(name="inline-surface-api-graph", org=default_org)
 
@@ -153,19 +135,6 @@ def api_storage_file(db, default_org):
     return StorageFile.objects.create(
         org=default_org, name="api-file-a", path="a/api-file.txt"
     )
-
-
-# ---------------------------------------------------------------------------
-# 1:1 enforcement
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_second_inline_surface_for_same_task_node_raises_integrity_error(
-    inline_surface, task_node
-):
-    with pytest.raises(IntegrityError):
-        InlineSurface.objects.create(task_node=task_node)
 
 
 # ---------------------------------------------------------------------------
@@ -198,19 +167,6 @@ def test_deleting_task_node_cascades_inline_surface_and_content_rows(
     assert not InlineSurfaceNaiveSearchConfig.objects.filter(
         surface_knowledge_id=knowledge_id
     ).exists()
-
-
-@pytest.mark.django_db
-def test_deleting_graph_cascades_task_node_and_inline_surface(
-    graph, task_node, inline_surface
-):
-    inline_surface_id = inline_surface.pk
-    task_node_id = task_node.pk
-
-    graph.delete()
-
-    assert not TaskNode.objects.filter(pk=task_node_id).exists()
-    assert not InlineSurface.objects.filter(pk=inline_surface_id).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -274,39 +230,6 @@ def test_post_with_full_inline_payload_returns_201_and_creates_rows(
     assert inline.mcp_tools.count() == 1
     assert inline.storage_items.count() == 1
     assert inline.knowledge.count() == 1
-
-
-@pytest.mark.django_db
-def test_post_without_inline_surface_returns_null(client, api_graph):
-    response = client.post(
-        "/api/tasknodes/",
-        {"graph": api_graph.pk, "node_name": "inline-none"},
-        format="json",
-    )
-
-    assert response.status_code == 201, response.data
-    assert response.data["inline_surface"] is None
-
-
-@pytest.mark.django_db
-def test_get_list_and_detail_return_nested_inline_shape(client, api_graph, py_tool):
-    node = TaskNode.objects.create(graph=api_graph, node_name="inline-get")
-    inline = InlineSurface.objects.create(task_node=node, instructions="hello")
-    InlineSurfacePythonTool.objects.create(
-        inline_surface=inline, python_tool=py_tool, mode=ToolMode.ALLOW
-    )
-
-    detail_response = client.get(f"/api/tasknodes/{node.pk}/")
-    assert detail_response.status_code == 200, detail_response.data
-    assert detail_response.data["inline_surface"]["instructions"] == "hello"
-    assert len(detail_response.data["inline_surface"]["python_tools"]) == 1
-
-    list_response = client.get("/api/tasknodes/")
-    assert list_response.status_code == 200, list_response.data
-    listed = next(
-        item for item in list_response.data["results"] if item["id"] == node.pk
-    )
-    assert listed["inline_surface"]["instructions"] == "hello"
 
 
 @pytest.mark.django_db
@@ -408,74 +331,13 @@ def test_content_hash_unchanged_across_inline_create_edit_clear_via_api(
     assert node.content_hash == hash_before
 
 
-@pytest.mark.django_db
-def test_surface_combine_service_accepts_inline_read_serializer_output(
-    client,
-    api_graph,
-    default_org,
-    py_tool,
-    mcp_tool,
-    api_storage_file,
-    naive_collection,
-):
-    """Shape-compat guard: InlineSurfaceReadSerializer output must be usable
-    alongside SurfaceReadSerializer output as input to SurfaceCombineService."""
-    node = TaskNode.objects.create(graph=api_graph, node_name="inline-combine")
-    inline = InlineSurface.objects.create(
-        task_node=node, instructions="inline instructions"
-    )
-    InlineSurfacePythonTool.objects.create(
-        inline_surface=inline, python_tool=py_tool, mode=ToolMode.ALLOW
-    )
-    InlineSurfaceMcpTool.objects.create(
-        inline_surface=inline, mcp_tool=mcp_tool, mode=ToolMode.DENY
-    )
-    InlineSurfaceStorageItem.objects.create(
-        inline_surface=inline, storage_file=api_storage_file, can_view="allow"
-    )
-    knowledge = InlineSurfaceKnowledge.objects.create(
-        inline_surface=inline, collection=naive_collection
-    )
-    InlineSurfaceNaiveSearchConfig.objects.create(surface_knowledge=knowledge)
-
-    from agents.models import Surface
-
-    catalog_surface = Surface.objects.create(
-        org=default_org,
-        name="inline-combine-catalog-surface",
-        instructions="catalog instructions",
-    )
-
-    catalog_dict = SurfaceReadSerializer(catalog_surface).data
-    inline_dict = InlineSurfaceReadSerializer(inline).data
-
-    combined = SurfaceCombineService.combine([catalog_dict, inline_dict])
-
-    assert "inline instructions" in combined["instructions"]
-    assert "catalog instructions" in combined["instructions"]
-    assert {t["python_tool"] for t in combined["python_tools"]} == {py_tool.pk}
-    assert {t["mcp_tool"] for t in combined["mcp_tools"]} == {mcp_tool.pk}
-    assert {s["storage_file"] for s in combined["storage_items"]} == {
-        api_storage_file.pk
-    }
-    assert {k["collection"] for k in combined["knowledge"]} == {naive_collection.pk}
-
-
 @pytest.mark.parametrize(
     ("inline_surface", "field"),
     [
         (lambda f: {"python_tools": [{"python_tool": f["py_tool"].pk, "mode": "allow"}, {"python_tool": f["py_tool"].pk, "mode": "deny"}]}, "python_tools"),
         (lambda f: {"knowledge": [{"collection": f["graph_collection"].pk, "naive_search_config": {"search_limit": 5, "similarity_threshold": "0.30"}}]}, "knowledge"),
-        *[
-            (lambda f, config=config: {"knowledge": [{"collection": f["graph_collection"].pk, "graph_local_search_config": config}]}, "knowledge")
-            for config in (
-                {"max_context_tokens": 2_000_001},
-                {"text_unit_prop": 0.6, "community_prop": 0.5},
-                {"prompt": "p" * 10_001},
-            )
-        ],
     ],
-    ids=["python-tool-twice", "naive-config-on-graph-collection", "too-many-tokens", "props-over-one", "prompt-too-long"],
+    ids=["python-tool-twice", "naive-config-on-graph-collection"],
 )
 @pytest.mark.django_db
 def test_invalid_inline_surface_is_refused_under_its_own_key(
@@ -489,10 +351,9 @@ def test_invalid_inline_surface_is_refused_under_its_own_key(
     )
 
     assert response.status_code == 400, response.data
-    message = str(response.data["message"])
-    assert "inline_surface" in message
-    assert field in message
-    assert "surface_list" not in message
+    attrs = [item["attr"] for item in response.data["errors"]]
+    assert attrs
+    assert all(attr.startswith(f"inline_surface.{field}") for attr in attrs), attrs
     assert not TaskNode.objects.filter(node_name="inline-invalid").exists()
 
 

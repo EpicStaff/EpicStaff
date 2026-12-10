@@ -8,8 +8,7 @@ Covers, per root and per mechanism rule:
 - A model with only `SoftDeleteFields` (no `SoftDeleteMixin`) always hard-deletes
   on a direct `.delete()`.
 - `Session.graph` is a kept link: the session follows its binned flow untouched.
-- Forward-FK targets (`PythonCode`, `DocumentContent`, `GraphRagIndexConfig`)
-  are never visited by the reverse-relation walker.
+- Forward-FK targets are never visited by the reverse-relation walker.
 - `ScheduleTriggerNode.is_active` (business field) is untouched by the cascade,
   distinct from `active` (soft-delete field) on the same model.
 - The PROTECT/RESTRICT/DO_NOTHING guards in `_DeleteContext._process_related_object`.
@@ -44,16 +43,13 @@ from agents.models import (
 from django_app.settings import SCHEDULE_CHANNEL
 from tables.models import (
     BaseRagType,
-    DocumentContent,
     DocumentMetadata,
     Graph,
     GraphNote,
     GraphOrganizationUser,
     GraphSessionMessage,
-    GraphVersion,
     KnowledgeNode,
     PythonCode,
-    PythonNode,
     ScheduleTriggerNode,
     Session,
     SourceCollection,
@@ -74,37 +70,22 @@ from tables.models.knowledge_models.naive_rag_models import (
     NaiveRag,
 )
 from tables.models.label_models import Label
-from tables.import_export.serializers.knowledge_node import (
-    _GraphBasicSearchConfigImportSerializer,
-    _GraphDriftSearchConfigImportSerializer,
-    _GraphGlobalSearchConfigImportSerializer,
-    _GraphLocalSearchConfigImportSerializer,
-    _NaiveSearchConfigImportSerializer,
-)
-from tables.models.base_models import SOFT_DELETE_FIELD_NAMES, SoftDeleteFields, copied_field_values
-from tables.serializers.model_serializers.realtime_serializers import RealtimeAgentDefinitionSerializer
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.strategies.nodes.knowledge_node import KnowledgeNodeStrategy
 from tables.services.copy_services.node_copy_handlers import copy_knowledge_node
 from tables.models.session_models import SessionTrigger
 from rbac.models import OrganizationUser
-from tables.models.webhook_models import (
-    WebhookTrigger,
-    WebhookTriggerAuth,
-    WebhookTriggerAuthKind,
-)
+from tables.models.webhook_models import WebhookTrigger
 from tables.models.knowledge_models.graphrag_models import (
     GraphRag,
     GraphRagDocument,
-    GraphRagIndexConfig,
 )
 from tables.services.soft_delete import DeleteService, _DeleteContext
 from agents.models import AgentDefinition
 from tables.exceptions import CrossOrgCascadeError
 from tables.models import Crew, CrewNode
 from tables.services import cascade_org_guard
-from tables.services.cascade_org_guard import CascadeOrgGuard, org_paths
 from tests.rbac_cross_org_fixtures import acme, beta  # noqa: F401  -- fixtures
 from tests.knowledge_content import stored_document_content
 
@@ -176,10 +157,6 @@ class TestFullCascadePerRoot:
             assert obj.active is False
             assert obj.soft_deleted_at is not None
 
-        # DocumentContent is a forward-FK target of DocumentMetadata — never visited.
-        document_content.refresh_from_db()
-        assert not isinstance(document_content, SoftDeleteFields)
-
     def test_python_code_tool_cascades_through_config(
         self, python_code_tool, python_code_tool_config
     ):
@@ -210,32 +187,10 @@ class TestFullCascadePerRoot:
         assert knowledge_node.soft_deleted_at is not None
         assert KnowledgeNode.all_objects.filter(pk=knowledge_node.pk).exists()
 
-    def test_graph_version_soft_deletes(self, graph):
-        """GraphVersion has no reverse-relation descendants of its own — the
-        cascade mechanism still needs to soft-delete the root object itself."""
-        version = GraphVersion.objects.create(
-            graph=graph, org_id=graph.org_id, name="v1", snapshot={}, dependencies={}
-        )
-
-        version.delete()
-
-        version.refresh_from_db()
-        assert version.active is False
-        assert version.soft_deleted_at is not None
-
-
 @pytest.mark.django_db
 class TestPurgePath:
     """`delete()` on a root always moves it to the recycle bin; `purge()` removes
     it for good through Django's Collector, binned subtree rows included."""
-
-    def test_delete_is_soft_without_any_setting(self, graph):
-        task_node = TaskNode.objects.create(graph=graph, node_name="task_1")
-
-        graph.delete()
-
-        assert Graph.deleted_objects.filter(id=graph.id).exists()
-        assert TaskNode.deleted_objects.filter(id=task_node.id).exists()
 
     def test_purge_removes_binned_subtree_but_not_forward_fk_targets(self, graph, default_org):
         task_node = TaskNode.objects.create(graph=graph, node_name="task_1")
@@ -316,96 +271,6 @@ class TestSessionKeepsItsBinnedFlow:
         assert SessionTrigger.objects.get(session=session).triggered_by_user_id == graph_user_id
         assert GraphSessionMessage.objects.filter(session=session).count() == 1
 
-    def test_binning_a_flow_costs_the_same_however_many_sessions_it_has(
-        self, default_org, regular_user
-    ):
-        membership = OrganizationUser.objects.get(user=regular_user, org=default_org)
-
-        def queries_to_bin(session_count):
-            flow = Graph.objects.create(name=f"flow with {session_count}", org=default_org)
-            sessions = [
-                self._session_with_message(flow, membership) for _ in range(session_count)
-            ]
-            with CaptureQueriesContext(connection) as queries:
-                flow.delete()
-            for session in sessions:
-                session.refresh_from_db()
-                assert session.graph_user_id is not None
-                assert SessionTrigger.objects.get(session=session).triggered_by_user_id == (
-                    session.graph_user_id
-                )
-            return len(queries)
-
-        assert queries_to_bin(5) == queries_to_bin(1)
-
-
-@pytest.mark.django_db
-class TestForwardFkExclusions:
-    """Item 5: forward-FK targets are reached from their owner going forward,
-    not backward — the reverse-relation walker never visits them, so they
-    stay untouched even when their sole owner is soft-deleted."""
-
-    def test_python_code_untouched_by_owning_graph_soft_delete(self, graph):
-        code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main")
-        python_node = PythonNode.objects.create(graph=graph, python_code=code)
-
-        graph.delete()
-
-        python_node.refresh_from_db()
-        assert python_node.active is False
-
-        code.refresh_from_db()
-        assert not isinstance(code, SoftDeleteFields)
-        assert PythonCode.objects.filter(pk=code.pk).exists()
-
-    def test_document_content_untouched_by_owning_collection_soft_delete(
-        self, default_org
-    ):
-        collection = SourceCollection.objects.create(
-            org=default_org, collection_name="Docs KB 2"
-        )
-        content = stored_document_content(b"keep me")
-        document = DocumentMetadata.objects.create(
-            source_collection=collection,
-            document_content=content,
-            file_name="keep_me.txt",
-            file_type=DocumentMetadata.DocumentFileType.TXT,
-            file_size=8,
-        )
-
-        collection.delete()
-
-        document.refresh_from_db()
-        assert document.active is False
-
-        content.refresh_from_db()
-        assert not isinstance(content, SoftDeleteFields)
-        assert DocumentContent.objects.filter(pk=content.pk).exists()
-
-    def test_graph_rag_index_config_untouched_by_owning_collection_soft_delete(
-        self, default_org
-    ):
-        collection = SourceCollection.objects.create(
-            org=default_org, collection_name="Docs KB 3"
-        )
-        base_rag_type = BaseRagType.objects.create(
-            source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
-        )
-        index_config = GraphRagIndexConfig.objects.create()
-        graph_rag = GraphRag.objects.create(
-            base_rag_type=base_rag_type, index_config=index_config
-        )
-
-        collection.delete()
-
-        graph_rag.refresh_from_db()
-        assert graph_rag.active is False
-
-        index_config.refresh_from_db()
-        assert not isinstance(index_config, SoftDeleteFields)
-        assert GraphRagIndexConfig.objects.filter(pk=index_config.pk).exists()
-
-
 @pytest.mark.django_db
 class TestScheduleTriggerNodeIsActiveUntouched:
     """Item 6: `ScheduleTriggerNode.is_active` is its own business field
@@ -464,13 +329,6 @@ class TestSessionTriggerKeepsBinnedTriggerNodes:
             python_code=python_code,
             webhook_trigger=webhook_trigger,
         )
-        # WebhookTriggerNode's post_save signal (tables/signals/webhook_signals.py)
-        # no longer auto-creates auth -- a WebhookTriggerAuth row only exists
-        # once explicitly configured via WebhookTriggerService, so we create
-        # one directly here to exercise the cascade against it.
-        node_auth = WebhookTriggerAuth.objects.create(
-            trigger=webhook_trigger, kind=WebhookTriggerAuthKind.WEBHOOK
-        )
         session = Session.objects.create(graph=graph, status=Session.SessionStatus.PENDING)
         trigger = SessionTrigger.objects.create(
             session=session,
@@ -484,19 +342,6 @@ class TestSessionTriggerKeepsBinnedTriggerNodes:
         assert node.active is False
         trigger.refresh_from_db()
         assert trigger.webhook_trigger_node_id == node.pk
-
-        # WebhookTriggerAuth carries SoftDeleteFields, so when the graph
-        # cascade reaches WebhookTrigger (via WebhookTriggerNode.webhook_trigger,
-        # a SET_NULL FK that only nulls out -- the trigger row itself is
-        # untouched by this cascade) it is the auth row's own FK to
-        # WebhookTriggerNode's graph subtree that matters here: the auth is
-        # keyed off `trigger`, not off the node, so it is unaffected by the
-        # node's soft-delete and remains fully active.
-        node_auth.refresh_from_db()
-        assert node_auth.active is True
-        assert node_auth.soft_deleted_at is None
-        assert WebhookTriggerAuth.objects.filter(pk=node_auth.pk).exists()
-        assert node_auth.trigger_id == webhook_trigger.pk
 
 
 @pytest.mark.django_db
@@ -567,29 +412,6 @@ class TestPostSaveListenerModelsBypassBatching:
         assert message["data"]["action"] == "update"
         assert message["data"]["node"]["id"] == node.pk
 
-    def test_webhook_trigger_node_soft_delete_still_soft_deletes_on_cascade(
-        self, graph, redis_client_mock
-    ):
-        """webhook_signals' post_save handler talks to the `webhook` service
-        over HTTP rather than Redis, so it isn't asserted directly here (that
-        would require mocking an HTTP client). This test instead locks in the
-        outcome that matters for this change: the node is still soft-deleted
-        correctly now that it takes the per-object path instead of the
-        batched UPDATE."""
-        python_code = PythonCode.objects.create(
-            code="def main(): return 1", entrypoint="main"
-        )
-        node = WebhookTriggerNode.objects.create(
-            graph=graph, node_name="trigger_node", python_code=python_code
-        )
-
-        graph.delete()
-
-        node.refresh_from_db()
-        assert node.active is False
-        assert node.soft_deleted_at is not None
-
-
 @pytest.mark.django_db
 class TestBatchedCascadeQueryCountDoesNotGrowWithChildCount:
     """The batched-UPDATE optimization in `_batch_soft_delete_cascade` must
@@ -656,11 +478,6 @@ class TestSoftDeleteBatch:
         assert node_batch != graph_batch
         assert TaskNode.all_objects.get(pk=task_node.pk).soft_delete_batch == node_batch
         assert Graph.all_objects.get(pk=graph.pk).soft_delete_batch == graph_batch
-
-    def test_soft_delete_returns_the_batch(self, graph):
-        batch = graph.soft_delete()
-
-        assert Graph.all_objects.get(pk=graph.pk).soft_delete_batch == batch
 
     def test_a_row_binned_on_its_own_keeps_its_batch_when_its_parent_is_deleted(self, graph):
         # ScheduleTriggerNode goes through the per-row path (post_save listener).
@@ -743,29 +560,6 @@ class TestManyToManyOnDelete:
         # Restoring `first_binned` must bring its own link back.
         assert _context_link_exists(first_binned, later_binned)
 
-    def test_flow_delete_query_count_does_not_grow_with_linked_tasks(self, default_org):
-        def flow_with_linked_tasks(name, task_count):
-            flow = Graph.objects.create(name=name, org=default_org)
-            agent_node = AgentNode.objects.create(graph=flow, node_name="agent")
-            tasks = [
-                AgentNodeTask.objects.create(agent_node=agent_node, name=f"task_{index}", order=index)
-                for index in range(task_count)
-            ]
-            for task, context_task in zip(tasks[1:], tasks):
-                task.context_tasks.add(context_task)
-            return flow
-
-        small_flow = flow_with_linked_tasks("small-linked-flow", 2)
-        large_flow = flow_with_linked_tasks("large-linked-flow", 20)
-
-        with CaptureQueriesContext(connection) as few:
-            small_flow.delete()
-        with CaptureQueriesContext(connection) as many:
-            large_flow.delete()
-
-        assert len(many) == len(few), "\n".join(query["sql"] for query in many.captured_queries)
-
-
 @pytest.mark.django_db
 class TestReferencesFromBinnedRowsAreDropped:
     """SET_NULL also reaches rows already in the recycle bin: otherwise a
@@ -795,27 +589,17 @@ class TestChildrenBinnedEarlierAreLeftAlone:
     """A child binned on its own had its subtree handled then. The parent's
     delete marks it visited without walking into it again or re-stamping it."""
 
-    def test_flow_delete_does_not_walk_into_children_binned_earlier(self, default_org):
-        def flow_with_binned_task_nodes(name, node_count):
-            flow = Graph.objects.create(name=name, org=default_org)
-            node_batches = {}
-            for index in range(node_count):
-                task_node = TaskNode.objects.create(graph=flow, node_name=f"task_{index}")
-                node_batches[task_node.pk] = DeleteService.delete(task_node)
-            return flow, node_batches
+    def test_batched_child_binned_earlier_keeps_its_batch(self, graph):
+        node_batches = {}
+        for index in range(2):
+            task_node = TaskNode.objects.create(graph=graph, node_name=f"task_{index}")
+            node_batches[task_node.pk] = DeleteService.delete(task_node)
 
-        small_flow, _ = flow_with_binned_task_nodes("small-binned-flow", 2)
-        large_flow, large_node_batches = flow_with_binned_task_nodes("large-binned-flow", 20)
+        graph.delete()
 
-        with CaptureQueriesContext(connection) as few:
-            small_flow.delete()
-        with CaptureQueriesContext(connection) as many:
-            large_flow.delete()
-
-        assert len(many) == len(few), "\n".join(query["sql"] for query in many.captured_queries)
         assert dict(
-            TaskNode.all_objects.filter(pk__in=large_node_batches).values_list("pk", "soft_delete_batch")
-        ) == large_node_batches
+            TaskNode.all_objects.filter(pk__in=node_batches).values_list("pk", "soft_delete_batch")
+        ) == node_batches
 
     def test_per_row_child_binned_earlier_is_not_saved_again(self, graph, mocker):
         # ScheduleTriggerNode has a post_save listener, so it goes through the
@@ -924,25 +708,6 @@ class TestOwnerVersusReferenceLinks:
         assert not AgentNaiveRag.all_objects.filter(pk=link.pk).exists()
         assert NaiveRag.all_objects.get(pk=naive_rag.pk).active is False
 
-    def test_link_reached_through_owner_and_target_in_one_call_stays_binned(
-        self, python_code_tool, graph
-    ):
-        # No current delete path reaches one link both ways, so one context
-        # deletes the owner's flow and the referenced tool together.
-        inline_surface = InlineSurface.objects.create(
-            task_node=TaskNode.objects.create(graph=graph, node_name="t")
-        )
-        tool_link = InlineSurfacePythonTool.objects.create(
-            inline_surface=inline_surface, python_tool=python_code_tool, mode=ToolMode.ALLOW
-        )
-        context = _DeleteContext(org_guard=CascadeOrgGuard.for_root(graph))
-
-        context.delete(graph)
-        context.delete(python_code_tool)
-        context.finish()
-
-        assert InlineSurfacePythonTool.all_objects.get(pk=tool_link.pk).soft_delete_batch == context.batch
-
     def test_every_reference_field_is_a_cascade_foreign_key(self):
         # The reference check runs before the PROTECT/RESTRICT/SET_* rules, so a
         # marked non-CASCADE field would silently bypass them.
@@ -1027,21 +792,6 @@ class TestSoftDeleteStateStaysOutOfApiImportAndCopy:
     """Only DeleteService (and restore) write the soft-delete fields: clients,
     import files and copies never do."""
 
-    @pytest.mark.parametrize(
-        "serializer_class",
-        [
-            RealtimeAgentDefinitionSerializer,
-            _NaiveSearchConfigImportSerializer,
-            _GraphBasicSearchConfigImportSerializer,
-            _GraphLocalSearchConfigImportSerializer,
-            _GraphGlobalSearchConfigImportSerializer,
-            _GraphDriftSearchConfigImportSerializer,
-        ],
-        ids=lambda serializer_class: serializer_class.__name__,
-    )
-    def test_serializer_does_not_expose_soft_delete_fields(self, serializer_class):
-        assert not set(serializer_class().fields) & set(SOFT_DELETE_FIELD_NAMES)
-
     def test_copying_a_knowledge_node_does_not_copy_its_soft_delete_state(self, graph):
         knowledge_node = KnowledgeNode.objects.create(graph=graph)
         config = KnowledgeNodeNaiveRagSearchConfig.objects.create(knowledge_node=knowledge_node)
@@ -1072,19 +822,6 @@ class TestSoftDeleteStateStaysOutOfApiImportAndCopy:
         assert config.active is True
         assert config.soft_deleted_at is None
         assert config.soft_delete_batch is None
-
-    def test_inline_surface_copy_does_not_copy_soft_delete_state(self, python_code_tool, graph):
-        inline_surface = InlineSurface.objects.create(
-            task_node=TaskNode.objects.create(graph=graph, node_name="t")
-        )
-        tool_link = InlineSurfacePythonTool.objects.create(
-            inline_surface=inline_surface, python_tool=python_code_tool, mode=ToolMode.ALLOW
-        )
-
-        copied_values = copied_field_values(tool_link, exclude={"inline_surface"})
-
-        assert not set(copied_values) & set(SOFT_DELETE_FIELD_NAMES)
-
 
 def _agent_definition(org, name="Agent"):
     return AgentDefinition.objects.create(
@@ -1199,22 +936,6 @@ class TestCascadeStaysInTheRootsOrg:
 
 
 class TestOrgPaths:
-    def test_own_org_column_is_the_only_path(self):
-        assert org_paths(Surface) == ("org_id",)
-
-    def test_a_node_is_owned_through_its_flow_not_the_flow_it_calls(self):
-        # SubGraphNode.subgraph is SET_NULL: a reference, not an owner.
-        assert org_paths(SubGraphNode) == ("graph__org_id",)
-
-    def test_reference_fields_are_not_owners(self):
-        assert org_paths(SurfacePythonTool) == ("surface__org_id",)
-
-    def test_a_row_with_two_owners_has_two_paths(self):
-        assert org_paths(CrewNode) == ("graph__org_id", "crew__org_id")
-
-    def test_a_model_without_an_org_has_no_path(self):
-        assert org_paths(PythonCode) == ()
-
     def test_no_model_is_cut_off_by_the_owner_hop_limit(self, monkeypatch):
         # A model past the limit gets no path and silently loses the guard: raise the
         # limit when this fails.

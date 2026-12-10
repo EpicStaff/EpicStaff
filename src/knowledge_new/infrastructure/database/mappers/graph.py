@@ -10,8 +10,9 @@ from graphrag.config.models.graph_rag_config import GraphRagConfig
 from graphrag.config.models.reporting_config import ReportingConfig
 from graphrag_cache import CacheConfig
 from graphrag_chunking.chunking_config import ChunkingConfig as GraphRagChunkingConfig
-from graphrag_llm.config import ModelConfig
+from graphrag_llm.config import ModelConfig, RetryConfig
 from graphrag_storage import StorageConfig
+from infrastructure.database.mappers.stored_failure import stored_error_message
 from infrastructure.database.models import EmbeddingConfig as ORMEmbeddingConfig
 from infrastructure.database.models import (
     GraphRag,
@@ -48,6 +49,8 @@ def _model_config_awaiting_request(provider: str, model: str) -> ModelConfig:
         model=model,
         api_key=_SET_BY_REQUEST,
         api_base=_SET_BY_REQUEST,
+        # graphrag_llm builds no retrier without a retry config, and one 429 fails indexing.
+        retry=RetryConfig(type="exponential_backoff"),
     )
 
 
@@ -112,6 +115,7 @@ def graph_rag_orm_to_rag(orm_rag: GraphRag) -> Rag:
         error_message=orm_rag.error_message,
         outdated_reasons=orm_rag.outdated_reasons or {},
         slot=orm_rag.slot,
+        indexed_at=orm_rag.indexed_at,
     )
 
 
@@ -164,9 +168,10 @@ def graph_rag_update_values(rag: Rag) -> dict:
     return {
         "rag_status": rag.status,
         "indexing_document_config_ids": list(rag.indexing_document_ids),
-        "error_message": rag.error_message,
+        "error_message": stored_error_message(rag),
         "outdated_reasons": rag.outdated_reasons or {},
         "slot": rag.slot,
+        "indexed_at": rag.indexed_at,
     }
 
 

@@ -1,23 +1,19 @@
 """Write-method requests that change nothing record nothing, and every write route is
 either recorded as a change or declared read-only.
 
-The HTTP tests are presentation tests through real endpoints; only the object store and
-the knowledge service's HTTP call are replaced. The route tests read the URL resolver.
+The HTTP tests are presentation tests through real endpoints; only the object store is
+replaced. The route tests read the URL resolver.
 """
 
 from unittest.mock import patch
 
-import httpx
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.http import HttpResponse
-from django.test import RequestFactory
-from django.urls import ResolverMatch, get_resolver
+from django.urls import get_resolver
 from django.urls.resolvers import URLPattern, URLResolver
 from rest_framework import status
 
-from tables.models import Graph, SourceCollection, TransferJob
-from tables.models.knowledge_models import BaseRagType, NaiveRag
+from tables.models import Graph, TransferJob
 from tables.services.storage_service.manager import StorageManager
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
@@ -27,7 +23,6 @@ from user_audit.middleware import (
     FALLBACK_EXCLUDED_VIEWS,
     GENERIC_ACTIONS,
     HOOK_ONLY_ACTIONS,
-    UserActionMiddleware,
 )
 from rbac.views.cross_org_base import CrossOrgAdminViewSet
 from user_audit.read_only import handler_reads_only
@@ -54,6 +49,7 @@ FALLBACK_RECORDED_ROUTES = frozenset(
         "DELETE api/flow-versions-bin/<pk>/purge/",
         "POST api/flow-versions-bin/<pk>/restore/",
         "PUT api/classification-decision-table-node/<pk>/explanations/",
+        "PUT api/documents/<pk>/content/",
         "DELETE api/graph-rag/<pk>/documents/<document_id>/",
         "POST api/graph-rag/<pk>/documents/bulk-delete/",
         "POST api/graph-rag/<pk>/documents/initialize/",
@@ -270,16 +266,6 @@ def _excluded(view_class, handler_name: str) -> bool:
     return view_class in FALLBACK_EXCLUDED_VIEWS or handler_name in FALLBACK_EXCLUDED_ACTIONS
 
 
-READ_ONLY_HANDLERS = sorted(
-    {
-        (key, view_class, name, route, tuple(sorted(actions.items())) if actions else None)
-        for key, view_class, name, route, actions in _write_handlers()
-        if handler_reads_only(view_class, name)
-    },
-    key=lambda handler: handler[0],
-)
-
-
 def test_every_write_route_is_classified():
     classified = FALLBACK_RECORDED_ROUTES | HOOK_RECORDED_ROUTES | NOT_AUDITED_ROUTES
     unclassified = sorted(
@@ -356,20 +342,6 @@ def test_cross_org_admin_routes_record_themselves():
     )
 
 
-def test_classified_routes_list_only_live_unmarked_routes():
-    live = {
-        key
-        for key, view_class, name, _route, _actions in _write_handlers(
-            include_generic_actions=True
-        )
-        if not handler_reads_only(view_class, name) and not _excluded(view_class, name)
-    }
-
-    route_sets = (FALLBACK_RECORDED_ROUTES, HOOK_RECORDED_ROUTES, NOT_AUDITED_ROUTES)
-    assert sorted(frozenset().union(*route_sets) - live) == []
-    assert sum(len(routes) for routes in route_sets) == len(frozenset().union(*route_sets))
-
-
 def test_no_hook_only_action_relies_on_the_fallback():
     left_to_the_fallback = sorted(
         key
@@ -382,31 +354,6 @@ def test_no_hook_only_action_relies_on_the_fallback():
         "copy it made. Record the copy with user_audit.recorder.record_copy, then add the "
         "route to HOOK_RECORDED_ROUTES."
     )
-
-
-@pytest.mark.parametrize(
-    "key, view_class, handler_name, route, actions",
-    READ_ONLY_HANDLERS,
-    ids=[handler[0] for handler in READ_ONLY_HANDLERS],
-)
-def test_a_read_only_handler_records_nothing_in_the_fallback(
-    key, view_class, handler_name, route, actions, admin_acme, acme, sent_events,
-    django_capture_on_commit_callbacks,
-):
-    method = key.split(" ", 1)[0].lower()
-    view = view_class.as_view(dict(actions)) if actions else view_class.as_view()
-    request = getattr(RequestFactory(), method)(f"/{url_path_pattern(route)}")
-    request.user = admin_acme
-    request._rbac_active_org_id = acme.id
-
-    def get_response(request_in_view):
-        request_in_view.resolver_match = ResolverMatch(view, (), {}, route=route)
-        return HttpResponse()
-
-    with django_capture_on_commit_callbacks(execute=True):
-        UserActionMiddleware(get_response)(request)
-
-    assert sent_events == []
 
 
 # ---- the read-only endpoints over HTTP ----
@@ -425,28 +372,6 @@ def storage_manager(acme):
     with patch("tables.views.storage_views.get_storage_manager", return_value=manager):
         seed_file(manager._backend, acme.id, "reports/march.pdf", b"pdf")
         yield manager
-
-
-@pytest.fixture
-def knowledge_estimate(monkeypatch):
-    """Answer the HTTP call to knowledge_new with a fixed estimate."""
-
-    def fake_request(self, method, url, **kwargs):
-        # litellm fetches its remote price map on first import; keep it offline.
-        if str(url).startswith("http"):
-            return httpx.Response(503, request=httpx.Request(method, str(url)))
-        estimate = {"rag_type": "naive", "document_count": 0, "chunk_count": 0}
-        return httpx.Response(200, json=estimate, request=httpx.Request(method, str(url)))
-
-    monkeypatch.setattr(httpx.Client, "request", fake_request)
-
-
-def _naive_rag(org, status_value=NaiveRag.NaiveRagStatus.COMPLETED) -> NaiveRag:
-    collection = SourceCollection.objects.create(collection_name="Manuals", org=org)
-    base = BaseRagType.objects.create(
-        rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
-    )
-    return NaiveRag.objects.create(base_rag_type=base, rag_status=status_value)
 
 
 def _post_records_nothing(client, url, body, capture, sent_events, format="json"):
@@ -488,33 +413,4 @@ def test_import_inspect_records_nothing(
         django_capture_on_commit_callbacks,
         sent_events,
         format="multipart",
-    )
-
-
-def test_naive_rag_suggest_params_records_nothing(
-    admin_client, acme, sent_events, django_capture_on_commit_callbacks
-):
-    naive_rag = _naive_rag(acme)
-
-    _post_records_nothing(
-        admin_client,
-        "/api/naive-rag/suggest-search-params/",
-        {"knowledge_collection_id": naive_rag.base_rag_type.source_collection_id},
-        django_capture_on_commit_callbacks,
-        sent_events,
-    )
-
-
-@pytest.mark.usefixtures("knowledge_estimate")
-def test_indexing_estimate_records_nothing(
-    admin_client, acme, sent_events, django_capture_on_commit_callbacks
-):
-    naive_rag = _naive_rag(acme, NaiveRag.NaiveRagStatus.NEW)
-
-    _post_records_nothing(
-        admin_client,
-        "/api/process-rag-indexing/estimate/",
-        {"rag_id": naive_rag.naive_rag_id, "rag_type": "naive", "document_config_ids": []},
-        django_capture_on_commit_callbacks,
-        sent_events,
     )

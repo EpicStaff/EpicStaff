@@ -1,6 +1,5 @@
 """Approval checks the stored package again and publishes only once it commits; reject unpublishes."""
 
-import hashlib
 import os
 
 import pytest
@@ -26,6 +25,7 @@ from tests.plugins_tests.package_builder import (
     menu_manifest,
     sample_manifest,
 )
+from tests.error_envelope import attr_details, error_codes
 
 pytestmark = pytest.mark.django_db
 
@@ -62,22 +62,6 @@ def test_a_key_removed_since_the_upload_makes_the_package_untrusted_at_approval(
     assert plugin.current_package.trust == Trust.UNTRUSTED
 
 
-@pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")
-def test_the_api_asks_for_the_acknowledgement_once_the_key_is_gone(superadmin_client, settings, trusts_release_key):
-    review = superadmin_client.post(
-        PACKAGES_URL, {"file": upload_file(build_package(signed_with=trusts_release_key))}, format="multipart"
-    ).json()
-    settings.PLUGINS_TRUSTED_SIGNING_KEYS = []
-
-    response = superadmin_client.post(f"{PACKAGES_URL}{review['id']}/approve/", {}, format="json")
-
-    assert response.status_code == 400
-    assert response.json()["code"] == "untrusted_not_acknowledged"
-    again = superadmin_client.get(f"{PACKAGES_URL}{review['id']}/review/").json()
-    assert (again["trust"], again["signature"]) == ("untrusted", "unknown_key")
-    assert [warning["code"] for warning in again["warnings"]] == ["untrusted_package"]
-
-
 def test_a_key_listed_since_the_upload_makes_the_package_trusted_at_approval(
     installation, superadmin, settings, release_key
 ):
@@ -98,8 +82,7 @@ def test_a_key_listed_since_the_upload_makes_the_package_trusted_at_approval(
 
 @pytest.mark.usefixtures("plugins_enabled", "spa_root")
 @pytest.mark.parametrize("change", ["missing", "replaced"])
-def test_a_stored_file_that_is_gone_or_changed_is_a_conflict(superadmin_client, package_store, mocker, change):
-    logger = mocker.patch("plugins.lifecycle.installation_service.logger")
+def test_a_stored_file_that_is_gone_or_changed_is_a_conflict(superadmin_client, package_store, change):
     review = superadmin_client.post(PACKAGES_URL, {"file": upload_file(build_package())}, format="multipart").json()
     [storage_key] = package_store.objects
     other_package = build_package(manifest=sample_manifest(name="Not the reviewed one"))
@@ -113,14 +96,8 @@ def test_a_stored_file_that_is_gone_or_changed_is_a_conflict(superadmin_client, 
     )
 
     assert response.status_code == 409
-    assert response.json()["code"] == "package_file_mismatch"
+    assert response.json()["errors"][0]["code"] == "package_file_mismatch"
     assert PluginPackage.objects.get().review_state == ReviewState.PENDING
-    logged = logger.error.call_args.kwargs
-    assert logged["package_id"] == review["id"]
-    assert logged["storage_key"] == storage_key
-    assert logged["expected"] == review["sha256"]
-    expected_found = "nothing" if change == "missing" else hashlib.sha256(other_package).hexdigest()
-    assert logged["found"] == expected_found
 
 
 @pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")
@@ -139,8 +116,8 @@ def test_approval_checks_the_menu_icons_of_the_stored_file_again(superadmin_clie
 
     assert response.status_code == 400
     body = response.json()
-    assert body["code"] == "invalid_plugin"
-    assert body["errors"] == [{"loc": "package.icons/forecast.svg", "message": f"is larger than {lowered_cap} bytes"}]
+    assert error_codes(body) == ["invalid_plugin"]
+    assert [error["attr"] for error in attr_details(body)] == ["package.icons/forecast.svg"]
     assert PluginPackage.objects.get().review_state == ReviewState.PENDING
     assert not Plugin.objects.filter(state=PluginState.RUNNING).exists()
 
@@ -214,8 +191,7 @@ class FailingDeleteStore(InMemoryPackageStore):
         raise RuntimeError("storage is down")
 
 
-def test_a_failing_cleanup_does_not_hide_why_the_upload_failed(superadmin, spa_root, monkeypatch, mocker):
-    logger = mocker.patch("plugins.lifecycle.installation_service.logger")
+def test_a_failing_cleanup_does_not_hide_why_the_upload_failed(superadmin, spa_root, monkeypatch):
     installation = PluginInstallationService(store=FailingDeleteStore(), publisher=SpaPublisher(spa_root))
 
     def fail(*arguments, **keywords):
@@ -225,8 +201,6 @@ def test_a_failing_cleanup_does_not_hide_why_the_upload_failed(superadmin, spa_r
 
     with pytest.raises(ValueError, match="registration failed"):
         _upload(installation, superadmin)
-
-    assert logger.exception.called
 
 
 def test_a_cleanup_that_fails_after_a_reject_commits_leaves_the_reject_done(

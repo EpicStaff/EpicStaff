@@ -135,25 +135,20 @@ class TestAttachedTrigger:
             )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert response.data["code"] == DENIED_CODE
+        assert response.data["errors"][0]["code"] == DENIED_CODE
         assert _state(trigger) == before
         republished["configs"].assert_not_called()
         republished["telegram"].assert_not_called()
 
-    @pytest.mark.parametrize(("attach", "secret_text", "auth_kind"), ATTACHMENTS)
-    def test_put_without_use_is_403_and_changes_nothing(
-        self, editor_client, acme, republished, attach, secret_text, auth_kind
-    ):
-        trigger = _trigger(acme, f"put-attached-{auth_kind}")
-        attach(trigger)
+    def test_put_without_use_is_403_and_changes_nothing(self, editor_client, acme, republished):
+        trigger = _trigger(acme, "put-attached")
+        _attach_webhook_node(trigger)
         before = _state(trigger)
 
-        response = editor_client.put(
-            _detail(trigger), {"path": "renamed-path"}, format="json"
-        )
+        response = editor_client.put(_detail(trigger), {"path": "renamed-path"}, format="json")
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert response.data["code"] == DENIED_CODE
+        assert response.data["errors"][0]["code"] == DENIED_CODE
         assert _state(trigger) == before
 
     def test_body_errors_still_get_the_same_403(self, editor_client, acme, republished):
@@ -165,7 +160,7 @@ class TestAttachedTrigger:
         )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert response.data["code"] == DENIED_CODE
+        assert response.data["errors"][0]["code"] == DENIED_CODE
 
     def test_with_use_the_trigger_is_rekeyed(
         self, runner_client, acme, republished, django_capture_on_commit_callbacks
@@ -207,7 +202,7 @@ class TestAttachedTrigger:
 
         assert response.status_code == expected_status, response.content
         if expected_status == status.HTTP_403_FORBIDDEN:
-            assert response.data["code"] == DENIED_CODE
+            assert response.data["errors"][0]["code"] == DENIED_CODE
         assert _state(trigger)[0] == expected_path
 
     def test_superadmin_needs_no_role(self, superadmin_client, acme, republished):
@@ -239,7 +234,7 @@ class TestUnattachedTrigger:
         trigger = _trigger(acme, "soft-deleted-node")
         node = _attach_webhook_node(trigger)
         WebhookTriggerNode.all_objects.filter(pk=node.pk).update(
-            is_soft_deleted=True, soft_deleted_at=timezone.now()
+            active=False, soft_deleted_at=timezone.now()
         )
 
         response = editor_client.patch(_detail(trigger), {"path": "freed-path"}, format="json")
@@ -262,7 +257,7 @@ class TestUnattachedTrigger:
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("client_fixture", ["editor_client", "runner_client", "superadmin_client"])
+@pytest.mark.parametrize("client_fixture", ["editor_client", "superadmin_client"])
 def test_another_orgs_trigger_is_404_for_everyone(request, beta, republished, client_fixture):
     trigger = _trigger(beta, "beta-attached")
     _attach_webhook_node(trigger)

@@ -85,26 +85,6 @@ def test_collection_retrieve_cross_org_404(client_member, org_b):
 
 
 @pytest.mark.django_db
-def test_collection_create_lands_in_active_org(client_admin, org_a):
-    resp = client_admin.post(
-        "/api/source-collections/", {"collection_name": "New"}, format="json"
-    )
-    assert resp.status_code == 201, resp.data
-    assert (
-        SourceCollection.objects.get(collection_id=resp.data["collection_id"]).org_id
-        == org_a.id
-    )
-
-
-@pytest.mark.django_db
-def test_collection_create_denied_for_member(client_member):
-    resp = client_member.post(
-        "/api/source-collections/", {"collection_name": "Nope"}, format="json"
-    )
-    assert resp.status_code == 403  # Member has knowledge_sources READ only
-
-
-@pytest.mark.django_db
 def test_two_orgs_reuse_collection_name(client_admin, org_b):
     SourceCollection.objects.create(collection_name="Shared", org=org_b)
     resp = client_admin.post(

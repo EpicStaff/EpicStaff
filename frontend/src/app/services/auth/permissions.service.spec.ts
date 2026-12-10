@@ -5,82 +5,66 @@ import { ActionCode, ActivePermissions, ResourceCode } from '@shared/models';
 import { ConfigService } from '../config';
 import { PermissionsService } from './permissions.service';
 
-function serviceWith(readable: ResourceCode[]): PermissionsService {
+function serviceWith(
+    grants: Partial<Record<ResourceCode, ActionCode[]>>,
+    isPluginsEnabled = false
+): PermissionsService {
     TestBed.configureTestingModule({
-        providers: [provideHttpClient(), { provide: ConfigService, useValue: {} }],
+        providers: [provideHttpClient(), { provide: ConfigService, useValue: { isPluginsEnabled } }],
     });
     const service = TestBed.inject(PermissionsService);
-    const permissions = Object.fromEntries(readable.map((resource) => [resource, [ActionCode.Read]]));
     service.setActivePermissions({
         org_id: 1,
         is_superadmin: false,
         role: { id: 1, name: 'Custom' },
-        permissions: permissions as ActivePermissions['permissions'],
+        permissions: grants as ActivePermissions['permissions'],
     });
     return service;
 }
 
-describe('PermissionsService storage tab', () => {
-    it('opens Key-Value Tables for a role that can read only key-value tables', () => {
-        const service = serviceWith([ResourceCode.KeyValueTables]);
-        expect(service.resolveStorageTab()).toBe('/storage/key-value-tables');
-        expect(service.resolveDefaultRoute()).toBe('/storage/key-value-tables');
+describe('PermissionsService', () => {
+    it.each<[string, Partial<Record<ResourceCode, ActionCode[]>>, string | null, string]>([
+        [
+            'files over knowledge and key-value tables',
+            {
+                [ResourceCode.KeyValueTables]: [ActionCode.Read],
+                [ResourceCode.KnowledgeSources]: [ActionCode.Read],
+                [ResourceCode.Files]: [ActionCode.Read],
+            },
+            '/storage/files',
+            '/storage/files',
+        ],
+        [
+            'knowledge over key-value tables',
+            {
+                [ResourceCode.KeyValueTables]: [ActionCode.Read],
+                [ResourceCode.KnowledgeSources]: [ActionCode.Read],
+            },
+            '/storage/knowledge-sources',
+            '/storage/knowledge-sources',
+        ],
+        [
+            'key-value tables alone',
+            { [ResourceCode.KeyValueTables]: [ActionCode.Read] },
+            '/storage/key-value-tables',
+            '/storage/key-value-tables',
+        ],
+        ['no storage read, falling back to the profile', {}, null, '/profile'],
+    ])('opens the storage tab and start page for %s', (_case, grants, storageTab, defaultRoute) => {
+        const service = serviceWith(grants);
+
+        expect(service.resolveStorageTab()).toBe(storageTab);
+        expect(service.resolveDefaultRoute()).toBe(defaultRoute);
     });
 
-    it('prefers Files, then Knowledge, over Key-Value Tables', () => {
-        expect(
-            serviceWith([
-                ResourceCode.KeyValueTables,
-                ResourceCode.KnowledgeSources,
-                ResourceCode.Files,
-            ]).resolveStorageTab()
-        ).toBe('/storage/files');
-        TestBed.resetTestingModule();
-        expect(serviceWith([ResourceCode.KeyValueTables, ResourceCode.KnowledgeSources]).resolveStorageTab()).toBe(
-            '/storage/knowledge-sources'
-        );
-    });
+    it.each<[string, Partial<Record<ResourceCode, ActionCode[]>>, boolean, boolean, boolean]>([
+        ['audit read with plugins on', { [ResourceCode.Audit]: [ActionCode.Read] }, true, true, true],
+        ['audit read with plugins off', { [ResourceCode.Audit]: [ActionCode.Read] }, false, false, false],
+        ['a settings permission without audit read', { [ResourceCode.Voice]: [ActionCode.Read] }, true, false, true],
+    ])('settings access for %s', (_case, grants, isPluginsEnabled, pluginActivity, settings) => {
+        const service = serviceWith(grants, isPluginsEnabled);
 
-    it('has no Storage tab without read on any of them, and falls back to the profile', () => {
-        const service = serviceWith([]);
-        expect(service.resolveStorageTab()).toBeNull();
-        expect(service.resolveDefaultRoute()).toBe('/profile');
-    });
-});
-
-describe('PermissionsService settings access', () => {
-    function serviceFor(grants: Partial<Record<ResourceCode, ActionCode[]>>, isPluginsEnabled: boolean) {
-        TestBed.configureTestingModule({
-            providers: [provideHttpClient(), { provide: ConfigService, useValue: { isPluginsEnabled } }],
-        });
-        const service = TestBed.inject(PermissionsService);
-        service.setActivePermissions({
-            org_id: 1,
-            is_superadmin: false,
-            role: { id: 1, name: 'Custom' },
-            permissions: grants as ActivePermissions['permissions'],
-        });
-        return service;
-    }
-
-    it('opens Settings to a role that reads only the audit trail while plugins are on', () => {
-        const service = serviceFor({ [ResourceCode.Audit]: [ActionCode.Read] }, true);
-
-        expect(service.canSeePluginActivity()).toBe(true);
-        expect(service.canOpenConfigureModelsDialog()).toBe(true);
-    });
-
-    it('keeps Settings closed to that role while plugins are off', () => {
-        const service = serviceFor({ [ResourceCode.Audit]: [ActionCode.Read] }, false);
-
-        expect(service.canSeePluginActivity()).toBe(false);
-        expect(service.canOpenConfigureModelsDialog()).toBe(false);
-    });
-
-    it('opens Settings to a settings permission without plugin activity', () => {
-        const service = serviceFor({ [ResourceCode.Voice]: [ActionCode.Read] }, true);
-
-        expect(service.canSeePluginActivity()).toBe(false);
-        expect(service.canOpenConfigureModelsDialog()).toBe(true);
+        expect(service.canSeePluginActivity()).toBe(pluginActivity);
+        expect(service.canOpenConfigureModelsDialog()).toBe(settings);
     });
 });

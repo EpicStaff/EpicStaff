@@ -19,6 +19,13 @@ from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 
 
+NODES = {
+    "tasknode": ("/api/tasknodes/", TaskNode),
+    "agentnode": ("/api/agentnodes/", AgentNode),
+}
+EACH_NODE = pytest.mark.parametrize("node_kind", list(NODES))
+
+
 @pytest.fixture
 def role_admin(db):
     return Role.objects.get(
@@ -52,191 +59,74 @@ def _rejected(resp):
     return resp.status_code == 400 and "does not exist" in str(resp.data)
 
 
-# ---- TaskNode: agent_definition ----
+# reference -> body(own_graph, foreign_org)
+FOREIGN_REFERENCES = {
+    "agent_definition": lambda graph, org: {
+        "graph": graph.id,
+        "agent_definition": AgentDefinition.objects.create(name="adb", org=org).id,
+    },
+    "surface_list": lambda graph, org: {
+        "graph": graph.id,
+        "surface_list": [Surface.objects.create(name="sb", org=org).id],
+    },
+    "graph": lambda graph, org: {
+        "graph": Graph.objects.create(name="b-graph", org=org).id
+    },
+}
 
 
 @pytest.mark.django_db
-def test_tasknode_create_rejects_cross_org_agent_definition(client_a, org_a, org_b):
+@EACH_NODE
+@pytest.mark.parametrize("reference", list(FOREIGN_REFERENCES))
+def test_create_with_another_orgs_reference_is_rejected(
+    client_a, org_a, org_b, node_kind, reference
+):
+    url, model = NODES[node_kind]
     graph = Graph.objects.create(name="a-graph", org=org_a)
-    b_agent_definition = AgentDefinition.objects.create(name="adb", org=org_b)
-    resp = client_a.post(
-        "/api/tasknodes/",
-        {"graph": graph.id, "agent_definition": b_agent_definition.id},
-        format="json",
-    )
+
+    resp = client_a.post(url, FOREIGN_REFERENCES[reference](graph, org_b), format="json")
+
     assert _rejected(resp), resp.data
-    assert not TaskNode.objects.filter(graph=graph).exists()
+    assert not model.objects.filter(graph__org__in=[org_a, org_b]).exists()
 
 
 @pytest.mark.django_db
-def test_tasknode_update_rejects_cross_org_agent_definition(client_a, org_a, org_b):
-    graph = Graph.objects.create(name="a-graph", org=org_a)
-    node = TaskNode.objects.create(graph=graph, node_name="ta")
-    b_agent_definition = AgentDefinition.objects.create(name="adb", org=org_b)
-    resp = client_a.patch(
-        f"/api/tasknodes/{node.id}/",
-        {"agent_definition": b_agent_definition.id},
-        format="json",
+@EACH_NODE
+def test_update_to_another_orgs_agent_definition_is_rejected(
+    client_a, org_a, org_b, node_kind
+):
+    url, model = NODES[node_kind]
+    node = model.objects.create(
+        graph=Graph.objects.create(name="a-graph", org=org_a), node_name="n"
     )
-    assert _rejected(resp), resp.data
-    node.refresh_from_db()
-    assert node.agent_definition_id is None
+    foreign = AgentDefinition.objects.create(name="adb", org=org_b)
 
+    resp = client_a.patch(f"{url}{node.id}/", {"agent_definition": foreign.id}, format="json")
 
-@pytest.mark.django_db
-def test_tasknode_create_allows_same_org_agent_definition(client_a, org_a):
-    graph = Graph.objects.create(name="a-graph", org=org_a)
-    a_agent_definition = AgentDefinition.objects.create(name="ada", org=org_a)
-    resp = client_a.post(
-        "/api/tasknodes/",
-        {"graph": graph.id, "agent_definition": a_agent_definition.id},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
-    assert (
-        TaskNode.objects.get(id=resp.data["id"]).agent_definition_id
-        == a_agent_definition.id
-    )
-
-
-# ---- TaskNode: surface_list ----
-
-
-@pytest.mark.django_db
-def test_tasknode_create_rejects_cross_org_surface(client_a, org_a, org_b):
-    graph = Graph.objects.create(name="a-graph", org=org_a)
-    b_surface = Surface.objects.create(name="sb", org=org_b)
-    resp = client_a.post(
-        "/api/tasknodes/",
-        {"graph": graph.id, "surface_list": [b_surface.id]},
-        format="json",
-    )
-    assert _rejected(resp), resp.data
-    assert not TaskNode.objects.filter(graph=graph).exists()
-
-
-@pytest.mark.django_db
-def test_tasknode_create_allows_same_org_surface(client_a, org_a):
-    graph = Graph.objects.create(name="a-graph", org=org_a)
-    a_surface = Surface.objects.create(name="sa", org=org_a)
-    resp = client_a.post(
-        "/api/tasknodes/",
-        {"graph": graph.id, "surface_list": [a_surface.id]},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
-    assert list(
-        TaskNode.objects.get(id=resp.data["id"]).surface_list.values_list(
-            "id", flat=True
-        )
-    ) == [a_surface.id]
-
-
-# ---- TaskNode: graph ----
-
-
-@pytest.mark.django_db
-def test_tasknode_create_rejects_cross_org_graph(client_a, org_b):
-    b_graph = Graph.objects.create(name="b-graph", org=org_b)
-    resp = client_a.post(
-        "/api/tasknodes/",
-        {"graph": b_graph.id},
-        format="json",
-    )
-    assert _rejected(resp), resp.data
-    assert not TaskNode.objects.filter(graph=b_graph).exists()
-
-
-# ---- AgentNode: agent_definition ----
-
-
-@pytest.mark.django_db
-def test_agentnode_create_rejects_cross_org_agent_definition(client_a, org_a, org_b):
-    graph = Graph.objects.create(name="a-graph", org=org_a)
-    b_agent_definition = AgentDefinition.objects.create(name="adb", org=org_b)
-    resp = client_a.post(
-        "/api/agentnodes/",
-        {"graph": graph.id, "agent_definition": b_agent_definition.id},
-        format="json",
-    )
-    assert _rejected(resp), resp.data
-    assert not AgentNode.objects.filter(graph=graph).exists()
-
-
-@pytest.mark.django_db
-def test_agentnode_update_rejects_cross_org_agent_definition(client_a, org_a, org_b):
-    graph = Graph.objects.create(name="a-graph", org=org_a)
-    node = AgentNode.objects.create(graph=graph, node_name="aa")
-    b_agent_definition = AgentDefinition.objects.create(name="adb", org=org_b)
-    resp = client_a.patch(
-        f"/api/agentnodes/{node.id}/",
-        {"agent_definition": b_agent_definition.id},
-        format="json",
-    )
     assert _rejected(resp), resp.data
     node.refresh_from_db()
     assert node.agent_definition_id is None
 
 
 @pytest.mark.django_db
-def test_agentnode_create_allows_same_org_agent_definition(client_a, org_a):
+@EACH_NODE
+def test_create_with_same_org_references_is_stored(client_a, org_a, node_kind):
+    url, model = NODES[node_kind]
     graph = Graph.objects.create(name="a-graph", org=org_a)
-    a_agent_definition = AgentDefinition.objects.create(name="ada", org=org_a)
+    agent_definition = AgentDefinition.objects.create(name="ada", org=org_a)
+    surface = Surface.objects.create(name="sa", org=org_a)
+
     resp = client_a.post(
-        "/api/agentnodes/",
-        {"graph": graph.id, "agent_definition": a_agent_definition.id},
+        url,
+        {
+            "graph": graph.id,
+            "agent_definition": agent_definition.id,
+            "surface_list": [surface.id],
+        },
         format="json",
     )
+
     assert resp.status_code == 201, resp.data
-    assert (
-        AgentNode.objects.get(id=resp.data["id"]).agent_definition_id
-        == a_agent_definition.id
-    )
-
-
-# ---- AgentNode: surface_list ----
-
-
-@pytest.mark.django_db
-def test_agentnode_create_rejects_cross_org_surface(client_a, org_a, org_b):
-    graph = Graph.objects.create(name="a-graph", org=org_a)
-    b_surface = Surface.objects.create(name="sb", org=org_b)
-    resp = client_a.post(
-        "/api/agentnodes/",
-        {"graph": graph.id, "surface_list": [b_surface.id]},
-        format="json",
-    )
-    assert _rejected(resp), resp.data
-    assert not AgentNode.objects.filter(graph=graph).exists()
-
-
-@pytest.mark.django_db
-def test_agentnode_create_allows_same_org_surface(client_a, org_a):
-    graph = Graph.objects.create(name="a-graph", org=org_a)
-    a_surface = Surface.objects.create(name="sa", org=org_a)
-    resp = client_a.post(
-        "/api/agentnodes/",
-        {"graph": graph.id, "surface_list": [a_surface.id]},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
-    assert list(
-        AgentNode.objects.get(id=resp.data["id"]).surface_list.values_list(
-            "id", flat=True
-        )
-    ) == [a_surface.id]
-
-
-# ---- AgentNode: graph ----
-
-
-@pytest.mark.django_db
-def test_agentnode_create_rejects_cross_org_graph(client_a, org_b):
-    b_graph = Graph.objects.create(name="b-graph", org=org_b)
-    resp = client_a.post(
-        "/api/agentnodes/",
-        {"graph": b_graph.id},
-        format="json",
-    )
-    assert _rejected(resp), resp.data
-    assert not AgentNode.objects.filter(graph=b_graph).exists()
+    node = model.objects.get(id=resp.data["id"])
+    assert node.agent_definition_id == agent_definition.id
+    assert list(node.surface_list.values_list("id", flat=True)) == [surface.id]

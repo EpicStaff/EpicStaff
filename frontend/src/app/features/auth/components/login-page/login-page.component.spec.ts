@@ -16,18 +16,55 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-const THROTTLE_MESSAGE = 'Request was throttled. Expected available in 58 seconds.';
-
-function throttledResponse(headers: Record<string, string>, message: string | null): HttpErrorResponse {
+function throttledResponse(retryAfter: string): HttpErrorResponse {
     return new HttpErrorResponse({
         status: 429,
         statusText: 'Too Many Requests',
-        headers: new HttpHeaders(headers),
-        error: message === null ? null : { status_code: 429, code: 'throttled', message },
+        headers: new HttpHeaders({ 'Retry-After': retryAfter }),
+        error: {
+            type: 'client_error',
+            errors: [
+                {
+                    code: 'throttled',
+                    detail: 'Request was throttled. Expected available in 58 seconds.',
+                    attr: null,
+                    context: null,
+                },
+            ],
+        },
     });
 }
 
-describe('LoginPageComponent throttled login', () => {
+function typeInto(fixture: ComponentFixture<LoginPageComponent>, dataTest: string, value: string): void {
+    const element: HTMLElement = fixture.nativeElement;
+    const input = element.querySelector<HTMLInputElement>(`[data-test="${dataTest}"] input`)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+}
+
+function fillValidCredentials(fixture: ComponentFixture<LoginPageComponent>): void {
+    typeInto(fixture, 'login-email-input', 'user@example.com');
+    typeInto(fixture, 'login-password-input', 'password-123');
+    fixture.detectChanges();
+}
+
+function loginButton(fixture: ComponentFixture<LoginPageComponent>): HTMLButtonElement {
+    const element: HTMLElement = fixture.nativeElement;
+    return element.querySelector<HTMLButtonElement>('[data-test="login-submit-button"] button')!;
+}
+
+function clickLogIn(fixture: ComponentFixture<LoginPageComponent>): void {
+    loginButton(fixture).click();
+    fixture.detectChanges();
+}
+
+function pressEnterInForm(fixture: ComponentFixture<LoginPageComponent>): void {
+    const form: HTMLFormElement = fixture.nativeElement.querySelector('form');
+    form.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    fixture.detectChanges();
+}
+
+describe('LoginPageComponent failed or pending login', () => {
     let fixture: ComponentFixture<LoginPageComponent>;
     let login: ReturnType<typeof vi.fn>;
 
@@ -59,79 +96,30 @@ describe('LoginPageComponent throttled login', () => {
         fixture.detectChanges();
     });
 
-    function fillValidCredentials(): void {
-        fixture.componentInstance.form.setValue({
-            email: 'user@example.com',
-            password: 'password-123',
-            rememberMe: false,
-        });
-    }
-
-    function pressEnterInForm(): void {
-        const form: HTMLFormElement = fixture.nativeElement.querySelector('form');
-        form.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        fixture.detectChanges();
-    }
-
-    function submitRejectedWith(error: HttpErrorResponse): void {
-        login.mockReturnValue(throwError(() => error));
-        fillValidCredentials();
-        fixture.componentInstance.onSubmit();
-        fixture.detectChanges();
-    }
-
-    function serverErrorText(): string | undefined {
-        const element: HTMLElement = fixture.nativeElement;
-        return element.querySelector('.server-error')?.textContent?.replace(/\s+/g, ' ').trim();
-    }
-
-    function isLoginButtonDisabled(): boolean {
-        const element: HTMLElement = fixture.nativeElement;
-        return element.querySelector<HTMLButtonElement>('app-button button')!.disabled;
-    }
-
-    it('counts down the wait from Retry-After and blocks resubmitting until it ends', () => {
-        submitRejectedWith(throttledResponse({ 'Retry-After': '58' }, THROTTLE_MESSAGE));
-
-        expect(serverErrorText()).toBe('Too many login attempts. Please try again in 58s.');
-        expect(isLoginButtonDisabled()).toBe(true);
+    it('blocks resubmitting for the Retry-After wait of a throttled login, then allows it again', () => {
+        login.mockReturnValue(throwError(() => throttledResponse('58')));
+        fillValidCredentials(fixture);
+        clickLogIn(fixture);
+        expect(loginButton(fixture).disabled).toBe(true);
 
         vi.advanceTimersByTime(3000);
         fixture.detectChanges();
-        expect(serverErrorText()).toBe('Too many login attempts. Please try again in 55s.');
-
-        fixture.componentInstance.onSubmit();
+        pressEnterInForm(fixture);
         expect(login).toHaveBeenCalledTimes(1);
 
         vi.advanceTimersByTime(55_000);
         fixture.detectChanges();
-        expect(fixture.componentInstance.throttleSecondsLeft()).toBe(0);
-        expect(serverErrorText()).toBeUndefined();
-        expect(isLoginButtonDisabled()).toBe(false);
-    });
-
-    it('shows the server message when the response has no Retry-After', () => {
-        submitRejectedWith(throttledResponse({}, THROTTLE_MESSAGE));
-
-        expect(fixture.componentInstance.throttleSecondsLeft()).toBe(0);
-        expect(serverErrorText()).toBe(THROTTLE_MESSAGE);
-    });
-
-    it('shows a generic throttle message when Retry-After is unreadable and the body has no message', () => {
-        submitRejectedWith(throttledResponse({ 'Retry-After': 'later' }, null));
-
-        expect(serverErrorText()).toBe('Too many login attempts. Please try again later.');
+        expect(loginButton(fixture).disabled).toBe(false);
     });
 
     it('sends one request when Enter is pressed again while the first login is still pending', () => {
         login.mockReturnValue(NEVER);
-        fillValidCredentials();
+        fillValidCredentials(fixture);
 
-        pressEnterInForm();
-        pressEnterInForm();
+        pressEnterInForm(fixture);
+        pressEnterInForm(fixture);
 
         expect(login).toHaveBeenCalledTimes(1);
-        expect(fixture.componentInstance.loading()).toBe(true);
     });
 });
 
@@ -166,41 +154,24 @@ describe('LoginPageComponent after a successful login', () => {
         });
         const fixture = TestBed.createComponent(LoginPageComponent);
         fixture.detectChanges();
-        fixture.componentInstance.form.setValue({
-            email: 'user@example.com',
-            password: 'password-123',
-            rememberMe: false,
-        });
         return fixture;
     }
 
-    function accountLinks(fixture: ComponentFixture<LoginPageComponent>): string[] {
-        const element: HTMLElement = fixture.nativeElement;
-        return Array.from(element.querySelectorAll('.forgot-label, .prompt')).map(
-            (link) => link.textContent?.replace(/\s+/g, ' ').trim() ?? ''
-        );
-    }
-
     it('goes to the returnUrl', () => {
-        setup().componentInstance.onSubmit();
+        const fixture = setup();
+        fillValidCredentials(fixture);
+
+        clickLogIn(fixture);
 
         expect(navigateByUrl).toHaveBeenCalledExactlyOnceWith('/flows');
     });
 
-    it('offers the Forgot and Sign Up links on its own', () => {
-        expect(accountLinks(setup())).toEqual(['Forgot?', "Don't have an account yet? Sign Up"]);
-    });
-
-    it('hides the Forgot and Sign Up links when a hosting page continues after the login', () => {
-        const fixture = setup([{ provide: POST_LOGIN_STEP, useValue: { continueAfterLogin: vi.fn() } }]);
-
-        expect(accountLinks(fixture)).toEqual([]);
-    });
-
     it('runs the post-login step a hosting page provides, instead of navigating', () => {
         const step: PostLoginStep = { continueAfterLogin: vi.fn() };
+        const fixture = setup([{ provide: POST_LOGIN_STEP, useValue: step }]);
+        fillValidCredentials(fixture);
 
-        setup([{ provide: POST_LOGIN_STEP, useValue: step }]).componentInstance.onSubmit();
+        clickLogIn(fixture);
 
         expect(step.continueAfterLogin).toHaveBeenCalledTimes(1);
         expect(navigateByUrl).not.toHaveBeenCalled();

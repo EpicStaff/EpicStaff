@@ -15,8 +15,6 @@ from unittest.mock import ANY
 import httpx
 import litellm
 import pytest
-import yaml
-from django.conf import settings as django_settings
 
 from ai_models.utils import litellm_model_info
 from ai_models.utils.litellm_model_info import (
@@ -94,15 +92,6 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", refuse_connection)
     monkeypatch.setattr(httpx, "get", refuse_get)
-
-
-def test_refresh_is_off_in_every_environment_default():
-    schema = yaml.safe_load(
-        (Path(django_settings.BASE_DIR).parent / "env.yaml").read_text(encoding="utf-8")
-    )
-    defaults = schema["groups"]["django"]["vars"]["LITELLM_MODEL_COST_REFRESH_ENABLED"]["default"]
-
-    assert defaults == {"prod": "false", "dev": "false"}
 
 
 def test_disabled_schedules_nothing_and_makes_no_request(

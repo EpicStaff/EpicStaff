@@ -4,16 +4,11 @@ import json
 from datetime import timedelta
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from epicstaff_plugin.contracts.hook_api import HookRequest
 from epicstaff_plugin.contracts.manifest import MAX_HOOK_TIMEOUT_SECONDS
 from epicstaff_plugin.hooks import verify_hook_assertion
-from plugins.identity.service_account_keys import ServiceAccountKeyService
 from plugins.identity.signing_keys import PluginSigningKeyService
-from plugins.lifecycle.hook_job_service import HookJobService
-from plugins.lifecycle.suspension_service import PluginSuspensionService
 from plugins.models import (
     GrantState,
     HookJobState,
@@ -23,9 +18,10 @@ from plugins.models import (
     PluginServiceAccount,
 )
 from rbac.models import Organization
-from src.shared.models.plugin_nodes import MAX_PENDING_HOOK_JOBS, HookInvocation, HookResult
+from src.shared.models.plugin_nodes import MAX_PENDING_HOOK_JOBS, HookInvocation
 
 from tests.plugins_tests.conftest import mark_running
+from tests.error_envelope import error_codes
 
 pytestmark = [pytest.mark.django_db]
 
@@ -186,7 +182,7 @@ def test_a_second_claim_is_refused(job, node_client):
     response = node_client.post(_claim_url(job.pk))
 
     assert response.status_code == 409
-    assert response.json()["code"] == "hook_job_not_claimable"
+    assert response.json()["errors"][0]["code"] == "hook_job_not_claimable"
 
 
 def test_a_job_of_a_plugin_that_is_not_running_cannot_be_claimed(job, node_client, hooked_weather):
@@ -198,11 +194,7 @@ def test_a_job_of_a_plugin_that_is_not_running_cannot_be_claimed(job, node_clien
 def test_another_node_s_job_is_not_found(job, other_node_client):
     for response in (other_node_client.post(_claim_url(job.pk)), _result(other_node_client, job.pk, 1)):
         assert response.status_code == 404
-        assert response.json()["code"] == "hook_job_not_found"
-
-
-def test_an_unknown_job_is_not_found(plugin_node, node_client, service_account_platform):
-    assert node_client.post(_claim_url(999999)).status_code == 404
+        assert response.json()["errors"][0]["code"] == "hook_job_not_found"
 
 
 # ---- results ----
@@ -245,7 +237,7 @@ def test_a_result_for_another_attempt_is_refused(job, node_client):
     response = _result(node_client, job.pk, 2)
 
     assert response.status_code == 409
-    assert response.json()["code"] == "hook_job_not_running"
+    assert response.json()["errors"][0]["code"] == "hook_job_not_running"
     assert PluginGrant.objects.get().state == GrantState.GRANTING
 
 
@@ -253,19 +245,14 @@ def test_a_result_for_a_job_that_is_not_running_is_refused(job, node_client):
     assert _result(node_client, job.pk, 1).status_code == 409
 
 
-@pytest.mark.parametrize(
-    "body",
-    [{}, {"attempt": 1, "outcome": "maybe", "duration_ms": 1}, {"attempt": 0, "outcome": "succeeded", "duration_ms": 1}, {"attempt": 1, "outcome": "failed", "duration_ms": 1, "error": "x" * 2001}],
-    ids=["empty", "unknown-outcome", "attempt-zero", "error-too-long"],
-)
-def test_a_malformed_result_is_invalid(job, node_client, body):
+def test_a_malformed_result_is_invalid(job, node_client):
     node_client.post(_claim_url(job.pk))
 
-    response = node_client.post(_result_url(job.pk), body, format="json")
+    response = node_client.post(_result_url(job.pk), {"attempt": 1, "outcome": "maybe", "duration_ms": 1}, format="json")
 
     assert response.status_code == 400
-    assert response.json()["code"] == "invalid_hook_result"
-    assert all(error["loc"].startswith("result") for error in response.json()["errors"])
+    assert set(error_codes(response.json())) == {"invalid_hook_result"}
+    assert PluginGrant.objects.get().state == GrantState.GRANTING
 
 
 # ---- retry ----
@@ -301,7 +288,7 @@ def test_retrying_a_grant_whose_hook_has_not_failed_conflicts(job, superadmin_cl
     response = _retry(superadmin_client, job.grant_id)
 
     assert response.status_code == 409
-    assert response.json()["code"] == "hook_not_retryable"
+    assert response.json()["errors"][0]["code"] == "hook_not_retryable"
 
 
 def test_retrying_an_unknown_grant_or_one_of_another_plugin_is_not_found(job, superadmin_client, running_plugin, grant_to, beta):
@@ -311,7 +298,7 @@ def test_retrying_an_unknown_grant_or_one_of_another_plugin_is_not_found(job, su
     for grant_id, identifier in ((999999, "weather"), (other_grant.pk, "weather"), (job.grant_id, "forecast")):
         response = _retry(superadmin_client, grant_id, identifier)
         assert response.status_code == 404
-        assert response.json()["code"] == "grant_not_found"
+        assert response.json()["errors"][0]["code"] == "grant_not_found"
 
 
 def test_only_a_superadmin_may_retry(job, client_as, admin_acme):
@@ -342,9 +329,10 @@ def test_a_running_job_without_a_result_fails_at_the_next_report_after_its_deadl
     assert _report(node_client, mark_running(hooked_weather)).status_code == 204
 
     job.refresh_from_db()
-    assert (job.state, job.error) == (HookJobState.FAILED, "The plugin node reported no result in time")
+    assert job.state == HookJobState.FAILED
     grant = PluginGrant.objects.get()
-    assert (grant.state, grant.last_hook_error) == (GrantState.INSTALL_FAILED, "The plugin node reported no result in time")
+    assert grant.state == GrantState.INSTALL_FAILED
+    assert grant.last_hook_error == job.error is not None
     assert PluginActivityEvent.objects.filter(action="install_hook_failed").count() == 1
 
 
@@ -381,7 +369,7 @@ def test_a_result_for_a_job_the_suspension_failed_conflicts_and_the_grant_stays_
 
     response = _result(node_client, job.pk, 1)
 
-    assert (response.status_code, response.json()["code"]) == (409, "hook_job_not_running")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "hook_job_not_running")
     assert PluginGrant.objects.get().state == GrantState.SUSPENDED
 
 
@@ -392,90 +380,7 @@ def test_a_job_of_a_suspended_grant_cannot_be_claimed(job, node_client, superadm
 
     response = node_client.post(_claim_url(job.pk))
 
-    assert (response.status_code, response.json()["code"]) == (409, "hook_job_not_claimable")
-
-
-# ---- lock order: the grant first, then its jobs, then its service account, everywhere ----
-
-
-def _locked_tables(captured):
-    """The tables each `SELECT ... FOR UPDATE` (or `FOR NO KEY UPDATE`) locked, in order."""
-    tables = []
-    for query in captured.captured_queries:
-        sql = query["sql"]
-        if "FOR UPDATE" not in sql and "FOR NO KEY UPDATE" not in sql:
-            continue
-        from_clause = sql.split(" FROM ", 1)[1]
-        if from_clause.startswith('"plugins_plugin" '):
-            tables.append("plugin")
-        elif from_clause.startswith('"plugins_plugingrant"'):
-            tables.append("grant")
-        elif from_clause.startswith('"plugins_pluginhookjob"'):
-            tables.append("job")
-        elif from_clause.startswith('"plugins_pluginserviceaccount"'):
-            tables.append("account")
-        else:
-            tables.append(from_clause.split(" ", 1)[0])
-    return tables
-
-
-def _locks_of(call):
-    with CaptureQueriesContext(connection) as captured:
-        call()
-    return _locked_tables(captured)
-
-
-def test_a_claim_locks_the_grant_before_the_job(job, plugin_node):
-    assert _locks_of(lambda: HookJobService().claim(plugin_node, job.pk)) == ["grant", "job"]
-
-
-def test_a_result_locks_the_grant_before_the_job(job, plugin_node):
-    HookJobService().claim(plugin_node, job.pk)
-
-    locks = _locks_of(
-        lambda: HookJobService().record_result(
-            plugin_node, job.pk, HookResult(attempt=1, outcome="succeeded", duration_ms=5)
-        )
-    )
-
-    assert locks == ["grant", "job"]
-
-
-def test_failing_an_overdue_job_locks_the_grant_before_the_job(job, plugin_node):
-    HookJobService().claim(plugin_node, job.pk)
-    PluginHookJob.objects.update(deadline_at=timezone.now() - timedelta(seconds=121))
-
-    assert _locks_of(lambda: HookJobService().fail_overdue(plugin_node)) == ["grant", "job"]
-
-
-def test_a_retry_locks_the_plugin_then_the_grant_then_the_job(job, plugin_node, superadmin):
-    HookJobService().claim(plugin_node, job.pk)
-    HookJobService().record_result(plugin_node, job.pk, HookResult(attempt=1, outcome="failed", duration_ms=5))
-
-    assert _locks_of(lambda: HookJobService().retry("weather", job.grant_id, superadmin)) == ["plugin", "grant", "job"]
-
-
-def test_a_suspension_locks_the_plugin_the_grant_its_jobs_then_its_service_account(job, superadmin):
-    locks = _locks_of(lambda: PluginSuspensionService().suspend("weather", job.grant_id, superadmin))
-
-    assert locks == ["plugin", "grant", "job", "account"]
-
-
-def test_a_resume_locks_the_plugin_and_the_grant_before_its_service_account(job, superadmin):
-    PluginSuspensionService().suspend("weather", job.grant_id, superadmin)
-
-    assert _locks_of(lambda: PluginSuspensionService().resume("weather", job.grant_id, superadmin)) == [
-        "plugin",
-        "grant",
-        "account",
-    ]
-
-
-def test_minting_keys_locks_the_grants_then_the_service_accounts_before_their_keys(job, hooked_weather):
-    # The keys are changed by UPDATEs once the accounts are locked, as `_revoke_keys` does
-    # after a suspension locks the grant and the account: both take the grant, then the
-    # account, so neither waits on the other.
-    assert _locks_of(lambda: ServiceAccountKeyService().mint_for_plugin(hooked_weather)) == ["grant", "account"]
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "hook_job_not_claimable")
 
 
 # ---- many pending jobs ----

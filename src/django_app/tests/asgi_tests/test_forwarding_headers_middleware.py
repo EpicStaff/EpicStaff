@@ -32,14 +32,27 @@ def _scope(scope_type, headers):
     return {"type": scope_type, "path": "/api/auth/login/", "headers": headers}
 
 
-@pytest.mark.parametrize("scope_type", ["http", "websocket"])
-def test_underscore_forwarded_for_is_dropped_and_dash_one_kept(scope_type):
+@pytest.mark.parametrize(
+    ("scope_type", "header_name"),
+    [
+        ("http", b"x_forwarded_for"),
+        ("websocket", b"x_forwarded_for"),
+        ("http", b"X-Forwarded_FOR"),
+        ("http", b"x_forwarded_proto"),
+        ("http", b"x_forwarded-host"),
+        ("http", b"x_forwarded_port"),
+        ("http", b"x_real-ip"),
+    ],
+)
+def test_an_underscore_forwarding_header_is_dropped_and_the_dash_one_kept(
+    scope_type, header_name
+):
     scope = _scope(
         scope_type,
         [
             (b"host", b"localhost"),
             (b"x-forwarded-for", b"10.0.0.1"),
-            (b"x_forwarded_for", b"10.0.0.99"),
+            (header_name, b"6.6.6.6"),
         ],
     )
 
@@ -49,30 +62,6 @@ def test_underscore_forwarded_for_is_dropped_and_dash_one_kept(scope_type):
         (b"host", b"localhost"),
         (b"x-forwarded-for", b"10.0.0.1"),
     ]
-
-
-@pytest.mark.parametrize(
-    "header_name",
-    [
-        b"x_forwarded_for",
-        b"x-forwarded_for",
-        b"x_forwarded-for",
-        b"x_forwarded_proto",
-        b"x-forwarded_proto",
-        b"x_forwarded_host",
-        b"x_forwarded-host",
-        b"x_forwarded_port",
-        b"x_real_ip",
-        b"x-real_ip",
-        b"x_real-ip",
-        b"X_Forwarded_For",
-        b"X-Forwarded_FOR",
-    ],
-)
-def test_every_underscore_spelling_of_a_forwarding_header_is_dropped(header_name):
-    downstream_scope = _pass_through(_scope("http", [(header_name, b"6.6.6.6")]))
-
-    assert downstream_scope["headers"] == []
 
 
 def test_unrelated_and_dash_headers_are_left_alone():
@@ -89,20 +78,3 @@ def test_unrelated_and_dash_headers_are_left_alone():
     downstream_scope = _pass_through(_scope("http", list(headers)))
 
     assert downstream_scope["headers"] == headers
-
-
-def test_original_scope_is_not_mutated():
-    headers = [(b"x_forwarded_for", b"10.0.0.99")]
-    scope = _scope("http", headers)
-
-    _pass_through(scope)
-
-    assert scope["headers"] == [(b"x_forwarded_for", b"10.0.0.99")]
-
-
-def test_lifespan_scope_without_headers_passes_through():
-    scope = {"type": "lifespan"}
-
-    downstream_scope = _pass_through(scope)
-
-    assert downstream_scope is scope

@@ -17,6 +17,7 @@ import pytest
 
 from manager.application.orchestrators import WheelBuildOrchestrator
 from manager.domain.enums import WheelStatus
+from manager.application.ports.errors import EnvironmentBuildError
 from manager.domain.models import CustomLibrary, Wheel
 
 BUILT_WHEEL = "my_library-1.4.2-py3-none-any.whl"
@@ -139,14 +140,33 @@ async def test_a_zip_archive_is_unpacked_too(orchestrator, uow, declared, librar
 async def test_a_build_that_fails_says_why_on_the_row_instead_of_raising(
     orchestrator, uv_provider, uow, declared, library
 ):
-    uv_provider.fail_build_wheel = RuntimeError("the build backend returned an error")
+    """The source's own build output is the user's to read: it says what to fix."""
+    uv_provider.fail_build_wheel = EnvironmentBuildError(
+        "Could not build a wheel from this source: ModuleNotFoundError: No module named 'hatch'"
+    )
     wheel = declared(tar_archive({"my-library-1.4.2/pyproject.toml": PYPROJECT}))
 
     await orchestrator.build(wheel)
 
     stored = await uow.wheel_repo.retrieve(library.id, wheel.id)
     assert stored.status is WheelStatus.FAILED
-    assert stored.error == "the build backend returned an error"
+    assert (stored.error_code, stored.error) == (
+        "build_failed",
+        "Could not build a wheel from this source: ModuleNotFoundError: No module named 'hatch'",
+    )
+
+
+async def test_an_unexpected_build_failure_keeps_only_the_generic_code(
+    orchestrator, uv_provider, uow, declared, library
+):
+    uv_provider.fail_build_wheel = RuntimeError("/tmp/build-4711 vanished")
+    wheel = declared(tar_archive({"my-library-1.4.2/pyproject.toml": PYPROJECT}))
+
+    await orchestrator.build(wheel)
+
+    stored = await uow.wheel_repo.retrieve(library.id, wheel.id)
+    assert stored.status is WheelStatus.FAILED
+    assert (stored.error_code, stored.error) == ("server_error", None)
 
 
 async def test_an_archive_that_cannot_be_unpacked_fails_the_build(
@@ -184,7 +204,10 @@ async def test_a_version_with_no_archive_to_build_says_so(orchestrator, uow, lib
 
     stored = await uow.wheel_repo.retrieve(library.id, wheel.id)
     assert stored.status is WheelStatus.FAILED
-    assert "no source archive" in stored.error
+    assert (stored.error_code, stored.error) == (
+        "build_failed",
+        "This wheel has no source archive to build.",
+    )
 
 
 async def test_a_source_that_builds_another_distribution_is_refused(
@@ -199,7 +222,8 @@ async def test_a_source_that_builds_another_distribution_is_refused(
 
     stored = await uow.wheel_repo.retrieve(library.id, wheel.id)
     assert stored.status is WheelStatus.FAILED
-    assert "other-lib" in stored.error
+    # The refusal names the library's id, so the row keeps the code only.
+    assert (stored.error_code, stored.error) == ("wheel_name_mismatch", None)
 
 
 async def test_a_build_names_a_library_that_has_none_yet(orchestrator, uow, file_storage):
@@ -256,7 +280,7 @@ async def test_a_source_that_builds_a_published_version_is_refused(
 
     stored = await uow.wheel_repo.retrieve(library.id, wheel.id)
     assert stored.status is WheelStatus.FAILED
-    assert "1.4.2" in stored.error
+    assert (stored.error_code, stored.error) == ("wheel_version_taken", None)
 
 
 async def test_a_failed_build_leaves_its_version_for_the_next_attempt(

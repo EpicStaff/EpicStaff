@@ -3,6 +3,7 @@ from tables.views.transfer_import_upload_view import (
     AGENT_DEFINITION_IMPORT_JOBS_ROUTE,
     COLLECTION_IMPORT_JOBS_ROUTE,
     FLOW_IMPORT_JOBS_ROUTE,
+    ImportJobRoute,
 )
 
 from django_app.spectacular_schema import ORG_HEADER_SCHEME
@@ -95,7 +96,12 @@ TAG_MAP = [
     ("api/storage", "Storage"),
     ("api/recycle-bin", "Recycle Bin"),
     ("api/audit", "Audit"),
+    # Internal endpoint the chat service writes user actions to
+    ("api/internal/user-actions", "Audit"),
+    # Dashboard
+    ("api/dashboard", "Dashboard"),
     ("api/quickstart", "Quickstart"),
+    # Key Value Tables
     ("api/key-value-tables", "Key Value Tables"),
     ("api/key-value-table-entries", "Key Value Tables"),
     # Internal session endpoints, whose key is `sessions`
@@ -129,6 +135,7 @@ TAGS_ORDER = [
     "Storage",
     "Recycle Bin",
     "Audit",
+    "Dashboard",
     "Quickstart",
     "Key Value Tables",
     "Plugins",
@@ -279,18 +286,25 @@ _IMPORT_JOB_CREATED = {
     },
 }
 
-_IMPORT_JOB_DESCRIPTION = (
-    "Queue a background import of a .zip export archive, streamed as the raw request body "
-    "(not multipart). At most DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE (413 archive_too_large, "
-    "checked against Content-Length first, then against the bytes received). The archive's "
-    "caps, version and main entity are checked before the job is created; a plain .json "
-    "export goes to the synchronous import/ endpoint instead. Started by a user or a personal "
-    "API key; throttled with the export jobs (transfer_job_create), and at most 3 unfinished "
-    "jobs per user and 10 per organization, a user's uploads still in progress counting as "
-    "unfinished jobs. Uploads share the storage uploads' slots per worker "
-    "(DJANGO_UPLOAD_MAX_CONCURRENCY_PER_ORG, DJANGO_UPLOAD_MAX_CONCURRENCY). "
-    "Poll GET /api/transfer-jobs/{job_id}/."
-)
+
+def _import_job_description(route: ImportJobRoute) -> str:
+    json_export_note = (
+        "a plain .json export goes to the synchronous import/ endpoint instead"
+        if route.has_sync_import
+        else "a knowledge collection is imported only from a .zip export"
+    )
+    return (
+        "Queue a background import of a .zip export archive, streamed as the raw request body "
+        "(not multipart). At most DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE (413 archive_too_large, "
+        "checked against Content-Length first, then against the bytes received). The archive's "
+        f"caps, version and main entity are checked before the job is created; {json_export_note}. "
+        "Started by a user or a personal API key; throttled with the export jobs "
+        "(transfer_job_create), and at most 3 unfinished jobs per user and 10 per organization, "
+        "a user's uploads still in progress counting as unfinished jobs. Uploads share the storage uploads' slots per worker "
+        "(DJANGO_UPLOAD_MAX_CONCURRENCY_PER_ORG, DJANGO_UPLOAD_MAX_CONCURRENCY). "
+        "Poll GET /api/transfer-jobs/{job_id}/."
+    )
+
 
 _FILE_NAME_PARAMETER = {
     "in": "query",
@@ -343,7 +357,7 @@ def add_import_job_upload_postprocessing_hook(result, generator, request, public
         "post": {
             "operationId": "graphs_import_jobs_create",
             "security": [{"BearerAuth": [], ORG_HEADER_SCHEME: []}, {"ApiKeyAuth": []}],
-            "description": _IMPORT_JOB_DESCRIPTION,
+            "description": _import_job_description(FLOW_IMPORT_JOBS_ROUTE),
             "parameters": [
                 _FILE_NAME_PARAMETER,
                 {
@@ -379,7 +393,7 @@ def add_import_job_upload_postprocessing_hook(result, generator, request, public
         "post": {
             "operationId": "source_collections_import_jobs_create",
             "security": [{"BearerAuth": [], ORG_HEADER_SCHEME: []}, {"ApiKeyAuth": []}],
-            "description": _IMPORT_JOB_DESCRIPTION,
+            "description": _import_job_description(COLLECTION_IMPORT_JOBS_ROUTE),
             "parameters": [_FILE_NAME_PARAMETER],
             "requestBody": _ZIP_BODY,
             "responses": _import_job_responses("KNOWLEDGE_SOURCES:CREATE"),
@@ -389,7 +403,7 @@ def add_import_job_upload_postprocessing_hook(result, generator, request, public
         "post": {
             "operationId": "agent_definitions_import_jobs_create",
             "security": [{"BearerAuth": [], ORG_HEADER_SCHEME: []}, {"ApiKeyAuth": []}],
-            "description": _IMPORT_JOB_DESCRIPTION,
+            "description": _import_job_description(AGENT_DEFINITION_IMPORT_JOBS_ROUTE),
             "parameters": [
                 _FILE_NAME_PARAMETER,
                 {

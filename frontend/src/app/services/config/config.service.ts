@@ -16,6 +16,8 @@ export interface AppConfig {
     isUserAuditEnabled?: boolean;
     /** The plugin platform is on (`PLUGINS_ENABLED`); nothing plugin-related renders while it is off. */
     isPluginsEnabled?: boolean;
+    /** The dashboard is on (`DASHBOARD_ENABLED`); a config without the key keeps it on. */
+    isDashboardEnabled?: boolean;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -39,6 +41,7 @@ export class ConfigService {
                 isSessionAuditEnabled: environment.isSessionAuditEnabled ?? false,
                 isUserAuditEnabled: environment.isUserAuditEnabled ?? false,
                 isPluginsEnabled: environment.isPluginsEnabled ?? false,
+                isDashboardEnabled: environment.isDashboardEnabled,
             });
             return;
         }
@@ -59,6 +62,7 @@ export class ConfigService {
                             isSessionAuditEnabled: environment.isSessionAuditEnabled ?? false,
                             isUserAuditEnabled: environment.isUserAuditEnabled ?? false,
                             isPluginsEnabled: environment.isPluginsEnabled ?? false,
+                            isDashboardEnabled: environment.isDashboardEnabled,
                         } as AppConfig);
                     })
                 )
@@ -121,6 +125,10 @@ export class ConfigService {
 
     get isPluginsEnabled(): boolean {
         return this.configSignal()?.isPluginsEnabled === true;
+    }
+
+    get isDashboardEnabled(): boolean {
+        return this.configSignal()?.isDashboardEnabled !== false;
     }
 
     get isChatEnabled(): boolean {

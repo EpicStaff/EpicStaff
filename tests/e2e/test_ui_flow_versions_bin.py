@@ -45,7 +45,7 @@ def new_flow_name(flow_name: str, version_name: str) -> str:
 def show_version_history(page: Page) -> Locator:
     """Open Version history from the open editor's Save options; return the panel."""
     page.get_by_test_id("flow-header-save-options-button").click()
-    page.get_by_test_id("save-dropdown-version-history-button").click()
+    page.get_by_test_id("save-dropdown-version-history").click()
     panel = page.get_by_test_id("version-history-panel")
     expect(panel).to_be_visible()
     return panel

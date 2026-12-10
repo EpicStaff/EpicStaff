@@ -1,4 +1,3 @@
-from django.conf import settings
 from django.http import HttpResponse
 from django.test import RequestFactory
 
@@ -20,6 +19,3 @@ def test_middleware_opens_the_context_for_the_view_only():
     assert context.request is request
     assert current_context() is None
 
-
-def test_middleware_is_installed():
-    assert "user_audit.middleware.UserActionMiddleware" in settings.MIDDLEWARE

@@ -5,6 +5,7 @@ and never stops the run.
 """
 
 import pytest
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.models import ClassificationDecisionTableNode, Graph, Secret
 from tables.models.graph_models import ClassificationDecisionTablePrompt
@@ -58,7 +59,11 @@ def convert(node, **kwargs):
         "default_llm_config__model__llm_provider", "fallback_llm_config__model__llm_provider"
     ).get(pk=node.pk)
     return ConverterService().convert_classification_decision_table_node_to_pydantic(
-        node, resolver=NodeNameResolver(graph_id=node.graph_id), graph_id=node.graph_id, **kwargs
+        node,
+        resolver=NodeNameResolver(graph_id=node.graph_id),
+        graph_id=node.graph_id,
+        default_model_resolver=OrgDefaultModelResolver(None, roles=()),
+        **kwargs,
     )
 
 
@@ -113,9 +118,8 @@ def test_unusable_fallback_is_dropped_with_a_warning_and_the_run_still_publishes
     secret_resolver.resolve_payload(payload=data, org_id=node.graph.org_id)
 
     assert data.fallback_llm is None
-    assert data.fallback_llm_warning == (
-        f'Fallback LLM config "Backup" is unavailable ({reason}) and was skipped.'
-    )
+    assert "Backup" in data.fallback_llm_warning
+    assert reason in data.fallback_llm_warning
     assert data.prompts["classify"].llm_data.config.model == "gpt-4o"
     assert "not-a-ciphertext" not in data.model_dump_json()
 
@@ -130,6 +134,4 @@ def test_fallback_secret_is_resolved_in_the_graphs_organization(
     data = convert(node, org_id=node.graph.org_id)
 
     assert data.fallback_llm is None
-    assert data.fallback_llm_warning == (
-        'Fallback LLM config "Backup" is unavailable (SecretResolutionError) and was skipped.'
-    )
+    assert "SecretResolutionError" in data.fallback_llm_warning

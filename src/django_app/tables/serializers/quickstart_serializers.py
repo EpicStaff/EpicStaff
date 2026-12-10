@@ -35,6 +35,17 @@ class QuickstartSerializer(serializers.Serializer):
         return attrs
 
 
+class QuickstartApplySerializer(serializers.Serializer):
+    overwrite = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Replace default models that are already set. When false, only empty "
+            "defaults are filled."
+        ),
+    )
+
+
 class QuickstartConfigSerializer(serializers.Serializer):
     config_name = serializers.CharField()
     llm_config = LLMConfigSerializer(allow_null=True)

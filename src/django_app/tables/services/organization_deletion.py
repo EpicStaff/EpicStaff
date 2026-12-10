@@ -61,6 +61,8 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "tables.RealtimeChannel": "realtime_channels",
     "tables.KeyValueTable": "key_value_tables",
     "tables.AuditFilterPreset": "audit_filter_presets",
+    "tables.FlowFilterPreset": "flow_filter_presets",
+    "tables.ToolFilterPreset": "tool_filter_presets",
     # org cascade -- swept (deprecated, SET_NULL-only reachable, removed by
     # TablesOrganizationDeletion.sweep, not the Collector)
     "tables.Task": "tasks",
@@ -118,6 +120,10 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.SessionWarningMessage",
         "tables.SessionTrigger",
         "tables.SessionPrincipal",
+        "tables.SessionCallback",
+        # A run's storage credentials; also reached through a Python code result or a
+        # realtime chat, both run detail as well.
+        "storage_credentials.TemporaryStorageAccount",
         "tables.AgentSessionMessage",
         "tables.TaskSessionMessage",
         "tables.UserSessionMessage",
@@ -127,6 +133,10 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # own -- the configs it points at are counted as llm_configs,
         # embedding_configs and realtime_configs:
         "ai_models.DefaultModels",
+        "dashboard.DashboardReport",
+        "dashboard.DashboardActiveTrigger",
+        "dashboard.DashboardKnowledgeUsage",
+        "dashboard.DashboardSessionDailyStat",
         # RAG family -- NaiveRag/GraphRag/BaseRagType and their own descendants,
         # implied by the already-mapped "knowledge_collections" (they all chain
         # back to a SourceCollection via BaseRagType.source_collection, CASCADE):

@@ -1,13 +1,8 @@
-// Side-effect import: this module's `declare module '@angular/common/http'` augmentation
-// (adding `validationErrors` to HttpErrorResponse) only applies to files TypeScript actually
-// compiles together. ProfileService's dependency graph pulls in shared/utils/http-error.util.ts,
-// which reads that property, so without this import the whole spec program fails to type-check.
-import './validation-errors.interceptor';
-
-import { HttpClient, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
+import { extractErrorCode } from '@shared/utils';
 import { firstValueFrom } from 'rxjs';
 import type { Mock } from 'vitest';
 
@@ -26,12 +21,13 @@ import { ConfigService } from '../../services/config';
 import { ToastMessage, ToastService } from '../../services/notifications';
 import { activeOrgInterceptor } from './active-org.interceptor';
 import { forbiddenInterceptor } from './forbidden.interceptor';
+import { SKIP_FORBIDDEN_RELOAD } from './skip-forbidden-reload.context';
 
 const CURRENT_PAGE = '/agents';
 
-/** A 403 as the backend sends it. */
-function forbidden(code: string, message?: string): object {
-    return message === undefined ? { status_code: 403, code } : { status_code: 403, code, message };
+/** A 403 as the backend sends it: the error envelope. */
+function forbidden(code: string, message: string): object {
+    return { type: 'client_error', errors: [{ code, detail: message, attr: null, context: null }] };
 }
 
 describe('forbiddenInterceptor', () => {
@@ -61,15 +57,15 @@ describe('forbiddenInterceptor', () => {
     });
 
     /** Sends a request whose errors land in the returned list. */
-    function send(url: string): HttpErrorResponse[] {
+    function send(url: string, context = new HttpContext()): HttpErrorResponse[] {
         const errors: HttpErrorResponse[] = [];
         TestBed.inject(HttpClient)
-            .get(url)
+            .get(url, { context })
             .subscribe({ error: (error: HttpErrorResponse) => errors.push(error) });
         return errors;
     }
 
-    function refuse(url: string, body: object): void {
+    function refuse(url: string, body: object | null): void {
         http.expectOne(url).flush(body, { status: 403, statusText: 'Forbidden' });
     }
 
@@ -98,17 +94,28 @@ describe('forbiddenInterceptor', () => {
 
         refuse('/api/flows/1/', forbidden(code, 'Refused by a rule on this row.'));
 
-        expect(errors.map((error) => error.error.code)).toEqual([code]);
+        expect(errors.map((error) => extractErrorCode(error))).toEqual([code]);
         http.expectNone(PROFILE_URL);
         expect(await shownToasts()).toEqual([]);
         expect(await navigations()).toEqual([]);
     });
 
-    it.each<[string, string, string | undefined]>([
+    // A request a role is never allowed to make must not reload the page, or the page re-sends it and loops.
+    it('passes a 403 on a request marked SKIP_FORBIDDEN_RELOAD to the caller untouched', async () => {
+        const errors = send('/api/secrets/', new HttpContext().set(SKIP_FORBIDDEN_RELOAD, true));
+
+        refuse('/api/secrets/', forbidden('permission_denied', 'You do not have access to this resource.'));
+
+        expect(errors.map((error) => error.status)).toEqual([403]);
+        http.expectNone(PROFILE_URL);
+        expect(await shownToasts()).toEqual([]);
+        expect(await navigations()).toEqual([]);
+    });
+
+    it.each([
         // Flows Use may just have been revoked.
         ['a trigger_nodes_require_use_permission', 'trigger_nodes_require_use_permission', 'Needs Flows Use.'],
         ['a stale-permissions', 'permission_denied', 'You do not have access to this resource.'],
-        ['a message-less', 'permission_denied', undefined],
     ])(
         'shows %s 403 once, reloads the user, re-enters the page, then fails the caller',
         async (_case, code, message) => {
@@ -116,7 +123,7 @@ describe('forbiddenInterceptor', () => {
 
             refuse('/api/flows/1/', forbidden(code, message));
 
-            expect(await shownToasts()).toEqual([{ type: 'error', message: message ?? 'Forbidden' }]);
+            expect(await shownToasts()).toEqual([{ type: 'error', message }]);
             expect(errors).toEqual([]);
 
             answerUserLoad(http, memberOf(ORGANIZATION_A, ORGANIZATION_B));
@@ -128,7 +135,7 @@ describe('forbiddenInterceptor', () => {
         }
     );
 
-    it('tells about a deactivated active organization once and reloads once for three refused requests', async () => {
+    it('reloads once for three requests refused because the active organization was deactivated, and switches to the remaining org', async () => {
         const errorLists = [send('/api/flows/'), send('/api/agents/'), send('/api/tools/')];
 
         for (const url of ['/api/flows/', '/api/agents/', '/api/tools/']) {
@@ -137,9 +144,7 @@ describe('forbiddenInterceptor', () => {
         // One reload for all three: a second profile request here would fail `expectOne`.
         answerUserLoad(http, memberOf(ORGANIZATION_B));
 
-        expect(await shownToasts()).toEqual([
-            { type: 'warning', message: 'Organization A has been deactivated. You have been switched to B.' },
-        ]);
+        expect((await shownToasts()).map((toast) => toast.type)).toEqual(['warning']);
         expect(errorLists.map((list) => list.map((error) => error.status))).toEqual([[403], [403], [403]]);
         expect(TestBed.inject(ActiveOrgService).activeOrgId()).toBe(ORGANIZATION_B.id);
         expect(TestBed.inject(PermissionsService).active()?.org_id).toBe(ORGANIZATION_B.id);

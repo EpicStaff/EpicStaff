@@ -41,21 +41,13 @@ describe('buildCurlCommand', () => {
         expect(JSON.parse(payload)).toEqual({ graph_uuid: 'flow-uuid', variables });
     });
 
-    it('posts to an absolute URL built from the page origin when the API URL is relative', () => {
-        const command = buildCurlCommand('flow-uuid', {}, apiUrl, origin);
+    it.each([
+        ['/api/', 'https://epicstaff.example.com/api/run-session/'],
+        ['http://api.internal:8000/api/', 'http://api.internal:8000/api/run-session/'],
+    ])('posts to an absolute URL for API URL %s, authenticated by an API key placeholder only', (url, expected) => {
+        const command = buildCurlCommand('flow-uuid', {}, url, origin);
 
-        expect(command.endsWith(' https://epicstaff.example.com/api/run-session/')).toBe(true);
-    });
-
-    it('keeps an absolute API URL as it is', () => {
-        const command = buildCurlCommand('flow-uuid', {}, 'http://api.internal:8000/api/', origin);
-
-        expect(command.endsWith(' http://api.internal:8000/api/run-session/')).toBe(true);
-    });
-
-    it('authenticates with an API key placeholder only', () => {
-        const command = buildCurlCommand('flow-uuid', {}, apiUrl, origin);
-
+        expect(command.endsWith(` ${expected}`)).toBe(true);
         expect(command).toContain('-H "X-Api-Key: <YOUR_API_KEY>"');
         expect(command).not.toContain('Authorization');
     });

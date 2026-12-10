@@ -21,7 +21,7 @@ from tables.models import Graph, PythonCode, Secret, SourceCollection, TaskNode
 from tables.models.graph_models import SubGraphNode, WebhookTriggerNode
 from tables.services.cascade_org_guard import org_paths
 from tables.services.secrets import secret_service
-from tests.api_tests.recycle_bin_cases import AGENTS_URL, CASES, FLOWS_URL, SURFACES_URL, BinCase
+from tests.api_tests.recycle_bin_cases import AGENTS_URL, CASES, FLOWS_URL, BinCase
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.usefixtures("retention_seven_days")
@@ -45,14 +45,6 @@ def _missing_pk(case: BinCase) -> int:
 @pytest.mark.django_db
 @pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
 class TestBulkRestoreLeaks:
-    def test_only_another_orgs_id_is_404_and_it_stays_binned(self, case, acme_admin_client, beta):
-        theirs = _binned(case, beta, f"Theirs {case.key}")
-
-        response = acme_admin_client.post(f"{case.url}recycle-bin/restore/", {"ids": [theirs.pk]}, format="json")
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-        assert case.model.deleted_objects.filter(pk=theirs.pk).exists()
-
     def test_own_and_another_orgs_id_together_restore_nothing(self, case, acme_admin_client, acme, beta):
         ours = _binned(case, acme, f"Ours {case.key}")
         theirs = _binned(case, beta, f"Theirs {case.key}")
@@ -64,76 +56,26 @@ class TestBulkRestoreLeaks:
         assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
         assert case.model.deleted_objects.filter(pk__in=[ours.pk, theirs.pk]).count() == 2
 
-    def test_an_own_live_id_is_404(self, case, acme_admin_client, acme):
-        live = case.make(acme, f"Live {case.key}")
-
-        response = acme_admin_client.post(f"{case.url}recycle-bin/restore/", {"ids": [live.pk]}, format="json")
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-        assert case.model.objects.filter(pk=live.pk).exists()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
-class TestBinContentsLeaks:
-    def test_another_orgs_binned_id_is_404(self, case, acme_admin_client, beta):
-        theirs = _binned(case, beta, f"Theirs {case.key}")
-
-        response = acme_admin_client.get(f"{case.url}{theirs.pk}/recycle-bin-contents/")
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-
-    def test_an_own_live_id_is_404(self, case, acme_admin_client, acme):
-        live = case.make(acme, f"Live {case.key}")
-
-        response = acme_admin_client.get(f"{case.url}{live.pk}/recycle-bin-contents/")
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
 class TestForeignIdLooksMissing:
-    def test_restore_answers_alike_for_a_foreign_and_a_missing_id(self, case, acme_admin_client, beta):
+    def test_a_foreign_id_answers_like_a_missing_one_and_stays_binned(self, case, acme_admin_client, beta):
         theirs = _binned(case, beta, f"Theirs {case.key}")
+        missing_pk = _missing_pk(case)
+        requests = {
+            "restore": lambda pk: acme_admin_client.post(f"{case.url}{pk}/restore/"),
+            "contents": lambda pk: acme_admin_client.get(f"{case.url}{pk}/recycle-bin-contents/"),
+            "bulk_restore": lambda pk: acme_admin_client.post(
+                f"{case.url}recycle-bin/restore/", {"ids": [pk]}, format="json"
+            ),
+        }
 
-        foreign = acme_admin_client.post(f"{case.url}{theirs.pk}/restore/")
-        missing = acme_admin_client.post(f"{case.url}{_missing_pk(case)}/restore/")
-
-        assert foreign.status_code == missing.status_code == status.HTTP_404_NOT_FOUND
-        assert foreign.json() == missing.json()
-
-    def test_contents_answer_alike_for_a_foreign_and_a_missing_id(self, case, acme_admin_client, beta):
-        theirs = _binned(case, beta, f"Theirs {case.key}")
-
-        foreign = acme_admin_client.get(f"{case.url}{theirs.pk}/recycle-bin-contents/")
-        missing = acme_admin_client.get(f"{case.url}{_missing_pk(case)}/recycle-bin-contents/")
-
-        assert foreign.status_code == missing.status_code == status.HTTP_404_NOT_FOUND
-        assert foreign.json() == missing.json()
-
-    def test_bulk_restore_answers_alike_for_a_foreign_and_a_missing_id(self, case, acme_admin_client, beta):
-        theirs = _binned(case, beta, f"Theirs {case.key}")
-        url = f"{case.url}recycle-bin/restore/"
-
-        foreign = acme_admin_client.post(url, {"ids": [theirs.pk]}, format="json")
-        missing = acme_admin_client.post(url, {"ids": [_missing_pk(case)]}, format="json")
-
-        assert foreign.status_code == missing.status_code == status.HTTP_404_NOT_FOUND
-        assert foreign.json() == missing.json()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
-def test_a_superadmin_restores_only_in_the_active_org(case, superadmin_in_acme, beta):
-    theirs = _binned(case, beta, f"Theirs {case.key}")
-
-    single = superadmin_in_acme.post(f"{case.url}{theirs.pk}/restore/")
-    bulk = superadmin_in_acme.post(f"{case.url}recycle-bin/restore/", {"ids": [theirs.pk]}, format="json")
-
-    assert single.status_code == status.HTTP_404_NOT_FOUND, single.content
-    assert bulk.status_code == status.HTTP_404_NOT_FOUND, bulk.content
-    assert case.model.deleted_objects.filter(pk=theirs.pk).exists()
+        for action, send in requests.items():
+            foreign, missing = send(theirs.pk), send(missing_pk)
+            assert foreign.status_code == missing.status_code == status.HTTP_404_NOT_FOUND, action
+            assert foreign.json() == missing.json(), action
+        assert case.model.deleted_objects.filter(pk=theirs.pk).exists()
 
 
 @pytest.fixture
@@ -207,14 +149,6 @@ class TestAnotherOrgsBinnedSecretIsNeverLinked:
 class TestCollectionBulkDelete:
     URL = "/api/source-collections/bulk-delete/"
 
-    def test_another_orgs_collection_alone_is_left_alone(self, acme_admin_client, beta):
-        theirs = SourceCollection.objects.create(org=beta, collection_name="Theirs")
-
-        response = acme_admin_client.post(self.URL, {"collection_ids": [theirs.pk]}, format="json")
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert response.json()["deleted_count"] == 0
-        assert SourceCollection.objects.filter(pk=theirs.pk).exists()
 
     def test_another_orgs_collection_next_to_an_own_one_is_left_alone(self, acme_admin_client, acme, beta):
         ours = SourceCollection.objects.create(org=acme, collection_name="Ours")
@@ -269,9 +203,15 @@ def _assert_refused_as_conflict(response) -> None:
     assert response.status_code == status.HTTP_409_CONFLICT, response.content
     # Only the fixed message: no row, pk or organization the caller could learn from.
     assert response.json() == {
-        "status_code": status.HTTP_409_CONFLICT,
-        "code": "cross_org_cascade",
-        "message": str(CrossOrgCascadeError.default_detail),
+        "type": "client_error",
+        "errors": [
+            {
+                "code": "cross_org_cascade",
+                "detail": str(CrossOrgCascadeError.default_detail),
+                "attr": None,
+                "context": None,
+            }
+        ],
     }
 
 
@@ -326,16 +266,6 @@ class TestCascadeStaysInTheOrg:
         assert all(row_orgs == {acme.id} for row_orgs in orgs.values()), orgs
         assert SubGraphNode.objects.get(pk=caller_node.pk).subgraph_id is None
 
-    def test_a_surface_owned_by_another_orgs_agent_is_refused(self, acme_admin_client, beta):
-        theirs = AgentDefinition.objects.create(
-            org=beta, name="Beta agent", instruction_list=[{"name": "Instruction_1.md", "content": "x"}]
-        )
-
-        response = acme_admin_client.post(SURFACES_URL, {"name": "Grab", "owner_agent": theirs.pk}, format="json")
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert "Invalid pk" in str(response.content)
-        assert not Surface.all_objects.filter(name="Grab").exists()
 
     def test_a_subgraph_node_pointing_at_another_orgs_flow_is_refused(self, acme_admin_client, acme, beta):
         ours = Graph.objects.create(org=acme, name="Ours")

@@ -1,3 +1,4 @@
+from ai_models.default_model_config import DefaultModelRole, UsesDefaultModelConfig
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
@@ -30,8 +31,15 @@ class DefaultAgentDefinitionConfig(models.Model):
 
 
 class AgentDefinition(
-    OrgScopedModel, LastEditTrackedModel, AbstractDefaultFillableModel, SoftDeleteMixin
+    OrgScopedModel,
+    LastEditTrackedModel,
+    AbstractDefaultFillableModel,
+    SoftDeleteMixin,
+    UsesDefaultModelConfig,
 ):
+    default_model_config_field = "llm_config"
+    default_model_role = DefaultModelRole.AGENT
+
     # Identity
     name = models.CharField(
         max_length=255,
@@ -60,7 +68,7 @@ class AgentDefinition(
         null=True,
         related_name="agent_definitions",
         default=None,
-        help_text="Primary LLM used for reasoning and tool selection.",
+        help_text="Primary LLM used for reasoning and tool selection. Empty while use_default_llm_config is on.",
     )
     fallback_llm_config = models.ForeignKey(
         "ai_models.LLMConfig",
@@ -68,15 +76,7 @@ class AgentDefinition(
         null=True,
         related_name="fallback_agent_definitions",
         default=None,
-        help_text="Optional LLM used instead of llm_config when the primary fails with a transient error. Must differ from llm_config; requires llm_config.",
-    )
-    fcm_llm_config = models.ForeignKey(
-        "ai_models.LLMConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        related_name="fcm_agent_definitions",
-        default=None,
-        help_text="Optional dedicated LLM for function/tool-call routing. Falls back to llm_config when null.",
+        help_text="Optional LLM used instead of the primary when it fails with a transient error. Must differ from llm_config; requires llm_config or use_default_llm_config.",
     )
 
     # Execution config
@@ -95,9 +95,9 @@ class AgentDefinition(
         validators=[MinValueValidator(60), MaxValueValidator(1800)],
         help_text="Wall-clock budget in seconds for a single agent run.",
     )
-    cache = models.BooleanField(
+    prompt_caching_enabled = models.BooleanField(
         default=False,
-        help_text="Enable tool-result caching for this agent.",
+        help_text="Send prompt-cache markers on supported Claude models. The first call of a prompt costs 25% more on input; repeats within 5 minutes cost 5-10%.",
     )
     max_retry_limit = models.IntegerField(
         default=3,
@@ -182,6 +182,9 @@ class AgentDefinition(
                 condition=models.Q(fallback_llm_config__isnull=True)
                 | ~models.Q(fallback_llm_config=models.F("llm_config")),
                 name="agent_fallback_llm_differs_from_primary",
+            ),
+            UsesDefaultModelConfig.default_or_own_constraint(
+                "llm_config", "agentdefinition_default_or_own_llm_config"
             ),
             models.UniqueConstraint(
                 fields=["org", "name"],

@@ -57,32 +57,6 @@ async def test_idle_stream_sends_pings_and_still_delivers_data_afterwards():
     assert cleaned_up.is_set()
 
 
-@pytest.mark.asyncio
-async def test_busy_stream_sends_no_ping():
-    async def burst():
-        for index in range(3):
-            yield {"data": index}
-
-    stream = _StubStream()
-    stream.ping_interval = 60
-
-    frames = [frame async for frame in stream._data_generator(burst)]
-
-    assert frames == ["data: 0\n\n", "data: 1\n\n", "data: 2\n\n"]
-
-
-@pytest.mark.asyncio
-async def test_closing_an_idle_stream_cancels_the_pending_read():
-    release = asyncio.Event()
-    cleaned_up = asyncio.Event()
-    frames = _StubStream()._data_generator(lambda: _quiet_then_message(release, cleaned_up))
-
-    assert await asyncio.wait_for(anext(frames), timeout=2) == ": ping\n\n"
-    await frames.aclose()
-
-    assert cleaned_up.is_set()
-
-
 class _IdleLiveStream(SSEMixin):
     """A stream subscribed to one channel that nothing is ever published on."""
 

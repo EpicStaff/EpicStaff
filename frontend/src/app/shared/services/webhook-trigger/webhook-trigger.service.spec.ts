@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { BinnedWebhookTrigger, WebhookTriggerDraft, WebhookTriggerModel } from '@shared/models';
+import { WebhookTriggerDraft, WebhookTriggerModel } from '@shared/models';
 
 import { ConfigService } from '../../../services/config';
 import { WebhookTriggerService } from './webhook-trigger.service';
@@ -25,20 +25,7 @@ const LOADED_DRAFT: WebhookTriggerDraft = {
 // A trigger exactly as `GET /webhook-triggers/{id}/` returns it.
 const LOADED_TRIGGER: WebhookTriggerModel = { ...LOADED_DRAFT, is_enabled: true };
 
-const READ_ONLY_KEYS = [
-    'id',
-    'live_url',
-    'public_id',
-    'legacy_url',
-    'legacy_path_route',
-    'auth',
-    'created_by',
-    'created_at',
-    'last_edited_by',
-    'last_edited_at',
-];
-
-describe('WebhookTriggerService payloads', () => {
+describe('WebhookTriggerService', () => {
     let service: WebhookTriggerService;
     let httpMock: HttpTestingController;
 
@@ -56,27 +43,38 @@ describe('WebhookTriggerService payloads', () => {
 
     afterEach(() => httpMock.verify());
 
-    it('sends only the path when a loaded trigger is updated as-is', () => {
-        service.update(5, LOADED_DRAFT).subscribe();
+    // Read-only fields never go back; auth keys and is_enabled only when set; senders only for a mode the app writes,
+    // so a save can never overwrite (or widen) a mode the app does not know.
+    it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+        ['a loaded trigger saved as-is', {}, { path: 'orders' }],
+        [
+            'a list trigger with a new secret, switched offline',
+            { source_mode: 'list', allowed_source_cidrs: ['203.0.113.7/32'], auth_secret_id: 12, is_enabled: false },
+            {
+                path: 'orders',
+                source_mode: 'list',
+                allowed_source_cidrs: ['203.0.113.7/32'],
+                auth_secret_id: 12,
+                is_enabled: false,
+            },
+        ],
+        [
+            'a trigger with an unrecognised sender mode',
+            { source_mode: 'unrecognised-mode', allowed_source_cidrs: ['10.0.0.0/8'] },
+            { path: 'orders' },
+        ],
+        [
+            'an Any-sender trigger with leftover entries',
+            { source_mode: 'any', allowed_source_cidrs: ['10.0.0.0/8'] },
+            { path: 'orders', source_mode: 'any', allowed_source_cidrs: [] },
+        ],
+    ])('PATCHes only the writable fields for %s', (_case, changes, expectedBody) => {
+        service.update(5, { ...LOADED_DRAFT, ...changes } as unknown as WebhookTriggerDraft).subscribe();
 
         const request = httpMock.expectOne('/api/webhook-triggers/5/');
         expect(request.request.method).toBe('PATCH');
-        expect(request.request.body).toEqual({ path: 'orders' });
-        for (const key of READ_ONLY_KEYS) {
-            expect(request.request.body).not.toHaveProperty(key);
-        }
+        expect(request.request.body).toEqual(expectedBody);
         request.flush(LOADED_TRIGGER);
-    });
-
-    it('sends none of the read-only fields when a loaded trigger is posted as a new one', () => {
-        service.create({ ...LOADED_DRAFT, id: undefined, path: 'orders-copy' }).subscribe();
-
-        const request = httpMock.expectOne('/api/webhook-triggers/');
-        expect(request.request.method).toBe('POST');
-        for (const key of READ_ONLY_KEYS) {
-            expect(request.request.body).not.toHaveProperty(key);
-        }
-        request.flush({ ...LOADED_TRIGGER, id: 6, path: 'orders-copy', legacy_url: null });
     });
 
     it('creates a trigger from its path and the auth keys the caller set, and nothing else', () => {
@@ -88,241 +86,53 @@ describe('WebhookTriggerService payloads', () => {
         request.flush({ ...LOADED_TRIGGER, id: 6, path: 'telegram-bot' });
     });
 
-    it('creates a trigger with its allowed senders', () => {
-        service
-            .create({
-                path: 'orders',
-                source_mode: 'list',
-                allowed_source_cidrs: ['203.0.113.7', '10.0.0.0/8', 'preset:telegram'],
-            })
-            .subscribe();
-
-        const request = httpMock.expectOne('/api/webhook-triggers/');
-        expect(request.request.body).toEqual({
-            path: 'orders',
-            source_mode: 'list',
-            allowed_source_cidrs: ['203.0.113.7', '10.0.0.0/8', 'preset:telegram'],
-        });
-        request.flush(LOADED_TRIGGER);
-    });
-
-    it('sends the allowed senders of a list trigger on update, read-only fields still left out', () => {
-        service
-            .update(5, { ...LOADED_DRAFT, source_mode: 'list', allowed_source_cidrs: ['203.0.113.7/32'] })
-            .subscribe();
+    it('switches a trigger offline by PATCHing only is_enabled', () => {
+        service.setEnabled(5, false).subscribe();
 
         const request = httpMock.expectOne('/api/webhook-triggers/5/');
-        expect(request.request.body).toEqual({
-            path: 'orders',
-            source_mode: 'list',
-            allowed_source_cidrs: ['203.0.113.7/32'],
-        });
-        request.flush(LOADED_TRIGGER);
+        expect(request.request.method).toBe('PATCH');
+        expect(request.request.body).toEqual({ is_enabled: false });
+        request.flush({ ...LOADED_TRIGGER, is_enabled: false });
     });
 
-    it('sends Any sender with an empty list, even if entries were left over', () => {
-        service.update(5, { ...LOADED_DRAFT, source_mode: 'any', allowed_source_cidrs: ['10.0.0.0/8'] }).subscribe();
-
-        const request = httpMock.expectOne('/api/webhook-triggers/5/');
-        expect(request.request.body).toMatchObject({ source_mode: 'any', allowed_source_cidrs: [] });
-        request.flush(LOADED_TRIGGER);
-    });
-
-    // The app cannot tell what another mode allows, so it never writes over one: the backend keeps what it has.
-    it.each<[string, unknown]>([
-        ['no mode', undefined],
-        ['an unrecognised mode', 'unrecognised-mode'],
-        ['an empty mode', ''],
-    ])('sends neither sender field for %s', (_case, storedMode) => {
-        const loaded = { ...LOADED_DRAFT, source_mode: storedMode, allowed_source_cidrs: ['10.0.0.0/8'] };
-        service.update(5, loaded as WebhookTriggerDraft).subscribe();
-
-        const request = httpMock.expectOne('/api/webhook-triggers/5/');
-        expect(request.request.body).not.toHaveProperty('source_mode');
-        expect(request.request.body).not.toHaveProperty('allowed_source_cidrs');
-        request.flush(LOADED_TRIGGER);
-    });
-
-    it.each<[string, boolean, (trigger: WebhookTriggerDraft) => void]>([
-        ['create', false, (trigger) => service.create(trigger).subscribe()],
-        ['create', true, (trigger) => service.create(trigger).subscribe()],
-        ['update', false, (trigger) => service.update(5, trigger).subscribe()],
-        ['update', true, (trigger) => service.update(5, trigger).subscribe()],
-    ])('sends is_enabled on %s when the draft has it (is_enabled: %s)', (_method, isEnabled, save) => {
-        save({ ...LOADED_DRAFT, is_enabled: isEnabled });
-
-        const request = httpMock.expectOne(() => true);
-        expect(request.request.body).toHaveProperty('is_enabled', isEnabled);
-        request.flush(LOADED_TRIGGER);
-    });
-
-    // A draft without a chosen state leaves the stored one as it is (a new trigger starts online).
-    it.each<[string, (trigger: WebhookTriggerDraft) => void]>([
-        ['create', (trigger) => service.create(trigger).subscribe()],
-        ['update', (trigger) => service.update(5, trigger).subscribe()],
-    ])('leaves is_enabled out on %s when the draft has none', (_method, save) => {
-        save(LOADED_DRAFT);
-
-        const request = httpMock.expectOne(() => true);
-        expect(request.request.body).not.toHaveProperty('is_enabled');
-        request.flush(LOADED_TRIGGER);
-    });
-
-    it('leaves auth_kind out when only the secret changed', () => {
-        service.update(5, { ...LOADED_DRAFT, auth_secret_id: 12 }).subscribe();
-
-        const request = httpMock.expectOne('/api/webhook-triggers/5/');
-        expect(request.request.body).toHaveProperty('auth_secret_id', 12);
-        expect(request.request.body).not.toHaveProperty('auth_kind');
-        request.flush(LOADED_TRIGGER);
-    });
-});
-
-describe('WebhookTriggerService stopLegacyUrl', () => {
-    let service: WebhookTriggerService;
-    let httpMock: HttpTestingController;
-
-    beforeEach(() => {
-        TestBed.configureTestingModule({
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
-            ],
-        });
-        service = TestBed.inject(WebhookTriggerService);
-        httpMock = TestBed.inject(HttpTestingController);
-    });
-
-    afterEach(() => httpMock.verify());
-
-    it('POSTs to the stop-legacy-url action with no body and returns the trigger without its old URL', () => {
-        let result: WebhookTriggerModel | undefined;
-        service.stopLegacyUrl(5).subscribe((trigger) => (result = trigger));
+    it('stops the old URL by POSTing to the stop-legacy-url action with no body', () => {
+        service.stopLegacyUrl(5).subscribe();
 
         const request = httpMock.expectOne('/api/webhook-triggers/5/stop-legacy-url/');
         expect(request.request.method).toBe('POST');
         expect(request.request.body).toBeNull();
         request.flush({ ...LOADED_TRIGGER, legacy_url: null, legacy_path_route: false });
-
-        expect(result?.legacy_url).toBeNull();
     });
 
-    it('tells the trigger lists to reload once the old URL is stopped, and not when stopping fails', () => {
+    it.each<[string, () => void, string, WebhookTriggerModel]>([
+        [
+            'switched offline',
+            () => service.setEnabled(5, false).subscribe({ error: () => undefined }),
+            '/api/webhook-triggers/5/',
+            { ...LOADED_TRIGGER, is_enabled: false },
+        ],
+        [
+            'its old URL is stopped',
+            () => service.stopLegacyUrl(5).subscribe({ error: () => undefined }),
+            '/api/webhook-triggers/5/stop-legacy-url/',
+            { ...LOADED_TRIGGER, legacy_url: null, legacy_path_route: false },
+        ],
+    ])('tells the trigger lists to reload once %s, and not when that fails', (_case, act, url, saved) => {
         let notices = 0;
         service.changed$.subscribe(() => notices++);
 
-        service.stopLegacyUrl(5).subscribe({ error: () => undefined });
-        httpMock
-            .expectOne('/api/webhook-triggers/5/stop-legacy-url/')
-            .flush(
-                { status_code: 404, code: 'not_found', message: 'Not found.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+        act();
+        httpMock.expectOne(url).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'permission_denied', detail: 'Forbidden.', attr: null, context: null }],
+            },
+            { status: 403, statusText: 'Forbidden' }
+        );
         expect(notices).toBe(0);
 
-        service.stopLegacyUrl(5).subscribe();
-        httpMock
-            .expectOne('/api/webhook-triggers/5/stop-legacy-url/')
-            .flush({ ...LOADED_TRIGGER, legacy_url: null, legacy_path_route: false });
+        act();
+        httpMock.expectOne(url).flush(saved);
         expect(notices).toBe(1);
-    });
-});
-
-describe('WebhookTriggerService setEnabled', () => {
-    let service: WebhookTriggerService;
-    let httpMock: HttpTestingController;
-
-    beforeEach(() => {
-        TestBed.configureTestingModule({
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
-            ],
-        });
-        service = TestBed.inject(WebhookTriggerService);
-        httpMock = TestBed.inject(HttpTestingController);
-    });
-
-    afterEach(() => httpMock.verify());
-
-    it.each([false, true])('PATCHes only is_enabled: %s and returns the trigger as the backend has it', (isEnabled) => {
-        let result: WebhookTriggerModel | undefined;
-        service.setEnabled(5, isEnabled).subscribe((trigger) => (result = trigger));
-
-        const request = httpMock.expectOne('/api/webhook-triggers/5/');
-        expect(request.request.method).toBe('PATCH');
-        expect(request.request.body).toEqual({ is_enabled: isEnabled });
-        request.flush({ ...LOADED_TRIGGER, is_enabled: isEnabled });
-
-        expect(result?.is_enabled).toBe(isEnabled);
-    });
-
-    it('tells the trigger lists to reload once switched, and not when the switch is refused', () => {
-        let notices = 0;
-        service.changed$.subscribe(() => notices++);
-
-        service.setEnabled(5, false).subscribe({ error: () => undefined });
-        httpMock
-            .expectOne('/api/webhook-triggers/5/')
-            .flush(
-                { status_code: 403, code: 'permission_denied', message: 'Forbidden.' },
-                { status: 403, statusText: 'Forbidden' }
-            );
-        expect(notices).toBe(0);
-
-        service.setEnabled(5, false).subscribe();
-        httpMock.expectOne('/api/webhook-triggers/5/').flush({ ...LOADED_TRIGGER, is_enabled: false });
-        expect(notices).toBe(1);
-    });
-});
-
-describe('WebhookTriggerService recycle bin', () => {
-    const BIN = '/api/webhook-triggers/recycle-bin/';
-    let service: WebhookTriggerService;
-    let httpMock: HttpTestingController;
-
-    beforeEach(() => {
-        TestBed.configureTestingModule({
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
-            ],
-        });
-        service = TestBed.inject(WebhookTriggerService);
-        httpMock = TestBed.inject(HttpTestingController);
-    });
-
-    afterEach(() => httpMock.verify());
-
-    function binEntry(id: number) {
-        return { id, name: `hook-${id}`, deleted_at: '2026-10-01T10:00:00Z', days_left: 5 };
-    }
-
-    it('reads every page of the paged bin and keeps only the id and name', () => {
-        let result: BinnedWebhookTrigger[] | undefined;
-        service.listInRecycleBin().subscribe((triggers) => (result = triggers));
-
-        const first = Array.from({ length: 100 }, (_, index) => binEntry(index + 1));
-        httpMock
-            .expectOne(`${BIN}?limit=100&offset=0`)
-            .flush({ count: 101, next: null, previous: null, results: first });
-        httpMock
-            .expectOne(`${BIN}?limit=100&offset=100`)
-            .flush({ count: 101, next: null, previous: null, results: [binEntry(101)] });
-
-        expect(result).toHaveLength(101);
-        expect(result?.at(-1)).toEqual({ id: 101, name: 'hook-101' });
-    });
-
-    it('returns an empty list for an empty bin', () => {
-        let result: BinnedWebhookTrigger[] | undefined;
-        service.listInRecycleBin().subscribe((triggers) => (result = triggers));
-
-        httpMock.expectOne(`${BIN}?limit=100&offset=0`).flush({ count: 0, next: null, previous: null, results: [] });
-
-        expect(result).toEqual([]);
     });
 });

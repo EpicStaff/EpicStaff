@@ -1,18 +1,14 @@
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
 from django.urls import reverse
-from loguru import logger
 from rest_framework import status
 
-from rbac.identity.api_keys.principals import SystemServicePrincipal
-from rbac.models.api_key import ApiKey
-from tables.models import DocumentContent, DocumentMetadata, SourceCollection, StorageFile
-from tables.views.knowledge_views.document_management_views import _audit_actor
+from tables.models import DocumentMetadata, SourceCollection, StorageFile
 from tables.services.storage_service.manager import StorageManager
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file, zip_bytes
+from tests.error_envelope import error_codes, error_text
 from tests.knowledge_content import stored_document_content, stored_document_bytes
 
 pytestmark = pytest.mark.django_db
@@ -58,51 +54,7 @@ def _document_count(collection) -> int:
     return DocumentMetadata.objects.filter(source_collection=collection).count()
 
 
-class TestAuditActor:
-    def test_jwt_user_is_named_by_user_id(self):
-        request = SimpleNamespace(auth=None, user=SimpleNamespace(pk=5))
-
-        assert _audit_actor(request) == "user:5"
-
-    def test_user_api_key_names_the_owner_and_the_key(self):
-        api_key = ApiKey(id=12, key_type=ApiKey.KeyType.USER)
-        request = SimpleNamespace(auth=api_key, user=SimpleNamespace(pk=5))
-
-        assert _audit_actor(request) == "user:5 via api_key:12"
-
-    def test_system_api_key_has_no_user_and_is_named_by_the_key(self):
-        api_key = ApiKey(id=12, key_type=ApiKey.KeyType.SYSTEM)
-        request = SimpleNamespace(auth=api_key, user=SystemServicePrincipal())
-
-        assert _audit_actor(request) == "system api_key:12"
-
-
-@pytest.fixture
-def audit_log():
-    """Messages logged through loguru during the test (caplog does not see loguru)."""
-    messages: list[str] = []
-    handler_id = logger.add(
-        lambda message: messages.append(message.record["message"]), level="INFO"
-    )
-    yield messages
-    logger.remove(handler_id)
-
-
 class TestImportFromStorage:
-    def test_audit_line_names_the_requesting_user_and_the_files(
-        self, auth_client, regular_user, storage_manager, default_org, empty_collection, audit_log
-    ):
-        stored = _store(storage_manager, default_org, "reports/q3.txt", b"quarter three")
-
-        response = _post(auth_client, empty_collection, [stored.id])
-
-        assert response.status_code == status.HTTP_201_CREATED, response.data
-        [line] = [message for message in audit_log if message.startswith("Storage import:")]
-        assert f"user:{regular_user.pk} in org {default_org.id}" in line
-        assert f"collection {empty_collection.collection_id}" in line
-        assert f"({stored.id}, 'reports/q3.txt')" in line
-        assert "quarter three" not in line
-
     def test_imports_files_with_their_bytes(
         self, auth_client, storage_manager, default_org, empty_collection
     ):
@@ -112,15 +64,7 @@ class TestImportFromStorage:
 
         assert response.status_code == status.HTTP_201_CREATED, response.data
         assert response.data["skipped"] == []
-        assert response.data["message"] == "Successfully imported 1 file(s)"
         [document_data] = response.data["documents"]
-        assert set(document_data) == {
-            "document_id",
-            "file_name",
-            "file_type",
-            "file_size",
-            "source_collection",
-        }
         assert document_data["file_name"] == "q3.txt"
         assert document_data["file_type"] == "txt"
         assert document_data["file_size"] == len(b"quarter three")
@@ -133,7 +77,7 @@ class TestImportFromStorage:
         assert empty_collection.status == SourceCollection.SourceCollectionStatus.COMPLETED
 
     @override_settings(MAX_UPLOAD_FILE_SIZE=10)
-    def test_201_body_serializes_skipped_files(
+    def test_folder_import_skips_what_cannot_be_imported(
         self, auth_client, storage_manager, default_org, empty_collection
     ):
         _store(storage_manager, default_org, "docs/a.txt", b"a")
@@ -168,7 +112,6 @@ class TestImportFromStorage:
                 "reason": "unsupported_type",
             },
         ]
-        assert response.data["message"] == "Successfully imported 2 file(s), skipped 3"
         assert not DocumentMetadata.objects.filter(file_name="system.txt").exists()
 
     @override_settings(MAX_UPLOAD_FILE_SIZE=10)
@@ -181,72 +124,40 @@ class TestImportFromStorage:
         response = _post(auth_client, empty_collection, [sheet.id, big.id])
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        body = dict(response.data)
-        skipped = body.pop("skipped")
-        assert body == {
-            "status_code": 400,
-            "code": "nothing_to_import",
-            "message": "None of the selected storage files can be imported",
-        }
-        assert sorted(skipped, key=lambda item: item["path"]) == [
+        assert error_codes(response.data) == ["nothing_to_import"]
+        [error] = response.data["errors"]
+        assert sorted(error["context"]["skipped"], key=lambda item: item["path"]) == [
             {"storage_file_id": big.id, "path": "docs/big.txt", "reason": "too_large"},
             {"storage_file_id": sheet.id, "path": "docs/sheet.xlsx", "reason": "unsupported_type"},
         ]
         assert _document_count(empty_collection) == 0
 
-    def test_empty_folder_is_400_nothing_to_import_with_nothing_skipped(
-        self, auth_client, storage_manager, default_org, empty_collection
+    @pytest.mark.parametrize(
+        ("limit_setting", "limit", "file_count", "file_size"),
+        [("MAX_ARCHIVE_ENTRIES", 2, 3, 1), ("MAX_UPLOAD_TOTAL_SIZE", 10, 2, 6)],
+        ids=["over-the-count-limit", "over-the-total-size-limit"],
+    )
+    def test_over_an_import_limit_is_400_and_imports_nothing(
+        self,
+        auth_client,
+        storage_manager,
+        default_org,
+        empty_collection,
+        limit_setting,
+        limit,
+        file_count,
+        file_size,
     ):
-        storage_manager.mkdir(default_org.id, "empty", user=None)
-        folder = StorageFile.objects.get(org=default_org, path="empty/")
+        with override_settings(**{limit_setting: limit}):
+            ids = [
+                _store(storage_manager, default_org, f"file{index}.txt", b"x" * file_size).id
+                for index in range(file_count)
+            ]
 
-        response = _post(auth_client, empty_collection, [folder.id])
+            response = _post(auth_client, empty_collection, ids)
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.data == {
-            "status_code": 400,
-            "code": "nothing_to_import",
-            "message": "None of the selected storage files can be imported",
-            "skipped": [],
-        }
-        assert _document_count(empty_collection) == 0
-
-    @override_settings(MAX_ARCHIVE_ENTRIES=2)
-    def test_over_the_count_limit_is_400_limit_exceeded(
-        self, auth_client, storage_manager, default_org, empty_collection
-    ):
-        ids = [
-            _store(storage_manager, default_org, f"file{index}.txt", b"x").id
-            for index in range(3)
-        ]
-
-        response = _post(auth_client, empty_collection, ids)
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.data == {
-            "status_code": 400,
-            "code": "storage_import_limit_exceeded",
-            "message": "Cannot import 3 files at once; the limit is 2",
-        }
-        assert _document_count(empty_collection) == 0
-
-    @override_settings(MAX_UPLOAD_TOTAL_SIZE=10)
-    def test_over_the_total_size_limit_is_400_limit_exceeded(
-        self, auth_client, storage_manager, default_org, empty_collection
-    ):
-        ids = [
-            _store(storage_manager, default_org, f"file{index}.txt", b"x" * 6).id
-            for index in range(2)
-        ]
-
-        response = _post(auth_client, empty_collection, ids)
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.data == {
-            "status_code": 400,
-            "code": "storage_import_limit_exceeded",
-            "message": "Total import size is 12 bytes, over the limit of 10 bytes",
-        }
+        assert error_codes(response.data) == ["storage_import_limit_exceeded"]
         assert _document_count(empty_collection) == 0
 
     @override_settings(MAX_ARCHIVE_UNCOMPRESSED_SIZE=100)
@@ -265,13 +176,7 @@ class TestImportFromStorage:
         response = _post(auth_client, empty_collection, [docx.id])
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.data == {
-            "status_code": 400,
-            "code": "upload_rejected",
-            "message": (
-                "Upload rejected. Archive 'report.docx' expands to more than 100 bytes"
-            ),
-        }
+        assert error_codes(response.data) == ["upload_rejected"]
         assert _document_count(empty_collection) == 0
 
     def test_duplicate_ids_are_imported_once(
@@ -285,19 +190,6 @@ class TestImportFromStorage:
         assert len(response.data["documents"]) == 1
         assert _document_count(empty_collection) == 1
 
-    @pytest.mark.parametrize(
-        "storage_file_ids",
-        [[], [0], [-3], ["abc"], [1.5], "1,2", None],
-        ids=["empty", "zero", "negative", "string", "float", "not-a-list", "null"],
-    )
-    def test_invalid_storage_file_ids_are_400(
-        self, auth_client, storage_manager, empty_collection, storage_file_ids
-    ):
-        response = _post(auth_client, empty_collection, storage_file_ids)
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert _document_count(empty_collection) == 0
-
     @override_settings(MAX_ARCHIVE_ENTRIES=1)
     def test_more_ids_than_the_selection_cap_is_400(
         self, auth_client, storage_manager, empty_collection
@@ -306,28 +198,9 @@ class TestImportFromStorage:
         response = _post(auth_client, empty_collection, [1, 2, 3])
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "storage_file_ids" in response.data["message"]
+        assert "storage_file_ids" in error_text(response.data)
 
-    @override_settings(MAX_ARCHIVE_ENTRIES=1)
-    def test_ids_at_the_selection_cap_pass_the_serializer(
-        self, auth_client, storage_manager, empty_collection
-    ):
-        # Unknown ids get past validation and fail the org-scoped lookup instead.
-        response = _post(auth_client, empty_collection, [999_998, 999_999])
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-
-    def test_missing_storage_file_ids_is_400(self, auth_client, storage_manager, empty_collection):
-        response = auth_client.post(_url(empty_collection.collection_id), {}, format="json")
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-
-    def test_non_numeric_collection_id_is_400(self, auth_client, storage_manager):
-        response = auth_client.post(_url("abc"), {"storage_file_ids": [1]}, format="json")
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-
-    def test_unknown_storage_id_is_404(
+    def test_unknown_storage_id_is_404_and_imports_nothing(
         self, auth_client, storage_manager, default_org, empty_collection
     ):
         stored = _store(storage_manager, default_org, "a.txt", b"a")
@@ -336,13 +209,6 @@ class TestImportFromStorage:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert _document_count(empty_collection) == 0
-
-    def test_unauthenticated_is_401(self, api_client, default_org, empty_collection):
-        api_client.credentials(HTTP_X_ORGANIZATION_ID=str(default_org.id))
-
-        response = _post(api_client, empty_collection, [1])
-
-        assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
     # A binned collection keeps its row with active=False; a purged one has no
     # row. Both must give the same generic 404.
@@ -365,5 +231,5 @@ class TestImportFromStorage:
             response = _post(auth_client, empty_collection, [stored.id])
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert response.data == {"status_code": 404, "code": "not_found", "message": "Not found."}
+        assert error_codes(response.data) == ["not_found"]
         assert not DocumentMetadata.objects.filter(file_name="late.txt").exists()

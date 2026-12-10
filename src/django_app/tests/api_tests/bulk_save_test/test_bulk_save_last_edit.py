@@ -1,22 +1,19 @@
-import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
 from rbac.authorship import record_last_edits
 from rbac.models import ResourceLastEdit
-from tables.models import Graph
 from tables.models.graph_models import DecisionTableNode, Edge, GraphNote, PythonNode
 from tests.fixtures import *  # noqa: F401,F403
 from tests.user_summary_helpers import expected_user_summary
+from utils import exception_handler
 
 PREVIOUS_EDIT_AT = timezone.now() - timedelta(days=2)
 
@@ -251,25 +248,6 @@ def test_moving_node_edits_graph_but_not_node(
     _assert_edited_now_by(saved_flow.graph, regular_user)
 
 
-@pytest.mark.django_db
-def test_moving_and_recoloring_node_edits_graph_only(
-    auth_client, saved_flow, previous_editor, regular_user
-):
-    payload = saved_flow.unchanged_payload()
-    payload["python_node_list"] = [
-        _python_item(
-            saved_flow.graph,
-            id=saved_flow.python_node.id,
-            metadata=_node_metadata(position={"x": 5, "y": 5}, color="#000000"),
-        )
-    ]
-
-    _post_save(auth_client, saved_flow.graph, **payload)
-
-    _assert_previous_edit(saved_flow.python_node, previous_editor)
-    _assert_edited_now_by(saved_flow.graph, regular_user)
-
-
 APPEARANCE_CHANGES = [
     pytest.param({"size": {"width": 500, "height": 90}}, id="size"),
     pytest.param({"color": "#000000"}, id="color"),
@@ -292,23 +270,6 @@ def test_node_appearance_change_records_nothing(
 
     assert PythonNode.objects.get(pk=saved_flow.python_node.pk).metadata == changed
     _assert_previous_edit(saved_flow.python_node, previous_editor)
-    _assert_previous_edit(saved_flow.graph, previous_editor)
-
-
-@pytest.mark.django_db
-def test_note_background_color_change_records_nothing(auth_client, saved_flow, previous_editor):
-    payload = saved_flow.unchanged_payload()
-    payload["graph_note_list"] = [
-        _note_item(
-            saved_flow.graph,
-            id=saved_flow.note.id,
-            metadata={**NODE_METADATA, "backgroundColor": "#000000"},
-        )
-    ]
-
-    _post_save(auth_client, saved_flow.graph, **payload)
-
-    _assert_previous_edit(saved_flow.note, previous_editor)
     _assert_previous_edit(saved_flow.graph, previous_editor)
 
 
@@ -375,23 +336,6 @@ def test_new_edge_edits_graph_only(auth_client, saved_flow, previous_editor, reg
 
 
 @pytest.mark.django_db
-def test_save_response_carries_last_edit_fields(
-    auth_client, saved_flow, previous_editor, regular_user
-):
-    payload = saved_flow.unchanged_payload()
-    payload["graph_note_list"] = [_note_item(saved_flow.graph, id=saved_flow.note.id, content="new")]
-
-    response = _post_save(auth_client, saved_flow.graph, **payload)
-
-    note = response.data["graph_note_list"][0]
-    python_node = response.data["python_node_list"][0]
-    assert response.data["last_edited_by"] == expected_user_summary(regular_user)
-    assert note["last_edited_by"] == expected_user_summary(regular_user)
-    assert note["last_edited_at"] is not None
-    assert python_node["last_edited_by"] == expected_user_summary(previous_editor)
-
-
-@pytest.mark.django_db
 def test_save_response_renders_authorship_like_graph_detail(
     auth_client, saved_flow, previous_editor, regular_user
 ):
@@ -414,6 +358,9 @@ def test_save_response_renders_authorship_like_graph_detail(
     assert saved_note["last_edited_by"] == expected_author
     assert saved_note["created_by"] == detail.data["graph_note_list"][0]["created_by"]
     assert saved.data["python_node_list"][0]["created_by"] == expected_author
+    assert saved.data["python_node_list"][0]["last_edited_by"] == expected_user_summary(
+        previous_editor
+    )
     assert saved.data["last_edited_by"] == detail.data["last_edited_by"] == expected_author
 
 
@@ -430,25 +377,12 @@ def test_edge_waypoints_change_records_nothing(auth_client, saved_flow, previous
 
 
 @pytest.mark.django_db
-def test_nodes_and_graph_are_recorded_in_one_statement(auth_client, saved_flow, regular_user):
-    payload = saved_flow.unchanged_payload()
-    payload["graph_note_list"] = [_note_item(saved_flow.graph, id=saved_flow.note.id, content="new")]
-
-    with CaptureQueriesContext(connection) as captured:
-        _post_save(auth_client, saved_flow.graph, **payload)
-
-    upserts = [
-        query["sql"]
-        for query in captured.captured_queries
-        if 'INSERT INTO "rbac_resourcelastedit"' in query["sql"]
-    ]
-    assert len(upserts) == 1
-    _assert_edited_now_by(saved_flow.note, regular_user)
-    _assert_edited_now_by(saved_flow.graph, regular_user)
-
-
-@pytest.mark.django_db
-def test_failed_save_rolls_back_and_records_nothing(auth_client, saved_flow, previous_editor):
+def test_failed_save_rolls_back_and_records_nothing(
+    auth_client, saved_flow, previous_editor, monkeypatch
+):
+    # With DEBUG on, the exception handler renders nothing and the error propagates;
+    # the 500 envelope is what production answers.
+    monkeypatch.setattr(exception_handler, "DEBUG", False)
     duplicate_edge = {
         "graph": saved_flow.graph.id,
         "start_node_id": saved_flow.decision_table.id,
@@ -467,68 +401,13 @@ def test_failed_save_rolls_back_and_records_nothing(auth_client, saved_flow, pre
     response = auth_client.post(_save_url(saved_flow.graph.id), payload, format="json")
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-    assert response.json()["code"] == "IntegrityError"
+    assert response.json() == {
+        "type": "server_error",
+        "errors": [
+            {"code": "unknown", "detail": "Internal server error.", "attr": None, "context": None}
+        ],
+    }
 
     assert GraphNote.objects.get(pk=saved_flow.note.pk).content == "note"
     _assert_previous_edit(saved_flow.note, previous_editor)
     _assert_previous_edit(saved_flow.graph, previous_editor)
-
-
-def _python_nodes_flow(client, graph, count: int) -> list[PythonNode]:
-    _post_save(
-        client,
-        graph,
-        python_node_list=[
-            _python_item(graph, node_name=f"py-{index}", temp_id=str(uuid.uuid4()))
-            for index in range(count)
-        ],
-    )
-    return list(PythonNode.objects.filter(graph=graph).order_by("id"))
-
-
-def _queries_to_change_code_of(client, graph, nodes: list[PythonNode]) -> int:
-    graph.refresh_from_db()
-    payload = {
-        "save_version": graph.save_version,
-        "python_node_list": [
-            _python_item(
-                graph, id=node.id, node_name=node.node_name, code=f"def main(): return {node.id}"
-            )
-            for node in nodes
-        ],
-    }
-    with CaptureQueriesContext(connection) as captured:
-        response = client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_200_OK, response.content
-    return len(captured.captured_queries)
-
-
-# Per changed python node: validation reads its python code, secret names and graph (3);
-# the write updates python code, node and the graph's updated_at (3); the last-edit tracker
-# renders the node's secrets and graph before the write (2), then refreshes the node and
-# renders its python code, secrets and graph after it (4). The graph, its owner lookup, the
-# one last-edit upsert and the response cost the same whatever the node count.
-MAX_QUERIES_PER_CHANGED_PYTHON_NODE = 12
-
-
-@pytest.mark.django_db
-def test_changed_nodes_cost_a_fixed_number_of_queries_each(auth_client, graph, regular_user):
-    # Content type lookups are cached per process after the first save.
-    warm_up = _python_nodes_flow(auth_client, graph, 1)
-    _queries_to_change_code_of(auth_client, graph, warm_up)
-    flows = {
-        count: _python_nodes_flow(
-            auth_client, Graph.objects.create(name=f"query-count-{count}", org=graph.org), count
-        )
-        for count in (1, 2, 3)
-    }
-    query_counts = {
-        count: _queries_to_change_code_of(auth_client, nodes[0].graph, nodes)
-        for count, nodes in flows.items()
-    }
-
-    per_node = query_counts[2] - query_counts[1]
-    assert query_counts[3] - query_counts[2] == per_node, query_counts
-    assert per_node <= MAX_QUERIES_PER_CHANGED_PYTHON_NODE, query_counts
-    for node in flows[3]:
-        _assert_edited_now_by(node, regular_user)

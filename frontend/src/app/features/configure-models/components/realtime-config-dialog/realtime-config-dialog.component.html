@@ -1,6 +1,7 @@
 <div class="dialog-wrapper">
     <div
         class="dialog"
+        data-test="realtime-config-dialog"
         (appEnterSubmit)="onSave()"
         [appEnterSubmitDisabled]="isSaving()"
     >
@@ -52,6 +53,7 @@
             </app-button>
             <app-button
                 type="primary"
+                data-test="realtime-config-save-button"
                 [disabled]="isSaving()"
                 (click)="onSave()"
             >

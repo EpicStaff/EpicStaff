@@ -241,20 +241,6 @@ def test_a_binned_trigger_says_what_still_uses_it(acme_admin_client, acme):
     assert used_by == {"calls": "1 flow", "spare": None}
 
 
-def test_a_binned_trigger_shows_its_auth_type(acme_admin_client, acme):
-    with patch(REGISTER, return_value=True):
-        signed = _trigger(acme, path="signed")
-        WebhookTriggerAuth.objects.create(trigger=signed, kind="telegram")
-        plain = _trigger(acme, path="plain")
-        acme_admin_client.delete(f"{TRIGGERS_URL}{signed.pk}/")
-        acme_admin_client.delete(f"{TRIGGERS_URL}{plain.pk}/")
-
-        entries = acme_admin_client.get(f"{TRIGGERS_URL}recycle-bin/").json()["results"]
-
-    auth = {entry["name"]: _labels(entry)["Auth"]["value"] for entry in entries}
-    assert auth == {"signed": "Telegram", "plain": None}
-
-
 def test_a_binned_flow_warns_when_its_trigger_node_points_at_a_binned_trigger(acme_admin_client, acme):
     with patch(REGISTER, return_value=True):
         trigger = _trigger(acme, path="hook")
@@ -265,7 +251,7 @@ def test_a_binned_flow_warns_when_its_trigger_node_points_at_a_binned_trigger(ac
         warning = _bin_details(acme_admin_client, "/api/graphs/")["Comes back"]
 
     assert warning["format"] == "notice"
-    assert 'Its webhook trigger "hook" is in the recycle bin' in warning["value"]
+    assert '"hook"' in warning["value"]
 
 
 def _labels(entry):

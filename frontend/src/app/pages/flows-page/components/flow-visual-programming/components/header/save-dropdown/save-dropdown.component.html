@@ -18,6 +18,7 @@
         type="button"
         role="menuitem"
         class="save-dropdown__item"
+        data-test="save-dropdown-save-version"
         (click)="saveVersion.emit()"
     >
         Save version
@@ -26,7 +27,7 @@
         type="button"
         role="menuitem"
         class="save-dropdown__item"
-        data-test="save-dropdown-version-history-button"
+        data-test="save-dropdown-version-history"
         (click)="viewVersionHistory.emit()"
     >
         Version history

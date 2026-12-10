@@ -19,9 +19,11 @@ def log_in(page: Page, email: str, password: str) -> None:
     try:
         expect(page).not_to_have_url(re.compile(r"/login"), timeout=LOGIN_REDIRECT_TIMEOUT_MILLISECONDS)
     except AssertionError:
-        # Login is throttled to 5 a minute per IP + email: say so instead of a bare URL timeout.
+        # Login is throttled: say so instead of a bare URL timeout.
         if page.get_by_test_id("login-error-message").filter(has_text="Too many login attempts").count():
-            pytest.fail(f"login of {email} was throttled (5 a minute per IP + email)", pytrace=False)
+            pytest.fail(
+                f"login of {email} was throttled (5 a minute per IP + email, 20 a minute per IP)", pytrace=False
+            )
         raise
 
 
@@ -70,3 +72,32 @@ def restore_row(page: Page, row: Locator, item_name: str) -> None:
 
 def restore_from_recycle_bin(page: Page, tab_path: str, item_name: str) -> None:
     restore_row(page, open_recycle_bin_row(page, tab_path, item_name), item_name)
+
+
+# Pointer moves between press and release: the canvas needs intermediate moves to see a drag.
+DRAG_STEPS = 15
+
+
+def output_port(scope: Page | Locator, role: str) -> Locator:
+    """A canvas port by its role suffix; the canvas library writes the id as "<node id>_<role>"."""
+    return scope.locator(f'[data-f-output-id$="_{role}"]')
+
+
+def input_port(scope: Page | Locator, role: str) -> Locator:
+    return scope.locator(f'[data-f-input-id$="_{role}"]')
+
+
+def center(locator: Locator) -> tuple[float, float]:
+    box = locator.bounding_box()
+    assert box is not None, f"{locator} has no box on screen"
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def drag_connection(page: Page, source: Locator, target: Locator) -> None:
+    """Drag from one port to another with real pointer moves (`drag_to` is not enough for the canvas)."""
+    source_x, source_y = center(source)
+    target_x, target_y = center(target)
+    page.mouse.move(source_x, source_y)
+    page.mouse.down()
+    page.mouse.move(target_x, target_y, steps=DRAG_STEPS)
+    page.mouse.up()

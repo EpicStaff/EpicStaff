@@ -2,17 +2,17 @@ import { NodeType } from '@shared/models';
 
 import { ConnectionModel } from '../../core/models/connection.model';
 import { FlowModel } from '../../core/models/flow.model';
-import { NodeModel, StartNodeModel, SubGraphNodeModel } from '../../core/models/node.model';
+import { AgentNodeModel, NodeModel, StartNodeModel, SubGraphNodeModel } from '../../core/models/node.model';
 import { CustomPortId } from '../../core/models/port.model';
 import { extractToSubflow } from './extract-to-subflow';
 
 function makeNode(id: string, type: NodeType, overrides: Partial<NodeModel> = {}): NodeModel {
     return {
         id,
-        backendId: null,
+        backendId: 100,
         nodeUuid: `node-uuid-${id}`,
         type,
-        node_name: `node-${id}`,
+        node_name: id,
         data: {} as NodeModel['data'],
         position: { x: 0, y: 0 },
         ports: null,
@@ -23,27 +23,26 @@ function makeNode(id: string, type: NodeType, overrides: Partial<NodeModel> = {}
     } as NodeModel;
 }
 
-function makeStartNode(id: string, overrides: Partial<StartNodeModel> = {}): StartNodeModel {
+function makeStartNode(initialState: Record<string, unknown> = {}): StartNodeModel {
     return {
-        id,
-        backendId: null,
-        nodeUuid: `node-uuid-${id}`,
+        id: 'start-1',
+        backendId: 1,
+        nodeUuid: 'node-uuid-start-1',
         type: NodeType.START,
         node_name: '__start__',
-        data: { initialState: {} },
+        data: { initialState },
         position: { x: -200, y: 0 },
         ports: null,
         input_map: {},
         output_variable_path: null,
         size: { width: 125, height: 60 },
-        ...overrides,
     };
 }
 
 function makeConnection(
     sourceNodeId: string,
-    targetNodeId: string,
     sourcePortRole: string,
+    targetNodeId: string,
     targetPortRole: string
 ): ConnectionModel {
     const sourcePortId = `${sourceNodeId}_${sourcePortRole}` as CustomPortId;
@@ -61,977 +60,399 @@ function makeConnection(
     };
 }
 
+function tableNode(
+    id: string,
+    type: NodeType.TABLE | NodeType.CLASSIFICATION_TABLE,
+    table: Record<string, unknown>
+): NodeModel {
+    return makeNode(id, type, {
+        data: {
+            name: id,
+            table: { default_next_node: null, next_error_node: null, condition_groups: [], ...table },
+        } as unknown as NodeModel['data'],
+    });
+}
+
+function conditionGroup(overrides: Record<string, unknown>): Record<string, unknown> {
+    return {
+        group_name: 'g1',
+        next_node: null,
+        conditions: [],
+        expression: null,
+        manipulation: null,
+        group_type: 'simple',
+        ...overrides,
+    };
+}
+
+interface TableRoutes {
+    default_next_node: string | null;
+    next_error_node: string | null;
+    condition_groups: { next_node: string | null }[];
+}
+
+function routesOf(node: NodeModel): TableRoutes {
+    return (node.data as unknown as { table: TableRoutes }).table;
+}
+
+function nodeNamed(flow: FlowModel, name: string): NodeModel {
+    return flow.nodes.find((node) => node.node_name === name)!;
+}
+
+function edgesOf(flow: FlowModel): [string, string][] {
+    return flow.connections.map((connection) => [connection.sourceNodeId, connection.targetNodeId]);
+}
+
+/** Port ids the connections of `flow` use that no node of `flow` has: such a connection cannot be drawn. */
+function danglingPortIds(flow: FlowModel): string[] {
+    const portIds = new Set(flow.nodes.flatMap((node) => (node.ports ?? []).map((port) => port.id)));
+    return flow.connections
+        .flatMap((connection) => [connection.sourcePortId, connection.targetPortId])
+        .filter((portId) => !portIds.has(portId));
+}
+
+function subGraphNodeOf(flow: FlowModel): SubGraphNodeModel {
+    return flow.nodes.find((node) => node.type === NodeType.SUBGRAPH) as SubGraphNodeModel;
+}
+
 describe('extractToSubflow', () => {
-    it('extracts two nodes with an internal edge into a subflow', () => {
-        const start = makeStartNode('start-1');
+    it('copies the selection into a subflow whose Start leads to the nodes the parent flow entered it by', () => {
         const nodeA = makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } });
         const nodeB = makeNode('b', NodeType.TASK, { position: { x: 300, y: 0 } });
-
-        const startToA = makeConnection('start-1', 'a', 'start-start', 'task-in');
-        const aToB = makeConnection('a', 'b', 'task-out', 'task-in');
-
+        const orphan = makeNode('orphan', NodeType.TASK, { position: { x: 100, y: 100 } });
         const parentFlow: FlowModel = {
-            nodes: [start, nodeA, nodeB],
-            connections: [startToA, aToB],
+            nodes: [makeStartNode(), nodeA, nodeB, orphan],
+            connections: [
+                makeConnection('start-1', 'start-start', 'a', 'task-in'),
+                makeConnection('a', 'task-out', 'b', 'task-in'),
+            ],
         };
 
-        const result = extractToSubflow(parentFlow, new Set(['a', 'b']), 'subgraph-1', 42, 1);
+        const { subflowModel } = extractToSubflow(parentFlow, new Set(['a', 'b', 'orphan']), 'sg-1', 42, 1);
 
-        // Subflow should have: Start + 2 cloned nodes
-        expect(result.subflowModel.nodes).toHaveLength(3);
-        const subflowStart = result.subflowModel.nodes.find((n) => n.type === NodeType.START);
-        expect(subflowStart).toBeTruthy();
-
-        const subflowNonStart = result.subflowModel.nodes.filter((n) => n.type !== NodeType.START);
-        expect(subflowNonStart).toHaveLength(2);
-
-        // All subflow nodes should have fresh IDs and uuids (not those of 'a' or 'b')
-        for (const node of subflowNonStart) {
-            expect(node.id).not.toBe('a');
-            expect(node.id).not.toBe('b');
-            expect(node.backendId).toBeNull();
-            expect(node.nodeUuid).toEqual(expect.any(String));
-            expect([nodeA.nodeUuid, nodeB.nodeUuid]).not.toContain(node.nodeUuid);
+        const subflowStart = subflowModel.nodes.find((node) => node.type === NodeType.START)!;
+        const [copyA, copyB, copyOrphan] = ['a', 'b', 'orphan'].map((name) => nodeNamed(subflowModel, name));
+        expect(subflowModel.nodes).toHaveLength(4);
+        for (const copy of [copyA, copyB, copyOrphan]) {
+            expect(['a', 'b', 'orphan']).not.toContain(copy.id);
+            expect(copy.backendId).toBeNull();
+            expect([nodeA.nodeUuid, nodeB.nodeUuid, orphan.nodeUuid]).not.toContain(copy.nodeUuid);
         }
-        expect(subflowStart!.nodeUuid).toEqual(expect.any(String));
-
-        // Internal edge (a→b) remapped in subflow
-        const internalConnections = result.subflowModel.connections.filter((c) => c.sourceNodeId !== subflowStart!.id);
-        expect(internalConnections).toHaveLength(1);
-
-        // Start-to-entry connections: nodeA has inbound from outside (start→a),
-        // so the new start wires to the clone of A. B has no external inbound
-        // but has internal inbound (from A), so only A is an entry point.
-        const startConnections = result.subflowModel.connections.filter((c) => c.sourceNodeId === subflowStart!.id);
-        expect(startConnections).toHaveLength(1);
-
-        // Parent should have: original Start + SubGraphNode
-        expect(result.parentModel.nodes).toHaveLength(2);
-        const subGraphNode = result.parentModel.nodes.find((n) => n.type === NodeType.SUBGRAPH) as SubGraphNodeModel;
-        expect(subGraphNode).toBeTruthy();
-        expect(subGraphNode.id).toBe('subgraph-1');
-        expect(subGraphNode.data.id).toBe(42);
-        expect(subGraphNode.nodeUuid).toEqual(expect.any(String));
+        expect(edgesOf(subflowModel)).toEqual([
+            [copyA.id, copyB.id],
+            [subflowStart.id, copyA.id],
+        ]);
+        expect(danglingPortIds(subflowModel)).toEqual([]);
     });
 
-    it('reconnects inbound edges to the SubGraphNode', () => {
-        const start = makeStartNode('start-1');
-        const outsideNode = makeNode('outside', NodeType.PYTHON, { position: { x: 50, y: 0 } });
-        const selectedNode = makeNode('selected', NodeType.TASK, { position: { x: 200, y: 0 } });
+    it("gives a moved agent tasks without the source's ids, keeping their context on the copied tasks", () => {
+        const agent = makeNode('agent', NodeType.AGENT, {
+            data: {
+                tasks: [
+                    {
+                        name: 'Draft',
+                        instructions: 'Write a reply',
+                        output_schema: {},
+                        id: 900,
+                        tempId: 'source-draft',
+                        contextRefs: [],
+                    },
+                    {
+                        name: 'Review',
+                        instructions: 'Check the reply',
+                        output_schema: {},
+                        id: 901,
+                        tempId: 'source-review',
+                        contextRefs: [{ id: 900 }],
+                    },
+                ],
+            } as unknown as NodeModel['data'],
+        });
+        const parentFlow: FlowModel = { nodes: [makeStartNode(), agent], connections: [] };
 
-        const startToOutside = makeConnection('start-1', 'outside', 'start-start', 'python-in');
-        const outsideToSelected = makeConnection('outside', 'selected', 'python-out', 'task-in');
+        const { subflowModel } = extractToSubflow(parentFlow, new Set(['agent']), 'sg-1', 42, 1);
 
+        // The backend refuses task ids of another node for a node it is creating.
+        const [draft, review] = (nodeNamed(subflowModel, 'agent') as AgentNodeModel).data.tasks;
+        expect([draft.id, review.id]).toEqual([undefined, undefined]);
+        expect(review.contextRefs).toEqual([{ tempId: draft.tempId }]);
+        expect([draft, review].map(({ name, instructions }) => [name, instructions])).toEqual([
+            ['Draft', 'Write a reply'],
+            ['Review', 'Check the reply'],
+        ]);
+        // The parent's canvas keeps the source agent until the subflow saves, and goes back to it if a save fails.
+        const sourceTasks = (agent as AgentNodeModel).data.tasks;
+        expect(sourceTasks.map(({ id, contextRefs }) => [id, contextRefs])).toEqual([
+            [900, []],
+            [901, [{ id: 900 }]],
+        ]);
+    });
+
+    it('makes the subflow node that replaces the selection run inside the parent session', () => {
         const parentFlow: FlowModel = {
-            nodes: [start, outsideNode, selectedNode],
-            connections: [startToOutside, outsideToSelected],
+            nodes: [makeStartNode(), makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } })],
+            connections: [makeConnection('start-1', 'start-start', 'a', 'task-in')],
         };
 
-        const result = extractToSubflow(parentFlow, new Set(['selected']), 'sg-1', 10, 1);
+        const { parentModel } = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
 
-        // The inbound edge should be reconnected to the SubGraphNode's input port
-        const parentConnections = result.parentModel.connections;
-        const reconnectedEdge = parentConnections.find(
-            (c) => c.sourceNodeId === 'outside' && c.targetNodeId === 'sg-1'
+        expect(subGraphNodeOf(parentModel).separate_session).toBe(false);
+    });
+
+    it('replaces the selection in the parent: inbound edges lead to the subgraph node, outbound go', () => {
+        const parentFlow: FlowModel = {
+            nodes: [
+                makeStartNode(),
+                makeNode('before', NodeType.PYTHON),
+                makeNode('picked', NodeType.TASK),
+                makeNode('after', NodeType.PYTHON),
+            ],
+            connections: [
+                makeConnection('start-1', 'start-start', 'before', 'python-in'),
+                makeConnection('before', 'python-out', 'picked', 'task-in'),
+                makeConnection('picked', 'task-out', 'after', 'python-in'),
+                makeConnection('before', 'python-out', 'after', 'python-in'),
+            ],
+        };
+
+        // The parent's Start is never moved, even when selected.
+        const selection = new Set(['start-1', 'picked']);
+        const { parentModel, subflowModel } = extractToSubflow(parentFlow, selection, 'sg-1', 42, 1);
+
+        expect(parentModel.nodes.map((node) => node.id)).toEqual(['start-1', 'before', 'after', 'sg-1']);
+        expect(edgesOf(parentModel)).toEqual([
+            ['start-1', 'before'],
+            ['before', 'after'],
+            ['before', 'sg-1'],
+        ]);
+        const subGraphPortIds = (subGraphNodeOf(parentModel).ports ?? []).map((port) => port.id);
+        expect(subGraphPortIds).toContain(parentModel.connections[2].targetPortId);
+        expect(subGraphNodeOf(parentModel).data.id).toBe(42);
+        expect(subflowModel.nodes.map((node) => node.type)).toEqual([NodeType.START, NodeType.TASK]);
+    });
+
+    it('reroutes decision tables: a moved one to the moved copies, one left behind to the subgraph node', () => {
+        const movedTable = tableNode('moved-table', NodeType.TABLE, {
+            default_next_node: 'target',
+            next_error_node: 'left-behind',
+            condition_groups: [conditionGroup({ next_node: 'target' })],
+        });
+        const parentTable = tableNode('parent-table', NodeType.CLASSIFICATION_TABLE, {
+            default_next_node: 'target',
+            next_error_node: 'left-behind',
+            condition_groups: [conditionGroup({ next_node: 'target' })],
+        });
+        const parentFlow: FlowModel = {
+            nodes: [
+                makeStartNode(),
+                movedTable,
+                parentTable,
+                makeNode('target', NodeType.TASK),
+                makeNode('left-behind', NodeType.TASK),
+            ],
+            connections: [],
+        };
+
+        const { parentModel, subflowModel } = extractToSubflow(
+            parentFlow,
+            new Set(['moved-table', 'target']),
+            'sg-1',
+            42,
+            1
         );
-        expect(reconnectedEdge).toBeTruthy();
-        expect(reconnectedEdge!.targetPortId).toContain('sg-1');
-        expect(reconnectedEdge!.targetPortId).toContain('subgraph-in');
 
-        // Original inbound edge should not be in parent
-        const originalEdge = parentConnections.find((c) => c.targetNodeId === 'selected');
-        expect(originalEdge).toBeUndefined();
+        const copyOfTarget = nodeNamed(subflowModel, 'target').id;
+        const movedRoutes = routesOf(nodeNamed(subflowModel, 'moved-table'));
+        expect(movedRoutes.default_next_node).toBe(copyOfTarget);
+        expect(movedRoutes.next_error_node).toBeNull();
+        expect(movedRoutes.condition_groups.map((group) => group.next_node)).toEqual([copyOfTarget]);
+        const parentRoutes = routesOf(nodeNamed(parentModel, 'parent-table'));
+        expect(parentRoutes.default_next_node).toBe('sg-1');
+        expect(parentRoutes.next_error_node).toBe('left-behind');
+        expect(parentRoutes.condition_groups.map((group) => group.next_node)).toEqual(['sg-1']);
     });
 
-    it('removes outbound edges from the parent', () => {
-        const start = makeStartNode('start-1');
-        const selectedNode = makeNode('selected', NodeType.TASK, { position: { x: 100, y: 0 } });
-        const outsideNode = makeNode('outside', NodeType.PYTHON, { position: { x: 300, y: 0 } });
-
-        const startToSelected = makeConnection('start-1', 'selected', 'start-start', 'task-in');
-        const selectedToOutside = makeConnection('selected', 'outside', 'task-out', 'python-in');
-
+    it('gives the subgraph node the number it is given, and the moved nodes keep theirs', () => {
         const parentFlow: FlowModel = {
-            nodes: [start, selectedNode, outsideNode],
-            connections: [startToSelected, selectedToOutside],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['selected']), 'sg-1', 10, 1);
-
-        // Outbound edge (selected→outside) should not exist in parent
-        const outboundEdge = result.parentModel.connections.find(
-            (c) => c.sourceNodeId === 'selected' || c.targetNodeId === 'outside'
-        );
-        expect(outboundEdge).toBeUndefined();
-    });
-
-    it('excludes the parent Start node from selection', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } });
-
-        const startToA = makeConnection('start-1', 'a', 'start-start', 'task-in');
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA],
-            connections: [startToA],
-        };
-
-        // Include start-1 in selection — it should be excluded
-        const result = extractToSubflow(parentFlow, new Set(['start-1', 'a']), 'sg-1', 10, 1);
-
-        // Start node stays in parent
-        const parentStart = result.parentModel.nodes.find((n) => n.type === NodeType.START);
-        expect(parentStart).toBeTruthy();
-        expect(parentStart!.id).toBe('start-1');
-
-        // Subflow has its own new Start node (not start-1)
-        const subflowStart = result.subflowModel.nodes.find((n) => n.type === NodeType.START);
-        expect(subflowStart).toBeTruthy();
-        expect(subflowStart!.id).not.toBe('start-1');
-    });
-
-    it('handles single node extraction', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } });
-
-        const startToA = makeConnection('start-1', 'a', 'start-start', 'task-in');
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA],
-            connections: [startToA],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
-
-        // Subflow: Start + 1 cloned node
-        expect(result.subflowModel.nodes).toHaveLength(2);
-
-        // The single node is an entry point (inbound from outside), so start wires to it
-        const subflowStart = result.subflowModel.nodes.find((n) => n.type === NodeType.START)!;
-        const startConnections = result.subflowModel.connections.filter((c) => c.sourceNodeId === subflowStart.id);
-        expect(startConnections).toHaveLength(1);
-
-        // Parent: original Start + SubGraphNode
-        expect(result.parentModel.nodes).toHaveLength(2);
-    });
-
-    it('uses the variable name (not the alias) as the input_map key on the SubGraphNode', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, {
-            position: { x: 100, y: 0 },
-            input_map: { num: 'variables.number' },
-        });
-
-        const startToA = makeConnection('start-1', 'a', 'start-start', 'task-in');
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA],
-            connections: [startToA],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
-
-        // Key should be 'number' (from the variable path), not 'num' (the node alias)
-        expect(result.subGraphNodeInputMap).toEqual({ number: 'variables.number' });
-
-        const subGraphNode = result.parentModel.nodes.find((n) => n.type === NodeType.SUBGRAPH) as SubGraphNodeModel;
-        expect(subGraphNode.input_map).toEqual({ number: 'variables.number' });
-    });
-
-    it('makes the subflow node that replaces the selection wait for the result', () => {
-        const parentFlow: FlowModel = {
-            nodes: [makeStartNode('start-1'), makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } })],
-            connections: [makeConnection('start-1', 'a', 'start-start', 'task-in')],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
-
-        const subGraphNode = result.parentModel.nodes.find((n) => n.type === NodeType.SUBGRAPH) as SubGraphNodeModel;
-        expect(subGraphNode.separate_session).toBe(false);
-    });
-
-    it('excludes internally-produced variables not in start node initial state', () => {
-        const start = makeStartNode('start-1', {
-            data: { initialState: { number: 0, external: '' } },
-        });
-        const nodeA = makeNode('a', NodeType.TASK, {
-            position: { x: 100, y: 0 },
-            input_map: { num: 'variables.number' },
-            output_variable_path: 'variables.result',
-        });
-        const nodeB = makeNode('b', NodeType.TASK, {
-            position: { x: 300, y: 0 },
-            input_map: { res: 'variables.result', ext: 'variables.external' },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA, nodeB],
-            connections: [makeConnection('start-1', 'a', 'start-start', 'task-in')],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a', 'b']), 'sg-1', 10, 1);
-
-        // 'result' is produced by A and not in start vars — excluded
-        expect(result.subGraphNodeInputMap).toEqual({
-            number: 'variables.number',
-            external: 'variables.external',
-        });
-    });
-
-    it('keeps internally-produced variables that exist in start node initial state', () => {
-        const start = makeStartNode('start-1', {
-            data: { initialState: { counter: 0, input: 'hello' } },
-        });
-        const nodeA = makeNode('a', NodeType.TASK, {
-            position: { x: 100, y: 0 },
-            input_map: { c: 'variables.counter', i: 'variables.input' },
-            output_variable_path: 'variables.counter',
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA],
-            connections: [makeConnection('start-1', 'a', 'start-start', 'task-in')],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
-
-        // 'counter' is produced by A but exists in start vars — kept
-        expect(result.subGraphNodeInputMap).toEqual({
-            counter: 'variables.counter',
-            input: 'variables.input',
-        });
-    });
-
-    it('deduplicates input_map entries pointing to the same variable', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, {
-            position: { x: 100, y: 0 },
-            input_map: { alias1: 'variables.shared_var' },
-        });
-        const nodeB = makeNode('b', NodeType.TASK, {
-            position: { x: 300, y: 0 },
-            input_map: { alias2: 'variables.shared_var' },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA, nodeB],
+            nodes: [
+                makeStartNode(),
+                makeNode('a', NodeType.TASK, { nodeNumber: 3 }),
+                makeNode('b', NodeType.TASK, { nodeNumber: 7 }),
+            ],
             connections: [],
         };
 
-        const result = extractToSubflow(parentFlow, new Set(['a', 'b']), 'sg-1', 10, 1);
+        const { parentModel, subflowModel } = extractToSubflow(parentFlow, new Set(['a', 'b']), 'sg-1', 42, 8);
 
-        // Both reference 'variables.shared_var' → one entry keyed by 'shared_var'
-        expect(result.subGraphNodeInputMap).toEqual({ shared_var: 'variables.shared_var' });
+        expect(subGraphNodeOf(parentModel).nodeNumber).toBe(8);
+        expect(['a', 'b'].map((name) => nodeNamed(subflowModel, name).nodeNumber)).toEqual([3, 7]);
     });
 
-    it('does not wire disconnected nodes to the subflow Start', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } });
-        const nodeB = makeNode('b', NodeType.TASK, { position: { x: 100, y: 100 } });
-
-        // No connections at all — both are orphans
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA, nodeB],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a', 'b']), 'sg-1', 10, 1);
-
-        const subflowStart = result.subflowModel.nodes.find((n) => n.type === NodeType.START)!;
-        const startConnections = result.subflowModel.connections.filter((c) => c.sourceNodeId === subflowStart.id);
-
-        // Neither A nor B had inbound edges from outside — they should NOT be wired to Start
-        expect(startConnections).toHaveLength(0);
-    });
-
-    it('positions the SubGraphNode at the centroid of selected nodes', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } });
-        const nodeB = makeNode('b', NodeType.TASK, { position: { x: 300, y: 200 } });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA, nodeB],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a', 'b']), 'sg-1', 10, 1);
-
-        const subGraphNode = result.parentModel.nodes.find((n) => n.type === NodeType.SUBGRAPH) as SubGraphNodeModel;
-        expect(subGraphNode.position.x).toBe(200);
-        expect(subGraphNode.position.y).toBe(100);
-    });
-
-    it('preserves external edges in the parent', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } });
-        const nodeB = makeNode('b', NodeType.PYTHON, { position: { x: 300, y: 0 } });
-        const nodeC = makeNode('c', NodeType.TASK, { position: { x: 500, y: 0 } });
-
-        const startToA = makeConnection('start-1', 'a', 'start-start', 'task-in');
-        const bToC = makeConnection('b', 'c', 'python-out', 'task-in');
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA, nodeB, nodeC],
-            connections: [startToA, bToC],
-        };
-
-        // Only select A — b→c is external
-        const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
-
-        const externalEdge = result.parentModel.connections.find(
-            (c) => c.sourceNodeId === 'b' && c.targetNodeId === 'c'
-        );
-        expect(externalEdge).toBeTruthy();
-    });
-
-    it('generates ports on all subflow nodes', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
-
-        for (const node of result.subflowModel.nodes) {
-            expect(node.ports).toBeTruthy();
-            expect(node.ports!.length).toBeGreaterThan(0);
-            // Port IDs should contain the node's own ID
-            for (const port of node.ports!) {
-                expect(port.id).toContain(node.id);
-            }
-        }
-    });
-
-    it('generates ports on the SubGraphNode in the parent', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
-
-        const subGraphNode = result.parentModel.nodes.find((n) => n.type === NodeType.SUBGRAPH) as SubGraphNodeModel;
-        expect(subGraphNode.ports).toBeTruthy();
-        expect(subGraphNode.ports!.length).toBeGreaterThan(0);
-    });
-
-    it('remaps decision table next_node references to fresh IDs', () => {
-        const start = makeStartNode('start-1');
-        const dtNode = makeNode('dt', NodeType.TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-dt',
-                table: {
-                    default_next_node: 'target-1',
-                    next_error_node: 'target-2',
+    it.each<{
+        case: string;
+        initialState?: Record<string, unknown>;
+        selected: NodeModel[];
+        leftBehind?: NodeModel[];
+        inputMap: Record<string, string>;
+    }>([
+        {
+            case: 'keyed by the variable name, not the alias the node reads it under',
+            selected: [makeNode('a', NodeType.TASK, { input_map: { num: 'variables.number' } })],
+            inputMap: { number: 'variables.number' },
+        },
+        {
+            case: 'one entry per top-level variable, however many sub-paths or nodes read it',
+            selected: [
+                makeNode('a', NodeType.TASK, {
+                    input_map: {
+                        id: 'variables.payload.order.id',
+                        total: 'variables.payload.total',
+                        x: 'variables.baz',
+                    },
+                }),
+                makeNode('b', NodeType.TASK, { input_map: { alias: 'variables.baz' } }),
+            ],
+            inputMap: { payload: 'variables.payload', baz: 'variables.baz' },
+        },
+        {
+            case: 'without a variable the selection writes itself',
+            initialState: { number: 0, external: '' },
+            selected: [
+                makeNode('a', NodeType.TASK, {
+                    input_map: { num: 'variables.number' },
+                    output_variable_path: 'variables.result',
+                }),
+                makeNode('b', NodeType.TASK, { input_map: { res: 'variables.result', ext: 'variables.external' } }),
+            ],
+            inputMap: { number: 'variables.number', external: 'variables.external' },
+        },
+        {
+            case: 'with a variable the selection writes when the Start declares it',
+            initialState: { counter: 0 },
+            selected: [
+                makeNode('a', NodeType.TASK, {
+                    input_map: { c: 'variables.counter' },
+                    output_variable_path: 'variables.counter',
+                }),
+            ],
+            inputMap: { counter: 'variables.counter' },
+        },
+        {
+            case: 'with a variable the selection writes when the Start declares it under `variables`',
+            initialState: { variables: { counter: 0 } },
+            selected: [
+                makeNode('a', NodeType.TASK, {
+                    input_map: { c: 'variables.counter' },
+                    output_variable_path: 'variables.counter',
+                }),
+            ],
+            inputMap: { counter: 'variables.counter' },
+        },
+        {
+            case: 'with a variable the selection writes when a node left in the parent writes it too',
+            selected: [
+                makeNode('a', NodeType.TASK, {
+                    input_map: { r: 'variables.result' },
+                    output_variable_path: 'variables.result',
+                }),
+            ],
+            leftBehind: [makeNode('writer', NodeType.PYTHON, { output_variable_path: 'variables.result' })],
+            inputMap: { result: 'variables.result' },
+        },
+        {
+            case: 'with the variables a decision table expression and manipulation name',
+            selected: [
+                tableNode('table', NodeType.CLASSIFICATION_TABLE, {
                     condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: 'target-1',
-                            conditions: [],
-                            expression: null,
-                            manipulation: null,
-                            group_type: 'simple',
-                        },
-                    ],
-                },
-            },
-        });
-        const target1 = makeNode('target-1', NodeType.TASK, { position: { x: 300, y: 0 } });
-        const target2 = makeNode('target-2', NodeType.TASK, { position: { x: 300, y: 100 } });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, dtNode, target1, target2],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['dt', 'target-1', 'target-2']), 'sg-1', 10, 1);
-
-        const subflowDt = result.subflowModel.nodes.find((n) => n.type === NodeType.TABLE)!;
-        const table = (
-            subflowDt.data as {
-                table: {
-                    default_next_node: string | null;
-                    next_error_node: string | null;
-                    condition_groups: Array<{ next_node: string | null }>;
-                };
-            }
-        ).table;
-
-        // References should be remapped to fresh IDs (not the originals)
-        expect(table.default_next_node).not.toBe('target-1');
-        expect(table.next_error_node).not.toBe('target-2');
-        expect(table.condition_groups[0].next_node).not.toBe('target-1');
-
-        // They should match the cloned target nodes' IDs
-        const subflowTargets = result.subflowModel.nodes.filter((n) => n.type === NodeType.TASK);
-        const subflowTargetIds = new Set(subflowTargets.map((n) => n.id));
-        expect(subflowTargetIds.has(table.default_next_node!)).toBe(true);
-        expect(subflowTargetIds.has(table.next_error_node!)).toBe(true);
-        expect(subflowTargetIds.has(table.condition_groups[0].next_node!)).toBe(true);
-    });
-
-    it('redirects parent DT next_node refs from extracted nodes to the SubGraphNode', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: 'extracted-node',
-                    next_error_node: null,
-                    condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: 'extracted-node',
-                            conditions: [],
-                            expression: null,
-                            manipulation: null,
-                            group_type: 'simple',
-                        },
-                    ],
-                },
-            },
-        });
-        const extractedNode = makeNode('extracted-node', NodeType.TASK, { position: { x: 300, y: 0 } });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, cdtNode, extractedNode],
-            connections: [],
-        };
-
-        // Extract only the target node — CDT stays in parent
-        const result = extractToSubflow(parentFlow, new Set(['extracted-node']), 'sg-1', 10, 1);
-
-        const parentCdt = result.parentModel.nodes.find((n) => n.type === NodeType.CLASSIFICATION_TABLE)!;
-        const table = (
-            parentCdt.data as {
-                table: {
-                    default_next_node: string | null;
-                    condition_groups: Array<{ next_node: string | null }>;
-                };
-            }
-        ).table;
-
-        // References should now point to the SubGraphNode, not the extracted node
-        expect(table.default_next_node).toBe('sg-1');
-        expect(table.condition_groups[0].next_node).toBe('sg-1');
-    });
-
-    it('nulls decision table references to nodes outside the selection', () => {
-        const start = makeStartNode('start-1');
-        const dtNode = makeNode('dt', NodeType.TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-dt',
-                table: {
-                    default_next_node: 'outside-node',
-                    next_error_node: null,
-                    condition_groups: [],
-                },
-            },
-        });
-        const outsideNode = makeNode('outside-node', NodeType.TASK, { position: { x: 300, y: 0 } });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, dtNode, outsideNode],
-            connections: [],
-        };
-
-        // Only extract dt, not outside-node
-        const result = extractToSubflow(parentFlow, new Set(['dt']), 'sg-1', 10, 1);
-
-        const subflowDt = result.subflowModel.nodes.find((n) => n.type === NodeType.TABLE)!;
-        const table = (subflowDt.data as { table: { default_next_node: string | null } }).table;
-
-        // Reference to outside-node should be nulled since it's not in the selection
-        expect(table.default_next_node).toBeNull();
-    });
-
-    it('collects CDT expression/manipulation variable refs into SubGraphNode input_map', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
-                    condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: null,
-                            conditions: [],
-                            expression: 'variables.status == "active" and variables.count > 0',
+                        conditionGroup({
+                            expression: 'variables.count > 0 and variables.status',
                             manipulation: 'variables.result = variables.score + 1',
-                            group_type: 'simple',
-                        },
+                        }),
                     ],
-                },
+                }),
+            ],
+            inputMap: {
+                count: 'variables.count',
+                status: 'variables.status',
+                result: 'variables.result',
+                score: 'variables.score',
             },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, cdtNode],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['cdt']), 'sg-1', 10, 1);
-
-        // All external variables from expressions/manipulations should appear
-        expect(result.subGraphNodeInputMap['status']).toBe('variables.status');
-        expect(result.subGraphNodeInputMap['count']).toBe('variables.count');
-        expect(result.subGraphNodeInputMap['result']).toBe('variables.result');
-        expect(result.subGraphNodeInputMap['score']).toBe('variables.score');
-    });
-
-    it('collects CDT field_expressions/field_manipulations keys into SubGraphNode input_map', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
+        },
+        {
+            case: 'with the root of each bare name in an expression, never a Python keyword or builtin',
+            selected: [
+                tableNode('table', NodeType.CLASSIFICATION_TABLE, {
                     condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: null,
-                            conditions: [],
-                            expression: null,
-                            manipulation: null,
-                            group_type: 'simple',
-                            field_expressions: { age: '> 18', name: '"John"' },
-                            field_manipulations: { total: 'total + 1' },
-                        },
+                        conditionGroup({
+                            expression: 'len(items) > 0 and True and trigger_payload.order.id and status',
+                        }),
                     ],
-                },
+                }),
+            ],
+            inputMap: {
+                items: 'variables.items',
+                trigger_payload: 'variables.trigger_payload',
+                status: 'variables.status',
             },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, cdtNode],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['cdt']), 'sg-1', 10, 1);
-
-        expect(result.subGraphNodeInputMap['age']).toBe('variables.age');
-        expect(result.subGraphNodeInputMap['name']).toBe('variables.name');
-        expect(result.subGraphNodeInputMap['total']).toBe('variables.total');
-    });
-
-    it('collects CDT pre/post input_map variables into SubGraphNode input_map', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
+        },
+        {
+            case: 'with the variables of decision table field expressions and manipulations',
+            selected: [
+                tableNode('table', NodeType.CLASSIFICATION_TABLE, {
+                    condition_groups: [
+                        conditionGroup({ field_expressions: { age: '> 18' }, field_manipulations: { total: '+ 1' } }),
+                    ],
+                }),
+            ],
+            inputMap: { age: 'variables.age', total: 'variables.total' },
+        },
+        {
+            case: 'with the variables of the legacy pre and post input maps of a table',
+            selected: [
+                tableNode('table', NodeType.CLASSIFICATION_TABLE, {
                     pre_input_map: { local_id: 'variables.user_id' },
                     post_input_map: { local_score: 'variables.final_score' },
-                    condition_groups: [],
-                },
-            },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, cdtNode],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['cdt']), 'sg-1', 10, 1);
-
-        expect(result.subGraphNodeInputMap['user_id']).toBe('variables.user_id');
-        expect(result.subGraphNodeInputMap['final_score']).toBe('variables.final_score');
-    });
-
-    it('reads CDT pre_computation.input_map when legacy pre_input_map is empty', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
-                    pre_computation: {
-                        code: '',
-                        input_map: { local_id: 'variables.user_id' },
-                        output_variable_path: null,
-                    },
+                }),
+            ],
+            inputMap: { user_id: 'variables.user_id', final_score: 'variables.final_score' },
+        },
+        {
+            case: 'with the variables of the pre and post computation input maps of a table',
+            selected: [
+                tableNode('table', NodeType.CLASSIFICATION_TABLE, {
+                    pre_computation: { code: '', input_map: { id: 'variables.user_id' }, output_variable_path: null },
                     post_computation: {
                         code: '',
-                        input_map: { local_score: 'variables.final_score' },
+                        input_map: { score: 'variables.final_score' },
                         output_variable_path: null,
                     },
-                    condition_groups: [],
-                },
-            },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, cdtNode],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['cdt']), 'sg-1', 10, 1);
-
-        expect(result.subGraphNodeInputMap['user_id']).toBe('variables.user_id');
-        expect(result.subGraphNodeInputMap['final_score']).toBe('variables.final_score');
-    });
-
-    it('excludes CDT pre/post computation output_variable_path from SubGraphNode input_map', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
-                    pre_computation: {
-                        code: '',
-                        input_map: {},
-                        output_variable_path: 'variables.pre_result',
-                    },
-                    post_computation: {
-                        code: '',
-                        input_map: {},
-                        output_variable_path: 'variables.post_result',
-                    },
+                }),
+            ],
+            inputMap: { user_id: 'variables.user_id', final_score: 'variables.final_score' },
+        },
+        {
+            case: 'without the variables the pre and post computations of a moved table write',
+            selected: [
+                tableNode('table', NodeType.CLASSIFICATION_TABLE, {
+                    pre_computation: { code: '', input_map: {}, output_variable_path: 'variables.pre_result' },
+                    post_computation: { code: '', input_map: {}, output_variable_path: 'variables.post_result' },
                     condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: null,
-                            conditions: [],
+                        conditionGroup({
                             expression: 'variables.pre_result > 0 and variables.post_result > 0 and variables.external',
-                            manipulation: null,
-                            group_type: 'simple',
-                        },
+                        }),
                     ],
-                },
-            },
-        });
-
+                }),
+            ],
+            inputMap: { external: 'variables.external' },
+        },
+    ])('gives the subgraph node an input map $case', ({ initialState, selected, leftBehind = [], inputMap }) => {
         const parentFlow: FlowModel = {
-            nodes: [start, cdtNode],
+            nodes: [makeStartNode(initialState), ...selected, ...leftBehind],
             connections: [],
         };
 
-        const result = extractToSubflow(parentFlow, new Set(['cdt']), 'sg-1', 10, 1);
+        const { parentModel } = extractToSubflow(parentFlow, new Set(selected.map((node) => node.id)), 'sg-1', 42, 1);
 
-        // pre_result and post_result are produced by the CDT's own computations — excluded
-        expect(result.subGraphNodeInputMap['pre_result']).toBeUndefined();
-        expect(result.subGraphNodeInputMap['post_result']).toBeUndefined();
-        // external is not produced internally — included
-        expect(result.subGraphNodeInputMap['external']).toBe('variables.external');
-    });
-
-    it('excludes internal CDT variable refs produced by nodes in the selection', () => {
-        const start = makeStartNode('start-1');
-        const producer = makeNode('producer', NodeType.PYTHON, {
-            position: { x: 100, y: 0 },
-            output_variable_path: 'variables.internal_result',
-        });
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 300, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
-                    condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: null,
-                            conditions: [],
-                            expression: 'variables.internal_result > 0 and variables.external_flag',
-                            manipulation: null,
-                            group_type: 'simple',
-                            field_expressions: { internal_result: '> 0' },
-                        },
-                    ],
-                },
-            },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, producer, cdtNode],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['producer', 'cdt']), 'sg-1', 10, 1);
-
-        // internal_result is produced by 'producer' and not in start vars — excluded
-        expect(result.subGraphNodeInputMap['internal_result']).toBeUndefined();
-        // external_flag is not produced internally — included
-        expect(result.subGraphNodeInputMap['external_flag']).toBe('variables.external_flag');
-    });
-
-    it('detects bare variable names in CDT expressions', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
-                    condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: null,
-                            conditions: [],
-                            expression: "'category' in triage_result",
-                            manipulation: null,
-                            group_type: 'simple',
-                        },
-                    ],
-                },
-            },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, cdtNode],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['cdt']), 'sg-1', 10, 1);
-
-        // bare identifier `triage_result` should be detected and included
-        expect(result.subGraphNodeInputMap['triage_result']).toBe('variables.triage_result');
-    });
-
-    it('does not include Python keywords/builtins from CDT expressions', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
-                    condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: null,
-                            conditions: [],
-                            expression: 'len(items) > 0 and True',
-                            manipulation: null,
-                            group_type: 'simple',
-                        },
-                    ],
-                },
-            },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, cdtNode],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['cdt']), 'sg-1', 10, 1);
-
-        // `items` is a plausible variable — should be collected
-        expect(result.subGraphNodeInputMap['items']).toBe('variables.items');
-        // Python keywords and builtins must NOT appear
-        expect(result.subGraphNodeInputMap['len']).toBeUndefined();
-        expect(result.subGraphNodeInputMap['True']).toBeUndefined();
-        expect(result.subGraphNodeInputMap['and']).toBeUndefined();
-    });
-
-    it('does not extract dotted property names as separate variables', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
-                    condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: null,
-                            conditions: [],
-                            expression: 'trigger_payload.order_id == "abc"',
-                            manipulation: null,
-                            group_type: 'simple',
-                        },
-                    ],
-                },
-            },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, cdtNode],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['cdt']), 'sg-1', 10, 1);
-
-        // Only the root identifier should appear, not the property after the dot
-        expect(result.subGraphNodeInputMap['trigger_payload']).toBe('variables.trigger_payload');
-        expect(result.subGraphNodeInputMap['order_id']).toBeUndefined();
-    });
-
-    it('does not extract deeply nested dotted property names as separate variables', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
-                    condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: null,
-                            conditions: [],
-                            expression: 'trigger_payload.items.name == "widget"',
-                            manipulation: null,
-                            group_type: 'simple',
-                        },
-                    ],
-                },
-            },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, cdtNode],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['cdt']), 'sg-1', 10, 1);
-
-        expect(result.subGraphNodeInputMap['trigger_payload']).toBe('variables.trigger_payload');
-        expect(result.subGraphNodeInputMap['items']).toBeUndefined();
-        expect(result.subGraphNodeInputMap['name']).toBeUndefined();
-    });
-
-    it('extracts both root identifiers from mixed dotted and bare references', () => {
-        const start = makeStartNode('start-1');
-        const cdtNode = makeNode('cdt', NodeType.CLASSIFICATION_TABLE, {
-            position: { x: 100, y: 0 },
-            data: {
-                name: 'test-cdt',
-                table: {
-                    default_next_node: null,
-                    next_error_node: null,
-                    condition_groups: [
-                        {
-                            group_name: 'g1',
-                            next_node: null,
-                            conditions: [],
-                            expression: 'trigger_payload.order_id and status',
-                            manipulation: null,
-                            group_type: 'simple',
-                        },
-                    ],
-                },
-            },
-        });
-
-        const parentFlow: FlowModel = {
-            nodes: [start, cdtNode],
-            connections: [],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['cdt']), 'sg-1', 10, 1);
-
-        expect(result.subGraphNodeInputMap['trigger_payload']).toBe('variables.trigger_payload');
-        expect(result.subGraphNodeInputMap['status']).toBe('variables.status');
-        expect(result.subGraphNodeInputMap['order_id']).toBeUndefined();
-    });
-
-    it('preserves all inputs when multiple entries reference sub-paths of the same variable', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, {
-            position: { x: 100, y: 0 },
-            input_map: {
-                order_id: 'variables.trigger_payload.order_id',
-                customer_name: 'variables.trigger_payload.customer_name',
-                total: 'variables.trigger_payload.total',
-                currency: 'variables.trigger_payload.currency',
-            },
-        });
-
-        const startToA = makeConnection('start-1', 'a', 'start-start', 'task-in');
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA],
-            connections: [startToA],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
-
-        // All four entries collapse to one top-level variable entry
-        expect(result.subGraphNodeInputMap).toEqual({
-            trigger_payload: 'variables.trigger_payload',
-        });
-
-        const subGraphNode = result.parentModel.nodes.find((n) => n.type === NodeType.SUBGRAPH) as SubGraphNodeModel;
-        expect(subGraphNode.input_map).toEqual({
-            trigger_payload: 'variables.trigger_payload',
-        });
-    });
-
-    it('preserves inputs from different top-level variables with sub-paths', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, {
-            position: { x: 100, y: 0 },
-            input_map: {
-                x: 'variables.foo.bar',
-                y: 'variables.baz',
-            },
-        });
-
-        const startToA = makeConnection('start-1', 'a', 'start-start', 'task-in');
-
-        const parentFlow: FlowModel = {
-            nodes: [start, nodeA],
-            connections: [startToA],
-        };
-
-        const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
-
-        expect(result.subGraphNodeInputMap).toEqual({
-            foo: 'variables.foo',
-            baz: 'variables.baz',
-        });
-
-        const subGraphNode = result.parentModel.nodes.find((n) => n.type === NodeType.SUBGRAPH) as SubGraphNodeModel;
-        expect(subGraphNode.input_map).toEqual({
-            foo: 'variables.foo',
-            baz: 'variables.baz',
-        });
-    });
-
-    it('gives the new subgraph node the number it is handed; the moved nodes keep theirs', () => {
-        const start = makeStartNode('start-1');
-        const nodeA = makeNode('a', NodeType.TASK, { node_name: 'Fetch', nodeNumber: 3 });
-        const nodeB = makeNode('b', NodeType.TASK, { node_name: 'Fetch', nodeNumber: 7 });
-        const parentFlow: FlowModel = { nodes: [start, nodeA, nodeB], connections: [] };
-
-        const result = extractToSubflow(parentFlow, new Set(['a', 'b']), 'sg-1', 10, 8);
-
-        const subGraphNode = result.parentModel.nodes.find((node) => node.id === 'sg-1');
-        expect(subGraphNode?.nodeNumber).toBe(8);
-        const movedNodes = result.subflowModel.nodes.filter((node) => node.type === NodeType.TASK);
-        expect(movedNodes.map((node) => [node.node_name, node.nodeNumber])).toEqual([
-            ['Fetch', 3],
-            ['Fetch', 7],
-        ]);
+        expect(subGraphNodeOf(parentModel).input_map).toEqual(inputMap);
     });
 });

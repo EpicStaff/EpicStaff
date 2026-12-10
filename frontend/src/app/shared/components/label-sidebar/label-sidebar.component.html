@@ -45,6 +45,7 @@
             *appHasPermission="[resourceCode(), ActionCode.Create]"
             type="button"
             class="add-btn"
+            data-test="label-sidebar-add-button"
             aria-label="Add label"
             (click)="startAddRootLabel()"
             matTooltip="Add label"
@@ -62,6 +63,7 @@
         <div class="add-label-row root-add">
             <input
                 class="label-input"
+                data-test="label-sidebar-name-input"
                 [class.has-error]="newLabelError()"
                 [ngModel]="newLabelNameValue()"
                 (ngModelChange)="newLabelNameValue.set($event); onNewLabelInput()"
@@ -113,6 +115,7 @@
     @for (item of flatTree(); track item.node.id) {
         <div
             class="tree-item label-item"
+            data-test="label-sidebar-item"
             [class.active]="activeLabelFilter() === item.node.id"
             [class.dragging]="draggingLabelId() === item.node.id"
             [style.paddingLeft]="getIndentPadding(item.depth)"
@@ -235,6 +238,7 @@
                         *appHasPermission="[resourceCode(), ActionCode.Delete]"
                         type="button"
                         class="action-btn danger"
+                        data-test="label-sidebar-delete-button"
                         [attr.aria-label]="'Delete ' + item.node.name"
                         (click)="$event.stopPropagation(); openDeleteDialog(item.node)"
                         matTooltip="Delete"

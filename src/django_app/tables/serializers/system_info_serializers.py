@@ -3,6 +3,7 @@ from rest_framework import serializers
 
 class SystemInfoFeaturesSerializer(serializers.Serializer):
     chats = serializers.BooleanField()
+    dashboard = serializers.BooleanField()
     plugins = serializers.BooleanField()
     session_audit = serializers.BooleanField()
     user_audit = serializers.BooleanField()

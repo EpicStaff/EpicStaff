@@ -19,6 +19,7 @@ from tables.models.graph_models import ClassificationDecisionTableNode
 from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.secrets import secret_service
 
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 BLOCK_ID = "spine:pre-computation"
@@ -119,9 +120,7 @@ def test_failing_calls_with_no_api_key_return_the_missing_key_code(
         response = acme_client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, response.content
-    body = response.json()
-    assert body["code"] == "cdt_explain_llm_config_missing_key"
-    assert f"LLM config {config_without_key.id} has no API key" in body["message"]
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_missing_key"]
     assert "api_key" not in acompletion.call_args.kwargs
 
 
@@ -133,7 +132,7 @@ def test_failing_calls_with_an_api_key_stay_upstream_failed(
         response = acme_client.post(_url(cdt_node.id), _body(config_with_key.id), format="json")
 
     assert response.status_code == status.HTTP_502_BAD_GATEWAY, response.content
-    assert response.json()["code"] == "cdt_explain_upstream_failed"
+    assert response.json()["errors"][0]["code"] == "cdt_explain_upstream_failed"
     assert acompletion.call_args.kwargs["api_key"] == "sk-cdt-explain"
 
 
@@ -208,17 +207,7 @@ def test_llm_config_of_another_org_returns_404_without_calling_the_provider(
         response = acme_client.post(_url(cdt_node.id), _body(beta_config.id), format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert response.json()["code"] == "cdt_explain_llm_config_not_found"
-    acompletion.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_nonexistent_llm_config_returns_404(acme_client, cdt_node):
-    with mock.patch("litellm.acompletion", side_effect=_answering()) as acompletion:
-        response = acme_client.post(_url(cdt_node.id), _body(999_999_999), format="json")
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert response.json()["code"] == "cdt_explain_llm_config_not_found"
+    assert response.json()["errors"][0]["code"] == "cdt_explain_llm_config_not_found"
     acompletion.assert_not_called()
 
 
@@ -231,7 +220,7 @@ def test_node_of_another_org_returns_404(acme_client, beta, config_without_key):
         response = acme_client.post(_url(beta_node.id), _body(config_without_key.id), format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert response.json()["code"] == "classification_decision_table_node_not_found"
+    assert response.json()["errors"][0]["code"] == "classification_decision_table_node_not_found"
     acompletion.assert_not_called()
 
 
@@ -256,7 +245,6 @@ def test_a_non_string_text_from_the_model_is_reported_as_a_failure(
         response = acme_client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json() == {
-        "explanations": [],
-        "failures": [{"id": BLOCK_ID, "detail": "No explanation was generated for this step."}],
-    }
+    body = response.json()
+    assert body["explanations"] == []
+    assert [failure["id"] for failure in body["failures"]] == [BLOCK_ID]

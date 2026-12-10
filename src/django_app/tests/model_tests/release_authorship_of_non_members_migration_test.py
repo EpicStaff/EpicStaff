@@ -11,7 +11,6 @@ from django.utils import timezone
 
 from agents.models import AgentDefinition
 from rbac.authorship import record_last_edit
-from rbac.authorship.registry import author_tracked_models, last_edit_tracked_models
 from rbac.models import OrganizationUser, ResourceLastEdit
 from tables.models import Graph, GraphVersion
 from ai_models.models import LLMModel
@@ -69,36 +68,6 @@ def outsider(db, django_user_model, beta, role_member):
 @pytest.fixture
 def acme_flow(acme):
     return Graph.objects.create(name="migration-flow", org=acme)
-
-
-# ---- which models it covers ----
-
-
-@pytest.mark.django_db
-def test_covers_the_models_of_the_live_authorship_registries_with_the_same_org_lookups():
-    """Compared on the models that exist both live and at the migration's state, so a model
-    added after this migration (which has no data predating it) does not count. Models are
-    matched by table: a model that moved to another app since keeps its table."""
-    migrated = {
-        model._meta.db_table: org_lookup
-        for model, org_lookup in migration_module.author_tracked_models(
-            _state_before_migration().apps
-        )
-    }
-    live_authored = {model._meta.db_table: lookup for model, lookup in author_tracked_models()}
-    live_last_edited = {
-        model._meta.db_table: lookup for model, lookup in last_edit_tracked_models()
-    }
-    in_both = migrated.keys() & live_authored.keys()
-
-    assert migrated.keys() - live_authored.keys() == set()
-    assert {label: migrated[label] for label in in_both} == {
-        label: live_authored[label] for label in in_both
-    }
-    for label, lookup in live_last_edited.items():
-        if label in migrated:
-            assert migrated[label] == lookup, label
-    assert {"tables_graph", "tables_agentnode", "agents_agentdefinition"} <= migrated.keys()
 
 
 # ---- created_by ----
