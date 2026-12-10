@@ -39,8 +39,14 @@ export class CollectionComponent {
 
     readonly checkedChange = output<boolean>();
     readonly exportRequested = output<void>();
+    readonly viewDetailsClick = output<HTMLElement>();
+    readonly deleteClick = output<void>();
 
     private readonly nameButton = viewChild.required<ElementRef<HTMLButtonElement>>('nameButton');
+    private readonly menuTriggerButton = viewChild.required<CdkMenuTrigger, ElementRef<HTMLButtonElement>>(
+        CdkMenuTrigger,
+        { read: ElementRef }
+    );
 
     ragTypeConfig = RAG_TYPE_CONFIG;
     ragStatusConfig = RAG_STATUS_CONFIG;
@@ -57,5 +63,14 @@ export class CollectionComponent {
     /** Focuses the card's name button, which opens the collection. */
     focus(): void {
         this.nameButton().nativeElement.focus();
+    }
+
+    protected onViewDetails(): void {
+        this.viewDetailsClick.emit(this.menuTriggerButton().nativeElement);
+    }
+
+    protected onDelete(): void {
+        this.menuTriggerButton().nativeElement.focus();
+        this.deleteClick.emit();
     }
 }

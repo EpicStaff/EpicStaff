@@ -61,9 +61,11 @@ const GUIDANCE_MAX_HEIGHT_PX = 400;
 })
 export class CollectionBasicsComponent {
     readonly collection = input.required<CreateCollectionDtoResponse>();
+    readonly exporting = input<boolean>(false);
 
     /** Emits the ⋮ button, for the details dialog to return focus to on close. */
     readonly viewDetailsClick = output<HTMLElement>();
+    readonly exportRequested = output<void>();
     readonly deleteClick = output<void>();
 
     private readonly menuTriggerButton = viewChild.required<CdkMenuTrigger, ElementRef<HTMLButtonElement>>(
