@@ -45,6 +45,7 @@ from epicstaff_plugin.tui.widgets import (
     GREEN,
     NONE,
     OK,
+    ORANGE,
     RED,
     Row,
     Table,
@@ -369,6 +370,8 @@ class FolderView(View):
         Binding("u", "upload", "upload"),
         Binding("o", "open", "open path"),
         Binding("n", "new", "new plugin"),
+        Binding("a", "app", "app folder"),
+        Binding("w", "wheel", "SDK wheel"),
         Binding("r", "reload", "refresh"),
     ]
 
@@ -434,12 +437,20 @@ class FolderView(View):
         line("id", None, cell(folder.plugin_id))
         line("version", None, cell(folder.version))
         line("path", None, cell(folder.path))
+        app = self._app(folder, values)
         if not folder.has_spa:
             line("app", None, "no single-page app")
-        elif detect.spa_build(folder) is not None:
-            line("app", OK, "spa/dist built")
+        elif app is not None:
+            line("app", OK, f"{cell(app.path)} ({app.origin})")
         else:
-            line("app", FAILED, "spa/dist not built: build the app first")
+            line("app", FAILED, "not built in spa/dist: a chooses the built app")
+        if folder.has_spa:
+            lock = self._lock(folder, values, app)
+            line(
+                "app lock",
+                OK if lock else FAILED,
+                f"{cell(lock.path)} ({lock.origin})" if lock else "none found: a chooses it",
+            )
         if not detect.needs_sdk_wheel(folder):
             line(
                 "SDK wheel",
@@ -447,8 +458,12 @@ class FolderView(View):
                 "pinned in the lock" if folder.has_backend else "no backend",
             )
         else:
-            wheel = detect.sdk_wheel(folder, self.session.current)
-            line("SDK wheel", OK if wheel else FAILED, cell(wheel) if wheel else "none in dist/")
+            wheel = self._wheel(folder, values)
+            line(
+                "SDK wheel",
+                OK if wheel else FAILED,
+                f"{cell(wheel.path)} ({wheel.origin})" if wheel else "none in dist/: w chooses it",
+            )
         validated = values.get("validated")
         line(
             "validate",
@@ -478,6 +493,10 @@ class FolderView(View):
             return True
         if action in ("validate", "pack"):
             return self.session.folder is not None
+        if action == "app":
+            return self.session.folder is not None and self.session.folder.has_spa
+        if action == "wheel":
+            return self.session.folder is not None and self.session.folder.has_backend
         if action == "upload":
             return self._package() is not None
         return True
@@ -547,38 +566,194 @@ class FolderView(View):
         self.main.say(f"made {cell(folder.path)} from the sample: rename what still says weather")
         self.main.folder_changed()
 
+    # --- the built app, its lock and the SDK wheel ---------------------------------------------
+
+    def _app(self, folder: detect.PluginFolder, values: dict[str, str]) -> detect.InUse | None:
+        return detect.app_in_use(folder, values.get("spa_dir"))
+
+    def _lock(
+        self, folder: detect.PluginFolder, values: dict[str, str], app: detect.InUse | None
+    ) -> detect.InUse | None:
+        return detect.lock_in_use(folder, app.path if app else None, values.get("spa_lock"))
+
+    def _wheel(self, folder: detect.PluginFolder, values: dict[str, str]) -> detect.InUse | None:
+        return detect.wheel_in_use(folder, self.session.current, values.get("sdk_wheel"))
+
+    def _app_step(self, folder: detect.PluginFolder) -> Ask:
+        app = self._app(folder, self.session.values())
+        return Ask(
+            "spa_dir",
+            "The built app: the folder its build writes, holding index.html:",
+            value=str(app.path) if app else str(folder.path) + os.sep,
+            complete=paths,
+            check=detect.app_problem,
+        )
+
+    def _lock_step(self, folder: detect.PluginFolder) -> Ask:
+        values = self.session.values()
+
+        def guess(answers: dict[str, Any]) -> str:
+            lock = self._lock(folder, values, self._app(folder, values))
+            if lock is not None:
+                return str(lock.path)
+            app = answers.get("spa_dir") or values.get("spa_dir")
+            near = detect.lock_near(_expanded(app)) if app else None
+            return str(near) if near else str(folder.path) + os.sep
+
+        return Ask(
+            "spa_lock",
+            "The app's package-lock.json (a market blocks an app without its lock):",
+            value=guess,
+            complete=paths,
+            check=detect.lock_problem,
+        )
+
+    def _wheel_step(self, folder: detect.PluginFolder) -> Ask:
+        wheel = self._wheel(folder, self.session.values())
+        return Ask(
+            "sdk_wheel",
+            "The SDK wheel to add (epicstaff_plugin-<version>-py3-none-any.whl):",
+            value=str(wheel.path) if wheel else str(folder.path) + os.sep,
+            complete=paths,
+            check=detect.wheel_problem,
+        )
+
+    def _missing(self, folder: detect.PluginFolder, *, packing: bool) -> list[Step]:
+        """The questions for what a command needs and is not known: it is never run knowing it
+        fails for want of them."""
+        values = self.session.values()
+        app = self._app(folder, values)
+        steps: list[Step] = []
+        if folder.has_spa and app is None:
+            steps.append(self._app_step(folder))
+        if packing and folder.has_spa and (app is None or self._lock(folder, values, app) is None):
+            steps.append(self._lock_step(folder))
+        if packing and detect.needs_sdk_wheel(folder) and self._wheel(folder, values) is None:
+            steps.append(self._wheel_step(folder))
+        return steps
+
+    def _remember_paths(self, answers: dict[str, Any]) -> None:
+        chosen = {
+            name: str(_expanded(answers[name]).resolve())
+            for name in ("spa_dir", "spa_lock", "sdk_wheel")
+            if isinstance(answers.get(name), str) and answers[name].strip()
+        }
+        if chosen:
+            self.session.remember(chosen)
+
+    def action_app(self) -> None:
+        folder = self.session.folder
+        assert folder is not None
+
+        def chosen(answers: dict[str, Any]) -> None:
+            self._remember_paths(answers)
+            self.main.say(
+                f"✓ the app of {cell(folder.plugin_id)} and its lock are remembered", GREEN
+            )
+            self.reload()
+
+        self.main.popup(
+            f"App of {folder.plugin_id}",
+            [self._app_step(folder), self._lock_step(folder)],
+            chosen,
+            runs=False,
+        )
+
+    def action_wheel(self) -> None:
+        folder = self.session.folder
+        assert folder is not None
+
+        def chosen(answers: dict[str, Any]) -> None:
+            self._remember_paths(answers)
+            self.main.say(f"✓ the SDK wheel of {cell(folder.plugin_id)} is remembered", GREEN)
+            self.reload()
+
+        self.main.popup(
+            f"SDK wheel of {folder.plugin_id}", [self._wheel_step(folder)], chosen, runs=False
+        )
+
+    def _show_problems(self, title: str, result: CommandResult) -> None:
+        """Every problem a failed validate or pack found, in the work pane: the key bar holds
+        only the first line."""
+        lines = presenting.failure_lines(result)
+        if len(lines) > 1:
+            self.main.show_output(title, lines)
+
+    def _show_warnings(self, title: str, *results: CommandResult | None) -> list[str]:
+        warnings = [
+            line
+            for result in results
+            if result is not None
+            for line in presenting.warning_lines(result.data)
+        ]
+        for warning in warnings:
+            self.main.log_line(f"  {warning}")
+        if warnings:
+            self.main.show_output(title, warnings)
+        return warnings
+
+    # --- validate, pack, upload -----------------------------------------------------------------
+
     def action_validate(self) -> None:
         folder = self.session.folder
         assert folder is not None
+        missing = self._missing(folder, packing=False)
+        if missing:
+
+            def answered(answers: dict[str, Any]) -> None:
+                self._remember_paths(answers)
+                self._validate(folder)
+
+            self.main.popup("Validate", missing, answered)
+            return
+        self._validate(folder)
+
+    def _validate(self, folder: detect.PluginFolder) -> None:
         command = ["validate", str(folder.path)]
-        spa = detect.spa_build(folder)
-        if spa is not None:
-            command += ["--spa-dir", str(spa)]
+        app = self._app(folder, self.session.values())
+        if app is not None:
+            command += ["--spa-dir", str(app.path)]
 
         def done(result: CommandResult) -> None:
             self.session.remember({"validated": "passed" if result.ok else "failed"})
             if result.ok:
-                self.main.say(f"✓ {cell(folder.plugin_id)} {cell(folder.version)} is valid", GREEN)
+                warned = self._show_warnings(f"validate {folder.plugin_id}: warnings", result)
+                self.main.say(
+                    f"✓ {cell(folder.plugin_id)} {cell(folder.version)} is valid"
+                    + (f", with {len(warned)} warning(s)" if warned else ""),
+                    ORANGE if warned else GREEN,
+                )
             else:
                 self.main.failed(result)
+                self._show_problems(f"validate {folder.plugin_id}: failed", result)
             self.reload()
 
         self.main.run(command, busy="validating", done=done, changes=False)
 
     def action_pack(self) -> None:
+        folder = self.session.folder
+        assert folder is not None
         keys = self.session.key_files()
         remembered = self.session.values().get("key") or (keys[0] if keys else None)
-        self.main.ask(
-            "Pack and verify",
+        key_step = Ask(
+            "key",
             "The secret key to sign the package with (.key):",
-            lambda path: self._pack(os.path.expanduser(path.strip())),
             value=remembered or self.session.key_prefix() + ".key",
             complete=paths,
+        )
+
+        def answered(answers: dict[str, Any]) -> None:
+            self._remember_paths(answers)
+            self._pack(os.path.expanduser(answers["key"].strip()))
+
+        self.main.popup(
+            "Pack and verify", [*self._missing(folder, packing=True), key_step], answered
         )
 
     def _pack(self, key: str) -> None:
         folder = self.session.folder
         assert folder is not None
+        values = self.session.values()
         command = [
             "pack",
             str(folder.path),
@@ -587,15 +762,17 @@ class FolderView(View):
             "--out",
             str(detect.package_path(folder)),
         ]
-        spa = detect.spa_build(folder)
-        if spa is not None:
-            command += ["--spa-dir", str(spa)]
+        app = self._app(folder, values)
+        if app is not None:
+            command += ["--spa-dir", str(app.path)]
+        lock = self._lock(folder, values, app)
+        if lock is not None:
+            command += ["--spa-lock", str(lock.path)]
         if detect.downloads_wheels(folder):
             command.append("--download-wheels")
-        if detect.needs_sdk_wheel(folder):
-            wheel = detect.sdk_wheel(folder, self.session.current)
-            if wheel is not None:
-                command += ["--local-wheel", str(wheel)]
+        wheel = self._wheel(folder, values)
+        if wheel is not None:
+            command += ["--local-wheel", str(wheel.path)]
         self.main.log_line(f"$ epicstaff-plugin {shlex.join(command)}")
 
         def work(person, listener) -> engine.Packed:
@@ -607,13 +784,21 @@ class FolderView(View):
             if packed.ok:
                 self.session.remember({"package_built": packed.path, "key": key})
                 self.session.state.remember_key_file(key)
-                self.main.say(f"✓ packed and verified {cell(packed.path)}", GREEN)
+                warned = self._show_warnings(
+                    f"pack {folder.plugin_id}: warnings", packed.pack, packed.verify
+                )
+                self.main.say(
+                    f"✓ packed and verified {cell(packed.path)}"
+                    + (f", with {len(warned)} warning(s)" if warned else ""),
+                    ORANGE if warned else GREEN,
+                )
             else:
                 self.session.remember({"package_built": None})
                 failure = packed.failure
                 if failure is not None:
                     what = "verify" if failure is packed.verify else "pack"
                     self.main.failed(failure, prefix=f"{what} failed: ")
+                    self._show_problems(f"{what} {folder.plugin_id}: failed", failure)
             self.reload()
             self.refresh_bindings_soon()
 

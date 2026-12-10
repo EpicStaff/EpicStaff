@@ -70,6 +70,8 @@ class Ask:
     complete: Callable[[str], list[str]] | None = None
     optional: bool = False
     on_change: Callable[[str], None] | None = None
+    check: Callable[[str], str | None] | None = None
+    """Why an answer is refused (said under the field, which stays), or None to take it."""
 
 
 @dataclass
@@ -329,6 +331,10 @@ class Popup(ModalScreen[None]):
             event.input.value = ""
         if not step.optional and not value.strip():
             self._error("type an answer, or esc")
+            return
+        problem = step.check(value) if step.check is not None and value.strip() else None
+        if problem is not None:
+            self._error(problem)
             return
         self._answered(step, value)
 

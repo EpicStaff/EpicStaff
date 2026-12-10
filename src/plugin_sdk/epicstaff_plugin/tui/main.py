@@ -488,6 +488,11 @@ class MainScreen(Screen[None]):
         overlay.focus()
         self.retitle()
 
+    def show_output(self, title: str, lines: Sequence[str]) -> None:
+        """Lines for the person to read in the work pane (a command's problems or warnings);
+        `esc` closes them."""
+        self._open_overlay(title, plain(lines, style=BODY))
+
     def _close_overlay(self) -> None:
         if not self.overlay_open:
             return

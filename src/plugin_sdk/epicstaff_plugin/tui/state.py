@@ -1,7 +1,8 @@
 """What the terminal UI remembers between visits: conveniences only, never a secret.
 
 - per plugin folder (its absolute path; `""` for none): the market and profile signed in with,
-  the secret key's path, the package packed and verified last, the last validate's outcome, and
+  the secret key's path, the paths of the built app, its lock and the SDK wheel when the person
+  chose them, the package packed and verified last, the last validate's outcome, and
   the build uploaded from it with the version and the state it was last seen in (how watching
   its market check is resumed);
 - the markets signed in to before, each with the e-mail used there, newest first;
@@ -45,6 +46,9 @@ REMEMBERED = frozenset(
         "uploaded_release",
         "uploaded_version",
         "uploaded_release_state",
+        "spa_dir",
+        "spa_lock",
+        "sdk_wheel",
     }
 )
 NO_FOLDER = ""
