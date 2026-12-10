@@ -6,13 +6,22 @@ import { TourClickTiming, TourTarget } from '../model/tour-definition';
 
 /**
  * Emits the element marked with `anchor` once it is in the document (now, or after a DOM change), then completes.
- * Event-driven, not polling, and with no timeout of its own.
+ * Event-driven, not polling, and with no timeout of its own. With `skipIfAlreadyPresent`, an anchor already in the DOM
+ * at subscription time is ignored — the observable only emits if the anchor is added or appears afresh later. Useful
+ * for back-navigation to a step whose advance anchor is still on screen from the forward path.
  */
-export function anchorAppears(document: Document, anchor: string): Observable<Element> {
+export function anchorAppears(
+    document: Document,
+    anchor: string,
+    options: { skipIfAlreadyPresent?: boolean } = {}
+): Observable<Element> {
     const selector = tourAnchorSelector(anchor);
     return new Observable<Element>((subscriber) => {
         const found = document.querySelector(selector);
         if (found) {
+            if (options.skipIfAlreadyPresent) {
+                return undefined;
+            }
             subscriber.next(found);
             subscriber.complete();
             return undefined;

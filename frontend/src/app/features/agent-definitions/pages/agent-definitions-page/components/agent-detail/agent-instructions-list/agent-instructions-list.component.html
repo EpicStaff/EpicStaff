@@ -48,7 +48,7 @@
                         class="instruction__name"
                         appTooltipOnOverflow
                         [matTooltip]="instruction.name"
-                        (click)="openInstruction.emit({ index, edit: false })"
+                        (click)="onOpenInstruction(index)"
                     >
                         {{ instruction.name }}
                     </button>

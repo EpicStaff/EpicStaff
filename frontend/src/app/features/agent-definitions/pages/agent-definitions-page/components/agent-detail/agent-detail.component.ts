@@ -37,8 +37,11 @@ import {
 import { DefaultModelsStorageService, FullLLMConfigService } from '@shared/services';
 import { catchError, EMPTY, forkJoin, of } from 'rxjs';
 
+import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../services/notifications';
+import { CREATE_AGENT_TOUR_KEY } from '../../../../../create-agent-tour/create-agent-tour.definition';
+import { CreateAgentTourActions } from '../../../../../create-agent-tour/create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { StorageDragService } from '../../../../../files/services/storage-drag.service';
 import { AgentDefinition, AgentInstruction, AgentSurfacePlace } from '../../../../models/agent-definition.model';
@@ -139,6 +142,8 @@ export class AgentDetailComponent implements OnInit {
     private readonly realtimeApi = inject(RealtimeAgentDefinitionsApiService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly llmConfigService = inject(FullLLMConfigService);
+    private readonly createAgentTourActions = inject(CreateAgentTourActions);
+    private readonly guidedTourService = inject(GuidedTourService);
 
     agent = input<AgentDefinition | null>(null);
     isCreating = input<boolean>(false);
@@ -188,6 +193,14 @@ export class AgentDetailComponent implements OnInit {
             this.permissionService.can(ResourceCode.Agents, ActionCode.Update)
         );
     });
+
+    /**
+     * True while the Create Agent tour is running: the instructions list suppresses side effects (opening the doc
+     * preview, auto-opening the new instruction's rename) so the tour's target stays on screen.
+     */
+    protected readonly createAgentTourActive = computed<boolean>(
+        () => this.guidedTourService.activeTour()?.key === CREATE_AGENT_TOUR_KEY
+    );
 
     readonly form = this.fb.nonNullable.group({
         name: ['', [Validators.required, Validators.maxLength(255)]],
@@ -258,6 +271,18 @@ export class AgentDetailComponent implements OnInit {
         if (this.focusedNameRequest === request) return;
         this.focusedNameRequest = request;
         input.focus();
+    });
+
+    /**
+     * Registers the draft Name input with the Create Agent tour so its `name` step's Next can trigger the same blur
+     * that a user who clicked outside the field would. Re-runs when the input appears or goes away, and the previous
+     * registration is reversed first.
+     */
+    private readonly registerAgentNameBlurrerForTour = afterRenderEffect((onCleanup) => {
+        const input = this.agentNameInput()?.nativeElement;
+        if (!input || !this.isCreating()) return;
+        const unregister = this.createAgentTourActions.registerAgentNameBlurrer(() => input.blur());
+        onCleanup(unregister);
     });
 
     constructor() {
