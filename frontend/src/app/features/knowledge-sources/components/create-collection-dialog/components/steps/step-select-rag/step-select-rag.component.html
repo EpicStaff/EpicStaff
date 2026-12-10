@@ -11,6 +11,7 @@
         @for (rag of RAG_TYPES; track rag.name) {
             <app-rag-type
                 class="select-rag__item"
+                [attr.data-test]="'create-collection-rag-type-' + rag.value"
                 [class.select-rag__item--disabled]="cardDisabled(rag)"
                 [rag]="rag"
                 [selected]="selectedRag() === rag.value"
@@ -27,7 +28,7 @@
 
         <div class="select-rag__config-row">
             <label
-                for="collection-name"
+                id="select-rag-embedder-label"
                 class="select-rag__config-label"
             >
                 Embedder
@@ -39,11 +40,15 @@
                 position="right"
             />
 
-            <app-select
+            <app-llm-model-selector
                 class="select-rag__config-select"
-                tooltip="Embedder"
-                [items]="embeddingConfigs()"
-                [(selectedValue)]="selectedEmbedder"
+                data-test="create-collection-embedder-select"
+                kind="embedding"
+                placeholder="Select embedding model"
+                ariaLabelledby="select-rag-embedder-label"
+                [ngModel]="selectedEmbedder()"
+                [ngModelOptions]="{ standalone: true }"
+                (ngModelChange)="onSelectEmbedder($event)"
             />
 
             @if (selectedEmbedder()) {
@@ -56,12 +61,7 @@
 
         @if (selectedRag() === 'graph') {
             <div class="select-rag__config-row">
-                <label
-                    for="collection-name"
-                    class="select-rag__config-label"
-                >
-                    AI Model
-                </label>
+                <label class="select-rag__config-label">AI Model</label>
 
                 <app-llm-model-selector
                     class="select-rag__config-select"

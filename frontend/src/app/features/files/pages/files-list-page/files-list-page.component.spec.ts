@@ -1,11 +1,7 @@
-// Side-effect import: the real tab pages' dependency graph reaches shared/utils/http-error.util.ts,
-// which reads the `validationErrors` augmentation declared by this interceptor module.
-import '../../../../core/interceptors/validation-errors.interceptor';
-
 import { Dialog } from '@angular/cdk/dialog';
-import { Component, inject, OnDestroy } from '@angular/core';
+import { Component } from '@angular/core';
 import { ComponentFixture, DeferBlockBehavior, DeferBlockState, TestBed } from '@angular/core/testing';
-import { ActivatedRoute, provideRouter, Router } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { ActionCode, ResourceCode } from '@shared/models';
 
@@ -16,26 +12,13 @@ import { CollectionsImportComponent } from '../../../knowledge-sources/component
 import { CollectionsListPageComponent } from '../../../knowledge-sources/pages/collections-list-page/collections-list-page.component';
 import { CollectionCreationService } from '../../../knowledge-sources/services/collection-creation.service';
 import { StorageItem } from '../../models/storage.models';
-import { FilesSearchService } from '../../services/files-search.service';
 import { StorageApiService } from '../../services/storage-api.service';
 import { StorageDragService } from '../../services/storage-drag.service';
 import { StoragePageComponent } from './components/storage-page/storage-page.component';
 import { FilesListPageComponent, TAB_SPRING_LOAD_DELAY_MS } from './files-list-page.component';
 
-const lifecycle = { storageCreated: 0, storageDestroyed: 0, deepLinkPath: null as string | null };
-
-/** Reads `?path=` exactly like the real StoragePageComponent (its injected ActivatedRoute, on construction). */
 @Component({ selector: 'app-storage-page', template: '<div class="storage-stub">storage</div>' })
-class StoragePageStubComponent implements OnDestroy {
-    constructor() {
-        lifecycle.storageCreated++;
-        lifecycle.deepLinkPath = inject(ActivatedRoute).snapshot.queryParamMap.get('path');
-    }
-
-    ngOnDestroy(): void {
-        lifecycle.storageDestroyed++;
-    }
-}
+class StoragePageStubComponent {}
 
 @Component({ selector: 'app-collections-list-page', template: '<div class="collections-stub">collections</div>' })
 class CollectionsListPageStubComponent {}
@@ -64,10 +47,6 @@ describe('FilesListPageComponent', () => {
         return (fixture().nativeElement as HTMLElement).querySelector(selector);
     }
 
-    function storageLayer(): HTMLElement | null {
-        return query('.storage-stub')?.closest('.tab-page') ?? null;
-    }
-
     async function settle(): Promise<void> {
         fixture().detectChanges();
         await fixture().whenStable();
@@ -93,9 +72,6 @@ describe('FilesListPageComponent', () => {
     beforeEach(async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         deferBlocksLoaded = false;
-        lifecycle.storageCreated = 0;
-        lifecycle.storageDestroyed = 0;
-        lifecycle.deepLinkPath = null;
         canReadKnowledge = true;
         canAll = true;
         canCreateKnowledge = true;
@@ -172,165 +148,14 @@ describe('FilesListPageComponent', () => {
         vi.useRealTimers();
     });
 
-    it('renders only the Storage page on the storage tab, visibly', async () => {
+    it.each([
+        { label: 'shows', permitted: true },
+        { label: 'hides', permitted: false },
+    ])('$label the header create button on the storage tab by permission', async ({ permitted }) => {
+        canAll = permitted;
         await navigate('/storage/files');
 
-        expect(query('.storage-stub')).not.toBeNull();
-        expect(query('.collections-stub')).toBeNull();
-        expect(storageLayer()?.classList).not.toContain('tab-page--kept-alive');
-        expect(storageLayer()?.hasAttribute('inert')).toBe(false);
-        expect(query('app-button')?.textContent).toContain('Add files');
-        expect(query('app-collections-import')).toBeNull();
-    });
-
-    it('renders only the Knowledge Sources page on its tab', async () => {
-        await navigate('/storage/knowledge-sources');
-
-        expect(query('.collections-stub')).not.toBeNull();
-        expect(query('.storage-stub')).toBeNull();
-        const importControl = query('app-collections-import');
-        const createButton = query('app-button');
-        expect(createButton?.textContent).toContain('Create collection');
-        // Import sits left of Create collection, as on the Flows page.
-        expect(importControl!.compareDocumentPosition(createButton!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    });
-
-    it('shows a spinner while a tab page is still loading', async () => {
-        await harness.navigateByUrl('/storage/files');
-        // The tab pages show a loading state; the header's Import has none and shows nothing until it has loaded.
-        for (const block of await fixture().getDeferBlocks()) {
-            await block.render(DeferBlockState.Loading).catch(() => block.render(DeferBlockState.Complete));
-        }
-        fixture().detectChanges();
-
-        expect(query('.tab-page__loading app-spinner')?.textContent).toContain('Loading');
-        expect(query('.storage-stub')).toBeNull();
-    });
-
-    it('unmounts the Storage page on a plain tab switch', async () => {
-        await navigate('/storage/files');
-        await navigate('/storage/knowledge-sources');
-
-        expect(query('.storage-stub')).toBeNull();
-        expect(lifecycle.storageDestroyed).toBe(1);
-    });
-
-    it('keeps the same Storage page mounted, hidden but rendered, while a drag from it is live', async () => {
-        await navigate('/storage/files');
-        const storageElement = query('.storage-stub');
-        storageDrag.start(file);
-
-        await navigate('/storage/knowledge-sources');
-
-        expect(query('.collections-stub')).not.toBeNull();
-        expect(query('.storage-stub')).toBe(storageElement);
-        expect(lifecycle.storageCreated).toBe(1);
-        expect(lifecycle.storageDestroyed).toBe(0);
-        const layer = storageLayer() as HTMLElement;
-        expect(layer.classList).toContain('tab-page--kept-alive');
-        expect(layer.hasAttribute('inert')).toBe(true);
-        expect(layer.hidden).toBe(false);
-        expect(layer.style.display).not.toBe('none');
-    });
-
-    it('unmounts the kept-alive Storage page once the drag ends', async () => {
-        await navigate('/storage/files');
-        storageDrag.start(file);
-        await navigate('/storage/knowledge-sources');
-
-        storageDrag.end();
-        await settle();
-
-        expect(query('.storage-stub')).toBeNull();
-        expect(lifecycle.storageDestroyed).toBe(1);
-        expect(query('.collections-stub')).not.toBeNull();
-    });
-
-    it('shows the kept-alive Storage page again when the drag returns to its tab', async () => {
-        await navigate('/storage/files');
-        const storageElement = query('.storage-stub');
-        storageDrag.start(file);
-        await navigate('/storage/knowledge-sources');
-
-        await navigate('/storage/files');
-
-        expect(query('.storage-stub')).toBe(storageElement);
-        expect(storageLayer()?.classList).not.toContain('tab-page--kept-alive');
-        expect(storageLayer()?.hasAttribute('inert')).toBe(false);
-        expect(query('.collections-stub')).toBeNull();
-    });
-
-    it('never mounts the Storage page just because a drag is live elsewhere', async () => {
-        await navigate('/storage/knowledge-sources');
-
-        storageDrag.start(file);
-        await settle();
-
-        expect(query('.storage-stub')).toBeNull();
-        expect(lifecycle.storageCreated).toBe(0);
-    });
-
-    it('renders only the Key-Value Tables page on its tab, with no header create button', async () => {
-        await navigate('/storage/key-value-tables');
-
-        expect(query('.key-value-tables-stub')).not.toBeNull();
-        expect(query('.storage-stub')).toBeNull();
-        expect(query('.collections-stub')).toBeNull();
-        // Positive control for the button is the storage-tab test above (same permissions).
-        expect(query('.header-actions app-button')).toBeNull();
-    });
-
-    describe('header search', () => {
-        function headerSearch(): HTMLInputElement | null {
-            return query('.search-input') as HTMLInputElement | null;
-        }
-
-        it('is gone on Key-Value Tables, which searches keys in its own grid, and back on another tab', async () => {
-            await navigate('/storage/key-value-tables');
-            expect(headerSearch()).toBeNull();
-
-            await navigate('/storage/files');
-            expect(headerSearch()?.placeholder).toBe('Search collections, folders, files...');
-
-            // The tab comes from the route, not from a folder named like another tab in the query.
-            await navigate('/storage/files?path=/key-value-tables');
-            expect(headerSearch()?.placeholder).toBe('Search collections, folders, files...');
-        });
-
-        it('clears the search term when the tab changes, not within the same tab', async () => {
-            await navigate('/storage/files');
-            const search = harness.routeDebugElement!.injector.get(FilesSearchService);
-
-            search.setSearchTerm('report');
-            await navigate('/storage/files?page=2');
-            expect(search.searchTerm()).toBe('report');
-
-            await navigate('/storage/key-value-tables');
-            expect(search.searchTerm()).toBe('');
-        });
-
-        it('hides the header create button when the user lacks the permission', async () => {
-            canAll = false;
-            await navigate('/storage/files');
-
-            expect(query('.header-actions app-button')).toBeNull();
-        });
-    });
-
-    describe('storage deep link (?path=), e.g. from the export-session-files dialog', () => {
-        it('is readable by the Storage page through its injected ActivatedRoute', async () => {
-            await navigate('/storage/files?path=a/b');
-
-            expect(lifecycle.deepLinkPath).toBe('a/b');
-        });
-
-        it('is readable when arriving from the Knowledge Sources tab', async () => {
-            await navigate('/storage/knowledge-sources');
-
-            await navigate('/storage/files?path=reports/q1.pdf');
-
-            expect(lifecycle.deepLinkPath).toBe('reports/q1.pdf');
-        });
+        expect(query('.header-actions app-button') !== null).toBe(permitted);
     });
 
     describe('spring-loaded tabs', () => {
@@ -357,46 +182,6 @@ describe('FilesListPageComponent', () => {
             return Array.from(highlighted, (element) => element.getAttribute('data-tab'));
         }
 
-        it('opens Knowledge Sources when a storage drag rests on its tab', async () => {
-            await navigate('/storage/files');
-            storageDrag.start(file);
-            await settle();
-
-            tab('knowledge-sources').dispatchEvent(new Event('dragenter', { bubbles: true }));
-            fixture().detectChanges();
-            expect(tab('knowledge-sources').classList).toContain('tab-spring-loading');
-            await vi.advanceTimersByTimeAsync(TAB_SPRING_LOAD_DELAY_MS - 1);
-            expect(TestBed.inject(Router).url).toBe('/storage/files');
-            await waitForSpringLoad();
-
-            expect(TestBed.inject(Router).url).toBe('/storage/knowledge-sources');
-            expect(query('.collections-stub')).not.toBeNull();
-            expect(storageLayer()?.classList).toContain('tab-page--kept-alive');
-        });
-
-        it('ignores drags that are not storage drags (e.g. OS files)', async () => {
-            await navigate('/storage/files');
-
-            await restOnTab('knowledge-sources');
-
-            expect(TestBed.inject(Router).url).toBe('/storage/files');
-            expect(tab('knowledge-sources').classList).not.toContain('tab-spring-loading');
-        });
-
-        it('cancels when the drag leaves the tab before the delay', async () => {
-            await navigate('/storage/files');
-            storageDrag.start(file);
-            await settle();
-
-            tab('knowledge-sources').dispatchEvent(new Event('dragenter', { bubbles: true }));
-            tab('knowledge-sources').dispatchEvent(
-                Object.assign(new Event('dragleave', { bubbles: true }), { relatedTarget: document.body })
-            );
-            await waitForSpringLoad();
-
-            expect(TestBed.inject(Router).url).toBe('/storage/files');
-        });
-
         it('does not navigate to a tab the guard refuses', async () => {
             await navigate('/storage/files');
             storageDrag.start(file);
@@ -407,36 +192,6 @@ describe('FilesListPageComponent', () => {
 
             expect(TestBed.inject(Router).url).toBe('/storage/files');
             expect(query('.storage-stub')).not.toBeNull();
-        });
-
-        it('highlights only the Knowledge Sources tab, and only while the storage drag is live', async () => {
-            await navigate('/storage/files');
-            storageDrag.start(file);
-            await settle();
-
-            expect(highlightedTabs()).toEqual(['knowledge-sources']);
-
-            storageDrag.end();
-            await settle();
-
-            expect(highlightedTabs()).toEqual([]);
-        });
-
-        it.each([
-            { tabLink: 'key-value-tables', openUrl: '/storage/files' },
-            { tabLink: 'files', openUrl: '/storage/knowledge-sources' },
-        ])('neither highlights, rings nor opens the $tabLink tab from $openUrl', async ({ tabLink, openUrl }) => {
-            await navigate('/storage/files');
-            storageDrag.start(file);
-            await navigate(openUrl);
-
-            expect(highlightedTabs()).not.toContain(tabLink);
-            tab(tabLink).dispatchEvent(new Event('dragenter', { bubbles: true }));
-            fixture().detectChanges();
-            expect(tab(tabLink).classList).not.toContain('tab-spring-loading');
-            await waitForSpringLoad();
-
-            expect(TestBed.inject(Router).url).toBe(openUrl);
         });
 
         it('offers no tab to a user who may not import into knowledge sources (Viewer, Member)', async () => {

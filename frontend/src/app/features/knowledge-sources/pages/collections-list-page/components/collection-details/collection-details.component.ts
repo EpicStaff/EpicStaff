@@ -28,6 +28,7 @@ import { movedToRecycleBinMessage } from '@shared/utils';
 import { filter, switchMap, throwError } from 'rxjs';
 import { catchError, finalize } from 'rxjs/operators';
 
+import { TransferExportService } from '../../../../../../core/services/transfer-export.service';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../../../services/recycle-bin';
@@ -81,6 +82,7 @@ export class CollectionDetailsComponent {
     private toastService = inject(ToastService);
     private permissionsService = inject(PermissionsService);
     private collectionDetailsDialog = inject(CollectionDetailsDialogService);
+    private transferExport = inject(TransferExportService);
     private dialog = inject(Dialog);
     private destroyRef = inject(DestroyRef);
 
@@ -91,6 +93,11 @@ export class CollectionDetailsComponent {
     fullCollection = signal<CreateCollectionDtoResponse | null>(null);
     documents = signal<DisplayedListDocument[]>([]);
     selectedCollectionId = this.collectionsStorageService.selectedCollectionId;
+
+    protected readonly isExporting = computed(() => {
+        const id = this.fullCollection()?.collection_id;
+        return id !== undefined && this.transferExport.exportingCollectionIds().has(id);
+    });
 
     private readonly fileTypes = computed(() => collectFileTypes(this.documents()));
     /** The "Filter by type" choice; cleared once the collection has no files of that type any more. */
@@ -111,9 +118,9 @@ export class CollectionDetailsComponent {
                 .fullCollections()
                 .find((c) => c.collection_id === selectedId);
 
-            if (collection) {
-                this.fullCollection.set(collection);
-            }
+            // Also clear when the selection disappears (e.g. the open collection was deleted from the sidebar's
+            // menu), so the panel does not keep rendering the stale collection until another card is clicked.
+            this.fullCollection.set(collection ?? null);
         });
 
         effect(() => {
@@ -164,6 +171,12 @@ export class CollectionDetailsComponent {
         const collection = this.fullCollection();
         if (!collection) return;
         this.collectionDetailsDialog.open(collection, this.documents(), trigger);
+    }
+
+    protected onExportRequested(): void {
+        const id = this.fullCollection()?.collection_id;
+        if (id === undefined) return;
+        this.transferExport.exportCollections([id]).subscribe();
     }
 
     private getCollectionData(id: number): void {

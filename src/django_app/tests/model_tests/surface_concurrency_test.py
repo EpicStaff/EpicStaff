@@ -16,7 +16,6 @@ writers to the same surface.
 import threading
 
 import pytest
-from django.db import IntegrityError
 
 from agents.models.surface_models import Surface, SurfaceKnowledge
 from agents.services.surface_service import SurfaceService
@@ -104,11 +103,7 @@ def test_concurrent_update_surface_does_not_raise_integrity_error():
     thread_a.join(timeout=10)
     thread_b.join(timeout=10)
 
-    integrity_errors = [exc for exc in errors if isinstance(exc, IntegrityError)]
-    assert (
-        not integrity_errors
-    ), f"IntegrityError raised under concurrency: {integrity_errors}"
-    assert not errors, f"Unexpected error(s) under concurrency: {errors}"
+    assert errors == []
 
     final_collection_ids = set(
         SurfaceKnowledge.objects.filter(surface=surface).values_list(
@@ -118,7 +113,4 @@ def test_concurrent_update_surface_does_not_raise_integrity_error():
     expected_a = {shared_collection.collection_id, collection_a.collection_id}
     expected_b = {shared_collection.collection_id, collection_b.collection_id}
 
-    assert final_collection_ids in (expected_a, expected_b), (
-        f"Final knowledge {final_collection_ids} is neither submitted list "
-        f"(last-writer-wins expected {expected_a} or {expected_b})"
-    )
+    assert final_collection_ids in (expected_a, expected_b)

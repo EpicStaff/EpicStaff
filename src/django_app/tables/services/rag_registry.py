@@ -14,16 +14,18 @@ from tables.models.knowledge_models.naive_rag_models import NaiveRag
 
 
 class RagTypeDescriptor:
-    __slots__ = ("id_field", "model")
+    __slots__ = ("id_field", "label", "model")
 
-    def __init__(self, model, id_field: str):
+    def __init__(self, model, id_field: str, label: str):
         self.model = model
         self.id_field = id_field
+        # The name the UI shows for the RAG type (the RAG type labels in features/knowledge-sources).
+        self.label = label
 
 
 RAG_TYPE_REGISTRY: dict[str, RagTypeDescriptor] = {
-    "naive": RagTypeDescriptor(NaiveRag, "naive_rag_id"),
-    "graph": RagTypeDescriptor(GraphRag, "graph_rag_id"),
+    "naive": RagTypeDescriptor(NaiveRag, "naive_rag_id", "Naive RAG"),
+    "graph": RagTypeDescriptor(GraphRag, "graph_rag_id", "Graph RAG"),
 }
 
 

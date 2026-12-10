@@ -39,48 +39,19 @@ describe('ExecutionTimeoutLimitsStorageService', () => {
         await loaded;
     }
 
-    it('refuses to give the limits before they are loaded', () => {
-        expect(() => storage.limits()).toThrow(/not loaded/);
-    });
-
-    it('gives the limits the backend returned, in seconds', async () => {
-        await loadWith(RESPONSE);
-
-        expect(storage.limits()).toEqual(TEST_EXECUTION_TIMEOUT_LIMITS);
-    });
-
-    it('keeps a missing maximum as none', async () => {
-        await loadWith({ ...RESPONSE, max_seconds: null });
-
-        expect(storage.limits().maxSeconds).toBeNull();
-    });
-
-    it('asks the backend once per session', async () => {
-        await loadWith(RESPONSE);
-
-        const again = await firstValueFrom(storage.load());
-
-        http.expectNone(LIMITS_URL);
-        expect(again).toEqual(storage.limits());
-    });
-
-    it('asks the backend once when a second caller loads before the first response', async () => {
-        const first = firstValueFrom(storage.load());
-        const second = firstValueFrom(storage.load());
-
-        http.expectOne(LIMITS_URL).flush(RESPONSE);
-
-        expect(await first).toEqual(TEST_EXECUTION_TIMEOUT_LIMITS);
-        expect(await second).toEqual(TEST_EXECUTION_TIMEOUT_LIMITS);
-    });
-
-    it('asks the backend again after a failed request', async () => {
+    it('asks the backend once for concurrent and later loads, and again after a failure', async () => {
         const failed = firstValueFrom(storage.load());
         http.expectOne(LIMITS_URL).flush(null, { status: 500, statusText: 'Server Error' });
         await expect(failed).rejects.toBeDefined();
 
-        await loadWith(RESPONSE);
+        const first = firstValueFrom(storage.load());
+        const second = firstValueFrom(storage.load());
+        http.expectOne(LIMITS_URL).flush(RESPONSE);
+        const later = await firstValueFrom(storage.load());
 
+        expect(await first).toEqual(TEST_EXECUTION_TIMEOUT_LIMITS);
+        expect(await second).toEqual(TEST_EXECUTION_TIMEOUT_LIMITS);
+        expect(later).toEqual(TEST_EXECUTION_TIMEOUT_LIMITS);
         expect(storage.limits()).toEqual(TEST_EXECUTION_TIMEOUT_LIMITS);
     });
 

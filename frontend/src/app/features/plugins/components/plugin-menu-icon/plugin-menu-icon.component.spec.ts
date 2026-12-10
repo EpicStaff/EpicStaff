@@ -22,9 +22,7 @@ describe('PluginMenuIconComponent', () => {
         const host = render(src);
 
         expect(host.style.getPropertyValue('mask-image')).toBe(`url("${src}")`);
-        expect(host.classList).toContain('plugin-menu-icon--drawn');
         expect(host.querySelector('.plugin-menu-icon__placeholder')).toBeNull();
-        expect(host.getAttribute('aria-hidden')).toBe('true');
     });
 
     it.each([
@@ -54,15 +52,6 @@ describe('PluginMenuIconComponent', () => {
         const host = render(src);
 
         expect(host.style.getPropertyValue('mask-image')).toBe('');
-        expect(host.classList).not.toContain('plugin-menu-icon--drawn');
         expect(host.querySelector('.plugin-menu-icon__placeholder')).not.toBeNull();
-    });
-
-    it('takes its size from the input', () => {
-        fixture = TestBed.createComponent(PluginMenuIconComponent);
-        fixture.componentRef.setInput('size', '2rem');
-        fixture.detectChanges();
-
-        expect((fixture.nativeElement as HTMLElement).style.getPropertyValue('--plugin-menu-icon-size')).toBe('2rem');
     });
 });

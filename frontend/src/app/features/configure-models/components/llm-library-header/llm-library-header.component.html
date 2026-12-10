@@ -42,6 +42,7 @@
             <!-- At 0 selected a plain "Select" that toggles select mode; the menu comes with a selection. -->
             <app-bulk-select-dropdown
                 *appHasPermission="[ResourceCode.LlmConfigs, ActionCode.Delete]"
+                data-test="ai-models-select-control"
                 appearance="toolbar"
                 menu="select-clear"
                 [toggleWhenEmpty]="true"
@@ -60,6 +61,7 @@
         @if (hasSelection()) {
             <app-button
                 #actionControl
+                data-test="ai-models-delete-selected-button"
                 type="danger"
                 appearance="toolbar"
                 leftIcon="trash"
@@ -78,6 +80,7 @@
                 *appHasPermission="[ResourceCode.LlmConfigs, ActionCode.Create]"
                 type="button"
                 class="add-button text-body-medium"
+                data-test="ai-models-create-button"
                 matTooltip="Create model"
                 [class.add-button--icon-only]="toolbarIcons().action"
                 [attr.aria-label]="toolbarIcons().action ? 'Create model' : null"
@@ -105,6 +108,7 @@
                         cdkMenuItem
                         type="button"
                         class="add-menu__item"
+                        [attr.data-test]="'ai-models-create-menu-item-' + option.key"
                         (cdkMenuItemTriggered)="addClicked.emit(option.key)"
                     >
                         {{ option.label }}

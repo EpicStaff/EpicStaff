@@ -38,6 +38,7 @@ from tables.services.storage_service.reconciler import StorageReconciler
 from storage_credentials.clients.minio_admin_client import StorageAdminGateway
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
+    OrgStorageCredentialMissingError,
     TemporaryCredentialIssueError,
 )
 from storage_credentials.models import TemporaryStorageAccount
@@ -119,6 +120,7 @@ class SessionCredentialService:
         Raises:
             CredentialScopeValidationError: If the collected scope is missing,
             malformed, or escapes the org's own prefix.
+            OrgStorageCredentialMissingError: If the org has no stored storage credential.
             TemporaryCredentialIssueError: If minting or DB persistence fails.
             Failure here propagates and stops the session startup.
         """
@@ -183,6 +185,7 @@ class SessionCredentialService:
         Raises:
             CredentialScopeValidationError: If the given scope is missing,
             malformed, or escapes the org's own prefix.
+            OrgStorageCredentialMissingError: If the org has no stored storage credential.
             TemporaryCredentialIssueError: If minting or DB persistence fails.
         """
         return self._mint_and_persist(
@@ -208,6 +211,7 @@ class SessionCredentialService:
         Raises:
             CredentialScopeValidationError: If the given scope is missing,
             malformed, or escapes the org's own prefix.
+            OrgStorageCredentialMissingError: If the org has no stored storage credential.
             TemporaryCredentialIssueError: If minting or DB persistence fails.
         """
         return self._mint_and_persist(
@@ -282,6 +286,7 @@ class SessionCredentialService:
                 because an account may do nothing to the shared folders and the run has
                 no folder of its own, or a path holds an IAM wildcard or policy variable.
             TemporaryPolicyTooLargeError: too many files are attached for one policy.
+            OrgStorageCredentialMissingError: the organization has no stored storage credential.
             TemporaryCredentialIssueError: minting or persisting failed.
         """
         planned: list[_PlannedAccount] = []
@@ -321,6 +326,9 @@ class SessionCredentialService:
 
         try:
             org_creds = org_credential_store.get(org_id=org_id)
+        except OrgStorageCredentialMissingError:
+            # Not temporary: retrying never helps, so the client gets its own code.
+            raise
         except Exception as error:
             logger.exception(
                 "Failed to retrieve org-level storage credentials for org_id={}: {}",

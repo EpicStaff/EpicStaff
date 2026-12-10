@@ -127,6 +127,7 @@
                     data-tour-match-radius
                     [multiSelectActive]="selectionManager.multiSelectActive()"
                     [fMinimapClass]="getMinimapClasses(node)"
+                    data-test="flow-editor-node"
                     fNode
                     fDragHandle
                     [fNodeId]="node.id"
@@ -317,6 +318,7 @@
                 </button>
 
                 <app-flow-shortcuts-button
+                    data-test="flow-editor-multi-select-toggle"
                     icon="multi-select"
                     iconSize="16px"
                     iconOffsetY="-2px"
@@ -355,6 +357,7 @@
                     <button
                         type="button"
                         class="arrange-btn extract-subflow-btn"
+                        data-test="flow-editor-extract-subflow-button"
                         data-hide-on-overflow
                         aria-label="Extract to Subflow"
                         [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
@@ -390,6 +393,7 @@
                     <button
                         type="button"
                         class="arrange-btn"
+                        data-test="flow-editor-auto-arrange-button"
                         data-hide-on-overflow
                         aria-label="Auto arrange"
                         [matTooltip]="keymap.withShortcut('Auto arrange', 'flow.auto-arrange')"

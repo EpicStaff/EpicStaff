@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rbac",
     "tables",
+    "dashboard",
     "ai_models",
     "agents",
     "plugins",
@@ -173,8 +174,6 @@ def read_request_admission(environment: Env) -> tuple[int, float | None]:
 
 MAX_CONCURRENT_REQUESTS, REQUEST_ADMISSION_TIMEOUT = read_request_admission(env)
 
-TUNNEL_URLS_HASH_KEY = "tunnel_urls"
-
 MALLOC_TRIM_INTERVAL = env.time("DJANGO_MALLOC_TRIM_INTERVAL")
 
 
@@ -201,6 +200,18 @@ try:
     RETENTION_POLICY = load_retention_policy(env)
 except ValueError as error:
     raise ImproperlyConfigured(str(error)) from error
+
+DASHBOARD_ENABLED = env.bool("DASHBOARD_ENABLED")
+DASHBOARD_REFRESH_MINUTES = env.int("DASHBOARD_REFRESH_MINUTES")
+DASHBOARD_REFRESH_MINUTES_MIN = env.int("DASHBOARD_REFRESH_MINUTES_MIN")
+DASHBOARD_REFRESH_MINUTES_MAX = env.int("DASHBOARD_REFRESH_MINUTES_MAX")
+if not (
+    1 <= DASHBOARD_REFRESH_MINUTES_MIN <= DASHBOARD_REFRESH_MINUTES <= DASHBOARD_REFRESH_MINUTES_MAX
+):
+    raise ImproperlyConfigured(
+        "Need 1 <= DASHBOARD_REFRESH_MINUTES_MIN <= DASHBOARD_REFRESH_MINUTES"
+        " <= DASHBOARD_REFRESH_MINUTES_MAX."
+    )
 
 REFRESH_COOKIE_SECURE = env.bool("DJANGO_REFRESH_COOKIE_SECURE")
 

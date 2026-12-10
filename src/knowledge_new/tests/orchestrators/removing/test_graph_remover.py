@@ -2,12 +2,13 @@ from types import SimpleNamespace
 
 import pytest
 from application.commands import RemoveRag
+from application.orchestrators.removing.factory import build_remover
 from application.orchestrators.removing.strategies import graph_remover
 from application.orchestrators.removing.strategies.graph_remover import (
     GraphRagRemoveOrchestrator,
 )
-from domain.enums import IndexStatusEnum
-from domain.errors import RagInProcessingError
+from domain.enums import IndexStatusEnum, RAGStrategy
+from domain.errors import RagInProcessingError, UnsupportedError
 from domain.models import Rag
 
 
@@ -100,3 +101,10 @@ async def test_storage_clear_failure_propagates(storage_service):
 
     with pytest.raises(RuntimeError, match="storage unavailable"):
         await GraphRagRemoveOrchestrator(uow).execute(RemoveRag(rag_id=5))
+
+
+def test_a_strategy_without_a_remover_is_refused_naming_it():
+    with pytest.raises(UnsupportedError) as raised:
+        build_remover(RAGStrategy.NAIVE, uow=None)
+
+    assert raised.value.fields == {"that": "remove strategy", "got": RAGStrategy.NAIVE}

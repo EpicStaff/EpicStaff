@@ -14,6 +14,7 @@ from user_audit.recorder import record_user_action
 
 from tables.import_export.archive import ImportArchive, InvalidArchiveError
 from tables.import_export.constants import DEPENDENCY_ORDER
+from tables.import_export.default_model_choices import resolve_default_model_choices
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
@@ -21,6 +22,7 @@ from tables.import_export.preparation import prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.strategies.source_collection import remove_restored_graph_indexes
+from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 from tables.validators.run_refusal_validator import assert_no_run_refusals_in_export
@@ -65,7 +67,7 @@ class ImportService:
         id_mapper = IDMapper()
         denied_resources = set()
         assert_no_top_level_node_lists(export_data)
-        export_data = prepare_import_data(export_data)
+        export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
         # A trigger node in the file is live once created, so the whole import needs
         # flows:USE; refused here, before the transaction opens, so nothing is written.
         if effective_permissions is not None and TriggerNodeInspector.has_any_in_export(
@@ -80,6 +82,8 @@ class ImportService:
         created_venv_ids: list[int] = []
         # Graph indexes are restored in the knowledge service, outside the transaction.
         created_graph_rag_ids: list[int] = []
+        # Document files are written to object storage, outside the transaction.
+        created_object_keys: list[str] = []
 
         try:
             with transaction.atomic():
@@ -113,6 +117,7 @@ class ImportService:
                             created_resources=created_resources,
                             created_venv_ids=created_venv_ids,
                             created_graph_rag_ids=created_graph_rag_ids,
+                            created_object_keys=created_object_keys,
                             archive=archive,
                             actor=actor,
                             **strategy_kwargs,
@@ -127,6 +132,7 @@ class ImportService:
         except Exception as error:
             VenvService().remove_upstream(created_venv_ids)
             remove_restored_graph_indexes(created_graph_rag_ids)
+            DocumentContentStorage.delete(created_object_keys)
             if isinstance(error, ArchiveLimitExceeded):
                 raise InvalidArchiveError(
                     {"code": "invalid_archive", "detail": str(error)}

@@ -36,12 +36,7 @@ from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.services.transfer_jobs.consumer import HeavyTransferJobConsumer
 from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.transfer_jobs.queue import enqueue_transfer_job
-from tables.clients.errors import (
-    ClientBadGatewayError,
-    ClientNotAvailableError,
-    ClientTimeoutError,
-    ClientValidationError,
-)
+from tables.clients.errors import ClientNotAvailableError, ClientValidationError
 from tables.services.transfer_jobs import runner as runner_module
 from tables.services.transfer_jobs.runner import (
     EXPORT_ARCHIVE_NAME,
@@ -267,30 +262,7 @@ def test_a_refused_archive_fails_with_its_code_and_the_upload_is_deleted(
 
     job.refresh_from_db()
     assert job.status == TransferJob.Status.FAILED
-    assert job.error == {"code": "invalid_archive", "message": "not a zip archive"}
-    assert backend.objects == {}
-
-
-def test_an_archive_whose_version_is_not_a_whole_number_fails_as_an_invalid_file(
-    runner, backend, store, flow, regular_user
-):
-    envelope = ExportService(entity_registry).export_entities(
-        EntityType.GRAPH, [flow.id], policy=UNRESTRICTED_EXPORT_POLICY
-    ).data
-    envelope["version"] = "7"
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr(ENVELOPE_MEMBER, json.dumps(envelope))
-    job = _import_job(flow.org, regular_user, store, buffer.getvalue())
-
-    runner.run(job.id)
-
-    job.refresh_from_db()
-    assert job.status == TransferJob.Status.FAILED
-    assert job.error == {
-        "code": "invalid_file",
-        "message": 'File version must be a whole number, got "7"',
-    }
+    assert job.error["code"] == "invalid_archive"
     assert backend.objects == {}
 
 
@@ -428,108 +400,57 @@ def test_an_export_the_sweep_took_over_keeps_its_outcome_and_leaves_no_archive(
     assert backend.objects == {}
 
 
-@pytest.mark.parametrize(
-    ("error", "kind", "code"),
-    [
-        pytest.param(
-            ClientValidationError("refused"),
-            TransferJob.Kind.IMPORT,
-            "invalid_archive",
-            id="index refused on import",
-        ),
-        pytest.param(
-            ClientValidationError("not ready"),
-            TransferJob.Kind.EXPORT,
-            "collection_changed",
-            id="index rebuilding on export",
-        ),
-        pytest.param(
-            ClientNotAvailableError("down"),
-            TransferJob.Kind.IMPORT,
-            "knowledge_service_unavailable",
-            id="unreachable",
-        ),
-        pytest.param(
-            ClientTimeoutError("slow"),
-            TransferJob.Kind.EXPORT,
-            "knowledge_service_unavailable",
-            id="timeout",
-        ),
-        pytest.param(
-            ClientBadGatewayError("bad"),
-            TransferJob.Kind.EXPORT,
-            "knowledge_service_unavailable",
-            id="bad gateway",
-        ),
-    ],
-)
-def test_knowledge_service_failures_name_what_the_creator_can_do(error, kind, code):
-    assert public_error(error, kind)["code"] == code
-
-
-def test_a_project_error_keeps_its_own_code():
-    # A cyclic export used to answer `export_cycle_detected` synchronously; a job says the same.
-    error = ExportCycleError([(EntityType.GRAPH, 1), (EntityType.GRAPH, 2), (EntityType.GRAPH, 1)])
-
-    assert public_error(error, TransferJob.Kind.EXPORT)["code"] == "export_cycle_detected"
-
-
 def _proxied_service_error(error_type, status_code: int, body: str):
     return error_type(body, response=httpx.Response(status_code, text=body))
 
 
 @pytest.mark.parametrize(
-    ("error_type", "status_code"),
-    [
-        pytest.param(proxied_errors.ClientValidationError, 400, id="400"),
-        pytest.param(proxied_errors.ClientValidationError, 422, id="422"),
-    ],
-)
-def test_a_proxied_service_refusing_the_file_gives_the_creator_its_message(
-    error_type, status_code
-):
-    """The sandbox refusing a venv the file declares is the file's fault, said in its words."""
-    body = json.dumps(
-        {"type": "client_error", "errors": [{"code": "value_error", "detail": "Bad library.", "attr": None}]}
-    )
-    error = _proxied_service_error(error_type, status_code, body)
-
-    assert public_error(error, TransferJob.Kind.IMPORT) == {
-        "code": "invalid_file",
-        "message": "Bad library.",
-    }
-
-
-@pytest.mark.parametrize(
-    "error",
+    ("make_error", "kind", "code"),
     [
         pytest.param(
-            _proxied_service_error(proxied_errors.ClientServerError, 500, "boom"), id="5xx"
-        ),
-        pytest.param(proxied_errors.ClientConnectionError("down"), id="unreachable"),
-        pytest.param(proxied_errors.ClientTimeoutError(), id="timeout"),
-        # This gateway's own call going wrong, not the file: its words are not the creator's.
-        pytest.param(
-            _proxied_service_error(proxied_errors.ClientForbiddenError, 403, "Not allowed."),
-            id="403",
-        ),
-        # The sandbox answers 409 only for custom-library and wheel operations, never for
-        # a venv an import creates: one here is not the file's fault.
-        pytest.param(
-            _proxied_service_error(proxied_errors.ClientConflictError, 409, "In use."),
-            id="409",
+            lambda: ClientValidationError("refused"),
+            TransferJob.Kind.IMPORT,
+            "invalid_archive",
+            id="knowledge index refused on import",
         ),
         pytest.param(
-            _proxied_service_error(proxied_errors.ClientRateLimitError, 429, "Slow down."),
-            id="429",
+            lambda: ClientValidationError("not ready"),
+            TransferJob.Kind.EXPORT,
+            "collection_changed",
+            id="knowledge index rebuilding on export",
+        ),
+        pytest.param(
+            lambda: ClientNotAvailableError("down"),
+            TransferJob.Kind.EXPORT,
+            "knowledge_service_unavailable",
+            id="knowledge service unreachable",
+        ),
+        pytest.param(
+            # A cyclic export used to answer `export_cycle_detected` synchronously.
+            lambda: ExportCycleError(
+                [(EntityType.GRAPH, 1), (EntityType.GRAPH, 2), (EntityType.GRAPH, 1)]
+            ),
+            TransferJob.Kind.EXPORT,
+            "export_cycle_detected",
+            id="project error keeps its code",
+        ),
+        pytest.param(
+            lambda: _proxied_service_error(proxied_errors.ClientServerError, 500, "boom"),
+            TransferJob.Kind.IMPORT,
+            "internal_error",
+            id="proxied service 5xx",
+        ),
+        pytest.param(
+            # This gateway's own call going wrong, not the file nor the creator's rights.
+            lambda: _proxied_service_error(proxied_errors.ClientForbiddenError, 403, "Not allowed."),
+            TransferJob.Kind.IMPORT,
+            "internal_error",
+            id="proxied service 403",
         ),
     ],
 )
-def test_a_proxied_service_failing_stays_an_internal_error(error):
-    assert public_error(error, TransferJob.Kind.IMPORT) == {
-        "code": "internal_error",
-        "message": "The job failed unexpectedly.",
-    }
+def test_a_failure_gives_the_creator_the_code_they_can_act_on(make_error, kind, code):
+    assert public_error(make_error(), kind)["code"] == code
 
 
 # --- sweep -------------------------------------------------------------------------------

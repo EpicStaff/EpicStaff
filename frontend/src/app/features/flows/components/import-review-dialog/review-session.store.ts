@@ -6,13 +6,22 @@ import {
     FlowNodesByFile,
     mapBackendNodeType,
     McpToolReviewItem,
+    ModelConfigReviewItem,
+    OpenAIRealtimeConfigReviewItem,
     PythonCodeToolReviewItem,
     ReviewExpression,
     ReviewItem,
     ReviewPythonCode,
     toFileNodeId,
 } from '../../../../core/models/review-item.model';
-import { CodeTab, FlowReviewNode, McpReviewableEntry, ReviewableEntry } from './model/review-entry.model';
+import {
+    CodeTab,
+    ConfigField,
+    ConfigReviewableEntry,
+    FlowReviewNode,
+    McpReviewableEntry,
+    ReviewableEntry,
+} from './model/review-entry.model';
 
 interface CodeField {
     label: string | null;
@@ -28,6 +37,23 @@ const TOOL_KIND_BY_ENTITY_TYPE: Partial<Record<string, ToolEntry['item']['kind']
     PythonCodeTool: 'python_code_tool',
     MCPTool: 'mcp_tool',
 };
+
+interface ConfigEntry {
+    item: ModelConfigReviewItem | OpenAIRealtimeConfigReviewItem;
+    fieldKey: string;
+}
+
+const CONFIG_KIND_BY_ENTITY_TYPE: Partial<Record<string, ConfigEntry['item']['kind']>> = {
+    LLMConfig: 'llm_config',
+    EmbeddingConfig: 'embedding_config',
+    OpenAIRealtimeConfig: 'openai_realtime_config',
+};
+
+/** What a config row shows: where the config sends requests, and the org secrets it sends there. */
+interface ConfigRowSummary {
+    endpoint: string | null;
+    secretNames: string[];
+}
 
 interface ReviewedFileNode {
     item: FlowNodeReviewItem;
@@ -53,6 +79,56 @@ function expressionsCode(expressions: ReviewExpression[]): ReviewPythonCode {
     return { code, entrypoint: '', libraries: '', global_kwargs: {} };
 }
 
+const ADDRESS_WITH_SECRETS_WARNING =
+    'After import, this config sends requests, and the secrets listed, to the address above. ' +
+    'Import it only if you trust that host.';
+const ADDRESS_WARNING =
+    'After import, this config sends requests, and any API key added to it, to the address above. ' +
+    'Import it only if you trust that host.';
+const SECRETS_WARNING =
+    "After import, this config sends the secrets listed to its model provider's own service. " +
+    'Import it only if you trust this file.';
+
+function configModelField(model: string | null): ConfigField {
+    return { label: 'Model', value: model ?? 'Not in this file', copyable: false };
+}
+
+function configWarning(hasAddress: boolean, hasSecrets: boolean): string | null {
+    if (hasAddress) return hasSecrets ? ADDRESS_WITH_SECRETS_WARNING : ADDRESS_WARNING;
+    return hasSecrets ? SECRETS_WARNING : null;
+}
+
+function toConfigEntry({ item, fieldKey }: ConfigEntry): ConfigReviewableEntry {
+    const title = item.name || 'Untitled config';
+    if (item.kind === 'openai_realtime_config') {
+        return {
+            kind: 'config',
+            title,
+            fieldKey,
+            fields: [configModelField(item.model_name), { label: 'Base URL', value: item.base_url, copyable: true }],
+            warning: ADDRESS_WARNING,
+        };
+    }
+    const model =
+        item.model_name === null
+            ? null
+            : [item.provider_name, item.model_name].filter((part) => part !== null).join('/');
+    const fields: ConfigField[] = [configModelField(model)];
+    if (item.model_is_url && item.model_name !== null) {
+        fields.push({ label: 'Model URL', value: item.model_name, copyable: true });
+    }
+    for (const [key, value] of Object.entries(item.connection)) {
+        fields.push({ label: key === 'base_url' ? 'Base URL' : key, value, copyable: true });
+    }
+    const hasSecrets = item.secret_names.length > 0;
+    if (hasSecrets) {
+        fields.push({ label: 'Uses secrets', value: item.secret_names.join(', '), copyable: false });
+    }
+    // Other endpoint fields (regions, projects) stay within the provider; only these name a free host.
+    const hasAddress = item.model_is_url || item.connection['base_url'] !== undefined;
+    return { kind: 'config', title, fieldKey, fields, warning: configWarning(hasAddress, hasSecrets) };
+}
+
 function toFlowReviewNode(key: string, name: string, backendNodeType: string, fields: CodeField[]): FlowReviewNode {
     return {
         key,
@@ -68,15 +144,17 @@ function toFlowReviewNode(key: string, name: string, backendNodeType: string, fi
 @Injectable()
 export class ReviewSessionStore {
     private tools: ToolEntry[] = [];
+    private configs: ConfigEntry[] = [];
     private flowNodesByFlow = new Map<string, FlowReviewNode[]>();
 
     public readonly reviewedNodeKeys = signal<Set<string>>(new Set());
     private readonly viewedKeys = signal<Set<string>>(new Set());
     public reviewableEntries: ReviewableEntry[] = [];
     public readonly currentReviewIndex = signal(0);
-    private readonly activeMcpEntry = signal<McpReviewableEntry | null>(null);
+    /** An MCP tool or a config the user opened: shown for information, never counted as reviewed. */
+    private readonly activeDetailsEntry = signal<McpReviewableEntry | ConfigReviewableEntry | null>(null);
     public readonly currentReviewEntry = computed<ReviewableEntry | null>(
-        () => this.activeMcpEntry() ?? this.reviewableEntries[this.currentReviewIndex()] ?? null
+        () => this.activeDetailsEntry() ?? this.reviewableEntries[this.currentReviewIndex()] ?? null
     );
 
     public readonly isReviewComplete = computed(() => {
@@ -92,7 +170,12 @@ export class ReviewSessionStore {
     public init(reviewItems: ReviewItem[], allFlowNodes: FlowNodesByFile): void {
         this.flowNodesByFlow = this.buildFlowNodesByKey(reviewItems, allFlowNodes);
         this.tools = reviewItems.flatMap((item, index) =>
-            item.kind === 'flow_node' ? [] : [{ item, fieldKey: `tool::${index}` }]
+            item.kind === 'python_code_tool' || item.kind === 'mcp_tool' ? [{ item, fieldKey: `tool::${index}` }] : []
+        );
+        this.configs = reviewItems.flatMap((item, index) =>
+            item.kind === 'llm_config' || item.kind === 'embedding_config' || item.kind === 'openai_realtime_config'
+                ? [{ item, fieldKey: `config::${index}` }]
+                : []
         );
         this.reviewableEntries = this.buildReviewableEntries();
         this.markCurrentViewed();
@@ -101,7 +184,11 @@ export class ReviewSessionStore {
             this.markReviewedKey(this.reviewableEntries[0].fieldKey);
         } else {
             const firstMcpTool = this.tools.find((tool) => tool.item.kind === 'mcp_tool');
-            if (firstMcpTool) this.openTool(firstMcpTool);
+            if (firstMcpTool) {
+                this.openTool(firstMcpTool);
+            } else if (this.configs.length > 0) {
+                this.openConfig(this.configs[0]);
+            }
         }
     }
 
@@ -168,7 +255,7 @@ export class ReviewSessionStore {
     }
 
     public goToCodeTab(fieldKey: string): void {
-        this.activeMcpEntry.set(null);
+        this.activeDetailsEntry.set(null);
         const index = this.reviewableEntries.findIndex((entry) => entry.fieldKey === fieldKey);
         if (index !== -1) {
             this.currentReviewIndex.set(index);
@@ -184,7 +271,7 @@ export class ReviewSessionStore {
     public goToPreviousReviewEntry(): void {
         const total = this.reviewableEntries.length;
         if (total === 0) return;
-        this.activeMcpEntry.set(null);
+        this.activeDetailsEntry.set(null);
         this.currentReviewIndex.update((i) => (i - 1 + total) % total);
         this.markCurrentViewed();
     }
@@ -194,7 +281,7 @@ export class ReviewSessionStore {
         if (total === 0) return;
         const entry = this.currentReviewEntry();
         if (entry) this.markReviewedKey(entry.fieldKey);
-        this.activeMcpEntry.set(null);
+        this.activeDetailsEntry.set(null);
         this.currentReviewIndex.update((i) => (i + 1) % total);
         this.markCurrentViewed();
     }
@@ -292,9 +379,30 @@ export class ReviewSessionStore {
         if (tool) this.toggleReviewedKey(tool.fieldKey);
     }
 
-    public goToToolCode(entityType: string, position: number): void {
+    public hasConfigDetails(entityType: string, position: number): boolean {
+        return this.findConfig(entityType, position) !== undefined;
+    }
+
+    public configSummary(entityType: string, position: number): ConfigRowSummary | null {
+        const config = this.findConfig(entityType, position);
+        if (!config) return null;
+        const { item } = config;
+        if (item.kind === 'openai_realtime_config') return { endpoint: item.base_url, secretNames: [] };
+        // LiteLLM sends the request to a model name that is a URL, whatever the connection's base_url says.
+        const modelUrl = item.model_is_url ? item.model_name : null;
+        const baseUrl: string | undefined = item.connection['base_url'];
+        return { endpoint: modelUrl ?? baseUrl ?? null, secretNames: item.secret_names };
+    }
+
+    /** Opens what a row of an entity list carries: a tool's code or details, or a config's destination. */
+    public openEntityDetails(entityType: string, position: number): void {
         const tool = this.findTool(entityType, position);
-        if (tool) this.openTool(tool);
+        if (tool) {
+            this.openTool(tool);
+            return;
+        }
+        const config = this.findConfig(entityType, position);
+        if (config) this.openConfig(config);
     }
 
     /**
@@ -306,12 +414,23 @@ export class ReviewSessionStore {
         return this.tools.filter(({ item }) => item.kind === kind)[position];
     }
 
+    /** The backend lists only some configs, each with its position in the file, so a row is matched by that. */
+    private findConfig(entityType: string, position: number): ConfigEntry | undefined {
+        const kind = CONFIG_KIND_BY_ENTITY_TYPE[entityType];
+        return this.configs.find(({ item }) => item.kind === kind && item.file_index === position);
+    }
+
+    private openConfig(config: ConfigEntry): void {
+        this.activeDetailsEntry.set(toConfigEntry(config));
+        this.markCurrentViewed();
+    }
+
     private openTool({ item, fieldKey }: ToolEntry): void {
         if (item.kind === 'python_code_tool') {
             this.goToCodeTab(fieldKey);
             return;
         }
-        this.activeMcpEntry.set({
+        this.activeDetailsEntry.set({
             kind: 'mcp',
             title: item.name,
             fieldKey,

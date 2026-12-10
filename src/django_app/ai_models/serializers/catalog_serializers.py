@@ -27,6 +27,16 @@ class CatalogProviderSerializer(serializers.Serializer):
     label = serializers.CharField()
     recommended = serializers.BooleanField()
     custom_models = serializers.BooleanField()
+    main_secret_label = serializers.CharField()
+    main_secret_help_text = serializers.CharField()
+    custom_models_allowed = serializers.SerializerMethodField()
+
+    def get_custom_models_allowed(self, provider) -> bool:
+        """The provider takes custom models and the organization allows them.
+
+        The view passes the organization's switch as `custom_models_allowed`.
+        """
+        return provider.custom_models and self.context["custom_models_allowed"]
 
 
 class CatalogModelSerializer(serializers.Serializer):

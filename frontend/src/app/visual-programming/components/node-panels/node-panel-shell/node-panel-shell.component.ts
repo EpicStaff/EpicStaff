@@ -87,6 +87,7 @@ interface PanelInstanceView {
             <aside
                 #panel
                 class="node-panel"
+                data-test="node-panel"
                 [attr.aria-label]="nodeNameToDisplay() || 'Node panel'"
                 [attr.data-tour]="createFlowTourAnchors.nodeSettingsPanel"
                 [class.shake-attention]="isShaking()"
@@ -130,6 +131,7 @@ interface PanelInstanceView {
                             <!-- aria-disabled, not disabled: a disabled button would drop the keyboard focus. -->
                             <button
                                 class="save-btn"
+                                data-test="node-panel-save-button"
                                 [class.save-btn--icon-only]="!isExpanded()"
                                 type="button"
                                 aria-label="Save"

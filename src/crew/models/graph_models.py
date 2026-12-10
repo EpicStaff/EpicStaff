@@ -72,6 +72,19 @@ class SubGraphFinishMessageData:
 
 
 @dataclass
+class SubGraphDispatchMessageData:
+    """A Subflow node started its child flow as a separate session without waiting for it."""
+
+    state: dict
+    input: object
+    subgraph_id: int
+    started: bool
+    child_session_id: int | None
+    error: str | None
+    message_type: str = "subgraph_dispatch"
+
+
+@dataclass
 class FinishMessageData:
     output: object
     state: dict
@@ -87,7 +100,13 @@ class StartMessageData:
 
 @dataclass
 class ErrorMessageData:
-    details: object
+    """An error card of a running session.
+
+    `error` is a dumped foundation `ErrorDetailSchema` (`code`, `detail`, `attr`, `context`),
+    stored by django_app as is: a plain dict, because the stream encoder only knows dataclasses.
+    """
+
+    error: dict
     message_type: str = "error"
 
 

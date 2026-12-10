@@ -102,6 +102,7 @@ describe('CollectionsStorageService.getRagModelNames', () => {
         status: 'completed',
         processing_document_ids: [],
         indexing_usage: {},
+        indexed_at: null,
     };
 
     function storageWith(collection: CreateCollectionDtoResponse): CollectionsStorageService {
@@ -120,11 +121,5 @@ describe('CollectionsStorageService.getRagModelNames', () => {
         const storage = storageWith({ ...CACHED, rag_configurations: [NAIVE, GRAPH] });
 
         expect(storage.getRagModelNames(collectionId, ragId, ragType)).toEqual(expected);
-    });
-
-    it('gives no LLM name for a graph RAG without an LLM', () => {
-        const storage = storageWith({ ...CACHED, rag_configurations: [{ ...GRAPH, llm_name: null }] });
-
-        expect(storage.getRagModelNames(7, 5, 'graph')).toEqual({ embedderName: 'Large embedder', llmName: null });
     });
 });

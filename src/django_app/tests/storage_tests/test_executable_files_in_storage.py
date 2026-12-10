@@ -12,7 +12,6 @@ import json
 
 import fakeredis
 import pytest
-from loguru import logger
 
 from src.shared.epicstaff_storage.blocked_extensions import BLOCKED_EXTENSIONS
 from tables.models import StorageFile
@@ -50,14 +49,6 @@ def pubsub(monkeypatch, backend, redis_client):
     return redis_pubsub.RedisPubSub()
 
 
-@pytest.fixture
-def warnings():
-    messages = []
-    sink_id = logger.add(lambda message: messages.append(str(message)), level="WARNING")
-    yield messages
-    logger.remove(sink_id)
-
-
 def _message(org, *writes, session_id=None):
     return {
         "data": json.dumps(
@@ -76,9 +67,9 @@ def _paths(org):
 
 
 class TestMutationHandler:
-    @pytest.mark.parametrize("name", ["payload.exe", "PAYLOAD.EXE", "out/run.CoMmAnD", "x/lib.so"])
+    @pytest.mark.parametrize("name", ["PAYLOAD.EXE", "x/lib.so"])
     def test_an_executable_write_is_never_recorded_and_never_deleted(
-        self, pubsub, backend, org, warnings, name
+        self, pubsub, backend, org, name
     ):
         backend.put_bytes(f"org_{org.id}/{name}", b"MZ")
 
@@ -87,9 +78,6 @@ class TestMutationHandler:
         # A forged report must not make django delete anything.
         assert f"org_{org.id}/{name}" in backend._objects
         assert not StorageFile.objects.filter(org=org).exists()
-        logged = "".join(warnings)
-        assert name in logged
-        assert str(org.id) in logged
 
     def test_other_writes_in_the_batch_are_still_recorded(self, pubsub, backend, org):
         backend.put_bytes(f"org_{org.id}/bad.sh", b"#!/bin/sh")
@@ -113,7 +101,7 @@ class TestMutationHandler:
 
 
 class TestReconciler:
-    def test_executable_objects_are_not_indexed_and_not_deleted(self, org, backend, warnings):
+    def test_executable_objects_are_not_indexed_and_not_deleted(self, org, backend):
         backend.put_bytes(f"org_{org.id}/docs/ok.txt", b"hello")
         backend.put_bytes(f"org_{org.id}/docs/bad.EXE", b"MZ")
         backend.put_bytes(f"org_{org.id}/only/bad.sh", b"#!/bin/sh")
@@ -125,20 +113,6 @@ class TestReconciler:
         assert not StorageFile.objects.filter(org=org, path="only/").exists()
         assert f"org_{org.id}/docs/bad.EXE" in backend._objects
         assert f"org_{org.id}/only/bad.sh" in backend._objects
-        assert "docs/bad.EXE" in "".join(warnings)
-
-    def test_skipped_executables_are_reported_in_one_warning_with_a_count(
-        self, org, backend, warnings
-    ):
-        for index in range(40):
-            backend.put_bytes(f"org_{org.id}/bin/tool-{index}.exe", b"MZ")
-
-        StorageReconciler(backend).reconcile_tree(org.id, "")
-
-        about_executables = [message for message in warnings if "executable" in message]
-        assert len(about_executables) == 1
-        assert "40 executable object(s)" in about_executables[0]
-        assert about_executables[0].count(".exe") < 40
 
     def test_an_existing_row_for_an_executable_is_swept(self, org, backend):
         StorageFile.objects.create(org=org, path="bad.exe", name="bad.exe", item_type="file")

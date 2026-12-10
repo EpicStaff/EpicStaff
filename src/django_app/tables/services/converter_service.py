@@ -2,15 +2,18 @@ from typing import Any, NamedTuple
 
 from agents.validators.surface_validator import agent_tool_name
 from ai_models.models import EmbeddingConfig, LLMConfig
-from ai_models.repository import CatalogRepository
 from ai_models.services.config_parameters import (
     embedding_config_parameters,
     llm_config_parameters,
 )
 from ai_models.services.connection_arguments import (
     embedding_config_connection,
+    embedding_config_main_secret_argument,
     llm_config_connection,
+    llm_config_main_secret_argument,
+    provider_main_secret_argument,
 )
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from django.core.exceptions import ValidationError
 from django.db.models import Prefetch
 from loguru import logger
@@ -24,7 +27,6 @@ from src.shared.models import (
     ConditionData,
     ConditionGroupData,
     DecisionTableNodeData,
-    DirectConfigData,
     EdgeData,
     EmbedderConfigData,
     EmbedderData,
@@ -37,7 +39,6 @@ from src.shared.models import (
     LLMData,
     McpToolData,
     NaiveRagSearchConfig,
-    NgrokConfigData,
     PromptConfigData,
     PythonCodeData,
     PythonCodeToolData,
@@ -49,18 +50,20 @@ from src.shared.models import (
     TelegramTriggerNodeData,
     TelegramTriggerNodeFieldData,
     WebhookTriggerAuthData,
+    WebhookTriggerConfigData,
     WebhookTriggerNodeData,
     variables_to_args_schema,
 )
 from src.shared.models.storage_scope import StorageGrant
 from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SystemOneConfigData
-from storage_credentials.exceptions import (
-    CredentialScopeValidationError,
-    TemporaryCredentialIssueError,
-)
+from storage_credentials.exceptions import StorageCredentialError, TemporaryCredentialIssueError
 from storage_credentials.resource_names import org_storage_prefix
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.exceptions import ConfigNeedsReviewError, ConfigProviderMissingError
+from tables.exceptions import (
+    ConfigNeedsReviewError,
+    ConfigProviderMissingError,
+    ModelNotAllowedError,
+)
 from tables.models import PythonCode, PythonCodeTool, Secret
 from tables.models.graph_models import (
     AudioTranscriptionNode,
@@ -91,8 +94,6 @@ from tables.models.realtime_models import (
     RealtimeAgentChat,
 )
 from tables.models.webhook_models import (
-    DirectWebhookConfig,
-    NgrokWebhookConfig,
     WebhookTrigger,
     WebhookTriggerAuth,
 )
@@ -121,7 +122,7 @@ class NodeRagCredentials(NamedTuple):
     Headers and connections keep their `epicstaff_secret(<name>)` markers; SecretResolver
     fills them on the published copy only. Connections are keyed by LiteLLM argument. The
     LLM parts are None for naive RAGs, which have no LLM, and everything is None for a node
-    without a RAG.
+    without a RAG. Each main secret argument names the LiteLLM argument the key is sent as.
     """
 
     embedder_api_key_secret_id: int | None = None
@@ -132,6 +133,8 @@ class NodeRagCredentials(NamedTuple):
     embedder_parameters: dict[str, Any] | None = None
     llm_connection: dict[str, str] | None = None
     llm_parameters: dict[str, Any] | None = None
+    embedder_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
 
 
 def secret_names_prefetch(lookup: str) -> Prefetch:
@@ -221,6 +224,8 @@ class ConverterService(metaclass=SingletonMeta):
             embedder_parameters=rag_credentials.embedder_parameters,
             llm_connection=rag_credentials.llm_connection,
             llm_parameters=rag_credentials.llm_parameters,
+            embedder_main_secret_argument=rag_credentials.embedder_main_secret_argument,
+            llm_main_secret_argument=rag_credentials.llm_main_secret_argument,
             continue_on_search_error=knowledge_node.continue_on_search_error,
         )
 
@@ -247,6 +252,10 @@ class ConverterService(metaclass=SingletonMeta):
             embedder_parameters=embedding_config_parameters(embedder) if embedder else None,
             llm_connection=llm_config_connection(llm) if llm else None,
             llm_parameters=llm_config_parameters(llm) if llm else None,
+            embedder_main_secret_argument=(
+                embedding_config_main_secret_argument(embedder) if embedder else "api_key"
+            ),
+            llm_main_secret_argument=llm_config_main_secret_argument(llm) if llm else "api_key",
         )
 
     def _resolve_allowed_paths_for_graph(self, graph_id: int) -> list[str]:
@@ -363,6 +372,9 @@ class ConverterService(metaclass=SingletonMeta):
         self, rt_agent_chat: RealtimeAgentChat, user_id: int | None = None
     ) -> RealtimeAgentChatData:
         ad = rt_agent_chat.rt_agent_definition.agent_definition.fill_with_defaults()
+        llm_config = ad.resolve_llm_config(
+            OrgDefaultModelResolver(ad.org_id, roles=(ad.default_model_role,)), org_id=ad.org_id
+        )
 
         surface_resolution = self.realtime_surface_service.resolve(ad)
 
@@ -408,9 +420,7 @@ class ConverterService(metaclass=SingletonMeta):
         # Read through the catalog like every run path, so a config whose settings the
         # model no longer accepts refuses the session.
         llm_temperature = (
-            llm_config_parameters(ad.llm_config).get("temperature")
-            if ad.llm_config is not None
-            else None
+            llm_config_parameters(llm_config).get("temperature") if llm_config is not None else None
         )
         temperature = ad.default_temperature if llm_temperature is None else llm_temperature
 
@@ -432,7 +442,9 @@ class ConverterService(metaclass=SingletonMeta):
             rag_embedder_parameters=surface_resolution.rag_embedder_parameters,
             rag_llm_connection=surface_resolution.rag_llm_connection,
             rag_llm_parameters=surface_resolution.rag_llm_parameters,
-            llm=self.convert_llm_config_to_pydantic(ad.llm_config),
+            rag_embedder_main_secret_argument=surface_resolution.rag_embedder_main_secret_argument,
+            rag_llm_main_secret_argument=surface_resolution.rag_llm_main_secret_argument,
+            llm=self.convert_llm_config_to_pydantic(llm_config),
             memory=False,
             tools=surface_resolution.tools,
             rt_model_name=rt_model_name,
@@ -481,7 +493,8 @@ class ConverterService(metaclass=SingletonMeta):
                         org_id=ad.org_id,
                     )
                 )
-        except (TemporaryCredentialIssueError, CredentialScopeValidationError):
+        except StorageCredentialError:
+            # Already a coded storage error, such as a missing org credential.
             raise
         except Exception as error:
             logger.exception(
@@ -576,7 +589,7 @@ class ConverterService(metaclass=SingletonMeta):
         if org_id is None and graph_id is not None:
             org_id = self._resolve_authoritative_org_id_for_graph(graph_id)
 
-        variables = python_code_tool.variables or []
+        variables = python_code_tool.declared_variables
         user_defaults = self._get_user_input_defaults(variables)
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
@@ -648,7 +661,7 @@ class ConverterService(metaclass=SingletonMeta):
         if graph_id is not None:
             org_id = self._resolve_authoritative_org_id_for_graph(graph_id)
 
-        variables = python_code_tool.variables or []
+        variables = python_code_tool.declared_variables
         user_defaults = self._get_user_input_defaults(variables)
         global_kwargs = {**user_defaults, **python_configuration}
 
@@ -700,6 +713,7 @@ class ConverterService(metaclass=SingletonMeta):
         Raises:
             ConfigProviderMissingError: The config's model has no provider, because
                 the provider was deleted.
+            ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept.
         """
         if not config or not config.model:
@@ -720,7 +734,8 @@ class ConverterService(metaclass=SingletonMeta):
 
         A broken fallback must not stop a run that works without it, unlike the primary.
         It is dropped when it has no model, its model lost its provider, its settings need
-        review or a secret it references cannot be resolved in `org_id`: its API key, or
+        review, the organization's model policy does not allow its model or a secret it
+        references cannot be resolved in `org_id`: its API key, or
         an `epicstaff_secret(<name>)` marker in its extra headers or connection. The
         secrets are only probed here: the payload keeps the secret id and the markers, and
         `redis_service` resolves them when the run is published.
@@ -749,7 +764,12 @@ class ConverterService(metaclass=SingletonMeta):
                 )
             # Resolves every secret slot exactly as the run's publish will, on a copy.
             secret_resolver.resolve_payload(payload=fallback_llm, org_id=org_id)
-        except (ConfigProviderMissingError, ConfigNeedsReviewError, SecretResolutionError) as error:
+        except (
+            ConfigProviderMissingError,
+            ConfigNeedsReviewError,
+            ModelNotAllowedError,
+            SecretResolutionError,
+        ) as error:
             error_name = type(error).__name__
             logger.warning(
                 "Fallback LLM config {} of {} is unavailable ({}), skipping it.",
@@ -786,11 +806,12 @@ class ConverterService(metaclass=SingletonMeta):
         """Convert an LLMConfig that has a model into its LLMConfigData.
 
         Sends the stored settings that are set, as they are. A model whose provider was
-        deleted (NULL) converts without raising, with no settings and only the connection
-        keys sent before the catalog existed. Issues no query when the caller selected
-        `model__llm_provider`.
+        deleted (NULL) converts with no settings and only the connection keys sent before
+        the catalog existed, unless the organization's model policy does not allow it.
+        Issues no query when the caller selected `model__llm_provider`.
 
         Raises:
+            ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept: a
                 catalog update lowered its limit, dropped the choice or dropped the setting.
         """
@@ -802,7 +823,7 @@ class ConverterService(metaclass=SingletonMeta):
             timeout=config.timeout,
             parameters=llm_config_parameters(config),
             connection=llm_config_connection(config),
-            main_secret_argument=_main_secret_argument(provider_name),
+            main_secret_argument=provider_main_secret_argument(provider_name),
             api_key_secret_id=config.api_key_secret_id,
             extra_headers=config.extra_headers,
             input_cost_per_token=config.input_cost_per_token,
@@ -820,6 +841,7 @@ class ConverterService(metaclass=SingletonMeta):
         Raises:
             ConfigProviderMissingError: The config has no model, or its model has no
                 provider, because the model or provider was deleted.
+            ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept.
         """
         if not embedding_config:
@@ -835,7 +857,7 @@ class ConverterService(metaclass=SingletonMeta):
                 model=embedding_config.model.name,
                 parameters=embedding_config_parameters(embedding_config),
                 connection=embedding_config_connection(embedding_config),
-                main_secret_argument=_main_secret_argument(provider_name),
+                main_secret_argument=provider_main_secret_argument(provider_name),
                 api_key_secret_id=embedding_config.api_key_secret_id,
                 extra_headers=embedding_config.extra_headers,
             ),
@@ -940,7 +962,15 @@ class ConverterService(metaclass=SingletonMeta):
         session_id: int | None = None,
         org_id: int | None = None,
         attached_storage_paths: list[str] | None = None,
+        default_model_resolver: OrgDefaultModelResolver,
     ):
+        """Convert a Classification Decision Table node into its crew payload.
+
+        An LLM prompt runs on its own LLM config, else on the node's Default LLM: the
+        node's own config, or, while the node uses the organization default, the current
+        Classification Decision Table default of the flow's organization (`org_id`), from
+        `default_model_resolver`. A prompt left without an LLM fails in crew as before.
+        """
         condition_groups = [
             ClassificationConditionGroupData(
                 group_name=cg.group_name,
@@ -958,7 +988,7 @@ class ConverterService(metaclass=SingletonMeta):
         ]
 
         prompts_dict = {}
-        default_llm_config = node.default_llm_config
+        default_llm_config = node.resolve_llm_config(default_model_resolver, org_id=org_id)
 
         for pc in node.prompt_configs.all():
             if pc.kind == SYSTEM_ONE_PROMPT_KIND:
@@ -1243,53 +1273,28 @@ class ConverterService(metaclass=SingletonMeta):
         resolver: NodeNameResolver = SINGLE_LOOKUP_RESOLVER,
     ) -> SubGraphNodeData:
         return SubGraphNodeData(
+            id=subgraph_node.id,
             node_name=resolver(subgraph_node.id),
             subgraph_id=subgraph.id,
+            separate_session=subgraph_node.separate_session,
             input_map=subgraph_node.input_map,
             output_variable_path=subgraph_node.output_variable_path,
         )
 
-    def convert_ngrok_webhook_config_to_pydantic(
-        self, ngrok_webhook_config: NgrokWebhookConfig
-    ) -> NgrokConfigData:
-        auth_token = (
-            secret_resolver.resolve_sealed(
-                secret_id=ngrok_webhook_config.auth_token_secret_id,
-                org_id=ngrok_webhook_config.trigger.org_id,
-                context="NgrokWebhookConfig.auth_token",
-            )
-            or ""
-        )
-        auth = self._convert_trigger_auth(ngrok_webhook_config.trigger)
+    def convert_webhook_trigger_to_pydantic(
+        self, trigger: WebhookTrigger
+    ) -> WebhookTriggerConfigData:
+        """Build the config the webhook service serves `trigger` from.
 
-        trigger = ngrok_webhook_config.trigger
+        Raises:
+            SecretResolutionError: The trigger's auth secret cannot be read.
+        """
+        auth = self._convert_trigger_auth(trigger)
         source_mode, allowed_source_cidrs = published_allowed_senders(
             trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
         )
-        return NgrokConfigData(
-            name=trigger.path,
-            org_id=trigger.org_id,
-            public_id=trigger.public_id.hex,
-            legacy_path_route=trigger.legacy_path_route,
-            source_mode=source_mode,
-            allowed_source_cidrs=allowed_source_cidrs,
-            auth_token=auth_token,
-            domain=ngrok_webhook_config.domain,
-            region=ngrok_webhook_config.region,
-            auth=auth,
-        )
-
-    def convert_direct_webhook_config_to_pydantic(
-        self, direct_webhook_config: DirectWebhookConfig
-    ) -> DirectConfigData:
-        auth = self._convert_trigger_auth(direct_webhook_config.trigger)
-
-        trigger = direct_webhook_config.trigger
-        source_mode, allowed_source_cidrs = published_allowed_senders(
-            trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
-        )
-        return DirectConfigData(
-            name=trigger.path,
+        return WebhookTriggerConfigData(
+            path=trigger.path,
             org_id=trigger.org_id,
             public_id=trigger.public_id.hex,
             legacy_path_route=trigger.legacy_path_route,
@@ -1297,8 +1302,3 @@ class ConverterService(metaclass=SingletonMeta):
             allowed_source_cidrs=allowed_source_cidrs,
             auth=auth,
         )
-
-
-def _main_secret_argument(provider_name: str) -> str:
-    provider = CatalogRepository.default().provider(provider_name)
-    return provider.main_secret_argument if provider else "api_key"

@@ -244,6 +244,7 @@ function buildCdtNodePayload(
                 }) satisfies CreatePromptConfigRequest
         ),
         default_llm_config: tableData.default_llm_config ?? null,
+        use_default_llm_config: tableData.use_default_llm_config ?? false,
         fallback_llm_config: tableData.fallback_llm_config ?? null,
         ...(defaultRef.backendId != null ? { default_next_node_id: defaultRef.backendId } : {}),
         ...(defaultRef.tempId != null ? { default_next_node_temp_id: defaultRef.tempId } : {}),
@@ -444,6 +445,7 @@ export function buildBulkSavePayload(
             subgraph: n.data.id,
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
+            separate_session: n.separate_session ?? false,
             metadata: toNodeMetadata(n),
         })),
         webhook_trigger_node_list: nodeItems(nodeDiff.webhookNodes, (n) => ({

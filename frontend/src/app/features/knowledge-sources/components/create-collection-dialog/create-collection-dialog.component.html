@@ -1,4 +1,7 @@
-<div class="dialog">
+<div
+    class="dialog"
+    data-test="create-collection-dialog"
+>
     <div class="dialog__header">
         <span class="dialog__header-title">
             {{ data.isUpdate ? 'Update RAG in Collection' : 'Create New Collection' }}
@@ -32,6 +35,7 @@
                     @if (!nextHidden()) {
                         <app-button
                             type="primary"
+                            data-test="create-collection-next-button"
                             [rightIcon]="currentStepIndex() < 2 ? 'arrow-right' : ''"
                             [disabled]="nextDisabled() || isTourLockingHeaderNext()"
                             (click)="nextStep()"
@@ -50,6 +54,7 @@
             <button
                 type="button"
                 class="dialog__actions--close"
+                data-test="create-collection-close-button"
                 cdkMonitorElementFocus
                 aria-label="Close"
                 matTooltip="Close"

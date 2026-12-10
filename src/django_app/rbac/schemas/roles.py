@@ -219,7 +219,9 @@ ROLES_DESTROY_DELETE = {
             type=OpenApiTypes.BOOL,
             required=False,
             description=(
-                "If true, return the members that would be reassigned and delete nothing."
+                "If true, return the members that would be reassigned and delete nothing. "
+                "A value that is not a boolean, a blank or a repeated dry_run is rejected "
+                "with 400."
             ),
         ),
     ],
@@ -229,6 +231,7 @@ ROLES_DESTROY_DELETE = {
             serializers=[RoleDeleteResultSerializer, RoleDeletePreviewSerializer],
             resource_type_field_name=None,
         ),
+        400: OpenApiResponse(description="invalid (malformed dry_run)"),
         401: UNAUTHORIZED_401_RESPONSE,
         403: _DELETE_FORBIDDEN_403,
         404: _NOT_FOUND_404,

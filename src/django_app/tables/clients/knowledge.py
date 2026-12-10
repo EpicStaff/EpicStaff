@@ -51,7 +51,7 @@ class KnowledgeClient:
         strategy: RAGStrategy,
         rag_id: int,
         document_ids: frozenset[int],
-        embedding_api_key: str,
+        embedding_api_key: str | None,
         llm_api_key: str | None = None,
         embedding_extra_headers: dict[str, str] | None = None,
         llm_extra_headers: dict[str, str] | None = None,
@@ -59,6 +59,8 @@ class KnowledgeClient:
         embedding_parameters: dict[str, Any] | None = None,
         llm_connection: dict[str, str] | None = None,
         llm_parameters: dict[str, Any] | None = None,
+        embedding_main_secret_argument: str = "api_key",
+        llm_main_secret_argument: str = "api_key",
     ) -> None:
         self._request(
             method="post",
@@ -73,6 +75,8 @@ class KnowledgeClient:
                 "embedding_parameters": embedding_parameters or {},
                 "llm_connection": llm_connection or {},
                 "llm_parameters": llm_parameters or {},
+                "embedding_main_secret_argument": embedding_main_secret_argument,
+                "llm_main_secret_argument": llm_main_secret_argument,
             },
         )
 

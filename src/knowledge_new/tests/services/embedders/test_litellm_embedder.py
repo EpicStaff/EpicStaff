@@ -1,7 +1,9 @@
+import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
-from domain.enums import EmbedderProviderEnum
 from domain.errors import EmbeddingError
 from infrastructure.naive.embedders import build_embedder
 from infrastructure.naive.embedders.strategies import litellm_embedder
@@ -26,7 +28,7 @@ def no_endpoint_overrides(monkeypatch):
     monkeypatch.setattr(litellm_embedder.settings, "CUSTOM_EMBED_BASE_URL", None)
 
 
-def _embedder(provider: EmbedderProviderEnum = EmbedderProviderEnum.OPENAI, **config_overrides):
+def _embedder(provider: str = "openai", **config_overrides):
     config = make_config(provider).model_copy(update=config_overrides)
     return build_embedder(provider, "sk-test", config)
 
@@ -34,15 +36,15 @@ def _embedder(provider: EmbedderProviderEnum = EmbedderProviderEnum.OPENAI, **co
 async def test_embed_sends_one_line_text_to_the_provider_and_returns_its_vector(
     litellm_api, no_endpoint_overrides
 ):
-    result = await _embedder().embed("hello\nworld")
+    result = await _embedder(model="text-embedding-3-small").embed("hello\nworld")
 
     assert result.vector == [0.1, 0.2, 0.3]
     request = litellm_api.await_args.kwargs
     assert request == {
         "input": ["hello world"],
         "api_key": "sk-test",
-        "model": "m",
-        "custom_llm_provider": EmbedderProviderEnum.OPENAI,
+        "model": "text-embedding-3-small",
+        "custom_llm_provider": "openai",
     }
 
 
@@ -77,14 +79,142 @@ async def test_provider_failure_raises_embedding_error(litellm_api):
         await _embedder().embed("hi")
 
 
+def _rate_limit_error() -> litellm_embedder.litellm.RateLimitError:
+    return litellm_embedder.litellm.RateLimitError(
+        message="429 Too Many Requests", llm_provider="openai", model="m"
+    )
+
+
+@pytest.fixture
+def instant_backoff(monkeypatch):
+    """The backoff waits on asyncio.sleep; skip the wait so a retry test takes no time."""
+    waits: list[float] = []
+
+    async def no_wait(seconds, *args, **kwargs):
+        waits.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", no_wait)
+    return waits
+
+
+async def test_a_rate_limited_call_is_retried_and_returns_the_vector(
+    litellm_api, instant_backoff
+):
+    litellm_api.side_effect = [_rate_limit_error(), _response([[0.4, 0.5]])]
+
+    result = await _embedder().embed("hi")
+
+    assert result.vector == [0.4, 0.5]
+    assert litellm_api.await_count == 2
+
+
+async def test_a_provider_that_stays_rate_limited_fails_with_the_rate_limit_code(
+    litellm_api, instant_backoff
+):
+    litellm_api.side_effect = _rate_limit_error()
+
+    with pytest.raises(Exception) as failure:
+        await _embedder().embed("hi")
+
+    # By value: the user reads a rate-limit text, not the generic embedding failure.
+    assert str(getattr(failure.value, "code", None)) == "embedder_rate_limit"
+    assert litellm_api.await_count > 1
+
+
+def _gemini_rate_limit(retry_delay: str) -> dict:
+    """Gemini's 429 body: no Retry-After header, the wait is Google's RetryInfo.retryDelay."""
+    return {
+        "error": {
+            "code": 429,
+            "message": "You exceeded your current quota, please check your plan and billing details.",
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [
+                {
+                    "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                    "violations": [
+                        {
+                            "quotaMetric": "generativelanguage.googleapis.com/embed_content_requests",
+                            "quotaId": "EmbedContentRequestsPerMinutePerProjectPerModel",
+                        }
+                    ],
+                },
+                {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": retry_delay},
+            ],
+        }
+    }
+
+
+@pytest.fixture
+def gemini_http(monkeypatch):
+    """Gemini's HTTP API, answering with the queued responses in order.
+
+    litellm runs for real, so a 429 reaches the embedder as the `RateLimitError` litellm
+    itself builds: the body only inside its message, the headers on
+    `litellm_response_headers`. Queue answers on `.responses`, the last one repeating;
+    `.requests` records the calls.
+    """
+    http = SimpleNamespace(responses=[], requests=[])
+
+    async def send(client, request, *args, **kwargs):
+        http.requests.append(request)
+        answer = http.responses.pop(0) if len(http.responses) > 1 else http.responses[0]
+        return httpx.Response(
+            answer.status_code, headers=answer.headers, content=answer.content, request=request
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    return http
+
+
+def _gemini_embedder():
+    return _embedder("gemini", model="gemini/gemini-embedding-001")
+
+
+async def test_gemini_retry_delay_is_waited_exactly_then_the_vector_is_returned(
+    gemini_http, instant_backoff, no_endpoint_overrides
+):
+    gemini_http.responses += [
+        httpx.Response(429, json=_gemini_rate_limit("23s")),
+        httpx.Response(200, json={"embeddings": [{"values": [0.4, 0.5]}]}),
+    ]
+
+    with patch.object(litellm_embedder, "count_tokens_batch", AsyncMock(return_value=[1])):
+        result = await _gemini_embedder().embed("hi")
+
+    assert result.vector == [0.4, 0.5]
+    assert len(gemini_http.requests) == 2
+    assert instant_backoff == [23]
+
+
+@pytest.mark.parametrize(
+    "rate_limited",
+    [
+        httpx.Response(429, json=_gemini_rate_limit("64820s")),
+        httpx.Response(429, json={"error": {"code": 429}}, headers={"Retry-After": "3600"}),
+    ],
+    ids=["retry-delay-of-18-hours", "retry-after-of-an-hour"],
+)
+async def test_a_provider_asking_to_wait_longer_than_the_cap_fails_at_once(
+    gemini_http, instant_backoff, no_endpoint_overrides, rate_limited
+):
+    gemini_http.responses.append(rate_limited)
+
+    with pytest.raises(Exception) as failure:
+        await _gemini_embedder().embed("hi")
+
+    assert str(getattr(failure.value, "code", None)) == "embedder_rate_limit"
+    assert len(gemini_http.requests) == 1
+    assert instant_backoff == []
+
+
 async def test_cohere_queries_are_embedded_as_search_queries(litellm_api, no_endpoint_overrides):
     """Cohere v3 defaults to `search_document`; queries must say they are queries."""
-    await _embedder(EmbedderProviderEnum.COHERE).embed("hi")
+    await _embedder("cohere").embed("hi")
 
     assert litellm_api.await_args.kwargs["input_type"] == "search_query"
 
 
-@pytest.mark.parametrize("provider", [EmbedderProviderEnum.OPENAI, EmbedderProviderEnum.COHERE])
+@pytest.mark.parametrize("provider", ["openai", "cohere"])
 async def test_deployment_base_url_reaches_every_provider(litellm_api, monkeypatch, provider):
     monkeypatch.setattr(litellm_embedder.settings, "CUSTOM_EMBED_BASE_URL", ENV_URL)
 
@@ -132,7 +262,7 @@ async def test_cohere_embedder_keeps_input_type_with_config_overrides(
     litellm_api, no_endpoint_overrides
 ):
     await _embedder(
-        EmbedderProviderEnum.COHERE,
+        "cohere",
         connection={"api_base": "http://cohere-gateway/v1"},
         extra_headers={"X-Config": "c"},
     ).embed("hi")
@@ -147,7 +277,8 @@ async def test_connection_and_parameters_reach_the_litellm_call(litellm_api, no_
     """The request's connection arrives under LiteLLM argument names; its settings go out
     without the unset ones, task_type as Gemini's uppercase enum value."""
     await _embedder(
-        EmbedderProviderEnum.GEMINI,
+        "gemini",
+        model="gemini/gemini-embedding-001",
         connection={"api_base": "http://gemini-gateway/v1"},
         parameters={"dimensions": 768, "task_type": "retrieval_document", "encoding_format": None},
     ).embed("hi")
@@ -155,8 +286,8 @@ async def test_connection_and_parameters_reach_the_litellm_call(litellm_api, no_
     assert litellm_api.await_args.kwargs == {
         "input": ["hi"],
         "api_key": "sk-test",
-        "model": "m",
-        "custom_llm_provider": EmbedderProviderEnum.GEMINI,
+        "model": "gemini/gemini-embedding-001",
+        "custom_llm_provider": "gemini",
         "api_base": "http://gemini-gateway/v1",
         "dimensions": 768,
         "task_type": "RETRIEVAL_DOCUMENT",
@@ -171,7 +302,7 @@ async def test_azure_deployment_in_the_connection_is_never_sent(litellm_api, no_
 
 
 def test_a_logged_config_never_shows_its_connection_or_headers():
-    config = make_config(EmbedderProviderEnum.OPENAI).model_copy(
+    config = make_config("openai").model_copy(
         update={
             "connection": {"api_base": "http://user:pa55@gw/v1"},
             "extra_headers": {"X-Key": "header-secret"},
@@ -181,3 +312,89 @@ def test_a_logged_config_never_shows_its_connection_or_headers():
     for rendered in (repr(config), str(config), f"{config}"):
         assert "pa55" not in rendered
         assert "header-secret" not in rendered
+
+
+async def test_any_provider_is_accepted(litellm_api, no_endpoint_overrides):
+    await _embedder("voyage", model="voyage/voyage-3").embed("hi")
+
+    request = litellm_api.await_args.kwargs
+    assert request["model"] == "voyage/voyage-3"
+    assert request["custom_llm_provider"] == "voyage"
+
+
+async def test_a_namespaced_model_on_a_self_hosted_openai_server_is_called_as_openai(
+    litellm_api, no_endpoint_overrides
+):
+    await _embedder(
+        model="BAAI/bge-m3", connection={"api_base": "http://embeddings.internal/v1"}
+    ).embed("hi")
+
+    request = litellm_api.await_args.kwargs
+    assert request["model"] == "openai/BAAI/bge-m3"
+    assert request["custom_llm_provider"] == "openai"
+    assert request["api_base"] == "http://embeddings.internal/v1"
+
+
+async def test_azure_calls_its_deployment(litellm_api, no_endpoint_overrides):
+    await _embedder(
+        "azure",
+        model="azure/ada",
+        connection={"api_base": "https://x.openai.azure.com", "deployment_id": "my-deploy"},
+    ).embed("hi")
+
+    request = litellm_api.await_args.kwargs
+    assert request["model"] == "azure/my-deploy"
+    assert request["custom_llm_provider"] == "azure"
+    assert "deployment_id" not in request
+
+
+async def test_an_aliased_provider_row_runs_as_its_litellm_provider(
+    litellm_api, no_endpoint_overrides
+):
+    await _embedder("google_ai", model="gemini/gemini-embedding-001").embed("hi")
+
+    request = litellm_api.await_args.kwargs
+    assert request["model"] == "gemini/gemini-embedding-001"
+    assert request["custom_llm_provider"] == "gemini"
+
+
+async def test_bedrock_connection_arguments_reach_the_call(litellm_api, no_endpoint_overrides):
+    connection = {
+        "aws_access_key_id": "id",
+        "aws_secret_access_key": "key",
+        "aws_region_name": "eu-west-1",
+    }
+
+    await _embedder("bedrock", model="amazon.titan-embed-text-v2:0", connection=connection).embed(
+        "hi"
+    )
+
+    request = litellm_api.await_args.kwargs
+    assert request["model"] == "bedrock/amazon.titan-embed-text-v2:0"
+    assert {name: request[name] for name in connection} == connection
+
+
+async def test_an_unroutable_provider_fails_without_leaking_access(no_endpoint_overrides):
+    # Real litellm, no mock: it refuses the provider before any network call.
+    embedder = _embedder("no_such_provider", connection={"api_base": "https://secret.example"})
+
+    with pytest.raises(EmbeddingError) as failure:
+        await embedder.embed("hi")
+
+    assert str(failure.value) == (
+        "LiteLLMEmbedder failed to embed text with no_such_provider model 'm'."
+    )
+    assert "sk-test" not in str(failure.value)
+    assert "secret.example" not in str(failure.value)
+
+
+async def test_a_main_secret_argument_other_than_api_key_carries_the_secret(
+    litellm_api, no_endpoint_overrides
+):
+    await _embedder(
+        "oci", model="oci/cohere.embed-english-v3.0", main_secret_argument="oci_key"
+    ).embed("hi")
+
+    request = litellm_api.await_args.kwargs
+    assert request["oci_key"] == "sk-test"
+    assert "api_key" not in request

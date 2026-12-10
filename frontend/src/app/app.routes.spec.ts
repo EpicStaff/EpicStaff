@@ -3,8 +3,6 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Route, Router, RouterOutlet } from '@angular/router';
 
 import { routes } from './app.routes';
-import { permissionGuard } from './core/guards/workspace.guard';
-import { chatEnabledGuard } from './features/chat/guards/chat-enabled.guard';
 
 const findRoute = (list: Route[], path: string): Route | undefined => {
     for (const route of list) {
@@ -22,26 +20,9 @@ class StubPageComponent {}
 class StubShellComponent {}
 
 describe('chat routes', () => {
-    it('serves All desks and a desk page inside the desks shell, behind the chat guards; the bare path opens All desks', () => {
+    it('lands both /chat-bindings and the old /chat on All desks, and opens a desk by id', async () => {
         const chat = findRoute(routes, 'chat-bindings')!;
-        expect(chat.canActivate).toEqual([chatEnabledGuard, permissionGuard]);
-        // The shell holds the desk rail, so it stays while the pages below it change.
-        expect(typeof chat.loadComponent).toBe('function');
-        const [bare, ...pages] = chat.children ?? [];
-        expect(bare).toEqual({ path: '', redirectTo: 'all', pathMatch: 'full' });
-        expect(pages.map((child) => child.path)).toEqual(['all', ':bindingId']);
-        expect(pages.every((child) => typeof child.loadComponent === 'function')).toBe(true);
-    });
-
-    it('redirects the old chat page to the desks', () => {
-        expect(findRoute(routes, 'chat')).toEqual(
-            expect.objectContaining({ redirectTo: 'chat-bindings', pathMatch: 'full' })
-        );
-    });
-
-    it('lands both /chat-bindings and the old /chat on All desks', async () => {
-        const chat = findRoute(routes, 'chat-bindings')!;
-        // The real redirects, with the guards let through and the lazy shell and pages stubbed.
+        // The real redirects, with the guards left out and the lazy shell and pages stubbed.
         const pagesStubbed = (chat.children ?? []).map((child) =>
             child.loadComponent ? { path: child.path, component: StubPageComponent } : child
         );

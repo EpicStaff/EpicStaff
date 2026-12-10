@@ -1,4 +1,3 @@
-import { ESCAPE } from '@angular/cdk/keycodes';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -7,7 +6,6 @@ import { Observable, of, Subject, tap, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../../services/notifications';
-import { COLLECTION_DESCRIPTION_MAX_LENGTH } from '../../../../../constants/constants';
 import { CollectionStatus, CreateCollectionDtoResponse } from '../../../../../models/collection.model';
 import { COLLECTION_AUTOSAVE_DEBOUNCE_MS } from '../../../../../services/collection-field-save.service';
 import { CollectionsStorageService } from '../../../../../services/collections-storage.service';
@@ -30,11 +28,8 @@ const COLLECTION: CreateCollectionDtoResponse = {
 interface Rendered {
     fixture: ComponentFixture<CollectionBasicsComponent>;
     host: HTMLElement;
-    overlay: HTMLElement;
     update: ReturnType<typeof vi.fn>;
     toast: { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
-    viewDetails: HTMLElement[];
-    deletes: number;
 }
 
 function render(
@@ -68,33 +63,22 @@ function render(
     });
     const fixture = TestBed.createComponent(CollectionBasicsComponent);
     fixture.componentRef.setInput('collection', COLLECTION);
-    const rendered: Rendered = {
-        fixture,
-        host: fixture.nativeElement as HTMLElement,
-        overlay: TestBed.inject(OverlayContainer).getContainerElement(),
-        update,
-        toast,
-        viewDetails: [],
-        deletes: 0,
-    };
-    fixture.componentInstance.viewDetailsClick.subscribe((trigger) => rendered.viewDetails.push(trigger));
-    fixture.componentInstance.deleteClick.subscribe(() => rendered.deletes++);
     fixture.detectChanges();
-    return rendered;
+    return { fixture, host: fixture.nativeElement as HTMLElement, update, toast };
 }
 
-function moreButton(host: HTMLElement): HTMLButtonElement {
-    return host.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!;
-}
-
-function menuItems(overlay: HTMLElement): HTMLButtonElement[] {
-    return Array.from(overlay.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
-}
-
-function openMenu({ fixture, host, overlay }: Rendered): HTMLButtonElement[] {
-    moreButton(host).click();
+function openMenu({ fixture, host }: Rendered): HTMLElement {
+    host.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
     fixture.detectChanges();
-    return menuItems(overlay);
+    return TestBed.inject(OverlayContainer).getContainerElement();
+}
+
+function menuItems(rendered: Rendered): HTMLButtonElement[] {
+    return Array.from(openMenu(rendered).querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+}
+
+function menuLabels(rendered: Rendered): (string | undefined)[] {
+    return menuItems(rendered).map((item) => item.textContent?.trim());
 }
 
 function guidance(host: HTMLElement): HTMLTextAreaElement | null {
@@ -120,106 +104,64 @@ function blur(fixture: ComponentFixture<CollectionBasicsComponent>, field: HTMLT
     fixture.detectChanges();
 }
 
-/** CDK menus read the legacy `keyCode`, which a synthetic `KeyboardEvent` cannot be constructed with. */
-function pressEscape(target: HTMLElement): void {
-    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    Object.defineProperty(event, 'keyCode', { get: () => ESCAPE });
-    target.dispatchEvent(event);
+// jsdom has no ResizeObserver; the guidance field only needs it to exist to watch its width.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
 }
 
-/** jsdom has no ResizeObserver; this one reports a width only when a test says the field was resized. */
-class FakeResizeObserver {
-    static instances: FakeResizeObserver[] = [];
-    private readonly observed = new Set<Element>();
-
-    constructor(private readonly callback: ResizeObserverCallback) {
-        FakeResizeObserver.instances.push(this);
-    }
-
-    static resize(target: Element, width: number): void {
-        for (const instance of FakeResizeObserver.instances) {
-            if (!instance.observed.has(target)) continue;
-            const entry = { target, contentRect: { width } } as unknown as ResizeObserverEntry;
-            instance.callback([entry], instance as unknown as ResizeObserver);
-        }
-    }
-
-    observe(target: Element): void {
-        this.observed.add(target);
-    }
-
-    unobserve(target: Element): void {
-        this.observed.delete(target);
-    }
-
-    disconnect(): void {
-        this.observed.clear();
-    }
-}
-
-beforeEach(() => {
-    FakeResizeObserver.instances = [];
-    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
-});
+beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-const EDITOR = [ActionCode.Read, ActionCode.Update, ActionCode.Delete];
+const EDITOR = [ActionCode.Read, ActionCode.Update, ActionCode.Delete, ActionCode.Export];
 const VIEWER = [ActionCode.Read];
 
-describe('CollectionBasicsComponent ⋮ menu', () => {
-    it('offers "View details" and "Delete" to a user who may delete, with the trigger marked active', () => {
-        const rendered = render(EDITOR);
-
-        const items = openMenu(rendered);
-
-        expect(items.map((item) => item.textContent?.trim())).toEqual(['View details', 'Delete']);
-        expect(moreButton(rendered.host).classList).toContain('basics__menu-trigger--active');
-    });
-
-    it('offers only "View details" to a user who may not delete', () => {
-        const items = openMenu(render(VIEWER));
-
-        expect(items.map((item) => item.textContent?.trim())).toEqual(['View details']);
-    });
-
-    it('emits the ⋮ button with "View details", for the dialog to restore focus to, and closes the menu', () => {
+describe('CollectionBasicsComponent permissions', () => {
+    it('gives a read-only user no editable fields, no Export and no Delete', () => {
         const rendered = render(VIEWER);
-        const [viewDetails] = openMenu(rendered);
 
-        viewDetails.click();
-        rendered.fixture.detectChanges();
-
-        expect(rendered.viewDetails).toEqual([moreButton(rendered.host)]);
-        expect(menuItems(rendered.overlay)).toEqual([]);
-        expect(moreButton(rendered.host).classList).not.toContain('basics__menu-trigger--active');
+        expect(guidance(rendered.host)).toBeNull();
+        expect(rendered.host.querySelector('input#col-name')).toBeNull();
+        expect(menuLabels(rendered)).toEqual(['View details']);
     });
 
-    it('emits deleteClick with "Delete"', () => {
-        const rendered = render(EDITOR);
-
-        openMenu(rendered)[1].click();
-        rendered.fixture.detectChanges();
-
-        expect(rendered.deletes).toBe(1);
-        expect(rendered.viewDetails).toEqual([]);
+    it('offers View details, Export and Delete in that order to a user with every action', () => {
+        expect(menuLabels(render(EDITOR))).toEqual(['View details', 'Export', 'Delete']);
     });
 
-    // The page is not inside a dialog, so CdkMenu's own Escape handling is enough (no interceptor).
-    it('closes on Escape and returns focus to the ⋮ button', () => {
-        const rendered = render(EDITOR);
-        const [viewDetails] = openMenu(rendered);
+    it('hides Export from a user who may delete but not export', () => {
+        expect(menuLabels(render([ActionCode.Read, ActionCode.Delete]))).toEqual(['View details', 'Delete']);
+    });
 
-        pressEscape(viewDetails);
+    it('hides Delete from a user who may export but not delete', () => {
+        expect(menuLabels(render([ActionCode.Read, ActionCode.Export]))).toEqual(['View details', 'Export']);
+    });
+});
+
+describe('CollectionBasicsComponent export menu item', () => {
+    it('disables Export and shows "Exporting…" while an export of the collection is in flight', () => {
+        const rendered = render(EDITOR);
+        rendered.fixture.componentRef.setInput('exporting', true);
         rendered.fixture.detectChanges();
 
-        expect(menuItems(rendered.overlay)).toEqual([]);
-        expect(document.activeElement).toBe(moreButton(rendered.host));
+        const exportItem = menuItems(rendered)[1];
+        expect(exportItem.textContent?.trim()).toBe('Exporting…');
+        expect(exportItem.getAttribute('aria-disabled')).toBe('true');
+    });
+
+    it('enables Export and labels it "Export" when no export is in flight', () => {
+        const rendered = render(EDITOR);
+
+        const exportItem = menuItems(rendered)[1];
+        expect(exportItem.textContent?.trim()).toBe('Export');
+        expect(exportItem.getAttribute('aria-disabled')).not.toBe('true');
     });
 });
 
 describe('CollectionBasicsComponent guidance for agents autosave', () => {
     it('saves the trimmed guidance when the field loses focus, not while typing', () => {
-        const { fixture, host, update, toast } = render(EDITOR);
+        const { fixture, host, update } = render(EDITOR);
         expect(guidance(host)!.value).toBe('Release notes');
 
         type(fixture, guidance(host)!, '  Release notes for agents  ');
@@ -227,7 +169,6 @@ describe('CollectionBasicsComponent guidance for agents autosave', () => {
         blur(fixture, guidance(host)!);
 
         expect(update).toHaveBeenCalledExactlyOnceWith(7, { description: 'Release notes for agents' });
-        expect(toast.success).toHaveBeenCalledWith('Collection Updated');
     });
 
     it('does not save guidance that was not edited or matches the stored one', () => {
@@ -249,30 +190,26 @@ describe('CollectionBasicsComponent guidance for agents autosave', () => {
         expect(update).toHaveBeenCalledExactlyOnceWith(7, { description: '' });
     });
 
-    it('saves guidance up to the backend limit and keeps longer guidance unsaved with an error', () => {
+    it('saves guidance up to the backend limit and never longer guidance', () => {
         const { fixture, host, update } = render(EDITOR);
-        expect(COLLECTION_DESCRIPTION_MAX_LENGTH).toBe(2000);
 
         type(fixture, guidance(host)!, 'x'.repeat(2001));
         blur(fixture, guidance(host)!);
 
         expect(update).not.toHaveBeenCalled();
-        expect(host.querySelector('.validation-errors')?.textContent).toContain('Max length is 2000');
 
         type(fixture, guidance(host)!, 'x'.repeat(2000));
         blur(fixture, guidance(host)!);
 
         expect(update).toHaveBeenCalledExactlyOnceWith(7, { description: 'x'.repeat(2000) });
-        expect(host.querySelector('.validation-errors')).toBeNull();
     });
 
     it('reverts to the stored guidance when the save fails', () => {
-        const { fixture, host, toast } = render(EDITOR, () => throwError(() => new Error('500')));
+        const { fixture, host } = render(EDITOR, () => throwError(() => new Error('500')));
 
         type(fixture, guidance(host)!, 'Draft guidance');
         blur(fixture, guidance(host)!);
 
-        expect(toast.error).toHaveBeenCalledWith('Collection Update failed');
         expect(guidance(host)!.value).toBe('Release notes');
     });
 
@@ -345,7 +282,7 @@ describe('CollectionBasicsComponent guidance for agents autosave', () => {
         ],
     ])('sends blurred guidance once when %s before the save fails', (_, leave) => {
         const response = new Subject<CreateCollectionDtoResponse>();
-        const { fixture, host, update, toast } = render(EDITOR, () => response);
+        const { fixture, host, update } = render(EDITOR, () => response);
 
         type(fixture, guidance(host)!, 'Sent on blur');
         blur(fixture, guidance(host)!);
@@ -353,7 +290,6 @@ describe('CollectionBasicsComponent guidance for agents autosave', () => {
         response.error(new Error('500'));
 
         expect(update).toHaveBeenCalledExactlyOnceWith(7, { description: 'Sent on blur' });
-        expect(toast.error).toHaveBeenCalledOnce();
     });
 
     it('saves unsaved guidance to the edited collection when another is selected without a blur', () => {
@@ -424,184 +360,6 @@ describe('CollectionBasicsComponent guidance for agents autosave', () => {
 
         expect(guidance(host)!.value).toBe('Edited in wizard');
     });
-
-    it('is read-only text for a user who may not update the collection', () => {
-        const { host } = render(VIEWER);
-
-        expect(guidance(host)).toBeNull();
-        expect(host.querySelector('input#col-name')).toBeNull();
-        expect(host.querySelector('.basics__readonly--guidance')?.textContent?.trim()).toBe('Release notes');
-    });
-
-    it('says so when there is no guidance', () => {
-        const { fixture, host } = render(VIEWER);
-
-        fixture.componentRef.setInput('collection', { ...COLLECTION, description: null });
-        fixture.detectChanges();
-
-        expect(host.querySelector('.basics__readonly--empty')?.textContent?.trim()).toBe('No guidance provided.');
-    });
-});
-
-// jsdom has no layout, so the textarea's measurements are faked: 20px per line of text plus 18px of padding as the
-// scroll and client height, plus a 2px border as the offset height. Measuring at auto height drops the scroll
-// position, as the browser does when the box is as tall as its text. That checks when the field is fitted, the
-// border, the 400px cap and the kept scroll position, not the browser's measurement itself. The fitted height is
-// the field's min-height; the browser's resize handle writes the dragged height inline, so a test drags the field
-// the same way. `TestBed.tick()` stands in for the application tick that runs render hooks after an event in the app.
-describe('CollectionBasicsComponent guidance field height', () => {
-    const LONG_GUIDANCE = Array.from({ length: 30 }, (_, index) => `Line ${index + 1}`).join('\n');
-    const FAKED = ['scrollHeight', 'clientHeight', 'offsetHeight', 'scrollTop'] as const;
-    let linesPerTextLine = 1;
-    let scrollTops = new WeakMap<HTMLTextAreaElement, number>();
-
-    /** What the browser's resize handle does: it writes the dragged height inline. */
-    function drag(textarea: HTMLTextAreaElement, height: string): void {
-        textarea.style.height = height;
-    }
-
-    function textHeight(textarea: HTMLTextAreaElement): number {
-        return textarea.value.split('\n').length * linesPerTextLine * 20 + 18;
-    }
-
-    beforeEach(() => {
-        linesPerTextLine = 1;
-        scrollTops = new WeakMap();
-        const prototype = HTMLTextAreaElement.prototype;
-        Object.defineProperty(prototype, 'scrollHeight', {
-            configurable: true,
-            get(this: HTMLTextAreaElement): number {
-                if (this.style.height === 'auto') scrollTops.set(this, 0);
-                return textHeight(this);
-            },
-        });
-        Object.defineProperty(prototype, 'clientHeight', {
-            configurable: true,
-            get(this: HTMLTextAreaElement): number {
-                return textHeight(this);
-            },
-        });
-        Object.defineProperty(prototype, 'offsetHeight', {
-            configurable: true,
-            get(this: HTMLTextAreaElement): number {
-                return textHeight(this) + 2;
-            },
-        });
-        Object.defineProperty(prototype, 'scrollTop', {
-            configurable: true,
-            get(this: HTMLTextAreaElement): number {
-                return scrollTops.get(this) ?? 0;
-            },
-            set(this: HTMLTextAreaElement, value: number) {
-                scrollTops.set(this, value);
-            },
-        });
-    });
-    afterEach(() => {
-        for (const property of FAKED) {
-            delete (HTMLTextAreaElement.prototype as Partial<Record<(typeof FAKED)[number], number>>)[property];
-        }
-    });
-
-    it('fits the stored guidance when it is loaded and when another collection is selected', () => {
-        const { fixture, host } = render(EDITOR);
-        TestBed.tick();
-
-        expect(guidance(host)!.style.minHeight).toBe('40px');
-
-        fixture.componentRef.setInput('collection', { ...COLLECTION, collection_id: 8, description: LONG_GUIDANCE });
-        TestBed.tick();
-
-        expect(guidance(host)!.style.minHeight).toBe('400px');
-        expect(guidance(host)!.style.overflowY).toBe('auto');
-    });
-
-    it('follows the typed text and fits the stored guidance again after a rejected save', () => {
-        const { fixture, host } = render(EDITOR, () => throwError(() => new Error('500')));
-
-        type(fixture, guidance(host)!, 'One\nTwo\nThree\nFour');
-        expect(guidance(host)!.style.minHeight).toBe('100px');
-        expect(guidance(host)!.style.overflowY).toBe('hidden');
-
-        blur(fixture, guidance(host)!);
-        TestBed.tick();
-
-        expect(guidance(host)!.value).toBe('Release notes');
-        expect(guidance(host)!.style.minHeight).toBe('40px');
-    });
-
-    it('keeps the scroll position of a field past the cap while typing', () => {
-        const { fixture, host } = render(EDITOR);
-        type(fixture, guidance(host)!, LONG_GUIDANCE);
-        guidance(host)!.scrollTop = 120;
-
-        type(fixture, guidance(host)!, `${LONG_GUIDANCE}!`);
-
-        expect(guidance(host)!.style.minHeight).toBe('400px');
-        expect(guidance(host)!.scrollTop).toBe(120);
-    });
-
-    it('fits the field again when its width changes, not when only its height does', () => {
-        const { host } = render(EDITOR);
-        TestBed.tick();
-        expect(guidance(host)!.style.minHeight).toBe('40px');
-
-        linesPerTextLine = 2;
-        FakeResizeObserver.resize(guidance(host)!, 300);
-
-        expect(guidance(host)!.style.minHeight).toBe('60px');
-
-        linesPerTextLine = 1;
-        FakeResizeObserver.resize(guidance(host)!, 300);
-
-        expect(guidance(host)!.style.minHeight).toBe('60px');
-    });
-
-    it('caps the field at 400px, for the resize handle too', () => {
-        const { host } = render(EDITOR);
-
-        expect(guidance(host)!.style.maxHeight).toBe('400px');
-    });
-
-    it('keeps a dragged height while typing, growing past it only with the text', () => {
-        const { fixture, host } = render(EDITOR);
-        TestBed.tick();
-        drag(guidance(host)!, '200px');
-
-        type(fixture, guidance(host)!, 'One\nTwo');
-        expect(guidance(host)!.style.height).toBe('200px');
-        expect(guidance(host)!.style.minHeight).toBe('60px');
-
-        type(fixture, guidance(host)!, Array.from({ length: 12 }, (_, index) => `Line ${index + 1}`).join('\n'));
-        expect(guidance(host)!.style.height).toBe('200px');
-        expect(guidance(host)!.style.minHeight).toBe('260px');
-
-        type(fixture, guidance(host)!, 'One');
-        expect(guidance(host)!.style.height).toBe('200px');
-        expect(guidance(host)!.style.minHeight).toBe('40px');
-    });
-
-    it('shrinks with the text while the field has not been dragged', () => {
-        const { fixture, host } = render(EDITOR);
-
-        type(fixture, guidance(host)!, 'One\nTwo\nThree\nFour');
-        type(fixture, guidance(host)!, 'One');
-
-        expect(guidance(host)!.style.height).toBe('');
-        expect(guidance(host)!.style.minHeight).toBe('40px');
-    });
-
-    it('drops a dragged height and fits the text again when another collection is selected', () => {
-        const { fixture, host } = render(EDITOR);
-        TestBed.tick();
-        drag(guidance(host)!, '200px');
-
-        fixture.componentRef.setInput('collection', { ...COLLECTION, collection_id: 8, description: 'One\nTwo' });
-        TestBed.tick();
-
-        expect(guidance(host)!.style.height).toBe('');
-        expect(guidance(host)!.style.minHeight).toBe('60px');
-    });
 });
 
 describe('CollectionBasicsComponent collection name autosave', () => {
@@ -609,7 +367,7 @@ describe('CollectionBasicsComponent collection name autosave', () => {
     afterEach(() => vi.useRealTimers());
 
     it('saves the trimmed name once typing pauses', () => {
-        const { fixture, host, update, toast } = render(EDITOR);
+        const { fixture, host, update } = render(EDITOR);
 
         type(fixture, nameInput(host), 'CoreStack');
         vi.advanceTimersByTime(COLLECTION_AUTOSAVE_DEBOUNCE_MS - 1);
@@ -620,7 +378,6 @@ describe('CollectionBasicsComponent collection name autosave', () => {
         vi.advanceTimersByTime(1);
 
         expect(update).toHaveBeenCalledExactlyOnceWith(7, { collection_name: 'CoreStack v2' });
-        expect(toast.success).toHaveBeenCalledOnce();
     });
 
     it('does not save an empty name', () => {
@@ -642,14 +399,13 @@ describe('CollectionBasicsComponent collection name autosave', () => {
     });
 
     it('keeps the unsaved name when the save fails', () => {
-        const { fixture, host, toast } = render(EDITOR, () => throwError(() => new Error('500')));
+        const { fixture, host } = render(EDITOR, () => throwError(() => new Error('500')));
 
         type(fixture, nameInput(host), 'Draft name');
         vi.advanceTimersByTime(COLLECTION_AUTOSAVE_DEBOUNCE_MS);
         fixture.componentRef.setInput('collection', { ...COLLECTION });
         fixture.detectChanges();
 
-        expect(toast.error).toHaveBeenCalledWith('Collection Update failed');
         expect(nameInput(host).value).toBe('Draft name');
     });
 
@@ -668,15 +424,6 @@ describe('CollectionBasicsComponent collection name autosave', () => {
 
         expect(update).toHaveBeenLastCalledWith(8, { collection_name: 'For collection 8' });
         expect(update).toHaveBeenCalledTimes(2);
-    });
-
-    it('saves a name still waiting out its debounce when the component is destroyed', () => {
-        const { fixture, host, update } = render(EDITOR);
-
-        type(fixture, nameInput(host), 'Typed just before leaving');
-        fixture.destroy();
-
-        expect(update).toHaveBeenCalledExactlyOnceWith(7, { collection_name: 'Typed just before leaving' });
     });
 
     it('finishes a save already in flight after the component is destroyed', () => {

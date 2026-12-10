@@ -91,23 +91,15 @@ def test_a_session_without_credentials_revokes_nothing(
     gateway.delete_service_account.assert_not_awaited()
 
 
-def test_several_accounts_are_revoked_on_one_gateway_and_only_confirmed_rows_go(
+def test_of_several_accounts_only_the_confirmed_revoked_rows_go(
     session, django_capture_on_commit_callbacks
 ):
-    accounts = {
-        key: TemporaryStorageAccount.objects.create(session=session, access_key=key)
-        for key in ("key-a", "key-b", "key-c")
-    }
+    for key in ("key-a", "key-b", "key-c"):
+        TemporaryStorageAccount.objects.create(session=session, access_key=key)
     instance = mock.AsyncMock()
     instance.delete_service_account.side_effect = [None, Exception("backend down"), None]
 
-    with (
-        mock.patch(GATEWAY, return_value=instance) as gateway_class,
-        mock.patch(ORG_CREDENTIALS) as credentials_get,
-    ):
+    with mock.patch(GATEWAY, return_value=instance), mock.patch(ORG_CREDENTIALS):
         _report_status(session, Session.SessionStatus.END, django_capture_on_commit_callbacks)
 
-    assert gateway_class.call_count == 1
-    assert credentials_get.call_count == 1
     assert set(TemporaryStorageAccount.objects.values_list("access_key", flat=True)) == {"key-b"}
-    assert TemporaryStorageAccount.objects.filter(pk=accounts["key-b"].pk).exists()

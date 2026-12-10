@@ -1,5 +1,6 @@
 <div
     class="dialog-container"
+    data-test="create-flow-dialog"
     [attr.data-tour]="CREATE_FLOW_TOUR_ANCHORS.createFlowDialog"
     (appEnterSubmit)="onSubmit()"
     [appEnterSubmitDisabled]="!flowForm.valid || isSubmitting"
@@ -42,6 +43,7 @@
                         id="name"
                         cdkFocusInitial
                         formControlName="name"
+                        data-test="create-flow-name-input"
                         placeholder="Enter flow name"
                         class="form-control"
                         autocomplete="off"
@@ -81,6 +83,7 @@
         </app-button>
         <app-button
             type="primary"
+            data-test="create-flow-submit-button"
             [disabled]="!flowForm.valid || isSubmitting"
             (click)="onSubmit()"
         >

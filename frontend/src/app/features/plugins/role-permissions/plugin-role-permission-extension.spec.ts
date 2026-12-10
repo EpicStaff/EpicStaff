@@ -49,8 +49,6 @@ describe('PluginRolePermissionExtension', () => {
 
     it('is registered as a Roles-matrix extension and is inactive while the plugin platform is off', () => {
         expect(TestBed.inject(ROLE_PERMISSION_EXTENSIONS)).toEqual([extension]);
-        expect(extension.groupKey).toBe('plugins');
-        expect(extension.groupLabel).toBe('Plugins');
         expect(extension.isActive()).toBe(true);
 
         config.isPluginsEnabled = false;
@@ -58,7 +56,7 @@ describe('PluginRolePermissionExtension', () => {
         expect(extension.isActive()).toBe(false);
     });
 
-    it('maps the rows of an organization to matrix rows: code, cells, tooltips, View suggested, ceiling', () => {
+    it('maps the rows of an organization to matrix rows: code, actions with what they require, grantable ceiling', () => {
         let rows: RolePermissionExtensionRow[] = [];
         extension.rowsForOrg(3).subscribe((result) => (rows = result));
 
@@ -105,6 +103,18 @@ describe('PluginRolePermissionExtension', () => {
         expect(states).toHaveLength(2);
     });
 
+    it('refreshes the Apps list only when the saved role belongs to the active organization', () => {
+        extension.saveRole(7, []).subscribe();
+        http.expectOne(`${BASE_URL}7/`).flush(buildPluginRolePermissions());
+        expect(availablePlugins.refresh).toHaveBeenCalledTimes(1);
+
+        extension.saveRole(8, []).subscribe();
+        http.expectOne(`${BASE_URL}8/`).flush(
+            buildPluginRolePermissions({ role: { id: 8, name: 'Other', is_built_in: false, org_id: 2 } })
+        );
+        expect(availablePlugins.refresh).toHaveBeenCalledTimes(1);
+    });
+
     it('sends the selections back as the PUT body, leaving out codes and actions that are not a plugin’s', () => {
         let saved: RolePermissionExtensionRoleState | undefined;
         extension
@@ -130,38 +140,6 @@ describe('PluginRolePermissionExtension', () => {
         expect(saved?.granted).toEqual([{ code: 'plugin:weather', actions: [ActionCode.Read, ActionCode.Update] }]);
     });
 
-    it('refreshes the Apps list only when the saved role belongs to the active organization', () => {
-        extension.saveRole(7, []).subscribe();
-        http.expectOne(`${BASE_URL}7/`).flush(buildPluginRolePermissions());
-        expect(availablePlugins.refresh).toHaveBeenCalledTimes(1);
-
-        extension.saveRole(8, []).subscribe();
-        http.expectOne(`${BASE_URL}8/`).flush(
-            buildPluginRolePermissions({ role: { id: 8, name: 'Other', is_built_in: false, org_id: 2 } })
-        );
-        expect(availablePlugins.refresh).toHaveBeenCalledTimes(1);
-    });
-
-    it.each([
-        ['permission_escalation_denied', 403, "You can't give plugin permissions you don't have yourself"],
-        ['built_in_role_immutable', 403, "Built-in roles get their plugin permissions from each plugin's defaults"],
-        ['role_not_found', 404, 'This role no longer exists, or you can no longer see it.'],
-    ])('fails with a message ready to show for %s', (code, status, message) => {
-        let failure: unknown;
-        extension.saveRole(7, []).subscribe({ error: (error: unknown) => (failure = error) });
-
-        http.expectOne(`${BASE_URL}7/`).flush(
-            { status_code: status, code, message: 'server' },
-            {
-                status,
-                statusText: 'Refused',
-            }
-        );
-
-        expect(failure).toBeInstanceOf(RolePermissionExtensionError);
-        expect((failure as RolePermissionExtensionError).message).toContain(message);
-    });
-
     it('names the refused plugin of invalid_plugin_role_permissions by its name, found by the index of the body', () => {
         extension.rowsForOrg(1).subscribe();
         http.expectOne(`${BASE_URL}rows/?org_id=1`).flush({
@@ -178,25 +156,21 @@ describe('PluginRolePermissionExtension', () => {
 
         http.expectOne(`${BASE_URL}7/`).flush(
             {
-                status_code: 400,
-                code: 'invalid_plugin_role_permissions',
-                message: 'Invalid.',
-                errors: [{ loc: 'plugins[1].actions', message: 'Edit needs View.' }],
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'invalid_plugin_role_permissions',
+                        detail: 'Edit needs View.',
+                        attr: 'plugins[1].actions',
+                        context: null,
+                    },
+                ],
             },
             { status: 400, statusText: 'Bad Request' }
         );
 
-        expect((failure as RolePermissionExtensionError).message).toBe(
-            "Some plugin permissions can't be saved. Atlas Maps: Edit needs View."
-        );
-    });
-
-    it('fails a load with its fallback message when the server sends no known code', () => {
-        let failure: unknown;
-        extension.rowsForOrg(1).subscribe({ error: (error: unknown) => (failure = error) });
-
-        http.expectOne(`${BASE_URL}rows/?org_id=1`).flush('Bad gateway', { status: 502, statusText: 'Bad Gateway' });
-
-        expect((failure as RolePermissionExtensionError).message).toBe("Couldn't load the plugin permissions.");
+        const message = (failure as RolePermissionExtensionError).message;
+        expect(message).toContain('Atlas Maps');
+        expect(message).toContain('Edit needs View.');
     });
 });

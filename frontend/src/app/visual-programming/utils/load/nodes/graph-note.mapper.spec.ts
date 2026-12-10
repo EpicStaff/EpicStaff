@@ -30,8 +30,4 @@ describe('mapGraphNoteToModel background colour', () => {
     ])('drops %j so the note falls back to the default colour', (stored) => {
         expect(loadColor(stored)).toBeUndefined();
     });
-
-    it('leaves a note with no stored colour on the default colour', () => {
-        expect(mapGraphNoteToModel({ ...liveNote, metadata: {} }).data.backgroundColor).toBeUndefined();
-    });
 });

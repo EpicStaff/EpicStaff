@@ -1,5 +1,3 @@
-import { DefaultUrlSerializer } from '@angular/router';
-
 import { continueWithOrganization, parsePluginLoginContinue } from './plugin-login-continue.util';
 
 const STATE = 'S'.repeat(43);
@@ -11,18 +9,6 @@ describe('parsePluginLoginContinue', () => {
     it('accepts the authorize request EpicStaff rebuilt, with or without org', () => {
         expect(parsePluginLoginContinue(CONTINUE)).toEqual({ path: CONTINUE, plugin: 'weather', state: STATE });
         expect(parsePluginLoginContinue(`${CONTINUE}&org=3`)).toEqual({
-            path: `${CONTINUE}&org=3`,
-            plugin: 'weather',
-            state: STATE,
-        });
-    });
-
-    it('reads continue as the router decodes the form-encoded redirect EpicStaff answers with', () => {
-        const redirect = `/plugin-login?${new URLSearchParams({ continue: `${CONTINUE}&org=3` }).toString()}`;
-        const decoded = new DefaultUrlSerializer().parse(redirect).queryParamMap.get('continue');
-
-        expect(decoded).toBe(`${CONTINUE}&org=3`);
-        expect(parsePluginLoginContinue(decoded)).toEqual({
             path: `${CONTINUE}&org=3`,
             plugin: 'weather',
             state: STATE,

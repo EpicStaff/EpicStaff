@@ -52,27 +52,38 @@ describe('WebhookTriggerEditPermissionService', () => {
         httpMock.expectNone(FLOWS_URL);
     });
 
-    it.each<[string, WebhookTriggerFlowsResponse, WebhookTriggerEditDecision]>([
+    it.each<[string, WebhookTriggerFlowsResponse | number, WebhookTriggerEditDecision]>([
         ['edit a trigger no flow uses', { flow_count: 0, flows: [] }, 'edit'],
-        ['only view a trigger a flow uses', { flow_count: 1, flows: [{ id: 1, name: 'Orders' }] }, 'view'],
-        ['only view a trigger flows use whose names are hidden', { flow_count: 3, flows: [] }, 'view'],
-    ])('lets a user who cannot run flows %s', (_case, usage, decision) => {
+        ['only view a trigger flows use, even with their names hidden', { flow_count: 3, flows: [] }, 'view'],
+        ['not open a trigger that was deleted (404)', 404, 'gone'],
+    ])('lets a user who cannot run flows %s', (_case, response, decision) => {
         const decisions = decide();
         const request = httpMock.expectOne(FLOWS_URL);
-        expect(request.request.method).toBe('GET');
-        request.flush(usage);
+        if (typeof response === 'number') {
+            request.flush(
+                { type: 'client_error', errors: [{ code: 'not_found', detail: 'failed', attr: null, context: null }] },
+                { status: response, statusText: 'Failed' }
+            );
+        } else {
+            request.flush(response);
+        }
 
         expect(decisions).toEqual([decision]);
     });
 
+    // The backend still refuses a save the user may not make, so an unknown answer fails open.
     it.each<[string, number, WebhookTriggerEditDecision]>([
         ['403, already explained by the forbidden interceptor', 403, 'explained'],
-        ['404, since the trigger was deleted', 404, 'gone'],
         ['500', 500, 'edit'],
         ['503', 503, 'edit'],
     ])('decides on a failed check with %s', (_case, status, decision) => {
         const decisions = decide();
-        httpMock.expectOne(FLOWS_URL).flush({ detail: 'failed' }, { status, statusText: 'Failed' });
+        httpMock
+            .expectOne(FLOWS_URL)
+            .flush(
+                { type: 'client_error', errors: [{ code: 'unknown', detail: 'failed', attr: null, context: null }] },
+                { status, statusText: 'Failed' }
+            );
 
         expect(decisions).toEqual([decision]);
     });

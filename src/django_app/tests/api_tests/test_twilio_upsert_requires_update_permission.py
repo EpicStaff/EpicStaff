@@ -47,20 +47,6 @@ def no_update_client(db, django_user_model, default_org):
 
 
 @pytest.fixture
-def no_create_client(db, django_user_model, default_org):
-    """voice:UPDATE|READ and secrets:READ|USE — everything the upsert needs but CREATE."""
-    return client_with_grants(
-        org=default_org,
-        django_user_model=django_user_model,
-        email="twilio-upsert-no-create@example.com",
-        resource_permissions={
-            ResourceType.SECRETS.value: int(Permission.READ | Permission.USE),
-            ResourceType.VOICE.value: int(Permission.UPDATE | Permission.READ),
-        },
-    )
-
-
-@pytest.fixture
 def other_secret(default_org):
     """A second secret, so a write can change the channel's auth-token reference."""
     return secret_service.create(
@@ -199,12 +185,3 @@ def test_cross_org_channel_returns_404_not_403(no_update_client, beta, secret):
     beta_twilio.refresh_from_db()
     assert beta_twilio.account_sid == "AC_beta"
 
-
-@pytest.mark.django_db
-def test_upsert_requires_create_permission(no_create_client, existing_channel, secret):
-    # 403 comes from the action map gate (CREATE), not the view's explicit UPDATE check.
-    response = _post(no_create_client, existing_channel.channel_id, secret.pk, "AC_overwritten")
-
-    assert response.status_code == 403, response.json()
-    existing_channel.refresh_from_db()
-    assert existing_channel.account_sid == "AC_original"

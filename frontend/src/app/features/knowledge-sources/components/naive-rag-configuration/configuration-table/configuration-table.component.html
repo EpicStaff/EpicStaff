@@ -14,6 +14,7 @@
                 >
                     <app-checkbox
                         color="secondary"
+                        data-test="naive-rag-select-all-checkbox"
                         ariaLabel="Select all files"
                         [checked]="allChecked()"
                         [indeterminate]="indeterminate()"
@@ -183,6 +184,7 @@
                     <li
                         class="table__row"
                         [ngClass]="{ 'table__row--readonly': !canUpdateKnowledges() }"
+                        data-test="naive-rag-document-row"
                         [attr.data-document-id]="d.naive_rag_document_id"
                     >
                         <!-- checkbox -->
@@ -192,6 +194,7 @@
                         >
                             <app-checkbox
                                 color="secondary"
+                                data-test="naive-rag-document-checkbox"
                                 [ariaLabel]="'Select ' + d.file_name"
                                 [checked]="d.checked"
                                 (changed)="toggleDocument(d)"

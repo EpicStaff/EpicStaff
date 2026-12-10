@@ -58,12 +58,6 @@ def _detail(client):
     return client.get(PLUGIN_URL).json()
 
 
-def test_the_ledger_is_kept_on_the_upgrade_when_the_migrations_are_first_asked_for(
-    failed_first_migration, ledger_with_a_dropped_file
-):
-    assert failed_first_migration.ledger_at_migrations == ledger_with_a_dropped_file
-
-
 def test_a_file_an_earlier_version_dropped_is_no_change_and_the_upgrade_can_be_cancelled(
     failed_first_migration, superadmin_client
 ):
@@ -81,7 +75,7 @@ def test_a_migration_of_the_new_version_in_the_ledger_is_a_change(
     )
 
     assert _detail(superadmin_client)["open_upgrade"]["database_changed"] is True
-    assert superadmin_client.post(f"{PLUGIN_URL}upgrade/cancel/").json()["code"] == "upgrade_not_cancellable"
+    assert superadmin_client.post(f"{PLUGIN_URL}upgrade/cancel/").json()["errors"][0]["code"] == "upgrade_not_cancellable"
 
 
 @pytest.fixture

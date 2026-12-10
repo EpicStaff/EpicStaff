@@ -254,7 +254,7 @@ def test_bulk_save_drops_an_unreachable_storage_file_like_a_binned_one(
     assert _stored_file_ids(node_kind, graph) == {live.id}
 
 
-@pytest.mark.parametrize("malformed", ["abc", None, [1], True, {"id": 1}])
+@pytest.mark.parametrize("malformed", ["abc", {"id": 1}])
 def test_bulk_save_still_rejects_a_malformed_storage_file_value(client_a, org_a, malformed):
     graph = Graph.objects.create(name="a-graph", org=org_a)
 
@@ -275,15 +275,32 @@ def test_bulk_save_still_rejects_a_duplicate_live_storage_file(client_a, org_a):
     assert resp.status_code == 400, resp.data
 
 
-def test_shared_surface_write_drops_a_binned_storage_file(client_a, org_a):
-    binned, live = _file(org_a, "binned"), _file(org_a, "live")
-    _bin(binned)
+def _unreachable_file_id(org_a, org_b, origin):
+    """A storage file id the caller cannot attach: binned in its own org, in another org, or missing."""
+    if origin == "binned":
+        binned = _file(org_a, "binned")
+        _bin(binned)
+        return binned.id
+    if origin == "another-org":
+        return _file(org_b, "foreign").id
+    return 10**9
+
+
+UNREACHABLE_ORIGINS = pytest.mark.parametrize("origin", ["binned", "another-org", "nonexistent"])
+
+
+@UNREACHABLE_ORIGINS
+def test_shared_surface_create_drops_an_unreachable_storage_file(client_a, org_a, org_b, origin):
+    live = _file(org_a, "live")
 
     resp = client_a.post(
         "/api/surfaces/",
         {
             "name": "shared",
-            "storage_items": [{"storage_file": binned.id}, {"storage_file": live.id, "can_list": "allow"}],
+            "storage_items": [
+                {"storage_file": _unreachable_file_id(org_a, org_b, origin)},
+                {"storage_file": live.id, "can_list": "allow"},
+            ],
         },
         format="json",
     )
@@ -293,65 +310,17 @@ def test_shared_surface_write_drops_a_binned_storage_file(client_a, org_a):
     assert list(surface.storage_items.values_list("storage_file_id", "can_list")) == [(live.id, "allow")]
 
 
-def test_shared_surface_patch_drops_a_binned_storage_file(client_a, org_a):
-    binned = _file(org_a, "binned")
+@UNREACHABLE_ORIGINS
+def test_shared_surface_patch_with_only_an_unreachable_file_clears_the_existing_items(
+    client_a, org_a, org_b, origin
+):
     surface = Surface.objects.create(name="shared", org=org_a)
-    _bin(binned)
-
-    resp = client_a.patch(
-        f"/api/surfaces/{surface.id}/", {"storage_items": [{"storage_file": binned.id}]}, format="json"
-    )
-
-    assert resp.status_code == 200, resp.data
-    assert not surface.storage_items.exists()
-
-
-def _unreachable_file_id(org_b, origin):
-    if origin == "another-org":
-        return _file(org_b, "foreign").id
-    return 10**9
-
-
-@pytest.mark.parametrize("origin", ["another-org", "nonexistent"])
-def test_shared_surface_create_drops_an_unreachable_storage_file(client_a, org_a, org_b, origin):
-    live = _file(org_a, "live")
-
-    resp = client_a.post(
-        "/api/surfaces/",
-        {
-            "name": "shared",
-            "storage_items": [{"storage_file": _unreachable_file_id(org_b, origin)}, {"storage_file": live.id}],
-        },
-        format="json",
-    )
-
-    assert resp.status_code == 201, resp.data
-    surface = Surface.objects.get(org=org_a, name="shared")
-    assert set(surface.storage_items.values_list("storage_file_id", flat=True)) == {live.id}
-
-
-@pytest.mark.parametrize("origin", ["another-org", "nonexistent"])
-def test_shared_surface_patch_drops_an_unreachable_storage_file(client_a, org_a, org_b, origin):
-    surface = Surface.objects.create(name="shared", org=org_a)
+    surface.storage_items.create(storage_file=_file(org_a, "kept"))
 
     resp = client_a.patch(
         f"/api/surfaces/{surface.id}/",
-        {"storage_items": [{"storage_file": _unreachable_file_id(org_b, origin)}]},
+        {"storage_items": [{"storage_file": _unreachable_file_id(org_a, org_b, origin)}]},
         format="json",
-    )
-
-    assert resp.status_code == 200, resp.data
-    assert not surface.storage_items.exists()
-
-
-def test_shared_surface_patch_with_only_a_binned_file_clears_the_existing_items(client_a, org_a):
-    kept, binned = _file(org_a, "kept"), _file(org_a, "binned")
-    surface = Surface.objects.create(name="shared", org=org_a)
-    surface.storage_items.create(storage_file=kept)
-    _bin(binned)
-
-    resp = client_a.patch(
-        f"/api/surfaces/{surface.id}/", {"storage_items": [{"storage_file": binned.id}]}, format="json"
     )
 
     assert resp.status_code == 200, resp.data

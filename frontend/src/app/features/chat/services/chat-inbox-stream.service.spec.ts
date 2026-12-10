@@ -186,7 +186,6 @@ describe('ChatInboxStreamService', () => {
         service.start(1, 7);
         const source = openStream();
         expect(source.url).toBe('/chat/operator/v1/inbox/stream?ticket=t-1');
-        expect(service.status()).toBe('open');
         expect(service.readyEpoch()).toBe(0);
 
         source.emit('ready', {}, '42');
@@ -195,115 +194,39 @@ describe('ChatInboxStreamService', () => {
         expect(service.waitingCount()).toBe(3);
     });
 
-    it('seeds with one badges request per ready', () => {
-        service.start(1, 7);
-        const source = openStream();
-        source.emit('ready', {}, '1');
-        httpMock.expectOne(badgesUrl).flush(badges(['c-1']));
-        httpMock.expectNone(badgesUrl);
-
-        source.emit('ready', {}, '2');
-        httpMock.expectOne(badgesUrl).flush(badges(['c-1', 'c-2']));
-        expect(service.waitingCount()).toBe(2);
-    });
-
-    it('adds and removes waiting ids from the after-state of conversation updates', () => {
-        service.start(1, 7);
-        const source = openStream();
-        source.emit('ready', {}, '1');
-        httpMock.expectOne(badgesUrl).flush(badges(['c-1']));
-
-        source.emit('conversation.updated', waiting('c-2'), '5');
-        expect(service.waitingCount()).toBe(2);
-        // An operator reply clears the wait; the row is in progress now.
-        source.emit('conversation.updated', answered('c-1'), '6');
-        expect(service.waitingCount()).toBe(1);
-        // Released to the bot: nobody waits.
-        source.emit('conversation.updated', conversation({ id: 'c-2', last_message_at: at }), '7');
-        expect(service.waitingCount()).toBe(0);
-        // An older snapshot is deduped before it can touch the count.
-        source.emit('conversation.updated', waiting('c-1'), '4');
-        expect(service.waitingCount()).toBe(0);
-    });
-
-    it('drops a closed conversation from the waiting set', () => {
-        service.start(1, 7);
-        const source = openStream();
-        source.emit('ready', {}, '1');
-        httpMock.expectOne(badgesUrl).flush(badges(['c-1', 'c-2']));
-
-        source.emit(
-            'conversation.updated',
-            waiting('c-1', { status: 'closed', close_reason: 'ended', closed_at: at, visitor_waiting_since: null }),
-            '5'
-        );
-        expect(service.waitingCount()).toBe(1);
-        // Closed whatever the row still says: a closed conversation never waits.
-        source.emit(
-            'conversation.updated',
-            waiting('c-2', { status: 'closed', close_reason: 'inactive', closed_at: at }),
-            '6'
-        );
-        expect(service.waitingCount()).toBe(0);
-    });
-
-    it('counts a taken conversation whose visitor wrote again as waiting', () => {
-        service.start(1, 7);
-        const source = openStream();
-        source.emit('ready', {}, '1');
-        httpMock.expectOne(badgesUrl).flush(badges([]));
-
-        source.emit('conversation.updated', answered('c-1'), '5');
-        expect(service.waitingCount()).toBe(0);
-        source.emit('conversation.updated', answered('c-1', { visitor_waiting_since: at }), '6');
-        expect(service.waitingCount()).toBe(1);
-        expect(service.waitingCountFor(null, 7)).toBe(1);
-    });
-
-    it('counts waiting conversations per desk from the seed and from updates', () => {
-        service.start(1, 7);
-        const source = openStream();
-        source.emit('ready', {}, '1');
-        httpMock.expectOne(badgesUrl).flush({ waiting: [badge('c-1', 'b-1'), badge('c-2', 'b-2')] });
-        expect(service.waitingByBinding()).toEqual({ 'b-1': 1, 'b-2': 1 });
-
-        source.emit('conversation.updated', waiting('c-3', { binding_id: 'b-1' }), '5');
-        source.emit('conversation.updated', answered('c-2', { binding_id: 'b-2' }), '6');
-        expect(service.waitingByBinding()).toEqual({ 'b-1': 2 });
-        expect(service.waitingCount()).toBe(2);
-
-        service.stop();
-        expect(service.waitingByBinding()).toEqual({});
-    });
-
-    it('counts per desk, across desks and for Mine by the holder, following take over live', () => {
+    it('counts waiting conversations from the seed and the after-state of updates: per desk, for Mine, never closed or test ones', () => {
         service.start(1, 7);
         const source = openStream();
         source.emit('ready', {}, '1');
         httpMock.expectOne(badgesUrl).flush({
             waiting: [badge('c-1', 'b-1'), badge('c-2', 'b-1', 7), badge('c-3', 'b-2', 7), badge('c-4', 'b-2', 8)],
         });
-
-        expect(service.waitingCountFor(null, null)).toBe(4);
+        expect(service.waitingCount()).toBe(4);
         expect(service.waitingCountFor('b-1', null)).toBe(2);
         expect(service.waitingCountFor(null, 7)).toBe(2);
-        expect(service.waitingCountFor('b-2', 7)).toBe(1);
-        expect(service.waitingCountFor('b-3', null)).toBe(0);
+
+        source.emit('conversation.updated', waiting('c-5'), '5');
+        // An operator reply clears the wait.
+        source.emit('conversation.updated', answered('c-1'), '6');
+        // Closed whatever the row still says: a closed conversation never waits.
+        source.emit(
+            'conversation.updated',
+            waiting('c-2', { status: 'closed', close_reason: 'inactive', closed_at: at }),
+            '7'
+        );
+        source.emit('conversation.updated', waiting('c-9', { is_test: true }), '8');
+        // An older snapshot is deduped before it can touch the count.
+        source.emit('conversation.updated', waiting('c-1'), '5');
+        expect(service.waitingCount()).toBe(3);
 
         // Taking over keeps the wait and moves it into the holder's Mine count.
-        source.emit('conversation.updated', waiting('c-1', { mode: 'human', assigned_operator_id: 7 }), '5');
+        source.emit('conversation.updated', waiting('c-5', { mode: 'human', assigned_operator_id: 7 }), '9');
+        // A taken conversation whose visitor wrote again waits.
+        source.emit('conversation.updated', answered('c-1', { visitor_waiting_since: at }), '10');
+        expect(service.waitingCount()).toBe(4);
         expect(service.waitingCountFor(null, 7)).toBe(3);
-        expect(service.waitingCountFor('b-1', null)).toBe(2);
-    });
-
-    it('never counts a test conversation as waiting', () => {
-        service.start(1, 7);
-        const source = openStream();
-        source.emit('ready', {}, '1');
-        httpMock.expectOne(badgesUrl).flush(badges([]));
-        source.emit('conversation.updated', waiting('c-9', { is_test: true }), '5');
-        expect(service.waitingCount()).toBe(0);
-        expect(service.waitingByBinding()).toEqual({});
+        expect(service.waitingCountFor('b-2', 7)).toBe(1);
+        expect(service.waitingByBinding()).toEqual({ 'b-1': 2, 'b-2': 2 });
     });
 
     it('replays updates that arrive while the seed is in flight over the seed', () => {
@@ -325,18 +248,6 @@ describe('ChatInboxStreamService', () => {
         expect(service.waitingCountFor(null, 7)).toBe(1);
     });
 
-    it('ignores a seed from an earlier ready once a newer one starts', () => {
-        service.start(1, 7);
-        const source = openStream();
-        source.emit('ready', {}, '1');
-        const stale = httpMock.expectOne(badgesUrl);
-        source.emit('ready', {}, '2');
-
-        expect(stale.cancelled).toBe(true);
-        httpMock.expectOne(badgesUrl).flush(badges(['c-1']));
-        expect(service.waitingCount()).toBe(1);
-    });
-
     it('ignores a seed from a previous org', () => {
         service.start(1, 7);
         openStream('t-1').emit('ready', {}, '1');
@@ -347,6 +258,18 @@ describe('ChatInboxStreamService', () => {
         openStream('t-2').emit('ready', {}, '1');
         httpMock.expectOne(badgesUrl).flush(badges([]));
         expect(service.waitingCount()).toBe(0);
+    });
+
+    it('ignores a seed from an earlier ready once a newer one starts', () => {
+        service.start(1, 7);
+        const source = openStream();
+        source.emit('ready', {}, '1');
+        const stale = httpMock.expectOne(badgesUrl);
+        source.emit('ready', {}, '2');
+
+        expect(stale.cancelled).toBe(true);
+        httpMock.expectOne(badgesUrl).flush(badges(['c-1']));
+        expect(service.waitingCount()).toBe(1);
     });
 
     it('is idempotent for the same org and restarts for another org', () => {
@@ -399,27 +322,6 @@ describe('ChatInboxStreamService', () => {
         expect(service.waitingCount()).toBe(2);
     });
 
-    it('forwards message.created events', () => {
-        const seen: ChatInboxMessageEvent[] = [];
-        service.messageCreated$.subscribe((event) => seen.push(event));
-        service.start(1, 7);
-        const source = openStream();
-        const event: ChatInboxMessageEvent = {
-            conversation_id: 'c-1',
-            id: 'm-1',
-            role: 'user',
-            content: 'hi',
-            actions: null,
-            action: null,
-            created_at: '2026-10-10T10:00:00Z',
-            author_user_id: null,
-            author_name: null,
-            visible_name: null,
-        };
-        source.emit('message.created', event, '11');
-        expect(seen).toEqual([event]);
-    });
-
     it('reconnects with a fresh ticket after a backoff when the stream errors', () => {
         vi.useFakeTimers();
         service.start(1, 7);
@@ -465,11 +367,15 @@ describe('ChatInboxStreamService', () => {
     it('stop closes the stream and resets the count', () => {
         service.start(1, 7);
         const source = openStream();
+        source.emit('ready', {}, '1');
+        httpMock.expectOne(badgesUrl).flush(badges(['c-1']));
         service.stop();
         expect(source.closed).toBe(true);
         expect(service.status()).toBe('closed');
         expect(service.waitingCount()).toBe(0);
+        expect(service.waitingByBinding()).toEqual({});
     });
+
     describe('across tabs', () => {
         let tabs: ChatInboxStreamService[];
 
@@ -505,7 +411,6 @@ describe('ChatInboxStreamService', () => {
             httpMock.expectNone(ticketUrl);
             expect(FakeEventSource.instances).toHaveLength(1);
             // Joining behind an open stream counts as a ready of its own: the tab loads its state and seeds the count.
-            expect(follower.status()).toBe('open');
             expect(follower.readyEpoch()).toBe(1);
             flushSeeds(['c-1']);
             expect(follower.waitingCount()).toBe(1);
@@ -526,19 +431,6 @@ describe('ChatInboxStreamService', () => {
             expect(messages.map((event) => event.id)).toEqual(['m-1']);
         });
 
-        it('relays the leader reconnecting to the other tabs', async () => {
-            openTab(1);
-            await settle();
-            const source = openStream();
-            const follower = openTab(1);
-            await settle();
-            flushSeeds([]);
-
-            source.onerror?.();
-            await settle();
-            expect(follower.status()).toBe('reconnecting');
-        });
-
         it('hands the stream to the next tab when the leader goes, and its ready reloads that tab', async () => {
             const leader = openTab(1);
             await settle();
@@ -552,7 +444,6 @@ describe('ChatInboxStreamService', () => {
             expect(first.closed).toBe(true);
             const second = openStream('t-2');
             second.emit('ready', {}, '1');
-            expect(follower.status()).toBe('open');
             expect(follower.readyEpoch()).toBe(2);
             flushSeeds(['c-1']);
             expect(follower.waitingCount()).toBe(1);

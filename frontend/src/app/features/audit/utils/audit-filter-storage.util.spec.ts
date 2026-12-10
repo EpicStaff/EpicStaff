@@ -65,17 +65,20 @@ describe('audit filter storage', () => {
         expect(readStoredAuditFilter(auditFilterStorageKey(ORG_ID, USER_ID, 'applied'))).toEqual(EMPTY_AUDIT_FILTER);
     });
 
-    it('survives storage that throws', () => {
-        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-            throw new Error('blocked');
-        });
-        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-            throw new Error('blocked');
-        });
+    it('survives storage that throws on read, write and clear', () => {
         const key = auditFilterStorageKey(ORG_ID, USER_ID, 'applied');
+        // something stored, so clearing reaches the blocked key lookup
+        writeStoredAuditFilter(key, EMPTY_AUDIT_FILTER);
+        const blocked = () => {
+            throw new Error('blocked');
+        };
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+        vi.spyOn(Storage.prototype, 'key').mockImplementation(blocked);
 
         expect(() => writeStoredAuditFilter(key, EMPTY_AUDIT_FILTER)).not.toThrow();
         expect(readStoredAuditFilter(key)).toEqual(EMPTY_AUDIT_FILTER);
+        expect(() => clearStoredAuditFilters()).not.toThrow();
     });
 
     it('clears audit filters in every stored format and leaves other keys alone', () => {
@@ -92,14 +95,5 @@ describe('audit filter storage', () => {
         expect(localStorage.getItem('epicstaff.audit.filter.v1.applied.1')).toBeNull();
         expect(localStorage.getItem('epicstaff.audit.filter.v0.applied.1')).toBeNull();
         expect(localStorage.getItem('epicstaff.theme')).toBe('dark');
-    });
-
-    it('clears nothing, without throwing, when storage is blocked', () => {
-        writeStoredAuditFilter(auditFilterStorageKey(ORG_ID, USER_ID, 'applied'), EMPTY_AUDIT_FILTER);
-        vi.spyOn(Storage.prototype, 'key').mockImplementation(() => {
-            throw new Error('blocked');
-        });
-
-        expect(() => clearStoredAuditFilters()).not.toThrow();
     });
 });

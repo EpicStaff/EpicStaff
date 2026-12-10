@@ -16,8 +16,10 @@ from ai_models.domain.specs import ModelKind
 from ai_models.services.catalog_model_resolver import (
     CatalogModelResolver,
     UnknownCatalogModelError,
+    catalog_names,
 )
 from ai_models.services.config_validation import ConfigValidationService
+from ai_models.services.model_access import ModelAccessService
 
 REMOVED_CONFIG_FIELDS = (
     "temperature",
@@ -88,17 +90,23 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
     defaults. `needs_review` and `review_reasons` say how far a stored config has drifted
     from the catalog.
 
-    Concrete serializers set `model_kind` and `provider_field` (the
-    model's provider foreign key), and must be built with the request in their context.
+    Every write is refused while the resulting model is not allowed by the organization's
+    model policy, even one that changes no catalog field, so a config whose model was
+    blocked later must be moved to an allowed model before anything else is saved. A
+    config without a model is never blocked. On read, `model_allowed` says whether the
+    policy allows the model, and a blocked model's reason comes first in
+    `review_reasons`.
+
+    Concrete serializers set `model_kind`, and must be built with the request in their context.
     """
 
     model_kind: ModelKind
-    provider_field: str
 
     provider = _ModelIdentityField()
     model_name = _ModelIdentityField()
     needs_review = serializers.SerializerMethodField()
     review_reasons = serializers.SerializerMethodField()
+    model_allowed = serializers.SerializerMethodField()
 
     def to_internal_value(self, data):
         reject_removed_fields(data, REMOVED_CONFIG_FIELDS)
@@ -113,6 +121,7 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
             attrs["model"] = self._model_named(
                 sent_pair.get("provider"), sent_pair.get("model_name")
             )
+        self._reject_blocked_model(attrs)
         if self.instance is None or self._changes_catalog_fields(attrs):
             self._validate_against_catalog(attrs)
         return attrs
@@ -135,16 +144,35 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
         # serializer, so the reasons are kept per config instead of computed twice.
         reasons_by_config = self.__dict__.setdefault("_review_reasons_by_config", {})
         if config.pk not in reasons_by_config:
-            provider, model_name = self._catalog_names(config.model)
-            reasons_by_config[config.pk] = ConfigValidationService().review_reasons(
-                self.model_kind,
-                provider,
-                model_name,
-                config.parameters,
-                config.connection,
-                custom_model=config.model is not None and config.model.is_custom,
-            )
+            provider, model_name = catalog_names(config.model)
+            block_reason = self._block_reason(config.model, config.org_id)
+            reasons_by_config[config.pk] = [
+                *([block_reason] if block_reason else []),
+                *ConfigValidationService().review_reasons(
+                    self.model_kind,
+                    provider,
+                    model_name,
+                    config.parameters,
+                    config.connection,
+                    custom_model=config.model is not None and config.model.is_custom,
+                ),
+            ]
         return reasons_by_config[config.pk]
+
+    def get_model_allowed(self, config) -> bool:
+        return self._block_reason(config.model, config.org_id) is None
+
+    def _reject_blocked_model(self, attrs: dict) -> None:
+        model = attrs.get("model", self.instance.model if self.instance else None)
+        reason = self._block_reason(model, self._org_id())
+        if reason is not None:
+            raise serializers.ValidationError({"model": [reason]})
+
+    def _block_reason(self, model, org_id: int) -> str | None:
+        # One service per serializer: it caches the policy, so a list response, whose
+        # configs one serializer renders, reads it once.
+        access = self.__dict__.setdefault("_model_access", ModelAccessService())
+        return access.block_reason(self.model_kind, model, org_id)
 
     def _changes_catalog_fields(self, attrs: dict) -> bool:
         # A model the pair resolves to a new custom row has no pk yet, so it never
@@ -156,12 +184,12 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
 
     def _validate_against_catalog(self, attrs: dict) -> None:
         model = attrs.get("model", self.instance.model if self.instance else None)
-        provider, model_name = self._catalog_names(model)
+        provider, model_name = catalog_names(model)
         service = ConfigValidationService()
         if self.instance is None and "parameters" not in attrs:
             attrs["parameters"] = service.defaults(self.model_kind, provider, model_name)
         keeps_provider = (
-            self.instance is not None and self._catalog_names(self.instance.model)[0] == provider
+            self.instance is not None and catalog_names(self.instance.model)[0] == provider
         )
         service.validate(
             self.model_kind,
@@ -219,15 +247,8 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
 
     def _model_identity(self, model) -> dict[str, str | None]:
         """Return `model` as a response names it: provider and model name, null when absent."""
-        provider, model_name = self._catalog_names(model)
+        provider, model_name = catalog_names(model)
         return {"provider": provider or None, "model_name": model_name or None}
-
-    def _catalog_names(self, model) -> tuple[str, str]:
-        """Return the provider and model name the catalog knows `model` by; empty without one."""
-        if model is None:
-            return "", ""
-        provider = getattr(model, self.provider_field)
-        return (provider.name if provider else ""), model.name
 
     def _org_id(self) -> int:
         if self.instance is not None:

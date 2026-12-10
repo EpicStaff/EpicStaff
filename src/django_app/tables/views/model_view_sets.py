@@ -30,6 +30,7 @@ from rbac.access.gates import (
     DenyPersonalAndSystemApiKeys,
     DenyPluginCredential,
     HasOrgPermission,
+    IsPerson,
     IsSystemApiKeyAuthenticated,
 )
 from rbac.access.resolver import PermissionResolver
@@ -79,7 +80,7 @@ from tables.constants.decision_table_constants import (
 from tables.exceptions import (
     BuiltInToolCopyRequiresVenvCreateError,
     BuiltInToolModificationError,
-    BulkSaveValidationError,
+    GraphNotFoundError,
     ToolUpdateBreaksConnectionsError,
 )
 from tables.filters import (
@@ -166,7 +167,6 @@ from tables.models.realtime_models import (
 )
 from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tables.models.webhook_models import (
-    ProviderType,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -316,7 +316,7 @@ from tables.services.tools_usage_service import (
 )
 from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
-from tables.services.twilio_service import TwilioService, TwilioServiceError
+from tables.services.twilio_service import TwilioService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tables.swagger_schemas.audit_filter_preset_schemas import (
     AUDIT_FILTER_PRESET_COPY,
@@ -576,8 +576,7 @@ class PythonCodeToolViewSet(
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
         body = BulkIdsSerializer(data=request.data)
-        if not body.is_valid():
-            return Response({"detail": body.error_message}, status=status.HTTP_400_BAD_REQUEST)
+        body.is_valid(raise_exception=True)
         ids = body.validated_data["ids"]
         # Each binned tool records itself; a request that binned none records nothing.
         mark_request_handled()
@@ -913,19 +912,16 @@ class GraphViewSet(
     @action(detail=True, methods=["post"], url_path="save")
     def save_flow(self, request, pk=None):
         input_serializer = GraphBulkSaveInputSerializer(data=request.data)
-        if not input_serializer.is_valid():
-            return Response({"errors": input_serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+        input_serializer.is_valid(raise_exception=True)
 
         graph = self.get_object()
         # Creating or editing a trigger node, even only moving it, needs USE; deleting
         # one does not. Checked after get_object so a foreign flow stays a 404.
         if any(input_serializer.validated_data[key] for key in TRIGGER_NODE_LIST_KEYS):
             trigger_node_access.assert_may_write(request.user, graph.org_id)
-        try:
-            GraphBulkSaveService().save(graph, input_serializer.validated_data, request=request)
-        except BulkSaveValidationError as exc:
-            return Response({"errors": exc.errors}, status=status.HTTP_400_BAD_REQUEST)
-        # GraphSaveVersionConflictError propagates → DRF returns 409 automatically.
+        # BulkSaveValidationError (400) and GraphSaveVersionConflictError (409) reach the
+        # exception handler, which names each problem by its node list, position and field.
+        GraphBulkSaveService().save(graph, input_serializer.validated_data, request=request)
 
         refreshed = self.get_queryset().get(pk=pk)
 
@@ -961,18 +957,14 @@ class GraphViewSet(
     def delete_by_uuid(self, request, graph_uuid: str):
         try:
             parsed_uuid = uuid.UUID(graph_uuid)
-        except ValueError:
-            return Response(
-                {"message": "Invalid graph UUID format"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        except ValueError as error:
+            raise DRFValidationError(
+                {"graph_uuid": ["Invalid graph UUID format"]}, code="invalid"
+            ) from error
 
         graph = self.get_queryset().filter(uuid=parsed_uuid).first()
         if graph is None:
-            return Response(
-                {"message": "Provided graph does not exist"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            raise GraphNotFoundError()
 
         self.perform_destroy(graph)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -1696,15 +1688,14 @@ class RealtimeAgentChatViewSet(OrgScopedChildViewSetMixin, ReadOnlyModelViewSet)
 
         connection_key = request.data.get("connection_key")
         if not connection_key:
-            return Response(
-                {"detail": "connection_key required"},
-                status=status.HTTP_400_BAD_REQUEST,
+            raise DRFValidationError(
+                {"connection_key": ["This field is required."]}, code="required"
             )
 
         try:
             chat = RealtimeAgentChat.objects.get(connection_key=connection_key)
-        except RealtimeAgentChat.DoesNotExist:
-            return Response({"detail": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+        except RealtimeAgentChat.DoesNotExist as error:
+            raise NotFound() from error
 
         # The first end wins: a repeated call must not overwrite the earlier, more
         # accurate duration and reason. Revoking again stays harmless and retries an
@@ -1796,13 +1787,8 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
     rbac_action_map = {**DEFAULT_ACTION_MAP, **RECYCLE_BIN_ACTION_MAP}
     recycle_bin_resource_key = RecycleBinSource.REALTIME_CHANNEL
 
-    queryset = RealtimeChannel.objects.select_related(
-        "twilio__webhook_trigger__ngrok",
-        "twilio__webhook_trigger__direct",
-    ).prefetch_related(
-        *authorship_prefetches(),
-        # The nested webhook trigger renders its author and last edit.
-        *authorship_prefetches("twilio__webhook_trigger"),
+    queryset = RealtimeChannel.objects.select_related("twilio").prefetch_related(
+        *authorship_prefetches()
     )
     serializer_class = RealtimeChannelSerializer
     filter_backends = [DjangoFilterBackend]
@@ -1842,22 +1828,17 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
         """
         raw_token = request.query_params.get("token")
         if not raw_token:
-            return Response({"error": "token is required"}, status=status.HTTP_400_BAD_REQUEST)
+            raise DRFValidationError({"token": ["This field is required."]}, code="required")
         try:
             token = uuid.UUID(str(raw_token))
-        except (ValueError, AttributeError, TypeError):
-            return Response(status=status.HTTP_404_NOT_FOUND)
+        except (ValueError, AttributeError, TypeError) as error:
+            raise NotFound() from error
 
         channel = (
-            RealtimeChannel.enabled_objects.select_related(
-                "twilio__webhook_trigger__ngrok",
-                "twilio__webhook_trigger__direct",
-            )
-            .filter(token=token)
-            .first()
+            RealtimeChannel.enabled_objects.select_related("twilio").filter(token=token).first()
         )
         if channel is None:
-            return Response(status=status.HTTP_404_NOT_FOUND)
+            raise NotFound()
         assert_run_admitted(RunSubject(RunKind.VOICE_CHANNEL, channel.pk, channel.org_id))
         return Response(RealtimeChannelInternalSerializer(channel).data)
 
@@ -1868,9 +1849,7 @@ class TwilioChannelViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     org_filter_path = "channel__org_id"
     secret_use_check = check_twilio_channel_write
-    queryset = TwilioChannel.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__direct"
-    )
+    queryset = TwilioChannel.objects.select_related("channel")
     rbac_resource_type = ResourceType.VOICE
     rbac_action_map = {**DEFAULT_ACTION_MAP, "phone_numbers": Permission.READ}
     serializer_class = TwilioChannelSerializer
@@ -1905,16 +1884,17 @@ class TwilioChannelViewSet(
         sid = request.query_params.get("sid")
         auth_token_secret_id = request.query_params.get("auth_token_secret_id")
 
-        if not sid or not auth_token_secret_id:
-            return Response(
-                {"error": "Both 'sid' and 'auth_token_secret_id' query parameters are required"},
-                status=status.HTTP_400_BAD_REQUEST,
+        missing = [
+            name
+            for name, value in (("sid", sid), ("auth_token_secret_id", auth_token_secret_id))
+            if not value
+        ]
+        if missing:
+            raise DRFValidationError(
+                {name: ["This query parameter is required."] for name in missing}, code="required"
             )
 
-        try:
-            TwilioService().validate_account_sid(sid)
-        except TwilioServiceError as e:
-            return Response({"error": e.message}, status=e.status_code)
+        TwilioService().validate_account_sid(sid)
 
         # The id is client input: validate it against the active org first, so a
         # foreign or unknown id is a 400 rather than a failed stored-reference
@@ -1923,21 +1903,14 @@ class TwilioChannelViewSet(
             data={"auth_token_secret_id": auth_token_secret_id},
             context={"request": request},
         )
-        if not secret_input.is_valid():
-            return Response(
-                {"error": str(secret_input.errors["auth_token_secret_id"][0])},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        secret_input.is_valid(raise_exception=True)
 
-        try:
-            auth_token = secret_resolver.resolve(
-                secret_id=secret_input.validated_data["auth_token_secret_id"].pk,
-                org_id=resolve_active_org_id(request),
-                context="TwilioChannel.auth_token",
-            )
-            numbers = TwilioService().get_phone_numbers(sid, auth_token)
-        except TwilioServiceError as e:
-            return Response({"error": e.message}, status=e.status_code)
+        auth_token = secret_resolver.resolve(
+            secret_id=secret_input.validated_data["auth_token_secret_id"].pk,
+            org_id=resolve_active_org_id(request),
+            context="TwilioChannel.auth_token",
+        )
+        numbers = TwilioService().get_phone_numbers(sid, auth_token)
 
         return Response({"results": numbers})
 
@@ -2396,8 +2369,7 @@ class McpToolViewSet(
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
         body = BulkIdsSerializer(data=request.data)
-        if not body.is_valid():
-            return Response({"detail": body.error_message}, status=status.HTTP_400_BAD_REQUEST)
+        body.is_valid(raise_exception=True)
         ids = body.validated_data["ids"]
         # Each binned tool records itself; a request that binned none records nothing.
         mark_request_handled()
@@ -2472,9 +2444,7 @@ class WebhookTriggerNodeViewSet(
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = FLOW_CONTENT_ACTION_MAP
     org_filter_path = "graph__org_id"
-    queryset = WebhookTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__direct"
-    ).prefetch_related(
+    queryset = WebhookTriggerNode.objects.select_related("webhook_trigger").prefetch_related(
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.
         *authorship_prefetches("webhook_trigger"),
@@ -2514,7 +2484,7 @@ class WebhookTriggerViewSet(
     # Ordered: without it Postgres lists an edited row last, so a trigger would change
     # places in the list each time it is switched or saved.
     queryset = (
-        WebhookTrigger.objects.select_related("ngrok", "direct", "auth", "auth__secret")
+        WebhookTrigger.objects.select_related("auth", "auth__secret")
         .prefetch_related(*authorship_prefetches())
         .order_by("id")
     )
@@ -2525,22 +2495,15 @@ class WebhookTriggerViewSet(
     # The flows action names at most this many flows; `flow_count` is always the total.
     flows_using_trigger_limit = 50
 
-    def _wait_for_tunnel_url(self, trigger):
-        # Only an ngrok tunnel has a URL to wait for: a direct trigger's address is a setting,
-        # and an offline trigger's tunnel is closed.
-        if trigger.provider_type == ProviderType.NGROK and trigger.is_enabled:
-            WebhookTriggerService().wait_for_tunnel_url(trigger)
-
     # Both overrides save without calling super(): the serializer stamps the org and
     # author itself, so the secret Use check is run here rather than by the mixin's
     # perform_create / perform_update.
     def perform_create(self, serializer):
         self.run_secret_use_check(None, serializer.validated_data)
-        trigger = serializer.save()
-        self._wait_for_tunnel_url(trigger)
+        serializer.save()
 
     def update(self, request, *args, **kwargs):
-        # Also serves partial_update. Re-keying, re-pathing or re-tunnelling a trigger
+        # Also serves partial_update. Re-keying or re-pathing a trigger
         # that nodes are attached to can bring them live (and Telegram `auth_kind`
         # re-registers every attached node), so it needs flows:USE like editing the
         # nodes. Checked after get_object (another org's trigger stays a 404) and
@@ -2558,8 +2521,7 @@ class WebhookTriggerViewSet(
 
     def perform_update(self, serializer):
         self.run_secret_use_check(serializer.instance, serializer.validated_data)
-        trigger = serializer.save()
-        self._wait_for_tunnel_url(trigger)
+        serializer.save()
 
     @extend_schema(**WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST)
     @action(detail=True, methods=["post"], url_path="stop-legacy-url")
@@ -2626,9 +2588,7 @@ class TelegramTriggerNodeViewSet(
         "register_webhook": Permission.UPDATE,
     }
     org_filter_path = "graph__org_id"
-    queryset = TelegramTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__direct"
-    ).prefetch_related(
+    queryset = TelegramTriggerNode.objects.select_related("webhook_trigger").prefetch_related(
         "fields",
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.
@@ -2861,8 +2821,8 @@ class AuditFilterPresetViewSet(OrgScopedViewSetMixin, ExportJobActionMixin, view
     rbac/access/builtin_roles.json: Org Admin only has READ+EXPORT).
     """
 
-    # Presets belong to a person, so a plugin service account never reaches them.
-    permission_classes = [IsAuthenticated, DenyPluginCredential, HasOrgPermission]
+    # Presets belong to a person: a plugin service account or the system key never reaches them.
+    permission_classes = [IsAuthenticated, DenyPluginCredential, IsPerson, HasOrgPermission]
     rbac_action_map = {
         "list": Permission.READ,
         "retrieve": Permission.READ,
@@ -2949,7 +2909,8 @@ class ToolFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
     so every action maps to READ.
     """
 
-    permission_classes = [IsAuthenticated, HasOrgPermission]
+    # Presets belong to a person: a plugin service account or the system key never reaches them.
+    permission_classes = [IsAuthenticated, DenyPluginCredential, IsPerson, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
     rbac_action_map = {
         "list": Permission.READ,
@@ -2973,7 +2934,8 @@ class FlowFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
     so every action maps to READ.
     """
 
-    permission_classes = [IsAuthenticated, HasOrgPermission]
+    # Presets belong to a person: a plugin service account or the system key never reaches them.
+    permission_classes = [IsAuthenticated, DenyPluginCredential, IsPerson, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = {
         "list": Permission.READ,
@@ -3124,13 +3086,10 @@ class TwilioConfigureWebhookView(generics.GenericAPIView):
         phone_sid = request.data.get("phone_sid")
         channel_token = request.data.get("channel_token")
 
-        try:
-            webhook_url = TwilioService().configure_webhook(
-                phone_sid=phone_sid,
-                channel_token=channel_token,
-                org_id=resolve_active_org_id(request),
-            )
-        except TwilioServiceError as e:
-            return Response({"error": e.message}, status=e.status_code)
+        webhook_url = TwilioService().configure_webhook(
+            phone_sid=phone_sid,
+            channel_token=channel_token,
+            org_id=resolve_active_org_id(request),
+        )
 
         return Response({"webhook_url": webhook_url})

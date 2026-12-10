@@ -31,13 +31,6 @@
     </div>
 
     <div class="scrollable-content">
-        <app-general-tab
-            class="tab-content"
-            [class.visible-tab]="activeTab() === TabId.GENERAL"
-            [form]="form"
-            [combinedLLMs]="combinedLLMs()"
-            [loadingLLMs]="loadingLLMs()"
-        />
         <app-execution-tab
             class="tab-content"
             [class.visible-tab]="activeTab() === TabId.EXECUTION"
@@ -54,12 +47,13 @@
             [voicesMap]="voicesMap()"
             (providerChange)="onProviderSelect($event)"
         />
-        <app-advanced-tab
-            class="tab-content"
-            [class.visible-tab]="activeTab() === TabId.ADVANCED"
-            [form]="form"
-            cacheTooltip="Not available yet — response caching is not supported by the runtime."
-        />
+        @if (promptCachingAvailable) {
+            <app-advanced-tab
+                class="tab-content"
+                [class.visible-tab]="activeTab() === TabId.ADVANCED"
+                [form]="form"
+            />
+        }
     </div>
 
     <div class="actions">

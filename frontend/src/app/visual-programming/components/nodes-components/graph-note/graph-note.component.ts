@@ -46,6 +46,7 @@ import { ResizeHandleComponent } from '../../resize-handle/resize-handle.compone
         >
             <div
                 class="content-container"
+                data-test="note-node-text"
                 [style.font-size.px]="node.data.fontSize || 14"
             >
                 {{ node.data.content || (isReadOnly() ? '' : 'Add note text...') }}

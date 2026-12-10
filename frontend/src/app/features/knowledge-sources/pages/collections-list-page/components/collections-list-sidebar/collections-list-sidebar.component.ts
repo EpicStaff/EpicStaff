@@ -4,6 +4,7 @@ import {
     ChangeDetectionStrategy,
     Component,
     computed,
+    DestroyRef,
     effect,
     inject,
     Injector,
@@ -12,18 +13,25 @@ import {
     untracked,
     viewChildren,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { SearchComponent, SelectComponent, SelectItem } from '@shared/components';
+import { ConfirmationDialogService, SearchComponent, SelectComponent, SelectItem } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { isFocusLost } from '@shared/utils';
+import { isFocusLost, movedToRecycleBinMessage } from '@shared/utils';
+import { forkJoin, switchMap } from 'rxjs';
+import { filter } from 'rxjs/operators';
 
 import { TransferExportService } from '../../../../../../core/services/transfer-export.service';
+import { ToastService } from '../../../../../../services/notifications';
+import { RecycleBinSettingsService } from '../../../../../../services/recycle-bin';
 import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { FilesSearchService } from '../../../../../files/services/files-search.service';
 import { RagType } from '../../../../models/base-rag.model';
 import { GetCollectionRequest } from '../../../../models/collection.model';
+import { CollectionDetailsDialogService } from '../../../../services/collection-details-dialog.service';
 import { CollectionsStorageService } from '../../../../services/collections-storage.service';
+import { DocumentsStorageService } from '../../../../services/documents-storage.service';
 import { CollectionComponent } from './collection/collection.component';
 import { CollectionsExportControlComponent } from './collections-export-control/collections-export-control.component';
 
@@ -114,7 +122,13 @@ export class CollectionsListItemSidebarComponent {
 
     private readonly filesSearchService = inject(FilesSearchService);
     private readonly collectionsStorage = inject(CollectionsStorageService);
+    private readonly documentsStorage = inject(DocumentsStorageService);
     private readonly transferExport = inject(TransferExportService);
+    private readonly collectionDetailsDialog = inject(CollectionDetailsDialogService);
+    private readonly confirmationDialogService = inject(ConfirmationDialogService);
+    private readonly recycleBinSettings = inject(RecycleBinSettingsService);
+    private readonly toastService = inject(ToastService);
+    private readonly destroyRef = inject(DestroyRef);
     private readonly injector = inject(Injector);
     private readonly document = inject(DOCUMENT);
     private shownCollectionIds: number[] = [];
@@ -173,6 +187,42 @@ export class CollectionsListItemSidebarComponent {
         if (ids.length === 0) return;
         this.exitSelectMode();
         this.transferExport.exportCollections(ids).subscribe();
+    }
+
+    onViewDetails(collectionId: number, triggerElement: HTMLElement): void {
+        forkJoin({
+            collection: this.collectionsStorage.getFullCollection(collectionId),
+            documents: this.documentsStorage.getDocumentsByCollectionId(collectionId),
+        })
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                next: ({ collection, documents }) => {
+                    if (!collection) return;
+                    this.collectionDetailsDialog.open(collection, documents, triggerElement);
+                },
+                error: () => this.toastService.error('Failed to load collection details'),
+            });
+    }
+
+    onDelete(collection: GetCollectionRequest): void {
+        const deletedId = collection.collection_id;
+
+        this.confirmationDialogService
+            .confirmMoveToRecycleBin(collection.collection_name, this.recycleBinSettings.retentionDays())
+            .pipe(
+                filter((result) => result === true),
+                switchMap(() => this.collectionsStorage.deleteCollectionById(deletedId)),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe({
+                next: () => {
+                    this.toastService.success(movedToRecycleBinMessage(1, 'collection', 'collections'));
+                    if (this.selectedCollectionId() === deletedId) {
+                        this.collectionsStorage.setSelectedCollectionId(null);
+                    }
+                },
+                error: () => this.toastService.error('Collection delete failed'),
+            });
     }
 
     private focusCardIfFocusLost(index: number): void {

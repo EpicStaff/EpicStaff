@@ -94,6 +94,8 @@ def test_duplicate_name_within_one_org_is_a_400_not_a_500(
 
     second = client_admin_a.post(f"/api/{route}/", payload, format="json")
     assert second.status_code == 400, (route, second.status_code, second.data)
+    # The form shows the error under the field that holds the taken name.
+    assert [(error["attr"], error["code"]) for error in second.data["errors"]] == [("name", "unique")]
 
 
 @pytest.mark.django_db

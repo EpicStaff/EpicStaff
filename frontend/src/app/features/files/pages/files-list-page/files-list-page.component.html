@@ -5,7 +5,10 @@
                 class="header-titles"
                 appHideInlineSubtitleOnOverflow
             >
-                <h1 class="title">
+                <h1
+                    class="title"
+                    data-test="files-page-title"
+                >
                     Storage
                     <span class="subtitle-inline"> Organize files centrally or enable RAG for AI-powered search. </span>
                 </h1>
@@ -22,6 +25,11 @@
                         <app-button
                             type="primary"
                             class="btn-primary create-btn"
+                            [attr.data-test]="
+                                isKnowledgeSourcesActive()
+                                    ? 'knowledge-create-collection-button'
+                                    : 'storage-add-files-button'
+                            "
                             [leftIcon]="'plus'"
                             [attr.data-tour]="
                                 isKnowledgeSourcesActive()
@@ -132,7 +140,10 @@
                 </div>
             }
         } @loading (minimum 200ms) {
-            <div class="tab-page tab-page__loading">
+            <div
+                class="tab-page tab-page__loading"
+                data-test="storage-loading"
+            >
                 <app-spinner
                     text="Loading storage..."
                     [isOverlay]="false"

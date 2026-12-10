@@ -22,7 +22,7 @@ export const QUICK_START_TOUR_ANCHORS = {
 export const QUICK_START_RESULT_STATUS_ATTRIBUTE = 'data-quickstart-status';
 
 /**
- * Which result card Activate produced. 'activated': Quickstart was applied to the default models. 'updated': the user
- * already had a Quickstart config, so the provider is saved but the defaults change only after "Update default models".
+ * Which result card Activate produced. Activate always fills the empty default models. 'activated': nothing is left to
+ * apply. 'updated': defaults chosen earlier still use other models; they change only after "Update default models".
  */
 export type QuickStartResultStatus = 'activated' | 'updated';

@@ -85,45 +85,29 @@ class TestExport:
         # Addressed by the binding, so the importing system can remap it like any id.
         assert venv["id"] == binding.pk
 
-    def test_code_on_the_default_environment_carries_none(self, default_org, sandbox):
-        python_code = PythonCode.objects.create(code="x", entrypoint="main")
-        tool = PythonCodeTool.objects.create(
-            org=default_org, name="Plain", description="d", python_code=python_code
-        )
-
-        export_data = export_tool(tool, default_org)
-
-        assert export_data.get(EntityType.VENV, []) == []
-
-    def test_an_authors_pin_survives_as_a_specifier(self, default_org, sandbox):
-        """`version` carries the author's pin and the build's result in one field, so
-        it is not exported; a pin with no specification of its own would be lost."""
-        binding = upstream_venv(
-            sandbox,
-            default_org,
-            libs=[{"name": "httpx", "specification": "", "version": "0.28.1"}],
-            venv_id=4711,
-        )
-
-        export_data = export_tool(tool_in(default_org, binding), default_org)
-
-        assert export_data[EntityType.VENV][0]["libs"] == [
-            {"name": "httpx", "specification": "==0.28.1"}
-        ]
-
-    def test_a_resolved_version_is_not_exported(self, default_org, sandbox):
-        binding = upstream_venv(
-            sandbox,
-            default_org,
-            libs=[{"name": "httpx", "specification": ">=0.28", "version": "0.28.1"}],
-            venv_id=4711,
-        )
+    @pytest.mark.parametrize(
+        ("library", "exported"),
+        [
+            # `version` carries the author's pin and the build's result in one field, so
+            # it is not exported; a pin with no specification of its own becomes one.
+            pytest.param(
+                {"name": "httpx", "specification": "", "version": "0.28.1"},
+                {"name": "httpx", "specification": "==0.28.1"},
+                id="pin-becomes-specifier",
+            ),
+            pytest.param(
+                {"name": "httpx", "specification": ">=0.28", "version": "0.28.1"},
+                {"name": "httpx", "specification": ">=0.28"},
+                id="resolved-version-dropped",
+            ),
+        ],
+    )
+    def test_a_library_is_exported_as_its_specifier(self, default_org, sandbox, library, exported):
+        binding = upstream_venv(sandbox, default_org, libs=[library], venv_id=4711)
 
         export_data = export_tool(tool_in(default_org, binding), default_org)
 
-        assert export_data[EntityType.VENV][0]["libs"] == [
-            {"name": "httpx", "specification": ">=0.28"}
-        ]
+        assert export_data[EntityType.VENV][0]["libs"] == [exported]
 
     def test_an_environment_built_on_a_stored_package_is_not_written_out(
         self, default_org, sandbox
@@ -178,19 +162,12 @@ class TestImport:
         new_binding = SandboxVenvBinding.objects.get(pk=new_binding_id)
         assert new_binding.org_id == target_org.id
         assert new_binding.created_by_id == regular_user.id
-        # A fresh environment upstream, under an id of the sandbox's choosing.
-        assert sandbox.venvs[int(new_binding.resource_id)]["name"] == "scraper-venv"
+        # A fresh environment upstream, under an id of the sandbox's choosing,
+        # in the importing org's scope.
+        upstream = sandbox.venvs[int(new_binding.resource_id)]
+        assert upstream["name"] == "scraper-venv"
+        assert upstream["scope"] == str(target_org.id)
         assert new_binding.resource_id != str(binding.pk)
-
-    def test_the_imported_code_points_at_the_new_binding(
-        self, default_org, target_org, sandbox, regular_user
-    ):
-        binding = upstream_venv(sandbox, default_org, venv_id=4711)
-        export_data = export_tool(tool_in(default_org, binding), default_org)
-
-        id_mapper, _ = import_into(export_data, target_org, user=regular_user)
-
-        [new_binding_id] = id_mapper.get_created_ids(EntityType.VENV)
         imported = PythonCodeTool.objects.get(org=target_org)
         assert imported.python_code.venv_id == new_binding_id
 
@@ -207,23 +184,28 @@ class TestImport:
         assert SandboxVenvBinding.objects.filter(org_id=target_org.id).count() == 1
 
     @pytest.mark.parametrize(
-        ("name", "libs"),
+        ("name", "libs", "status"),
         [
-            pytest.param("other-name", None, id="another-name"),
-            pytest.param(None, [{"name": "httpx", "specification": ">=0.29"}], id="another-spec"),
-            pytest.param(None, [], id="no-libraries"),
+            pytest.param("other-name", None, "completed", id="another-name"),
+            pytest.param(
+                None, [{"name": "httpx", "specification": ">=0.29"}], "completed", id="another-spec"
+            ),
+            pytest.param(None, [], "completed", id="no-libraries"),
+            # Handing the flow a known-broken environment is worse than building one.
+            pytest.param(None, None, "failed", id="build-failed"),
             # A package this installation stores is not the one a package index
             # answers to that name, so an environment built on it is another
             # environment.
             pytest.param(
                 None,
                 [{"name": "httpx", "specification": ">=0.28", "is_custom": True}],
+                "completed",
                 id="a-stored-package-of-the-same-name",
             ),
         ],
     )
     def test_an_environment_that_differs_is_not_reused(
-        self, default_org, target_org, sandbox, regular_user, name, libs
+        self, default_org, target_org, sandbox, regular_user, name, libs, status
     ):
         source = upstream_venv(sandbox, default_org, venv_id=4711)
         export_data = export_tool(tool_in(default_org, source), default_org)
@@ -232,6 +214,7 @@ class TestImport:
             target_org,
             name=name or "scraper-venv",
             libs=libs,
+            status=status,
             venv_id=4712,
         )
 
@@ -252,30 +235,6 @@ class TestImport:
         [new_binding_id] = id_mapper.get_created_ids(EntityType.VENV)
         new_binding = SandboxVenvBinding.objects.get(pk=new_binding_id)
         assert sandbox.venvs[int(new_binding.resource_id)]["name"] == "scraper-venv-2"
-
-    def test_the_created_environment_is_put_in_the_importing_orgs_scope(
-        self, default_org, target_org, sandbox, regular_user
-    ):
-        source = upstream_venv(sandbox, default_org, venv_id=4711)
-        export_data = export_tool(tool_in(default_org, source), default_org)
-
-        id_mapper, _ = import_into(export_data, target_org, user=regular_user)
-
-        [new_binding_id] = id_mapper.get_created_ids(EntityType.VENV)
-        new_binding = SandboxVenvBinding.objects.get(pk=new_binding_id)
-        assert sandbox.venvs[int(new_binding.resource_id)]["scope"] == str(target_org.id)
-
-    def test_an_environment_whose_build_failed_is_not_reused(
-        self, default_org, target_org, sandbox, regular_user
-    ):
-        """Handing the flow a known-broken environment is worse than building one."""
-        source = upstream_venv(sandbox, default_org, venv_id=4711)
-        export_data = export_tool(tool_in(default_org, source), default_org)
-        upstream_venv(sandbox, target_org, status="failed", venv_id=4712)
-
-        id_mapper, _ = import_into(export_data, target_org, user=regular_user)
-
-        assert len(id_mapper.get_created_ids(EntityType.VENV)) == 1
 
 
 @pytest.mark.django_db

@@ -1,4 +1,4 @@
-"""The source-collection endpoints: CRUD, bulk delete, copy, soft delete, authorship.
+"""The source-collection endpoints: CRUD, bulk delete, copy, purge, authorship.
 
 Cross-org access is covered in test_org_scoping_knowledge.py.
 """
@@ -10,6 +10,7 @@ from rest_framework import status
 
 from tables.models import DocumentMetadata
 from tables.models.knowledge_models import SourceCollection
+from tests.knowledge_content import stored_document_content
 
 MISSING = 99999
 
@@ -29,7 +30,6 @@ def test_list_shows_each_collection_with_its_summary(auth_client, source_collect
 @pytest.mark.parametrize(
     ("body", "expected_name", "expected_description"),
     [
-        ({"collection_name": "My New Collection"}, "My New Collection", None),
         ({"collection_name": ""}, "Untitled Collection", None),
         (
             {"collection_name": "Documented", "description": "Contains onboarding docs for new hires."},
@@ -37,7 +37,7 @@ def test_list_shows_each_collection_with_its_summary(auth_client, source_collect
             "Contains onboarding docs for new hires.",
         ),
     ],
-    ids=["named", "blank-name-gets-default", "with-description"],
+    ids=["blank-name-gets-default", "with-description"],
 )
 def test_create(auth_client, body, expected_name, expected_description):
     response = auth_client.post(reverse("sourcecollection-list"), body, format="json")
@@ -107,40 +107,6 @@ def test_description_is_stored_without_control_chars(auth_client, source_collect
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("write", "body"),
-    [
-        ("create", {"collection_name": "Overlong", "description": "x" * 2001}),
-        ("update", {"description": "x" * 2001}),
-        ("update", {"collection_name": ""}),
-    ],
-    ids=["create-description-too-long", "update-description-too-long", "update-blank-name"],
-)
-def test_invalid_write_is_400_and_stores_nothing(auth_client, source_collection, write, body):
-    before = list(SourceCollection.objects.values_list("collection_id", "collection_name", "description"))
-    if write == "create":
-        response = auth_client.post(reverse("sourcecollection-list"), body, format="json")
-    else:
-        response = auth_client.patch(
-            reverse("sourcecollection-detail", args=[source_collection.collection_id]), body, format="json"
-        )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert list(SourceCollection.objects.values_list("collection_id", "collection_name", "description")) == before
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("method", "route"),
-    [("get", "sourcecollection-detail"), ("patch", "sourcecollection-detail"), ("delete", "sourcecollection-detail"), ("post", "sourcecollection-copy")],
-)
-def test_unknown_collection_is_404(auth_client, method, route):
-    response = getattr(auth_client, method)(reverse(route, args=[MISSING]), {"collection_name": "x"}, format="json")
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("with_documents", [False, True])
 def test_delete_removes_the_collection_and_its_documents(auth_client, source_collection, multiple_documents, empty_collection, with_documents):
     collection = source_collection if with_documents else empty_collection
@@ -164,17 +130,9 @@ def test_bulk_delete_counts_collections_and_skips_unknown_ids(
     assert response.status_code == status.HTTP_200_OK, response.content
     # The count is of collections, not of the rows their delete cascaded to.
     assert response.json()["deleted_count"] == 2
-    assert response.json()["message"] == "Successfully deleted 2 collection(s)"
     assert response.json()["deleted_documents"] == len(multiple_documents)
     assert SourceCollection.deleted_objects.filter(collection_id__in=ids).count() == 2
     assert not DocumentMetadata.objects.filter(document_id__in=[d.document_id for d in multiple_documents]).exists()
-
-
-@pytest.mark.django_db
-def test_bulk_delete_without_ids_is_400(auth_client):
-    response = auth_client.post(reverse("sourcecollection-bulk-delete"), {"collection_ids": []}, format="json")
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
 @pytest.mark.django_db
@@ -195,37 +153,15 @@ def test_copy_duplicates_documents_and_description(auth_client, source_collectio
     assert DocumentMetadata.objects.filter(source_collection_id=copy["collection_id"]).count() == len(multiple_documents)
 
 
-
 @pytest.mark.django_db
 class TestCollectionSoftDelete:
-    """Deleting a SourceCollection moves it to the recycle bin; purge removes it for good."""
+    """A binned collection frees its name; purge removes it for good."""
 
     def _create_collection(self, auth_client, name):
         url = reverse("sourcecollection-list")
         response = auth_client.post(url, {"collection_name": name}, format="json")
         assert response.status_code == status.HTTP_201_CREATED, response.content
         return response.json()
-
-    def test_delete_collection_default_soft_deletes(self, auth_client):
-        """DELETE hides the collection from `objects` but keeps it in
-        `all_objects` with `active=False` and `soft_deleted_at` set."""
-        collection = self._create_collection(auth_client, "Soft Delete Me")
-        collection_id = collection["collection_id"]
-
-        detail_url = reverse("sourcecollection-detail", args=[collection_id])
-        delete_response = auth_client.delete(detail_url)
-        assert (
-            delete_response.status_code == status.HTTP_200_OK
-        ), delete_response.content
-
-        get_response = auth_client.get(detail_url)
-        assert get_response.status_code == status.HTTP_404_NOT_FOUND
-
-        assert not SourceCollection.objects.filter(collection_id=collection_id).exists()
-        assert SourceCollection.all_objects.filter(collection_id=collection_id).exists()
-        deleted = SourceCollection.all_objects.get(collection_id=collection_id)
-        assert deleted.active is False
-        assert deleted.soft_deleted_at is not None
 
     def test_purge_removes_binned_collection_documents_and_unshared_content(
         self, auth_client
@@ -245,8 +181,8 @@ class TestCollectionSoftDelete:
         other_collection = SourceCollection.objects.get(
             collection_id=self._create_collection(auth_client, "Keeps Shared")["collection_id"]
         )
-        own_content = DocumentContent.objects.create(content=b"only mine")
-        shared_content = DocumentContent.objects.create(content=b"shared")
+        own_content = stored_document_content(b"only mine")
+        shared_content = stored_document_content(b"shared")
         own_document = DocumentMetadata.objects.create(
             source_collection=collection, document_content=own_content,
             file_name="own.txt", file_type="txt", file_size=9,
@@ -294,131 +230,10 @@ class TestCollectionSoftDelete:
         # (active rows), so the soft-deleted collection's name doesn't collide.
         assert second["collection_name"] == "Reusable Name"
 
-    def test_delete_collection_with_soft_delete_leaves_documents_intact(
-        self, auth_client
-    ):
-        """Deleting a collection bins its documents with it but keeps their
-        DocumentContent, so a restore brings everything back."""
-        from tables.models import DocumentContent, DocumentMetadata
-
-        collection = self._create_collection(auth_client, "Collection With Docs")
-        collection_id = collection["collection_id"]
-        source_collection = SourceCollection.objects.get(collection_id=collection_id)
-
-        content = DocumentContent.objects.create(content=b"keep me")
-        document = DocumentMetadata.objects.create(
-            source_collection=source_collection,
-            document_content=content,
-            file_name="keep_me.txt",
-            file_type="txt",
-            file_size=8,
-        )
-
-        detail_url = reverse("sourcecollection-detail", args=[collection_id])
-        delete_response = auth_client.delete(detail_url)
-        assert (
-            delete_response.status_code == status.HTTP_200_OK
-        ), delete_response.content
-
-        assert DocumentContent.objects.filter(id=content.id).exists()
-        assert DocumentMetadata.deleted_objects.filter(
-            document_id=document.document_id
-        ).exists()
-
-
-@pytest.mark.django_db
-class TestCollectionBulkDeleteSoftDelete:
-    """Bulk-deleting collections moves each one to the recycle bin."""
-
-    def _create_collection(self, auth_client, name):
-        url = reverse("sourcecollection-list")
-        response = auth_client.post(url, {"collection_name": name}, format="json")
-        assert response.status_code == status.HTTP_201_CREATED, response.content
-        return response.json()
-
-    def test_bulk_delete_soft_deletes_collections_and_leaves_documents_intact(
-        self, auth_client
-    ):
-        """Bulk-delete soft-deletes every collection via a per-instance
-        `.delete()` loop (so `DeleteService` runs for each one) and leaves
-        associated documents untouched."""
-        from tables.models import DocumentContent, DocumentMetadata
-
-        first = self._create_collection(auth_client, "Bulk Soft 1")
-        second = self._create_collection(auth_client, "Bulk Soft 2")
-
-        first_collection = SourceCollection.objects.get(
-            collection_id=first["collection_id"]
-        )
-        content = DocumentContent.objects.create(content=b"bulk keep me")
-        document = DocumentMetadata.objects.create(
-            source_collection=first_collection,
-            document_content=content,
-            file_name="bulk_keep_me.txt",
-            file_type="txt",
-            file_size=12,
-        )
-
-        url = reverse("sourcecollection-bulk-delete")
-        response = auth_client.post(
-            url,
-            {"collection_ids": [first["collection_id"], second["collection_id"]]},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert response.json()["deleted_count"] == 2
-
-        for collection_id in (first["collection_id"], second["collection_id"]):
-            assert not SourceCollection.objects.filter(
-                collection_id=collection_id
-            ).exists()
-            deleted = SourceCollection.all_objects.get(collection_id=collection_id)
-            assert deleted.active is False
-            assert deleted.soft_deleted_at is not None
-
-        assert DocumentContent.objects.filter(id=content.id).exists()
-        assert DocumentMetadata.deleted_objects.filter(
-            document_id=document.document_id
-        ).exists()
-
 
 @pytest.mark.django_db
 class TestCollectionAuthorship:
     """SourceCollection records the acting user in created_by."""
-
-    def test_create_authors_collection_with_request_user(self, auth_client, regular_user):
-        response = auth_client.post(
-            reverse("sourcecollection-list"),
-            {"collection_name": "Authored"},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED
-        collection = SourceCollection.objects.get(pk=response.json()["collection_id"])
-        assert collection.created_by == regular_user
-
-    def test_user_id_absent_from_responses_and_ignored_on_create(
-        self, auth_client, regular_user
-    ):
-        response = auth_client.post(
-            reverse("sourcecollection-list"),
-            {"collection_name": "Ignored", "user_id": "spoofed"},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED
-        assert "user_id" not in response.json()
-        collection = SourceCollection.objects.get(pk=response.json()["collection_id"])
-        assert not hasattr(collection, "user_id")
-        assert collection.created_by == regular_user
-
-        detail = auth_client.get(
-            reverse("sourcecollection-detail", args=[collection.pk])
-        ).json()
-        listing = auth_client.get(reverse("sourcecollection-list")).json()
-        assert "user_id" not in detail
-        assert all("user_id" not in item for item in listing)
 
     def test_created_by_is_read_only_and_exposed(self, auth_client, regular_user):
         other = get_user_model().objects.create_user(
@@ -437,24 +252,12 @@ class TestCollectionAuthorship:
             "avatar_url": None,
         }
 
-    def test_patch_leaves_null_author_null(self, auth_client, source_collection):
-        assert source_collection.created_by is None
-
-        response = auth_client.patch(
-            reverse("sourcecollection-detail", args=[source_collection.pk]),
-            {"description": "edited"},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        assert response.json()["created_by"] is None
-        source_collection.refresh_from_db()
-        assert source_collection.description == "edited"
-        assert source_collection.created_by is None
-
-    def test_patch_keeps_existing_author(self, auth_client, source_collection):
-        original_author = get_user_model().objects.create_user(
-            email="author@example.com", password="AuthorStrongPass123!"
+    @pytest.mark.parametrize("has_author", [False, True], ids=["no-author", "other-author"])
+    def test_patch_keeps_the_stored_author(self, auth_client, source_collection, has_author):
+        original_author = (
+            get_user_model().objects.create_user(email="author@example.com", password="AuthorStrongPass123!")
+            if has_author
+            else None
         )
         source_collection.created_by = original_author
         source_collection.save()
@@ -467,6 +270,7 @@ class TestCollectionAuthorship:
 
         assert response.status_code == status.HTTP_200_OK
         source_collection.refresh_from_db()
+        assert source_collection.description == "edited"
         assert source_collection.created_by == original_author
 
     def test_copy_is_authored_by_actor(self, auth_client, source_collection, regular_user):

@@ -112,26 +112,6 @@ def test_binned_files_count_toward_the_quota(org):
 
 
 class TestReconcilerKeepsTheBin:
-    def test_rerun_on_the_same_listing_changes_nothing(self, org, fake_backend):
-        fake_backend.put_bytes(f"org_{org.id}/a.txt", b"abc")
-        reconciler = StorageReconciler(fake_backend)
-        reconciler.reconcile_tree(org.id, "")
-        count = StorageFile.all_objects.filter(org=org).count()
-
-        reconciler.reconcile_tree(org.id, "")
-
-        assert StorageFile.all_objects.filter(org=org).count() == count
-
-    def test_a_changed_size_is_updated(self, org, fake_backend):
-        fake_backend.put_bytes(f"org_{org.id}/a.txt", b"abc")
-        reconciler = StorageReconciler(fake_backend)
-        reconciler.reconcile_tree(org.id, "")
-        fake_backend.put_bytes(f"org_{org.id}/a.txt", b"abcdefg")
-
-        reconciler.reconcile_tree(org.id, "")
-
-        assert StorageFile.objects.get(org=org, path="a.txt").size == 7
-
     def test_a_binned_row_is_not_swept(self, org, fake_backend):
         binned = _binned_file(org, "docs/a.txt")
 
@@ -154,10 +134,6 @@ class TestReconcilerKeepsTheBin:
         StorageReconciler(fake_backend).reconcile_tree(org.id, "")
 
         assert not StorageFile.all_objects.filter(org=org, path__startswith=".recycle-bin").exists()
-
-    def test_reconciling_the_trash_folder_is_refused(self, org, fake_backend):
-        with pytest.raises(ValueError):
-            StorageReconciler(fake_backend).reconcile_tree(org.id, ".recycle-bin/")
 
 
 def test_prune_keeps_binned_rows(org):

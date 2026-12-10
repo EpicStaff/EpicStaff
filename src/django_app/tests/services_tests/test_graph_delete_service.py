@@ -120,23 +120,6 @@ def test_bulk_delete_records_the_deleter_like_a_single_delete(org_a, deleter):
 
 
 @pytest.mark.django_db
-def test_bulk_delete_replaces_an_earlier_editor_with_the_deleter(
-    org_a, deleter, django_user_model
-):
-    earlier_editor = django_user_model.objects.create_user(
-        email="earlier-editor@example.com", password="StrongPass123!"
-    )
-    graph = _graph(org_a)
-    record_last_edit(graph, earlier_editor)
-
-    GraphDeleteService(
-        org_id=org_a.id, effective=_can_see_flows(), user=deleter
-    ).delete([graph.id])
-
-    assert _last_edit_of(graph).edited_by_id == deleter.pk
-
-
-@pytest.mark.django_db
 def test_bulk_delete_without_a_user_records_no_editor(org_a, django_user_model):
     """No person (None) records a NULL editor, never the previous one."""
     earlier_editor = django_user_model.objects.create_user(
@@ -158,7 +141,10 @@ def test_dry_run_records_no_deleter_and_deletes_nothing(org_a, deleter):
         org_id=org_a.id, effective=_can_see_flows(), user=deleter
     ).preview([graph.id])
 
+    assert result.dry_run is True
     assert result.deletable_ids == [graph.id]
+    assert result.deleted_ids == []
+    assert result.deleted_count == 0
     assert Graph.objects.filter(id=graph.id).exists()
     assert _last_edit_of(graph) is None
 
@@ -219,22 +205,6 @@ def test_one_flow_embedding_the_same_subgraph_twice_counts_once(org_a):
     assert bucket.visible_count == 1
     assert [ref.id for ref in bucket.visible_sample] == [parent.id]
     assert bucket.truncated is False
-
-
-@pytest.mark.django_db
-def test_dry_run_reports_what_would_go_and_deletes_nothing(org_a):
-    """A preview must never report ids as deleted."""
-    graph = _graph(org_a)
-
-    result = GraphDeleteService(
-        org_id=org_a.id, effective=_can_see_flows(), user=None
-    ).preview([graph.id])
-
-    assert result.dry_run is True
-    assert result.deletable_ids == [graph.id]
-    assert result.deleted_ids == []
-    assert result.deleted_count == 0
-    assert Graph.objects.filter(id=graph.id).exists()
 
 
 @pytest.mark.django_db

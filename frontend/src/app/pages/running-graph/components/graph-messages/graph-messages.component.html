@@ -275,6 +275,12 @@
                                             [message]="nestedEntry.message"
                                         ></app-subgraph-finish-message>
                                     }
+                                    @case (MessageType.SUBGRAPH_DISPATCH) {
+                                        <app-subgraph-dispatch-message
+                                            [message]="nestedEntry.message"
+                                            [subgraphName]="nestedEntry.subgraphName"
+                                        ></app-subgraph-dispatch-message>
+                                    }
                                 }
                             </div>
                         }
@@ -371,6 +377,12 @@
                         }
                         @case (MessageType.SUBGRAPH_FINISH) {
                             <app-subgraph-finish-message [message]="entry.message"></app-subgraph-finish-message>
+                        }
+                        @case (MessageType.SUBGRAPH_DISPATCH) {
+                            <app-subgraph-dispatch-message
+                                [message]="entry.message"
+                                [subgraphName]="entry.subgraphName"
+                            ></app-subgraph-dispatch-message>
                         }
                     }
                 </div>

@@ -36,6 +36,7 @@ from tables.import_export.archive import detect_file_kind
 from tables.import_export.enums import EntityType
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
 from tables.import_export.schemas import ImportSettings
+from tables.import_export.utils import flatten_error_detail
 from tables.models.user import User
 from tables.serializers.transfer_job_serializers import (
     AgentDefinitionImportJobQuerySerializer,
@@ -62,7 +63,6 @@ from tables.views.raw_asgi import (
     send_json,
     serve_like_asgi_handler,
 )
-from utils.exception_handler import flatten_error_detail
 from utils.logger import logger
 
 IMPORT_JOBS_ACTION = "import_jobs"
@@ -78,6 +78,8 @@ class ImportJobRoute:
     path: str
     entity_type: EntityType
     query_serializer_class: type[Serializer]
+    # Whether the entity also has the synchronous import/ endpoint for a .json export.
+    has_sync_import: bool
 
     @property
     def resource_type(self) -> ResourceType:
@@ -88,16 +90,19 @@ FLOW_IMPORT_JOBS_ROUTE = ImportJobRoute(
     path="/api/graphs/import-jobs/",
     entity_type=EntityType.GRAPH,
     query_serializer_class=FlowImportJobQuerySerializer,
+    has_sync_import=True,
 )
 COLLECTION_IMPORT_JOBS_ROUTE = ImportJobRoute(
     path="/api/source-collections/import-jobs/",
     entity_type=EntityType.SOURCE_COLLECTION,
     query_serializer_class=CollectionImportJobQuerySerializer,
+    has_sync_import=False,
 )
 AGENT_DEFINITION_IMPORT_JOBS_ROUTE = ImportJobRoute(
     path="/api/agent-definitions/import-jobs/",
     entity_type=EntityType.AGENT_DEFINITION,
     query_serializer_class=AgentDefinitionImportJobQuerySerializer,
+    has_sync_import=True,
 )
 IMPORT_JOB_ROUTES = (
     FLOW_IMPORT_JOBS_ROUTE,
@@ -167,7 +172,7 @@ async def _serve_import_upload(route: ImportJobRoute, scope, receive, send) -> N
             # The storage uploads' slots: 429 past the organization's share, 503 when none frees up.
             async with (
                 get_upload_admission().admit(admission.org_id),
-                _received_archive(receive) as archive_path,
+                _received_archive(receive, route) as archive_path,
             ):
                 try:
                     with storage_errors_as_unavailable():
@@ -235,7 +240,7 @@ def _admit(scope, route: ImportJobRoute) -> _Admission:
 
 
 @asynccontextmanager
-async def _received_archive(receive):
+async def _received_archive(receive, route: ImportJobRoute):
     """Write the request body to a temporary file and give its path; delete it afterwards.
 
     Raises:
@@ -248,7 +253,7 @@ async def _received_archive(receive):
     file = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)  # noqa: SIM115
     try:
         try:
-            await _write_body(receive, file)
+            await _write_body(receive, file, route)
         finally:
             file.close()
         yield file.name
@@ -256,7 +261,7 @@ async def _received_archive(receive):
         os.unlink(file.name)
 
 
-async def _write_body(receive, file) -> None:
+async def _write_body(receive, file, route: ImportJobRoute) -> None:
     max_size = settings.MAX_KNOWLEDGE_ARCHIVE_SIZE
     received = 0
     head = b""
@@ -268,17 +273,21 @@ async def _write_body(receive, file) -> None:
         if len(head) < _ZIP_HEAD_SIZE:
             head += chunk[: _ZIP_HEAD_SIZE - len(head)]
             if len(head) == _ZIP_HEAD_SIZE:
-                _assert_zip(head)
+                _assert_zip(head, route)
         await asyncio.to_thread(file.write, chunk)
     if len(head) < _ZIP_HEAD_SIZE:
-        _assert_zip(head)
+        _assert_zip(head, route)
 
 
-def _assert_zip(head: bytes) -> None:
+def _assert_zip(head: bytes, route: ImportJobRoute) -> None:
     if detect_file_kind(head) != "zip":
+        hint = (
+            "Import a .json export with the import/ endpoint."
+            if route.has_sync_import
+            else "Import a .zip export."
+        )
         raise ImportArchiveRejectedError(
-            "invalid_archive",
-            "The body is not a zip archive. Import a .json export with the import/ endpoint.",
+            "invalid_archive", f"The body is not a zip archive. {hint}"
         )
 
 

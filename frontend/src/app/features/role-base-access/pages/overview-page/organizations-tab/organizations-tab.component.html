@@ -1,5 +1,6 @@
 <div class="toolbar">
     <app-search
+        data-test="organizations-search-input"
         placeholder="Search by name..."
         [width]="'200px'"
         [(searchTerm)]="searchTerm"
@@ -14,6 +15,7 @@
                 #mainAction
                 type="primary"
                 leftIcon="plus"
+                data-test="organizations-create-button"
                 (click)="onCreateOrganization()"
             >
                 Create organization</app-button
@@ -118,6 +120,11 @@
                     tooltip="Edit organization"
                     (triggered)="onEditOrganization(row)"
                 />
+            } @else {
+                <app-view-button
+                    tooltip="View allowed models"
+                    (triggered)="onViewAllowedModels(row)"
+                />
             }
             @if (showReactivateOrg(row)) {
                 <app-activate-button
@@ -128,12 +135,14 @@
             @if (showDeactivateOrg(row)) {
                 <app-stop-button
                     variant="pause"
+                    data-test="organizations-deactivate-button"
                     tooltip="Deactivate organization"
                     (triggered)="onDeactivateOrganization(row)"
                 />
             }
             @if (isSuperadmin) {
                 <app-delete-button
+                    data-test="organizations-delete-button"
                     tooltip="Delete organization"
                     (triggered)="onDeleteOrganization(row)"
                 />

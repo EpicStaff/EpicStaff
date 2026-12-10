@@ -10,24 +10,14 @@ from tables.models import Graph, PythonCode, Secret, WebhookTrigger
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.python_models import PythonCodeTool
 from tables.services.copy_services.helpers import copy_python_code
-from tables.models.webhook_models import NgrokWebhookConfig, WebhookTriggerAuthKind
+from tables.models.webhook_models import WebhookTriggerAuthKind
 from tables.services.secrets import secret_service
 from tables.services.secrets.secret_use_service import SecretActor
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.api_tests.test_secret_use_fk_fields import (  # noqa: F401  -- fixtures
-    GATED,
-    GATED_6B,
-    elevenlabs_config_pointing_at_secret_a,
-    embedding_config_pointing_at_secret_a,
-    gemini_config_pointing_at_secret_a,
     mcp_tool_pointing_at_secret_a,
-    openai_realtime_config_pointing_at_secret_a,
-    realtime_config_pointing_at_secret_a,
-    realtime_transcription_config_pointing_at_secret_a,
     secret_b,
-    system_one_config_pointing_at_secret_a,
     telegram_trigger_node_pointing_at_secret_a,
-    twilio_channel_pointing_at_secret_a,
 )
 
 REGISTER = "tables.signals.webhook_signals.WebhookTriggerService.register_webhooks"
@@ -37,7 +27,7 @@ TRIGGER_SECRET_TEXT = "trigger-secret-value-for-tests-0123456789"
 
 
 @pytest.fixture(autouse=True)
-def _no_tunnel_calls():
+def _no_config_publish():
     with patch(REGISTER, return_value=True):
         yield
 
@@ -48,7 +38,19 @@ def _bin(secret):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("endpoint,field,fixture_name", GATED + GATED_6B)
+# The binned-but-unchanged rule lives in one shared field; one row per kind of owner.
+@pytest.mark.parametrize(
+    "endpoint,field,fixture_name",
+    [
+        ("/api/llm-configs/", "api_key_secret_id", "llm_config_pointing_at_secret_a"),
+        ("/api/mcp-tools/", "auth_secret_id", "mcp_tool_pointing_at_secret_a"),
+        (
+            "/api/telegram-trigger-nodes/",
+            "telegram_bot_api_key_secret_id",
+            "telegram_trigger_node_pointing_at_secret_a",
+        ),
+    ],
+)
 def test_an_unchanged_binned_secret_is_kept_without_use_permission(
     request, no_use_client_6b, endpoint, field, fixture_name, secret_a
 ):
@@ -80,25 +82,6 @@ def test_a_new_link_to_a_binned_secret_is_refused(
     assert "Invalid pk" in str(response.content)
     llm_config_pointing_at_secret_a.refresh_from_db()
     assert llm_config_pointing_at_secret_a.api_key_secret_id != secret_b.id
-
-
-@pytest.mark.django_db
-def test_a_twilio_channel_keeps_its_binned_trigger(
-    no_use_client_6b, twilio_channel_pointing_at_secret_a, default_org
-):
-    channel = twilio_channel_pointing_at_secret_a
-    trigger = WebhookTrigger.objects.create(org=default_org, path="calls", provider_type="ngrok")
-    channel.webhook_trigger = trigger
-    channel.save()
-    trigger.delete()
-
-    response = no_use_client_6b.patch(
-        f"/api/twilio-channels/{channel.pk}/", {"webhook_trigger": trigger.id}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    channel.refresh_from_db()
-    assert channel.webhook_trigger_id == trigger.id
 
 
 def _python_node(graph, secrets):
@@ -193,7 +176,7 @@ def test_python_node_cannot_add_a_binned_secret(use_client_6b, default_org, secr
 
 
 @pytest.mark.django_db
-def test_trigger_settings_keep_binned_auth_and_tunnel_secrets(
+def test_trigger_settings_keep_a_binned_auth_secret(
     django_user_model, default_org
 ):
     from tests.api_tests.role_grant_clients import client_with_grants
@@ -210,29 +193,22 @@ def test_trigger_settings_keep_binned_auth_and_tunnel_secrets(
             ),
         },
     )
-    tunnel_secret = secret_service.create(text="ngrok-token", org=default_org, name="tunnel")
     auth_secret = secret_service.create(text=TRIGGER_SECRET_TEXT, org=default_org, name="auth")
-    trigger = WebhookTrigger.objects.create(org=default_org, path="orders", provider_type="ngrok")
-    NgrokWebhookConfig.objects.create(trigger=trigger, name="tunnel", auth_token_secret=tunnel_secret)
+    trigger = WebhookTrigger.objects.create(org=default_org, path="orders")
     WebhookTriggerService().set_trigger_auth_secret(
         trigger, auth_secret, kind=WebhookTriggerAuthKind.WEBHOOK
     )
-    _bin(tunnel_secret)
     _bin(auth_secret)
 
     response = client.patch(
         f"/api/webhook-triggers/{trigger.id}/",
-        {
-            "auth_secret_id": auth_secret.id,
-            "ngrok_config": {"name": "tunnel", "auth_token_secret_id": tunnel_secret.id},
-        },
+        {"auth_secret_id": auth_secret.id},
         format="json",
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
     trigger.refresh_from_db()
     assert trigger.auth.secret_id == auth_secret.id
-    assert NgrokWebhookConfig.objects.get(trigger=trigger).auth_token_secret_id == tunnel_secret.id
 
 
 @pytest.mark.django_db

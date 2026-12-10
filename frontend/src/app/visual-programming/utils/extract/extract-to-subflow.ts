@@ -1,6 +1,7 @@
 import { NodeType } from '@shared/models';
 import { generateUuid } from '@shared/utils';
 
+import { resetAgentTaskIds } from '../../core/helpers/agent-task-ids.util';
 import { generatePortsForNode, parsePortId } from '../../core/helpers/helpers';
 import { getDefaultNodeSize } from '../../core/helpers/node-size.util';
 import { ConnectionModel } from '../../core/models/connection.model';
@@ -131,6 +132,7 @@ function cloneNodesWithFreshIds(nodes: NodeModel[], oldIdToNewId: Map<string, st
         if (isDecisionTableType(node.type) && clonedData) {
             remapDecisionTableNodeRefs(clonedData, oldIdToNewId);
         }
+        resetAgentTaskIds(node.type, clonedData);
 
         const clonedInputMap = node.input_map ? JSON.parse(JSON.stringify(node.input_map)) : {};
         const newPorts = generatePortsForNode(newId, node.type, clonedData);
@@ -607,6 +609,7 @@ function createSubGraphNode(
         ports,
         input_map: inputMap,
         output_variable_path: 'variables',
+        separate_session: false,
         size: getDefaultNodeSize(NodeType.SUBGRAPH),
     };
 }

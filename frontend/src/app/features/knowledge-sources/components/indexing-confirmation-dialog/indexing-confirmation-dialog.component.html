@@ -1,5 +1,6 @@
 <div
     class="dialog"
+    data-test="indexing-confirm-dialog"
     [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.confirmIndexingDialog"
     (appEnterSubmit)="onConfirm()"
 >
@@ -148,6 +149,7 @@
         </app-button>
         <app-button
             type="primary"
+            data-test="indexing-confirm-dialog-confirm-button"
             [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.confirmIndexingStartButton"
             (click)="onConfirm()"
         >

@@ -69,60 +69,36 @@ class TestGraphVersionListOrdering:
             oldest.id,
         ]
 
-    def test_versions_with_identical_created_at_are_ordered_by_id_descending(
-        self, acme_client, acme_graph
+    @pytest.mark.parametrize(
+        ("route", "includes_binned"),
+        [("graph-versions-list", False), ("graph-versions-all", True)],
+        ids=["list", "all"],
+    )
+    def test_tied_created_at_pages_in_id_descending_order_without_repeats(
+        self, acme_client, acme_graph, route, includes_binned
     ):
         shared_created_at = timezone.now()
         tied_versions = [
             _create_version(acme_graph, f"tied-{index}", shared_created_at)
             for index in range(TIED_VERSION_COUNT)
         ]
-        expected_ids = sorted((version.id for version in tied_versions), reverse=True)
-        url = reverse("graph-versions-list")
-
-        first_walk_ids = _all_pages_ids(acme_client, url, graph_id=acme_graph.id)
-        second_walk_ids = _all_pages_ids(acme_client, url, graph_id=acme_graph.id)
-
-        assert first_walk_ids == second_walk_ids == expected_ids
-        assert len(first_walk_ids) == len(set(first_walk_ids))
-
-    def test_pages_cover_every_version_exactly_once_with_mixed_timestamps(
-        self, acme_client, acme_graph
-    ):
-        now = timezone.now()
-        newer_tied = [_create_version(acme_graph, f"newer-{index}", now) for index in range(3)]
-        older_tied = [
-            _create_version(acme_graph, f"older-{index}", now - timedelta(minutes=5))
-            for index in range(3)
-        ]
-        expected_ids = [
-            *sorted((version.id for version in newer_tied), reverse=True),
-            *sorted((version.id for version in older_tied), reverse=True),
-        ]
-
-        collected_ids = _all_pages_ids(
-            acme_client, reverse("graph-versions-list"), graph_id=acme_graph.id
-        )
-
-        assert collected_ids == expected_ids
-
-    def test_all_action_uses_the_same_order_including_soft_deleted(
-        self, acme_client, acme_graph
-    ):
-        shared_created_at = timezone.now()
-        tied_versions = [
-            _create_version(acme_graph, f"all-{index}", shared_created_at) for index in range(4)
-        ]
-        GraphVersion.all_objects.filter(pk=tied_versions[1].pk).update(
+        binned = tied_versions[1]
+        GraphVersion.all_objects.filter(pk=binned.pk).update(
             active=False, soft_deleted_at=timezone.now()
         )
-        expected_ids = sorted((version.id for version in tied_versions), reverse=True)
-
-        collected_ids = _all_pages_ids(
-            acme_client, reverse("graph-versions-all"), graph_id=acme_graph.id
+        expected_ids = sorted(
+            (
+                version.id
+                for version in tied_versions
+                if includes_binned or version.id != binned.id
+            ),
+            reverse=True,
         )
 
-        assert collected_ids == expected_ids
+        first_walk_ids = _all_pages_ids(acme_client, reverse(route), graph_id=acme_graph.id)
+        second_walk_ids = _all_pages_ids(acme_client, reverse(route), graph_id=acme_graph.id)
+
+        assert first_walk_ids == second_walk_ids == expected_ids
 
     def test_list_excludes_other_organization_versions(self, acme_client, acme_graph, beta):
         shared_created_at = timezone.now()

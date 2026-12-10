@@ -49,11 +49,15 @@ from shared.models.tools import (
     PythonCodeToolData,
 )
 from tests.cancellation import never_cancelled
-from tests.secret_sealing import agent_cryptographer
+from tests.secret_sealing import agent_cryptographer, seal
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _ignore_secret(value: str) -> None:
+    pass
 
 
 def _llm() -> LLMData:
@@ -211,7 +215,7 @@ async def test_python_tool_ref_resolves_to_registry():
     tool = _base_tool("python-code-tool:1", _python_tool_data())
     request = _request([agent], tools=[tool])
 
-    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     names = {spec.name for spec in resolved.tools.tool_specs()}
     assert "my_tool" in names
@@ -222,7 +226,7 @@ async def test_mcp_tool_ref_resolves_to_registry():
     tool = _base_tool("mcp-tool:4", _mcp_tool_data("mcp_tool"))
     request = _request([agent], tools=[tool])
 
-    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     names = {spec.name for spec in resolved.tools.tool_specs()}
     assert "mcp_tool" in names
@@ -235,7 +239,7 @@ async def test_two_mcp_tools_with_one_server_tool_name_each_reach_their_own_serv
     agent = _agent_spec(tool_refs=["mcp-tool:4", "mcp-tool:12"])
     request = _request([agent], tools=[_base_tool("mcp-tool:4", first), _base_tool("mcp-tool:12", second)])
 
-    resolved = await _resolver(gateway).resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver(gateway).resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     assert {"echo", "echo-b"} <= {spec.name for spec in resolved.tools.tool_specs()}
     await resolved.tools.execute("echo", {"text": "a"})
@@ -272,7 +276,7 @@ async def test_mcp_tool_schema_reaches_the_model_cleaned():
     agent = _agent_spec(tool_refs=["mcp-tool:4"])
     request = _request([agent], tools=[_base_tool("mcp-tool:4", _mcp_tool_data("mcp_tool"))])
 
-    resolved = await _resolver(gateway).resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver(gateway).resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     spec = next(spec for spec in resolved.tools.tool_specs() if spec.name == "mcp_tool")
     assert spec.parameters_schema == {
@@ -284,12 +288,62 @@ async def test_mcp_tool_schema_reaches_the_model_cleaned():
     assert spec.description == "[external MCP tool description] Searches the web."
 
 
+@pytest.mark.parametrize(
+    ("transport", "auth", "expected"),
+    [
+        pytest.param(
+            "http://agent:p%40ss-word@localhost/sse", "mcp-token", ["mcp-token", "p@ss-word"], id="both"
+        ),
+        pytest.param("http://localhost/sse", "mcp-token", ["mcp-token"], id="auth-only"),
+        pytest.param("http://agent:p%40ss-word@localhost/sse", None, ["p@ss-word"], id="password-only"),
+        pytest.param(
+            "http://tok-123@localhost/sse", "mcp-token", ["mcp-token", "tok-123"], id="token-as-user"
+        ),
+        pytest.param("http://localhost/sse", None, [], id="none"),
+    ],
+)
+async def test_the_run_learns_the_plaintext_credentials_of_its_mcp_tools(transport, auth, expected):
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    client.list_tools = AsyncMock(return_value=[Tool(name="mcp_tool", input_schema={"type": "object"})])
+    factory = MagicMock(spec=FastMCPClientFactory)
+    factory.create.return_value = client
+    gateway = McpToolGateway(factory, agent_cryptographer(), describe_cache_ttl_s=300)
+    data = McpToolData(transport=transport, tool_name="mcp_tool", auth=seal(auth) if auth else None)
+    agent = _agent_spec(tool_refs=["mcp-tool:4"])
+    request = _request([agent], tools=[_base_tool("mcp-tool:4", data)])
+    registered: list[str] = []
+
+    await _resolver(gateway).resolve(
+        agent, request, is_cancelled=never_cancelled, register_secret=registered.append
+    )
+
+    assert registered == expected
+
+
+async def test_mcp_credentials_are_registered_even_when_describe_fails():
+    gateway = _fake_gateway(raise_error=McpToolError("server down"))
+    gateway.secret_values.return_value = ["mcp-token"]
+    agent = _agent_spec(tool_refs=["mcp-tool:7"])
+    tool = _base_tool("mcp-tool:7", _mcp_tool_data("some_tool"))
+    request = _request([agent], tools=[tool])
+    registered: list[str] = []
+
+    with pytest.raises(McpToolError, match="server down"):
+        await _resolver(gateway).resolve(
+            agent, request, is_cancelled=never_cancelled, register_secret=registered.append
+        )
+
+    assert registered == ["mcp-token"]
+
+
 async def test_unknown_tool_ref_raises():
     agent = _agent_spec(tool_refs=["python-code-tool:99"])
     request = _request([agent], tools=[])
 
     with pytest.raises(UnknownToolRefError, match="python-code-tool:99"):
-        await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+        await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
 
 async def test_unsupported_tool_prefix_raises_agent_service_error():
@@ -308,7 +362,7 @@ async def test_unsupported_tool_prefix_raises_agent_service_error():
     request = _request([agent], tools=[tool])
 
     with pytest.raises(AgentServiceError, match="not supported"):
-        await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+        await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
 
 async def test_mcp_gateway_failure_raises_mcp_tool_error():
@@ -319,7 +373,7 @@ async def test_mcp_gateway_failure_raises_mcp_tool_error():
     request = _request([agent], tools=[tool])
 
     with pytest.raises(McpToolError, match="server down"):
-        await _resolver(gateway).resolve(agent, request, is_cancelled=never_cancelled)
+        await _resolver(gateway).resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
 
 # ---------------------------------------------------------------------------
@@ -332,7 +386,7 @@ async def test_collection_ref_registers_knowledge_tools():
     agent = _agent_spec(collection_refs=["collection:7"])
     request = _request([agent], collections=[collection])
 
-    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     names = {spec.name for spec in resolved.tools.tool_specs()}
     assert any("_naive" in n for n in names)
@@ -351,7 +405,7 @@ async def test_collection_ref_multi_entry_fan_out():
     agent = _agent_spec(collection_refs=["collection:7"])
     request = _request([agent], collections=[collection])
 
-    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     names = {spec.name for spec in resolved.tools.tool_specs()}
     assert any("_naive" in n for n in names)
@@ -364,7 +418,7 @@ async def test_unknown_collection_ref_raises():
     request = _request([agent], collections=[])
 
     with pytest.raises(UnknownCollectionRefError, match="collection:99"):
-        await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+        await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
 
 # ---------------------------------------------------------------------------
@@ -377,7 +431,7 @@ async def test_s3_ref_produces_single_system_attachment():
     agent = _agent_spec(s3_refs=[88])
     request = _request([agent], s3_files=[s3])
 
-    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     assert len(resolved.attachments) == 1
     attachment = resolved.attachments[0]
@@ -390,7 +444,7 @@ async def test_no_s3_refs_produces_no_attachments():
     agent = _agent_spec(s3_refs=[])
     request = _request([agent], s3_files=[])
 
-    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     assert resolved.attachments == []
     assert resolved.context.attachments == []
@@ -401,7 +455,7 @@ async def test_unknown_s3_ref_raises():
     request = _request([agent], s3_files=[])
 
     with pytest.raises(UnknownS3RefError, match="999"):
-        await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+        await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
 
 # ---------------------------------------------------------------------------
@@ -418,8 +472,8 @@ async def test_two_agents_share_pool_each_gets_own_registry():
     request = _request([agent_a, agent_b], tools=[tool])
 
     resolver = _resolver()
-    resolved_a = await resolver.resolve(agent_a, request, is_cancelled=never_cancelled)
-    resolved_b = await resolver.resolve(agent_b, request, is_cancelled=never_cancelled)
+    resolved_a = await resolver.resolve(agent_a, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
+    resolved_b = await resolver.resolve(agent_b, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     names_a = {spec.name for spec in resolved_a.tools.tool_specs()}
     names_b = {spec.name for spec in resolved_b.tools.tool_specs()}
@@ -437,7 +491,7 @@ async def test_resolved_agent_carries_correct_agent_id():
     agent = _agent_spec(agent_id=42)
     request = _request([agent])
 
-    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     assert resolved.agent_id == 42
 
@@ -447,7 +501,7 @@ async def test_resolved_agent_context_has_empty_messages():
     agent = _agent_spec()
     request = _request([agent])
 
-    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     assert resolved.context.messages == []
 
@@ -465,7 +519,7 @@ async def test_knowledge_sink_threaded_to_registry_builder():
     request = _request([agent], collections=[collection])
     sink = MagicMock()
 
-    await _resolver().resolve(agent, request, knowledge_sink=sink, is_cancelled=never_cancelled)
+    await _resolver().resolve(agent, request, knowledge_sink=sink, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     sink.register_knowledge_tool.assert_called_once_with("search_test_knowledge_base_naive")
 
@@ -474,6 +528,6 @@ async def test_resolve_without_knowledge_sink_still_works():
     agent = _agent_spec()
     request = _request([agent])
 
-    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled)
+    resolved = await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
     assert resolved.agent_id == agent.id

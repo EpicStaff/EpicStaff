@@ -49,6 +49,7 @@ const MAC_KEY_GAP = '\u2009';
                             <button
                                 type="button"
                                 class="menu-item"
+                                [attr.data-test]="'add-node-' + block.type"
                                 [attr.data-tour]="
                                     block.type === NodeType.PYTHON ? createFlowTourAnchors.pythonNodeMenuItem : null
                                 "

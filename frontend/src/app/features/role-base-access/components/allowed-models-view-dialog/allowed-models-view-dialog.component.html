@@ -1,0 +1,107 @@
+<div class="dialog">
+    <div class="header">
+        <h2
+            class="title text-h3"
+            [id]="titleId"
+        >
+            Allowed models — {{ data.organizationName }}
+        </h2>
+        <button
+            class="close"
+            type="button"
+            aria-label="Close dialog"
+            matTooltip="Close"
+            matTooltipPosition="above"
+            (click)="close()"
+        >
+            <app-svg-icon
+                icon="x"
+                size="1.25rem"
+            />
+        </button>
+    </div>
+
+    <div class="tabs">
+        @for (tab of tabs; track tab.kind) {
+            <app-tab-button
+                [active]="tab.kind === activeKind()"
+                (action)="selectKind(tab.kind)"
+            >
+                {{ tab.label }}
+            </app-tab-button>
+        }
+    </div>
+
+    <div class="content">
+        @if (policy(); as loadedPolicy) {
+            <p class="custom-models text-body">
+                Custom models: {{ loadedPolicy.custom_models_allowed ? 'Allowed' : 'Not allowed' }}
+            </p>
+        }
+
+        @let currentView = view();
+        @switch (currentView.state) {
+            @case ('loading') {
+                <app-loading-spinner
+                    class="status"
+                    size="sm"
+                />
+            }
+            @case ('failed') {
+                <p
+                    class="status text-body-small"
+                    role="alert"
+                >
+                    Allowed models could not be loaded.
+                </p>
+            }
+            @case ('all') {
+                <p class="status text-body">All catalog models</p>
+            }
+            @case ('groups') {
+                <div class="groups">
+                    @for (group of currentView.groups; track group.provider) {
+                        <div class="group">
+                            <button
+                                type="button"
+                                class="group__header"
+                                [attr.aria-expanded]="group.expanded"
+                                [attr.aria-controls]="group.expanded ? group.listId : null"
+                                (click)="toggleGroup(group.provider)"
+                            >
+                                <app-svg-icon
+                                    class="group__chevron"
+                                    [icon]="group.expanded ? 'chevron-down' : 'chevron-right'"
+                                    size="14px"
+                                />
+                                <app-svg-icon
+                                    class="group__icon"
+                                    [class.group__icon--tinted]="group.isTinted"
+                                    [icon]="group.icon"
+                                    size="14px"
+                                />
+                                <span class="group__label"
+                                    >{{ group.label }}
+                                    <span class="group__count">({{ group.models.length }})</span></span
+                                >
+                            </button>
+
+                            @if (group.expanded) {
+                                <ul
+                                    class="group__models"
+                                    [id]="group.listId"
+                                >
+                                    @for (model of group.models; track model) {
+                                        <li class="model text-body-small-large">{{ model }}</li>
+                                    }
+                                </ul>
+                            }
+                        </div>
+                    } @empty {
+                        <p class="groups__empty text-body">{{ activeTab().emptyText }}</p>
+                    }
+                </div>
+            }
+        }
+    </div>
+</div>

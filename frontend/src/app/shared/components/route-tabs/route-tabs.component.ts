@@ -10,7 +10,7 @@ import {
     input,
     viewChild,
 } from '@angular/core';
-import { RouterLink, RouterLinkActive } from '@angular/router';
+import { QueryParamsHandling, RouterLink, RouterLinkActive } from '@angular/router';
 
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { RouteTab } from './route-tabs.interface';
@@ -30,6 +30,7 @@ export class RouteTabsComponent {
      * them, the active tab scrolled into view. For a page whose tabs outgrow narrow widths (Settings).
      */
     readonly scrollable = input(false, { transform: booleanAttribute });
+    readonly queryParamsHandling = input<QueryParamsHandling | null>(null);
 
     private readonly strip = viewChild.required<ElementRef<HTMLElement>>('strip');
 

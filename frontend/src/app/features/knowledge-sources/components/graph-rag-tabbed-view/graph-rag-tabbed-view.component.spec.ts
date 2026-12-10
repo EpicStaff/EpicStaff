@@ -1,110 +1,87 @@
-import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component } from '@angular/core';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 
-import { ConfigService } from '../../../../services/config';
 import { IndexingUsage } from '../../models/base-rag.model';
-import { CreateCollectionDtoResponse } from '../../models/collection.model';
+import { CollectionStatus, CreateCollectionDtoResponse } from '../../models/collection.model';
+import { CollectionDetailsGraphRag } from '../../models/graph-rag.model';
+import { CollectionsApiService } from '../../services/collections-api.service';
 import { CollectionsStorageService } from '../../services/collections-storage.service';
-import { GraphRagLinkPairsStorageService } from '../../services/graph-rag-link-pairs-storage.service';
 import { GraphRagTabbedViewComponent } from './graph-rag-tabbed-view.component';
 
-const API_URL = 'http://api.test/api/';
-const RAG_ID = 42;
+const RAG_ID = 5;
 
-// jsdom has no ResizeObserver; shared overflow-tooltip directives only need it to exist.
-class ResizeObserverStub {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-}
+const GRAPH_RAG: CollectionDetailsGraphRag = {
+    embedder_id: '2',
+    embedder_name: 'Large embedder',
+    llm_name: 'GPT config',
+    is_ready_for_indexing: true,
+    message: null,
+    rag_id: RAG_ID,
+    rag_type: 'graph',
+    require_reindexing: false,
+    reindex_reason: {},
+    status: 'completed',
+    processing_document_ids: [],
+    indexing_usage: {},
+    indexed_at: null,
+    created_at: '2026-03-12T13:28:23Z',
+    updated_at: '2026-03-12T13:28:23Z',
+};
 
-/** Only the fields `getRagIndexingUsage` reads are meaningful; the rest keeps the cache code happy. */
-function buildCollection(indexingUsage: IndexingUsage): CreateCollectionDtoResponse {
-    return {
-        collection_id: 1,
-        collection_name: 'Collection',
-        description: null,
-        document_count: 1,
-        created_at: '2026-01-01T00:00:00Z',
-        updated_at: '2026-01-01T00:00:00Z',
-        rag_configurations: [{ rag_id: RAG_ID, rag_type: 'graph', indexing_usage: indexingUsage }],
-    } as unknown as CreateCollectionDtoResponse;
-}
+const COLLECTION: CreateCollectionDtoResponse = {
+    collection_id: 7,
+    collection_name: 'CoreStack',
+    description: null,
+    status: CollectionStatus.COMPLETED,
+    document_count: 1,
+    rag_configurations: [],
+    created_at: '2026-03-12T13:28:23Z',
+    updated_at: '2026-03-12T13:28:23Z',
+    created_by: null,
+    last_edited_by: null,
+    last_edited_at: '2026-03-12T13:28:23Z',
+};
 
-@Component({
-    template: `<app-graph-rag-tabbed-view [ragId]="ragId">
-        <p class="projected">Config content</p>
-    </app-graph-rag-tabbed-view>`,
-    imports: [GraphRagTabbedViewComponent],
-})
-class TestHostComponent {
-    readonly ragId = RAG_ID;
+const FAILED_RUN_USAGE: IndexingUsage = {
+    last_run: {
+        embedding_tokens: 120,
+        llm_input_tokens: 900,
+        llm_output_tokens: 0,
+        cost_usd: 0.01,
+        completed_at: '2026-03-12T14:00:00Z',
+    },
+    total: { embedding_tokens: 120, llm_input_tokens: 900, llm_output_tokens: 0, cost_usd: 0.01 },
+};
+
+function renderWithGraphRag(indexedAt: string | null, indexingUsage: IndexingUsage) {
+    TestBed.configureTestingModule({ providers: [{ provide: CollectionsApiService, useValue: {} }] });
+    TestBed.inject(CollectionsStorageService).updateOrCreateCollectionInCache({
+        ...COLLECTION,
+        rag_configurations: [{ ...GRAPH_RAG, indexed_at: indexedAt, indexing_usage: indexingUsage }],
+    });
+    const fixture = TestBed.createComponent(GraphRagTabbedViewComponent);
+    fixture.componentRef.setInput('ragId', RAG_ID);
+    fixture.detectChanges();
+    return fixture;
 }
 
 describe('GraphRagTabbedViewComponent', () => {
-    let fixture: ComponentFixture<TestHostComponent>;
-    let httpMock: HttpTestingController;
+    it.each<[string, string | null, IndexingUsage, boolean]>([
+        ['an imported RAG: indexed, no usage recorded', '2026-03-12T14:00:00Z', {}, true],
+        ['a RAG never indexed', null, {}, false],
+        ['a RAG whose run failed before producing a graph', null, FAILED_RUN_USAGE, false],
+    ])('opens the graph tabs only for an indexed RAG: %s', (_case, indexedAt, indexingUsage, tabsEnabled) => {
+        const fixture = renderWithGraphRag(indexedAt, indexingUsage);
 
-    function tabButton(label: string): HTMLButtonElement {
-        const buttons = Array.from(
-            (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button.tab-btn')
-        );
-        return buttons.find((button) => button.textContent?.includes(label))!;
-    }
-
-    function query(selector: string): Element | null {
-        return (fixture.nativeElement as HTMLElement).querySelector(selector);
-    }
-
-    function render(indexingUsage: IndexingUsage | null): void {
-        if (indexingUsage) {
-            TestBed.inject(CollectionsStorageService).updateOrCreateCollectionInCache(buildCollection(indexingUsage));
+        for (const tab of ['graph-rag-tab-visualization', 'graph-rag-tab-data-tables']) {
+            const tabElement = fixture.debugElement.query(By.css(`[data-test="${tab}"]`));
+            const button: HTMLButtonElement = tabElement.nativeElement.querySelector('button');
+            expect({ tab, disabled: button.disabled }).toEqual({ tab, disabled: !tabsEnabled });
+            expect({ tab, tooltipShown: !tabElement.injector.get(MatTooltip).disabled }).toEqual({
+                tab,
+                tooltipShown: !tabsEnabled,
+            });
         }
-        TestBed.inject(GraphRagLinkPairsStorageService).resetForTesting();
-        fixture = TestBed.createComponent(TestHostComponent);
-        httpMock = TestBed.inject(HttpTestingController);
-        fixture.detectChanges();
-    }
-
-    beforeEach(async () => {
-        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        await TestBed.configureTestingModule({
-            imports: [TestHostComponent],
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: API_URL } },
-            ],
-        }).compileComponents();
-    });
-
-    afterEach(() => {
-        httpMock.verify();
-        vi.unstubAllGlobals();
-    });
-
-    it('disables the graph tabs and shows the configuration before indexing has run', () => {
-        render(null);
-
-        expect(tabButton('Graph Visualization').disabled).toBe(true);
-        expect(tabButton('Data Tables').disabled).toBe(true);
-        expect(query('.projected')).not.toBeNull();
-    });
-
-    it('renders the data tables when the Data Tables tab is clicked after indexing', () => {
-        render({ total: { embedding_tokens: 10, llm_input_tokens: 5, llm_output_tokens: 5, cost_usd: 0.01 } });
-        expect(tabButton('Data Tables').disabled).toBe(false);
-
-        tabButton('Data Tables').click();
-        fixture.detectChanges();
-
-        expect(query('app-graph-rag-data-tables')).not.toBeNull();
-        expect(query('app-graph-rag-visualization')).toBeNull();
-        expect(query('.projected')).toBeNull();
-        // The data tables start loading their summary and the link-pairs matrix as soon as they render.
-        httpMock.expectOne(`${API_URL}graph-rag/${RAG_ID}/table-summary/`);
-        httpMock.expectOne(`${API_URL}graph-rag/table-link-pairs/`);
     });
 });

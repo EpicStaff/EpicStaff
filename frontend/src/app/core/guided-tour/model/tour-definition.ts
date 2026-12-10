@@ -56,6 +56,12 @@ export interface TourStep {
     readonly back?: TourBack;
     readonly buttons?: TourButtons;
     /**
+     * Side effect the step runs when the user presses Next, before the default advance behavior kicks in. Lets a step
+     * trigger an action that the declared `advance` then observes — e.g. blurring a form field so the request it starts
+     * eventually produces the `anchor-appears` anchor. A thrown error ends the run as stopped.
+     */
+    readonly beforeAdvance?: () => void;
+    /**
      * Synchronous, idempotent. Called by the engine when the step becomes the current step. Use sparingly — e.g.
      * toggle a "tour mode" flag on a store so a feature changes its behavior while the step is up. A throw ends the
      * run.
@@ -121,27 +127,33 @@ export type TourClickTiming = 'after-target' | 'before-target';
 export type TourAdvance =
     | { readonly kind: 'next' }
     | {
-          readonly kind: 'target-click';
-          readonly timing: TourClickTiming;
-          /**
-           * Anchor to watch for clicks. Defaults to the step's own `target.anchor`. Set when the step spotlights a
-           * container but only a specific child inside it should advance — e.g. a dialog highlighted as a whole whose
-           * one button is the real "go" action; without this override, clicks on the dialog's text would also advance.
-           */
-          readonly anchor?: string;
-      }
+        readonly kind: 'target-click';
+        readonly timing: TourClickTiming;
+        /**
+     * Anchor to watch for clicks. Defaults to the step's own `target.anchor`. Set when the step spotlights a
+     * container but only a specific child inside it should advance — e.g. a dialog highlighted as a whole whose
+     * one button is the real "go" action; without this override, clicks on the dialog's text would also advance.
+     */
+    readonly anchor?: string;
+}
     | {
-          readonly kind: 'anchor-appears';
-          readonly anchor: string;
-          /**
-           * Only treat the anchor as appearing when it goes from absent to present after the step shows. Default false,
-           * which also fires if the anchor is already in the document when the step starts — right for "if it's already
-           * done, skip this step". Set to true for steps the tour wants to stand on even when the condition is already
-           * met from an earlier visit or from state the user brought in (the user then advances by pressing Next, or by
-           * taking the action a second time).
-           */
-          readonly requireTransition?: boolean;
-      }
+    readonly kind: 'anchor-appears';
+    readonly anchor: string;
+    /**
+     * On entry, if the anchor is already in the DOM, ignore it and only emit on a later appearance. Paired with
+     * a Next button that falls through to plain moveOn, this lets a user back-navigate to a step whose advance
+     * anchor hasn't gone away without being bounced forward on arrival.
+     */
+    readonly skipIfAlreadyPresent?: boolean;
+    /**
+     * Only treat the anchor as appearing when it goes from absent to present after the step shows. Default false,
+     * which also fires if the anchor is already in the document when the step starts — right for "if it's already
+     * done, skip this step". Set to true for steps the tour wants to stand on even when the condition is already
+     * met from an earlier visit or from state the user brought in (the user then advances by pressing Next, or by
+     * taking the action a second time).
+     */
+    readonly requireTransition?: boolean;
+}
     | TourNavigationAdvance
     /**
      * Resolves to a step id when the user presses tour-side Next; the engine then jumps to that step. Validates the id

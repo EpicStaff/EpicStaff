@@ -32,7 +32,11 @@
                     class="user-avatar-lg"
                 />
                 <div class="user-info">
-                    <span class="user-name">{{ user.display_name }}</span>
+                    <span
+                        class="user-name"
+                        data-test="profile-display-name"
+                        >{{ user.display_name }}</span
+                    >
                     <span class="user-email">{{ user.email }}</span>
                 </div>
             </div>
@@ -45,6 +49,7 @@
                     Change password
                 </app-button>
                 <app-button
+                    data-test="profile-edit-button"
                     type="primary"
                     leftIcon="edit"
                     (click)="onProfileEdit()"

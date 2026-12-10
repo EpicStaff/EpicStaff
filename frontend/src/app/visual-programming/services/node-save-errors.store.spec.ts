@@ -5,7 +5,7 @@ import { NodeModel } from '../core/models/node.model';
 import { SaveFieldError } from '../utils/save/bulk-save-errors';
 import { NodeSaveErrorsStore } from './node-save-errors.store';
 
-const instructionsOfTask: SaveFieldError = {
+const nodeInstructions: SaveFieldError = {
     field: 'instructions',
     sentValue: 'Use {context._x}',
     messages: ['Refused.'],
@@ -24,54 +24,49 @@ const promptRow = (field: string): SaveFieldError => ({
     messages: [`${field} refused.`],
 });
 
-function node(type: NodeType): NodeModel {
-    return { id: 'node-1', type } as NodeModel;
-}
-
 describe('NodeSaveErrorsStore', () => {
-    let store: NodeSaveErrorsStore;
+    it("shows a refused field's messages only while it holds what was sent, told apart from a child row of the same field", () => {
+        const store = TestBed.inject(NodeSaveErrorsStore);
+        const nodeField: SaveFieldError = {
+            field: 'instructions',
+            sentValue: 'Use {context._x}',
+            messages: ['Refused.'],
+        };
+        const taskRow: SaveFieldError = {
+            field: 'instructions',
+            child: { list: 'tasks', key: 't-1', position: 0 },
+            sentValue: 'Say {topic!r}',
+            messages: ['Row refused.'],
+        };
+        store.setAll(new Map([['node-1', [nodeField, taskRow]]]));
+        const row = { list: 'tasks', key: 't-1' };
 
-    beforeEach(() => {
-        store = TestBed.inject(NodeSaveErrorsStore);
-    });
-
-    describe('the messages of one field', () => {
-        beforeEach(() => store.setAll(new Map([['node-1', [instructionsOfTask, taskRow('instructions')]]])));
-
-        it('are shown while the field holds what was sent, hidden once edited, and back if the edit is undone', () => {
-            expect(store.fieldMessages('node-1', 'instructions', 'Use {context._x}')).toEqual(['Refused.']);
-            expect(store.fieldMessages('node-1', 'instructions', 'Use {topic}')).toEqual([]);
-            expect(store.fieldMessages('node-1', 'instructions', 'Use {context._x}')).toEqual(['Refused.']);
-        });
-
-        it('of a child row are told apart from the node field of the same name, and from other rows', () => {
-            const row = { list: 'tasks', key: 't-1' };
-
-            expect(store.fieldMessages('node-1', 'instructions', 'Say {topic!r}', row)).toEqual([
-                'instructions refused.',
-            ]);
-            expect(store.fieldMessages('node-1', 'instructions', 'Say {topic!r}')).toEqual([]);
-            expect(store.fieldMessages('node-1', 'instructions', 'Say {topic!r}', { ...row, key: 't-2' })).toEqual([]);
-        });
+        expect(store.fieldMessages('node-1', 'instructions', 'Use {context._x}')).toEqual(['Refused.']);
+        expect(store.fieldMessages('node-1', 'instructions', 'Use {topic}')).toEqual([]);
+        expect(store.fieldMessages('node-1', 'instructions', 'Say {topic!r}', row)).toEqual(['Row refused.']);
+        expect(store.fieldMessages('node-1', 'instructions', 'Say {topic!r}')).toEqual([]);
+        expect(store.fieldMessages('node-1', 'instructions', 'Say {topic!r}', { ...row, key: 't-2' })).toEqual([]);
     });
 
     it.each([
-        [NodeType.TASK, [instructionsOfTask, inputMap], [inputMap]],
-        [NodeType.KNOWLEDGE_RETRIEVER, [{ ...instructionsOfTask, field: 'query' }, inputMap], [inputMap]],
+        [NodeType.TASK, [nodeInstructions, inputMap], [inputMap]],
+        [NodeType.KNOWLEDGE_RETRIEVER, [{ ...nodeInstructions, field: 'query' }, inputMap], [inputMap]],
         [NodeType.AGENT, [taskRow('instructions'), taskRow('name'), inputMap], [taskRow('name'), inputMap]],
         [
             NodeType.CLASSIFICATION_TABLE,
             [promptRow('prompt_text'), promptRow('input_map'), inputMap],
             [promptRow('prompt_text'), promptRow('input_map'), inputMap],
         ],
-        [NodeType.PYTHON, [instructionsOfTask, inputMap], [instructionsOfTask, inputMap]],
+        [NodeType.PYTHON, [nodeInstructions, inputMap], [nodeInstructions, inputMap]],
     ])('leaves out of the node-level list of a %s node only the field its panel shows', (type, errors, nodeLevel) => {
+        const store = TestBed.inject(NodeSaveErrorsStore);
         store.setAll(new Map([['node-1', errors]]));
 
-        expect(store.nodeLevelErrors(node(type))).toEqual(nodeLevel);
+        expect(store.nodeLevelErrors({ id: 'node-1', type } as NodeModel)).toEqual(nodeLevel);
     });
 
     it("replaces one node's errors on a one-node save, keeping the other nodes'", () => {
+        const store = TestBed.inject(NodeSaveErrorsStore);
         store.setAll(
             new Map([
                 ['node-1', [inputMap]],

@@ -12,8 +12,11 @@
 #   does not know, per kind), aliases (other names a database Provider row stores the
 #   provider under; each resolves to this provider in every catalog lookup),
 #   main_secret_argument (api_key; the LiteLLM argument the config's api_key_secret is
-#   sent as). The main secret is the config's api_key_secret and is not listed; any
-#   further secret field holds an epicstaff_secret(<name>) marker.
+#   sent as; never a connection field's argument or one EpicStaff fills itself),
+#   main_secret_label (Provider key) and main_secret_help_text (the generic
+#   provider-key text; what the config form calls and explains that secret). The main
+#   secret is the config's api_key_secret and is not listed; any further secret field
+#   holds an epicstaff_secret(<name>) marker.
 # connection_fields.<name>:  label and litellm_argument are required. Optional:
 #   value_type (text), control (text), required (false), secret (false), endpoint
 #   (false). endpoint marks a field that decides where requests, and the secrets they
@@ -21,6 +24,18 @@
 #   whose account is called. Changing one on a config that carries a secret needs
 #   secrets:USE, and a plugin credential may not set one. When unsure, mark it: a
 #   false positive only asks for a permission.
+# default_thinking.<base model name>:  whether the model thinks when no thinking setting
+#   is sent, which LiteLLM does not say. thinks_by_default is required. When true,
+#   default_effort (the effort it then thinks at) and thinking_type_to_turn_off are
+#   required too: the thinking.type a run sends for reasoning_effort "none" (between_tools
+#   or disabled), or null when thinking cannot be turned off, so "none" is not offered.
+#   Where LiteLLM does not list `thinking` for a model's provider, the catalog marks the
+#   model provider_accepts_thinking false and a run sends "none" as stored.
+#   An entry covers every catalog key holding its name after a separator and ending there
+#   or with a suffix that is not a number (us.anthropic.<name>, vertex_ai/<name>@default,
+#   azure_ai/<name>-fast), the longest name first; a dated snapshot (<name>-20260101)
+#   needs its own entry. build_model_catalog --check fails on a model of a listed provider
+#   that LiteLLM flags supports_adaptive_thinking and no entry covers.
 
 parameters:
   temperature:
@@ -381,7 +396,7 @@ providers:
       llm: [temperature, top_p, stop, max_tokens, presence_penalty, frequency_penalty]
   azure:
     label: Azure
-    kinds: [llm]
+    kinds: [llm, embedding]
     custom_models: true
     connection_fields:
       base_url: &required_base_url
@@ -409,9 +424,10 @@ providers:
         - logprobs
         - top_logprobs
         - reasoning_effort
+      embedding: []
   azure_ai:
     label: Azure AI
-    kinds: [llm]
+    kinds: [llm, embedding]
     connection_fields:
       base_url: *required_base_url
       api_version:
@@ -429,9 +445,10 @@ providers:
         - seed
         - logprobs
         - top_logprobs
+      embedding: []
   bedrock:
     label: Bedrock
-    kinds: [llm]
+    kinds: [llm, embedding]
     connection_fields:
       # Optional: only SigV4 signing reads it; a bearer api_key (the main secret) needs none.
       aws_access_key_id: &aws_access_key_id
@@ -457,6 +474,7 @@ providers:
       base_url: *base_url
     common_parameters:
       llm: [max_tokens]
+      embedding: []
   clarifai:
     label: Clarifai
     kinds: [llm]
@@ -500,11 +518,12 @@ providers:
       llm: *openai_compatible_parameters
   databricks:
     label: Databricks
-    kinds: [llm]
+    kinds: [llm, embedding]
     connection_fields:
       base_url: *required_base_url
     common_parameters:
       llm: [temperature, top_p, stop, max_tokens, reasoning_effort]
+      embedding: []
   deepinfra:
     label: DeepInfra
     kinds: [llm]
@@ -541,11 +560,12 @@ providers:
   fireworks_ai:
     label: Fireworks AI
     recommended: true
-    kinds: [llm]
+    kinds: [llm, embedding]
     connection_fields:
       base_url: *base_url
     common_parameters:
       llm: *openai_compatible_parameters
+      embedding: []
   friendliai:
     label: FriendliAI
     kinds: [llm]
@@ -598,21 +618,23 @@ providers:
       llm: *openai_compatible_parameters
   hosted_vllm:
     label: Hosted vLLM
-    kinds: [llm]
+    kinds: [llm, embedding]
     custom_models: true
     connection_fields:
       base_url: *required_base_url
     common_parameters:
       llm: *openai_compatible_reasoning_parameters
+      embedding: [dimensions]
   huggingface:
     label: Hugging Face
-    kinds: [llm]
+    kinds: [llm, embedding]
     # LiteLLM's bundled map has no models of this provider; it runs any typed name.
     custom_models: true
     connection_fields:
       base_url: *base_url
     common_parameters:
       llm: *openai_compatible_parameters
+      embedding: []
   hyperbolic:
     label: Hyperbolic
     kinds: [llm]
@@ -659,16 +681,21 @@ providers:
       llm: *openai_compatible_parameters
   nvidia_nim:
     label: NVIDIA NIM
-    kinds: [llm]
+    kinds: [llm, embedding]
     # LiteLLM's bundled map has no models of this provider; it runs any typed name.
     custom_models: true
     connection_fields:
       base_url: *base_url
     common_parameters:
       llm: [temperature, top_p, stop, max_tokens, presence_penalty, frequency_penalty, seed]
+      embedding: [dimensions]
   oci:
     label: OCI
-    kinds: [llm]
+    kinds: [llm, embedding]
+    # LiteLLM signs OCI requests with the PEM private key; it reads no api_key.
+    main_secret_argument: oci_key
+    main_secret_label: Private key
+    main_secret_help_text: "The stored secret that holds your OCI API signing key: the full PEM private key, including the BEGIN and END lines"
     connection_fields:
       oci_region:
         label: Region
@@ -705,14 +732,16 @@ providers:
         - seed
         - logprobs
         - reasoning_effort
+      embedding: [dimensions]
   ollama:
     label: Ollama
-    kinds: [llm]
+    kinds: [llm, embedding]
     custom_models: true
     connection_fields:
       base_url: *base_url
     common_parameters:
       llm: [temperature, top_p, stop, max_tokens, frequency_penalty, seed, reasoning_effort]
+      embedding: []
   openai:
     label: OpenAI
     recommended: true
@@ -726,20 +755,22 @@ providers:
       transcription: []
   openrouter:
     label: OpenRouter
-    kinds: [llm]
+    kinds: [llm, embedding]
     # LiteLLM's bundled map has no models of this provider; it runs any typed name.
     custom_models: true
     connection_fields:
       base_url: *base_url
     common_parameters:
       llm: *openai_compatible_parameters
+      embedding: [dimensions]
   perplexity:
     label: Perplexity
-    kinds: [llm]
+    kinds: [llm, embedding]
     connection_fields:
       base_url: *base_url
     common_parameters:
       llm: [temperature, top_p, max_tokens, presence_penalty, frequency_penalty]
+      embedding: [dimensions]
   petals:
     label: Petals
     kinds: [llm]
@@ -758,7 +789,10 @@ providers:
       llm: [temperature, top_p, stop, max_tokens, seed]
   sagemaker:
     label: AWS SageMaker
-    kinds: [llm]
+    kinds: [llm, embedding]
+    # LiteLLM's bundled map has no embedding models of this provider; it runs any typed name.
+    # custom_models covers every kind, so a typed LLM model name is accepted too.
+    custom_models: true
     aliases: [aws_sagemaker]
     connection_fields:
       aws_access_key_id: *aws_access_key_id
@@ -768,6 +802,7 @@ providers:
       base_url: *base_url
     common_parameters:
       llm: [temperature, top_p, stop, max_tokens]
+      embedding: []
   sambanova:
     label: SambaNova
     kinds: [llm]
@@ -816,13 +851,19 @@ providers:
       base_url: *base_url
     common_parameters:
       llm: *openai_compatible_reasoning_parameters
-  # Embedding-only provider that knowledge_new cannot run yet, so it has no kinds.
   voyage:
     label: Voyage
-    kinds: []
+    kinds: [embedding]
+    connection_fields:
+      base_url: *base_url
+    common_parameters:
+      embedding: [dimensions]
   watsonx:
     label: watsonx
-    kinds: [llm]
+    kinds: [llm, embedding]
+    # LiteLLM's bundled map has no embedding models of this provider; it runs any typed name.
+    # custom_models covers every kind, so a typed LLM model name is accepted too.
+    custom_models: true
     connection_fields:
       base_url: *required_base_url
       project_id:
@@ -845,10 +886,16 @@ providers:
         - logprobs
         - top_logprobs
         - reasoning_effort
-  # Embedding-only provider that knowledge_new cannot run yet, so it has no kinds.
+      embedding: []
   xinference:
     label: Xinference
-    kinds: []
+    kinds: [embedding]
+    # LiteLLM's bundled map has no embedding models of this provider; it runs any typed name.
+    custom_models: true
+    connection_fields:
+      base_url: *base_url
+    common_parameters:
+      embedding: []
 
 # Settings declared for every model of a provider and kind, because LiteLLM has no
 # per-model discovery there (its generic embedding call returns the chat settings).
@@ -859,6 +906,22 @@ kind_parameters:
     cohere: [dimensions]
     mistral: []
     together_ai: []
+    azure: []
+    azure_ai: []
+    bedrock: []
+    databricks: []
+    fireworks_ai: []
+    oci: [dimensions]
+    perplexity: [dimensions]
+    voyage: [dimensions]
+    ollama: []
+    huggingface: []
+    hosted_vllm: [dimensions]
+    nvidia_nim: [dimensions]
+    openrouter: [dimensions]
+    sagemaker: []
+    watsonx: []
+    xinference: []
   transcription:
     # Voice configs do not store settings yet; transcription models are only picked by name.
     openai: []
@@ -883,3 +946,27 @@ recommended_models:
     - gpt-4o
     - gpt-4o-mini
     - text-embedding-3-small
+
+# Facts from Anthropic's model documentation.
+default_thinking:
+  # Thinks by default; "none" sends the thinking.type that turns it off.
+  claude-sonnet-5-5: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: between_tools}
+  claude-opus-5: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: disabled}
+  claude-sonnet-5: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: disabled}
+  claude-haiku-5-5: {thinks_by_default: true, default_effort: medium, thinking_type_to_turn_off: disabled}
+  # Always thinks: "none" is not offered.
+  claude-opus-5-5: {thinks_by_default: true, default_effort: medium, thinking_type_to_turn_off: null}
+  claude-fable-5: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: null}
+  claude-fable-5-1: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: null}
+  claude-mythos-5: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: null}
+  claude-mythos-5-1: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: null}
+  # Thinks only when asked: "none" already means no thinking.
+  claude-opus-4-8: {thinks_by_default: false}
+  claude-opus-4-7: {thinks_by_default: false}
+  claude-opus-4-7-20260416: {thinks_by_default: false}
+  claude-opus-4-6: {thinks_by_default: false}
+  claude-opus-4-6-20260205: {thinks_by_default: false}
+  claude-sonnet-4-6: {thinks_by_default: false}
+  # Anthropic's documentation does not say how this preview model thinks by default:
+  # classified so that it behaves as it did before this section existed.
+  claude-mythos-preview: {thinks_by_default: false}

@@ -23,12 +23,14 @@
             [disallowedAuthKinds]="disallowedAuthKinds()"
             [disallowedTriggerMessage]="disallowedTriggerMessage()"
             [readonly]="readonly()"
+            [messagesOutside]="true"
             (triggerResolved)="onTriggerResolved($event)"
         >
             @if (trigger()) {
                 <!-- The tooltip repeats the aria-label, so it adds no second description. -->
                 <span
                     class="trigger-card__status-dot"
+                    data-test="webhook-trigger-status"
                     role="img"
                     [class.trigger-card__status-dot--offline]="isOffline()"
                     [attr.aria-label]="statusLabel()"
@@ -61,6 +63,7 @@
                 @if (url(); as liveUrl) {
                     <app-copy-button
                         class="trigger-card__copy"
+                        data-test="webhook-trigger-copy-url-button"
                         iconSize="0.75rem"
                         [text]="liveUrl"
                         [ariaLabel]="copyUrlLabel()"
@@ -84,6 +87,9 @@
         </div>
     }
 </div>
+
+<!-- The select's warnings about the picked trigger, drawn here so they do not split the box. -->
+<ng-container *ngTemplateOutlet="selectMessages()" />
 
 <!-- Its own block after the card's: refreshed after the URL row, so the switch it reads has its trigger by then. -->
 @if (trigger()) {

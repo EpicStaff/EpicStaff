@@ -37,6 +37,12 @@
             color: var(--color-text-secondary);
         }
 
+        // one line: the search box gives up its width first, so the row still fits the dialog
+        .bulk-role-label {
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
         .label {
             white-space: nowrap;
             font-size: 0.875rem;

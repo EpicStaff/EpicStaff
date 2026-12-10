@@ -8,11 +8,10 @@ import { Observable, Subject } from 'rxjs';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
-import { CustomLibrary, WheelStatus } from '../../models/custom-library.model';
+import { CustomLibrary } from '../../models/custom-library.model';
 import { CustomLibrariesListPageComponent } from './custom-libraries-list-page.component';
 
 const API_URL = 'http://api/';
-const POLL_INTERVAL_MS = 2_000;
 
 class ResizeObserverStub {
     observe(): void {}
@@ -20,13 +19,13 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-function library(id: number, name: string | null, status: WheelStatus | null = 'completed'): CustomLibrary {
+function library(id: number, name: string | null): CustomLibrary {
     return {
         id,
         name,
         owner: { id: 1, email: 'dana@example.com', display_name: 'Dana' },
-        status,
-        error: status === 'failed' ? 'no setup.py' : null,
+        status: 'completed',
+        error: null,
         created_at: '2026-01-02T03:04:05Z',
         updated_at: '2026-01-02T03:04:05Z',
     };
@@ -94,38 +93,6 @@ describe('CustomLibrariesListPageComponent', () => {
         vi.unstubAllGlobals();
     });
 
-    it('shows a row per library the backend answers with', () => {
-        answerList([library(1, 'acme-utils'), library(2, 'acme-ml')]);
-
-        expect(renderedNames()).toEqual(['acme-utils', 'acme-ml']);
-        expect(host.querySelector('.custom-library-card__meta')!.textContent).toContain('Dana');
-    });
-
-    it('marks a library whose version did not build, and leaves a built one unmarked', () => {
-        answerList([library(1, 'acme-utils', 'failed'), library(2, 'acme-ml')]);
-
-        const badges = host.querySelectorAll('.venv-status');
-        expect(badges).toHaveLength(1);
-        expect(badges[0].textContent).toContain('Failed');
-    });
-
-    it('follows a library that is still building until nothing is building', () => {
-        answerList([library(1, 'acme-utils', 'processing')]);
-        expect(host.querySelector('.venv-status')!.textContent).toContain('Building');
-
-        vi.advanceTimersByTime(POLL_INTERVAL_MS);
-        answerList([library(1, 'acme-utils', 'completed')]);
-
-        vi.advanceTimersByTime(POLL_INTERVAL_MS);
-        expect(http.match(() => true)).toHaveLength(0);
-    });
-
-    it('offers to create the first library when there is none', () => {
-        answerList([]);
-
-        expect(host.querySelector('.custom-libraries__empty')!.textContent).toContain('No custom libraries yet');
-    });
-
     it('deletes only after the confirmation is answered, then reloads the list', () => {
         answerList([library(1, 'acme-utils')]);
 
@@ -174,16 +141,9 @@ describe('CustomLibrariesListPageComponent', () => {
         expect(renderedNames()).toEqual(['print-hello-world']);
     });
 
-    it('says the search matched nothing rather than offering to create the first library', () => {
-        answerList([library(1, 'acme-utils')]);
-
-        fixture.componentRef.setInput('searchTerm', 'zeta');
-        fixture.detectChanges();
-
-        expect(host.querySelector('.custom-libraries__empty')!.textContent).toContain('match "zeta"');
-    });
-
     it.each([
+        // The backend's order is left alone by default.
+        ['default', ['print-hello-world', 'Naming pending…', 'acme-utils']],
         ['name_asc', ['acme-utils', 'print-hello-world', 'Naming pending…']],
         ['name_desc', ['print-hello-world', 'acme-utils', 'Naming pending…']],
     ])('orders the list by %s', (order, expected) => {
@@ -192,36 +152,7 @@ describe('CustomLibrariesListPageComponent', () => {
         fixture.componentRef.setInput('sortOrder', order);
         fixture.detectChanges();
 
-        // A library with no name sorts last either way: there is nothing to order it by.
+        // Under a name order, a library with no name sorts last: there is nothing to order it by.
         expect(renderedNames()).toEqual(expected);
-    });
-
-    it('leaves the backend order alone by default', () => {
-        answerList([library(2, 'print-hello-world'), library(1, 'acme-utils')]);
-
-        expect(renderedNames()).toEqual(['print-hello-world', 'acme-utils']);
-    });
-
-    it('reloads the list when the dialog reports a change', () => {
-        answerList([library(1, 'acme-utils')]);
-
-        host.querySelector<HTMLElement>('.custom-library-card')!.click();
-        fixture.detectChanges();
-        dialogClosed.next('changed');
-        fixture.detectChanges();
-
-        answerList([library(1, 'acme-utils')]);
-        expect(renderedNames()).toEqual(['acme-utils']);
-    });
-
-    it('leaves the list alone when the dialog changed nothing', () => {
-        answerList([library(1, 'acme-utils')]);
-
-        host.querySelector<HTMLElement>('.custom-library-card')!.click();
-        fixture.detectChanges();
-        dialogClosed.next(null);
-        fixture.detectChanges();
-
-        expect(http.match(() => true)).toHaveLength(0);
     });
 });

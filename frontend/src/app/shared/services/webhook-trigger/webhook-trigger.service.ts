@@ -70,8 +70,8 @@ export class WebhookTriggerService {
     }
 
     /**
-     * Takes the trigger online or offline, sending only `is_enabled`. Returns the trigger as it is now: an ngrok one
-     * taken offline comes back with `live_url: null`, and back online may get a different address.
+     * Takes the trigger online or offline, sending only `is_enabled`. Returns the trigger as it is now; its `live_url`
+     * stays the same either way.
      */
     setEnabled(id: number, isEnabled: boolean): Observable<WebhookTriggerModel> {
         const payload: Pick<WebhookTriggerPayload, 'is_enabled'> = { is_enabled: isEnabled };
@@ -99,18 +99,13 @@ export class WebhookTriggerService {
 
     // A draft is a trigger model with optional fields, so it may still carry read-only ones: pick the
     // writable fields instead of echoing them back. Absent auth keys stay
-    // absent: the backend only touches the trigger's auth when one of them is sent. A direct trigger
-    // has no settings, and the backend refuses `ngrok_config` on it, so only an ngrok trigger sends one.
+    // absent: the backend only touches the trigger's auth when one of them is sent.
     // The allowed senders go as a pair, and only for a mode the app writes (`isWebhookSourceMode`): the backend refuses
     // entries outside `list`. Any other mode, or none, sends neither field, so the backend keeps what it has and a save
     // can never widen who may send. `is_enabled` is sent only when the draft carries it (the user chose a state), so a
     // save that did not touch the switch keeps the stored state.
     private toPayload(trigger: WebhookTriggerDraft): WebhookTriggerPayload {
-        const payload: WebhookTriggerPayload = {
-            path: trigger.path,
-            provider_type: trigger.provider_type,
-        };
-        if (trigger.provider_type === 'ngrok') payload.ngrok_config = trigger.ngrok_config;
+        const payload: WebhookTriggerPayload = { path: trigger.path };
         if (trigger.auth_kind !== undefined) payload.auth_kind = trigger.auth_kind;
         if (trigger.auth_secret_id !== undefined) payload.auth_secret_id = trigger.auth_secret_id;
         if (trigger.is_enabled !== undefined) payload.is_enabled = trigger.is_enabled;

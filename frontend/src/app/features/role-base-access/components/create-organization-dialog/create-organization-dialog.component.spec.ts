@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -8,11 +8,11 @@ import { AdminCreateUserResponse, GetOrganizationResponse, OrganizationRetention
 import { EMPTY, of, Subject } from 'rxjs';
 import type { Mock } from 'vitest';
 
-import { validationErrorsInterceptor } from '../../../../core/interceptors/validation-errors.interceptor';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AdminUserService } from '../../services/admin/admin-user.service';
 import { RolesService } from '../../services/admin/roles.service';
 import { CreateOrganizationDialogComponent } from './create-organization-dialog.component';
@@ -33,6 +33,16 @@ const MEMBERSHIP_ID = 100;
 const ORGANIZATION_URL = `${API_URL}admin/organizations/${ORG_ID}/`;
 const RETENTION_URL = `${ORGANIZATION_URL}retention/`;
 const MEMBERSHIPS_URL = `${API_URL}admin/memberships/`;
+const MODEL_POLICY_URL = `${ORGANIZATION_URL}model-policy/`;
+
+const MODEL_POLICY: OrganizationModelPolicy = {
+    enabled_llm_models: null,
+    enabled_embedding_models: null,
+    custom_models_allowed: true,
+    catalog_counts: { llm: 10, embedding: 2 },
+    updated_at: null,
+    updated_by: null,
+};
 
 const ORGANIZATION: GetOrganizationResponse = {
     id: ORG_ID,
@@ -66,6 +76,9 @@ const RETENTION: OrganizationRetention = {
         conversations: { default_days: 90, max_days: null, min_days: null, allowed: [30, 90, 365] },
         audit: { default_days: 90, max_days: null, min_days: null, allowed: [30, 90, 365] },
     },
+    dashboard_refresh_minutes: null,
+    dashboard_refresh_daily_at: null,
+    dashboard_refresh_policy: { default_minutes: 60, min_minutes: 15, max_minutes: 1440 },
 };
 
 const MEMBER: AdminCreateUserResponse = {
@@ -104,7 +117,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         TestBed.configureTestingModule({
             imports: [CreateOrganizationDialogComponent],
             providers: [
-                provideHttpClient(withInterceptors([validationErrorsInterceptor])),
+                provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 { provide: DialogRef, useValue: dialogRef },
@@ -134,6 +147,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         element = fixture.nativeElement as HTMLElement;
         settle();
         http.expectOne({ method: 'GET', url: RETENTION_URL }).flush(RETENTION);
+        http.expectOne({ method: 'GET', url: MODEL_POLICY_URL }).flush(MODEL_POLICY);
         settle();
     });
 
@@ -157,6 +171,14 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
     function clickSave(): void {
         saveButton().click();
         settle();
+    }
+
+    function additionalSettingsToggle(): HTMLButtonElement {
+        return element.querySelector<HTMLButtonElement>('.additional-settings__toggle')!;
+    }
+
+    function additionalSettingsExpanded(): string | null {
+        return additionalSettingsToggle().getAttribute('aria-expanded');
     }
 
     function retentionColumn(label: string): HTMLElement {
@@ -189,10 +211,33 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         http.verify();
     }
 
+    function cancelButton(): HTMLButtonElement {
+        return element.querySelector<HTMLButtonElement>('.header app-button[type="outline-primary"] button')!;
+    }
+
+    function pressCustomModelsSwitch(): void {
+        element
+            .querySelector<HTMLInputElement>('app-allowed-models-section app-toggle-switch input[type="checkbox"]')!
+            .click();
+        settle();
+    }
+
     function flushOrganizationUpdate(): void {
         http.expectOne({ method: 'PATCH', url: ORGANIZATION_URL }).flush(ORGANIZATION);
         settle();
     }
+
+    it('opens and closes the additional settings, collapsed at first', () => {
+        expect(additionalSettingsExpanded()).toBe('false');
+
+        additionalSettingsToggle().click();
+        settle();
+        expect(additionalSettingsExpanded()).toBe('true');
+
+        additionalSettingsToggle().click();
+        settle();
+        expect(additionalSettingsExpanded()).toBe('false');
+    });
 
     it('saves the organization, then the retention, then commits the members, and closes', () => {
         chooseRetention('Sessions', '1 year');
@@ -222,7 +267,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         clickSave();
         flushOrganizationUpdate();
         http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
-            { message: 'Server error' },
+            { type: 'server_error', errors: [{ code: 'unknown', detail: 'Server error', attr: null, context: null }] },
             { status: 500, statusText: 'Internal Server Error' }
         );
         settle();
@@ -233,14 +278,25 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         expect(saveIsBlocked()).toBe(false);
     });
 
-    it('shows retention field errors inline under their select, without a toast', () => {
+    it('shows retention field errors inline under their select, opening the collapsed settings, without a toast', () => {
         chooseRetention('Sessions', '1 year');
         removeMember();
+        expect(additionalSettingsExpanded()).toBe('false');
 
         clickSave();
         flushOrganizationUpdate();
         http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
-            { errors: [{ field: 'sessions_days', value: 365, reason: 'Exceeds the instance maximum.' }] },
+            {
+                type: 'validation_error',
+                errors: [
+                    {
+                        code: 'invalid',
+                        detail: 'Exceeds the instance maximum.',
+                        attr: 'sessions_days',
+                        context: null,
+                    },
+                ],
+            },
             { status: 400, statusText: 'Bad Request' }
         );
         settle();
@@ -248,6 +304,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         expect(retentionColumn('Sessions').querySelector('app-validation-errors')?.textContent).toContain(
             'Exceeds the instance maximum.'
         );
+        expect(additionalSettingsExpanded()).toBe('true');
         expect(toast.error).not.toHaveBeenCalled();
         expectNoMembersRequest();
         expect(dialogRef.close).not.toHaveBeenCalled();
@@ -269,13 +326,118 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         http.verify();
     });
 
-    it('saves the organization without a retention request when the retention is unchanged', () => {
+    it('saves the organization without a retention or model policy request when neither changed', () => {
         clickSave();
         flushOrganizationUpdate();
 
         http.expectNone({ method: 'PATCH', url: RETENTION_URL });
+        http.expectNone({ method: 'PATCH', url: MODEL_POLICY_URL });
         http.verify();
         expect(dialogRef.close).toHaveBeenCalledWith(true);
-        expect(toast.success).toHaveBeenCalledWith('Organization updated successfully.');
+    });
+
+    it('saves a pressed custom-models switch after the retention and before the members', () => {
+        chooseRetention('Sessions', '1 year');
+        removeMember();
+        pressCustomModelsSwitch();
+        http.expectNone({ method: 'PATCH', url: MODEL_POLICY_URL });
+
+        clickSave();
+        flushOrganizationUpdate();
+        http.expectNone({ method: 'PATCH', url: MODEL_POLICY_URL });
+        http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush({
+            ...RETENTION,
+            sessions_days: 365,
+            sessions_effective_days: 365,
+        });
+        settle();
+        http.expectNone((request) => request.url.startsWith(MEMBERSHIPS_URL));
+        const policyRequest = http.expectOne({ method: 'PATCH', url: MODEL_POLICY_URL });
+        expect(policyRequest.request.body).toEqual({ custom_models_allowed: false });
+        policyRequest.flush({ ...MODEL_POLICY, custom_models_allowed: false, pruned: { llm: 0, embedding: 0 } });
+        settle();
+        http.expectOne({ method: 'DELETE', url: `${MEMBERSHIPS_URL}${MEMBERSHIP_ID}/` }).flush(null);
+        settle();
+
+        http.verify();
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('sends no model policy change when the dialog is cancelled after pressing the switch', () => {
+        pressCustomModelsSwitch();
+
+        cancelButton().click();
+        settle();
+
+        http.verify();
+        expect(dialogRef.close).toHaveBeenCalledWith();
+    });
+
+    it('stops before the members and keeps the dialog open when the model policy save fails', () => {
+        removeMember();
+        pressCustomModelsSwitch();
+
+        clickSave();
+        flushOrganizationUpdate();
+        http.expectOne({ method: 'PATCH', url: MODEL_POLICY_URL }).flush(
+            { message: 'Server error' },
+            { status: 500, statusText: 'Internal Server Error' }
+        );
+        settle();
+
+        expectNoMembersRequest();
+        expect(dialogRef.close).not.toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalledTimes(1);
+        expect(toast.success).not.toHaveBeenCalled();
+        expect(saveIsBlocked()).toBe(false);
+    });
+
+    function chooseScheduleMode(optionName: string): void {
+        element.querySelector<HTMLButtonElement>('.dashboard-schedule__mode .selector__btn')!.click();
+        settle();
+        const option = Array.from(document.querySelectorAll<HTMLElement>('.selector__option')).find(
+            (candidate) => candidate.querySelector('.selector__text')?.textContent?.trim() === optionName
+        )!;
+        option.click();
+        settle();
+    }
+
+    it('sends the dashboard schedule in the retention request', () => {
+        chooseScheduleMode('Every day at');
+
+        clickSave();
+        flushOrganizationUpdate();
+        const request = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
+        expect(request.request.body).toEqual({ dashboard_refresh_minutes: null, dashboard_refresh_daily_at: '06:00' });
+        request.flush({ ...RETENTION, dashboard_refresh_daily_at: '06:00' });
+        settle();
+
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('shows a dashboard schedule error inline, without a toast', () => {
+        chooseScheduleMode('Every N minutes');
+
+        clickSave();
+        flushOrganizationUpdate();
+        http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
+            {
+                type: 'validation_error',
+                errors: [
+                    {
+                        code: 'invalid',
+                        detail: 'Must be a whole number from 15 to 1440, or null for the default.',
+                        attr: 'dashboard_refresh_minutes',
+                        context: null,
+                    },
+                ],
+            },
+            { status: 400, statusText: 'Bad Request' }
+        );
+        settle();
+
+        expect(element.textContent).toContain('Must be a whole number from 15 to 1440');
+        expect(toast.error).not.toHaveBeenCalled();
+        expect(dialogRef.close).not.toHaveBeenCalled();
     });
 });

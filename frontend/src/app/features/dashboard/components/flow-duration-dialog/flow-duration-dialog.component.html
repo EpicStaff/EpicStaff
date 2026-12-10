@@ -1,0 +1,57 @@
+<app-dashboard-dialog
+    title="Duration per flow"
+    description="Runs, success rate and average duration of each flow in the selected period."
+    [count]="count()"
+    [pageSize]="pageSize"
+    [(page)]="page"
+>
+    @if (resource.error()) {
+        <app-fetch-error-state
+            title="Could not load flows"
+            (retry)="resource.reload()"
+        />
+    } @else {
+        <app-table
+            layoutKey="dashboard-flow-duration"
+            compact
+            [columns]="columns()"
+            [data]="rows()"
+            (headerIconClick)="onSort($event)"
+            (filterChange)="onFilterChange($event)"
+        >
+            <ng-template
+                appTableCell="graph_name"
+                let-row
+            >
+                <a
+                    class="flow-duration-dialog__flow-link"
+                    [routerLink]="['/flows', row['graph_id']]"
+                >
+                    {{ row['graph_name'] }}
+                </a>
+            </ng-template>
+            <ng-template
+                appTableCell="runs"
+                let-row
+            >
+                {{ row['runs'] }}
+            </ng-template>
+            <ng-template
+                appTableCell="success_rate"
+                let-row
+            >
+                {{ row['success_rate'] }}%
+            </ng-template>
+            <ng-template
+                appTableCell="avg_seconds"
+                let-row
+            >
+                <app-flow-duration-bar
+                    class="flow-duration-dialog__bar"
+                    [avgSeconds]="row['avg_seconds']"
+                    [scale]="scale()"
+                />
+            </ng-template>
+        </app-table>
+    }
+</app-dashboard-dialog>

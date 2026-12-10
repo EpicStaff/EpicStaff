@@ -460,6 +460,7 @@
                 <button
                     #helpRow
                     type="button"
+                    data-test="sidenav-help-button"
                     class="sidenav-nav-link sidenav-nav-button"
                     [class.active]="openList() === 'help'"
                     [attr.aria-expanded]="openList() === 'help'"
@@ -541,6 +542,7 @@
                 <button
                     type="button"
                     class="user-avatar-btn"
+                    data-test="account-menu-button"
                     [class.opened]="isUserMenuOpen()"
                     [class.active]="isAccountRoute()"
                     [attr.aria-expanded]="isUserMenuOpen()"

@@ -47,9 +47,13 @@
                     ></app-help-tooltip>
                 </label>
 
-                <!-- The dialog opens with the focus here, its first field. -->
+                <!-- The dialog opens with the focus here, its first field.
+                     These fields are for a new account: autocomplete keeps the browser from filling in the
+                     signed-in admin's saved login (filling the focused field also stops Chrome drawing its caret). -->
                 <app-custom-input
                     [autofocus]="true"
+                    autocomplete="off"
+                    data-test="user-dialog-email-input"
                     [id]="'user-details-email'"
                     (blur)="trimEmail()"
                     placeholder="Enter user email..."
@@ -74,8 +78,10 @@
                 </label>
 
                 <app-custom-input
+                    data-test="user-dialog-password-input"
                     [id]="'user-details-password'"
                     type="password"
+                    autocomplete="new-password"
                     [placeholder]="editMode() ? 'Leave blank to keep current...' : 'Enter user password...'"
                     ariaLabel="Password"
                     formControlName="password"

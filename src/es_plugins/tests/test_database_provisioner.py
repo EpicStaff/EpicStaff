@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from loguru import logger
 from psycopg import sql
-from src.shared.models.plugin_nodes import DesiredDatabase, DesiredDatabaseServer, database_names_for
+from src.shared.models.plugin_nodes import DesiredDatabase, DesiredDatabaseServer, LedgerEntry, database_names_for
 
 from es_plugins.database.connections import (
     DatabaseConnector,
@@ -464,6 +464,26 @@ async def test_a_migration_that_opens_its_database_to_everyone_fails_the_provisi
     assert raised.value.reason == "assertion"
     assert "permissions changed during its migrations" in str(raised.value)
     assert f"PUBLIC can connect to database {desired.database_name}" in str(raised.value)
+
+
+@pytest.mark.postgres
+async def test_a_failed_permission_check_after_an_upgrades_migrations_reports_the_whole_ledger(plugin_databases):
+    desired = plugin_databases()
+    first = a_migration()
+    await provisioner().ensure("weather", desired, new_app_password(), [first])
+    grant = Migration(
+        name="002_open.sql",
+        sha256=hashlib.sha256(OPEN_TO_PUBLIC).hexdigest(),
+        content=OPEN_TO_PUBLIC,
+    )
+
+    with pytest.raises(DatabaseProvisioningError) as raised:
+        await provisioner().ensure("weather", desired, new_app_password(), [first, grant])
+
+    assert raised.value.ledger == (
+        LedgerEntry(name=first.name, sha256=first.sha256),
+        LedgerEntry(name="002_open.sql", sha256=grant.sha256),
+    )
 
 
 OPEN_TO_PUBLIC = (

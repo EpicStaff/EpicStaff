@@ -1,0 +1,48 @@
+@if (policy(); as policy) {
+    <div class="allowed-models">
+        <div class="allowed-models__row">
+            <span class="allowed-models__name text-body-medium">Enabled models</span>
+            <div class="allowed-models__meta text-body">
+                @for (count of enabledCounts(); track count.kind) {
+                    <span class="allowed-models__count">
+                        {{ count.label }}
+                        @if (count.text) {
+                            <span class="allowed-models__value text-body-medium">{{ count.text }}</span>
+                        } @else {
+                            <span class="allowed-models__value text-body-medium">{{ count.selected | number }}</span>
+                            of {{ count.total | number }}
+                        }
+                    </span>
+                }
+            </div>
+            <app-button
+                type="outline-primary"
+                mod="small"
+                ariaLabel="Edit enabled models"
+                (click)="openEditor()"
+            >
+                Edit
+            </app-button>
+        </div>
+
+        <div class="allowed-models__row">
+            <span class="allowed-models__name text-body-medium">Custom models</span>
+            <span class="allowed-models__meta text-body">
+                Members with config access can add their own model names
+            </span>
+            <app-toggle-switch
+                class="allowed-models__switch"
+                ariaLabel="Custom models allowed"
+                [checked]="customModelsAllowed()"
+                (checkedChange)="onCustomModelsToggled($event)"
+            />
+        </div>
+    </div>
+    <span class="allowed-models__hint text-body-small">
+        Only enabled models can be used; any other is hidden in the model picker and refused when a flow runs.
+    </span>
+} @else if (isLoading()) {
+    <app-loading-spinner size="sm" />
+} @else {
+    <span class="allowed-models__hint text-body-small">Allowed models could not be loaded.</span>
+}

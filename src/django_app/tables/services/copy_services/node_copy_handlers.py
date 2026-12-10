@@ -148,6 +148,7 @@ def copy_subgraph_node(
         node_number=node_number,
         created_by=resolve_author(user),
         subgraph=node.subgraph,
+        separate_session=node.separate_session,
         **get_base_node_fields(node),
     )
 
@@ -328,6 +329,7 @@ def copy_classification_decision_table_node(
         post_input_map=node.post_input_map,
         post_output_variable_path=node.post_output_variable_path,
         default_llm_config=node.default_llm_config,
+        use_default_llm_config=node.use_default_llm_config,
         fallback_llm_config=node.fallback_llm_config,
         default_next_node_id=node.default_next_node_id,
         next_error_node_id=node.next_error_node_id,

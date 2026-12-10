@@ -2,6 +2,7 @@ import hashlib
 import json
 import uuid
 
+from ai_models.default_model_config import DefaultModelRole, UsesDefaultModelConfig
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import models
 from django.db.models import F
@@ -365,6 +366,10 @@ class SubGraphNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFiel
         on_delete=models.SET_NULL,
         related_name="as_subgraph",
         null=True,
+    )
+    separate_session = models.BooleanField(
+        default=False,
+        help_text="When true, the child flow starts as its own session and this flow carries on without its result.",
     )
 
     class Meta:
@@ -874,7 +879,11 @@ class ClassificationDecisionTableNode(
     NumberedNode,
     NodeIdentityMixin,
     SoftDeleteFields,
+    UsesDefaultModelConfig,
 ):
+    default_model_config_field = "default_llm_config"
+    default_model_role = DefaultModelRole.CLASSIFICATION_DECISION_TABLE
+
     graph = models.ForeignKey(
         "Graph",
         on_delete=models.CASCADE,
@@ -954,6 +963,9 @@ class ClassificationDecisionTableNode(
         constraints = [
             soft_delete_consistency_constraint(),
             node_uuid_unique_constraint(),
+            UsesDefaultModelConfig.default_or_own_constraint(
+                "default_llm_config", "cdt_node_default_or_own_llm_config"
+            ),
         ]
 
 
