@@ -12,6 +12,7 @@ import { TransferJob } from '../../../../core/models/transfer-job.model';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { FilesSearchService } from '../../../files/services/files-search.service';
 import { NaiveRagConfigurationDialog } from '../../components/rag-configuration-dialog/naive-rag-configuration-dialog/naive-rag-configuration-dialog.component';
 import { CollectionStatus, GetCollectionRequest } from '../../models/collection.model';
@@ -117,6 +118,8 @@ function renderPage(
             },
             // Polls collection details every few seconds; not what is under test.
             { provide: KnowledgeSourcesPollingService, useValue: { startPagePolling() {}, stopPagePolling() {} } },
+            // Global settings fetch; not what is under test.
+            { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
         ],
     });
     // The open collection's panel brings its own services; the list beside it is under test.
@@ -406,7 +409,9 @@ describe('CollectionsListPageComponent permissions', () => {
         renderPage([MANUALS], [ActionCode.Read, ActionCode.Create, ActionCode.Update]);
         await settle();
 
-        expect(buttonLabelled('More actions for Manuals')).toBeUndefined();
+        // The card ⋮ menu still opens for View details, but Export is hidden inside it.
+        openCardMenu('Manuals');
+        expect(menuItem('Export')).toBeUndefined();
         expect(buttonLabelled('Export collections')).toBeUndefined();
         expect(buttonLabelled('Selection options')).toBeUndefined();
     });
