@@ -18,6 +18,7 @@ import {
 } from '@shared/services';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
+import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../../../services/config';
 import { ToastService } from '../../../../../../services/notifications';
@@ -112,6 +113,9 @@ function render(
             { provide: ToastService, useValue: {} },
             { provide: RealtimeAgentDefinitionsApiService, useValue: {} },
             { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+            // The editor reads GuidedTourService.activeTour() to suppress instruction side effects during the tour;
+            // these specs never run a tour, so a signal(null) covers every read without pulling in the engine.
+            { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
         ],
     });
     TestBed.overrideComponent(AgentDetailComponent, {
@@ -609,6 +613,7 @@ describe('AgentDetailComponent prompt caching settings', () => {
                         },
                     },
                 },
+                { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
             ],
         });
         TestBed.overrideComponent(AgentDetailComponent, {

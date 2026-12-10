@@ -56,6 +56,12 @@ export interface TourStep {
     readonly back?: TourBack;
     readonly buttons?: TourButtons;
     /**
+     * Side effect the step runs when the user presses Next, before the default advance behavior kicks in. Lets a step
+     * trigger an action that the declared `advance` then observes — e.g. blurring a form field so the request it starts
+     * eventually produces the `anchor-appears` anchor. A thrown error ends the run as stopped.
+     */
+    readonly beforeAdvance?: () => void;
+    /**
      * While this step is current, a navigation that ends anywhere but this URL ends the tour as skipped. Only the path
      * counts: query parameters and the fragment may change.
      */
@@ -105,7 +111,16 @@ export type TourClickTiming = 'after-target' | 'before-target';
 export type TourAdvance =
     | { readonly kind: 'next' }
     | { readonly kind: 'target-click'; readonly timing: TourClickTiming }
-    | { readonly kind: 'anchor-appears'; readonly anchor: string }
+    | {
+          readonly kind: 'anchor-appears';
+          readonly anchor: string;
+          /**
+           * On entry, if the anchor is already in the DOM, ignore it and only emit on a later appearance. Paired with
+           * a Next button that falls through to plain moveOn, this lets a user back-navigate to a step whose advance
+           * anchor hasn't gone away without being bounced forward on arrival.
+           */
+          readonly skipIfAlreadyPresent?: boolean;
+      }
     | TourNavigationAdvance;
 
 /**
