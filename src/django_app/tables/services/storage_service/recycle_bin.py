@@ -99,6 +99,7 @@ class StorageRecycleBinEntry:
     contents_counts: list[ContentCount] = field(default_factory=list)
     # A storage entry has no owner.
     owner_in_bin: bool = False
+    owner_id: int | None = None
 
 
 class StorageRecycleBinService:
@@ -290,6 +291,7 @@ class StorageRecycleBinService:
         contents = [
             BinContent(name=path[len(folder_path) :], kind=item_type) for path, item_type in named
         ]
+        # Files first, then folders: item_type sorts alphabetically, and "file" < "folder".
         counts = [
             ContentCount(kind=item_type, count=count)
             for item_type, count in rows.order_by("item_type")

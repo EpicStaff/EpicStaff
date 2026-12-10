@@ -245,6 +245,7 @@ class TestStorageBinApi:
             "contents_total",
             "contents_counts",
             "owner_in_bin",
+            "owner_id",
         }
         folder_details = {detail["label"]: detail["value"] for detail in entries[0]["details"]}
         file_details = {detail["label"]: detail["value"] for detail in entries[1]["details"]}

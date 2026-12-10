@@ -108,6 +108,13 @@ class RecycleBinEntrySerializer(serializers.Serializer):
         "the recycle bin too, so a restore brings the item back without it: a flow version "
         "then comes back in a new flow. False for an item without an owner"
     )
+    owner_id = serializers.IntegerField(
+        allow_null=True,
+        help_text="The id of the item's owner (a flow version's flow, a surface's owner agent), "
+        "whether that owner is live or in the recycle bin. Items of one owner share it, so a "
+        "bulk restore can tell apart two binned flows of the same name. Null for an item "
+        "without an owner (every storage entry) or whose owner link is empty",
+    )
 
 
 class RecycleBinPageSerializer(serializers.Serializer):

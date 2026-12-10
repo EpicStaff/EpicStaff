@@ -33,6 +33,7 @@ function binItem(overrides: Partial<RecycleBinItem>): RecycleBinItem {
         contentsCounts: [],
         contentsTotal: 0,
         ownerInBin: false,
+        ownerId: null,
         ...overrides,
     };
 }

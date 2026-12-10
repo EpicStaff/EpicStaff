@@ -20,6 +20,7 @@ function entry(overrides: Partial<GetRecycleBinEntryResponse> = {}): GetRecycleB
         contents_total: 0,
         contents_counts: [],
         owner_in_bin: false,
+        owner_id: null,
         ...overrides,
     };
     return response;
@@ -42,6 +43,7 @@ describe('recycle bin mappers', () => {
             contentsCounts: [],
             contentsTotal: 0,
             ownerInBin: false,
+            ownerId: null,
         });
     });
 
@@ -50,6 +52,12 @@ describe('recycle bin mappers', () => {
         const ownerState = { owner_in_bin: ownerInBin };
         const item = toRecycleBinItem('surface', entry({ name: 'Support chat', ...ownerState }));
         expect(item).toMatchObject({ ownerInBin });
+    });
+
+    it.each([7, null])('passes on the id of the owner (owner_id %s)', (ownerId) => {
+        // A flow version's flow or a surface's agent, live or binned; null for an item without an owner.
+        const item = toRecycleBinItem('flow_version', entry({ owner_id: ownerId }));
+        expect(item.ownerId).toBe(ownerId);
     });
 
     it.each<[RecycleBinResourceSourceKey, string, string]>([

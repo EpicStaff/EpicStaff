@@ -375,4 +375,7 @@ def test_entry_says_its_flow_is_in_the_bin(acme_admin_client, acme):
     )
     assert (notice["value"], notice["format"]) == (BINNED_FLOW_NOTICE, "notice")
     assert entries[with_live_flow.pk]["owner_in_bin"] is False
+    # The flow is named by id whether it is live or in the bin.
+    assert entries[with_binned_flow.pk]["owner_id"] == binned_flow.pk
+    assert entries[with_live_flow.pk]["owner_id"] == live_flow.pk
     assert "Comes back as" not in {detail["label"] for detail in entries[with_live_flow.pk]["details"]}

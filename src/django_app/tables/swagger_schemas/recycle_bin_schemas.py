@@ -61,6 +61,8 @@ RECYCLE_BIN_LIST_GET = {
                         "hidden_contents": [{"kind": "surface", "count": 2}],
                         "contents_total": 2,
                         "contents_counts": [{"kind": "surface", "count": 2}],
+                        "owner_in_bin": False,
+                        "owner_id": None,
                     }
                 ],
             },

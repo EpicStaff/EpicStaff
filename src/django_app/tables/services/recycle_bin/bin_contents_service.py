@@ -55,7 +55,7 @@ CONTENTS_LIMIT = 100
 # "Show all" sends at most this many; a bigger folder or flow says how many more there are.
 SHOW_ALL_LIMIT = 5000
 # The list's `contents` filter: rows whose restore brings back something, or nothing,
-# of the content sources the filter counts (BinPresentation.filtered_content_sources).
+# of the content sources the filter counts (BinPresentation.contents_filter_sources).
 CONTENTS_FILTERS: dict[str, dict[str, int]] = {
     "some": {"contents_count__gt": 0},
     "none": {"contents_count": 0},
@@ -71,13 +71,17 @@ class RecycleBinEntryWithContents(RecycleBinEntry):
     contents_counts: list[ContentCount] = field(default_factory=list)
     # The entry's owner is in the bin too: a restore brings it back without that owner.
     owner_in_bin: bool = False
+    # The id of the entry's owner, live or binned; None without an owner field or link.
+    owner_id: int | None = None
 
 
 class EntryDetails(NamedTuple):
-    """Each entry's detail lines, keyed by entry id, and the ids whose owner is in the bin."""
+    """Each entry's detail lines, keyed by entry id, the ids whose owner is in the bin,
+    and each entry's owner id (only entries with an owner link are keys)."""
 
     lines: dict[int, list[BinDetail]]
     owner_in_bin: set[int]
+    owner_ids: dict[int, int]
 
 
 class EntryContents(NamedTuple):
@@ -85,7 +89,7 @@ class EntryContents(NamedTuple):
 
     `named` lists what the user may see the names of, `hidden` counts per kind what
     they may not, and `totals` counts everything, both of those included. `counts`
-    splits `totals` per kind, in the order of the content sources.
+    splits `totals` per kind, one entry a kind, in the order of the content sources.
     """
 
     named: dict[int, list[BinContent]]
@@ -118,13 +122,13 @@ class BinContentsService:
         """The org's bin rows for `resource`, filtered and sorted; pass a page of it to to_entries.
 
         `contents` is "some" or "none" to keep only the rows whose restore brings back
-        something, or nothing, of the presentation's filtered_content_sources (all of
-        them but a flow's versions); anything else keeps every row. `search` and `ordering` are RecycleBinService.entry_rows'.
+        something, or nothing, of the presentation's contents_filter_sources; anything
+        else keeps every row. `search` and `ordering` are RecycleBinService.entry_rows'.
         """
         binned = RecycleBinService.binned(resource, org_id)
         if contents in CONTENTS_FILTERS:
             binned = binned.annotate(
-                contents_count=cls._contents_count(presentation.filtered_content_sources)
+                contents_count=cls._contents_count(presentation.contents_filter_sources)
             ).filter(**CONTENTS_FILTERS[contents])
         return RecycleBinService.entry_rows(resource, binned, search=search, ordering=ordering)
 
@@ -170,6 +174,7 @@ class BinContentsService:
                 contents_total=contents.totals.get(entry.id, 0),
                 contents_counts=contents.counts.get(entry.id, []),
                 owner_in_bin=entry.id in details.owner_in_bin,
+                owner_id=details.owner_ids.get(entry.id),
             )
             for entry in entries
         ]
@@ -247,6 +252,9 @@ class BinContentsService:
         if not batch_by_parent:
             return contents
         batches = set(batch_by_parent.values())
+        # Sources may share a kind: one count per kind, in the order a source first has it.
+        counts_by_kind: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        hidden_by_kind: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
         for source in sources:
             rows = source.model.deleted_objects.filter(
                 **{f"{source.parent_field}__in": batch_by_parent.keys()},
@@ -262,12 +270,12 @@ class BinContentsService:
             }
             for parent_id, count in counts.items():
                 contents.totals[parent_id] += count
-                contents.counts[parent_id].append(ContentCount(kind=source.kind, count=count))
+                counts_by_kind[parent_id][source.kind] += count
             if not names:
                 continue
             if not may_read(viewer, source.resource_type):
                 for parent_id, count in counts.items():
-                    contents.hidden[parent_id].append(HiddenContents(kind=source.kind, count=count))
+                    hidden_by_kind[parent_id][source.kind] += count
                 continue
             named = rows
             if limit is not None:
@@ -285,6 +293,14 @@ class BinContentsService:
             ):
                 if batch == batch_by_parent[parent_id]:
                     contents.named[parent_id].append(BinContent(name=name or "", kind=source.kind))
+        for parent_id, kind_counts in counts_by_kind.items():
+            contents.counts[parent_id].extend(
+                ContentCount(kind=kind, count=count) for kind, count in kind_counts.items()
+            )
+        for parent_id, kind_counts in hidden_by_kind.items():
+            contents.hidden[parent_id].extend(
+                HiddenContents(kind=kind, count=count) for kind, count in kind_counts.items()
+            )
         return contents
 
     @staticmethod
@@ -304,7 +320,7 @@ class BinContentsService:
         Only plain descriptive fields: never secrets, URLs with credentials or keys.
         """
         if not ids:
-            return EntryDetails({}, set())
+            return EntryDetails({}, set(), {})
         fields = presentation.detail_fields
         paths = {path for detail_field in fields for path in detail_field.paths}
         paths.add("soft_deleted_at")
@@ -338,6 +354,7 @@ class BinContentsService:
         )
         details: dict[int, list[BinDetail]] = {}
         owner_in_bin: set[int] = set()
+        owner_ids: dict[int, int] = {}
         for row in rows:
             lines = list(authorship[row["pk"]])
             for detail_field in fields:
@@ -361,8 +378,10 @@ class BinContentsService:
                         format="notice",
                     )
                 )
+            if owner is not None and row[f"{owner}_id"] is not None:
+                owner_ids[row["pk"]] = row[f"{owner}_id"]
             details[row["pk"]] = lines
-        return EntryDetails(details, owner_in_bin)
+        return EntryDetails(details, owner_in_bin, owner_ids)
 
 
 def _deleted_with_owner(resource: BinResource, rows: list[dict]) -> dict[int, DeletedWith]:

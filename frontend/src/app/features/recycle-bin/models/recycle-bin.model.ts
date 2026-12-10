@@ -154,6 +154,8 @@ export interface GetRecycleBinEntryResponse {
     contents_counts: GetRecycleBinContentsCountResponse[];
     /** The item's owner is in the bin too (a surface's agent, a version's flow); false for items without one. */
     owner_in_bin: boolean;
+    /** The owner's id (a version's flow, a surface's agent); null for items without one. */
+    owner_id: number | null;
 }
 
 /** Content kinds of the non-flow sources. */
@@ -224,6 +226,8 @@ export interface RecycleBinItem {
     contentsCounts: { kind: string; count: number }[];
     /** The owner is in the bin too, so the item comes back without it (a version: as a new flow). */
     ownerInBin: boolean;
+    /** The owner's id (a version's flow, a surface's agent); null for items without one. */
+    ownerId: number | null;
 }
 
 /** A detail with its value already in the type its format needs; the table formats it for display. */

@@ -50,6 +50,7 @@ function entry(
         days_left?: number;
         details?: GetRecycleBinDetailResponse[];
         owner_in_bin?: boolean;
+        owner_id?: number | null;
     } = {}
 ) {
     return {
@@ -63,15 +64,26 @@ function entry(
         contents_total: 0,
         contents_counts: [] as { kind: string; count: number }[],
         owner_in_bin: false,
+        owner_id: null as number | null,
         ...overrides,
     };
 }
 
-/** A flow version's entry: the bin names its flow in the `Flow` detail line. */
+/** The ids of the flows the version entries below belong to: one flow per name here. */
+const FLOW_IDS: Record<string, number> = {
+    'Lead Router': 101,
+    Digest: 102,
+    Sync: 103,
+    Report: 104,
+    '<img src=x>': 105,
+};
+
+/** A flow version's entry: the bin names its flow in the `Flow` detail line and sends its id as `owner_id`. */
 function versionEntry(id: number, name: string, flow: string, ownerInBin = false) {
     return entry(id, name, {
         details: [{ label: 'Flow', value: flow, format: 'text' }],
         owner_in_bin: ownerInBin,
+        owner_id: FLOW_IDS[flow],
     });
 }
 

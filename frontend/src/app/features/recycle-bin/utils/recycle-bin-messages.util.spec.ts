@@ -35,21 +35,27 @@ function binItem(source: RecycleBinItem['source'], name: string): RecycleBinItem
         contents: [],
         contentsTotal: 0,
         ownerInBin: false,
+        ownerId: null,
         hiddenContentsCount: 0,
         contentsCounts: [],
     };
 }
 
 /** A flow version in the bin; `flowInBin` when its flow is in the bin too. */
-function versionItem(id: number, flow: string, flowInBin: boolean): RecycleBinItem {
+function versionItem(id: number, flow: { id: number; name: string }, flowInBin: boolean): RecycleBinItem {
     return {
         ...binItem('flow_version', `v${id}`),
         key: `flow_version-${id}`,
         id,
-        details: [{ label: 'Flow', format: 'text', value: flow }],
+        details: [{ label: 'Flow', format: 'text', value: flow.name }],
         ownerInBin: flowInBin,
+        ownerId: flow.id,
     };
 }
+
+const LEAD_ROUTER = { id: 11, name: 'Lead Router' };
+const SYNC = { id: 12, name: 'Sync' };
+const REPORT = { id: 13, name: 'Report' };
 
 describe('recycle bin messages', () => {
     it('says an item was restored, without its links', () => {
@@ -200,11 +206,11 @@ describe('recycle bin messages', () => {
 
         it('says when one version of several belongs to a binned flow', () => {
             const dialog = newFlowRestoreDialog([
-                versionItem(1, 'Lead Router', true),
-                versionItem(2, 'Sync', false),
-                versionItem(3, 'Sync', false),
-                versionItem(4, 'Report', false),
-                versionItem(5, 'Report', false),
+                versionItem(1, LEAD_ROUTER, true),
+                versionItem(2, SYNC, false),
+                versionItem(3, SYNC, false),
+                versionItem(4, REPORT, false),
+                versionItem(5, REPORT, false),
             ]);
             expect(dialog?.message).toBe(
                 '1 of 5 versions belongs to a flow in the recycle bin. 1 new flow will be created.'
@@ -212,12 +218,18 @@ describe('recycle bin messages', () => {
         });
 
         it('offers to create one flow when the selected versions share one binned flow', () => {
-            const dialog = newFlowRestoreDialog([
-                versionItem(1, 'Lead Router', true),
-                versionItem(2, 'Lead Router', true),
-            ]);
+            const dialog = newFlowRestoreDialog([versionItem(1, LEAD_ROUTER, true), versionItem(2, LEAD_ROUTER, true)]);
             expect(dialog?.title).toBe('Some flows are in the recycle bin');
             expect(dialog?.confirmText).toBe('Create flow');
+        });
+
+        it('counts a new flow per binned flow, even when two of those flows share a name', () => {
+            const dialog = newFlowRestoreDialog([
+                versionItem(1, { id: 21, name: 'Flow A' }, true),
+                versionItem(2, { id: 22, name: 'Flow A' }, true),
+            ]);
+            expect(dialog?.message).toContain('2 new flows');
+            expect(dialog?.confirmText).toBe('Create flows');
         });
 
         it('names the new flow instead of a rename or the links in a single-item toast', () => {

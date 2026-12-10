@@ -180,7 +180,7 @@ class BinPresentation:
     )
 
     @property
-    def filtered_content_sources(self) -> tuple[ContentSource, ...]:
+    def contents_filter_sources(self) -> tuple[ContentSource, ...]:
         """The content sources the list's `contents` filter counts."""
         return tuple(source for source in self.content_sources if source.in_contents_filter)
 

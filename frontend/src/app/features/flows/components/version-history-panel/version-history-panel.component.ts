@@ -437,6 +437,9 @@ export class VersionHistoryPanelComponent implements OnInit {
             idSet.forEach((id) => nextSelection.delete(id));
             this.selectedVersionIds.set(nextSelection);
         }
+        // The flow editor around this panel is OnPush: plain fields set after a response show
+        // only once the view is marked.
+        this.cdr.markForCheck();
     }
 
     /** Asks the parent to preview the version; the parent selects it only if it accepts, so selection == previewed version. */

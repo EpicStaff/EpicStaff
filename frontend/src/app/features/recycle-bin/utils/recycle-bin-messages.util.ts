@@ -117,9 +117,9 @@ export function newFlowRestoreDialog(items: readonly RecycleBinItem[]): Confirma
             'Create flow'
         );
     }
-    // Versions of one binned flow come back in one new flow. The entry has no flow id, so the flow is told by
-    // its name; a version without the line counts on its own.
-    const newFlows = new Set(moved.map((item) => flowName(item) ?? item.key)).size;
+    // Versions of one binned flow come back in one new flow. The flow is told by its id, as two binned flows can
+    // share a name; a version without an owner id counts on its own.
+    const newFlows = new Set(moved.map((item) => item.ownerId ?? item.key)).size;
     const belong = moved.length === 1 ? 'belongs to a flow' : 'belong to flows';
     return newFlowDialog(
         'Some flows are in the recycle bin',

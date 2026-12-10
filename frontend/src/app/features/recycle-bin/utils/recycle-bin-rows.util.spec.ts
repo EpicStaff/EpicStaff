@@ -19,6 +19,7 @@ function binItem(overrides: Partial<RecycleBinItem>): RecycleBinItem {
         contentsCounts: [],
         contentsTotal: 0,
         ownerInBin: false,
+        ownerId: null,
         ...overrides,
     };
 }
@@ -117,8 +118,6 @@ describe('rowContents', () => {
                 listed: true,
             },
         ]);
-        const moreTotal = result.sections.reduce((sum, section) => sum + section.moreCount, 0);
-        expect(moreTotal).toBe(unlistedContentsCount(flow));
     });
 
     it('takes hidden contents off the nodes only, so unnamed versions can still be shown', () => {

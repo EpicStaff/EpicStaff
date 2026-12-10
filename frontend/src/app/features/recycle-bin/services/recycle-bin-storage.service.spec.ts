@@ -20,6 +20,7 @@ function entry(id: number, deletedAt: string): GetRecycleBinEntryResponse {
         contents_total: 0,
         contents_counts: [],
         owner_in_bin: false,
+        owner_id: null,
     };
 }
 

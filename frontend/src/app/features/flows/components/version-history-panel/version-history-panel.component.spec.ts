@@ -653,5 +653,27 @@ describe('VersionHistoryPanelComponent', () => {
             expect(hostCards()[0].querySelector('.version-edit-input')).toBeNull();
             expect(hostCards()[0].querySelector('.version-name')?.textContent?.trim()).toBe('Renamed');
         });
+
+        it('removes the card once a delete from its menu goes through', async () => {
+            const deleteResponse = new Subject<BulkDeleteResponse>();
+            flowsApi.bulkDeleteGraphVersions.mockReturnValue(deleteResponse);
+            hostFixture = TestBed.createComponent(OnPushPanelHostComponent);
+            await settle();
+
+            hostCards()[1].querySelector<HTMLButtonElement>('.version-menu button')!.click();
+            await settle();
+            const deleteItem = Array.from(
+                document.querySelectorAll<HTMLButtonElement>('.action-dropdown-panel__item')
+            ).find((button) => button.textContent?.trim() === 'Delete');
+            deleteItem!.click();
+            await settle();
+
+            respond(deleteResponse, deletedResponse([2]));
+            await settle();
+
+            expect(hostCards().map((card) => card.querySelector('.version-name')?.textContent?.trim())).toEqual([
+                'First',
+            ]);
+        });
     });
 });

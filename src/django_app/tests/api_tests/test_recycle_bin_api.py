@@ -55,6 +55,9 @@ from tables.services.recycle_bin.presentation import (
     FLOW_BIN_NODE_TYPES,
     BinDetail,
     BinPresentation,
+    ContentCount,
+    ContentSource,
+    HiddenContents,
     bin_presentations,
 )
 from tables.services.recycle_bin.registry import bin_resources
@@ -158,7 +161,10 @@ class TestFlowRecycleBin:
             "contents_total",
             "contents_counts",
             "owner_in_bin",
+            "owner_id",
         }
+        # A flow has no owner.
+        assert entries[0]["owner_id"] is None
 
     def test_days_left_counts_down_from_the_retention_time(self, acme_admin_client, acme):
         fresh = Graph.objects.create(org=acme, name="Fresh")
@@ -716,6 +722,35 @@ def test_extra_details_show_without_detail_fields(acme):
     assert [entry.details[2:] for entry in entries] == [[notice]]
 
 
+@pytest.mark.django_db
+def test_contents_of_one_kind_from_two_sources_are_counted_once(acme):
+    # No tab has two sources of one kind yet; a hidden or per-kind list must still name
+    # each kind once, or the bin shows the same kind twice with split counts.
+    graph = Graph.objects.create(org=acme, name="Two sources, one kind")
+    TaskNode.objects.create(graph=graph, node_name="First task")
+    TaskNode.objects.create(graph=graph, node_name="Second task")
+    AgentNode.objects.create(graph=graph, node_name="Agent")
+    graph.delete()
+    presentation = BinPresentation(
+        detail_fields=(),
+        content_sources=(
+            ContentSource(TaskNode, "graph_id", "node_name", "step", ResourceType.FLOWS),
+            ContentSource(AgentNode, "graph_id", "node_name", "step", ResourceType.FLOWS),
+        ),
+    )
+    # Can't read flows: the steps are only counted.
+    viewer = EffectivePermissions(is_superadmin=False, role=None)
+
+    resource = bin_resources()["flow"]
+    rows = BinContentsService.entry_rows(resource, presentation, acme.id)
+    [entry] = BinContentsService.to_entries(resource, presentation, acme.id, rows, viewer=viewer)
+
+    assert entry.contents == []
+    assert entry.hidden_contents == [HiddenContents(kind="step", count=3)]
+    assert entry.contents_counts == [ContentCount(kind="step", count=3)]
+    assert entry.contents_total == 3
+
+
 @pytest.mark.parametrize("viewset, key", WIRED_VIEWSETS, ids=[key for _, key in WIRED_VIEWSETS])
 def test_viewset_is_wired_to_its_bin(viewset, key):
     assert issubclass(viewset, RecycleBinActionsMixin)
@@ -757,7 +792,10 @@ class TestOwnedSurfaces:
         agent, surface = self._agent_with_surface(acme)
         assert acme_admin_client.delete(f"{AGENTS_URL}{agent.pk}/").status_code == 204
 
-        assert [entry["id"] for entry in _bin(acme_admin_client, SURFACES_URL)] == [surface.pk]
+        entries = _bin(acme_admin_client, SURFACES_URL)
+        assert [entry["id"] for entry in entries] == [surface.pk]
+        # The owner agent is named by id even while it is in the bin.
+        assert entries[0]["owner_id"] == agent.pk
         response = acme_admin_client.post(f"{SURFACES_URL}{surface.pk}/restore/")
 
         assert response.status_code == 200, response.content

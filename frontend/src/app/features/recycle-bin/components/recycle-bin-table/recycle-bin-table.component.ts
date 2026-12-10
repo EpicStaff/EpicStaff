@@ -331,6 +331,7 @@ export class RecycleBinTableComponent {
 
     /** The row's count column, group columns and content lists. */
     protected contentsOf(item: RecycleBinItem): RecycleBinRowContents {
+        // Every shown item has an entry; the fallback only types `Map.get` without a non-null assertion.
         return this.contentsByKey().get(item.key) ?? rowContents(item, this.groups(), this.countLabel() ?? '');
     }
 

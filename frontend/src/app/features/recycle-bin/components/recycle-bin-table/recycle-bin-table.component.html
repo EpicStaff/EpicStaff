@@ -193,7 +193,7 @@
                                 @for (groupCount of contentsOf(item).groupCounts; track $index) {
                                     <div class="table-cell">
                                         <span
-                                            class="bin-muted bin-group-count"
+                                            class="bin-muted"
                                             data-test="recycle-bin-row-group-count"
                                             >{{ groupCount }}</span
                                         >
@@ -338,7 +338,10 @@
                                             }
                                             <!-- Grouped contents (a flow's versions) get their own list, each under
                                                  its heading; otherwise the row has one untitled list. -->
-                                            @for (section of contentsOf(item).sections; track $index) {
+                                            @for (
+                                                section of contentsOf(item).sections;
+                                                track section.heading?.label ?? ''
+                                            ) {
                                                 @if (section.heading; as heading) {
                                                     <h5 class="bin-contents-heading">
                                                         {{ heading.label }}
