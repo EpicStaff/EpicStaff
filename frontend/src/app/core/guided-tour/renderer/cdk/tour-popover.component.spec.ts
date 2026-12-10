@@ -216,13 +216,24 @@ describe('TourPopoverComponent', () => {
         }
     });
 
-    it('reports progress to assistive technology, and shows none without it', () => {
+    it("reports progress to assistive technology, shows the segmented bar and 'N of M steps completed' counter, and shows none without it", () => {
         const withProgress = renderPopover(CONTENT, ALL_BUTTONS, { current: 2, total: 4 }).element;
         const withoutProgress = renderPopover(CONTENT, ALL_BUTTONS, null).element;
 
         const progressBar = withProgress.querySelector('[role="progressbar"]');
         expect(progressBar?.getAttribute('aria-valuetext')).toBe('Step 2 of 4');
         expect(progressBar?.getAttribute('aria-valuenow')).toBe('2');
+        // Visual counter: aria-hidden so the progressbar's aria-valuetext is not announced twice.
+        const counter = withProgress.querySelector('.tour-popover__progress-counter');
+        expect(counter?.textContent?.trim()).toBe('2 of 4 steps completed');
+        expect(counter?.getAttribute('aria-hidden')).toBe('true');
+        const segments = withProgress.querySelectorAll('.tour-popover__progress-segment');
+        expect(segments.length).toBe(4);
+        expect(
+            Array.from(segments).map((segment) => segment.classList.contains('tour-popover__progress-segment--filled'))
+        ).toEqual([true, true, false, false]);
         expect(withoutProgress.querySelector('[role="progressbar"]')).toBeNull();
+        expect(withoutProgress.querySelectorAll('.tour-popover__progress-segment').length).toBe(0);
+        expect(withoutProgress.querySelector('.tour-popover__progress-counter')).toBeNull();
     });
 });

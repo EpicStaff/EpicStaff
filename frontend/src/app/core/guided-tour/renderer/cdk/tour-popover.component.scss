@@ -32,17 +32,38 @@ $media-min-viewport-height: 480px;
     }
 }
 
+// Segmented bar across the top of the card: one segment per step, filled for the completed steps + the current one.
 .tour-popover__progress {
     position: absolute;
     top: 0;
     left: 0;
     right: 0;
+    display: flex;
+    gap: 4px;
     height: 4px;
 }
 
-.tour-popover__progress-fill {
+.tour-popover__progress-segment {
+    flex: 1 1 0;
+    min-width: 0;
     height: 100%;
-    background: var(--accent-color);
+    background: var(--color-divider-regular);
+
+    &--filled {
+        background: var(--accent-color);
+    }
+}
+
+.tour-popover__progress-counter {
+    flex: none;
+    padding: $card-padding 48px 0 $card-padding;
+    color: var(--color-text-secondary);
+    font-size: var(--text-caption-size);
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
 }
 
 // Muted until pointed at or focused, as on the Quick Start card (its secondary text at 70% opacity, then 100%). The
@@ -108,6 +129,10 @@ $media-min-viewport-height: 480px;
     font-size: var(--text-h4-size);
     font-weight: var(--text-h4-weight);
     line-height: var(--text-h4-line-height);
+
+    .tour-popover__progress-counter + & {
+        padding-top: 8px;
+    }
 }
 
 .tour-popover__body {
@@ -145,8 +170,8 @@ $media-min-viewport-height: 480px;
         animation: tour-popover-enter 150ms ease-out;
     }
 
-    .tour-popover__progress-fill {
-        transition: width 240ms ease;
+    .tour-popover__progress-segment {
+        transition: background-color 240ms ease;
     }
 }
 
