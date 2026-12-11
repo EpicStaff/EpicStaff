@@ -14,6 +14,7 @@ from ai_models.services.connection_arguments import (
     provider_main_secret_argument,
 )
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
+from ai_models.utils.litellm_model_info import realtime_model_prices
 from django.core.exceptions import ValidationError
 from django.db.models import Prefetch
 from loguru import logger
@@ -448,6 +449,7 @@ class ConverterService(metaclass=SingletonMeta):
             memory=False,
             tools=surface_resolution.tools,
             rt_model_name=rt_model_name,
+            rt_model_prices=realtime_model_prices(rt_provider, rt_model_name),
             rt_api_key_secret_id=rt_api_key_secret_id,
             rt_base_url=rt_base_url,
             transcript_model_name=transcript_model_name,

@@ -1,11 +1,7 @@
 """Voice call spend: realtime usage priced and kept in the shared spend ledger."""
 
-import importlib.util
-import json
 from collections.abc import Mapping
 from decimal import ROUND_HALF_UP, Decimal
-from functools import cache
-from pathlib import Path
 
 from domain.models.realtime_usage import RealtimeUsage
 from loguru import logger
@@ -20,21 +16,6 @@ SPEND_LIMIT_CLOSE_REASON = "spend_limit_reached"
 _COST_QUANTUM = Decimal("0.000001")
 
 
-@cache
-def _litellm_price_list() -> dict:
-    # The price list bundled with the pinned litellm, read from its file: importing
-    # litellm, which `importlib.resources` would do, costs seconds and, without
-    # LITELLM_LOCAL_MODEL_COST_MAP, fetches a newer list over the network.
-    package_dir = Path(importlib.util.find_spec("litellm").origin).parent
-    price_file = package_dir / "model_prices_and_context_window_backup.json"
-    return json.loads(price_file.read_text())
-
-
-def warm_price_list() -> None:
-    """Load litellm's price list now, so the first voice response is not priced on a cold cache."""
-    _litellm_price_list()
-
-
 def _price(prices: Mapping, *names: str) -> Decimal:
     """Return the first of the named per-token prices the model has, or 0."""
     for name in names:
@@ -43,17 +24,15 @@ def _price(prices: Mapping, *names: str) -> Decimal:
     return Decimal(0)
 
 
-def realtime_cost_usd(provider: str, model: str, usage: RealtimeUsage) -> Decimal:
-    """Return the USD cost of one response at litellm's prices for the voice model.
+def realtime_cost_usd(prices: Mapping[str, float], usage: RealtimeUsage) -> Decimal:
+    """Return the USD cost of one response at the voice model's per-token prices.
 
     Audio tokens use the model's audio prices and cached tokens its cache-read prices,
-    each falling back to the plain text price when the model has none. A model missing
-    from the price list costs 0.
+    each falling back to the plain text price when the model has none. Empty prices,
+    which Django sends for a model litellm does not know, cost 0.
     """
-    price_list = _litellm_price_list()
-    prices = price_list.get(model) or price_list.get(f"{provider}/{model}")
-    if prices is None:
-        logger.warning("No litellm price for realtime model {}/{}; counting $0", provider, model)
+    if not prices:
+        logger.warning("No prices for the realtime model in the session data; counting $0")
         return Decimal(0)
 
     text_input = ("input_cost_per_token",)
@@ -89,9 +68,11 @@ class RealtimeSpendMeter:
         await self._redis_service.connect()
         await acheck(self._redis_service.aioredis_client, org_id=org_id)
 
-    async def record(self, *, org_id: int, provider: str, model: str, usage: RealtimeUsage) -> None:
-        """Add one response's priced usage to the organisation's ``realtime`` spend."""
-        cost_usd = realtime_cost_usd(provider, model, usage)
+    async def record(
+        self, *, org_id: int, prices: Mapping[str, float], usage: RealtimeUsage
+    ) -> None:
+        """Add one response's usage, priced at ``prices``, to the organisation's ``realtime`` spend."""
+        cost_usd = realtime_cost_usd(prices, usage)
         await self._redis_service.connect()
         await arecord(
             self._redis_service.aioredis_client,

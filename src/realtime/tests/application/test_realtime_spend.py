@@ -6,8 +6,9 @@ world is replaced: the provider websocket (OpenAI) or Live SDK (Gemini), Django 
 introspection, init-realtime, the chat-end report), the session-item table, and Redis,
 which is fakeredis behind realtime's own Redis client.
 
-Usage comes from OpenAI's `response.done` and Gemini's `usageMetadata`, priced with
-litellm's price list for the voice model; the prices below are that list's.
+Usage comes from OpenAI's `response.done` and Gemini's `usageMetadata`, priced with the
+per-token prices Django sends in the session data (`rt_model_prices`); the prices below are
+litellm's for gpt-realtime and gemini-2.5-flash-native-audio-preview-09-2025.
 """
 
 import asyncio
@@ -40,8 +41,26 @@ SPEND_LIMIT_CLOSE_REASON = "spend_limit_reached"
 # Long enough for a scripted provider event to be handled; a test waiting this long has failed.
 SETTLE_SECONDS = 3.0
 
-OPENAI_MODEL = "gpt-realtime"
-GEMINI_MODEL = "gemini-2.5-flash-native-audio-preview-09-2025"
+# Names no price list knows: a response can only be priced from the prices in the session data.
+OPENAI_MODEL = "openai-voice-model"
+GEMINI_MODEL = "gemini-voice-model"
+
+# litellm's gpt-realtime entry.
+OPENAI_PRICES = {
+    "input_cost_per_token": 4e-06,
+    "output_cost_per_token": 1.6e-05,
+    "input_cost_per_audio_token": 3.2e-05,
+    "output_cost_per_audio_token": 6.4e-05,
+    "cache_read_input_token_cost": 4e-07,
+    "cache_read_input_audio_token_cost": 4e-07,
+}
+# litellm's gemini-2.5-flash-native-audio-preview-09-2025 entry: no cache-read prices.
+GEMINI_PRICES = {
+    "input_cost_per_token": 5e-07,
+    "output_cost_per_token": 2e-06,
+    "input_cost_per_audio_token": 3e-06,
+    "output_cost_per_audio_token": 1.2e-05,
+}
 
 # A response that read 1200 input tokens (200 of them from the cache) and wrote 300.
 OPENAI_RESPONSE_DONE = {
@@ -61,7 +80,7 @@ OPENAI_RESPONSE_DONE = {
         },
     },
 }
-# litellm's gpt-realtime: input 4e-6, cache read 4e-7, output 1.6e-5 per token.
+# OPENAI_PRICES: input 4e-6, cache read 4e-7, output 1.6e-5 per token.
 # 1000 x 4e-6 + 200 x 4e-7 + 300 x 1.6e-5 = 0.004 + 0.00008 + 0.0048
 OPENAI_RESPONSE_COST = Decimal("0.00888")
 
@@ -70,7 +89,7 @@ GEMINI_USAGE = types.LiveServerMessage(
         prompt_token_count=1200, response_token_count=300, total_token_count=1500
     )
 )
-# litellm's gemini-2.5-flash-native-audio-preview-09-2025: input 5e-7, output 2e-6 per token.
+# GEMINI_PRICES: input 5e-7, output 2e-6 per token.
 # 1200 x 5e-7 + 300 x 2e-6 = 0.0006 + 0.0006
 GEMINI_USAGE_COST = Decimal("0.0012")
 
@@ -98,7 +117,7 @@ OPENAI_AUDIO_RESPONSE_DONE = {
         },
     },
 }
-# litellm's gpt-realtime: text in 4e-6, cached text 4e-7, audio in 3.2e-5, cached audio 4e-7,
+# OPENAI_PRICES: text in 4e-6, cached text 4e-7, audio in 3.2e-5, cached audio 4e-7,
 # text out 1.6e-5, audio out 6.4e-5 per token.
 #   250 x 4e-6 + 50 x 4e-7 + 500 x 3.2e-5 + 200 x 4e-7 + 100 x 1.6e-5 + 300 x 6.4e-5
 # = 0.001 + 0.00002 + 0.016 + 0.00008 + 0.0016 + 0.0192
@@ -120,7 +139,7 @@ GEMINI_AUDIO_USAGE = types.LiveServerMessage(
         ],
     )
 )
-# litellm's gemini-2.5-flash-native-audio-preview-09-2025: text in 5e-7, audio in 3e-6,
+# GEMINI_PRICES: text in 5e-7, audio in 3e-6,
 # text out 2e-6, audio out 1.2e-5 per token.
 #   200 x 5e-7 + 1000 x 3e-6 + 50 x 2e-6 + 250 x 1.2e-5 = 0.0001 + 0.003 + 0.0001 + 0.003
 GEMINI_AUDIO_USAGE_COST = Decimal("0.0062")
@@ -265,7 +284,12 @@ def openai_sockets(monkeypatch):
     return SimpleNamespace(opened=opened, script=script)
 
 
-def _chat_data(connection_key: str, rt_provider: str = "openai", model: str = OPENAI_MODEL) -> RealtimeAgentChatData:
+def _chat_data(
+    connection_key: str,
+    rt_provider: str = "openai",
+    model: str = OPENAI_MODEL,
+    prices: dict[str, float] = OPENAI_PRICES,
+) -> RealtimeAgentChatData:
     return RealtimeAgentChatData.model_construct(
         connection_key=connection_key,
         org_id=ORG_ID,
@@ -273,6 +297,7 @@ def _chat_data(connection_key: str, rt_provider: str = "openai", model: str = OP
         rt_api_key=seal("sk-provider-key"),
         rt_base_url=None,
         rt_model_name=model,
+        rt_model_prices=prices,
         rt_provider=rt_provider,
         rt_agent_definition_id=None,
         wake_word=None,
@@ -378,7 +403,9 @@ async def test_a_gemini_turn_adds_its_priced_usage_to_realtime_spend(
     with patched_gemini_live() as gemini:
         gemini.scripts.append([usage, HANG])
         browser, call = _start_browser_call(
-            main_module, _chat_data("k-gemini-usage", rt_provider="gemini", model=GEMINI_MODEL)
+            main_module, _chat_data(
+                "k-gemini-usage", rt_provider="gemini", model=GEMINI_MODEL, prices=GEMINI_PRICES
+            )
         )
 
         await _when_realtime_spend_appears(spend_redis)

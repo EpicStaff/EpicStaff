@@ -36,7 +36,7 @@ from infrastructure.providers.elevenlabs.elevenlabs_agent_provisioner import (
 )
 from infrastructure.providers.factory import RealtimeAgentClientFactory
 from infrastructure.sandbox.sandbox_client import SandboxClient
-from infrastructure.spend.realtime_spend_meter import RealtimeSpendMeter, warm_price_list
+from infrastructure.spend.realtime_spend_meter import RealtimeSpendMeter
 from infrastructure.summarization.openai_summarization_client import (
     OpenaiSummarizationClient,
 )
@@ -262,7 +262,6 @@ async def init_db():
 async def startup_event():
     """Start Redis listener and init DB on FastAPI startup."""
     await init_db()
-    warm_price_list()
     await knowledge_client.start()
     await django_auth_client.start()
 

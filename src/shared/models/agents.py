@@ -64,6 +64,8 @@ class RealtimeAgentChatData(BaseModel):
     rag_llm_main_secret_argument: str = "api_key"
     llm: LLMData | None = None
     rt_model_name: str
+    # Per-token prices of the voice model, from Django's litellm price list; `{}` when unknown.
+    rt_model_prices: dict[str, float] = {}
     rt_api_key: str | None = None
     rt_api_key_secret_id: int | None = Field(default=None, exclude=True)
     rt_base_url: str | None = None

@@ -368,6 +368,31 @@ def model_needs_prompt_cache_markers(model: "LLMModel | None") -> bool:
     return litellm_needs_cache_markers(litellm_call_model(provider.name, model.name))
 
 
+REALTIME_PRICE_KEYS = (
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "input_cost_per_audio_token",
+    "output_cost_per_audio_token",
+    "cache_read_input_token_cost",
+    "cache_read_input_audio_token_cost",
+)
+
+
+def realtime_model_prices(provider: str, model_name: str) -> dict[str, float]:
+    """Return the per-token prices the realtime service prices a voice response with.
+
+    Looks the model up by its bare name, then as `provider/name`. Only the price keys
+    the model has are returned; a model litellm does not know gets `{}`.
+    """
+    _ensure_snapshot_loaded()
+    entry = (
+        litellm.model_cost.get(model_name)
+        or litellm.model_cost.get(f"{provider}/{model_name}")
+        or {}
+    )
+    return {key: entry[key] for key in REALTIME_PRICE_KEYS if entry.get(key) is not None}
+
+
 def _lookup_provider(lookup: str) -> str:
     if "/" not in lookup:
         return DEFAULT_LOOKUP_PROVIDER

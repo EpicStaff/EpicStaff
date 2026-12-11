@@ -258,8 +258,7 @@ class VoiceCallService:
         """
         await self._spend_meter.record(
             org_id=self.realtime_agent_chat_data.org_id,
-            provider=self.realtime_agent_chat_data.rt_provider,
-            model=self.realtime_agent_chat_data.rt_model_name,
+            prices=self.realtime_agent_chat_data.rt_model_prices,
             usage=usage,
         )
         # A response still in flight can report usage after the call was ended.
