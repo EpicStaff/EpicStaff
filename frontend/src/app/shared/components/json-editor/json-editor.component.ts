@@ -51,6 +51,30 @@ export const JSON_EDITOR_OPTIONS: Readonly<MonacoEditor.IStandaloneEditorConstru
     readOnly: false,
 });
 
+// Monaco's formatter only changes layout whitespace, so text equal to ours without it is still the value we set.
+function withoutLayoutWhitespace(text: string): string {
+    let result = '';
+    let insideString = false;
+    let escaped = false;
+    for (const character of text) {
+        if (insideString) {
+            if (escaped) {
+                escaped = false;
+            } else if (character === '\\') {
+                escaped = true;
+            } else if (character === '"') {
+                insideString = false;
+            }
+        } else if (character === '"') {
+            insideString = true;
+        } else if (' \t\n\r'.includes(character)) {
+            continue;
+        }
+        result += character;
+    }
+    return result;
+}
+
 @Component({
     selector: 'app-json-editor',
     imports: [FormsModule, MonacoEditorModule, ResizableDirective, AppSvgIconComponent, MatTooltipModule],
@@ -111,7 +135,8 @@ export class JsonEditorComponent implements OnChanges, OnDestroy {
     public exampleCollapsed = false;
 
     private monacoEditor: MonacoEditor.IStandaloneCodeEditor | null = null;
-    private isProgrammaticChange: boolean = false;
+    /** The value setValueAndFormat put in the editor, until its format settles or the user edits it. */
+    private programmaticValue: string | null = null;
     private lastExternalValue: string = '{}';
 
     private static schemaSeq = 0;
@@ -211,8 +236,11 @@ export class JsonEditorComponent implements OnChanges, OnDestroy {
     }
 
     public onJsonChange(newValue: string): void {
-        if (this.isProgrammaticChange) {
-            return;
+        if (this.programmaticValue !== null) {
+            if (withoutLayoutWhitespace(newValue) === withoutLayoutWhitespace(this.programmaticValue)) {
+                return;
+            }
+            this.programmaticValue = null;
         }
 
         this.lastExternalValue = newValue;
@@ -419,7 +447,7 @@ export class JsonEditorComponent implements OnChanges, OnDestroy {
     }
 
     private setValueAndFormat(value: string): void {
-        this.isProgrammaticChange = true;
+        this.programmaticValue = value;
         this.monacoEditor?.setValue(value);
         if (!this.jsonIsValid) {
             this.jsonIsValid = true;
@@ -431,8 +459,10 @@ export class JsonEditorComponent implements OnChanges, OnDestroy {
         this.monacoEditor
             ?.getAction('editor.action.formatDocument')
             ?.run()
-            ?.then(() => {
-                this.isProgrammaticChange = false;
+            ?.finally(() => {
+                if (this.programmaticValue === value) {
+                    this.programmaticValue = null;
+                }
                 this.runExtraValidation();
             });
     }
