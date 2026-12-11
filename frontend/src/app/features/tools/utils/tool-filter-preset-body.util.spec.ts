@@ -38,4 +38,11 @@ describe('tool filter preset body', () => {
             })
         ).toEqual({ ...EMPTY_TOOLS_FILTER, unusedOnly: true, includedToolIds: [4] });
     });
+
+    it('restores null custom conditions as the default conditions, keeping the other fields', () => {
+        expect(restorePresetState({ customConditions: null, includedLabelIds: [7] })).toEqual({
+            ...EMPTY_TOOLS_FILTER,
+            includedLabelIds: [7],
+        });
+    });
 });

@@ -6,6 +6,7 @@ import {
     effect,
     ElementRef,
     inject,
+    input,
     signal,
 } from '@angular/core';
 import { AppSvgIconComponent } from '@shared/components';
@@ -60,6 +61,8 @@ export class NewCollectionDropZoneComponent {
     private readonly canCreateFromStorage = computed(
         () => this.canCreate() && canImportStorageToKnowledge(this.permissionsService)
     );
+
+    readonly anchor = input<string | null>(null);
 
     /** Only a storage drag is known before it reaches the zone; a dragged computer file only shows as hover. */
     protected readonly isArmed = computed(() => this.storageDrag.isDragging() && this.canCreateFromStorage());

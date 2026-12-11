@@ -82,7 +82,9 @@ class Rag(Entity):
     """A RAG's indexing state.
 
     `failure` is the failure recorded in this run. `error_message` is the text already
-    stored for an earlier one, loaded as is: the domain only clears it.
+    stored for an earlier one, loaded as is: the domain only clears it. `indexed_at` is
+    when a run last finished building an index the RAG can show; a failed or cancelled
+    run keeps the earlier one.
     """
 
     status: IndexStatusEnum
@@ -91,6 +93,7 @@ class Rag(Entity):
     error_message: str | None = None
     outdated_reasons: dict[str, str] = Field(default_factory=dict)
     slot: SlotEnum | None = None
+    indexed_at: datetime | None = None
 
     def finish_document(self, *ids: int):
         self.indexing_document_ids.difference_update(ids)

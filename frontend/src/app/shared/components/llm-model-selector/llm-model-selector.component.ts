@@ -44,7 +44,11 @@ import { catchError, EMPTY, finalize, Observable } from 'rxjs';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons/button/button.component';
 import { ModelConfigDialogComponent, ModelConfigDialogData, VoiceModelConfigDialogComponent } from '../llm-dialogs';
-import { LlmModelItemComponent, ModelSelectorConfig } from './llm-model-item/llm-model-item.component';
+import {
+    getConfigReviewText,
+    LlmModelItemComponent,
+    ModelSelectorConfig,
+} from './llm-model-item/llm-model-item.component';
 
 export type ModelSelectorKind = 'llm' | 'realtime' | 'embedding';
 
@@ -102,7 +106,8 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                     [attr.aria-expanded]="isDropdownOpen()"
                     [attr.id]="triggerLabelledBy() ? triggerId : null"
                     [attr.aria-labelledby]="triggerLabelledBy()"
-                    [matTooltip]="placeholder"
+                    matTooltipClass="multiline-tooltip"
+                    [matTooltip]="selectedReviewText() || placeholder"
                     [matTooltipDisabled]="followsDefault()"
                     (click)="toggleDropdown($event)"
                 >
@@ -279,9 +284,21 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                     <span class="model-text">
                         <span class="model-name">{{ selectedConfig()!.modelDetails?.name || 'Unknown Model' }}</span>
                         @if (selectedConfig()!.custom_name) {
-                            <span class="custom-name"> ({{ selectedConfig()!.custom_name }}) </span>
+                            <span class="custom-name">{{ selectedConfig()!.custom_name }}</span>
                         }
                     </span>
+                    @if (selectedReviewText()) {
+                        <!-- The trigger button shows the reasons in its own tooltip; only the read-only view needs one here. -->
+                        <app-svg-icon
+                            class="review-icon"
+                            icon="alert-triangle"
+                            size="16px"
+                            matTooltipClass="multiline-tooltip"
+                            [matTooltip]="selectedReviewText()"
+                            [matTooltipDisabled]="!readonly()"
+                        />
+                        <span class="visually-hidden">{{ selectedReviewText() }}</span>
+                    }
                 </span>
             } @else {
                 @if (!isLoading) {
@@ -383,6 +400,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 flex-direction: row;
                 align-items: center;
                 gap: 6px;
+                flex: 1;
                 min-width: 0;
                 overflow: hidden;
             }
@@ -396,9 +414,11 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 white-space: nowrap;
             }
 
-            /* The config name gives up its room first; the model name is cut only once it is gone. */
+            /* The config name gives up its room first; the model name is cut only once it is gone. On the right, as in
+               the list, with the review icon after it. */
             .model-text .custom-name {
                 flex-shrink: 1000;
+                margin-left: auto;
             }
 
             .model-name {
@@ -410,6 +430,10 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 font-size: 0.75rem;
                 color: var(--color-text-secondary);
                 opacity: 0.8;
+            }
+
+            .review-icon {
+                color: var(--color-ks-status-warning);
             }
 
             .placeholder-text {
@@ -673,12 +697,12 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     protected readonly useDefaultLabel = USE_DEFAULT_CONFIG_LABEL;
     /**
      * The default the "Use Default" option follows, drawn in grey after it as a config row names a config:
-     * "model (config)", or whichever name is known; null while the default is unknown.
+     * "model · config", or whichever name is known; null while the default is unknown.
      */
     protected readonly defaultOptionDetail = computed<string | null>(() =>
         defaultConfigDetail(this.defaultConfigNames())
     );
-    /** The whole "Use Default" text, "Use Default · model (config)", for the tooltip once the ellipsis cuts the detail. */
+    /** The whole "Use Default" text, "Use Default · model · config", for the tooltip once the ellipsis cuts the detail. */
     protected readonly defaultOptionLabel = computed<string>(() => useDefaultConfigLabel(this.defaultConfigNames()));
     private readonly defaultConfigNames = computed<DefaultConfigNames>(() => {
         const defaultId = this.defaultConfigOption()?.configId ?? null;
@@ -692,6 +716,10 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
             ? "Couldn't load models. Try again later."
             : 'No matching models found'
     );
+    protected readonly selectedReviewText = computed(() => {
+        const config = this.selectedConfig();
+        return config ? getConfigReviewText(config) : '';
+    });
 
     public readonly filteredConfigs = computed<ModelSelectorConfig[]>(() => {
         const term = this.searchTerm().trim().toLowerCase();

@@ -8,9 +8,10 @@ Contract (src/django_app, tables/views/flow_assistant_views.py, tables/services/
   `tool_result` frames when the model asks for one of the assistant's read-only flow tools,
   one `structured` frame (`message`, `ef_tables`, `action_message`, from the model's JSON reply)
   and `done`. The turn is stored in the conversation by then;
-- the model is the assistant's own `llm_config`, else the organization's default agent LLM
-  (read on every reply, so changing the default applies at once); with neither the stream
-  sends an `error` frame (`flow_assistant_llm_config_missing`'s message) and calls no model;
+- the model is the assistant's own `llm_config`, else the organization's Flow Assistant default
+  (`flow_assistant_llm_config`, read on every reply, so changing it applies at once); with
+  neither the stream sends an `error` frame (`flow_assistant_llm_config_missing`'s message) and
+  calls no model;
 - the request to the model carries the assistant's instructions (naming the flow) as the system
   message, the whole conversation so far, and the assistant's tools;
 - Flows `read` is enough to use it (by design); another user's conversation is 403 and another
@@ -90,8 +91,8 @@ class FreshOrg:
         self.flow = flow
         self.first_config, self.second_config = configs
 
-    def set_default_agent_llm(self, config: dict | None) -> None:
-        body = {"agent_llm_config": None if config is None else config["id"]}
+    def set_default_assistant_llm(self, config: dict | None) -> None:
+        body = {"flow_assistant_llm_config": None if config is None else config["id"]}
         self.client.put(DEFAULT_MODELS_PATH, json=body)
 
 
@@ -164,7 +165,8 @@ def test_an_llm_config_of_another_organization_is_refused(
         json={"llm_config": foreign_config["id"]},
         expect=None,
     )
-    assert_error(response, 400, "invalid")
+    # Refused like a missing id: another organization's config is never revealed.
+    assert assert_error(response, 400, "does_not_exist")["attr"] == "llm_config"
 
 
 # A reply on the assistant's own LLM config
@@ -262,7 +264,7 @@ def test_the_assistant_runs_a_flow_tool_and_answers_from_its_result(
 # Which LLM answers
 
 
-def test_a_reply_uses_the_organizations_default_agent_llm(
+def test_a_reply_uses_the_organizations_flow_assistant_default_llm(
     fresh_org: FreshOrg, mock_llm: MockLlmClient
 ) -> None:
     client, flow = fresh_org.client, fresh_org.flow
@@ -277,11 +279,11 @@ def test_a_reply_uses_the_organizations_default_agent_llm(
         [call] = assistant_calls(mock_llm, marker, flow_name)
         return call["body"]["model"]
 
-    fresh_org.set_default_agent_llm(first)
+    fresh_org.set_default_assistant_llm(first)
     assert model_used_for("Which model is this?").endswith(first["model_name"])
 
     # Read on every reply: changing the default applies without touching the assistant.
-    fresh_org.set_default_agent_llm(second)
+    fresh_org.set_default_assistant_llm(second)
     assert model_used_for("And now?").endswith(second["model_name"])
 
     # The assistant's own config wins over the default.

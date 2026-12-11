@@ -66,10 +66,6 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "tables.AuditFilterPreset": "audit_filter_presets",
     "tables.FlowFilterPreset": "flow_filter_presets",
     "tables.ToolFilterPreset": "tool_filter_presets",
-    # A binding is the organization's only record of a sandbox venv or custom library,
-    # the row its lists show.
-    "proxies.SandboxVenvBinding": "venvs",
-    "proxies.SandboxCustomLibraryBinding": "custom_libraries",
     # org cascade -- swept (deprecated, SET_NULL-only reachable, removed by
     # TablesOrganizationDeletion.sweep, not the Collector)
     "tables.Task": "tasks",
@@ -143,6 +139,12 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # The organization's daily spend history, written by the spend job; a record of
         # usage, not a resource anyone manages.
         "tables.OrganizationSpend",
+        # The organization's model allowlist settings row, not a resource of its own:
+        "ai_models.OrganizationModelPolicy",
+        "dashboard.DashboardReport",
+        "dashboard.DashboardActiveTrigger",
+        "dashboard.DashboardKnowledgeUsage",
+        "dashboard.DashboardSessionDailyStat",
         # RAG family -- NaiveRag/GraphRag/BaseRagType and their own descendants,
         # implied by the already-mapped "knowledge_collections" (they all chain
         # back to a SourceCollection via BaseRagType.source_collection, CASCADE):
@@ -227,6 +229,8 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # shortcuts on the user row -- part of the deleted user, not a resource
         # to report:
         "tables.UserTourProgress",
+        # A user's own view settings for a flow, implied by "flow":
+        "tables.UserGraphViewSettings",
     }
 )
 

@@ -14,6 +14,15 @@ export const RECYCLE_BIN_TAB_BY_KEY: Record<RecycleBinTabKey, RecycleBinTabDefin
         sources: ['flow'],
         pluralNoun: 'flows',
         countColumn: { label: 'Nodes' },
+        // A binned flow's versions come back with it; they are counted and listed apart from its nodes.
+        contentGroups: [{ kind: 'flow_version', label: 'Versions' }],
+    },
+    'flow-versions': {
+        key: 'flow-versions',
+        label: 'Flow versions',
+        resource: ResourceCode.Flows,
+        sources: ['flow_version'],
+        pluralNoun: 'flow versions',
     },
     agents: {
         key: 'agents',

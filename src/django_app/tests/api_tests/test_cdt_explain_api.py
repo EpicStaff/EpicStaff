@@ -19,7 +19,7 @@ from tables.models.graph_models import ClassificationDecisionTableNode
 from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.secrets import secret_service
 
-from tests.error_envelope import error_codes
+from tests.error_envelope import error_codes, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 BLOCK_ID = "spine:pre-computation"
@@ -342,3 +342,21 @@ def test_each_batchs_cost_is_added_to_the_organisations_spend_as_flow_assistant(
     assert {source.decode(): counter_usd(spent) for source, spent in by_source.items()} == {
         "flow_assistant": Decimal("0.02")
     }
+
+
+@pytest.mark.django_db
+def test_cdt_explain_surfaces_model_not_allowed(acme_client, cdt_node, config_with_key, acme):
+    from ai_models.models import OrganizationModelPolicy
+
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[])
+
+    with mock.patch("litellm.acompletion") as completion:
+        response = acme_client.post(_url(cdt_node.id), _body(config_with_key.id), format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_invalid"]
+    assert error_text(response.json()) == (
+        f"LLM config 'with-key' uses model '{MODEL_NAME}'. Model is not allowed in this "
+        "organization. Choose another model in Settings → AI Models and try again."
+    )
+    completion.assert_not_called()

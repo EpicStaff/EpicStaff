@@ -20,6 +20,7 @@ from tables.exceptions import (
     CdtExplainUpstreamError,
     ClassificationDecisionTableNodeNotFoundError,
     ConfigNeedsReviewError,
+    ModelNotAllowedError,
 )
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tables.services.llm_clients import get_llm_client
@@ -78,7 +79,7 @@ class CdtExplainService:
             )
         except UnsupportedLLMProviderError as exc:
             raise CdtExplainLLMConfigNotFoundError(llm_config_id) from exc
-        except (InvalidLLMConfigError, ConfigNeedsReviewError) as exc:
+        except (InvalidLLMConfigError, ConfigNeedsReviewError, ModelNotAllowedError) as exc:
             raise CdtExplainLLMConfigInvalidError(str(exc)) from exc
 
         batches = list(self._batches(blocks))

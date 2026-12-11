@@ -129,7 +129,10 @@
         </div>
 
         <!-- DATA ROWS -->
-        <ol class="table__rows">
+        <ol
+            class="table__rows"
+            [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardConfigureFilesTable"
+        >
             @for (d of filteredDocuments(); track d.naive_rag_document_id; let odd = $odd; let i = $index) {
                 <div
                     class="table__row-wrapper"

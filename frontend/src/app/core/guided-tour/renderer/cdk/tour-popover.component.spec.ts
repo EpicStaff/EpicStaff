@@ -11,7 +11,16 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-const ALL_BUTTONS: TourStepButtons = { next: 'Next', back: 'Back', skip: 'Skip', close: true };
+const ALL_BUTTONS: TourStepButtons = {
+    next: 'Next',
+    nextProxiesTarget: false,
+    nextDisabled: false,
+    back: 'Back',
+    skip: 'Skip',
+    skipTo: 'Jump to end',
+    skipToPrimary: false,
+    close: true,
+};
 
 function renderPopover(content: TourContent): HTMLElement {
     const fixture = TestBed.createComponent(TourPopoverComponent);

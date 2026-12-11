@@ -114,6 +114,18 @@ def test_settings_never_come_from_the_database_row():
     assert config.embedding_models["default_embedding_model"].call_args == {}
 
 
+def test_both_models_retry_a_rate_limited_call_with_exponential_backoff():
+    """Without a retry config graphrag builds no retrier, and one 429 fails the indexing."""
+    config = graph_rag_orm_to_graphrag_config(_make_fake_rag(), slot=SlotEnum.A)
+
+    for model in (
+        config.completion_models["default_completion_model"],
+        config.embedding_models["default_embedding_model"],
+    ):
+        assert model.retry is not None
+        assert model.retry.type == "exponential_backoff"
+
+
 def test_an_azure_llm_maps_before_the_request_supplies_its_endpoint():
     """The endpoint, key and deployment arrive with each request (apply_request_access);
     loading the config, as metrics does, must not need them."""

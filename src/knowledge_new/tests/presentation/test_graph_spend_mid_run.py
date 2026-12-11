@@ -47,6 +47,7 @@ from tests.orchestrators.indexing.test_graph_indexer import (
     CONTENT_READER,
     FakeGraphRagRepo,
     FakeUoW,
+    _embedding_provider_returning,
     _make_config,
     _new_rag,
     _text_document,
@@ -112,6 +113,9 @@ async def _extract_each_document_like_graphrag(*, config, input_documents, **kwa
 
 async def test_index_run_that_reaches_the_limit_inside_graphrag_fails_the_rag(monkeypatch):
     monkeypatch.setattr(graph_indexer, "build_index", _extract_each_document_like_graphrag)
+    # The vector store is sized by one embedding call before the pipeline; embedding calls
+    # are never refused at the limit, so a fixed-size fake keeps the run on the spend path.
+    _embedding_provider_returning(monkeypatch, 1536)
     # The run's cache would live in the S3 bucket; graphrag skips caching with "none".
     monkeypatch.setattr(
         graph_indexer, "graph_rag_cache_config", lambda rag_id, models: CacheConfig(type="none")

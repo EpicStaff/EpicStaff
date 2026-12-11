@@ -18,6 +18,7 @@ import {
 } from '@shared/services';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
+import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../../../services/config';
 import { ToastService } from '../../../../../../services/notifications';
@@ -89,11 +90,13 @@ function answerDefaultModels(agentDefault: number | null): void {
 /**
  * Renders the editor. `defaultsLoadedFirst` answers the organization's default models before the editor opens, as when
  * another page loaded them; without it the request stays open until a test answers it with `answerDefaultModels`.
+ * `existingAgents` seeds the sibling list the editor checks for duplicate names.
  */
 function render(
     agent: AgentDefinition | null,
     isCreating = false,
-    defaultsLoadedFirst?: { agentDefault: number | null }
+    defaultsLoadedFirst?: { agentDefault: number | null },
+    existingAgents: AgentDefinition[] = []
 ): {
     fixture: ComponentFixture<AgentDetailComponent>;
     saved: AgentSavePayload[];
@@ -112,6 +115,9 @@ function render(
             { provide: ToastService, useValue: {} },
             { provide: RealtimeAgentDefinitionsApiService, useValue: {} },
             { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+            // The editor reads GuidedTourService.activeTour() to suppress instruction side effects during the tour;
+            // these specs never run a tour, so a signal(null) covers every read without pulling in the engine.
+            { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
         ],
     });
     TestBed.overrideComponent(AgentDetailComponent, {
@@ -135,6 +141,7 @@ function render(
     const fixture = TestBed.createComponent(AgentDetailComponent);
     fixture.componentRef.setInput('agent', agent);
     fixture.componentRef.setInput('isCreating', isCreating);
+    fixture.componentRef.setInput('existingAgents', existingAgents);
     fixture.detectChanges();
     const saved: AgentSavePayload[] = [];
     fixture.componentInstance.save.subscribe((payload) => saved.push(payload));
@@ -511,6 +518,96 @@ describe('AgentDetailComponent default agent model', () => {
     });
 });
 
+describe('AgentDetailComponent duplicate name', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    const SIBLING: AgentDefinition = { ...AGENT, id: 11, name: 'Alpha' };
+
+    function duplicateErrorText(fixture: ComponentFixture<AgentDetailComponent>): string | null {
+        const host = fixture.nativeElement as HTMLElement;
+        const errors = Array.from(host.querySelectorAll<HTMLElement>('.field__error'));
+        const match = errors.find((element) => element.textContent?.includes('This name is already used'));
+        return match?.textContent?.trim() ?? null;
+    }
+
+    it('flags a drafted name that case-insensitively matches an existing agent, blocks save and emits nothing', () => {
+        const { fixture, saved } = render(null, true, undefined, [SIBLING]);
+
+        typeName(fixture, 'alpha');
+
+        expect(duplicateErrorText(fixture)).toBe('This name is already used');
+        expect(fixture.componentInstance.canSave()).toBe(false);
+        expect(saved).toEqual([]);
+    });
+
+    it('does not count the edited agent against its own name', () => {
+        const self: AgentDefinition = { ...AGENT, id: SIBLING.id, name: 'Alpha' };
+        const { fixture } = render(self, false, undefined, [self]);
+
+        typeName(fixture, 'alpha');
+
+        expect(duplicateErrorText(fixture)).toBeNull();
+        expect(fixture.componentInstance.canSave()).toBe(true);
+    });
+
+    it('clears the error, allows save and emits one on blur for a unique drafted name', () => {
+        const { fixture, saved } = render(null, true, undefined, [SIBLING]);
+
+        typeName(fixture, 'Beta');
+
+        expect(duplicateErrorText(fixture)).toBeNull();
+        expect(fixture.componentInstance.canSave()).toBe(true);
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ id: null, name: 'Beta' });
+    });
+
+    it('blocks save on the draft creation flow while the typed name is a duplicate', () => {
+        const { fixture } = render(null, true, undefined, [SIBLING]);
+
+        typeName(fixture, 'alpha');
+
+        expect(fixture.componentInstance.isCreating()).toBe(true);
+        expect(fixture.componentInstance.canSave()).toBe(false);
+    });
+
+    it('still autosaves an other-field edit on an existing agent with a duplicate name, carrying the saved name', () => {
+        const self: AgentDefinition = { ...AGENT, id: 3, name: 'Alpha', description: '' };
+        const beta: AgentDefinition = { ...AGENT, id: 11, name: 'Beta' };
+        const { fixture, saved } = render(self, false, undefined, [self, beta]);
+
+        typeName(fixture, 'beta');
+
+        // The duplicate name is still on the form, so the inline error shows and canSave stays true for existing agents.
+        expect(duplicateErrorText(fixture)).toBe('This name is already used');
+        expect(fixture.componentInstance.canSave()).toBe(true);
+        // The name blur alone changes nothing from the snapshot (the saved name is kept), so no emission from it.
+        expect(saved).toEqual([]);
+
+        const description = fixture.nativeElement.querySelector(
+            'textarea[aria-label="About this Agent"]'
+        ) as HTMLTextAreaElement;
+        description.value = 'edited description';
+        description.dispatchEvent(new Event('input'));
+        description.dispatchEvent(new Event('blur'));
+        fixture.detectChanges();
+
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ id: self.id, name: 'Alpha', description: 'edited description' });
+    });
+
+    it('emits nothing on an existing agent when only the name is changed to a duplicate', () => {
+        const self: AgentDefinition = { ...AGENT, id: 3, name: 'Alpha' };
+        const beta: AgentDefinition = { ...AGENT, id: 11, name: 'Beta' };
+        const { fixture, saved } = render(self, false, undefined, [self, beta]);
+
+        typeName(fixture, 'beta');
+
+        expect(duplicateErrorText(fixture)).toBe('This name is already used');
+        expect(saved).toEqual([]);
+    });
+});
+
 /** Stands in for the LLM model selector, which loads every LLM configuration of the organization. */
 @Component({
     selector: 'app-llm-model-selector',
@@ -581,7 +678,8 @@ describe('AgentDetailComponent prompt caching settings', () => {
     function renderAgent(
         agent: AgentDefinition,
         configs: Observable<FullLLMConfig[]> = of(PROMPT_CACHE_CONFIGS),
-        realtimeApi: Partial<RealtimeAgentDefinitionsApiService> = { getByAgentId: () => of(NO_VOICE) }
+        realtimeApi: Partial<RealtimeAgentDefinitionsApiService> = { getByAgentId: () => of(NO_VOICE) },
+        existingAgents: AgentDefinition[] = []
     ): {
         fixture: ComponentFixture<AgentDetailComponent>;
         opened: AgentAdditionalSettingsData[];
@@ -609,6 +707,7 @@ describe('AgentDetailComponent prompt caching settings', () => {
                         },
                     },
                 },
+                { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
             ],
         });
         TestBed.overrideComponent(AgentDetailComponent, {
@@ -624,6 +723,7 @@ describe('AgentDetailComponent prompt caching settings', () => {
         });
         const fixture = TestBed.createComponent(AgentDetailComponent);
         fixture.componentRef.setInput('agent', agent);
+        fixture.componentRef.setInput('existingAgents', existingAgents);
         fixture.detectChanges();
         const saved: AgentSavePayload[] = [];
         fixture.componentInstance.save.subscribe((payload) => saved.push(payload));
@@ -772,6 +872,26 @@ describe('AgentDetailComponent prompt caching settings', () => {
 
         expect(opened).toHaveLength(1);
         expect(opened[0].promptCachingAvailable).toBe(false);
+    });
+
+    it('keeps the previously-saved name when the Additional Settings dialog saves on a duplicate typed name', () => {
+        const self: AgentDefinition = { ...AGENT, id: 3, name: 'Alpha' };
+        const beta: AgentDefinition = { ...AGENT, id: 11, name: 'Beta' };
+        const { fixture, saved } = renderAgent(self, of(PROMPT_CACHE_CONFIGS), { getByAgentId: () => of(NO_VOICE) }, [
+            self,
+            beta,
+        ]);
+
+        // Set a duplicate name on the form without blurring the Name input — the dialog save path (`emitAgentSave()`)
+        // is the one under test, not the name-blur autosave.
+        fixture.componentInstance.form.controls.name.setValue('beta');
+        fixture.detectChanges();
+
+        clickAdditionalSettings(fixture);
+        answerAgentDefault(null);
+
+        expect(saved).toHaveLength(1);
+        expect(saved[0].name).toBe('Alpha');
     });
 
     it('waits for the configs before opening the settings', () => {

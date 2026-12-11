@@ -739,3 +739,13 @@ app-nodes-search {
         color: var(--fog-200);
     }
 }
+
+[data-editor-chrome-lock] {
+    // The Create Flow tour steps `open-node-palette` and `connect-nodes` freeze all six editor-chrome buttons
+    // (Domain, Keyboard shortcuts in `.top-left-actions__column`; Extract to Subflow, Export & Import nodes,
+    // Add files, Flow settings in `.top-right-actions`) so they look inert and ignore clicks. `!important` is
+    // needed because both parent columns set `pointer-events: none` with `> * { pointer-events: auto }`
+    // sibling rules that would otherwise re-enable interaction on these children.
+    pointer-events: none !important;
+    opacity: 0.4;
+}

@@ -27,7 +27,7 @@ def org_b(db):
 
 def _version(org, name="v1"):
     graph = Graph.objects.create(name=f"g-{name}", metadata={"nodes": [], "edges": []}, org=org)
-    return GraphVersion.objects.create(graph=graph, name=name, snapshot={})
+    return GraphVersion.objects.create(graph=graph, org=org, name=name, snapshot={})
 
 
 @pytest.mark.django_db

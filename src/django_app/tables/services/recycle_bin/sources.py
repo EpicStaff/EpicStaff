@@ -9,6 +9,7 @@ class RecycleBinSource(StrEnum):
     """
 
     FLOW = "flow"
+    FLOW_VERSION = "flow_version"
     AGENT = "agent"
     SURFACE = "surface"
     PYTHON_TOOL = "python_tool"

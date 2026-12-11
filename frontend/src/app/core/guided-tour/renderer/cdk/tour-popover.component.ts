@@ -11,8 +11,12 @@ export interface TourPopoverMaxSize {
 }
 
 interface ProgressBar extends TourProgress {
-    readonly percent: number;
+    /** One entry per step, in order; true for the first `current` segments (completed, including the current step). */
+    readonly segments: readonly boolean[];
+    /** Screen-reader label on the progressbar role ("Step N of M"). */
     readonly label: string;
+    /** Visible counter text ("N of M steps completed"), aria-hidden to avoid double-announcement. */
+    readonly counter: string;
 }
 
 let nextPopoverId = 0;
@@ -56,13 +60,14 @@ export class TourPopoverComponent {
         }
         return {
             ...progress,
-            percent: (progress.current / progress.total) * 100,
+            segments: Array.from({ length: progress.total }, (_, index) => index < progress.current),
             label: `Step ${progress.current} of ${progress.total}`,
+            counter: `${progress.current} of ${progress.total} steps completed`,
         };
     });
     protected readonly hasFooter = computed<boolean>(() => {
-        const { next, back, skip } = this.buttons();
-        return next !== false || back !== false || skip !== false;
+        const { next, back, skip, skipTo } = this.buttons();
+        return next !== false || back !== false || skip !== false || skipTo !== false;
     });
 
     protected readonly titleId = `app-tour-popover-title-${nextPopoverId}`;

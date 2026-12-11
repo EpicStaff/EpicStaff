@@ -1,4 +1,4 @@
-import { DatePipe, NgTemplateOutlet } from '@angular/common';
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -9,8 +9,15 @@ import {
     AppSvgIconComponent,
     NumberStepperComponent,
 } from '@shared/components';
+import {
+    AUDIT_TABLE_DEFAULT_PAGE_SIZE,
+    MAX_TABLE_PAGE_SIZE,
+    MIN_TABLE_PAGE_SIZE,
+    TABLE_PAGE_SIZE_STEP,
+} from '@shared/constants';
 import { HasPermissionDirective, ResizableSidebarDirective } from '@shared/directives';
 import { ActionCode, AdminMembershipUser, ResourceCode } from '@shared/models';
+import { UserDatePipe } from '@shared/pipes';
 import { SidebarWidthOptions, SidebarWidthService } from '@shared/services';
 import { downloadBlob, extractServerMessage } from '@shared/utils';
 import { debounceTime, finalize, Subject, Subscription } from 'rxjs';
@@ -18,7 +25,9 @@ import { debounceTime, finalize, Subject, Subscription } from 'rxjs';
 import { ExportFormat } from '../../core/services/import-export.service';
 import { ActiveOrgService } from '../../services/auth/active-org.service';
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { UserPreferencesService } from '../../services/auth/user-preferences.service';
 import { ConfigService } from '../../services/config';
+import { ListPreferencesService } from '../../services/list-preferences.service';
 import { ToastService } from '../../services/notifications';
 import { FlowsApiService } from '../flows/services/flows-api.service';
 import { MembershipsService } from '../role-base-access/services/admin/memberships.service';
@@ -30,6 +39,8 @@ import { AuditEnumOption, AuditFilterState, EMPTY_AUDIT_FILTER } from './models/
 import { AuditUserAction, UserActionSearchRequest, UserActionSearchResponse } from './models/audit-user-action.models';
 import { USER_ACTION_FIELD_CATALOG } from './models/audit-user-action-filter-options';
 import { AuditApiService } from './services/audit-api.service';
+import { AuditPresetsApiService } from './services/audit-presets-api.service';
+import { loadAuditPresetState } from './utils/audit-default-preset.util';
 import { AuditResizableColumns } from './utils/audit-resizable-columns.util';
 import { buildTimeZoneLabel } from './utils/audit-time-zone-label.util';
 import { compileAuditFilter } from './utils/compile-audit-filter.util';
@@ -49,10 +60,6 @@ import {
     userActionTargetUrl,
 } from './utils/user-action-links.util';
 
-const DEFAULT_PAGE_SIZE = 20;
-const MIN_PAGE_SIZE = 10;
-const MAX_PAGE_SIZE = 100;
-const PAGE_SIZE_STEP = 10;
 const SEARCH_DEBOUNCE_MS = 400;
 // the same side panel width as the Sessions tab, so switching tabs keeps it
 const PANEL_WIDTH_KEY = 'audit-side-panel';
@@ -113,7 +120,7 @@ interface UserActionRow {
         AuditFilterChipsComponent,
         AuditFiltersPanelComponent,
         AuditHighlightComponent,
-        DatePipe,
+        UserDatePipe,
         HasPermissionDirective,
         MatTooltip,
         NgTemplateOutlet,
@@ -130,7 +137,8 @@ export class AuditUserActionsBrowserComponent implements OnInit {
     protected readonly loadError = signal(false);
     protected readonly loadErrorMessage = signal<string | null>(null);
     protected readonly isPartial = signal(false);
-    protected readonly pageSize = signal(DEFAULT_PAGE_SIZE);
+    // The table's own control changes it for this visit only; the next visit opens with the preference again.
+    protected readonly pageSize = signal(inject(ListPreferencesService).pageSize() ?? AUDIT_TABLE_DEFAULT_PAGE_SIZE);
     protected readonly isFiltersPanelOpen = signal(false);
     protected readonly draftFilter = signal<AuditFilterState>(EMPTY_AUDIT_FILTER);
     protected readonly exportingFormat = signal<ExportFormat | null>(null);
@@ -165,7 +173,7 @@ export class AuditUserActionsBrowserComponent implements OnInit {
         }));
     });
     protected readonly appliedChips = computed(() =>
-        describeAuditFilter(this.appliedFilter(), this.catalog, this.lookupOptions())
+        describeAuditFilter(this.appliedFilter(), this.catalog, this.lookupOptions(), this.displayZone())
     );
     protected readonly appliedSearchText = computed(() => this.appliedFilter().searchText);
     protected readonly highlightTerm = computed(() => this.appliedSearchText().trim());
@@ -181,26 +189,29 @@ export class AuditUserActionsBrowserComponent implements OnInit {
 
     protected readonly columns = USER_ACTION_COLUMNS;
     protected readonly newTabHint = NEW_TAB_HINT;
-    protected readonly timeZoneLabel = buildTimeZoneLabel();
+    protected readonly timeZoneLabel = computed(() => buildTimeZoneLabel(this.displayZone()));
     protected readonly exportItems: ActionDropdownItem[] = [
         { label: 'Export as JSON', value: 'json' },
         { label: 'Export as CSV', value: 'csv' },
     ];
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
-    protected readonly minPageSize = MIN_PAGE_SIZE;
-    protected readonly maxPageSize = MAX_PAGE_SIZE;
-    protected readonly pageSizeStep = PAGE_SIZE_STEP;
+    protected readonly minPageSize = MIN_TABLE_PAGE_SIZE;
+    protected readonly maxPageSize = MAX_TABLE_PAGE_SIZE;
+    protected readonly pageSizeStep = TABLE_PAGE_SIZE_STEP;
     protected readonly panelWidthKey = PANEL_WIDTH_KEY;
     protected readonly panelWidthOptions = PANEL_WIDTH_OPTIONS;
     protected readonly panelWidth = inject(SidebarWidthService).getWidth(PANEL_WIDTH_KEY, PANEL_WIDTH_OPTIONS);
 
     private readonly catalog = inject(AUDIT_FIELD_CATALOG);
     private readonly auditApiService = inject(AuditApiService);
+    private readonly presetsApiService = inject(AuditPresetsApiService);
+    private readonly listPreferences = inject(ListPreferencesService);
     private readonly flowsApiService = inject(FlowsApiService);
     private readonly membershipsService = inject(MembershipsService);
     private readonly activeOrgId = inject(ActiveOrgService).activeOrgId();
     private readonly toastService = inject(ToastService);
+    private readonly displayZone = inject(UserPreferencesService).displayZone;
     private readonly permissionsService = inject(PermissionsService);
     private readonly configService = inject(ConfigService);
     private readonly destroyRef = inject(DestroyRef);
@@ -208,7 +219,7 @@ export class AuditUserActionsBrowserComponent implements OnInit {
     private searchSubscription: Subscription | null = null;
 
     public ngOnInit(): void {
-        this.loadActions();
+        this.loadFirstPage();
         this.loadFlows();
         this.loadMembers();
         this.loadTargetTypes();
@@ -232,7 +243,7 @@ export class AuditUserActionsBrowserComponent implements OnInit {
 
     // the stepper emits on every keystroke, so a half-typed or out-of-range number is ignored until it is valid
     protected setPageSize(size: number | null): void {
-        if (size === null || size < MIN_PAGE_SIZE || size > MAX_PAGE_SIZE || size === this.pageSize()) {
+        if (size === null || size < MIN_TABLE_PAGE_SIZE || size > MAX_TABLE_PAGE_SIZE || size === this.pageSize()) {
             return;
         }
         this.pageSize.set(size);
@@ -290,8 +301,9 @@ export class AuditUserActionsBrowserComponent implements OnInit {
         const { filters, query } = compileAuditFilter(this.appliedFilter(), this.catalog);
         this.exportingFormat.set(format);
 
+        // The file writes its dates in the display timezone, so it shows the same times as this table.
         this.auditApiService
-            .downloadExport('user_actions', { format, filters, query })
+            .downloadExport('user_actions', { format, filters, query, time_zone: this.displayZone() })
             .pipe(
                 finalize(() => this.exportingFormat.set(null)),
                 takeUntilDestroyed(this.destroyRef)
@@ -360,6 +372,29 @@ export class AuditUserActionsBrowserComponent implements OnInit {
 
     private setLookupOptions(source: AuditLookupSource, options: AuditEnumOption[]): void {
         this.lookupOptions.update((current) => ({ ...current, [source]: byLabel(options) }));
+    }
+
+    // The page always opens with no filter, so it opens with the user's default preset, as if they picked it in the
+    // presets panel. A preset that is gone (deleted, unshared) or a failed lookup leaves the filter empty.
+    private loadFirstPage(): void {
+        const presetId = this.listPreferences.defaultPresetId('audit_user_actions');
+        if (presetId === null) {
+            this.loadActions();
+            return;
+        }
+        this.isLoading.set(true);
+        loadAuditPresetState(this.presetsApiService, this.catalog, presetId)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((state) => {
+                // A filter the user applied meanwhile has loaded its own page and is kept.
+                if (this.appliedChips().length > 0) return;
+                if (state === null) {
+                    this.loadActions();
+                    return;
+                }
+                this.draftFilter.set(state);
+                this.runFilter(state);
+            });
     }
 
     private runFilter(state: AuditFilterState): void {

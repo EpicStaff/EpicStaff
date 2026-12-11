@@ -262,7 +262,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     );
     /** Id of the Default LLM label, which names its model select for screen readers. */
     protected readonly defaultLlmLabelId = inject(_IdGenerator).getId('cdt-default-llm-label-');
-    /** How a diff tooltip names the Default LLM: a config as `llmFormat` does, or "Use Default · model (config)". */
+    /** How a diff tooltip names the Default LLM: a config as `llmFormat` does, or "Use Default · model · config". */
     protected readonly defaultLlmFormat = (value: unknown): string => {
         if (value !== USE_DEFAULT_CONFIG) return this.llmFormat(value);
         const defaultId = this.orgDefaultLlmId();
@@ -521,23 +521,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             hasApiKey: c.api_key_secret_id != null,
         }))
     );
-    /**
-     * The fallback LLM picker: "None" first, then the org's configs. A saved config missing from the list stays
-     * listed by `llmFormat`, so the picker never claims there is no fallback when there is one.
-     */
-    protected readonly fallbackLlmItems = computed<SelectItem[]>(() => {
-        const options = this.llmConfigOptions();
-        const savedId = this.node().data.table?.fallback_llm_config;
-        const missingSaved =
-            savedId != null && !options.some((option) => option.id === savedId)
-                ? [{ name: this.llmFormat(savedId), value: savedId }]
-                : [];
-        return [
-            { name: 'None', value: null },
-            ...missingSaved,
-            ...options.map((option) => ({ name: option.label, value: option.id })),
-        ];
-    });
+    /** Names the fallback LLM selector: the id of its label's text. */
+    protected readonly fallbackLlmLabelId = inject(_IdGenerator).getId('cdt-fallback-llm-label-');
 
     constructor() {
         super();
@@ -1138,6 +1123,15 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
 
     public getLlmIdAsNumber(llmConfig: number | null): number | null {
         return llmConfig ?? null;
+    }
+
+    /**
+     * The selector shows its placeholder for an id it does not list (a deleted config): name it by `llmFormat`, so
+     * the picker never claims there is no fallback when there is one.
+     */
+    protected fallbackLlmPlaceholder(): string {
+        const id: number | null = this.form.get('fallback_llm_config')?.value ?? null;
+        return id == null ? 'None' : this.llmFormat(id);
     }
 
     public getPromptSchemaText(promptId: string, schema: PromptConfig['output_schema']): string {

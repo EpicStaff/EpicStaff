@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from tables.services.redis_service import RedisService
 from tables.services.spend.limits import update_spend_limits
 from tables.services.spend.summary import period_summary
+from utils.dry_run import DryRunQuerySerializer
 
 from rbac.access.gates import DenyApiKeyAuth, HasOrgPermission, RestrictApiKeyToUserKeyReads
 from rbac.access.org_context import OrgContextService
@@ -158,7 +159,9 @@ class OrganizationAdminViewSet(CrossOrgAdminViewSet):
     @extend_schema(**ORGANIZATIONS_DESTROY_DELETE)
     def destroy(self, request, pk=None):
         """Permanently delete an organization and everything it owns, or preview the deletion."""
-        if self._is_truthy(request.query_params.get("dry_run")):
+        query = DryRunQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        if query.validated_data["dry_run"]:
             report = self._service.preview_delete(actor=request.user, org_id=int(pk))
         else:
             report = self._service.delete_organization(
@@ -190,10 +193,6 @@ class OrganizationAdminViewSet(CrossOrgAdminViewSet):
         if normalized in ("false", "0"):
             return False
         return None
-
-    @staticmethod
-    def _is_truthy(raw):
-        return str(raw).strip().lower() in ("true", "1") if raw is not None else False
 
 
 class OrganizationSelfServiceViewSet(viewsets.ViewSet):

@@ -29,7 +29,10 @@ from infrastructure.graphrag.model_access import (
 )
 from infrastructure.graphrag.storages import create_storage_config
 from infrastructure.graphrag.usage_metrics import GraphSpend, track_usage
-from infrastructure.graphrag.vector_stores import create_vector_store_config
+from infrastructure.graphrag.vector_stores import (
+    create_vector_store_config,
+    match_vector_size_to_embedding_model,
+)
 from infrastructure.token_estimation import qualified_model_name
 from infrastructure.usage_cost import embedding_cost, llm_cost, sum_costs
 from loguru import logger
@@ -102,6 +105,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         input_documents["human_readable_id"] = input_documents.index
         with track_usage(config, spend) as usage:
             self.state["usage"] = usage
+            await match_vector_size_to_embedding_model(config, embedding_model)
             results = await build_index(
                 config=config,
                 input_documents=input_documents,
@@ -343,6 +347,8 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
 
             if target_slot:
                 rag.slot = target_slot
+            # build_index succeeded, so the RAG's slot now holds an index it can show.
+            rag.indexed_at = utcnow()
 
             await self.uow.graph_rag_repo.update_rag(rag=rag)
             await self.uow.commit()

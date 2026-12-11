@@ -45,7 +45,7 @@
                 <div class="row row--name-llm">
                     <div
                         class="field"
-                        [attr.data-tour]="isCreating() ? tourAnchors.agentName : null"
+                        [attr.data-tour]="tourAnchors.agentName"
                     >
                         <label class="label"> Agent Name<span class="required">*</span> </label>
                         <input
@@ -64,6 +64,9 @@
                         }
                         @if (form.controls.name.hasError('maxlength')) {
                             <span class="field__error">Agent name must be at most 255 characters.</span>
+                        }
+                        @if (isNameDuplicate()) {
+                            <span class="field__error">This name is already used</span>
                         }
                     </div>
                     <div class="field field--stack">
@@ -132,6 +135,7 @@
                         [serverError]="instructionListError()"
                         [isCreating]="isCreating()"
                         [readOnly]="readOnly()"
+                        [suppressSideEffects]="createAgentTourActive()"
                         (instructionListChange)="onInstructionListChange($event)"
                         (openInstruction)="openInstruction.emit($event)"
                     />

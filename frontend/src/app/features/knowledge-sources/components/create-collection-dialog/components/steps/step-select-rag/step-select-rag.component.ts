@@ -14,11 +14,13 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { LlmConfigSelection } from '@shared/models';
-import { DefaultModelsStorageService, EmbeddingConfigStorageService } from '@shared/services';
+import { DefaultModelsStorageService, EmbeddingConfigStorageService, LLMConfigService } from '@shared/services';
 import { of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 
 import { ToastService } from '../../../../../../../services/notifications';
+import { CreateKnowledgeTourActions } from '../../../../../../create-knowledge-tour/create-knowledge-tour-actions.service';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { RAG_TYPES } from '../../../../../constants/constants';
 import { Rag, RagType } from '../../../../../models/base-rag.model';
 import { CreateCollectionDtoResponse } from '../../../../../models/collection.model';
@@ -74,6 +76,10 @@ export class StepSelectRagComponent implements OnInit {
     private toastService = inject(ToastService);
     private readonly embeddingConfigStorage = inject(EmbeddingConfigStorageService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+    private llmConfigService = inject(LLMConfigService);
+    private readonly tourActions = inject(CreateKnowledgeTourActions);
+
+    protected readonly isKnowledgeTourLockingNaive = this.tourActions.isNaiveRagCardLockedByTour;
 
     ngOnInit() {
         // Forces a fresh list; the selector reuses this request or the cache, so no second request is sent.
@@ -83,7 +89,7 @@ export class StepSelectRagComponent implements OnInit {
     }
 
     public onSelectRag(rag: Rag): void {
-        if (rag.disabled) return;
+        if (this.cardDisabled(rag)) return;
 
         this.selectedRag.set(rag.value);
     }
@@ -115,5 +121,10 @@ export class StepSelectRagComponent implements OnInit {
             .subscribe((defaultEmbedderId) => this.defaultEmbedderId.set(defaultEmbedderId));
     }
 
+    protected cardDisabled(rag: Rag): boolean {
+        return !!rag.disabled || (this.isKnowledgeTourLockingNaive() && rag.value !== 'naive');
+    }
+
     protected readonly RAG_TYPES = RAG_TYPES;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

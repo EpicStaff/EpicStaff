@@ -30,6 +30,7 @@ const FLOW_NODE_TYPES = [
 // The recycle-bin source a binned target of each recorded type lands in.
 const RECYCLE_BIN_SOURCE_BY_TYPE = new Map<string, RecycleBinSourceKey>([
     ['flow', 'flow'],
+    ['flow version', 'flow_version'],
     ['agent', 'agent'],
     ['surface', 'surface'],
     ['custom tool', 'python_tool'],

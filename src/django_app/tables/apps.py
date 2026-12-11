@@ -13,6 +13,7 @@ class TablesConfig(AppConfig):
         # ruff: noqa: F401
         from rbac.governance.authorship import register_snapshot_scrubber
         from rbac.governance.organization_deletion import register_participant
+        from rbac.profile.preferences.sections import register_preference_section
 
         import tables.import_export.version_conversions.convertions
         import tables.signals.conversation_recording_signals
@@ -61,6 +62,10 @@ class TablesConfig(AppConfig):
             task_node,
             telegram_trigger_node,
             webhook_trigger_node,
+        )
+        from tables.serializers.profile_preference_serializers import (
+            CodePreferencesSerializer,
+            ListsPreferencesSerializer,
         )
         from tables.services.chat_organization_deletion import ChatOrganizationDeletion
         from tables.services.converter_service import ConverterService
@@ -115,6 +120,8 @@ class TablesConfig(AppConfig):
         register_run_admission_check(ActiveOrganizationRunCheck())
         register_run_admission_check(SpendLimitRunCheck())
         register_snapshot_scrubber(VersionSnapshotAuthorshipScrubber())
+        register_preference_section("code", CodePreferencesSerializer)
+        register_preference_section("lists", ListsPreferencesSerializer)
 
         # Register strategies for import/export entities
         entity_registry.register(llm_models.LLMModelStrategy())

@@ -1,4 +1,7 @@
-<nav class="breadcrumb">
+<nav
+    class="breadcrumb"
+    [attr.data-tour]="navTourAnchor()"
+>
     @if (hasOverflow()) {
         <button
             type="button"
@@ -26,6 +29,7 @@
                 class="breadcrumb-item"
                 [class.breadcrumb-item--clickable]="!last"
                 [attr.aria-current]="last ? 'location' : null"
+                [attr.data-tour]="i === 0 && crumbs().length > 1 ? homeCrumbTourAnchor : null"
                 [matTooltip]="crumb.label ? '' : rootLabel"
                 [attr.aria-label]="crumb.label ? null : rootLabel"
                 (click)="!last && crumbClick.emit(i)"

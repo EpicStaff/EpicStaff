@@ -18,7 +18,7 @@
             <app-button
                 type="outline-primary"
                 [leftIcon]="'arrow-left'"
-                [disabled]="!this.currentStepIndex()"
+                [disabled]="!this.currentStepIndex() || isTourLockingHeaderBack()"
                 (click)="prevStep()"
             >
                 Back
@@ -37,8 +37,13 @@
                             type="primary"
                             data-test="create-collection-next-button"
                             [rightIcon]="currentStepIndex() < 2 ? 'arrow-right' : ''"
-                            [disabled]="nextDisabled()"
+                            [disabled]="nextDisabled() || isTourLockingHeaderNext()"
                             (click)="nextStep()"
+                            [attr.data-tour]="
+                                currentStepIndex() === 2
+                                    ? CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardSaveIndexingButton
+                                    : CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardNextButton
+                            "
                         >
                             {{ nextText() }}
                         </app-button>
@@ -85,7 +90,10 @@
         @case (CreateCollectionStep.CONFIGURE) {
             @if (showGraphTabs() && graphRagId(); as ragId) {
                 <app-graph-rag-tabbed-view [ragId]="ragId">
-                    <div class="dialog__content">
+                    <div
+                        class="dialog__content"
+                        [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardConfigure"
+                    >
                         @if (configurationComponent()) {
                             <ng-container
                                 *ngComponentOutlet="configurationComponent(); inputs: configurationInputs()"
@@ -94,7 +102,10 @@
                     </div>
                 </app-graph-rag-tabbed-view>
             } @else {
-                <div class="dialog__content">
+                <div
+                    class="dialog__content"
+                    [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardConfigure"
+                >
                     @if (configurationComponent()) {
                         <ng-container
                             *ngComponentOutlet="configurationComponent(); inputs: configurationInputs()"

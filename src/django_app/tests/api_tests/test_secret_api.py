@@ -91,7 +91,11 @@ def test_name_is_unique_per_org(client_a, org_a, org_b):
     payload = {"name": "SHARED_NAME", "value": "sk-live-abc123"}
 
     assert client_a.post("/api/secrets/", payload, format="json").status_code == 201
-    assert client_a.post("/api/secrets/", payload, format="json").status_code == 400
+    duplicate = client_a.post("/api/secrets/", payload, format="json")
+
+    assert duplicate.status_code == 400
+    # The form shows the error under the field that holds the taken name.
+    assert [(error["attr"], error["code"]) for error in duplicate.data["errors"]] == [("name", "unique")]
     assert Secret.objects.filter(org=org_a, name="SHARED_NAME").count() == 1
 
 

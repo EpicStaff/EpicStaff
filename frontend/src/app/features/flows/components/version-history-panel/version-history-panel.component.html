@@ -118,7 +118,7 @@
                             {{ version.description }}
                         </div>
                     }
-                    <div class="version-date">{{ version.created_at | date: 'MMM d, yyyy, HH:mm' }}</div>
+                    <div class="version-date">{{ version.created_at | userDate: 'MMM d, yyyy, HH:mm' }}</div>
                 </div>
                 @if (!selectMode()) {
                     <div
@@ -131,6 +131,7 @@
                             icon="dots-vertical"
                             size="1.5rem"
                             ariaLabel="Version options"
+                            data-test="version-history-card-menu-button"
                             tooltip="Version options"
                             (onClick)="toggleMenu(version.id)"
                         ></app-icon-button>
@@ -204,6 +205,7 @@
                                         type="button"
                                         class="action-dropdown-panel__item"
                                         role="menuitem"
+                                        data-test="version-history-delete-menu-item"
                                         (click)="deleteVersion(version, $event)"
                                     >
                                         Delete

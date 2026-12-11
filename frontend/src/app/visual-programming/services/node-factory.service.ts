@@ -1,9 +1,10 @@
 import { inject, Injectable } from '@angular/core';
-import { NodeType } from '@shared/models';
+import { CustomPythonCode, NodeType } from '@shared/models';
 import { DefaultModelsStorageService } from '@shared/services';
 import { generateUuid } from '@shared/utils';
 import { map, Observable, of } from 'rxjs';
 
+import { UserPreferencesService } from '../../services/auth/user-preferences.service';
 import { DEFAULT_NODE_DATA } from '../core/constants/default-node-data';
 import { newCdtDefaultLlmFields } from '../core/helpers/cdt-default-llm.util';
 import { generateNodeDisplayName } from '../core/helpers/generate-node-display-name.util';
@@ -12,6 +13,7 @@ import { isNumberedNodeType } from '../core/helpers/node-number.util';
 import { findNearestFreePosition, getCollisionBounds, snapPointToGrid } from '../core/helpers/node-placement.utils';
 import { getDefaultNodeSize } from '../core/helpers/node-size.util';
 import { orgDefaultConfigIdWhenLoaded } from '../core/helpers/org-default-models.util';
+import { NEW_INPUT_ROW_PATH, parseMainParameters } from '../core/helpers/python-main-signature.util';
 import { defaultScheduleStartDateTime, generateScheduleName } from '../core/helpers/schedule-trigger-defaults.util';
 import { newNodeStorageGrants } from '../core/helpers/storage-grants.util';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../core/models/node.model';
@@ -33,6 +35,7 @@ export interface NodeCreationDefaults {
 export class NodeFactoryService {
     private readonly flowService = inject(FlowService);
     private readonly flowSettings = inject(FlowSettingsService);
+    private readonly codePreferences = inject(UserPreferencesService).section('code');
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
 
     /**
@@ -52,10 +55,8 @@ export class NodeFactoryService {
     createNode(type: NodeType, overrides?: Partial<NodeModel>, defaults: NodeCreationDefaults = {}): NodeModel {
         const id = generateUuid();
         const nodeData = overrides?.data ?? this.createDefaultData(type, defaults);
+        const inputMap = overrides?.data ? {} : defaultInputMap(type, nodeData);
 
-        if (type === NodeType.SCHEDULE_TRIGGER && nodeData) {
-            (nodeData as ScheduleTriggerNodeData).timezone = this.flowSettings.timezone();
-        }
         const size = getDefaultNodeSize(type, nodeData);
         const ports: ViewPort[] = type === NodeType.NOTE ? [] : generatePortsForNode(id, type, nodeData);
         const nodeNumber = isNumberedNodeType(type) ? this.flowService.getNextNodeNumber() : undefined;
@@ -73,7 +74,7 @@ export class NodeFactoryService {
             node_name: nodeName,
             nodeNumber,
             data: nodeData,
-            input_map: {},
+            input_map: inputMap,
             output_variable_path: null,
             size,
             ...newNodeStorageGrants(type),
@@ -90,14 +91,24 @@ export class NodeFactoryService {
 
     /**
      * A new schedule already proposes its first run, the one its panel would offer, so the canvas shows
-     * the schedule's name ("Once on … at …") before the panel is ever opened. It stays inactive.
+     * the schedule's name ("Once on … at …") before the panel is ever opened. It stays inactive, and runs in the
+     * zone for new schedules in this flow: the flow's own, else the browser's.
+     * A new Python node starts with the user's own code template, else the app's.
      * A new classification decision table follows the organization's default LLM when `defaults` names one
      * (see `whenReadyToCreate`).
      */
     private createDefaultData(type: NodeType, defaults: NodeCreationDefaults): NodeModel['data'] {
         const data = DEFAULT_NODE_DATA[type]?.() ?? {};
+        if (type === NodeType.PYTHON) {
+            const pythonData = data as CustomPythonCode;
+            return { ...pythonData, code: this.codePreferences().python_template ?? pythonData.code };
+        }
         if (type === NodeType.SCHEDULE_TRIGGER) {
-            return { ...(data as ScheduleTriggerNodeData), startDateTime: defaultScheduleStartDateTime() };
+            return {
+                ...(data as ScheduleTriggerNodeData),
+                startDateTime: defaultScheduleStartDateTime(),
+                timezone: this.flowSettings.newScheduleZone(),
+            };
         }
         if (type === NodeType.CLASSIFICATION_TABLE) {
             const tableData = data as ClassificationDecisionTableNodeModel['data'];
@@ -106,4 +117,14 @@ export class NodeFactoryService {
         }
         return data as NodeModel['data'];
     }
+}
+
+/**
+ * A new Python node lists one Input List row per parameter of its starting `main()`, the rows its panel adds when
+ * that code is typed: the panel only reacts to signature changes, so rows missing at creation would never appear.
+ */
+function defaultInputMap(type: NodeType, data: NodeModel['data']): Record<string, string> {
+    if (type !== NodeType.PYTHON) return {};
+    const parameterNames = parseMainParameters((data as CustomPythonCode).code)?.names ?? [];
+    return Object.fromEntries(parameterNames.map((name) => [name, NEW_INPUT_ROW_PATH]));
 }

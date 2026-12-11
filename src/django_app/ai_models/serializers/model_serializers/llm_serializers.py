@@ -51,7 +51,6 @@ class LLMConfigSerializer(
     tags = LLMConfigTagSerializer(many=True, required=False)
     tag_model = LLMConfigTag
     model_kind = ModelKind.LLM
-    provider_field = "llm_provider"
     # Org isolation (hybrid): built-in models OR the caller's active-org custom ones.
     model = OrgVisiblePrimaryKeyRelatedField(
         queryset=LLMModel.objects.all(), required=False, allow_null=True
@@ -124,6 +123,7 @@ class LLMModelSerializer(
             OrgScopedUniqueTogetherValidator(
                 queryset=LLMModel.objects.all(),
                 fields=["name", "llm_provider"],
+                error_field="name",
                 message="A model with this name already exists for this provider.",
             )
         ]
