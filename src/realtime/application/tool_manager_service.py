@@ -1,6 +1,7 @@
 from domain.models.realtime_tool import RealtimeTool
 from domain.ports.i_chat_mode_controller import IChatModeController
 from domain.ports.i_python_code_executor_service import IPythonCodeExecutorService
+from domain.services.wake_word import effective_wake_word
 from loguru import logger
 from src.shared.knowledge.client import KnowledgeClient
 from src.shared.models import (
@@ -34,7 +35,10 @@ class ToolManagerService(metaclass=SingletonMeta):
         connection_key = realtime_agent_chat_data.connection_key
         self.connection_tool_executors[connection_key] = []
 
-        if chat_mode_controller is not None:
+        # The stop tool puts the agent back to waiting for its wake word, so it is
+        # offered only where a wake word can wake it again. The phone path
+        # (voice_call_service) passes no controller, so a call never gets the stop tool.
+        if chat_mode_controller is not None and effective_wake_word(realtime_agent_chat_data):
             stop_agent_tool_executor = StopAgentToolExecutor(
                 stop_prompt=realtime_agent_chat_data.stop_prompt,
                 chat_mode_controller=chat_mode_controller,

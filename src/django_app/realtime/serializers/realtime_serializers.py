@@ -79,6 +79,14 @@ class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
     def validate_language(self, value):
         return value or None
 
+    # An empty wake word or stop word means "off"; storing it as null keeps one
+    # representation for "off" that the realtime service checks.
+    def validate_wake_word(self, value):
+        return value or None
+
+    def validate_stop_prompt(self, value):
+        return value or None
+
     def validate(self, attrs):
         if self.instance is not None and "agent_definition" in attrs:
             new_agent_definition = attrs["agent_definition"]

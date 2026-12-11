@@ -3,15 +3,16 @@ import { DestroyRef, inject, Injectable, OnDestroy, signal } from '@angular/core
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { extractServerMessage } from '@shared/utils';
 import { EMPTY, from, fromEvent, Observable, of, Subject } from 'rxjs';
-import { catchError, delay, map, switchMap, tap } from 'rxjs/operators';
+import { catchError, delay, map, switchMap, takeUntil, tap } from 'rxjs/operators';
 
 import { AuthService } from '../../../services/auth/auth.service';
 import { ConfigService } from '../../../services/config';
 import { ToastService } from '../../../services/notifications';
-import type { ItemType } from '../libs/openai/client';
+import type { InputTextContentType, ItemType } from '../libs/openai/client';
 // @ts-ignore
 import { RealtimeClient } from '../libs/openai/client';
 import { chatAgentRealtimeConfigId, InitRealtimePayload, toInitRealtimePayload } from '../models/chat-agent.model';
+import { ChatModeUpdatedEvent, ConnectConversationOptions } from '../models/chat-mode.model';
 import { ChatsService } from './chats.service';
 import { WavStreamPlayerService } from './wav-player.service';
 import { WavRecorderService } from './wav-recorder.service';
@@ -42,9 +43,13 @@ export class ConsoleService implements OnDestroy {
     public currentVoice = signal<string>('verse');
     public isClientConnected = signal<boolean>(false);
     public isConversationConnected = signal<boolean>(false);
+    /** The latest `chat_mode.updated` from the realtime service; null while not connected or before the first one. */
+    public chatMode = signal<ChatModeUpdatedEvent | null>(null);
 
     // Subjects
     private connectionError$ = new Subject<Error>();
+    /** Fires when the current client's connection ends; it ends that client's event subscriptions. */
+    private connectionEnd$ = new Subject<void>();
 
     constructor(
         private http: HttpClient,
@@ -64,9 +69,13 @@ export class ConsoleService implements OnDestroy {
     ngOnDestroy(): void {
         this.disconnectConversation();
         this.connectionError$.complete();
+        this.connectionEnd$.next();
+        this.connectionEnd$.complete();
     }
 
     private connectToRealtime(connectionKey: string): void {
+        // A client replaced without a disconnect must not keep its subscriptions.
+        this.connectionEnd$.next();
         this.client = new RealtimeClient({
             url: this.configService.realtimeApiUrl,
             dangerouslyAllowAPIKeyInBrowser: false,
@@ -78,19 +87,20 @@ export class ConsoleService implements OnDestroy {
 
     /**
      * Connects to a conversation
+     * @param options - `audio: false` connects without opening the microphone; it opens on the first unmute
      * @returns Observable<ConnectionResult> - Observable that emits the connection result
      */
-    connectConversation(): Observable<ConnectionResult> {
+    connectConversation(options: ConnectConversationOptions = { audio: true }): Observable<ConnectionResult> {
         if (this.isClientConnected() || this.isConversationConnected()) {
             // First disconnect if already connected
             this.disconnectConversation();
             // Add slight delay to ensure clean state before reconnecting
             return of(null).pipe(
                 delay(300),
-                switchMap((): Observable<ConnectionResult> => this.initiateConnection())
+                switchMap((): Observable<ConnectionResult> => this.initiateConnection(options))
             );
         } else {
-            return this.initiateConnection();
+            return this.initiateConnection(options);
         }
     }
 
@@ -98,7 +108,7 @@ export class ConsoleService implements OnDestroy {
      * Internal method to handle the connection process
      * @returns Observable<ConnectionResult>
      */
-    private initiateConnection(): Observable<ConnectionResult> {
+    private initiateConnection(options: ConnectConversationOptions): Observable<ConnectionResult> {
         const selected = this.chatsService.selectedChatAgent$();
 
         if (!selected) {
@@ -135,7 +145,7 @@ export class ConsoleService implements OnDestroy {
                     this.updateItems();
 
                     // Begin a sequence of initialization steps
-                    return this.initializeServices();
+                    return this.initializeServices(options);
                 }),
                 // Return success result
                 map((): ConnectionResult => ({ success: true })),
@@ -170,11 +180,12 @@ export class ConsoleService implements OnDestroy {
     }
 
     /**
-     * Initialize all services needed for the conversation
+     * Initialize all services needed for the conversation; without audio the microphone stays untouched.
      * @returns Observable that completes when all services are initialized
      */
-    private initializeServices(): Observable<void> {
-        return from(this.wavRecorderService.beginRecording()).pipe(
+    private initializeServices(options: ConnectConversationOptions): Observable<void> {
+        const microphoneReady = options.audio ? from(this.wavRecorderService.beginRecording()) : of(false);
+        return microphoneReady.pipe(
             // Connect player
             switchMap(() => from(this.wavStreamPlayerService.connect())),
             // Connect client
@@ -190,6 +201,9 @@ export class ConsoleService implements OnDestroy {
             }),
             // Start recording with saved callback
             switchMap(() => {
+                if (!options.audio) {
+                    return of(false);
+                }
                 return from(this.wavRecorderService.startRecording(this.getAudioCallback(), 8192));
             }),
             // Update status
@@ -202,7 +216,26 @@ export class ConsoleService implements OnDestroy {
         );
     }
 
-    public resumeRecording(): Promise<boolean> {
+    /**
+     * Resumes the microphone; after a text-only start it opens it first, which is when the browser asks for it.
+     */
+    public async resumeRecording(): Promise<boolean> {
+        const client = this.client;
+        if (!client) {
+            return false;
+        }
+        if (this.wavRecorderService.getStatus() === 'ended') {
+            const begun = await this.wavRecorderService.beginRecording();
+            if (!begun) {
+                return false;
+            }
+            // The permission prompt can stay open while the conversation ends or another one starts: the
+            // microphone opened for that conversation is closed again instead of feeding the next one.
+            if (this.client !== client || !this.isConversationConnected()) {
+                await this.wavRecorderService.stopRecording();
+                return false;
+            }
+        }
         return this.wavRecorderService.startRecording(this.getAudioCallback(), 8192);
     }
 
@@ -216,10 +249,12 @@ export class ConsoleService implements OnDestroy {
                 console.error('Error cleaning up client:', error);
             }
         }
+        this.connectionEnd$.next();
 
         this.isClientConnected.set(false);
         this.isConversationConnected.set(false);
         this.isConnected.set(false);
+        this.chatMode.set(null);
 
         // Attempt to stop recording if it was started
         this.wavRecorderService.stopRecording().catch((error) => {
@@ -259,6 +294,7 @@ export class ConsoleService implements OnDestroy {
             this.isClientConnected.set(false);
             this.isConversationConnected.set(false);
             this.isConnected.set(false);
+            this.chatMode.set(null);
 
             return true;
         } catch (error) {
@@ -267,8 +303,10 @@ export class ConsoleService implements OnDestroy {
             this.isClientConnected.set(false);
             this.isConversationConnected.set(false);
             this.isConnected.set(false);
+            this.chatMode.set(null);
             return false;
         } finally {
+            this.connectionEnd$.next();
             this.isDisconnecting = false;
         }
     }
@@ -346,13 +384,12 @@ export class ConsoleService implements OnDestroy {
 
         // Error handling
         fromEvent(this.client, 'error')
-            .pipe(takeUntilDestroyed(this.destroyRef))
+            .pipe(takeUntil(this.connectionEnd$))
             .subscribe((event: unknown) => console.error('Client error:', event));
 
         // Interruption handling
         fromEvent(this.client, 'conversation.interrupted')
             .pipe(
-                takeUntilDestroyed(this.destroyRef),
                 switchMap(async () => {
                     try {
                         const interruptResult = await this.wavStreamPlayerService.interrupt();
@@ -369,14 +406,19 @@ export class ConsoleService implements OnDestroy {
                 catchError((error) => {
                     console.error('Error in interruption handler:', error);
                     return EMPTY;
-                })
+                }),
+                takeUntil(this.connectionEnd$)
             )
             .subscribe();
+
+        // Whether the agent waits for its wake word; the chat shows a hint while it does.
+        fromEvent<ChatModeUpdatedEvent>(this.client.realtime, 'server.chat_mode.updated')
+            .pipe(takeUntil(this.connectionEnd$))
+            .subscribe(({ type, mode, wake_word }) => this.chatMode.set({ type, mode, wake_word }));
 
         // Conversation updates
         fromEvent<{ item: { id: string }; delta: { audio?: Int16Array } | null }>(this.client, 'conversation.updated')
             .pipe(
-                takeUntilDestroyed(this.destroyRef),
                 tap(({ item, delta }) => {
                     if (delta?.audio) {
                         this.wavStreamPlayerService.add16BitPCM(delta.audio, item.id);
@@ -386,7 +428,8 @@ export class ConsoleService implements OnDestroy {
                 catchError((error) => {
                     console.error('Error updating conversation:', error);
                     return EMPTY;
-                })
+                }),
+                takeUntil(this.connectionEnd$)
             )
             .subscribe();
 
@@ -405,7 +448,12 @@ export class ConsoleService implements OnDestroy {
         }
 
         try {
-            this.client.sendUserMessageContent([{ type: 'input_text', text: message }]);
+            const content: InputTextContentType[] = [{ type: 'input_text', text: message }];
+            // The realtime server requests the response for typed text itself; a response.create from here
+            // would fail as "active response".
+            this.client.realtime.send('conversation.item.create', {
+                item: { type: 'message', role: 'user', content },
+            });
             await this.wavStreamPlayerService.interrupt();
 
             return true;

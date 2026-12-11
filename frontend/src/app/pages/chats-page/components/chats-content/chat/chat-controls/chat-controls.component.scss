@@ -19,6 +19,18 @@
     max-width: calc(100% - 1rem);
     transition: all 0.3s ease;
 
+    .wake-word-hint {
+        margin: 0 0 0.5rem;
+        padding-inline: 0.5rem;
+        color: var(--color-text-secondary);
+        text-align: center;
+
+        // Kept in the page for screen readers while there is no hint, but takes no room.
+        &:empty {
+            margin: 0;
+        }
+    }
+
     .text-input-container {
         width: 100%;
         position: relative;

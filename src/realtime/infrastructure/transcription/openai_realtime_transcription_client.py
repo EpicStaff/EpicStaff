@@ -50,7 +50,7 @@ class OpenaiRealtimeTranscriptionClient(ITranscriptionClient):
         self.server_event_handler = TranscriptionServerEventHandler(
             self, transcription_buffer=self.buffer
         )
-        self.client_event_handler = TranscriptionClientEventHandler(self, buffer=buffer)
+        self.client_event_handler = TranscriptionClientEventHandler(self)
 
     async def connect(self) -> None:
         url = f"{self.base_url}?intent=transcription"

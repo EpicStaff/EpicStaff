@@ -127,47 +127,50 @@
                     }
                 </div>
 
-                <!-- Wakeword Input -->
-                <div class="form-section">
-                    <div class="section-header">
-                        <h3>Wake word</h3>
-                        <app-help-tooltip
-                            text="A phrase that activates the agent. When you say this phrase, the agent will start listening to your commands."
-                        ></app-help-tooltip>
+                <!-- Wake word and stop word: OpenAI only; for other providers their stored values are kept. -->
+                @if (supportsWakeWord()) {
+                    <!-- Wakeword Input -->
+                    <div class="form-section">
+                        <div class="section-header">
+                            <h3>Wake word</h3>
+                            <app-help-tooltip
+                                text="Leave empty to turn the wake word off: the agent answers right away. Works only with OpenAI."
+                            ></app-help-tooltip>
+                        </div>
+                        <div class="input-container">
+                            <input
+                                type="text"
+                                class="input-field"
+                                formControlName="wakeword"
+                                maxlength="255"
+                                aria-label="Wake word"
+                                matTooltip="Wake word"
+                                placeholder="Hey, Assistant"
+                            />
+                        </div>
                     </div>
-                    <div class="input-container">
-                        <input
-                            type="text"
-                            class="input-field"
-                            formControlName="wakeword"
-                            maxlength="255"
-                            aria-label="Wake word"
-                            matTooltip="Wake word"
-                            placeholder="Hey, Assistant"
-                        />
-                    </div>
-                </div>
 
-                <!-- Stopword Input -->
-                <div class="form-section">
-                    <div class="section-header">
-                        <h3>Stop word</h3>
-                        <app-help-tooltip
-                            text="A phrase that tells the agent to stop listening or speaking. Use this to end the current interaction."
-                        ></app-help-tooltip>
+                    <!-- Stopword Input -->
+                    <div class="form-section">
+                        <div class="section-header">
+                            <h3>Stop word</h3>
+                            <app-help-tooltip
+                                text="What the user says to make the agent wait for the wake word again. Used only when a wake word is set."
+                            ></app-help-tooltip>
+                        </div>
+                        <div class="input-container">
+                            <input
+                                type="text"
+                                class="input-field"
+                                formControlName="stopword"
+                                maxlength="255"
+                                aria-label="Stop word"
+                                matTooltip="Stop word"
+                                placeholder="Enter a stopword"
+                            />
+                        </div>
                     </div>
-                    <div class="input-container">
-                        <input
-                            type="text"
-                            class="input-field"
-                            formControlName="stopword"
-                            maxlength="255"
-                            aria-label="Stop word"
-                            matTooltip="Stop word"
-                            placeholder="Enter a stopword"
-                        />
-                    </div>
-                </div>
+                }
 
                 <!-- Preferred Language Dropdown -->
                 <div class="form-section">

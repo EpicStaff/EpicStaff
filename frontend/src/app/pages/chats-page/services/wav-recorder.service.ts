@@ -176,11 +176,18 @@ export class WavRecorderService {
     public stopRecording(): Promise<boolean> {
         this.isRecording.set(false);
         this.isPaused.set(false);
+        // A chat started by typing never opens the microphone until the user unmutes: nothing to stop.
+        if (this.wavRecorder.getStatus() === 'ended') {
+            return Promise.resolve(true);
+        }
+        // end() stops the tracks only after the worklet answers; if it fails, the microphone is released here.
+        const stream: MediaStream | null = this.wavRecorder.stream;
         return this.wavRecorder
             .end()
             .then(() => true)
             .catch((error) => {
                 console.error('Error stopping recording:', error);
+                stream?.getTracks().forEach((track) => track.stop());
                 return false;
             });
     }

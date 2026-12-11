@@ -8,7 +8,7 @@ class RecordingModeController:
     def __init__(self):
         self.modes: list[ChatMode] = []
 
-    def set_chat_mode(self, mode: ChatMode) -> None:
+    async def set_chat_mode(self, mode: ChatMode) -> None:
         self.modes.append(mode)
 
 

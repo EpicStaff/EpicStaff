@@ -136,7 +136,7 @@ class RealtimeAgentDefinition(SoftDeleteFields):
         related_name="realtime_agent",
     )
     wake_word = models.CharField(max_length=255, null=True, blank=True)
-    stop_prompt = models.CharField(default="stop", max_length=255, null=True, blank=True)
+    stop_prompt = models.CharField(max_length=255, null=True, blank=True)
     language = models.CharField(max_length=2, null=True, blank=True, help_text="ISO-639-1 format")
     voice_recognition_prompt = models.TextField(
         null=True,
@@ -206,15 +206,6 @@ class RealtimeAgentDefinition(SoftDeleteFields):
             return "gemini"
         return None
 
-    def save(self, *args, **kwargs):
-        if self.wake_word is None:
-            if self.agent_definition.name is not None:
-                self.wake_word = self.agent_definition.name
-            else:
-                self.wake_word = "agent"
-
-        super().save(*args, **kwargs)
-
 
 class RealtimeAgentChat(models.Model):
     class EndReason(models.TextChoices):
@@ -245,7 +236,7 @@ class RealtimeAgentChat(models.Model):
 
     # Generic snapshot fields (always filled)
     wake_word = models.CharField(max_length=255, null=True, blank=True)
-    stop_prompt = models.CharField(max_length=255, null=True, blank=True, default="stop")
+    stop_prompt = models.CharField(max_length=255, null=True, blank=True)
     voice = models.CharField(max_length=100, default="alloy")
 
     # Provider-specific snapshot text fields (null when not applicable)

@@ -132,3 +132,43 @@ def test_patch_language_accepts_only_iso_639_1_and_stores_blank_as_null(
         assert list(details_by_attr(resp.data)) == ["language"]
     rt_agent_definition.refresh_from_db()
     assert rt_agent_definition.language == stored
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "wake_and_stop_words",
+    [{}, {"wake_word": "", "stop_prompt": ""}],
+    ids=["omitted", "blank"],
+)
+def test_new_definition_starts_without_wake_word_and_stop_word(
+    auth_client, default_org, llm_config, openai_realtime_provider_config, wake_and_stop_words
+):
+    """Empty means off: neither the agent's name nor "stop" is filled in for the user."""
+    agent_definition = AgentDefinition.objects.create(
+        org=default_org, name="Jarvis", llm_config=llm_config
+    )
+    payload = {
+        "agent_definition": agent_definition.pk,
+        "openai_config": openai_realtime_provider_config.pk,
+        **wake_and_stop_words,
+    }
+
+    resp = auth_client.post(reverse("realtimeagentdefinition-list"), payload, format="json")
+
+    assert resp.status_code == 201, resp.data
+    assert (resp.data["wake_word"], resp.data["stop_prompt"]) == (None, None)
+    stored = RealtimeAgentDefinition.objects.get(pk=agent_definition.pk)
+    assert (stored.wake_word, stored.stop_prompt) == (None, None)
+
+
+@pytest.mark.django_db
+def test_patch_blank_stop_prompt_turns_the_stop_word_off(auth_client, rt_agent_definition):
+    RealtimeAgentDefinition.objects.filter(pk=rt_agent_definition.pk).update(stop_prompt="stop")
+    url = reverse("realtimeagentdefinition-detail", args=[rt_agent_definition.pk])
+
+    resp = auth_client.patch(url, {"stop_prompt": ""}, format="json")
+
+    assert resp.status_code == 200, resp.data
+    assert resp.data["stop_prompt"] is None
+    rt_agent_definition.refresh_from_db()
+    assert rt_agent_definition.stop_prompt is None

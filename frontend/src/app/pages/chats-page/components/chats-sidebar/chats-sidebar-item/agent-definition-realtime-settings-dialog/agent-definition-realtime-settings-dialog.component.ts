@@ -83,6 +83,8 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
     ]);
 
     readonly isElevenLabs = computed(() => this.activeProvider() === 'elevenlabs');
+    // Only OpenAI has the transcription path that listens for a wake word; the others never use these fields.
+    readonly supportsWakeWord = computed(() => this.activeProvider() === 'openai');
 
     languages = AVAILABLE_LANGUAGES;
     voices = AVAILABLE_VOICES;
@@ -154,10 +156,13 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
 
         const v = form.value;
         const provider = this.activeProvider();
+        // Hidden wake and stop words stay out of the PATCH, so switching provider keeps their stored values.
+        const wakeWordFields: PartialUpdateRealtimeAgentDefinitionRequest = this.supportsWakeWord()
+            ? { wake_word: v.wakeword, stop_prompt: v.stopword }
+            : {};
         const body: PartialUpdateRealtimeAgentDefinitionRequest = {
             voice: v.voice,
-            wake_word: v.wakeword,
-            stop_prompt: v.stopword,
+            ...wakeWordFields,
             language: v.preferredLanguage || null,
             voice_recognition_prompt: v.voice_recognition_prompt,
             openai_config: provider === 'openai' ? v.openai_config : null,

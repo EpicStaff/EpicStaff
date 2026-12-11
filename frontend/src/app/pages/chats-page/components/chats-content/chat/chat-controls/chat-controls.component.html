@@ -1,5 +1,15 @@
 <!-- chat-controls.component.html -->
 <div class="chat-controls">
+    <!-- Always rendered: a status region added together with its text may not be announced. -->
+    <p
+        class="wake-word-hint text-body-small"
+        role="status"
+    >
+        @if (wakeWordHint(); as hint) {
+            {{ hint }}
+        }
+    </p>
+
     <!-- Text input area that shows when keyboard mode is active -->
     @if (isKeyboardMode() && isConversationSetuped) {
         <div class="text-input-container">
@@ -61,6 +71,33 @@
                     />
                 }
                 <span class="start-speaking-btn__label">{{ isConnecting() ? 'Connecting...' : 'Start Speaking' }}</span>
+            </button>
+            <button
+                type="button"
+                class="start-speaking-btn"
+                [appCollapseOnOverflow]="true"
+                appTooltipWhenCollapsed
+                collapseOnOverflowTarget=".start-speaking-btn__label"
+                collapseOnOverflowClass="start-speaking-btn--only-icon"
+                [collapseOnOverflowCheckExternalClip]="true"
+                [attr.aria-label]="isConnecting() ? 'Connecting...' : 'Start Typing'"
+                [matTooltip]="isConnecting() ? 'Connecting...' : 'Start Typing'"
+                (click)="onStartTyping()"
+                [attr.aria-disabled]="!canStartSpeaking()"
+            >
+                @if (isConnecting()) {
+                    <app-svg-icon
+                        icon="loader"
+                        size="1.25rem"
+                        class="ti-spin"
+                    />
+                } @else {
+                    <app-svg-icon
+                        icon="keyboard"
+                        size="1.25rem"
+                    />
+                }
+                <span class="start-speaking-btn__label">{{ isConnecting() ? 'Connecting...' : 'Start Typing' }}</span>
             </button>
             <app-microphone-selector></app-microphone-selector>
         </div>

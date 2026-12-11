@@ -11,6 +11,7 @@ from domain.ports.i_transcription_client import ITranscriptionClient
 from domain.ports.i_transcription_client_factory import ITranscriptionClientFactory
 from domain.services.chat_buffer import ChatSummarizedBuffer, split_into_words
 from domain.services.summarize_buffer import ChatSummarizedBufferClient
+from domain.services.wake_word import effective_wake_word
 from fastapi import WebSocket, WebSocketDisconnect
 from infrastructure.providers.factory import RealtimeAgentClientFactory
 from loguru import logger
@@ -22,6 +23,8 @@ from application.agent_chat_end_client import AgentChatEndClient
 from application.client_error import ClientErrorCode
 from application.tool_manager_service import ToolManagerService
 
+CHAT_MODE_UPDATED_EVENT = "chat_mode.updated"
+
 
 class ConversationService(IChatModeController):
     """
@@ -29,6 +32,9 @@ class ConversationService(IChatModeController):
     Implements IChatModeController so StopAgentToolExecutor can switch modes
     without a circular import.
     Zero provider-specific branching in the main message loop.
+
+    The browser learns the chat mode from `chat_mode.updated` events: one when the
+    provider session is established, then one on every actual mode change.
     """
 
     def __init__(
@@ -55,48 +61,50 @@ class ConversationService(IChatModeController):
         self._chat_end_client = chat_end_client
         self._render_client_error = render_client_error
         self._end_reason = "completed"
+        self._wake_word = effective_wake_word(realtime_agent_chat_data)
         # Each word is a separate trigger: a transcript matches when it contains ANY of
         # them (OR), not the whole wake phrase in order.
-        self._wake_words = self._parse_wake_words(realtime_agent_chat_data.wake_word)
+        self._wake_words = split_into_words(self._wake_word) if self._wake_word else []
         self._buffer, self._summ_buffer_client = self._initialize_buffer(
             max_buffer_tokens=2000, max_chunks_tokens=4000
         )
         self._previous_words: list[str] = []
-        self._current_chat_mode = ChatMode.CONVERSATION
-        # With a wake word configured the agent must stay silent until it is spoken.
-        self.current_chat_mode = ChatMode.LISTEN if self._wake_words else ChatMode.CONVERSATION
+        # With a wake word the agent must stay silent until it is spoken.
+        self._current_chat_mode = ChatMode.LISTEN if self._wake_word else ChatMode.CONVERSATION
+        # Listening needs a live transcription client; once it is lost for good the
+        # session stays in conversation, or the agent would never hear its wake word.
+        self._can_listen = self._wake_word is not None
 
-        # ElevenLabs handles VAD/transcription internally — StopAgent not supported
-        chat_mode_controller = (
-            None if realtime_agent_chat_data.rt_provider == "elevenlabs" else self
-        )
+        # The tool manager offers the stop tool only when the wake word is effective.
         self.tool_manager_service.register_tools_from_rt_agent_chat_data(
             realtime_agent_chat_data=realtime_agent_chat_data,
-            chat_mode_controller=chat_mode_controller,
+            chat_mode_controller=self,
         )
 
     # ------------------------------------------------------------------
-    # Chat mode — a property, not a plain field, so entering LISTEN can never
-    # skip the buffer flush below no matter where in this class it is assigned.
+    # Chat mode — read-only here; every change goes through set_chat_mode so
+    # entering LISTEN never skips the buffer flush and the browser is always told.
     # ------------------------------------------------------------------
 
     @property
     def current_chat_mode(self) -> ChatMode:
         return self._current_chat_mode
 
-    @current_chat_mode.setter
-    def current_chat_mode(self, mode: ChatMode) -> None:
-        if mode == ChatMode.LISTEN and self._current_chat_mode != ChatMode.LISTEN:
-            self._buffer.flush()
-            self._previous_words = []
-        self._current_chat_mode = mode
-
     # ------------------------------------------------------------------
     # IChatModeController
     # ------------------------------------------------------------------
 
-    def set_chat_mode(self, mode: ChatMode) -> None:
-        self.current_chat_mode = mode
+    async def set_chat_mode(self, mode: ChatMode) -> None:
+        if mode == self._current_chat_mode:
+            return
+        if mode == ChatMode.LISTEN and not self._can_listen:
+            logger.warning("Staying in conversation mode: no transcription client to listen with")
+            return
+        if mode == ChatMode.LISTEN:
+            self._buffer.flush()
+            self._previous_words = []
+        self._current_chat_mode = mode
+        await self._send_chat_mode()
 
     # ------------------------------------------------------------------
     # Main entry point
@@ -106,6 +114,7 @@ class ConversationService(IChatModeController):
         start_time = time.monotonic()
         rt_agent_client_task = None
         rt_transcription_client_task = None
+        rt_transcription_client: ITranscriptionClient | None = None
         try:
             subprotocols = self.client_websocket.scope.get("subprotocols", [])
             await self.client_websocket.accept(
@@ -125,21 +134,15 @@ class ConversationService(IChatModeController):
                 is_twilio=False,
             )
 
-            rt_transcription_client = self._maybe_create_transcription_client(self._buffer)
-
-            if rt_transcription_client is None and self.current_chat_mode == ChatMode.LISTEN:
-                # Without transcription nothing can detect the wake word, so staying in
-                # LISTEN would show the user a mode the session can never leave.
-                logger.warning(
-                    "Wake word configured but provider {} has no transcription client — "
-                    "starting in CONVERSATION mode",
-                    self.realtime_agent_chat_data.rt_provider,
-                )
-                self.current_chat_mode = ChatMode.CONVERSATION
+            rt_transcription_client = self._maybe_create_transcription_client()
 
             await rt_agent_client.connect()
             if rt_transcription_client is not None:
                 await rt_transcription_client.connect()
+
+            # Before the message loops start, so the browser knows the mode before
+            # any provider response reaches it.
+            await self._send_chat_mode()
 
             self.connections[self.client_websocket] = (
                 rt_agent_client,
@@ -154,30 +157,25 @@ class ConversationService(IChatModeController):
             logger.info("WebSocket connection established")
 
             while True:
-                if (
-                    self.current_chat_mode == ChatMode.LISTEN
-                    and rt_transcription_client is not None
-                ):
-                    client = rt_transcription_client
+                # A LISTEN session always has a transcription client: the wake word is
+                # effective only when one can be created, and losing it ends listening.
+                if self.current_chat_mode == ChatMode.LISTEN:
                     last_words: list[str] = self._buffer.get_last_input()
 
                     if last_words != self._previous_words:
                         self._previous_words = last_words
                         if any(trigger in last_words for trigger in self._wake_words):
                             final_buffer = self._buffer.get_final_buffer()
+                            self._buffer.flush()
 
+                            # The browser hears the mode change before the agent answers.
+                            await self.set_chat_mode(ChatMode.CONVERSATION)
                             await rt_agent_client.send_conversation_item_to_server(final_buffer)
                             await rt_agent_client.request_response()
-
-                            self._buffer.flush()
-                            self.current_chat_mode = ChatMode.CONVERSATION
 
                     if not self._buffer.check_free_buffer():
                         logger.debug("Starting summarization of the buffer process...")
                         await self._summ_buffer_client.summarize_buffer()
-
-                else:
-                    client = rt_agent_client
 
                 if rt_agent_client_task is not None and rt_agent_client_task.done():
                     logger.info(
@@ -195,12 +193,23 @@ class ConversationService(IChatModeController):
                         self._end_reason = "error"
                         break
 
+                if rt_transcription_client_task is not None and rt_transcription_client_task.done():
+                    rt_transcription_client_task = await self._reconnect_transcription_client(
+                        rt_transcription_client
+                    )
+
                 try:
                     message: dict = await self.client_websocket.receive_json()
                     if message.get("type") != "input_audio_buffer.append":
                         logger.debug(f"Received message: {shorten_dict(message)}")
 
-                    response = await client.process_message(message)
+                    # The mode is read after the wait: the stop tool may have changed it.
+                    if _is_typed_user_text(message):
+                        response = await self._answer_typed_text(rt_agent_client, message)
+                    elif self.current_chat_mode == ChatMode.CONVERSATION:
+                        response = await rt_agent_client.process_message(message)
+                    else:
+                        response = await rt_transcription_client.process_message(message)
                     if response:
                         logger.debug(f"Sending response: {response}")
                         await self.client_websocket.send_json(response)
@@ -244,6 +253,12 @@ class ConversationService(IChatModeController):
                 ):
                     rt_transcription_client_task.cancel()
 
+                if rt_transcription_client is not None:
+                    try:
+                        await rt_transcription_client.close()
+                    except Exception:
+                        logger.exception("Failed to close the transcription client")
+
                 if self.client_websocket in self.connections:
                     try:
                         await rt_agent_client.close()
@@ -265,11 +280,49 @@ class ConversationService(IChatModeController):
     # Helpers
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _parse_wake_words(wake_word: str | None) -> list[str]:
-        if not wake_word:
-            return []
-        return split_into_words(wake_word)
+    async def _send_chat_mode(self) -> None:
+        await self.client_websocket.send_json(
+            {
+                "type": CHAT_MODE_UPDATED_EVENT,
+                "mode": self._current_chat_mode.value,
+                "wake_word": self._wake_word,
+            }
+        )
+
+    async def _answer_typed_text(
+        self, rt_agent_client: IRealtimeAgentClient, message: dict
+    ) -> dict | None:
+        """Hand typed user text to the agent and request its answer, in either mode.
+
+        The server owns the response to typed text: the browser sends only the
+        `conversation.item.create`. Typing is an explicit address, so in listen mode it
+        also wakes the agent without the wake word; the mode change reaches the browser
+        before the response is requested. Gemini and ElevenLabs answer the item on their
+        own and treat `request_response` as a no-op, so no provider answers twice.
+        """
+        response = await rt_agent_client.process_message(message)
+        await self.set_chat_mode(ChatMode.CONVERSATION)
+        await rt_agent_client.request_response()
+        return response
+
+    async def _reconnect_transcription_client(
+        self, rt_transcription_client: ITranscriptionClient
+    ) -> asyncio.Task | None:
+        """Reconnect a transcription client whose session ended, like the agent's.
+
+        Returns the new message-loop task, or None when the reconnect failed. Then the
+        session falls back to conversation for good, so the agent answers instead of
+        waiting for a wake word nothing can hear any more.
+        """
+        logger.info("Transcription session closed — reconnecting...")
+        try:
+            await rt_transcription_client.connect()
+            return asyncio.create_task(rt_transcription_client.handle_messages())
+        except Exception as e:
+            logger.error(f"Transcription reconnect failed: {e}")
+            await self.set_chat_mode(ChatMode.CONVERSATION)
+            self._can_listen = False
+            return None
 
     def _initialize_buffer(
         self, max_buffer_tokens: int, max_chunks_tokens: int, model: str = "gpt-4o"
@@ -279,11 +332,22 @@ class ConversationService(IChatModeController):
         summ_buffer_client = ChatSummarizedBufferClient(buffer=buffer, summ_client=self.summ_client)
         return buffer, summ_buffer_client
 
-    def _maybe_create_transcription_client(
-        self, buffer: ChatSummarizedBuffer
-    ) -> ITranscriptionClient | None:
+    def _maybe_create_transcription_client(self) -> ITranscriptionClient | None:
+        # Transcription only feeds the wake-word check; without an effective wake word
+        # the session never listens, so no transcription socket is opened.
+        if self._wake_word is None:
+            return None
         return self.transcription_client_factory.create(
             config=self.realtime_agent_chat_data,
             on_server_event=self.client_websocket.send_json,
-            buffer=buffer,
+            buffer=self._buffer,
         )
+
+
+def _is_typed_user_text(message: dict) -> bool:
+    if message.get("type") != "conversation.item.create":
+        return False
+    item = message.get("item") or {}
+    return item.get("role") == "user" and any(
+        part.get("type") == "input_text" for part in item.get("content") or []
+    )
