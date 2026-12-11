@@ -1,7 +1,7 @@
 """The spend job: copies each organisation's daily per-source spend from Redis to
 ``OrganizationSpend`` as absolute values, re-seeds the Redis counters from Postgres after a
-Redis wipe (one host at a time), and re-copies the limits to Redis with the re-seed. A saved
-day never goes down."""
+Redis wipe (one host at a time), and re-copies every organisation's limits from Postgres to
+Redis on every run. A saved day never goes down."""
 
 from contextlib import suppress
 from datetime import UTC, date, datetime
@@ -80,12 +80,21 @@ def test_job_writes_daily_spend_per_source_as_absolute_values(redis, org):
 
 
 @pytest.mark.django_db
-def test_job_restores_the_limits_in_redis_from_the_organisation_config_after_a_wipe(redis, org):
-    # No seeded marker: Redis was wiped, and with it the limits the ledger enforces.
+@pytest.mark.parametrize(
+    "seeded",
+    [
+        pytest.param(False, id="after a wipe, with the re-seed"),
+        # E.g. the database was restored under a live Redis: no re-seed happens.
+        pytest.param(True, id="on an ordinary run"),
+    ],
+)
+def test_job_copies_the_limits_from_the_organisation_config_to_redis(redis, org, seeded):
+    if seeded:
+        redis.set(SEEDED_MARKER, "1")
     OrganizationConfig.objects.create(
         org=org, spend_limit_day_usd=Decimal("50.00"), spend_limit_year_usd=Decimal("9000.00")
     )
-    # Written since the wipe from a stale copy: a limit since removed, and an old value.
+    # A stale copy that disagrees with the config: a limit since removed, and an old value.
     redis.hset(_key(org, "limits"), mapping={"day": "10.00", "week": "5.00"})
 
     run_spend_job(redis, now=NOW)

@@ -49,7 +49,7 @@ WHERE {OrganizationSpend._meta.db_table}.spent_usd < EXCLUDED.spent_usd
 
 
 def run_spend_job(redis, now: datetime) -> None:
-    """Run one spend job pass: re-seed Redis if it was wiped, then save the daily spend.
+    """Run one spend job pass: re-seed Redis if it was wiped, save the daily spend, copy the limits.
 
     1. A missing `ORG_SPEND_SEEDED_KEY` means Redis lost the counters. The host that claims
        `ORG_SPEND_SEEDING_KEY` raises every period counter and the per-source hashes of the
@@ -60,6 +60,10 @@ def run_spend_job(redis, now: datetime) -> None:
        `OrganizationSpend`. A saved day only ever rises, so a repeated or overlapping run
        never counts twice, and the last minutes of a day are saved by the first runs after
        midnight.
+    3. Every organisation's limits are copied from `OrganizationConfig` to Redis again, so
+       the limits the ledger enforces follow the database within one run, also when the
+       database changed under a live Redis (a restored backup). A limit saved during a run
+       can be overwritten with the old value, and the next run corrects it.
 
     Args:
         redis: A synchronous `redis.Redis` client.
@@ -68,6 +72,13 @@ def run_spend_job(redis, now: datetime) -> None:
     if not redis.exists(ORG_SPEND_SEEDED_KEY) and not _reseed_if_claimed(redis, now):
         return
     _save_daily_spend(redis, now)
+    _copy_limits(redis)
+
+
+def _copy_limits(redis) -> None:
+    with redis.pipeline(transaction=True) as pipeline:
+        queue_all_limits(pipeline)
+        pipeline.execute()
 
 
 def _flushed_days(now: datetime) -> list[date]:
