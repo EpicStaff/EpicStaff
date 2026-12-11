@@ -65,6 +65,11 @@
                             />
                         </div>
                     }
+                    @for (group of groups(); track group.kind) {
+                        <div class="table-cell">
+                            <span class="col-label">{{ group.label }}</span>
+                        </div>
+                    }
                     @if (showKind()) {
                         <div class="table-cell">
                             @if (kindFilterItems().length > 1) {
@@ -137,6 +142,7 @@
                                     >
                                         <app-checkbox
                                             color="secondary"
+                                            data-test="recycle-bin-row-checkbox"
                                             [ariaLabel]="'Select ' + item.displayName"
                                             [checked]="isSelected(item)"
                                             (changed)="selectionToggled.emit(item)"
@@ -177,7 +183,20 @@
                                 </div>
                                 @if (countLabel()) {
                                     <div class="table-cell">
-                                        <span class="bin-muted bin-count">{{ item.contentsTotal }}</span>
+                                        <span
+                                            class="bin-muted bin-count"
+                                            data-test="recycle-bin-row-count"
+                                            >{{ contentsOf(item).count }}</span
+                                        >
+                                    </div>
+                                }
+                                @for (groupCount of contentsOf(item).groupCounts; track $index) {
+                                    <div class="table-cell">
+                                        <span
+                                            class="bin-muted"
+                                            data-test="recycle-bin-row-group-count"
+                                            >{{ groupCount }}</span
+                                        >
                                     </div>
                                 }
                                 @if (showKind()) {
@@ -317,28 +336,45 @@
                                                     }
                                                 </dl>
                                             }
-                                            @if (item.contents.length > 0) {
-                                                <app-flow-node-list
-                                                    [nodes]="item.contents"
-                                                    [expanded]="isExpanded(item)"
-                                                    [nodeTypeLabels]="contentLabels"
-                                                    [kindVisuals]="contentVisuals"
-                                                    [moreCount]="moreCount(item)"
-                                                    [showAll]="canShowAll(item)"
-                                                    [showAllLimit]="showAllLimit"
-                                                    [showAllPending]="isLoadingContents(item)"
-                                                    (showAllRequested)="showAllRequested.emit(item)"
-                                                    [filterPlaceholder]="filterPlaceholder(item)"
-                                                    [filterGroup]="contentFilterGroup(item)"
-                                                    [flush]="true"
-                                                    [tree]="item.source === 'storage'"
-                                                    [filterable]="item.source !== 'storage'"
-                                                    [hideSingleOptionFilter]="true"
-                                                    [hideSingleItemSearch]="true"
-                                                    [nodeTypeFilterTransparent]="true"
-                                                    searchPlaceholder="Search..."
-                                                    emptyText="Nothing matches."
-                                                />
+                                            <!-- Grouped contents (a flow's versions) get their own list, each under
+                                                 its heading; otherwise the row has one untitled list. -->
+                                            @for (
+                                                section of contentsOf(item).sections;
+                                                track section.heading?.label ?? ''
+                                            ) {
+                                                @if (section.heading; as heading) {
+                                                    <h5 class="bin-contents-heading">
+                                                        {{ heading.label }}
+                                                        <span
+                                                            class="bin-contents-heading__count"
+                                                            data-test="recycle-bin-contents-heading-count"
+                                                            >{{ heading.count }}</span
+                                                        >
+                                                    </h5>
+                                                }
+                                                @if (section.listed) {
+                                                    <app-flow-node-list
+                                                        [nodes]="section.contents"
+                                                        [expanded]="isExpanded(item)"
+                                                        [nodeTypeLabels]="contentLabels"
+                                                        [kindVisuals]="contentVisuals"
+                                                        [moreCount]="section.moreCount"
+                                                        [showAll]="canShowAll(item)"
+                                                        [showAllLimit]="showAllLimit"
+                                                        [showAllPending]="isLoadingContents(item)"
+                                                        (showAllRequested)="showAllRequested.emit(item)"
+                                                        [filterPlaceholder]="filterPlaceholder(item)"
+                                                        [filterGroup]="contentFilterGroup(item)"
+                                                        [flush]="true"
+                                                        [tree]="item.source === 'storage'"
+                                                        [filterable]="item.source !== 'storage'"
+                                                        [hideSingleOptionFilter]="true"
+                                                        [hideSingleItemSearch]="true"
+                                                        [nodeTypeFilterTransparent]="true"
+                                                        searchPlaceholder="Search..."
+                                                        emptyText="Nothing matches."
+                                                    />
+                                                }
                                             }
                                         }
                                     </div>

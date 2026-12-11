@@ -16,6 +16,7 @@ TAG_MAP = [
     ("api/graphs", "Flows"),
     ("api/graph-light", "Flows"),
     ("api/graph-versions", "Flows"),
+    ("api/flow-versions-bin", "Flows"),
     ("api/graph-notes", "Flows"),
     ("api/flow-assistants", "Flows"),
     ("api/flow-filter-presets", "Flows"),

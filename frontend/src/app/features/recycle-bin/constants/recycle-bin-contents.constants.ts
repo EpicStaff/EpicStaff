@@ -4,6 +4,7 @@ import { FLOW_NODE_TYPE_LABELS, NODE_COLORS, NodeType } from '@shared/models';
 import { RecycleBinContentKind } from '../models/recycle-bin.model';
 
 const CONTENT_KIND_LABELS: Record<RecycleBinContentKind, string> = {
+    flow_version: 'Flow version',
     surface: 'Surface',
     python_tool: 'Python tool',
     mcp_tool: 'MCP tool',
@@ -26,6 +27,8 @@ const MUTED = 'var(--text-secondary-60)';
  * where a kind has its own icon (flow node kinds keep NODE_ICONS / NODE_COLORS). Python tools and knowledge sources reuse their flow node's colour.
  */
 export const RECYCLE_BIN_CONTENT_VISUALS: Record<RecycleBinContentKind, NodeListKindVisual> = {
+    // The sprite icon the sidenav draws Flows with: the app has no icon of its own for versions.
+    flow_version: { svgIcon: 'flows', color: 'var(--color-text-primary)' },
     // The sprite icon the agents page's explorer draws surfaces with.
     surface: { svgIcon: 'surfaces-tab', color: 'var(--color-text-primary)' },
     python_tool: { icon: 'ti ti-brand-python', color: NODE_COLORS[NodeType.PYTHON] },

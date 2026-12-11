@@ -126,9 +126,9 @@ class GraphVersioningManager:
         code that reads the secrets it declares, in a flow they can then edit and run.
         So the caller needs secrets:USE to restore a version whose code declares any
         secret, even one purged or binned since: it can come back later, and the code
-        reads it again. The restore and create-graph endpoints refuse one without it
-        before anything is written (`GraphVersionViewSet._check_secret_code_may_be_recreated`,
-        through `SecretCodeAccess`), so a person reaching here may re-link every declaration; a declaration whose
+        reads it again. The restore and create-graph endpoints, and a recycle-bin restore
+        that makes a new flow, refuse one without it before anything is written
+        (`recreate_access.assert_user_may_create_flow_from`, through `SecretCodeAccess`), so a person reaching here may re-link every declaration; a declaration whose
         secret is gone links nothing and is warned about. A Telegram trigger's bot token is
         not gated: it is only ever sent to Telegram's fixed host, and editing the node
         keeps it without the permission.

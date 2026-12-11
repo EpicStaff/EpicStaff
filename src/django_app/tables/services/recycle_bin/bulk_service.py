@@ -2,6 +2,7 @@
 
 import time
 
+from django.db.models import Model
 from rest_framework.exceptions import APIException
 from tables.exceptions import NotInRecycleBinError
 from tables.services.recycle_bin.bin_service import RecycleBinService
@@ -34,16 +35,25 @@ class RecycleBinBulkService:
         or code declaring secrets without secrets:USE) is reported as failed with that
         refusal; the others are still restored.
 
+        For a resource with `restore_without_owner` (flow versions), the items go newest
+        first and share one set of new owners: the first version of a binned flow that
+        comes back (the newest, unless its restore is refused) makes the new flow, and the
+        others of that flow move into it.
+
         Raises:
             NotInRecycleBinError: an id isn't in this org's bin; nothing is restored.
         """
         mark_request_handled()
         result = BulkRestoreResult()
-        for root in cls._roots(resource, org_id, ids):
+        new_owners: dict[int, Model] = {}
+        newest_first = resource.restore_without_owner is not None
+        for root in cls._roots(resource, org_id, ids, newest_first=newest_first):
             try:
                 trigger_node_access.assert_user_may_restore(user, org_id, root)
                 secret_code_access.assert_user_may_restore(user, org_id, root)
-                result.restored.append(RestoreService.restore(root))
+                result.restored.append(
+                    RestoreService.restore(root, user=user, new_owners=new_owners)
+                )
             except Exception as error:  # one item mustn't stop the rest; reported per item
                 result.failed.append(cls._failure(resource, root, error))
         return result
@@ -80,17 +90,28 @@ class RecycleBinBulkService:
         return result
 
     @staticmethod
-    def _roots(resource: BinResource, org_id: int, ids: list[int] | None):
-        """The binned rows to act on, re-read one by one: an earlier item may have taken a later one along."""
+    def _roots(
+        resource: BinResource, org_id: int, ids: list[int] | None, *, newest_first: bool = False
+    ):
+        """The binned rows to act on, re-read one by one: an earlier item may have taken a later one along.
+
+        `newest_first` orders them by when the rows were created, newest first, instead of
+        the order asked for (or, for the whole bin, the most recently deleted first).
+        """
         binned = RecycleBinService.binned(resource, org_id)
         if ids is None:
-            target_ids = list(
-                binned.order_by("-soft_deleted_at", "-pk").values_list("pk", flat=True)
-            )
+            ordering = _newest_first(resource) if newest_first else ("-soft_deleted_at", "-pk")
+            target_ids = list(binned.order_by(*ordering).values_list("pk", flat=True))
         else:
             target_ids = list(dict.fromkeys(ids))
             if binned.filter(pk__in=target_ids).count() != len(target_ids):
                 raise NotInRecycleBinError()
+            if newest_first:
+                target_ids = list(
+                    binned.filter(pk__in=target_ids)
+                    .order_by(*_newest_first(resource))
+                    .values_list("pk", flat=True)
+                )
         for pk in target_ids:
             root = binned.filter(pk=pk).first()
             if root is not None:
@@ -110,3 +131,9 @@ class RecycleBinBulkService:
         return BulkFailure(
             id=pk or root.pk, name=getattr(root, resource.name_field), message=message
         )
+
+
+def _newest_first(resource: BinResource) -> tuple[str, ...]:
+    """Newest rows first: by `created_at` where the model has one, else by pk."""
+    field_names = {model_field.name for model_field in resource.model._meta.concrete_fields}
+    return ("-created_at", "-pk") if "created_at" in field_names else ("-pk",)

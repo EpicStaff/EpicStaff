@@ -43,6 +43,7 @@ import { Subscription } from 'rxjs';
 import { finalize, tap } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
+import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { GraphVersionDto } from '../../models/graph.model';
 import { CreateGraphWarningsService } from '../../services/create-graph-warnings.service';
 import { FlowsApiService } from '../../services/flows-api.service';
@@ -100,6 +101,7 @@ export class VersionHistoryPanelComponent implements OnInit {
     private destroyRef = inject(DestroyRef);
     private bulkDeleteService = inject(BulkDeleteService);
     private readonly usePermissionRefusal = inject(UsePermissionRefusalService);
+    private readonly recycleBinSettings = inject(RecycleBinSettingsService);
 
     private readonly bulkDeleteTarget: BulkDeleteTarget = {
         previewBulkDelete: (ids) => this.flowApiService.bulkDeleteGraphVersions(ids, { dryRun: true }),
@@ -302,10 +304,14 @@ export class VersionHistoryPanelComponent implements OnInit {
                     this.versionUpdated.emit(updated);
                     this.toastService.success(field === 'name' ? 'Version was renamed' : 'Description was updated');
                     this.cancelEdit();
+                    // The flow editor around this panel is OnPush: plain fields set after a response show
+                    // only once the view is marked.
+                    this.cdr.markForCheck();
                 },
                 error: () => {
                     this.toastService.error('Failed to update version');
                     this.isSaving = false;
+                    this.cdr.markForCheck();
                 },
                 complete: () => {
                     this.isSaving = false;
@@ -366,10 +372,12 @@ export class VersionHistoryPanelComponent implements OnInit {
                 next: (result) => {
                     this.versionsList = result;
                     this.isLoading = false;
+                    this.cdr.markForCheck();
                 },
                 error: (err) => {
                     console.error('Failed to load graph versions', err);
                     this.isLoading = false;
+                    this.cdr.markForCheck();
                 },
             });
     }
@@ -395,7 +403,12 @@ export class VersionHistoryPanelComponent implements OnInit {
     }
 
     private buildDeleteGroup(items: BulkDeleteItem[]): BulkDeleteGroup {
-        return { target: this.bulkDeleteTarget, label: VERSION_BULK_DELETE_LABEL, items };
+        return {
+            target: this.bulkDeleteTarget,
+            label: VERSION_BULK_DELETE_LABEL,
+            items,
+            recycleBin: { retentionDays: this.recycleBinSettings.retentionDays() },
+        };
     }
 
     /** Single place both `enterSelectMode` and `cancelSelectMode`/delete-completion go through,
@@ -426,6 +439,9 @@ export class VersionHistoryPanelComponent implements OnInit {
             idSet.forEach((id) => nextSelection.delete(id));
             this.selectedVersionIds.set(nextSelection);
         }
+        // The flow editor around this panel is OnPush: plain fields set after a response show
+        // only once the view is marked.
+        this.cdr.markForCheck();
     }
 
     /** Asks the parent to preview the version; the parent selects it only if it accepts, so selection == previewed version. */

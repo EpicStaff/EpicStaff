@@ -11,6 +11,9 @@ function entry(overrides: Partial<GetRecycleBinEntryResponse> = {}): GetRecycleB
         contents: [],
         hidden_contents: [],
         contents_total: 0,
+        contents_counts: [],
+        owner_in_bin: false,
+        owner_id: null,
         ...overrides,
     };
 }

@@ -30,18 +30,24 @@ Adding a resource to the recycle bin, and the test that fails if a step is misse
    test_recycle_bin_deleted_by.py, the "Deleted by" checks). The mixin's
    perform_destroy records who deleted the row; a destroy that bypasses it, or
    any other delete path (a bulk delete, a service), calls
-   deleting.move_to_recycle_bin instead of `delete()`.
+   deleting.move_to_recycle_bin instead of `delete()`. When the bin actions live on
+   a viewset of their own (flow versions), the viewset that reads and deletes the
+   rows gets RecycleBinDestroyMixin, so its DELETE still records the deleter.
 5. Empty order: the key in `empty_service.EMPTY_ORDER`. Caught by
    test_recycle_bin_empty.py::test_empty_names_every_bin_the_registry_has.
 6. Frontend: the key in RecycleBinSourceKey and the maps in
    frontend/src/app/features/recycle-bin/constants (source path and kind, tab).
    The TypeScript build fails on a map that misses it.
+7. Plugin ownership: registering a bin resource makes its model plugin-ownable
+   (`plugins/ownership/ownership_recorder.ownable_models()`), unless it's listed in
+   NOT_OWNABLE_BIN_MODELS there, as a row that only belongs to another root is.
 """
 
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
+from typing import Any
 
 from django.db.models import Model, Q
 from rbac.models.enums import ResourceType
@@ -64,7 +70,7 @@ class BinResource:
         owner_field: An FK to another recycle-bin root that owns the row (a
             surface's `owner_agent`). Restoring the owner brings the row back
             with it; restoring the row on its own while its owner is binned
-            brings it back without an owner.
+            brings it back without an owner, or as `restore_without_owner` says.
         unique_names: False when the name isn't unique (voice channels), so a
             restore never renames.
         slug_names: The name can't hold "#" (a webhook path, a secret name): a
@@ -76,6 +82,14 @@ class BinResource:
         after_restore: Reconnects what the restore can't bring back by itself
             (a webhook trigger's Telegram bots). Called with the restored root
             once the restore has committed.
+        restore_without_owner: For a row that can't exist without its owner (a
+            flow version): restoring it on its own while its owner is binned calls
+            this instead of clearing the owner link. Called with the binned row,
+            the restoring user, and the owners made earlier in the same request
+            keyed by the binned owner's pk, inside the restore's transaction and
+            after the owner is locked. It gives the row a live owner (a new one, or
+            the one the dict holds for its binned owner, adding a new one to the
+            dict) and a soft-delete batch of its own, and returns that owner.
         before_purge: Deletes, in bounded batches, rows the purge's one cascade
             would load all at once (a flow's sessions). Called with the root inside
             the purge's transaction, before the root is purged.
@@ -92,6 +106,9 @@ class BinResource:
     slug_names: bool = field(default=False)
     before_restore: Callable[[Model, uuid.UUID], None] | None = field(default=None)
     after_restore: Callable[[Model], None] | None = field(default=None)
+    restore_without_owner: Callable[[Model, Any, dict[int, Model]], Model] | None = field(
+        default=None
+    )
     before_purge: Callable[[Model], None] | None = field(default=None)
 
     @property
@@ -104,8 +121,10 @@ class BinResource:
 def bin_resources() -> dict[RecycleBinSource, BinResource]:
     """Every recycle-bin resource, keyed by the name the bin API uses."""
     from agents.models import AgentDefinition, Surface
+    from tables.graph_versioning.bin_restore import restore_version_into_new_flow
     from tables.models import (
         Graph,
+        GraphVersion,
         KeyValueTable,
         RealtimeChannel,
         Secret,
@@ -124,6 +143,17 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
     return {
         RecycleBinSource.FLOW: BinResource(
             Graph, "name", "org", ResourceType.FLOWS, before_purge=delete_flow_sessions
+        ),
+        # Version names repeat within a flow ("Before release"), so a restore never renames.
+        RecycleBinSource.FLOW_VERSION: BinResource(
+            GraphVersion,
+            "name",
+            "org",
+            ResourceType.FLOWS,
+            owner_field="graph",
+            unique_names=False,
+            # A version can't exist without its flow.
+            restore_without_owner=restore_version_into_new_flow,
         ),
         RecycleBinSource.PYTHON_TOOL: BinResource(
             PythonCodeTool, "name", "org", ResourceType.TOOLS, also_taken=Q(built_in=True)

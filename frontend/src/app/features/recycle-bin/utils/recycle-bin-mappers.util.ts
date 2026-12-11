@@ -83,7 +83,13 @@ export function toRestoreOutcome(
     source: RecycleBinSourceKey,
     response: RestoreRecycleBinItemResponse
 ): RecycleBinRestoreOutcome {
-    return { source, name: response.name, renamedFrom: response.renamed_from, linksRestored: response.links_restored };
+    return {
+        source,
+        name: response.name,
+        renamedFrom: response.renamed_from,
+        linksRestored: response.links_restored,
+        createdFlow: response.created_flow ?? null,
+    };
 }
 
 /**
@@ -127,5 +133,8 @@ function baseItem(source: RecycleBinSourceKey, kind: string, entry: GetRecycleBi
         contents: toContents(source, entry.contents),
         hiddenContentsCount: hiddenContentsCount(entry.hidden_contents),
         contentsTotal: entry.contents_total,
+        contentsCounts: entry.contents_counts.map(({ kind, count }) => ({ kind, count })),
+        ownerInBin: entry.owner_in_bin,
+        ownerId: entry.owner_id,
     };
 }

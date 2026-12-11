@@ -1,6 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, input, linkedSignal, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { Router } from '@angular/router';
 import {
     ButtonComponent,
     ConfirmationDialogData,
@@ -12,7 +13,7 @@ import { SecretsStorageService } from '@shared/services';
 import { debounceTime, defer, filter, finalize, Observable, skip, Subject, Subscription, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
-import { ToastService } from '../../../../services/notifications';
+import { ToastOptions, ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { RECYCLE_BIN_TAB_BY_KEY } from '../../constants/recycle-bin-tabs.constants';
 import {
@@ -28,7 +29,9 @@ import { RecycleBinReloadService } from '../../services/recycle-bin-reload.servi
 import { RecycleBinStorageService } from '../../services/recycle-bin-storage.service';
 import {
     bulkActionErrorMessage,
+    createdFlows,
     failedItemsMessage,
+    newFlowRestoreDialog,
     purgeConfirmationDialog,
     purgeResultMessage,
     purgeSelectedConfirmationDialog,
@@ -94,6 +97,7 @@ export class RecycleBinTabComponent implements OnInit {
     protected readonly tab = computed(() => RECYCLE_BIN_TAB_BY_KEY[this.recycleBinTab()]);
     protected readonly showKind = computed(() => recycleBinTabShowsKind(this.tab()));
     protected readonly countLabel = computed(() => this.tab().countColumn?.label ?? null);
+    protected readonly contentGroups = computed(() => this.tab().contentGroups ?? []);
     protected readonly canRestore = computed(() => this.permissionsService.can(this.tab().resource, ActionCode.Create));
     /**
      * Deleting forever is superadmin-only on the server, whatever the role's DELETE grants. Superadmin is a
@@ -162,6 +166,7 @@ export class RecycleBinTabComponent implements OnInit {
     private readonly confirmationDialog = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly secretsStorage = inject(SecretsStorageService);
+    private readonly router = inject(Router);
     private readonly serverSearches = new Subject<string>();
     private loadSubscription: Subscription | null = null;
 
@@ -262,8 +267,9 @@ export class RecycleBinTabComponent implements OnInit {
     }
 
     protected onRestore(item: RecycleBinItem): void {
-        // No confirmation: a restore is undone by deleting the item again.
-        this.runRowAction(item, this.bulk.restoreItems([item]))
+        // Asks only when the restore creates a flow (a version whose flow is in the bin); any other restore is
+        // undone by deleting the item again.
+        this.confirmThen(newFlowRestoreDialog([item]), () => this.runRowAction(item, this.bulk.restoreItems([item])))
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (result) => this.onRestored(result),
@@ -282,7 +288,7 @@ export class RecycleBinTabComponent implements OnInit {
 
     protected onRestoreSelected(): void {
         const items = this.selectedItems();
-        this.runBulk(null, () => this.bulk.restoreItems(items), 'restore');
+        this.runBulk(newFlowRestoreDialog(items), () => this.bulk.restoreItems(items), 'restore');
     }
 
     protected onDeleteSelected(): void {
@@ -344,12 +350,23 @@ export class RecycleBinTabComponent implements OnInit {
     private onRestored(result: RecycleBinRestoreResult): void {
         const success = restoreResultMessage(result);
         if (success !== null) {
-            this.toastService.success(success, RESTORE_TOAST_DURATION_MS, undefined, { fullText: true });
+            this.toastService.success(success, RESTORE_TOAST_DURATION_MS, undefined, this.restoreToastOptions(result));
         }
         const failure = failedItemsMessage('restore', result.failed);
         if (failure !== null) this.toastService.error(failure);
         this.reload();
         if (this.tab().sources.includes('secret')) this.refreshSecretPickers();
+    }
+
+    /** A restore that created one flow links to it; with several, the Flows list shows them. */
+    private restoreToastOptions(result: RecycleBinRestoreResult): ToastOptions {
+        const flows = createdFlows(result);
+        if (flows.length !== 1) return { fullText: true };
+        const flowId = flows[0].id;
+        return {
+            fullText: true,
+            action: { label: 'Open flow', run: () => void this.router.navigate(['/flows', flowId]) },
+        };
     }
 
     private onPurged(result: RecycleBinPurgeResult, itemName: string | undefined): void {

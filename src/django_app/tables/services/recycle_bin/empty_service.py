@@ -11,9 +11,12 @@ from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.storage_service import get_storage_manager
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 
-#: The order the bin's tabs show them. Must name every bin (a test checks it against the registry).
+#: The order the bin's tabs show them, with flow versions right after flows: purging a flow
+#: deletes its versions, binned ones too, in the same cascade, so only versions of live flows
+#: are left to purge one by one. Must name every bin (a test checks it against the registry).
 EMPTY_ORDER = (
     RecycleBinSource.FLOW,
+    RecycleBinSource.FLOW_VERSION,
     RecycleBinSource.AGENT,
     RecycleBinSource.SURFACE,
     RecycleBinSource.PYTHON_TOOL,

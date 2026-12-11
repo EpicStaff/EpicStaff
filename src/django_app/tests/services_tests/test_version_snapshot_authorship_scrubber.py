@@ -65,6 +65,7 @@ def _version(org, *, name, snapshot, soft_deleted_flow=False, soft_deleted_versi
     )
     return GraphVersion.objects.create(
         graph=flow,
+        org_id=flow.org_id,
         name=name,
         snapshot=snapshot,
         active=not soft_deleted_version,
