@@ -30,3 +30,24 @@ describe('RealtimeConversation function_call_output', () => {
         expect(displayedToolOutput(output)).toBe(output);
     });
 });
+
+describe('RealtimeConversation input audio transcript', () => {
+    it('shows a transcript that arrived before its item on that item', () => {
+        const conversation = new RealtimeConversation();
+        conversation.processEvent({
+            event_id: 'event_1',
+            type: 'conversation.item.input_audio_transcription.completed',
+            item_id: 'item_1',
+            content_index: 0,
+            transcript: 'what time is it',
+        });
+
+        conversation.processEvent({
+            event_id: 'event_2',
+            type: 'conversation.item.created',
+            item: { id: 'item_1', type: 'message', role: 'user', content: [{ type: 'input_audio' }] },
+        });
+
+        expect(conversation.getItem('item_1').formatted.transcript).toBe('what time is it');
+    });
+});

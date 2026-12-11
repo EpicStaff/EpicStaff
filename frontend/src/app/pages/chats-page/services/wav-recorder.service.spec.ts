@@ -105,3 +105,79 @@ describe('WavRecorderService on Firefox', () => {
         expect(mono.buffer.byteLength).toBe(4800);
     });
 });
+
+/** A microphone stream whose single track records whether it was released. */
+function microphoneStream(): { stream: MediaStream; stop: MockInstance<() => void> } {
+    const track = { stop: () => undefined };
+    const stop = vi.spyOn(track, 'stop');
+    return { stream: { getTracks: () => [track] } as unknown as MediaStream, stop };
+}
+
+describe('WavRecorderService begin that fails', () => {
+    let getUserMedia: MockInstance<() => Promise<MediaStream>>;
+    /** What the next audio worklet load does; the test settles it. */
+    let loadWorklet: () => Promise<void>;
+
+    class ScriptedAudioContext {
+        readonly audioWorklet = { addModule: () => loadWorklet() };
+
+        createMediaStreamSource(): { connect(node: unknown): unknown; disconnect(): void } {
+            return { connect: (node) => node, disconnect: () => undefined };
+        }
+
+        createAnalyser(): { connect(): void; disconnect(): void } {
+            return { connect: () => undefined, disconnect: () => undefined };
+        }
+    }
+
+    beforeEach(() => {
+        vi.stubGlobal('AudioContext', ScriptedAudioContext);
+        vi.stubGlobal('AudioWorkletNode', FakeAudioWorkletNode);
+        const mediaDevices = {
+            getUserMedia: (): Promise<MediaStream> =>
+                Promise.reject(new DOMException('Permission denied', 'NotAllowedError')),
+            enumerateDevices: () => Promise.resolve([{ deviceId: 'mic-1', kind: 'audioinput', label: 'Microphone' }]),
+            addEventListener: () => undefined,
+        };
+        getUserMedia = vi.spyOn(mediaDevices, 'getUserMedia');
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: mediaDevices });
+        loadWorklet = () => Promise.resolve();
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        TestBed.configureTestingModule({});
+    });
+
+    afterEach(() => {
+        FakeAudioWorkletNode.last = null;
+        delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it('releases the microphone it opened when the recorder cannot start on it', async () => {
+        const opened = microphoneStream();
+        getUserMedia.mockResolvedValueOnce(opened.stream);
+        loadWorklet = () => Promise.reject(new Error('worklet failed to load'));
+
+        expect(await TestBed.inject(WavRecorderService).beginRecording('mic-1')).toBe(false);
+
+        expect(opened.stop).toHaveBeenCalled();
+    });
+
+    it('a refused microphone leaves the one another begin is still opening alone', async () => {
+        const recorder = TestBed.inject(WavRecorderService);
+        const opening = microphoneStream();
+        getUserMedia.mockResolvedValueOnce(opening.stream);
+        let workletLoaded!: () => void;
+        loadWorklet = () => new Promise<void>((resolve) => (workletLoaded = resolve));
+        const firstBegin = recorder.beginRecording('mic-1');
+        await vi.waitFor(() => expect(workletLoaded).toBeDefined());
+
+        // The second microphone is refused (the default getUserMedia).
+        expect(await recorder.beginRecording('mic-2')).toBe(false);
+
+        expect(opening.stop).not.toHaveBeenCalled();
+        workletLoaded();
+        expect(await firstBegin).toBe(true);
+        expect(recorder.getStatus()).toBe('paused');
+    });
+});

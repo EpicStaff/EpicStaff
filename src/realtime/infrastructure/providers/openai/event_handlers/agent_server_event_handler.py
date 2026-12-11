@@ -1,10 +1,11 @@
 import json
 from collections.abc import Callable, Coroutine
-from typing import Any, ClassVar
+from typing import Any
 
 from loguru import logger
 
 from infrastructure.persistence.database import save_realtime_session_item_to_db
+from infrastructure.providers.openai.event_names import to_browser_event
 
 # Items with this prefix are the client's own echo of a wake-word handover —
 # hidden from the UI. The id must be unique per session: OpenAI rejects a second
@@ -71,20 +72,6 @@ class ServerEventHandler:
         self.client._is_responding = False
         self.client._output_transcript_buffer = ""
 
-    _GA_TO_INTERNAL_EVENT: ClassVar[dict[str, str]] = {
-        "response.output_audio.delta": "response.audio.delta",
-        "response.output_audio.done": "response.audio.done",
-        "response.output_audio_transcript.delta": "response.audio_transcript.delta",
-        "response.output_audio_transcript.done": "response.audio_transcript.done",
-        "response.output_text.delta": "response.text.delta",
-        "response.output_text.done": "response.text.done",
-        "conversation.item.added": "conversation.item.created",
-    }
-
-    @classmethod
-    def _normalize_event_type(cls, event_type: str) -> str:
-        return cls._GA_TO_INTERNAL_EVENT.get(event_type, event_type)
-
     async def handle_event(self, data: dict[str, Any]) -> None:
         """Handle incoming event by calling the appropriate method."""
         event_type = data.get("type", "")
@@ -99,11 +86,7 @@ class ServerEventHandler:
         )
 
     async def default_handler(self, data: dict[str, Any]) -> None:
-        event_type = data.get("type", "")
-        normalized = self._normalize_event_type(event_type)
-        if normalized != event_type:
-            data = {**data, "type": normalized}
-        await self.client.send_client(data)
+        await self.client.send_client(to_browser_event(data))
 
     async def unknown_event_handler(self, data: dict[str, Any]) -> None:
         """Default handler for unknown events."""

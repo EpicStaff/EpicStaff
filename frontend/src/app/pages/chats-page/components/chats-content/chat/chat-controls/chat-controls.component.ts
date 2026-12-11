@@ -27,6 +27,8 @@ import { VoiceVisualizerComponent } from './voice-visualizer/voice-visualizer.co
 type ChatControlsFocusTarget = 'recording-controls' | 'start-speaking' | 'message';
 
 const MICROPHONE_PERMISSION_MESSAGE = 'Microphone permission is required to start speaking';
+/** A switch runs with the permission already given: the picked device is busy or was unplugged. */
+const MICROPHONE_SWITCH_FAILED_MESSAGE = 'Could not open the selected microphone.';
 
 @Component({
     selector: 'app-chat-controls',
@@ -53,17 +55,25 @@ export class ChatControlsComponent implements OnInit {
     // Use signals for reactive state management
     isKeyboardMode = signal<boolean>(false);
     isMicrophoneMuted = signal<boolean>(false);
-    isConnecting = signal<boolean>(false);
-    isRecorderInitialized = signal<boolean>(false);
+    /** The start button the user clicked, while its conversation connects; the other one is only locked. */
+    protected readonly connectingVia = signal<'speaking' | 'typing' | null>(null);
+    readonly isConnecting = computed(() => this.connectingVia() !== null);
     // An unmute waits for the permission prompt; a second one would open the microphone a second time.
     private readonly isUnmuting = signal<boolean>(false);
     private readonly pendingFocus = signal<ChatControlsFocusTarget | null>(null);
 
-    // Shown while the agent waits for its wake word; the server decides when that is.
+    protected readonly startSpeakingLabel = computed(() =>
+        this.connectingVia() === 'speaking' ? 'Connecting...' : 'Start Speaking'
+    );
+    protected readonly startTypingLabel = computed(() =>
+        this.connectingVia() === 'typing' ? 'Connecting...' : 'Type instead'
+    );
+
+    // Shown while the agent waits for its wake word, spoken or typed; the server decides when that is.
     protected readonly wakeWordHint = computed(() => {
         const chatMode = this.consoleService.chatMode();
         if (chatMode?.mode !== 'listen' || !chatMode.wake_word) return null;
-        return `Say "${chatMode.wake_word}" to start talking to the agent.`;
+        return `Say or type "${chatMode.wake_word}" to start talking to the agent.`;
     });
 
     private readonly movePendingFocus = effect(() => {
@@ -86,12 +96,6 @@ export class ChatControlsComponent implements OnInit {
     private readonly toastService = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
 
-    constructor() {
-        effect(() => {
-            this.isRecorderInitialized.set(this.wavRecorderService.isInitialized());
-        });
-    }
-
     ngOnInit(): void {
         this.updateMicrophoneState();
     }
@@ -113,6 +117,7 @@ export class ChatControlsComponent implements OnInit {
         this.pendingFocus.set('recording-controls');
 
         this.connect(
+            'speaking',
             from(this.wavRecorderService.ensureDevicesReady()).pipe(
                 switchMap((devices) => {
                     if (!devices.length) {
@@ -139,7 +144,7 @@ export class ChatControlsComponent implements OnInit {
 
         this.isKeyboardMode.set(true);
         this.pendingFocus.set('message');
-        this.connect(this.consoleService.connectConversation({ audio: false }));
+        this.connect('typing', this.consoleService.connectConversation({ audio: false }));
     }
 
     /**
@@ -158,7 +163,7 @@ export class ChatControlsComponent implements OnInit {
             this.unmuteMicrophone();
         } else {
             // Pause recording
-            this.wavRecorderService.pauseRecording().then((success) => {
+            this.consoleService.pauseRecording().then((success) => {
                 if (success) {
                     this.isMicrophoneMuted.set(true);
                 }
@@ -197,7 +202,7 @@ export class ChatControlsComponent implements OnInit {
             this.pendingFocus.set('message');
             // Switching to keyboard mode - pause microphone if active
             if (!this.isMicrophoneMuted()) {
-                this.wavRecorderService.pauseRecording().then((success) => {
+                this.consoleService.pauseRecording().then((success) => {
                     if (success) {
                         this.isMicrophoneMuted.set(true);
                     }
@@ -209,6 +214,25 @@ export class ChatControlsComponent implements OnInit {
                 this.unmuteMicrophone();
             }
         }
+    }
+
+    /**
+     * Moves a running conversation to the microphone just picked. The switch is queued with the mutes and unmutes, so
+     * a mute clicked during it is applied after it; the mute button then shows what the microphone does (a failed
+     * switch leaves it released). Outside a conversation the pick is only saved, for the next start.
+     */
+    protected onMicrophoneChanged(deviceId: string): void {
+        if (!this.isConversationSetuped) {
+            return;
+        }
+        from(this.consoleService.switchMicrophone(deviceId))
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((success) => {
+                this.updateMicrophoneState();
+                if (!success && this.isConversationSetuped) {
+                    this.toastService.warning(MICROPHONE_SWITCH_FAILED_MESSAGE);
+                }
+            });
     }
 
     /**
@@ -230,11 +254,11 @@ export class ChatControlsComponent implements OnInit {
         return this.consoleService.isClientConnected() && this.consoleService.isConversationConnected();
     }
 
-    private connect(connection: Observable<ConnectionResult>): void {
-        this.isConnecting.set(true);
+    private connect(via: 'speaking' | 'typing', connection: Observable<ConnectionResult>): void {
+        this.connectingVia.set(via);
         connection.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
             next: (result) => {
-                this.isConnecting.set(false);
+                this.connectingVia.set(null);
                 if (result.success) {
                     this.updateMicrophoneState();
                 } else {
@@ -244,7 +268,7 @@ export class ChatControlsComponent implements OnInit {
                 }
             },
             error: (error) => {
-                this.isConnecting.set(false);
+                this.connectingVia.set(null);
                 this.isKeyboardMode.set(false);
                 this.pendingFocus.set(null);
                 console.error('Error connecting conversation:', error);

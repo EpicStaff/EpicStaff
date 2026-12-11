@@ -122,6 +122,7 @@ export class WavRecorderService {
 
     public async beginRecording(deviceId?: string): Promise<boolean> {
         const resolvedDeviceId = deviceId ?? localStorage.getItem(SELECTED_MICROPHONE_STORAGE_KEY) ?? undefined;
+        const streamBefore: MediaStream | null = this.wavRecorder.stream;
 
         try {
             const success = await this.wavRecorder.begin(resolvedDeviceId);
@@ -134,8 +135,23 @@ export class WavRecorderService {
             return success;
         } catch (error) {
             console.error('Error initializing recording:', error);
+            this.releaseUnfinishedBegin(streamBefore);
             return false;
         }
+    }
+
+    /**
+     * wavtools' begin() keeps the stream it opened when a later step fails (its audio worklet does not load) and
+     * stays 'ended', so end() cannot reach it: the microphone would stay on with nothing recording.
+     * Only the stream this begin() opened is stopped: the one wavtools holds now that it did not hold before the call
+     * (`streamBefore`). When getUserMedia itself failed, the call opened nothing and the stream held is not its own.
+     */
+    private releaseUnfinishedBegin(streamBefore: MediaStream | null): void {
+        if (this.wavRecorder.getStatus() !== 'ended') return;
+        const stream: MediaStream | null = this.wavRecorder.stream;
+        if (!stream || stream === streamBefore) return;
+        stream.getTracks().forEach((track) => track.stop());
+        this.wavRecorder.stream = null;
     }
 
     public startRecording(

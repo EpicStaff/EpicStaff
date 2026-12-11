@@ -558,7 +558,10 @@ CHAT_MODE_EVENT = "chat_mode.updated"
 _SESSION_ITEM_WRITES = (
     "infrastructure.transcription.event_handlers.transcription_client_event_handler.save_realtime_session_item_to_db",
     "infrastructure.transcription.event_handlers.transcription_server_event_handler.save_realtime_session_item_to_db",
+    "application.conversation_service.save_realtime_session_item_to_db",
 )
+_TRANSCRIPTION_SERVER_EVENT_WRITE = _SESSION_ITEM_WRITES[1]
+_TYPED_TEXT_ECHO_WRITE = _SESSION_ITEM_WRITES[2]
 
 
 class FakeAgentClient:
@@ -644,16 +647,17 @@ class FakeTranscriptionSocket:
         self.sent_events.append(json.loads(message))
 
     def say(self, transcript: str) -> None:
-        self._incoming.put_nowait(
-            json.dumps(
-                {
-                    "type": "conversation.item.input_audio_transcription.completed",
-                    "item_id": "item_1",
-                    "content_index": 0,
-                    "transcript": transcript,
-                }
-            )
+        self.deliver(
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "item_id": "item_1",
+                "content_index": 0,
+                "transcript": transcript,
+            }
         )
+
+    def deliver(self, event: dict) -> None:
+        self._incoming.put_nowait(json.dumps(event))
 
     def end(self) -> None:
         self._incoming.put_nowait(_SOCKET_ENDED)
@@ -924,30 +928,192 @@ async def test_a_lost_transcription_session_that_cannot_reopen_leaves_the_chat_i
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("wake_word", "expected_modes"),
-    [("Jarvis", ["listen", "conversation"]), (None, ["conversation"])],
-    ids=["listen", "conversation"],
+    ("wake_word", "heard_before", "typed_text", "expected_texts", "expected_modes"),
+    [
+        (None, None, "what time is it", ["what time is it"], ["conversation"]),
+        (
+            "Jarvis",
+            None,
+            "JARVIS, what time is it?",
+            ["JARVIS, what time is it?"],
+            ["listen", "conversation"],
+        ),
+        # What was heard while listening reaches the agent as context before the item.
+        (
+            "Jarvis",
+            "typed",
+            "JARVIS, what time is it?",
+            ["my name is Bob", "JARVIS, what time is it?"],
+            ["listen", "conversation"],
+        ),
+        (
+            "Jarvis",
+            "spoken",
+            "JARVIS, what time is it?",
+            ["my name is Bob", "JARVIS, what time is it?"],
+            ["listen", "conversation"],
+        ),
+        # The wake word was spoken, but typed text arrived before the loop checked the
+        # transcript: the spoken wake word still wakes the agent, once, and the typed
+        # text joins that single answer instead of falling into the listen buffer.
+        (
+            "Jarvis",
+            "spoken-wake-word",
+            "what time is it",
+            ["Jarvis, my name is Bob", "what time is it"],
+            ["listen", "conversation"],
+        ),
+    ],
+    ids=[
+        "conversation",
+        "listen-wake-word",
+        "listen-wake-word-after-typing",
+        "listen-wake-word-after-speech",
+        "listen-spoken-wake-word-unchecked-then-typed-without-it",
+    ],
 )
 async def test_typed_text_reaches_the_agent_and_the_server_requests_one_answer(
-    make_voice_session, wake_word, expected_modes
+    make_voice_session,
+    monkeypatch,
+    wake_word,
+    heard_before,
+    typed_text,
+    expected_texts,
+    expected_modes,
 ):
-    """The browser sends only the item; the server asks for the answer in every mode,
-    and typing in listen mode wakes the agent without the wake word."""
+    """The browser sends only the item; the server asks for the answer. In listen mode
+    only a wake word, typed or spoken, wakes the agent."""
     session = make_voice_session(wake_word=wake_word)
+    echo_writes = AsyncMock()
+    monkeypatch.setattr(_TYPED_TEXT_ECHO_WRITE, echo_writes)
 
     async def browser():
         await _let_tasks_run()
-        yield _typed_message("what time is it")
+        if heard_before == "typed":
+            yield _typed_message("my name is Bob")
+            await _let_tasks_run()
+        if heard_before == "spoken":
+            session.transcription_socket.say("my name is Bob")
+            await _let_tasks_run()
+        if heard_before == "spoken-wake-word":
+            # Transcribed while the loop waits for the browser, so the loop has not
+            # checked it when the typed text arrives.
+            session.transcription_socket.say("Jarvis, my name is Bob")
+            await _let_tasks_run()
+        yield _typed_message(typed_text)
+        # The loop passes its wake-word check again before it waits for the disconnect.
         await _let_tasks_run()
         raise WebSocketDisconnect()
 
     await _run(session, browser)
 
-    assert session.agent.received_texts == ["what time is it"]
+    assert session.agent.received_texts == expected_texts
+    # The agent echoes the typed text itself, so the server neither shows nor saves it.
+    echoed_texts = [
+        part["text"]
+        for event in _sent_to_browser(session)
+        if event.get("type") == "conversation.item.created"
+        for part in event["item"]["content"]
+    ]
+    saved_texts = [
+        part["text"]
+        for call in echo_writes.await_args_list
+        for part in call.kwargs["data"]["item"]["content"]
+    ]
+    assert typed_text not in echoed_texts
+    assert typed_text not in saved_texts
+    # The typed item itself is forwarded to the provider.
+    assert session.agent.processed_messages == [_typed_message(typed_text)]
     assert session.agent.responses_requested == 1
+    # The browser hears it is awake before anything reaches the agent.
+    assert session.agent.browser_mode_at_text == ["conversation"] * len(expected_texts)
     assert session.agent.browser_mode_at_response_request == ["conversation"]
     assert session.service.current_chat_mode == ChatMode.CONVERSATION
     assert [event["mode"] for event in _chat_mode_events(session)] == expected_modes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content",
+    [
+        [{"type": "input_text", "text": "what time is it"}],
+        # The echo is built by the server: only the text of input_text parts reaches
+        # the browser and the session history, whatever else the browser sent.
+        [
+            {"type": "input_text", "text": "what time is it", "client_note": "<b>x</b>"},
+            {"type": "input_audio", "audio": "AAAA", "transcript": "something else"},
+        ],
+    ],
+    ids=["input-text-only", "extra-parts-and-keys"],
+)
+async def test_typed_text_without_the_wake_word_is_shown_and_saved_but_does_not_wake_the_agent(
+    make_voice_session, monkeypatch, content
+):
+    session = make_voice_session(wake_word="Jarvis")
+    echo_writes = AsyncMock()
+    monkeypatch.setattr(_TYPED_TEXT_ECHO_WRITE, echo_writes)
+
+    async def browser():
+        await _let_tasks_run()
+        yield {
+            "type": "conversation.item.create",
+            "item": {"type": "message", "role": "user", "content": content},
+        }
+        await _let_tasks_run()
+        raise WebSocketDisconnect()
+
+    await _run(session, browser)
+
+    assert session.agent.processed_messages == []
+    assert session.agent.received_texts == []
+    assert session.agent.responses_requested == 0
+    assert session.service.current_chat_mode == ChatMode.LISTEN
+    assert [event["mode"] for event in _chat_mode_events(session)] == ["listen"]
+    # No provider echoes the text, so the server shows it to the browser as the user's item.
+    [echo] = [
+        event for event in _sent_to_browser(session) if event.get("type") == "conversation.item.created"
+    ]
+    assert {key: echo["item"][key] for key in ("type", "role", "status", "content")} == {
+        "type": "message",
+        "role": "user",
+        "status": "completed",
+        "content": [{"type": "input_text", "text": "what time is it"}],
+    }
+    # ...and keeps it in the session history.
+    assert [
+        (call.kwargs["data"], call.kwargs["connection_key"], call.kwargs["org_id"])
+        for call in echo_writes.await_args_list
+    ] == [(echo, "test_key", 1)]
+
+
+@pytest.mark.asyncio
+async def test_a_transcription_item_added_reaches_the_browser_as_created_and_is_saved_as_sent(
+    make_voice_session, monkeypatch
+):
+    """The browser's realtime client handles only the beta event name."""
+    session = make_voice_session(wake_word="Jarvis")
+    transcription_event_writes = AsyncMock()
+    monkeypatch.setattr(_TRANSCRIPTION_SERVER_EVENT_WRITE, transcription_event_writes)
+    item_added = {
+        "type": "conversation.item.added",
+        "event_id": "event_1",
+        "item": {"id": "item_1", "type": "message", "role": "user", "content": []},
+    }
+
+    async def browser():
+        await _let_tasks_run()
+        session.transcription_socket.deliver(item_added)
+        await _let_tasks_run()
+        raise WebSocketDisconnect()
+        yield  # makes this an async generator
+
+    await _run(session, browser)
+
+    item_events = [
+        event for event in _sent_to_browser(session) if event.get("type", "").startswith("conversation.item")
+    ]
+    assert item_events == [{**item_added, "type": "conversation.item.created"}]
+    assert [call.kwargs["data"] for call in transcription_event_writes.await_args_list] == [item_added]
 
 
 @pytest.mark.asyncio

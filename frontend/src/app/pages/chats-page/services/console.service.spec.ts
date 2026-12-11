@@ -196,7 +196,7 @@ describe('ConsoleService text-only start', () => {
     });
 
     it('connects the agent without ever asking for the microphone', async () => {
-        // The start behind the chat's "Start Typing" button.
+        // The start behind the chat's "Type instead" button.
         const result = firstValueFrom(service.connectConversation({ audio: false }));
         const request = http.expectOne({ method: 'POST', url: '/api/init-realtime/' });
         expect(request.request.body).toEqual({ agent_definition_id: 7 });
@@ -499,4 +499,253 @@ describe('ConsoleService start overtaken while it connects', () => {
         expect(await service.sendTextMessage('still there?')).toBe(true);
         expect(socket.sent.map((event) => event['type'])).toEqual(['conversation.item.create']);
     }
+});
+
+/**
+ * The browser's microphone as WavRecorderService drives it: `begin` opens a device (paused), `record` hands its audio
+ * to a callback, `end` releases it. Like wavtools, it refuses to open a second device before the first is released.
+ */
+class FakeMicrophone {
+    status: 'ended' | 'paused' | 'recording' = 'ended';
+    /** The device open now; null when the microphone is released. */
+    openDevice: string | null = null;
+    /** Every device opened, in order. */
+    readonly opened: string[] = [];
+    /** Devices the browser refuses to open. */
+    readonly refused = new Set<string>();
+    /** When set, the next recording fails to start although the device opened. */
+    failNextStart = false;
+    /** When set, `begin` waits for the test to call it before the device opens. */
+    holdNextBegin: ((release: () => void) => void) | null = null;
+
+    private callback: ((data: { mono: Int16Array }) => void) | null = null;
+
+    readonly beginRecording = async (deviceId?: string): Promise<boolean> => {
+        const hold = this.holdNextBegin;
+        this.holdNextBegin = null;
+        if (hold) {
+            await new Promise<void>((resolve) => hold(resolve));
+        } else {
+            await new Promise((resolve) => setTimeout(resolve));
+        }
+        if (this.status !== 'ended') {
+            throw new Error('Already connected: please call .end() to start over');
+        }
+        const device = deviceId ?? 'saved-mic';
+        if (this.refused.has(device)) {
+            return false;
+        }
+        this.status = 'paused';
+        this.openDevice = device;
+        this.opened.push(device);
+        return true;
+    };
+
+    readonly startRecording = async (callback: (data: { mono: Int16Array }) => void): Promise<boolean> => {
+        if (this.status === 'ended' || this.failNextStart) {
+            this.failNextStart = false;
+            return false;
+        }
+        this.status = 'recording';
+        this.callback = callback;
+        return true;
+    };
+
+    readonly pauseRecording = async (): Promise<boolean> => {
+        this.status = 'paused';
+        return true;
+    };
+
+    readonly stopRecording = async (): Promise<boolean> => {
+        this.status = 'ended';
+        this.openDevice = null;
+        this.callback = null;
+        return true;
+    };
+
+    readonly getStatus = (): 'ended' | 'paused' | 'recording' => this.status;
+
+    /** The user speaks: a recording microphone hands one chunk to its callback. */
+    speak(): void {
+        if (this.status === 'recording') {
+            this.callback?.({ mono: new Int16Array([1, 2, 3]) });
+        }
+    }
+}
+
+describe('ConsoleService microphone switch', () => {
+    let http: HttpTestingController;
+    let service: ConsoleService;
+    let microphone: FakeMicrophone;
+    /** The player's interrupt, the step of an end that comes after the microphone is stopped. */
+    let interruptPlayer: () => Promise<null>;
+
+    beforeEach(() => {
+        vi.stubGlobal('WebSocket', FakeRealtimeSocket);
+        FakeRealtimeSocket.created = [];
+        microphone = new FakeMicrophone();
+        interruptPlayer = () => Promise.resolve(null);
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                {
+                    provide: ConfigService,
+                    useValue: { apiUrl: '/api/', realtimeApiUrl: 'ws://realtime', isRealtimeEnabled: true },
+                },
+                { provide: ChatsService, useValue: { selectedChatAgent$: signal<ChatAgent | null>(AGENT) } },
+                { provide: ToastService, useValue: { error: vi.fn(), warning: vi.fn() } },
+                { provide: AuthService, useValue: { getAccessToken: () => null } },
+                { provide: WavRecorderService, useValue: microphone },
+                {
+                    provide: WavStreamPlayerService,
+                    useValue: { connect: () => Promise.resolve(true), interrupt: () => interruptPlayer() },
+                },
+            ],
+        });
+        http = TestBed.inject(HttpTestingController);
+        service = TestBed.inject(ConsoleService);
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(async () => {
+        await service.disconnectConversation();
+        http.verify();
+        FakeRealtimeSocket.last = null;
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    /** Starts a voice conversation on the saved microphone; returns its socket once it is recording. */
+    async function startSpeaking(): Promise<FakeRealtimeSocket> {
+        const result = firstValueFrom(service.connectConversation({ audio: true }));
+        http.expectOne({ method: 'POST', url: '/api/init-realtime/' }).flush({ connection_key: 'key-1' });
+        expect((await result).success).toBe(true);
+        expect(microphone.status).toBe('recording');
+        const socket = FakeRealtimeSocket.last!;
+        socket.sent.length = 0;
+        return socket;
+    }
+
+    /** The audio events the agent received. */
+    function sentAudio(socket: FakeRealtimeSocket): Record<string, unknown>[] {
+        return socket.sent.filter((event) => event['type'] === 'input_audio_buffer.append');
+    }
+
+    it('moves a recording conversation to the picked microphone, whose audio still reaches the agent', async () => {
+        const socket = await startSpeaking();
+
+        expect(await service.switchMicrophone('mic-2')).toBe(true);
+
+        expect(microphone.openDevice).toBe('mic-2');
+        expect(microphone.status).toBe('recording');
+        microphone.speak();
+        expect(sentAudio(socket)).toHaveLength(1);
+    });
+
+    it('a switch while muted only releases the microphone; it opens nothing until the unmute', async () => {
+        await startSpeaking();
+        await microphone.pauseRecording();
+
+        expect(await service.switchMicrophone('mic-2')).toBe(true);
+
+        expect(microphone.status).toBe('ended');
+        expect(microphone.opened).toEqual(['saved-mic']);
+    });
+
+    it('a picked microphone that cannot be opened resolves false with no microphone left open', async () => {
+        await startSpeaking();
+        microphone.refused.add('mic-2');
+
+        expect(await service.switchMicrophone('mic-2')).toBe(false);
+
+        expect(microphone.status).toBe('ended');
+        expect(microphone.openDevice).toBeNull();
+    });
+
+    it('two quick picks end with the second microphone recording', async () => {
+        const socket = await startSpeaking();
+
+        const results = await Promise.all([service.switchMicrophone('mic-2'), service.switchMicrophone('mic-3')]);
+
+        expect(results).toEqual([true, true]);
+        expect(microphone.openDevice).toBe('mic-3');
+        expect(microphone.status).toBe('recording');
+        microphone.speak();
+        expect(sentAudio(socket)).toHaveLength(1);
+    });
+
+    /**
+     * Ends the conversation; with `finished: false` the end is left in progress (still showing connected) until the
+     * returned function is called.
+     */
+    async function endConversation(finished: boolean): Promise<() => Promise<unknown>> {
+        if (finished) {
+            await service.disconnectConversation();
+            return () => Promise.resolve();
+        }
+        let finishInterrupt!: () => void;
+        interruptPlayer = () => new Promise((resolve) => (finishInterrupt = () => resolve(null)));
+        const ended = service.disconnectConversation();
+        await vi.waitFor(() => expect(finishInterrupt).toBeDefined());
+        expect(service.isConversationConnected()).toBe(true);
+        return () => {
+            finishInterrupt();
+            return ended;
+        };
+    }
+
+    it.each([
+        { when: 'after the end', endFinished: true },
+        { when: 'while the end is still in progress', endFinished: false },
+    ])('a conversation ended while the picked microphone opens closes it again ($when)', async ({ endFinished }) => {
+        const socket = await startSpeaking();
+        let openMicrophone!: () => void;
+        microphone.holdNextBegin = (release) => (openMicrophone = release);
+        const switched = service.switchMicrophone('mic-2');
+        await vi.waitFor(() => expect(openMicrophone).toBeDefined());
+
+        const finishEnd = await endConversation(endFinished);
+        openMicrophone();
+
+        expect(await switched).toBe(false);
+        await finishEnd();
+        expect(microphone.status).toBe('ended');
+        expect(microphone.openDevice).toBeNull();
+        microphone.speak();
+        expect(sentAudio(socket)).toEqual([]);
+    });
+
+    it.each([
+        { change: 'a switch', queue: (consoleService: ConsoleService) => consoleService.switchMicrophone('mic-3') },
+        { change: 'an unmute', queue: (consoleService: ConsoleService) => consoleService.resumeRecording() },
+    ])('$change queued before the end opens no microphone', async ({ queue }) => {
+        await startSpeaking();
+        let openMicrophone!: () => void;
+        microphone.holdNextBegin = (release) => (openMicrophone = release);
+        const switched = service.switchMicrophone('mic-2');
+        await vi.waitFor(() => expect(openMicrophone).toBeDefined());
+        const queued = queue(service);
+
+        // The queued change runs while the conversation still shows connected.
+        const finishEnd = await endConversation(false);
+        openMicrophone();
+
+        expect(await switched).toBe(false);
+        expect(await queued).toBe(false);
+        await finishEnd();
+        expect(microphone.opened).toEqual(['saved-mic', 'mic-2']);
+        expect(microphone.status).toBe('ended');
+    });
+
+    it('an unmute whose recording fails to start releases the microphone', async () => {
+        await startSpeaking();
+        await microphone.pauseRecording();
+        microphone.failNextStart = true;
+
+        expect(await service.resumeRecording()).toBe(false);
+
+        expect(microphone.status).toBe('ended');
+        expect(microphone.openDevice).toBeNull();
+    });
 });

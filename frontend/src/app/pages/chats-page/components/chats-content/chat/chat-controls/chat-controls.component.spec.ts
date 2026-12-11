@@ -1,7 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, signal } from '@angular/core';
+import { Component, input, output, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 import type { Mock } from 'vitest';
 
@@ -110,7 +111,12 @@ const MICROPHONE = { deviceId: 'mic-1', kind: 'audioinput', label: 'Microphone' 
 class VoiceVisualizerStubComponent {}
 
 @Component({ selector: 'app-microphone-selector', template: '' })
-class MicrophoneSelectorStubComponent {}
+class MicrophoneSelectorStubComponent {
+    readonly appearance = input<'split' | 'toolbar'>('split');
+    readonly disabled = input<boolean>(false);
+    readonly menuAnchor = input<HTMLElement | null>(null);
+    readonly deviceChanged = output<string>();
+}
 
 const AGENT: ChatAgent = {
     agent: { id: 7, name: 'Concierge' } as AgentDefinition,
@@ -217,9 +223,9 @@ describe('ChatControlsComponent', () => {
 
     it('starts by typing without the microphone and asks for it only on unmute', async () => {
         expect(button('Start Speaking')).toBeDefined();
-        expect(button('Start Typing')).toBeDefined();
+        expect(button('Type instead')).toBeDefined();
 
-        button('Start Typing')!.click();
+        button('Type instead')!.click();
         fixture.detectChanges();
         answerInitRealtime();
         await settle();
@@ -246,7 +252,7 @@ describe('ChatControlsComponent', () => {
         getUserMedia
             .mockImplementationOnce(() => Promise.resolve(listingStream))
             .mockImplementationOnce(() => new Promise<MediaStream>((resolve) => (grantMicrophone = resolve)));
-        button('Start Typing')!.click();
+        button('Type instead')!.click();
         fixture.detectChanges();
         answerInitRealtime();
         await settle();
@@ -268,7 +274,7 @@ describe('ChatControlsComponent', () => {
     it('keeps the chat connected and muted with one toast when known devices still refuse to open', async () => {
         // Devices known from an earlier conversation: the unmute skips the listing and the open itself is refused.
         TestBed.inject(WavRecorderService).audioDevices.set([MICROPHONE]);
-        button('Start Typing')!.click();
+        button('Type instead')!.click();
         fixture.detectChanges();
         answerInitRealtime();
         await settle();
@@ -281,6 +287,49 @@ describe('ChatControlsComponent', () => {
         expect(shownToasts).toEqual([expect.stringMatching(/microphone permission/i)]);
         expect(host.querySelector('textarea[aria-label="Message"]')).not.toBeNull();
         expect(button('End conversation')).toBeDefined();
+        expect(button('Mute microphone')!.getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('a picked microphone that cannot be opened mid-conversation shows one toast and leaves the chat muted', async () => {
+        // The browser lists and opens the microphone for Start Speaking, then refuses the one picked.
+        getUserMedia
+            .mockImplementationOnce(() => Promise.resolve(microphoneStream().stream))
+            .mockImplementationOnce(() => Promise.resolve(microphoneStream().stream));
+        button('Start Speaking')!.click();
+        fixture.detectChanges();
+        await vi.waitFor(() => answerInitRealtime());
+        await settle();
+        expect(button('Mute microphone')!.getAttribute('aria-pressed')).toBe('false');
+
+        const selector = fixture.debugElement.query(By.directive(MicrophoneSelectorStubComponent));
+        (selector.componentInstance as MicrophoneSelectorStubComponent).deviceChanged.emit('mic-2');
+        await settle();
+
+        const shownToasts = [...toast.warning.mock.calls, ...toast.error.mock.calls];
+        expect(shownToasts).toHaveLength(1);
+        expect(button('End conversation')).toBeDefined();
+        expect(button('Mute microphone')!.getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('a mute clicked while the picked microphone opens leaves the chat muted, with nothing recording', async () => {
+        let grantPicked!: (stream: MediaStream) => void;
+        getUserMedia
+            .mockImplementationOnce(() => Promise.resolve(microphoneStream().stream))
+            .mockImplementationOnce(() => Promise.resolve(microphoneStream().stream))
+            .mockImplementationOnce(() => new Promise<MediaStream>((resolve) => (grantPicked = resolve)));
+        button('Start Speaking')!.click();
+        fixture.detectChanges();
+        await vi.waitFor(() => answerInitRealtime());
+        await settle();
+        const selector = fixture.debugElement.query(By.directive(MicrophoneSelectorStubComponent));
+        (selector.componentInstance as MicrophoneSelectorStubComponent).deviceChanged.emit('mic-2');
+        await vi.waitFor(() => expect(grantPicked).toBeDefined());
+
+        button('Mute microphone')!.click();
+        grantPicked(microphoneStream().stream);
+        await settle();
+
+        expect(TestBed.inject(WavRecorderService).getStatus()).not.toBe('recording');
         expect(button('Mute microphone')!.getAttribute('aria-pressed')).toBe('true');
     });
 

@@ -109,6 +109,17 @@
         }
     }
 
+    // Start Speaking and its microphone chevron, one accent button split by a line.
+    .start-split-btn {
+        display: flex;
+        align-items: stretch;
+        flex: 0 1 auto;
+        min-width: 0;
+        height: 44px;
+        border-radius: var(--radius-xl);
+        overflow: hidden;
+    }
+
     .start-speaking-btn {
         display: flex;
         align-items: center;
@@ -118,28 +129,34 @@
         background-color: var(--accent-color);
         color: var(--white);
         border: none;
-        border-radius: 8px;
-        padding: 0.6rem 1.2rem;
+        padding: 0 1rem;
         font-weight: var(--text-body-medium-weight);
         font-size: var(--text-body-medium-size);
+        line-height: var(--text-body-medium-line-height);
         cursor: pointer;
         transition: background-color 0.2s ease;
-        height: 40px;
-        width: auto;
         min-width: 0;
         max-width: 100%;
         overflow: hidden;
 
-        &:is(:hover, :focus-visible):not(:disabled, [aria-disabled='true']) {
-            background-color: var(--purple-alpha-80);
+        &:is(:hover, :focus-visible):not([aria-disabled='true']) {
+            background-color: var(--accent-color-hover);
         }
 
-        &:is(:disabled, [aria-disabled='true']) {
-            opacity: 0.7;
+        // The clicked button shows the spinner at full strength; the other one is only locked.
+        &[aria-disabled='true'] {
+            opacity: 0.5;
+            cursor: default;
         }
 
-        app-svg-icon {
-            flex-shrink: 0;
+        &[aria-busy='true'] {
+            opacity: 1;
+            cursor: progress;
+        }
+
+        // Drawn inside: the split button clips its parts to its rounded corners.
+        &:focus-visible {
+            outline-offset: -3px;
         }
 
         .start-speaking-btn__label {
@@ -151,15 +168,45 @@
 
         &--only-icon {
             flex: 0 0 auto;
-            width: 40px;
-            min-width: 40px;
-            max-width: 40px;
+            width: 44px;
             padding: 0;
             gap: 0;
 
             .start-speaking-btn__label {
                 display: none;
             }
+        }
+    }
+
+    // Starts the conversation by typing: an icon in a neutral outline next to the primary action.
+    .start-typing-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        background-color: transparent;
+        color: var(--color-text-primary);
+        border: 1px solid var(--color-control-outline);
+        border-radius: var(--radius-xl);
+        cursor: pointer;
+        transition: background-color 0.2s ease;
+
+        &:is(:hover, :focus-visible):not([aria-disabled='true']) {
+            background-color: var(--color-secondary-btn-background-hover);
+        }
+
+        // The clicked button shows the spinner at full strength; the other one is only locked.
+        &[aria-disabled='true'] {
+            opacity: 0.5;
+            cursor: default;
+        }
+
+        &[aria-busy='true'] {
+            opacity: 1;
+            cursor: progress;
         }
     }
 
@@ -170,7 +217,8 @@
         border-radius: 8px;
         padding: 4px;
         gap: 4px;
-        height: 41px;
+        // As tall as the Start Speaking button, so the bar keeps its height when the conversation starts.
+        height: 44px;
         border: 1px solid var(--gray-750);
 
         .control-btn {
@@ -246,7 +294,11 @@
 
         .start-speaking-btn {
             font-size: 0.8125rem;
-            padding: 0.5rem 1rem;
+            padding: 0 0.75rem;
+
+            &.start-speaking-btn--only-icon {
+                padding: 0;
+            }
         }
 
         .controls-container {

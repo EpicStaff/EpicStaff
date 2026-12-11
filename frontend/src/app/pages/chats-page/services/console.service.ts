@@ -175,6 +175,12 @@ export class ConsoleService implements OnDestroy {
             );
     }
 
+    /**
+     * The last queued microphone change (a switch, a mute, an unmute); the next one waits for it, so the changes reach
+     * the microphone in the order the user made them and the last one wins.
+     */
+    private microphoneChange: Promise<unknown> = Promise.resolve();
+
     // Add this property to your class
     private savedAudioCallback: ((data: RecordedAudioChunk) => void) | null = null;
 
@@ -191,33 +197,102 @@ export class ConsoleService implements OnDestroy {
     }
 
     /**
-     * Resumes the microphone; after a text-only start it opens it first, which is when the browser asks for it.
+     * Moves the conversation to another microphone. A recording one is closed and opened again on `deviceId`, then
+     * hands its audio on as before; a paused one is closed, so the next unmute opens the one picked (it reads the saved
+     * choice); a closed one stays closed. Queued with the mutes and unmutes (queueMicrophoneChange).
+     * Resolves false when the new microphone cannot be opened (the old one is released by then) or the conversation
+     * ended or was replaced first.
      */
-    public async resumeRecording(): Promise<boolean> {
+    public switchMicrophone(deviceId: string): Promise<boolean> {
+        return this.queueMicrophoneChange((attempt) => this.moveRecordingTo(deviceId, attempt));
+    }
+
+    /** Mutes the microphone after the changes queued before it; resolves false when it was not recording. */
+    public pauseRecording(): Promise<boolean> {
+        return this.queueMicrophoneChange(() => this.wavRecorderService.pauseRecording());
+    }
+
+    /**
+     * Resumes the microphone after the changes queued before it; after a text-only start it opens it first, which is
+     * when the browser asks for it.
+     */
+    public resumeRecording(): Promise<boolean> {
+        return this.queueMicrophoneChange((attempt) => this.record(attempt));
+    }
+
+    /**
+     * Runs `change` once the changes queued before it have finished. It gets the conversation of the moment it was
+     * asked for (its connection attempt): a disconnect or a newer start before or while it runs makes it give up.
+     */
+    private queueMicrophoneChange(change: (attempt: number) => Promise<boolean>): Promise<boolean> {
+        const attempt = this.connectionAttempt;
+        const changed = this.microphoneChange.then(() => change(attempt));
+        this.microphoneChange = changed.catch(() => false);
+        return changed;
+    }
+
+    /**
+     * Records from the microphone, opening it first when it is closed.
+     * @param attempt - the conversation this recording is for; once it is over, whatever was opened is closed again
+     * @param deviceId - the microphone to open when it is closed; the saved choice when omitted
+     */
+    private async record(attempt: number, deviceId?: string): Promise<boolean> {
         const client = this.client;
-        if (!client) {
+        if (!client || this.isRecordingOvertaken(client, attempt)) {
             return false;
         }
         if (this.wavRecorderService.getStatus() === 'ended') {
-            const begun = await this.wavRecorderService.beginRecording();
+            const begun = await this.wavRecorderService.beginRecording(deviceId);
             if (!begun) {
                 return false;
             }
             // The permission prompt can stay open while the conversation ends or another one starts: the
             // microphone opened for that conversation is closed again instead of feeding the next one.
-            if (this.client !== client || !this.isConversationConnected()) {
+            if (this.isRecordingOvertaken(client, attempt)) {
                 await this.wavRecorderService.stopRecording();
                 return false;
             }
         }
-        return this.wavRecorderService.startRecording(this.getAudioCallback(), 8192);
+        const started = await this.wavRecorderService.startRecording(this.getAudioCallback(), 8192);
+        // A disconnect that came while it started has already stopped the microphone, or is stopping it: a recording
+        // started after that would keep it on with no conversation.
+        if (!started || this.isRecordingOvertaken(client, attempt)) {
+            // Open but not recording would keep the browser's microphone indicator on for nothing.
+            await this.wavRecorderService.stopRecording();
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * A disconnect or a newer start came after `attempt`, or `client` is no longer the conversation's. The connection
+     * attempt changes first, as the disconnect begins; the client and the status only once it has finished.
+     */
+    private isRecordingOvertaken(client: RealtimeClient, attempt: number): boolean {
+        return this.connectionAttempt !== attempt || this.client !== client || !this.isConversationConnected();
+    }
+
+    private async moveRecordingTo(deviceId: string, attempt: number): Promise<boolean> {
+        // The disconnect releases the microphone itself.
+        if (this.connectionAttempt !== attempt) {
+            return false;
+        }
+        const status = this.wavRecorderService.getStatus();
+        if (status === 'ended') {
+            return true;
+        }
+        await this.wavRecorderService.stopRecording();
+        if (status === 'paused') {
+            return true;
+        }
+        return this.record(attempt, deviceId);
     }
 
     /**
      * Opens the conversation once the server has handed out its connection key: creates the client, opens the
      * microphone (only with audio), connects the player and the client, and starts recording. A disconnect or a newer
      * start can come during any of these steps; the start then stops at its next check and closes what it opened
-     * (abandonIfOvertaken), as resumeRecording() does for the microphone. One promise, not stream steps, so it reaches
+     * (abandonIfOvertaken), as record() does for the microphone. One promise, not stream steps, so it reaches
      * its checks even when the caller unsubscribes mid-start (the chat closes and disconnects).
      */
     private async openConversation(
@@ -306,7 +381,8 @@ export class ConsoleService implements OnDestroy {
 
     async disconnectConversation(): Promise<boolean> {
         // A start still in progress is overtaken: it stops at its next check and closes what it opened
-        // (openConversation).
+        // (openConversation). So is a queued or running microphone change (record()). It is not waited for: it can be
+        // waiting on a permission prompt, which would hold the end for as long as the prompt stays open.
         this.connectionAttempt++;
         if (!this.isConversationConnected() || this.isDisconnecting) return true;
 

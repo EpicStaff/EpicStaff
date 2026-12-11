@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+import uuid
 from collections.abc import Callable
 
 from domain.models.chat_mode import ChatMode
@@ -13,6 +14,7 @@ from domain.services.chat_buffer import ChatSummarizedBuffer, split_into_words
 from domain.services.summarize_buffer import ChatSummarizedBufferClient
 from domain.services.wake_word import effective_wake_word
 from fastapi import WebSocket, WebSocketDisconnect
+from infrastructure.persistence.database import save_realtime_session_item_to_db
 from infrastructure.providers.factory import RealtimeAgentClientFactory
 from loguru import logger
 from src.shared.models import RealtimeAgentChatData
@@ -161,18 +163,8 @@ class ConversationService(IChatModeController):
                 # A LISTEN session always has a transcription client: the wake word is
                 # effective only when one can be created, and losing it ends listening.
                 if self.current_chat_mode == ChatMode.LISTEN:
-                    last_words: list[str] = self._buffer.get_last_input()
-
-                    if last_words != self._previous_words:
-                        self._previous_words = last_words
-                        if any(trigger in last_words for trigger in self._wake_words):
-                            final_buffer = self._buffer.get_final_buffer()
-                            self._buffer.flush()
-
-                            # The browser hears the mode change before the agent answers.
-                            await self.set_chat_mode(ChatMode.CONVERSATION)
-                            await rt_agent_client.send_conversation_item_to_server(final_buffer)
-                            await rt_agent_client.request_response()
+                    if await self._wake_on_heard_wake_word(rt_agent_client):
+                        await rt_agent_client.request_response()
 
                     if not self._buffer.check_free_buffer():
                         logger.debug("Starting summarization of the buffer process...")
@@ -293,18 +285,77 @@ class ConversationService(IChatModeController):
     async def _answer_typed_text(
         self, rt_agent_client: IRealtimeAgentClient, message: dict
     ) -> dict | None:
-        """Hand typed user text to the agent and request its answer, in either mode.
+        """Hand typed user text to the agent and request its answer, under the wake-word rule.
+
+        The wake word applies to typed text as it does to speech. In conversation mode
+        the item goes to the agent and the server requests the answer. In listen mode
+        typed text without the wake word goes into the listen buffer like transcribed
+        speech: the agent does not see it and does not answer, so no provider echoes it
+        and the browser gets the user item from here instead. Typed text with the wake
+        word switches to conversation (the browser hears the mode change first), sends
+        the listen buffer as context, then forwards the item and requests the answer.
+
+        A spoken wake word the main loop has not checked yet (transcribed while the loop
+        waited for this message) is checked before the typed text enters the buffer,
+        which would otherwise replace it as the buffer's last input. It wakes the agent
+        the same way, and the typed item then joins that single answer.
 
         The server owns the response to typed text: the browser sends only the
-        `conversation.item.create`. Typing is an explicit address, so in listen mode it
-        also wakes the agent without the wake word; the mode change reaches the browser
-        before the response is requested. Gemini and ElevenLabs answer the item on their
-        own and treat `request_response` as a no-op, so no provider answers twice.
+        `conversation.item.create`. Gemini and ElevenLabs answer the item on their own
+        and treat `request_response` as a no-op, so no provider answers twice.
         """
+        if self.current_chat_mode == ChatMode.LISTEN and not await self._wake_on_heard_wake_word(
+            rt_agent_client
+        ):
+            typed_text = _typed_text(message)
+            if not any(trigger in split_into_words(typed_text) for trigger in self._wake_words):
+                self._buffer.append(typed_text)
+                echo = _typed_text_echo(message)
+                await self.client_websocket.send_json(echo)
+                # No provider sees this text, so the session history gets it from here.
+                await save_realtime_session_item_to_db(
+                    data=echo,
+                    connection_key=self.realtime_agent_chat_data.connection_key,
+                    org_id=self.realtime_agent_chat_data.org_id,
+                    user_id=self.realtime_agent_chat_data.user_id,
+                )
+                return None
+
+            await self._wake(rt_agent_client)
+
         response = await rt_agent_client.process_message(message)
-        await self.set_chat_mode(ChatMode.CONVERSATION)
         await rt_agent_client.request_response()
         return response
+
+    async def _wake_on_heard_wake_word(self, rt_agent_client: IRealtimeAgentClient) -> bool:
+        """Wake the agent when the buffer's newest transcript carries the wake word.
+
+        Each transcript is checked once: one already seen is skipped. Does not request
+        the answer, so the caller can add its own item to it first.
+
+        Returns:
+            True when the agent was woken.
+        """
+        last_words = self._buffer.get_last_input()
+        if last_words == self._previous_words:
+            return False
+        self._previous_words = last_words
+        if not any(trigger in last_words for trigger in self._wake_words):
+            return False
+        await self._wake(rt_agent_client)
+        return True
+
+    async def _wake(self, rt_agent_client: IRealtimeAgentClient) -> None:
+        """Switch to conversation and give the agent what was heard while listening.
+
+        The browser hears the mode change before the agent can answer. Does not request
+        the answer.
+        """
+        final_buffer = self._buffer.get_final_buffer()
+        self._buffer.flush()
+        await self.set_chat_mode(ChatMode.CONVERSATION)
+        if final_buffer:
+            await rt_agent_client.send_conversation_item_to_server(final_buffer)
 
     async def _reconnect_transcription_client(
         self, rt_transcription_client: ITranscriptionClient
@@ -358,4 +409,37 @@ def _is_typed_user_text(message: dict) -> bool:
     item = message.get("item") or {}
     return item.get("role") == "user" and any(
         part.get("type") == "input_text" for part in item.get("content") or []
+    )
+
+
+def _typed_text_echo(message: dict) -> dict:
+    """Build the `conversation.item.created` that shows typed text as a user message.
+
+    The browser's realtime client renders a completed user item with `input_text`
+    content directly; an agent provider would echo typed text in the same shape.
+    """
+    return {
+        "type": "conversation.item.created",
+        "event_id": f"event_{uuid.uuid4().hex}",
+        "previous_item_id": None,
+        "item": {
+            "id": f"item_{uuid.uuid4().hex}",
+            "object": "realtime.item",
+            "type": "message",
+            "status": "completed",
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": part.get("text") or ""}
+                for part in message["item"]["content"]
+                if part.get("type") == "input_text"
+            ],
+        },
+    }
+
+
+def _typed_text(message: dict) -> str:
+    return " ".join(
+        part.get("text") or ""
+        for part in message["item"]["content"]
+        if part.get("type") == "input_text"
     )
