@@ -15,7 +15,7 @@ import { chatAgentRealtimeConfigId, InitRealtimePayload, toInitRealtimePayload }
 import { ChatModeUpdatedEvent, ConnectConversationOptions } from '../models/chat-mode.model';
 import { ChatsService } from './chats.service';
 import { WavStreamPlayerService } from './wav-player.service';
-import { WavRecorderService } from './wav-recorder.service';
+import { RecordedAudioChunk, WavRecorderService } from './wav-recorder.service';
 
 export interface ConnectionResult {
     success: boolean;
@@ -165,12 +165,12 @@ export class ConsoleService implements OnDestroy {
     }
 
     // Add this property to your class
-    private savedAudioCallback: ((data: { mono: Int16Array; raw: Int16Array }) => void) | null = null;
+    private savedAudioCallback: ((data: RecordedAudioChunk) => void) | null = null;
 
     // Add this helper method
-    private getAudioCallback(): (data: { mono: Int16Array; raw: Int16Array }) => void {
+    private getAudioCallback(): (data: RecordedAudioChunk) => void {
         if (!this.savedAudioCallback) {
-            this.savedAudioCallback = (data: { mono: Int16Array; raw: Int16Array }) => {
+            this.savedAudioCallback = (data: RecordedAudioChunk) => {
                 if (this.client) {
                     this.client.appendInputAudio(data.mono);
                 }
@@ -465,7 +465,7 @@ export class ConsoleService implements OnDestroy {
     resumeAudioStream(): void {
         if (!this.client) return;
 
-        this.wavRecorderService.startRecording((data: { mono: Int16Array; raw: Int16Array }) => {
+        this.wavRecorderService.startRecording((data: RecordedAudioChunk) => {
             if (this.client) {
                 this.client.appendInputAudio(data.mono);
             }

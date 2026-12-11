@@ -2,7 +2,19 @@ import { Injectable, signal } from '@angular/core';
 import { WavRecorder } from 'wavtools';
 import { AudioAnalysisOutputType } from 'wavtools/dist/lib/analysis/audio_analysis';
 
+import { PcmResampler, REALTIME_INPUT_SAMPLE_RATE } from './audio/pcm-resampler';
+
 export const SELECTED_MICROPHONE_STORAGE_KEY = 'selected_microphone_id';
+
+/** One recorded chunk as handed on: PCM16 mono at {@link REALTIME_INPUT_SAMPLE_RATE}. */
+export interface RecordedAudioChunk {
+    readonly mono: Int16Array;
+}
+
+/** What the wavtools worklet really passes: the buffers, although its typings say `Int16Array`. */
+interface WavtoolsChunk {
+    readonly mono: Int16Array | ArrayBuffer;
+}
 
 @Injectable({
     providedIn: 'root',
@@ -21,8 +33,10 @@ export class WavRecorderService {
     public permissionBlocked = signal<boolean>(false);
 
     constructor() {
+        // Firefox cannot connect a microphone to a context at another rate than the device's, so it records at the
+        // native rate and every chunk is resampled to 24 kHz before it is handed on.
         const isFirefox = navigator.userAgent.includes('Firefox');
-        let sampleRate = 24000;
+        let sampleRate = REALTIME_INPUT_SAMPLE_RATE;
         if (isFirefox) {
             const probeCtx = new AudioContext();
             sampleRate = probeCtx.sampleRate;
@@ -107,13 +121,6 @@ export class WavRecorderService {
     }
 
     public async beginRecording(deviceId?: string): Promise<boolean> {
-        const isFirefox = navigator.userAgent.includes('Firefox');
-        if (isFirefox) {
-            window.alert(
-                '⚠️ Voice capture on Firefox can be unreliable—OpenAI’s voice recognition may perform poorly here.'
-            );
-        }
-
         const resolvedDeviceId = deviceId ?? localStorage.getItem(SELECTED_MICROPHONE_STORAGE_KEY) ?? undefined;
 
         try {
@@ -132,7 +139,7 @@ export class WavRecorderService {
     }
 
     public startRecording(
-        audioCallback?: (data: { mono: Int16Array; raw: Int16Array }) => void,
+        audioCallback?: (data: RecordedAudioChunk) => void,
         chunkSize: number = 8192
     ): Promise<boolean> {
         void chunkSize;
@@ -144,8 +151,16 @@ export class WavRecorderService {
             return Promise.resolve(true);
         }
 
+        const handOn = audioCallback ?? (() => undefined);
+        // A fresh resampler per recording: its state belongs to one continuous stream.
+        const resampler = new PcmResampler(this.wavRecorder.getSampleRate());
+        const processChunk = (chunk: WavtoolsChunk): void => {
+            const mono = chunk.mono instanceof ArrayBuffer ? new Int16Array(chunk.mono) : chunk.mono;
+            handOn({ mono: resampler.process(mono) });
+        };
+
         return this.wavRecorder
-            .record(audioCallback || (() => {}), 8192)
+            .record(processChunk, 8192)
             .then((success) => success)
             .catch((error) => {
                 console.error('Error starting recording:', error);
