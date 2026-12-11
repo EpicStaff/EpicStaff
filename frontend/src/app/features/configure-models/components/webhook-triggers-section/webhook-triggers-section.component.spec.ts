@@ -36,6 +36,13 @@ const UPGRADED_TRIGGER: WebhookTriggerModel = {
     legacy_url: 'https://epicstaff.example.com/webhooks/invoices',
     legacy_path_route: true,
 };
+const TELEGRAM_TRIGGER: WebhookTriggerModel = {
+    id: 8,
+    path: 'bot',
+    live_url: 'https://epicstaff.example.com/webhooks/fedcba9876543210fedcba9876543210/bot',
+    auth: { kind: 'telegram', secret_tail: 'c3d4', secret_id: 4 },
+    is_enabled: true,
+};
 
 // jsdom has no ResizeObserver; the overflow directive behind the header's <app-button> only needs it to exist.
 class ResizeObserverStub {
@@ -121,6 +128,26 @@ describe('WebhookTriggersSectionComponent', () => {
         return Array.from(host().querySelectorAll<HTMLButtonElement>('button')).find(
             (button) => button.textContent?.trim() === 'Stop old URL'
         );
+    }
+
+    function rowNames(): string[] {
+        return Array.from(host().querySelectorAll('[data-test="webhook-trigger-card-name"]')).map(
+            (name) => name.textContent?.trim() ?? ''
+        );
+    }
+
+    function openMenu(): void {
+        click(host().querySelector<HTMLButtonElement>('[data-test="webhook-trigger-card-menu-button"]'));
+    }
+
+    function deleteMenuItem(): HTMLButtonElement | null {
+        return overlay.querySelector<HTMLButtonElement>('[data-test="webhook-trigger-card-delete-button"]');
+    }
+
+    function filterBy(query: string, type: 'webhook' | 'telegram' | null = null): void {
+        fixture.componentInstance['searchQuery'].set(query);
+        fixture.componentInstance['typeFilter'].set(type);
+        fixture.detectChanges();
     }
 
     function answerConfirmation(choice: 'confirm' | 'cancel'): void {
@@ -289,7 +316,7 @@ describe('WebhookTriggersSectionComponent', () => {
         fixture.detectChanges();
         httpMock.expectOne(LIST_URL).flush({ results: [stopped] });
         fixture.detectChanges();
-        expect(host().querySelector('.legacy-url')).toBeNull();
+        expect(host().querySelector('.legacy-banner')).toBeNull();
     });
 
     it.each<[string, () => HTMLElement | null | undefined, string]>([
@@ -313,7 +340,8 @@ describe('WebhookTriggersSectionComponent', () => {
         open([UPGRADED_TRIGGER], { canEditTriggers: false });
 
         expect(editButton()).toBeNull();
-        expect(host().querySelector('[aria-label="Delete invoices"]')).toBeNull();
+        openMenu();
+        expect(deleteMenuItem()).toBeNull();
         expect(stopButton()).toBeUndefined();
         expect(onlineSwitch()!.disabled).toBe(true);
 
@@ -347,6 +375,58 @@ describe('WebhookTriggersSectionComponent', () => {
             const dialogOpen = await openAt(url, permissions);
 
             expect(dialogOpen).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('Delete', () => {
+        it('is in the ⋮ menu and moves the trigger to the recycle bin after confirmation', () => {
+            open([INVOICES_TRIGGER, TELEGRAM_TRIGGER]);
+
+            openMenu();
+            click(deleteMenuItem());
+            httpMock.expectNone(TRIGGER_URL);
+            answerConfirmation('confirm');
+
+            const request = httpMock.expectOne(TRIGGER_URL);
+            expect(request.request.method).toBe('DELETE');
+            request.flush(null);
+            fixture.detectChanges();
+            httpMock.expectOne(LIST_URL).flush({ results: [TELEGRAM_TRIGGER] });
+            fixture.detectChanges();
+
+            expect(rowNames()).toEqual(['bot']);
+        });
+    });
+
+    describe('Search and type filter', () => {
+        it('finds triggers by name and by live URL', () => {
+            open([INVOICES_TRIGGER, TELEGRAM_TRIGGER]);
+
+            filterBy('INVO');
+            expect(rowNames()).toEqual(['invoices']);
+
+            filterBy('fedcba98');
+            expect(rowNames()).toEqual(['bot']);
+        });
+
+        it('shows only triggers of the picked type', () => {
+            open([INVOICES_TRIGGER, TELEGRAM_TRIGGER]);
+
+            filterBy('', 'telegram');
+            expect(rowNames()).toEqual(['bot']);
+
+            filterBy('', null);
+            expect(rowNames()).toEqual(['invoices', 'bot']);
+        });
+
+        it('says so when nothing matches, and keeps the table header', () => {
+            open([INVOICES_TRIGGER]);
+
+            filterBy('nothing-like-this');
+
+            expect(rowNames()).toEqual([]);
+            expect(host().textContent).toContain('No triggers match your search.');
+            expect(host().textContent).not.toContain('No webhook triggers yet');
         });
     });
 });

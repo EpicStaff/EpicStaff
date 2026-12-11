@@ -73,8 +73,16 @@ def period_stats(
     ]
 
 
-def flow_totals(org_id: int, first: date, last: date, run_type: str = "all") -> QuerySet:
-    rows = _rows(org_id, first, last, run_type)
+def source_filter(source_kind: str, source_ref: str) -> Q:
+    if source_kind == SessionPrincipal.ActionKind.TRIGGER:
+        return Q(source_kind=source_kind, trigger_type=source_ref)
+    return Q(source_kind=source_kind, source_ref=source_ref)
+
+
+def flow_totals(
+    org_id: int, first: date, last: date, run_type: str = "all", source: Q = Q()
+) -> QuerySet:
+    rows = _rows(org_id, first, last, run_type).filter(source)
     latest_name = rows.filter(graph_id=OuterRef("graph_id")).order_by("-day").values("graph_name")
     completed = Coalesce(Sum("session_count", filter=Q(status=Session.SessionStatus.END)), 0)
     return (
@@ -93,10 +101,15 @@ def flow_totals(org_id: int, first: date, last: date, run_type: str = "all") -> 
 
 
 def flow_rows(
-    flows: list[dict], org_id: int, first: date, last: date, run_type: str = "all"
+    flows: list[dict],
+    org_id: int,
+    first: date,
+    last: date,
+    run_type: str = "all",
+    source: Q = Q(),
 ) -> list[dict]:
     histograms = {flow["graph_id"]: [0] * DURATION_BUCKET_COUNT for flow in flows}
-    rows = _rows(org_id, first, last, run_type).filter(graph_id__in=histograms)
+    rows = _rows(org_id, first, last, run_type).filter(source, graph_id__in=histograms)
     for row in rows.values("graph_id", "duration_histogram"):
         histogram = histograms[row["graph_id"]]
         histograms[row["graph_id"]] = [

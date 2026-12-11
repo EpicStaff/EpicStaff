@@ -1,3 +1,5 @@
+$columns: minmax(120px, 1.3fr) 130px minmax(0, 4.5fr) 140px 72px;
+
 .tab {
     display: flex;
     flex-direction: column;
@@ -14,7 +16,34 @@
     &__header-left {
         display: flex;
         flex-direction: column;
+        flex: 0 1 auto;
         gap: 6px;
+        min-width: 0;
+    }
+
+    &__toolbar {
+        display: flex;
+        flex: 1 1 0;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        min-width: 0;
+
+        > app-search {
+            flex: 0 1 260px;
+            min-width: 160px;
+        }
+
+        > app-button {
+            flex-shrink: 0;
+        }
+    }
+
+    &__filter {
+        display: flex;
+        align-items: center;
+        flex-shrink: 0;
+        width: 140px;
     }
 
     &__title {
@@ -35,10 +64,6 @@
         justify-content: center;
         padding: 2rem;
         color: var(--color-text-secondary);
-
-        &--error {
-            color: var(--color-error);
-        }
     }
 
     &__empty-state {
@@ -48,115 +73,134 @@
     }
 }
 
-.trigger-list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.trigger-card {
-    background: var(--fog-alpha-4);
+.triggers-table {
     border: 1px solid var(--fog-alpha-10);
     border-radius: 8px;
-    padding: 14px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
 
-    // The action row keeps its width and stays on the first line; the name row takes the rest. Aligned to the top,
-    // so the actions stay level with the name when the badges wrap below it.
-    &__header {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 12px;
+    &__head {
+        display: grid;
+        grid-template-columns: $columns;
+        align-items: center;
+        column-gap: 16px;
+        height: 40px;
+        padding: 0 16px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--fog-alpha-60);
     }
 
-    // The badges wrap below the name before the name is cut: it only truncates once it has a line to itself.
-    &__name-row {
-        display: flex;
-        flex: 1 1 auto;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 6px 10px;
-        min-width: 0;
+    &__head-actions {
+        text-align: right;
     }
 
-    // As tall as the action buttons, so the name lines up with them.
-    &__title {
-        display: flex;
+    &__list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    &__empty {
+        margin: 0;
+        padding: 24px 16px;
+        border-top: 1px solid var(--fog-alpha-10);
+        font-size: 0.875rem;
+        color: var(--fog-alpha-50);
+    }
+}
+
+.trigger-row {
+    padding: 0 16px;
+    border-top: 1px solid var(--fog-alpha-10);
+
+    &__main {
+        display: grid;
+        grid-template-columns: $columns;
         align-items: center;
-        gap: 10px;
+        column-gap: 16px;
+        min-height: 44px;
+        padding-block: 6px;
+    }
+
+    &__name-cell {
+        display: flex;
+        flex-direction: column;
         min-width: 0;
-        min-height: 28px;
     }
 
     &__name {
         min-width: 0;
-        font-size: 0.9375rem;
-        font-weight: 500;
+        font-size: 0.875rem;
         color: var(--fog-200);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
 
-    &__badge {
-        display: inline-flex;
-        flex-shrink: 0;
-        align-items: center;
-        height: 28px;
-        padding: 0 8px;
+    &__hint {
         font-size: 0.6875rem;
-        font-weight: 500;
-        border-radius: 999px;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        background: var(--purple-alpha-15);
-        color: var(--accent-color);
+        color: var(--fog-alpha-45);
     }
 
-    // Online / Offline, as the RBAC status badge's dot, in the session status colours.
-    &__status-dot {
-        flex-shrink: 0;
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: var(--color-ks-status-new);
+    &__url-cell {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+    }
 
-        &--offline {
-            background: var(--color-ks-status-failed);
-        }
+    &__url {
+        display: flex;
+        min-width: 0;
+        font-size: 0.8125rem;
+        color: var(--fog-alpha-60);
+        white-space: nowrap;
+    }
+
+    &__url-head {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    &__url-tail {
+        flex-shrink: 0;
+        margin-left: 4px;
+    }
+
+    &__copy {
+        position: static;
+        flex-shrink: 0;
+        opacity: 1;
+        margin-block: -6px;
+        --copy-btn-size: 24px;
+    }
+
+    &__status-cell {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    &__status-label {
+        font-size: 0.8125rem;
+        color: var(--fog-alpha-80);
     }
 
     &__actions {
         display: flex;
-        align-items: center;
+        justify-content: flex-end;
         gap: 4px;
-        flex-shrink: 0;
-    }
-
-    // Set apart from the round buttons, which it is not one of.
-    &__switch {
-        margin-right: 8px;
-    }
-
-    &__error {
-        margin: 0;
-        font-size: var(--text-body-small-size);
-        font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
-        color: var(--color-error);
-        word-break: break-word;
     }
 
     &__action {
         width: 28px;
         height: 28px;
-        border-radius: 50%;
-        border: 1px solid var(--purple-alpha-40);
+        border-radius: 6px;
+        border: 1px solid var(--fog-alpha-10);
         background: transparent;
-        color: var(--accent-color);
+        color: var(--fog-alpha-80);
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -172,17 +216,15 @@
         }
 
         &:is(:hover, :focus-visible) {
-            background: var(--purple-alpha-12);
-            border-color: var(--purple-alpha-70);
+            background: var(--fog-alpha-10);
+            border-color: var(--fog-alpha-20);
         }
 
-        // After :hover with the same specificity, so a disabled button shows no hover highlight. Edit is only
-        // aria-disabled while its check runs, so it keeps the focus.
         &:is(:disabled, [aria-disabled='true']) {
             cursor: default;
             opacity: 0.5;
             background: transparent;
-            border-color: var(--purple-alpha-40);
+            border-color: var(--fog-alpha-10);
         }
 
         &--active,
@@ -191,61 +233,41 @@
             border-color: var(--accent-color);
             color: var(--color-text-primary);
         }
-
-        &--delete {
-            &:is(:hover, :focus-visible) {
-                background: var(--red-440-alpha-12);
-                border-color: var(--red-440-alpha-50);
-                color: var(--red-440);
-            }
-        }
     }
 
-    &__meta {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 16px;
-    }
-
-    &__meta-item {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-    }
-
-    &__meta-label {
-        font-size: 0.6875rem;
-        color: var(--fog-alpha-45);
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-    }
-
-    &__meta-value-row {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-    }
-
-    &__meta-value {
-        min-width: 0;
-        font-size: 0.8125rem;
-        color: var(--fog-alpha-80);
-        word-break: break-all;
-    }
-
-    // app-copy-button floats invisibly over a card by default; here it sits inline after the URL. The negative block
-    // margin keeps its 24px hit area from making the URL line taller.
-    &__copy {
-        position: static;
-        flex-shrink: 0;
-        opacity: 1;
-        margin-block: -6px;
-        --copy-btn-size: 24px;
+    &__error {
+        margin: 0 0 8px;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-error);
+        word-break: break-word;
     }
 }
 
-// CDK menu panel, rendered in an overlay (escapes the card's clipping); the trigger handles placement.
-.trigger-card-menu {
+.type-chip {
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    background: var(--green-500-alpha-10);
+    color: var(--green-500);
+
+    i {
+        font-size: 0.875rem;
+    }
+
+    &--telegram {
+        background: var(--sky-alpha-12);
+        color: var(--sky-500);
+    }
+}
+
+.trigger-menu {
     display: flex;
     flex-direction: column;
     min-width: 172px;
@@ -276,13 +298,16 @@
             background: var(--color-ghost-btn-hover);
         }
 
-        // Inset, so the menu's overflow clipping cannot cut the ring off.
         &:focus-visible {
             outline-offset: -2px;
         }
 
         & + & {
             border-top: 1px solid var(--color-divider-subtle);
+        }
+
+        &--danger {
+            color: var(--red-440);
         }
     }
 }
