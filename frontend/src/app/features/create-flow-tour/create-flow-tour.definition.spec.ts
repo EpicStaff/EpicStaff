@@ -619,7 +619,7 @@ describe('Create Flow tour definition', () => {
             await testbed.service.start(CREATE_FLOW_TOUR_KEY);
             const tourActions = TestBed.inject(CreateFlowTourActions);
             const removeNode = vi.spyOn(tourActions, 'removeLatestPythonNode').mockImplementation(() => undefined);
-            const openMenu = vi.spyOn(tourActions, 'openContextMenu').mockImplementation(() => undefined);
+            const openMenu = vi.spyOn(tourActions, 'openContextMenuAtDefaultPosition').mockImplementation(() => {});
             const deletionLock = vi.spyOn(tourActions, 'setNodeDeletionLocked').mockImplementation(() => undefined);
             const step = getStep('open-node-settings');
 

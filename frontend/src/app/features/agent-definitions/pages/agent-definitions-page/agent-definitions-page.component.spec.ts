@@ -26,6 +26,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-tour-actions.service';
 import { StorageTreeFacade } from '../../../files/services/storage-tree-facade.service';
 import { AgentDefinition } from '../../models/agent-definition.model';
 import { Surface } from '../../models/surface.model';
@@ -1079,5 +1080,25 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
 
         expect(descriptionInput(fixture).value).toBe('');
         expect(fixture.componentInstance.canDeactivate()).toBe(true);
+    });
+});
+
+describe('AgentDefinitionsPageComponent Create Agent tour draft discarder', () => {
+    it('cancels an in-progress draft when the tour fires its draft discarder, and does nothing without one', () => {
+        const { fixture } = render(true);
+        const store = fixture.debugElement.injector.get(AgentsPageStore);
+        const cancelDraft = vi.fn();
+        Object.assign(store, { cancelDraft });
+        const tourActions = TestBed.inject(CreateAgentTourActions);
+
+        // `render(true)` passes permission grants, not drafting state; the stub store's `isDraftingAgent` defaults
+        // to false, so no draft is open and the tour's call must be a no-op.
+        tourActions.discardDraftAgent();
+        expect(cancelDraft).not.toHaveBeenCalled();
+
+        (store.isDraftingAgent as WritableSignal<boolean>).set(true);
+        tourActions.discardDraftAgent();
+
+        expect(cancelDraft).toHaveBeenCalledTimes(1);
     });
 });

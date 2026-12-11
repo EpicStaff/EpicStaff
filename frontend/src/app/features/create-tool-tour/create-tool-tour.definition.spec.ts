@@ -489,7 +489,12 @@ describe('Create Tool tour definition', () => {
             const tour = buildTour();
             const step = tour.steps.find((s) => s.id === id)!;
             const next = step.buttons?.next;
-            if (typeof next !== 'object' || !next || !('enabledWhen' in next)) {
+            if (
+                typeof next !== 'object' ||
+                !next ||
+                !('enabledWhen' in next) ||
+                typeof next.enabledWhen !== 'function'
+            ) {
                 throw new Error(`Step ${id} has no enabledWhen Next gate`);
             }
             return next.enabledWhen;

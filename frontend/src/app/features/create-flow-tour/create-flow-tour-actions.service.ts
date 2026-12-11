@@ -157,7 +157,14 @@ export class CreateFlowTourActions {
         // triggering NG0200. The microtask runs before any template read of `isActive`, and the signal set then
         // re-fires the computed/effects that subscribed to the initial `null`.
         queueMicrotask(() => {
-            this.guidedTourSource.set(this.injector.get(GuidedTourService, null, { optional: true }));
+            // `optional: true` only suppresses a missing top-level token — downstream failures (e.g. the service's
+            // own `inject(TOUR_PROGRESS_STORE)` in tests that do not stand up the tour chain) still throw. Swallow
+            // them so the facade stays in "no tour" mode instead of leaking into unrelated test suites.
+            try {
+                this.guidedTourSource.set(this.injector.get(GuidedTourService, null, { optional: true }));
+            } catch {
+                this.guidedTourSource.set(null);
+            }
         });
 
         this.paletteSelectionLocked = this.paletteSelectionLockedSource.asReadonly();

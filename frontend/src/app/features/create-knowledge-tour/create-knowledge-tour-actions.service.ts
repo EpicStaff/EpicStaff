@@ -86,6 +86,7 @@ export class CreateKnowledgeTourActions {
     private readonly createCollectionCloser = signal<(() => void) | null>(null);
     private readonly confirmIndexingCloser = signal<(() => void) | null>(null);
     private readonly configureStepTourModeActive = signal(false);
+    private readonly guidedTourSource = signal<GuidedTourService | null>(null);
 
     constructor() {
         this.hasPickedFiles = computed(() => (this.pickedFileCount()?.() ?? 0) > 0);
@@ -97,21 +98,33 @@ export class CreateKnowledgeTourActions {
         this.hasSelectedEmbedder = computed(() => this.selectedEmbedder()?.() != null);
         this.isConfigureStepTourModeActive = this.configureStepTourModeActive.asReadonly();
 
-        // GuidedTourService depends on the tour definitions, which inject this facade — resolving it eagerly
-        // in the constructor would form a circular DI edge. Resolve it lazily once, on first signal read.
+        // Defer the lookup past this constructor so `GuidedTourService` — which transitively instantiates the tour
+        // registry that resolves this facade — finds this instance already in the DI cache instead of triggering
+        // NG0200. The microtask runs before any template read; the signal set then re-fires the subscribed
+        // computeds and effects. `optional: true` plus the null-guard keep tests without the tour chain green.
         const injector = inject(Injector);
-        let guidedTour: GuidedTourService | null = null;
-        const getTour = () => (guidedTour ??= injector.get(GuidedTourService));
+        queueMicrotask(() => {
+            // `optional: true` only suppresses a missing top-level token — downstream failures (e.g. the service's
+            // own `inject(TOUR_PROGRESS_STORE)` in tests that do not stand up the tour chain) still throw. Swallow
+            // them so the facade stays in "no tour" mode instead of leaking into unrelated test suites.
+            try {
+                this.guidedTourSource.set(injector.get(GuidedTourService, null, { optional: true }));
+            } catch {
+                this.guidedTourSource.set(null);
+            }
+        });
 
-        const isActive = computed(() => getTour().activeTour()?.key === CREATE_KNOWLEDGE_TOUR_KEY);
-        const stepId = computed(() => getTour().activeStepId() ?? '');
+        const isActive = computed(() => this.guidedTourSource()?.activeTour()?.key === CREATE_KNOWLEDGE_TOUR_KEY);
+        const stepId = computed(() => this.guidedTourSource()?.activeStepId() ?? '');
 
         this.isHeaderNextLockedByTour = computed(() => isActive() && HEADER_NEXT_LOCKED_STEPS.has(stepId()));
         this.isHeaderBackLockedByTour = computed(() => isActive() && HEADER_BACK_LOCKED_STEPS.has(stepId()));
         this.isNaiveRagCardLockedByTour = computed(() => isActive() && NAIVE_RAG_LOCKED_STEPS.has(stepId()));
 
         effect(() => {
-            const id = getTour().activeStepId();
+            const tour = this.guidedTourSource();
+            if (!tour) return;
+            const id = tour.activeStepId();
             if (!id || !CONFIGURE_STEP_TOUR_MODE_STEPS.has(id)) {
                 if (this.configureStepTourModeActive()) {
                     this.configureStepTourModeActive.set(false);
@@ -125,7 +138,9 @@ export class CreateKnowledgeTourActions {
         // where `confirm-indexing` advances via target-click.
         let previousStepId: string | null = null;
         effect(() => {
-            const id = getTour().activeStepId();
+            const tour = this.guidedTourSource();
+            if (!tour) return;
+            const id = tour.activeStepId();
             const was = previousStepId;
             previousStepId = id;
             if (id === 'collection-rag-types' && (was === 'wizard-save' || was === 'confirm-indexing')) {
@@ -139,8 +154,10 @@ export class CreateKnowledgeTourActions {
         // the dialog, so the back-driven unregistration lands when stepId has already changed and skips this.
         effect(() => {
             const hasConfirmDialog = this.confirmIndexingCloser() !== null;
-            if (!hasConfirmDialog && untracked(() => getTour().activeStepId()) === 'confirm-indexing') {
-                getTour().back();
+            const tour = this.guidedTourSource();
+            if (!tour) return;
+            if (!hasConfirmDialog && untracked(() => tour.activeStepId()) === 'confirm-indexing') {
+                tour.back();
             }
         });
     }

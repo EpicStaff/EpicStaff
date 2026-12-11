@@ -97,12 +97,17 @@ export class KeymapService {
     /**
      * Lazily resolved so editor unit tests that do not stand up the guided-tour chain (TOUR_PROGRESS_STORE and the
      * registry it depends on) stay green: the first keydown pulls the service, and a resolution failure falls back to
-     * "no tour active" and is never retried.
+     * "no tour active" and is never retried. `optional: true` only suppresses a missing top-level token — downstream
+     * failures (e.g. TOUR_PROGRESS_STORE unprovided) still throw, so catch them too and leave the injector state alone.
      */
     private guidedTourResolution: GuidedTourService | null | undefined = undefined;
     private get guidedTour(): GuidedTourService | null {
         if (this.guidedTourResolution !== undefined) return this.guidedTourResolution;
-        this.guidedTourResolution = this.injector.get(GuidedTourService, null, { optional: true });
+        try {
+            this.guidedTourResolution = this.injector.get(GuidedTourService, null, { optional: true });
+        } catch {
+            this.guidedTourResolution = null;
+        }
         return this.guidedTourResolution;
     }
 

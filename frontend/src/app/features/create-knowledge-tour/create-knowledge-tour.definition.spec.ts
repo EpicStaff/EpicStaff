@@ -24,11 +24,14 @@ const STORAGE_KNOWLEDGE_URL = '/storage/knowledge-sources';
 class FakeCreateKnowledgeTourActions {
     readonly hasPickedFilesSignal: WritableSignal<boolean> = signal(false);
     readonly hasPickedFiles: Signal<boolean> = computed(() => this.hasPickedFilesSignal());
+    readonly hasInvalidPickedFilesSignal: WritableSignal<boolean> = signal(false);
+    readonly hasInvalidPickedFiles: Signal<boolean> = computed(() => this.hasInvalidPickedFilesSignal());
     readonly hasSelectedRagSignal: WritableSignal<boolean> = signal(false);
     readonly hasSelectedRag: Signal<boolean> = computed(() => this.hasSelectedRagSignal());
     readonly hasSelectedEmbedderSignal: WritableSignal<boolean> = signal(false);
     readonly hasSelectedEmbedder: Signal<boolean> = computed(() => this.hasSelectedEmbedderSignal());
 
+    readonly removeInvalidPickedFiles = vi.fn();
     readonly closeCreateCollectionDialog = vi.fn();
     readonly closeConfirmIndexingDialog = vi.fn();
 
@@ -252,7 +255,7 @@ describe('Create Knowledge Collection tour definition', () => {
         expect(view().content.title).toBe('Open Files');
         expect(view().target).toBe(sidenav);
         expect(view().buttons).toMatchObject({ next: 'Next', back: 'Back' });
-        expect(view().progress).toEqual({ current: 1, total: 13 });
+        expect(view().progress).toEqual({ current: 1, total: 14 });
         // Pressing Next on step 2 triggers the navigation advance directly (the step also supports onTargetClick, but
         // a `.click()` on a jsdom div does not trigger the router — pressing Next goes through TourNavigation).
         press('next');
@@ -263,9 +266,9 @@ describe('Create Knowledge Collection tour definition', () => {
         // --- Step 3 header-create-collection ------------------------------------------------------------------------
         expect(view().content.title).toBe('Create a collection');
         expect(view().target).toBe(headerButton);
-        // The real button is the only way forward: no tour-side Next.
-        expect(view().buttons).toMatchObject({ next: false, back: 'Back' });
-        expect(view().progress).toEqual({ current: 2, total: 13 });
+        // Next proxies the real Create-collection button click so tour-side Next and a real click behave identically.
+        expect(view().buttons).toMatchObject({ next: 'Next', nextProxiesTarget: true, back: 'Back' });
+        expect(view().progress).toEqual({ current: 2, total: 14 });
         // The wizard opens: wizardBasics appearing drives the advance to step 4.
         const collectionNameField = testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardCollectionNameField);
         testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardBasics);
@@ -275,8 +278,7 @@ describe('Create Knowledge Collection tour definition', () => {
         expect(view().content.title).toBe('Name your collection');
         expect(view().target).toBe(collectionNameField);
         expect(view().buttons).toMatchObject({ next: 'Next', back: false });
-        // Not counted in the progress bar.
-        expect(view().progress).toBeNull();
+        expect(view().progress).toEqual({ current: 3, total: 14 });
         press('next');
         await domObserved();
 
@@ -286,7 +288,7 @@ describe('Create Knowledge Collection tour definition', () => {
         expect(view().content.title).toBe('Drop in your files');
         expect(view().target).toBe(dropZone);
         expect(view().buttons).toMatchObject({ next: false, back: 'Back' });
-        expect(view().progress).toEqual({ current: 3, total: 13 });
+        expect(view().progress).toEqual({ current: 4, total: 14 });
         // The user drops files: the files list appears → advance to step 6.
         const filesList = testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardFilesList);
         await domObserved();
@@ -296,7 +298,7 @@ describe('Create Knowledge Collection tour definition', () => {
         expect(view().target).toBe(filesList);
         expect(view().targetInteractive).toBe(false);
         expect(view().buttons).toMatchObject({ next: 'Next', back: 'Back' });
-        expect(view().progress).toEqual({ current: 4, total: 13 });
+        expect(view().progress).toEqual({ current: 5, total: 14 });
         press('next');
         await domObserved();
 
@@ -306,7 +308,7 @@ describe('Create Knowledge Collection tour definition', () => {
         expect(view().content.title).toBe('Continue to RAG selection');
         expect(view().target).toBe(wizardNextTopRag);
         expect(view().buttons).toMatchObject({ next: 'Next', nextProxiesTarget: true, back: 'Back' });
-        expect(view().progress).toEqual({ current: 5, total: 13 });
+        expect(view().progress).toEqual({ current: 6, total: 14 });
         const nextToRagSpy = vi.spyOn(wizardNextTopRag, 'click');
         press('next');
         expect(nextToRagSpy).toHaveBeenCalledTimes(1);
@@ -316,11 +318,11 @@ describe('Create Knowledge Collection tour definition', () => {
         wizardNextTopRag.remove();
         const naiveCard = testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardNaiveRagCard);
         await domObserved();
-        expect(view().content.title).toBe('Start with Naive RAG');
+        expect(view().content.title).toBe('Press Naive RAG');
         expect(view().target).toBe(naiveCard);
-        // No RAG registered in this testbed, so Next is shown but disabled.
-        expect(view().buttons).toMatchObject({ next: 'Next', nextDisabled: true, back: 'Back' });
-        expect(view().progress).toEqual({ current: 6, total: 13 });
+        // No RAG registered in this testbed, so Next is shown but disabled. Back is hidden on this step.
+        expect(view().buttons).toMatchObject({ next: 'Next', nextDisabled: true, back: false });
+        expect(view().progress).toEqual({ current: 7, total: 14 });
         // target-click advance: a real click on the Naive card advances to step 9.
         naiveCard.click();
         await domObserved();
@@ -332,7 +334,7 @@ describe('Create Knowledge Collection tour definition', () => {
         expect(view().target).toBe(embedderRow);
         // No embedder registered in this testbed, so Next is shown but disabled.
         expect(view().buttons).toMatchObject({ next: 'Next', nextDisabled: true, back: 'Back' });
-        expect(view().progress).toEqual({ current: 7, total: 13 });
+        expect(view().progress).toEqual({ current: 8, total: 14 });
         // The hidden "selected" marker rendering drives the advance to step 10.
         testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardEmbedderSelected);
         await domObserved();
@@ -343,7 +345,7 @@ describe('Create Knowledge Collection tour definition', () => {
         expect(view().content.title).toBe('Continue to configuration');
         expect(view().target).toBe(wizardNextToConfigure);
         expect(view().buttons).toMatchObject({ next: 'Next', nextProxiesTarget: true, back: 'Back' });
-        expect(view().progress).toEqual({ current: 8, total: 13 });
+        expect(view().progress).toEqual({ current: 9, total: 14 });
         const nextToConfigureSpy = vi.spyOn(wizardNextToConfigure, 'click');
         press('next');
         expect(nextToConfigureSpy).toHaveBeenCalledTimes(1);
@@ -357,7 +359,7 @@ describe('Create Knowledge Collection tour definition', () => {
         expect(view().target).toBe(configureFiles);
         expect(view().targetInteractive).toBe(false);
         expect(view().buttons).toMatchObject({ next: 'Next', back: false });
-        expect(view().progress).toEqual({ current: 9, total: 13 });
+        expect(view().progress).toEqual({ current: 10, total: 14 });
         // onEnter fired configure-step tour mode on; the toggle is called with true.
         expect(fakeTourActions.setConfigureStepTourMode).toHaveBeenLastCalledWith(true);
         const callsBeforeLeave = fakeTourActions.setConfigureStepTourMode.mock.calls.length;
@@ -382,14 +384,14 @@ describe('Create Knowledge Collection tour definition', () => {
             skipTo: 'Skip indexing',
             skipToPrimary: true,
         });
-        expect(view().progress).toEqual({ current: 10, total: 13 });
+        expect(view().progress).toEqual({ current: 11, total: 14 });
         const callsBeforeSaveLeave = fakeTourActions.setConfigureStepTourMode.mock.calls.length;
         // Pressing the real header Save button opens the confirmation dialog; that anchor appearing advances the tour.
         const confirmDialog = testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.confirmIndexingDialog);
         await domObserved();
-        // Step 12's onLeave turns tour mode back off as we advance to step 13.
-        expect(fakeTourActions.setConfigureStepTourMode.mock.calls.length).toBe(callsBeforeSaveLeave + 1);
-        expect(fakeTourActions.setConfigureStepTourMode).toHaveBeenLastCalledWith(false);
+        // Step 12 has no onLeave — the configure-step tour mode stays on past this step; the toggle is not re-invoked.
+        expect(fakeTourActions.setConfigureStepTourMode.mock.calls.length).toBe(callsBeforeSaveLeave);
+        expect(fakeTourActions.setConfigureStepTourMode).toHaveBeenLastCalledWith(true);
 
         // --- Step 13 confirm-indexing --------------------------------------------------------------------------------
         expect(view().content.title).toBe('Confirm indexing');
@@ -399,13 +401,14 @@ describe('Create Knowledge Collection tour definition', () => {
             next: false,
             back: 'Back',
             skipTo: 'Skip indexing',
-            skipToPrimary: false,
+            skipToPrimary: true,
         });
-        expect(view().progress).toEqual({ current: 11, total: 13 });
-        // Target-click advance: clicking the start button inside the dialog bubbles up to the dialog container anchor.
-        // Simulate this directly by clicking the dialog element itself.
-        confirmDialog.click();
+        expect(view().progress).toEqual({ current: 12, total: 14 });
+        // Target-click advance watches the Start button anchor specifically; clicking it advances the tour.
+        const startButton = testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.confirmIndexingStartButton);
+        startButton.click();
         // The dialog closes; the RAG Types section renders on the collection-details page.
+        startButton.remove();
         confirmDialog.remove();
         saveButton.remove();
         const ragTypes = testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.ragTypesSection);
@@ -417,7 +420,7 @@ describe('Create Knowledge Collection tour definition', () => {
         expect(view().target).toBe(ragTypes);
         expect(view().targetInteractive).toBe(false);
         expect(view().buttons).toMatchObject({ next: 'Next', back: false });
-        expect(view().progress).toEqual({ current: 12, total: 13 });
+        expect(view().progress).toEqual({ current: 13, total: 14 });
         const collectionList = testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.collectionListItems);
         press('next');
         await domObserved();
@@ -427,7 +430,7 @@ describe('Create Knowledge Collection tour definition', () => {
         expect(view().target).toBe(collectionList);
         expect(view().targetInteractive).toBe(false);
         expect(view().buttons).toMatchObject({ next: 'Next', back: 'Back' });
-        expect(view().progress).toEqual({ current: 13, total: 13 });
+        expect(view().progress).toEqual({ current: 14, total: 14 });
         press('next');
         await domObserved();
 
@@ -503,7 +506,7 @@ describe('Create Knowledge Collection tour definition', () => {
             // Manually, because target-click is wired on the same anchor, we have landed in step 8 already.
             testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardNaiveRagCard);
             await domObserved();
-            expect(view().content.title).toBe('Start with Naive RAG');
+            expect(view().content.title).toBe('Press Naive RAG');
 
             press('back');
             await domObserved();
@@ -568,13 +571,13 @@ describe('Create Knowledge Collection tour definition', () => {
 
         it('step 8: Next is disabled until a RAG is selected; pressing Next is a no-op; a card click advances the tour', async () => {
             const naiveCard = await walkToStep8();
-            expect(view().content.title).toBe('Start with Naive RAG');
+            expect(view().content.title).toBe('Press Naive RAG');
             expect(view().buttons).toMatchObject({ next: 'Next', nextDisabled: true });
 
             // Pressing Next while disabled does nothing.
             press('next');
             await domObserved();
-            expect(view().content.title).toBe('Start with Naive RAG');
+            expect(view().content.title).toBe('Press Naive RAG');
 
             // The real selection comes from clicking the card: the target-click advance moves the tour on.
             testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardEmbedderRow);
@@ -627,8 +630,8 @@ describe('Create Knowledge Collection tour definition', () => {
 
             expect(fakeTourActions.closeCreateCollectionDialog).toHaveBeenCalledTimes(1);
             expect(fakeTourActions.closeConfirmIndexingDialog).not.toHaveBeenCalled();
-            // Step 12's onLeave fires on skip-to and turns configure-step tour mode off.
-            expect(fakeTourActions.setConfigureStepTourMode).toHaveBeenLastCalledWith(false);
+            // Step 12 has no onLeave — configure-step tour mode stays on after the skip; the toggle keeps its last value.
+            expect(fakeTourActions.setConfigureStepTourMode).toHaveBeenLastCalledWith(true);
             expect(view().content.title).toBe('RAG types in this collection');
         });
 
@@ -714,13 +717,14 @@ describe('Create Knowledge Collection tour definition', () => {
 
     async function walkToStep15(): Promise<void> {
         await walkToStep13();
-        // Step 13 → step 14 via target-click (clicking the confirm dialog container).
+        // Step 13 → step 14 via target-click on the Start button inside the dialog (the step's advance anchor).
+        const startButton = testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.confirmIndexingStartButton);
+        startButton.click();
+        startButton.remove();
         const confirmDialog = document.querySelector<HTMLElement>(
             tourAnchorSelector(CREATE_KNOWLEDGE_TOUR_ANCHORS.confirmIndexingDialog)
         );
-        expect(confirmDialog).not.toBeNull();
-        confirmDialog!.click();
-        confirmDialog!.remove();
+        confirmDialog?.remove();
         await router.navigateByUrl(STORAGE_KNOWLEDGE_URL);
         testbed.appendAnchor(CREATE_KNOWLEDGE_TOUR_ANCHORS.ragTypesSection);
         await domObserved();
