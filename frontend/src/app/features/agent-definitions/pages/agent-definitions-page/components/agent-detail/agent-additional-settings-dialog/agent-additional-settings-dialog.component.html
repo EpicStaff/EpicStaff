@@ -1,7 +1,7 @@
 <div
     class="dialog-container"
     (appEnterSubmit)="save()"
-    [appEnterSubmitDisabled]="form.invalid"
+    [appEnterSubmitDisabled]="form.invalid || !!unofferedVoiceMessage()"
 >
     <div class="header">
         <h2 class="dialog-title">Additional Settings</h2>
@@ -46,6 +46,8 @@
                 [elevenLabsConfigItems]="elevenLabsConfigItems()"
                 [geminiConfigItems]="geminiConfigItems()"
                 [voicesMap]="voicesMap()"
+                [voicesError]="voicesError()"
+                [unofferedVoiceMessage]="unofferedVoiceMessage()"
                 (providerChange)="onProviderSelect($event)"
             />
         }
@@ -67,7 +69,7 @@
         </app-button>
         <app-button
             type="primary"
-            [disabled]="form.invalid"
+            [disabled]="form.invalid || !!unofferedVoiceMessage()"
             (click)="save()"
         >
             Save changes

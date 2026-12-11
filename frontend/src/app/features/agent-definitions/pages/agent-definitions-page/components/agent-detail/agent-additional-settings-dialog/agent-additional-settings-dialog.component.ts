@@ -1,16 +1,25 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ButtonComponent, IconButtonComponent, SelectItem, TabButtonComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { RealtimeVoice, RealtimeVoicesService } from '@shared/services';
+import { RealtimeVoicesMap, RealtimeVoicesService } from '@shared/services';
+import { unofferedVoiceError } from '@shared/utils';
 
 import { ConfigService } from '../../../../../../../services/config';
 import { ElevenLabsRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/openai-realtime-config-storage.service';
-import { AdvancedTabComponent, ExecutionTabComponent, RealtimeProvider, Tab, TabId, VoiceTabComponent } from './tabs';
+import {
+    AdvancedTabComponent,
+    ExecutionTabComponent,
+    REALTIME_PROVIDERS,
+    RealtimeProvider,
+    Tab,
+    TabId,
+    VoiceTabComponent,
+} from './tabs';
 
 export interface AgentAdditionalSettingsData {
     openai_config: number | null;
@@ -76,7 +85,10 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     readonly dialogRef = inject<DialogRef<AgentAdditionalSettingsResult | undefined>>(DialogRef);
 
     readonly activeTab = signal<TabId>(this.isRealtimeEnabled ? TabId.VOICE : TabId.EXECUTION);
-    readonly voicesMap = signal<Record<string, RealtimeVoice[]>>({});
+    /** The voice catalog by provider; null until it loads (and when it cannot be loaded). */
+    readonly voicesMap = signal<RealtimeVoicesMap | null>(null);
+    /** The voice catalog could not be loaded, so the voice picker has no voices to offer. */
+    readonly voicesError = signal(false);
     protected readonly promptCachingAvailable = this.data.promptCachingAvailable;
 
     readonly tabs: Tab[] = [
@@ -105,7 +117,7 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
         openai_config: [this.data.openai_config],
         elevenlabs_config: [this.data.elevenlabs_config],
         gemini_config: [this.data.gemini_config],
-        voice: [this.data.voice ?? 'alloy', [Validators.maxLength(100)]],
+        voice: [this.data.voice ?? '', [Validators.maxLength(100)]],
         max_iter: [this.data.max_iter, [Validators.required, Validators.min(1), Validators.max(90)]],
         max_rpm: [this.data.max_rpm, [Validators.required, Validators.min(1), Validators.max(240)]],
         max_execution_time: [
@@ -126,14 +138,29 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
         prompt_caching_enabled: [this.data.prompt_caching_enabled],
     });
 
+    private readonly selectedVoice = toSignal(this.form.controls['voice'].valueChanges, {
+        initialValue: this.form.controls['voice'].value,
+    });
+    /**
+     * Why the voice cannot be saved: a stored voice the selected provider does not offer (e.g. a Gemini agent
+     * still holding an OpenAI voice), which the server rejects. Save stays disabled while it is set.
+     */
+    readonly unofferedVoiceMessage = computed<string | null>(() => {
+        const provider = this.activeProvider();
+        if (!provider || provider === 'elevenlabs') return null;
+        const providerName = REALTIME_PROVIDERS.find((item) => item.value === provider)?.name ?? provider;
+        return unofferedVoiceError(this.selectedVoice(), providerName, this.voicesMap()?.[provider]);
+    });
+
     ngOnInit(): void {
         if (!this.isRealtimeEnabled) return;
 
         this.voicesService
             .getVoices()
             .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((map) => {
-                this.voicesMap.set(map);
+            .subscribe({
+                next: (map) => this.voicesMap.set(map),
+                error: () => this.voicesError.set(true),
             });
 
         this.openaiStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
@@ -143,12 +170,20 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
 
     onProviderSelect(provider: RealtimeProvider): void {
         this.activeProvider.set(provider);
-        // ElevenLabs uses a free-form voice id — clear so the user re-enters it.
-        if (provider === 'elevenlabs') this.form.patchValue({ voice: '' });
+        // Back on the provider the agent was saved with: its stored voice returns.
+        if (provider === this.initialProvider()) {
+            this.form.patchValue({ voice: this.data.voice ?? '' });
+            return;
+        }
+        // A voice id belongs to one provider: keep it only if the new provider offers it, else use its
+        // default (""). ElevenLabs has no catalog, so its free-form id always starts empty.
+        const voices = provider === 'elevenlabs' ? [] : (this.voicesMap()?.[provider] ?? []);
+        const voice: string = this.form.get('voice')?.value ?? '';
+        if (!voices.some((candidate) => candidate.id === voice)) this.form.patchValue({ voice: '' });
     }
 
     save(): void {
-        if (this.form.invalid) return;
+        if (this.form.invalid || this.unofferedVoiceMessage()) return;
 
         const provider = this.activeProvider();
         const v = this.form.getRawValue();

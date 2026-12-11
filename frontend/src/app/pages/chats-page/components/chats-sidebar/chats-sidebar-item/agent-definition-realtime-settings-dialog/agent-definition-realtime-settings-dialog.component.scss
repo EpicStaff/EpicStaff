@@ -89,6 +89,15 @@
                 font-weight: var(--text-body-weight);
             }
 
+            .voice-note {
+                margin: 8px 0 0;
+                color: var(--white-alpha-60);
+
+                &--error {
+                    color: var(--color-error);
+                }
+            }
+
             .input-container {
                 position: relative;
 

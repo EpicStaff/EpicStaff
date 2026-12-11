@@ -1,6 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 
@@ -38,6 +38,7 @@ const STORED: AgentAdditionalSettingsData = {
 describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
     let fixture: ComponentFixture<AgentAdditionalSettingsDialogComponent>;
     let closedWith: (AgentAdditionalSettingsResult | undefined)[];
+    let http: HttpTestingController;
 
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
@@ -61,6 +62,7 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
                 { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled } },
             ],
         });
+        http = TestBed.inject(HttpTestingController);
         fixture = TestBed.createComponent(AgentAdditionalSettingsDialogComponent);
         fixture.detectChanges();
         return fixture.nativeElement as HTMLElement;
@@ -105,6 +107,38 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
         clickSave(host);
 
         expect(closedWith[0]!.prompt_caching_enabled).toBe(true);
+    });
+
+    it.each([
+        {
+            given: 'an OpenAI agent switched to Gemini, which does not offer its voice',
+            stored: { openai_config: 4, voice: 'alloy' },
+            switchTo: 'Gemini',
+            savedVoices: [''],
+        },
+        {
+            given: 'a Gemini agent storing a voice Gemini does not offer',
+            stored: { gemini_config: 3, voice: 'alloy' },
+            switchTo: null,
+            savedVoices: [],
+        },
+    ])('saves only a voice the provider offers: $given', ({ stored, switchTo, savedVoices }) => {
+        const host = open({ ...STORED, ...stored });
+        http.expectOne('/api/realtime-voices/').flush({
+            openai: [{ id: 'alloy', name: 'Alloy' }],
+            gemini: [{ id: 'Puck', name: 'Puck' }],
+        });
+        fixture.detectChanges();
+        if (switchTo) {
+            Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+                .find((button) => button.textContent!.trim() === switchTo)!
+                .click();
+            fixture.detectChanges();
+        }
+
+        clickSave(host);
+
+        expect(closedWith.map((result) => result!.voice)).toEqual(savedVoices);
     });
 
     /** The dialog's buttons by name, and the names of those shown pressed (the open tab). */

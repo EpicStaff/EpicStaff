@@ -14,8 +14,8 @@ export interface ChatAgentVM {
     id: number;
     title: string;
     realtimeConfigId: number | null;
-    modelName: string | null;
-    customName: string | null;
+    /** The provider config's custom name, else its model name; null while that config loads. */
+    caption: string | null;
 }
 
 // Payload for POST /init-realtime/. The backend requires agent_definition_id.

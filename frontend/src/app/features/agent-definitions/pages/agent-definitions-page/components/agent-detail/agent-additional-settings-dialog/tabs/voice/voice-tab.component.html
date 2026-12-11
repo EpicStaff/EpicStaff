@@ -59,9 +59,22 @@
                     label="Voice"
                     tooltipText="Select the voice for the AI agent. For ElevenLabs enter your custom Voice ID."
                     [voices]="availableVoices()"
-                    [selectedVoice]="form().get('voice')?.value ?? 'alloy'"
+                    [selectedVoice]="form().get('voice')?.value"
                     (voiceChange)="onVoiceChange($event)"
                 ></app-voice-selector>
+                @if (voicesError()) {
+                    <p class="voice-note text-body-small">
+                        Voices could not be loaded. Close and reopen the settings to try again.
+                    </p>
+                }
+                @if (unofferedVoiceMessage(); as message) {
+                    <p
+                        class="voice-note voice-note--error text-body-small"
+                        role="alert"
+                    >
+                        {{ message }}
+                    </p>
+                }
             }
         </div>
     </div>

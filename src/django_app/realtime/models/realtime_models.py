@@ -143,7 +143,8 @@ class RealtimeAgentDefinition(SoftDeleteFields):
         blank=True,
         help_text="The prompt to use for the transcription, to guide the model (e.g. 'Expect words related to technology')",
     )
-    voice = models.CharField(max_length=100, default="alloy")
+    # Empty means the provider's default voice.
+    voice = models.CharField(max_length=100, blank=True, default="")
 
     # Exactly one of these should be non-null; enforced in clean()
     openai_config = models.ForeignKey(
@@ -237,7 +238,8 @@ class RealtimeAgentChat(models.Model):
     # Generic snapshot fields (always filled)
     wake_word = models.CharField(max_length=255, null=True, blank=True)
     stop_prompt = models.CharField(max_length=255, null=True, blank=True)
-    voice = models.CharField(max_length=100, default="alloy")
+    # Empty means the provider's default voice.
+    voice = models.CharField(max_length=100, blank=True, default="")
 
     # Provider-specific snapshot text fields (null when not applicable)
     language = models.CharField(

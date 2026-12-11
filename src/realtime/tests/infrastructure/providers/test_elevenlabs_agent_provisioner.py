@@ -47,10 +47,12 @@ class FakeElevenLabs:
         self.fail_agent_patch = False
         # The listing (`agents` or `tools`) that keeps returning the same cursor.
         self.repeat_cursor_in: str | None = None
+        self.request_count = 0
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
         # Yield to the loop so concurrent provisioning calls really interleave.
         await asyncio.sleep(0)
+        self.request_count += 1
         path = request.url.path.removeprefix("/v1/convai")
         body = json.loads(request.content) if request.content else None
         resource = path.removeprefix("/")
@@ -135,6 +137,9 @@ class FakeElevenLabs:
         tool_ids = self.prompt_section_of(agent_id)["tool_ids"]
         return [self.tools[tool_id]["tool_config"] for tool_id in tool_ids]
 
+    def voice_id_of(self, agent_id: str) -> str:
+        return self.agents[agent_id]["conversation_config"]["tts"]["voice_id"]
+
     def tool_names_of(self, agent_id: str) -> list[str]:
         return [record["name"] for record in self.tool_records_of(agent_id)]
 
@@ -192,13 +197,22 @@ def _described_tool(name: str, description: str, parameter: str) -> RealtimeTool
     return tool
 
 
-async def _provision(provisioner, *, org_id, config_id, instructions, tools, temperature=None) -> str:
+async def _provision(
+    provisioner,
+    *,
+    org_id,
+    config_id,
+    instructions,
+    tools,
+    temperature=None,
+    voice="21m00Tcm4TlvDq8ikWAM",
+) -> str:
     return await provisioner.get_or_create_agent(
         api_key="key",
         agent_name=remote_agent_name(org_id, config_id),
         tool_prefix=remote_tool_prefix(org_id, config_id),
         instructions=instructions,
-        voice="21m00Tcm4TlvDq8ikWAM",
+        voice=voice,
         rt_tools=tools,
         llm_model="gemini-2.5-flash",
         temperature=temperature,
@@ -546,6 +560,64 @@ async def test_changing_only_the_temperature_reprovisions_the_agent(provisioner,
     )
 
     assert fake_api.prompt_section_of(agent_id)["temperature"] == 0.9
+
+
+_ELEVENLABS_DEFAULT_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
+
+
+@pytest.mark.parametrize(
+    ("stored_voice", "expected_voice_id"),
+    [
+        ("Puck", _ELEVENLABS_DEFAULT_VOICE_ID),
+        ("kore", _ELEVENLABS_DEFAULT_VOICE_ID),
+        ("Alloy", _ELEVENLABS_DEFAULT_VOICE_ID),
+        ("marin", _ELEVENLABS_DEFAULT_VOICE_ID),
+        ("fable", _ELEVENLABS_DEFAULT_VOICE_ID),
+        ("onyx", _ELEVENLABS_DEFAULT_VOICE_ID),
+        ("nova", _ELEVENLABS_DEFAULT_VOICE_ID),
+        ("", _ELEVENLABS_DEFAULT_VOICE_ID),
+        (None, _ELEVENLABS_DEFAULT_VOICE_ID),
+        ("pNInz6obpgDQGcFmaJgB", "pNInz6obpgDQGcFmaJgB"),
+    ],
+    ids=[
+        "gemini-voice",
+        "gemini-voice-lowercase",
+        "openai-voice-capitalized",
+        "openai-voice",
+        "retired-openai-fable",
+        "retired-openai-onyx",
+        "retired-openai-nova",
+        "empty",
+        "none",
+        "elevenlabs-voice-id-passes-through",
+    ],
+)
+async def test_the_agent_gets_an_elevenlabs_voice_even_when_the_definition_holds_another_providers_voice(
+    provisioner, fake_api, stored_voice, expected_voice_id
+):
+    """A definition switched to ElevenLabs keeps its old voice; ElevenLabs rejects that name."""
+    agent_id = await _provision(
+        provisioner, org_id=1, config_id=10, instructions="x", tools=[], voice=stored_voice
+    )
+
+    assert fake_api.voice_id_of(agent_id) == expected_voice_id
+
+
+async def test_another_providers_voice_and_an_empty_voice_share_one_provisioned_agent(
+    provisioner, fake_api
+):
+    """Both mean the default voice, so switching between them must not re-provision."""
+    agent_id = await _provision(
+        provisioner, org_id=1, config_id=10, instructions="same", tools=[], voice="Puck"
+    )
+    requests_after_first_provisioning = fake_api.request_count
+
+    served = await _provision(
+        provisioner, org_id=1, config_id=10, instructions="same", tools=[], voice=""
+    )
+
+    assert served == agent_id
+    assert fake_api.request_count == requests_after_first_provisioning
 
 
 class FakeConvaiSocket:

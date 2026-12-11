@@ -120,10 +120,23 @@
                         </div>
                     } @else {
                         <app-voice-selector
-                            [voices]="voices"
+                            [voices]="availableVoices()"
                             [selectedVoice]="settingsForm()?.get('voice')?.value"
                             (voiceChange)="onVoiceChange($event)"
                         ></app-voice-selector>
+                        @if (voicesError()) {
+                            <p class="voice-note text-body-small">
+                                Voices could not be loaded. Close and reopen the settings to try again.
+                            </p>
+                        }
+                        @if (unofferedVoiceMessage(); as message) {
+                            <p
+                                class="voice-note voice-note--error text-body-small"
+                                role="alert"
+                            >
+                                {{ message }}
+                            </p>
+                        }
                     }
                 </div>
 
@@ -223,9 +236,9 @@
             <button
                 class="btn create"
                 type="button"
-                [disabled]="!submitting() && settingsForm()?.invalid"
+                [disabled]="!submitting() && (settingsForm()?.invalid || !!unofferedVoiceMessage())"
                 [attr.aria-disabled]="submitting()"
-                [class.disabled]="submitting() || settingsForm()?.invalid"
+                [class.disabled]="submitting() || settingsForm()?.invalid || !!unofferedVoiceMessage()"
                 (click)="onConfirm()"
             >
                 Save

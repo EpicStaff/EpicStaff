@@ -13,6 +13,7 @@ from rbac.authorship import (
 )
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUniqueValidator
 from rest_framework import serializers
+from src.shared.realtime_voices import voice_ids
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES
 from tables.models.secret_models import Secret
 from tables.serializers.utils.soft_delete_fields import (
@@ -41,14 +42,17 @@ from realtime.services.twilio_service import (
 )
 from realtime.services.webhook_reachability import twilio_voice_url_error
 
+_PROVIDER_CONFIG_FIELDS = ("openai_config", "elevenlabs_config", "gemini_config")
+_PROVIDER_LABELS = {"openai": "OpenAI", "gemini": "Gemini"}
+
 
 class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
     # Org isolation: only configs/agent definitions from the caller's active
     # org may be referenced.
     agent_definition = OrgScopedPrimaryKeyRelatedField(queryset=AgentDefinition.objects.all())
-    # ElevenLabs uses a free-form voice id the frontend clears to '' when the
-    # user hasn't entered one yet -- must accept blank.
-    voice = serializers.CharField(allow_blank=True, max_length=100, default="alloy")
+    # An empty voice means the provider's default voice. An ElevenLabs voice is a
+    # free-form voice id; OpenAI and Gemini voices are checked in validate().
+    voice = serializers.CharField(allow_blank=True, max_length=100, default="")
     language = serializers.CharField(
         required=False,
         allow_null=True,
@@ -121,7 +125,25 @@ class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
                 "set (openai_config, elevenlabs_config, or gemini_config)."
             )
 
+        # Create and PUT always check the voice: the field default puts it in attrs.
+        # A PATCH touching neither the voice nor a provider config does not re-check
+        # the stored voice, which may predate this check (a Gemini definition holding
+        # an OpenAI voice), so editing its other settings keeps working.
+        if "voice" in attrs or any(field in attrs for field in _PROVIDER_CONFIG_FIELDS):
+            voice = attrs.get("voice", getattr(self.instance, "voice", ""))
+            if openai_config is not None:
+                self._validate_catalog_voice(voice, "openai")
+            elif gemini_config is not None:
+                self._validate_catalog_voice(voice, "gemini")
+
         return attrs
+
+    @staticmethod
+    def _validate_catalog_voice(voice: str, provider: str) -> None:
+        if voice and voice not in voice_ids(provider):
+            raise serializers.ValidationError(
+                {"voice": f'Voice "{voice}" is not available for {_PROVIDER_LABELS[provider]}.'}
+            )
 
 
 class RealtimeSessionItemSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer):

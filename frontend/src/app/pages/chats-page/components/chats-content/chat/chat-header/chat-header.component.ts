@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, EventEmitter, Input, OnInit, Output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, EventEmitter, inject, Input, OnInit, Output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { ChatAgentVM } from '../../../../models/chat-agent.model';
@@ -21,10 +21,8 @@ export class ChatHeaderComponent implements OnInit {
     @Output() communicationTypeChange = new EventEmitter<'audio' | 'text'>();
     @Output() voiceChange = new EventEmitter<string>();
 
-    constructor(
-        public chatsService: ChatsService,
-        public consoleService: ConsoleService
-    ) {}
+    readonly chatsService = inject(ChatsService);
+    readonly consoleService = inject(ConsoleService);
 
     ngOnInit(): void {
         // No initialization needed for settings values anymore

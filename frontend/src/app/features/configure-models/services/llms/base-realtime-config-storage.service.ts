@@ -5,6 +5,7 @@ import { shareReplay } from 'rxjs/operators';
 
 export interface RealtimeConfigApi<T, C, U> {
     getAll(): Observable<T[]>;
+    getById(id: number): Observable<T>;
     create(data: C): Observable<T>;
     update(data: U): Observable<T>;
     bulkDelete(ids: number[], options?: BulkDeleteOptions): Observable<BulkDeleteResponse>;
@@ -41,6 +42,15 @@ export abstract class BaseRealtimeConfigStorageService<
         return this.configsRequest$;
     }
 
+    /**
+     * One config: from the cache when it holds it, else fetched by id without loading the whole list. A fetched
+     * config joins `configs`, so readers of the cache see it too.
+     */
+    getConfig(id: number): Observable<T> {
+        const cached = this.configsSignal().find((config) => config.id === id);
+        return cached ? of(cached) : this.api.getById(id).pipe(tap((config) => this.upsertConfig(config)));
+    }
+
     createConfig(data: C): Observable<T> {
         return this.api.create(data).pipe(
             tap((config) => this.configsSignal.update((configs) => [config, ...configs])),
@@ -50,17 +60,7 @@ export abstract class BaseRealtimeConfigStorageService<
 
     updateConfig(data: U): Observable<T> {
         return this.api.update(data).pipe(
-            tap((updated) =>
-                this.configsSignal.update((configs) => {
-                    const i = configs.findIndex((c) => c.id === updated.id);
-                    if (i >= 0) {
-                        const copy = [...configs];
-                        copy[i] = updated;
-                        return copy;
-                    }
-                    return [updated, ...configs];
-                })
-            ),
+            tap((updated) => this.upsertConfig(updated)),
             catchError((err) => throwError(() => err))
         );
     }
@@ -83,5 +83,16 @@ export abstract class BaseRealtimeConfigStorageService<
 
     markConfigsOutdated(): void {
         this.configsLoaded.set(false);
+    }
+
+    /** Replaces the cached config with the same id, or adds it in front when the cache does not hold it. */
+    private upsertConfig(config: T): void {
+        this.configsSignal.update((configs) => {
+            const index = configs.findIndex((candidate) => candidate.id === config.id);
+            if (index < 0) return [config, ...configs];
+            const copy = [...configs];
+            copy[index] = config;
+            return copy;
+        });
     }
 }

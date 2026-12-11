@@ -17,9 +17,14 @@ class RealtimeAppConfig(AppConfig):
 
     def ready(self):
         # ruff: noqa: F401
+        from src.shared.realtime_voices import load_realtime_voices
+
         import realtime.services.channel_invalidation
         import realtime.signals
 
+        # Read the voice catalog now, so an image missing it fails at start rather
+        # than on the first voice request.
+        load_realtime_voices()
         self._register()
 
     @staticmethod

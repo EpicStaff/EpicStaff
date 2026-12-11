@@ -1,5 +1,6 @@
 import { _IdGenerator } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
+import { HttpErrorResponse } from '@angular/common/http';
 import {
     afterRenderEffect,
     ChangeDetectionStrategy,
@@ -35,6 +36,7 @@ import {
     USE_DEFAULT_CONFIG,
 } from '@shared/models';
 import { DefaultModelsStorageService, FullLLMConfigService } from '@shared/services';
+import { extractHttpErrorMessage } from '@shared/utils';
 import { catchError, EMPTY, forkJoin, of } from 'rxjs';
 
 import { GuidedTourService } from '../../../../../../core/guided-tour';
@@ -710,8 +712,8 @@ export class AgentDetailComponent implements OnInit {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => onDone(),
-                error: () => {
-                    this.toast.error('Failed to save the realtime model configuration');
+                error: (error: HttpErrorResponse) => {
+                    this.toast.error(extractHttpErrorMessage(error, 'Failed to save the realtime model configuration'));
                     onDone();
                 },
             });
@@ -723,8 +725,8 @@ export class AgentDetailComponent implements OnInit {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => onDone(),
-                error: () => {
-                    this.toast.error('Failed to save the realtime model configuration');
+                error: (error: HttpErrorResponse) => {
+                    this.toast.error(extractHttpErrorMessage(error, 'Failed to save the realtime model configuration'));
                     onDone();
                 },
             });

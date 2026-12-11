@@ -87,3 +87,156 @@ describe('AgentDefinitionRealtimeSettingsDialogComponent wake word for providers
         }
     );
 });
+
+/** A trimmed `GET /api/realtime-voices/` answer: the picker must list exactly what the server sends per provider. */
+const VOICES_RESPONSE = {
+    openai: [
+        { id: 'marin', name: 'Marin', description: 'Recommended' },
+        { id: 'cedar', name: 'Cedar', description: 'Recommended' },
+        { id: 'alloy', name: 'Alloy' },
+    ],
+    gemini: [
+        { id: 'Zephyr', name: 'Zephyr' },
+        { id: 'Puck', name: 'Puck' },
+        { id: 'Sulafat', name: 'Sulafat' },
+    ],
+};
+
+describe('AgentDefinitionRealtimeSettingsDialogComponent voice picker', () => {
+    let fixture: ComponentFixture<AgentDefinitionRealtimeSettingsDialogComponent>;
+    let http: HttpTestingController;
+
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    let keydownEvents: Subject<KeyboardEvent>;
+
+    // Only the voice catalog is answered; the provider config lists stay unanswered.
+    function openWithVoices(data: AgentDefinitionRealtimeSettingsDialogData = STORED): HTMLElement {
+        keydownEvents = new Subject<KeyboardEvent>();
+        TestBed.configureTestingModule({
+            imports: [AgentDefinitionRealtimeSettingsDialogComponent],
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: DialogRef, useValue: { close: () => undefined, keydownEvents } },
+                { provide: DIALOG_DATA, useValue: data },
+                { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled: true } },
+            ],
+        });
+        http = TestBed.inject(HttpTestingController);
+        fixture = TestBed.createComponent(AgentDefinitionRealtimeSettingsDialogComponent);
+        fixture.detectChanges();
+        answerVoices();
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    // The catalog may be fetched on open or on a provider switch: answer it whenever it is asked for.
+    function answerVoices(): void {
+        http.match({ method: 'GET', url: '/api/realtime-voices/' }).forEach((request) =>
+            request.flush(VOICES_RESPONSE)
+        );
+        fixture.detectChanges();
+    }
+
+    function clickButton(host: HTMLElement, text: string): void {
+        Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+            .find((button) => button.textContent!.trim() === text)!
+            .click();
+        fixture.detectChanges();
+        answerVoices();
+    }
+
+    function voiceOptions(host: HTMLElement): HTMLButtonElement[] {
+        host.querySelector<HTMLButtonElement>('app-voice-selector button[aria-expanded]')!.click();
+        fixture.detectChanges();
+        return Array.from(host.querySelectorAll<HTMLButtonElement>('app-voice-selector button[aria-pressed]'));
+    }
+
+    it.each([
+        { provider: 'Gemini', names: ['Default', 'Zephyr', 'Puck', 'Sulafat'], pickedId: 'Sulafat' },
+        { provider: 'OpenAI', names: ['Default', 'Marin', 'Cedar', 'Alloy'], pickedId: 'alloy' },
+    ])(
+        'lists Default, then the $provider voices of the catalog, and saves the picked id',
+        ({ provider, names, pickedId }) => {
+            const host = openWithVoices();
+            clickButton(host, provider);
+
+            const options = voiceOptions(host);
+            expect(options.map((option) => option.querySelector('.dropdown-item__name')!.textContent!.trim())).toEqual(
+                names
+            );
+
+            options[options.length - 1].click();
+            fixture.detectChanges();
+            clickButton(host, 'Save');
+
+            const request = http.expectOne({ method: 'PATCH', url: '/api/realtime-agent-definitions/7/' });
+            expect((request.request.body as PartialUpdateRealtimeAgentDefinitionRequest).voice).toBe(pickedId);
+        }
+    );
+
+    it('keeps a free-form voice id for ElevenLabs and saves what was typed', () => {
+        const host = openWithVoices();
+        clickButton(host, 'ElevenLabs');
+
+        expect(host.querySelector('app-voice-selector')).toBeNull();
+        const field = host.querySelector<HTMLInputElement>('input[aria-label="Voice"]')!;
+        field.value = '21m00Tcm4TlvDq8ikWAM';
+        field.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        clickButton(host, 'Save');
+
+        const request = http.expectOne({ method: 'PATCH', url: '/api/realtime-agent-definitions/7/' });
+        expect((request.request.body as PartialUpdateRealtimeAgentDefinitionRequest).voice).toBe(
+            '21m00Tcm4TlvDq8ikWAM'
+        );
+    });
+
+    function savedVoice(): string | undefined {
+        const request = http.expectOne({ method: 'PATCH', url: '/api/realtime-agent-definitions/7/' });
+        const voice = (request.request.body as PartialUpdateRealtimeAgentDefinitionRequest).voice;
+        request.flush({ ...STORED.realtime, voice });
+        fixture.detectChanges();
+        return voice;
+    }
+
+    it('saves the default voice after a switch to a provider that does not offer the stored one, and restores it on switching back', () => {
+        const host = openWithVoices();
+
+        clickButton(host, 'Gemini');
+        clickButton(host, 'Save');
+        expect(savedVoice()).toBe('');
+
+        clickButton(host, 'OpenAI');
+        clickButton(host, 'Save');
+        expect(savedVoice()).toBe('marin');
+    });
+
+    it('blocks saving a stored voice the provider does not offer until another voice is picked', () => {
+        const host = openWithVoices({
+            ...STORED,
+            realtime: { ...STORED.realtime, openai_config: null, gemini_config: 3, voice: 'alloy' },
+        });
+        const saveButton = (): HTMLButtonElement =>
+            Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
+                (button) => button.textContent!.trim() === 'Save'
+            )!;
+
+        expect(host.querySelector('[role="alert"]')!.textContent).toContain('alloy');
+        expect(saveButton().disabled).toBe(true);
+        // The keyboard shortcut saves without the button, so it must be blocked too.
+        keydownEvents.next(new KeyboardEvent('keydown', { code: 'KeyS', ctrlKey: true }));
+        http.expectNone({ method: 'PATCH', url: '/api/realtime-agent-definitions/7/' });
+
+        voiceOptions(host)
+            .find((option) => option.querySelector('.dropdown-item__name')!.textContent!.trim() === 'Default')!
+            .click();
+        fixture.detectChanges();
+
+        expect(host.querySelector('[role="alert"]')).toBeNull();
+        expect(saveButton().disabled).toBe(false);
+        clickButton(host, 'Save');
+        expect(savedVoice()).toBe('');
+    });
+});

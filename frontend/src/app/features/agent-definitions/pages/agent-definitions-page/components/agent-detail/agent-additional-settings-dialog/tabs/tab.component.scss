@@ -45,6 +45,15 @@
     margin-bottom: 1rem;
 }
 
+.voice-note {
+    margin: 0.5rem 0 0;
+    color: var(--color-ks-transparent-text-60);
+
+    &--error {
+        color: var(--color-error);
+    }
+}
+
 .lock-notice {
     display: flex;
     align-items: center;

@@ -29,6 +29,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ReadOnlyModelViewSet
+from src.shared.realtime_voices import load_realtime_voices
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
 from tables.services.secrets import secret_resolver
@@ -419,29 +420,17 @@ class ConversationRecordingViewSet(
         serializer.save(file_size=file.size, audio_format="wav")
 
 
-def _load_realtime_voices() -> dict:
-    import json
-    from pathlib import Path
-
-    path = Path(__file__).parent / "static" / "realtime_voices.json"
-    with path.open(encoding="utf-8") as f:
-        return json.load(f)
-
-
-_REALTIME_VOICES = _load_realtime_voices()
-
-
 class RealtimeVoicesView(generics.GenericAPIView):
-    """Return static list of available voices per realtime provider."""
+    """Return the voice catalog per realtime provider (`src/shared/realtime_voices.json`)."""
 
-    # Response body is a static constant (loaded from realtime_voices.json
-    # at import time) — no DB access, no queryset to scope.
+    # The response is the shared catalog, the same for every organization: no DB
+    # access, no queryset to scope.
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.VOICE
     action = "retrieve"
 
     def get(self, request, *args, **kwargs):
-        return Response(_REALTIME_VOICES)
+        return Response(load_realtime_voices())
 
 
 class InitRealtimeAPIView(APIView):

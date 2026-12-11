@@ -8,9 +8,16 @@ import {
     SelectItem,
     VoiceSelectorComponent,
 } from '@shared/components';
-import { RealtimeVoice } from '@shared/services';
+import { RealtimeVoice, RealtimeVoicesMap } from '@shared/services';
 
 export type RealtimeProvider = 'openai' | 'elevenlabs' | 'gemini';
+
+/** The voice providers, in the order the picker shows them. */
+export const REALTIME_PROVIDERS: SelectItem<RealtimeProvider>[] = [
+    { value: 'openai', name: 'OpenAI' },
+    { value: 'elevenlabs', name: 'ElevenLabs' },
+    { value: 'gemini', name: 'Gemini' },
+];
 
 @Component({
     selector: 'app-voice-tab',
@@ -32,20 +39,21 @@ export class VoiceTabComponent {
     openaiConfigItems = input<SelectItem[]>([]);
     elevenLabsConfigItems = input<SelectItem[]>([]);
     geminiConfigItems = input<SelectItem[]>([]);
-    voicesMap = input.required<Record<string, RealtimeVoice[]>>();
+    /** The voice catalog by provider; null until it loads. */
+    voicesMap = input.required<Partial<RealtimeVoicesMap> | null>();
+    /** The voice catalog could not be loaded. */
+    voicesError = input(false);
+    /** Why the selected voice cannot be saved, shown under the picker; null when it can. */
+    unofferedVoiceMessage = input<string | null>(null);
 
     providerChange = output<RealtimeProvider>();
 
-    readonly providers: SelectItem<RealtimeProvider>[] = [
-        { value: 'openai', name: 'OpenAI' },
-        { value: 'elevenlabs', name: 'ElevenLabs' },
-        { value: 'gemini', name: 'Gemini' },
-    ];
+    readonly providers = REALTIME_PROVIDERS;
 
     availableVoices = computed<RealtimeVoice[]>(() => {
         const provider = this.activeProvider();
         if (!provider || provider === 'elevenlabs') return [];
-        return this.voicesMap()[provider] ?? [];
+        return this.voicesMap()?.[provider] ?? [];
     });
 
     onProviderSelect(provider: unknown): void {

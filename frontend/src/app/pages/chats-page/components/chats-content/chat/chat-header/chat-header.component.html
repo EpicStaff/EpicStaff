@@ -3,15 +3,8 @@
         <div class="agent-info">
             <div>
                 <h3>{{ vm.title }}</h3>
-                @if (vm.modelName) {
-                    <div class="model-info">
-                        {{ vm.modelName }}
-                        @if (vm.customName) {
-                            ({{ vm.customName }})
-                        }
-                    </div>
-                } @else {
-                    <div class="model-info">Realtime Model not specified</div>
+                @if (vm.caption) {
+                    <div class="model-info">{{ vm.caption }}</div>
                 }
             </div>
             @if (consoleService.isConversationConnected()) {
