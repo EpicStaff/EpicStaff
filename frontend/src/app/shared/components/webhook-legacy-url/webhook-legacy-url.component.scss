@@ -89,3 +89,44 @@
         word-break: break-word;
     }
 }
+
+.legacy-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 4px 8px 4px 12px;
+    margin-bottom: 8px;
+    border-left: 2px solid var(--color-warning);
+    border-radius: 4px;
+    background: var(--color-warning-background);
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+
+    &__icon {
+        flex-shrink: 0;
+        font-size: 0.875rem;
+        color: var(--color-warning);
+    }
+
+    &__label {
+        flex-shrink: 0;
+        white-space: nowrap;
+        color: var(--color-warning);
+    }
+
+    &__value {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        color: var(--color-text-secondary);
+    }
+
+    &__stop {
+        flex-shrink: 0;
+        margin-left: auto;
+    }
+}
