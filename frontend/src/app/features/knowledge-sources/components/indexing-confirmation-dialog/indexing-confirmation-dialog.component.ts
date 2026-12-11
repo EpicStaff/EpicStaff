@@ -1,6 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { NgTemplateOutlet } from '@angular/common';
-import { Component, computed, inject, Signal, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, Signal, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import {
@@ -13,6 +13,8 @@ import {
 import { EnterSubmitDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { catchError, map, Observable, of } from 'rxjs';
 
+import { CreateKnowledgeTourActions } from '../../../create-knowledge-tour/create-knowledge-tour-actions.service';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import {
     ALREADY_INDEXED_MESSAGE,
     IndexingEstimateView,
@@ -114,6 +116,14 @@ export class IndexingConfirmationDialogComponent {
     protected readonly intro: IntroPart[] = buildIntro(this.data);
 
     private readonly dialogRef = inject<DialogRef<ConfirmationResult>>(DialogRef);
+
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
+
+    constructor() {
+        const tourActions = inject(CreateKnowledgeTourActions);
+        const unregister = tourActions.registerConfirmIndexingDialog(() => this.dialogRef.close('close'));
+        inject(DestroyRef).onDestroy(unregister);
+    }
 
     protected isExpanded(kind: FileGroupKind): boolean {
         return this.expandedLists().has(kind);

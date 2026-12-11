@@ -40,6 +40,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ListPreferencesService } from '../../../../services/list-preferences.service';
 import { ListSortMemoryService } from '../../../../services/list-sort-memory.service';
 import { isUsableCondition } from '../../../audit/models/audit-filter.models';
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../create-tool-tour/create-tool-tour-anchors';
 import { EMPTY_TOOLS_FILTER, ToolSortOrder } from '../../models/tool-filter.model';
 import { ToolFilterPresetsApiService } from '../../services/tool-filter-presets-api.service';
 import { ToolsLabelsStorageService } from '../../services/tools-labels-storage.service';
@@ -520,4 +521,5 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
 
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+    protected readonly createToolTourAnchors = CREATE_TOOL_TOUR_ANCHORS;
 }

@@ -18,7 +18,13 @@ import { TOUR_ANCHOR_ATTRIBUTE } from '../model/tour-anchor';
 import { TOUR_PROGRESS_STORE, TourProgressStore } from '../progress/tour-progress-store';
 import { TourDefinitionFactory } from '../registry/guided-tour-registry.service';
 import { provideGuidedTours } from '../registry/provide-guided-tours';
-import { TOUR_RENDERER_LOADER, TourIntent, TourRenderer, TourStepView } from '../renderer/tour-renderer';
+import {
+    TOUR_RENDERER_LOADER,
+    TourIntent,
+    TourRenderer,
+    TourStepButtons,
+    TourStepView,
+} from '../renderer/tour-renderer';
 
 /** Stands in for the renderer: keeps what it was asked to show, and lets a spec act on the popover as the user. */
 export class FakeTourRenderer implements TourRenderer {
@@ -46,6 +52,17 @@ export class FakeTourRenderer implements TourRenderer {
         if (!this.isDisposed) {
             this.isPending = isPending;
         }
+    }
+
+    setButtons(buttons: TourStepButtons): void {
+        if (this.isDisposed) {
+            return;
+        }
+        const current = this.views.at(-1);
+        if (!current) {
+            return;
+        }
+        this.views[this.views.length - 1] = { ...current, buttons };
     }
 
     dispose(): void {

@@ -8,13 +8,27 @@ import { TourContent, TourFloatingPosition, TourSide } from '../model/tour-conte
  * shows; the tour alone decides what it means (Escape ends a tour only if the tour allows it and the step shows the
  * close button; Next and Back do nothing while the step is pending).
  */
-export type TourIntent = 'next' | 'back' | 'skip' | 'close' | 'escape';
+export type TourIntent = 'next' | 'back' | 'skip' | 'skip-to' | 'close' | 'escape';
 
 /** A label shows the button; `false` hides it. */
 export interface TourStepButtons {
     readonly next: string | false;
+    /**
+     * Whether pressing Next on this step proxies a click onto the step's target instead of asking the engine to
+     * advance. The renderer draws Next the same either way; only the engine reads this on the Next intent.
+     */
+    readonly nextProxiesTarget: boolean;
+    /**
+     * When true, Next renders disabled; the engine ignores a Next intent while on screen (same policy as while the
+     * step is not shown). Computed from the definition's `enabledWhen` when the step shows.
+     */
+    readonly nextDisabled: boolean;
     readonly back: string | false;
     readonly skip: string | false;
+    /** Label of the skip-to button, which jumps the tour forward to a specific step; `false` hides it. */
+    readonly skipTo: string | false;
+    /** Whether the skipTo button is the popover's primary action (per step config). */
+    readonly skipToPrimary: boolean;
     readonly close: boolean;
 }
 
@@ -33,6 +47,12 @@ export interface TourStepView {
     readonly floating: TourFloatingPosition;
     readonly buttons: TourStepButtons;
     readonly progress: TourProgress | null;
+    /**
+     * Whether a click on the target during this step reaches the target. When false, the dim and the in-pane shield
+     * cover the hole too, swallowing clicks on the target the same as clicks elsewhere; the spotlight outline still
+     * shows what the step is pointing at. Mirrors TourTarget.interactive; always true when there is no target.
+     */
+    readonly targetInteractive: boolean;
 }
 
 /**
@@ -50,6 +70,11 @@ export interface TourRenderer {
      * target, or for a dialog to close). Next and Back then do nothing, and must look like it.
      */
     setPending(isPending: boolean): void;
+    /**
+     * Updates the button bar of the step on screen without re-announcing it or re-anchoring the popover. Used by the
+     * engine to reflect a reactive `enabledWhen` predicate turning Next on or off while the step stays put.
+     */
+    setButtons(buttons: TourStepButtons): void;
     /** Removes the tour. Idempotent; a disposed renderer ignores every other call. */
     dispose(): void;
 }

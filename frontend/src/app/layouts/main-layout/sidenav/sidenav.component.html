@@ -177,12 +177,20 @@
                             role="separator"
                         ></li>
                     }
-                    <li
-                        class="sidenav-nav-item"
-                        [attr.data-tour]="item.id === 'agents' ? createAgentTourAnchors.sidenavAgents : null"
-                    >
+                    <li class="sidenav-nav-item">
                         <a
                             class="sidenav-nav-link"
+                            [attr.data-tour]="
+                                item.id === 'agents'
+                                    ? createAgentTourAnchors.sidenavAgents
+                                    : item.id === 'flows'
+                                      ? createFlowTourAnchors.sidenavFlows
+                                      : item.id === 'files'
+                                        ? createKnowledgeTourAnchors.sidenavStorage
+                                        : item.id === 'tools'
+                                          ? createToolTourAnchors.sidenavTools
+                                          : null
+                            "
                             [routerLink]="resolveRouteLink(item)"
                             [class.active]="isItemActive(item)"
                             (click)="item.action ? handleItemClick(item, $event) : null"
@@ -336,12 +344,10 @@
 
         @for (item of bottomNavItems; track item.id) {
             @if (!appContext() && item.isPermitted()) {
-                <li
-                    class="sidenav-nav-item"
-                    [attr.data-tour]="item.id === 'settings' ? quickStartTourAnchors.sidenavSettings : null"
-                >
+                <li class="sidenav-nav-item">
                     <a
                         class="sidenav-nav-link"
+                        [attr.data-tour]="item.id === 'settings' ? quickStartTourAnchors.sidenavSettings : null"
                         [routerLink]="resolveRouteLink(item)"
                         [class.active]="isItemActive(item)"
                         (click)="handleItemClick(item, $event)"

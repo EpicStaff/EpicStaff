@@ -39,6 +39,7 @@ import { CanComponentDeactivate } from '../../../../core/guards/unsaved-changes.
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
+import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../create-agent-tour/create-agent-tour-anchors';
 import { StorageItem } from '../../../files/models/storage.models';
 import { StoragePreviewComponent } from '../../../files/pages/files-list-page/components/storage-page/components/storage-preview/storage-preview.component';
@@ -122,6 +123,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     private readonly permissions: PermissionsService = inject(PermissionsService);
     private readonly authorshipDetailsDialog = inject(AuthorshipDetailsDialogService);
     private readonly toast: ToastService = inject(ToastService);
+    private readonly createAgentTourActions = inject(CreateAgentTourActions);
     private readonly destroyRef = inject(DestroyRef);
 
     protected readonly ResourceCode = ResourceCode;
@@ -267,6 +269,14 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
 
     constructor() {
         this.storageFacade.init({ watchRefreshTick: false });
+
+        // Register with the Create Agent tour so starting it abandons any draft the user had opened before — the tour's
+        // `add-agent` step opens a fresh one, and operating on an existing draft would corrupt state (two Name fields,
+        // second Create agent click rejected). A no-op when no draft is open, which is the normal case.
+        const unregisterDraftDiscarder = this.createAgentTourActions.registerDraftDiscarder(() => {
+            if (this.store.isDraftingAgent()) this.store.cancelDraft();
+        });
+        this.destroyRef.onDestroy(unregisterDraftDiscarder);
 
         effect(() => {
             const file = this.storageFacade.selectedFile();

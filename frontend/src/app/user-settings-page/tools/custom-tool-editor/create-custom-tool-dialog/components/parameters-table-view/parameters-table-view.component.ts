@@ -4,6 +4,7 @@ import {
     ChangeDetectionStrategy,
     Component,
     computed,
+    DestroyRef,
     effect,
     inject,
     Injector,
@@ -16,7 +17,10 @@ import {
     viewChildren,
 } from '@angular/core';
 
+import { CreateCustomToolTourActions } from '../../../../../../features/create-tool-tour/create-tool-tour-actions.service';
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../../features/create-tool-tour/create-tool-tour-anchors';
 import { TableRow } from '../../../../../../shared/components/dynamic-table/dynamic-table.models';
+import { SelectItem } from '../../../../../../shared/components/select/select.component';
 import {
     rowDataToVariable,
     ToolVariable,
@@ -63,6 +67,8 @@ export class ParametersTableViewComponent implements OnInit {
     private readonly sectionRefs = viewChildren(VariableSectionComponent);
     private readonly breadcrumb = viewChild.required(VariablesBreadcrumbComponent);
     private readonly injector = inject(Injector);
+    private readonly destroyRef = inject(DestroyRef);
+    private readonly tourActions = inject(CreateCustomToolTourActions);
 
     private readonly userVariables = signal<ToolVariable[]>([]);
     private readonly agentVariables = signal<ToolVariable[]>([]);
@@ -102,6 +108,52 @@ export class ParametersTableViewComponent implements OnInit {
     public readonly currentDrillRows = computed<Record<string, unknown>[]>(() =>
         this.getVariablesAtCurrentDrill().map(variableToRowData)
     );
+
+    /**
+     * `data-tour` anchor on the drilled section's add-row button, exposed to the Create Tool tour. Set only on the
+     * first drill level into the top-level user-input row — the tour's add-child-user-input step targets it. Null
+     * otherwise, so nested drills and other sections keep their default anchor.
+     */
+    public readonly drillAddButtonTourAnchor = computed<string | null>(() => {
+        const stack = this.drillStack();
+        if (stack.length !== 1) return null;
+        if (stack[0].sectionType !== 'user_input') return null;
+        if (stack[0].rowIndex !== 0) return null;
+        return CREATE_TOOL_TOUR_ANCHORS.childUserInputAddButton;
+    });
+
+    /** `data-tour` anchor on the whole breadcrumb nav, set only while drilled one level into the first user-input row. */
+    public readonly breadcrumbNavTourAnchor = computed<string | null>(() => {
+        const stack = this.drillStack();
+        if (stack.length !== 1) return null;
+        if (stack[0].sectionType !== 'user_input') return null;
+        if (stack[0].rowIndex !== 0) return null;
+        return CREATE_TOOL_TOUR_ANCHORS.breadcrumbNav;
+    });
+
+    /**
+     * `data-tour` anchors for the first child row's cells in the drilled-in nested table. Forwarded via
+     * `getCellTourAnchor` to `app-dynamic-table`. Returns null for every other row / column / section / drill level.
+     */
+    readonly firstChildUserInputRowTourAnchor = (row: TableRow, colKey: string, rowIndex: number): string | null => {
+        if (rowIndex !== 0) return null;
+        const stack = this.drillStack();
+        if (stack.length !== 1) return null;
+        if (stack[0].sectionType !== 'user_input') return null;
+        if (stack[0].rowIndex !== 0) return null;
+        switch (colKey) {
+            case 'name':
+                return CREATE_TOOL_TOUR_ANCHORS.childUserInputRowName;
+            case 'default_value':
+                // Only anchored for primitive types — object/array rows render this cell as the "Define fields" nav
+                // button, and the tour doesn't walk into a second drill level.
+                return this.isNavigateCellForFields(row)
+                    ? null
+                    : CREATE_TOOL_TOUR_ANCHORS.childUserInputRowDefaultValue;
+            default:
+                return null;
+        }
+    };
 
     public readonly externalDuplicatesByType = computed<Record<VariableInputType, Map<string, Set<string>>>>(() => {
         const userNames = this.collectNames(this.userVariables());
@@ -154,6 +206,74 @@ export class ParametersTableViewComponent implements OnInit {
             const stack = this.drillStack();
             untracked(() => this.drillStackChange.emit(stack));
         });
+
+        // Register the view-local handlers the Create Tool tour calls from its Back handlers:
+        //   - backToTopLevel un-drills, used as Back from the drilled steps,
+        //   - closeOpenTypeDropdown closes an open Type picker, used as Back from the row-type-pick-object step.
+        // No-op when the tour is inactive — the facade reads these only on demand.
+        const teardown = this.tourActions.register({
+            backToTopLevel: () => this.drillStack.set([]),
+            closeOpenTypeDropdown: () => this.closeOpenTypeDropdownInDom(),
+        });
+        this.destroyRef.onDestroy(teardown);
+    }
+
+    /**
+     * `data-tour` anchors for the first user-input row's cells, so the Create Tool tour can spotlight them one by one.
+     * Returns null for every other row and every other section (and for all cells while drilled in). Bound on the
+     * top-level user-input `app-variable-section` only via `getCellTourAnchor`; drilled-in / nested tables don't set
+     * anchors.
+     */
+    readonly firstUserInputRowTourAnchor = (row: TableRow, colKey: string, rowIndex: number): string | null => {
+        if (rowIndex !== 0) return null;
+        switch (colKey) {
+            case 'name':
+                return CREATE_TOOL_TOUR_ANCHORS.userInputRowName;
+            case 'type':
+                return CREATE_TOOL_TOUR_ANCHORS.userInputRowType;
+            case 'default_value':
+                // Only anchored when the cell is actually the "Define fields" navigate cell (row is object/array).
+                return this.isNavigateCellForFields(row) ? CREATE_TOOL_TOUR_ANCHORS.userInputRowFields : null;
+            case 'description':
+                return CREATE_TOOL_TOUR_ANCHORS.userInputRowDesc;
+            case 'required':
+                return CREATE_TOOL_TOUR_ANCHORS.userInputRowRequired;
+            default:
+                return null;
+        }
+    };
+
+    /**
+     * `data-tour` anchor for the Type cell's dropdown panel on the first user-input row only. Lets the tour advance
+     * when the user opens the picker (the panel sits in a CDK overlay outside the row), and spotlight it as a whole.
+     */
+    readonly firstUserInputRowDropdownTourAnchor = (
+        _row: TableRow,
+        colKey: string,
+        rowIndex: number
+    ): string | null => {
+        if (rowIndex !== 0) return null;
+        return colKey === 'type' ? CREATE_TOOL_TOUR_ANCHORS.userInputRowTypeDropdown : null;
+    };
+
+    /**
+     * `data-tour` anchor for the single 'object' option inside the Type cell's dropdown on the first user-input row.
+     * Every other option, every other cell and every other row returns null, so the tour's shield covers the rest of
+     * the panel and only object stays clickable.
+     */
+    readonly firstUserInputRowOptionTourAnchor = (
+        _row: TableRow,
+        colKey: string,
+        item: SelectItem,
+        rowIndex: number
+    ): string | null => {
+        if (rowIndex !== 0 || colKey !== 'type') return null;
+        return item.value === 'object' ? CREATE_TOOL_TOUR_ANCHORS.userInputRowTypeObject : null;
+    };
+
+    private isNavigateCellForFields(row: TableRow): boolean {
+        const t = row.data['type'];
+        return t === 'object' || t === 'array';
     }
 
     getSectionInitialRows(type: VariableInputType): Record<string, unknown>[] {
@@ -379,6 +499,22 @@ export class ParametersTableViewComponent implements OnInit {
         const result = new Set<string>(a);
         for (const v of b) result.add(v);
         return result;
+    }
+
+    /**
+     * Closes an open Type dropdown on a user-input row by clicking the CDK overlay's transparent backdrop (the backdrop
+     * the select installs to catch outside-clicks). The dropdown anchor sits inside a CDK overlay pane outside this
+     * component's view, so we reach it via the document. No-op when no dropdown is open.
+     */
+    private closeOpenTypeDropdownInDom(): void {
+        const panel = document.querySelector<HTMLElement>(
+            `[data-tour="${CREATE_TOOL_TOUR_ANCHORS.userInputRowTypeDropdown}"]`
+        );
+        if (!panel) return;
+        const backdrop = document.querySelector<HTMLElement>(
+            '.cdk-overlay-backdrop.cdk-overlay-transparent-backdrop, .cdk-overlay-backdrop.transparent-backdrop'
+        );
+        backdrop?.click();
     }
 }
 

@@ -1,10 +1,12 @@
 import { Dialog } from '@angular/cdk/dialog';
-import { computed, DestroyRef, inject, Injectable, linkedSignal, NgZone, signal } from '@angular/core';
+import { computed, DestroyRef, inject, Injectable, Injector, linkedSignal, NgZone, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CustomShortcutEntry, ShortcutParams, ShortcutSettings } from '@shared/models';
 import { catchError, concatMap, EMPTY, finalize, fromEvent, Subject } from 'rxjs';
 
+import { GuidedTourService } from '../../core/guided-tour/engine/guided-tour.service';
 import { PLATFORM_IS_MAC } from '../../core/services/platform-is-mac.token';
+import { CREATE_FLOW_TOUR_KEY } from '../../features/create-flow-tour/create-flow-tour.definition';
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { ToastService } from '../../services/notifications';
@@ -90,6 +92,24 @@ export class KeymapService {
     private readonly destroyRef = inject(DestroyRef);
     private readonly dialog = inject(Dialog);
     private readonly permissions = inject(PermissionsService);
+    private readonly injector = inject(Injector);
+
+    /**
+     * Lazily resolved so editor unit tests that do not stand up the guided-tour chain (TOUR_PROGRESS_STORE and the
+     * registry it depends on) stay green: the first keydown pulls the service, and a resolution failure falls back to
+     * "no tour active" and is never retried. `optional: true` only suppresses a missing top-level token — downstream
+     * failures (e.g. TOUR_PROGRESS_STORE unprovided) still throw, so catch them too and leave the injector state alone.
+     */
+    private guidedTourResolution: GuidedTourService | null | undefined = undefined;
+    private get guidedTour(): GuidedTourService | null {
+        if (this.guidedTourResolution !== undefined) return this.guidedTourResolution;
+        try {
+            this.guidedTourResolution = this.injector.get(GuidedTourService, null, { optional: true });
+        } catch {
+            this.guidedTourResolution = null;
+        }
+        return this.guidedTourResolution;
+    }
 
     private readonly pendingSaves = signal(0);
     private lastRowId = 0;
@@ -305,6 +325,9 @@ export class KeymapService {
     }
 
     private dispatch(event: KeyboardEvent): void {
+        if (this.guidedTour?.activeTour()?.key === CREATE_FLOW_TOUR_KEY) {
+            return;
+        }
         const chord = chordFromEvent(event, this.isMac);
         const holder = chord === null ? undefined : this.resolved().holders.get(chord);
         const actionId = holder?.action;

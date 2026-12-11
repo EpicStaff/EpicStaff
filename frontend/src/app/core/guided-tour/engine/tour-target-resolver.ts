@@ -6,33 +6,32 @@ import { TourClickTiming, TourTarget } from '../model/tour-definition';
 
 /**
  * Emits the element marked with `anchor` once it is in the document (now, or after a DOM change), then completes.
- * Event-driven, not polling, and with no timeout of its own. With `skipIfAlreadyPresent`, an anchor already in the DOM
- * at subscription time is ignored — the observable only emits if the anchor is added or appears afresh later. Useful
- * for back-navigation to a step whose advance anchor is still on screen from the forward path.
+ * Event-driven, not polling, and with no timeout of its own.
  */
 export function anchorAppears(
     document: Document,
     anchor: string,
-    options: { skipIfAlreadyPresent?: boolean } = {}
+    options: { skipInitial?: boolean } = {}
 ): Observable<Element> {
     const selector = tourAnchorSelector(anchor);
     return new Observable<Element>((subscriber) => {
-        const found = document.querySelector(selector);
-        if (found) {
-            if (options.skipIfAlreadyPresent) {
-                return undefined;
-            }
-            subscriber.next(found);
+        const initiallyPresent = document.querySelector(selector) !== null;
+        if (!options.skipInitial && initiallyPresent) {
+            subscriber.next(document.querySelector(selector)!);
             subscriber.complete();
             return undefined;
         }
+        let wasPresent = initiallyPresent;
         const observer = new MutationObserver(() => {
             const element = document.querySelector(selector);
-            if (element) {
+            const isPresent = element !== null;
+            if (isPresent && !wasPresent) {
                 observer.disconnect();
-                subscriber.next(element);
+                subscriber.next(element!);
                 subscriber.complete();
+                return;
             }
+            wasPresent = isPresent;
         });
         // Attributes too: a template may bind the anchor onto an element that is already there.
         observer.observe(document.documentElement, {

@@ -25,7 +25,10 @@
                 (exportConfirmed)="exportSelected()"
             />
         </div>
-        <div class="collections-sidebar__items">
+        <div
+            class="collections-sidebar__items"
+            [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.collectionListItems"
+        >
             @for (collection of filteredCollections(); track collection.collection_id) {
                 <app-collection
                     class="collections-sidebar__item"

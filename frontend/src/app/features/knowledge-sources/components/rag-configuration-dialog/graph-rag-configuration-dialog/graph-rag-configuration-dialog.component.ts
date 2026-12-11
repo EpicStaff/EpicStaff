@@ -54,7 +54,7 @@ export class GraphRagConfigurationDialog extends RagConfigurationDialogComponent
         () => this.isPreparingIndexing() || (!this.docConfigIds().length && !this.hasUnsavedChanges())
     );
     runButtonLabel = computed(() => {
-        return this.ragConfiguration()?.indexMode() === 'total_reindex' ? 'Save & Re-index' : 'Save & Run Index';
+        return this.ragConfiguration()?.indexMode() === 'total_reindex' ? 'Reindex selected' : 'Index selected';
     });
     isIndexing = computed(() => this.collectionsStorage.getRagStatus(this.data.ragId, 'graph') === 'processing');
 

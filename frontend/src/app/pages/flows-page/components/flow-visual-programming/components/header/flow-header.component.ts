@@ -21,6 +21,7 @@ import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
 import { PresentEditor } from 'src/app/features/flows/services/graph-collaboration.ws.service';
 
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../../../../features/create-flow-tour/create-flow-tour-anchors';
 import { FlowRenameDialogComponent } from '../../../../../../features/flows/components/flow-rename-dialog/flow-rename-dialog.component';
 import { GraphDto } from '../../../../../../features/flows/models/graph.model';
 import { LabelsStorageService } from '../../../../../../features/flows/services/labels-storage.service';
@@ -79,6 +80,7 @@ export class FlowHeaderComponent {
     /** Shows Run and Get cURL; their shortcuts check the same requirement. */
     protected readonly canUseFlow = computed(() => this.permissions.meets(FLOW_ACTION_PERMISSIONS.useFlow));
     protected readonly previewBlockedMessages = PREVIEW_BLOCKED_MESSAGES;
+    protected readonly tourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 
     private readonly dialog = inject(CdkDialog);
     private readonly permissions = inject(PermissionsService);

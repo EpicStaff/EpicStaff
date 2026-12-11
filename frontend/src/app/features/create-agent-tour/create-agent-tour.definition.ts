@@ -2,7 +2,9 @@ import { inject } from '@angular/core';
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import type { TourDefinition } from '../../core/guided-tour';
+import { TOUR_PROGRESS_STORE } from '../../core/guided-tour';
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { QUICK_START_TOUR_KEY } from '../quick-start-tour/quick-start-tour.definition';
 import { CreateAgentTourActions } from './create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from './create-agent-tour-anchors';
 
@@ -24,17 +26,20 @@ const TARGET_WAIT_MS = 1500;
 export function createCreateAgentTour(): TourDefinition {
     const permissionsService = inject(PermissionsService);
     const tourActions = inject(CreateAgentTourActions);
+    const tourProgressStore = inject(TOUR_PROGRESS_STORE);
 
     return {
         key: CREATE_AGENT_TOUR_KEY,
-        label: 'Create Your First Agent',
+        label: 'Create Agent',
         icon: 'agents',
         autoStart: 'manual',
-        // The tour opens the Agents page, creates an agent there and edits it.
+        // The tour opens the Agents page, creates an agent there and edits it. Offered only once Quick Start is done,
+        // so the user already has a provider key and default models to pick from when the agent is created.
         isAvailable: () =>
             permissionsService.can(ResourceCode.Agents, ActionCode.Read) &&
             permissionsService.can(ResourceCode.Agents, ActionCode.Create) &&
-            permissionsService.can(ResourceCode.Agents, ActionCode.Update),
+            permissionsService.can(ResourceCode.Agents, ActionCode.Update) &&
+            tourProgressStore.completedTourKeys().has(QUICK_START_TOUR_KEY),
         steps: [
             {
                 id: 'welcome',
@@ -46,6 +51,11 @@ export function createCreateAgentTour(): TourDefinition {
                         'We’ll create one together and set it up step by step.',
                     ],
                 },
+                // If the user had already clicked Create agent and had an unsaved draft open, drop it so `add-agent`
+                // starts from a clean Agents page — otherwise its target would already be present and clicking Next
+                // would open a second Name field on top of the first. A no-op when the Agents page isn't mounted or
+                // has no draft (the normal case).
+                onEnter: () => tourActions.discardDraftAgent(),
                 buttons: { next: 'Get started', skip: 'Skip' },
             },
             {
@@ -67,8 +77,10 @@ export function createCreateAgentTour(): TourDefinition {
                     title: 'Create an agent',
                     body: ['Click Create agent, or press Next, to start a new one.'],
                 },
-                // The click opens the draft; the next step waits for its name field. Pressing Next synthesizes the
-                // same click on the Create agent button via the engine's target-click Next support.
+                // The click opens the draft; the next step waits for its name field. Pressing Next proxies the same
+                // click on the Create agent button (`clicksTarget`), so tour-side Next and a click on the real button
+                // behave identically.
+                buttons: { next: { label: 'Next', clicksTarget: true } },
                 advance: { kind: 'target-click', timing: 'after-target' },
                 // From here on every step points inside the Agents page.
                 routeScope: AGENTS_URL,
@@ -83,20 +95,23 @@ export function createCreateAgentTour(): TourDefinition {
                         'Type a name, then press Enter, click outside the field, or press Next. The agent is created right away. There is no Save button.',
                     ],
                 },
-                buttons: { next: 'Next', back: false },
                 // Leaving the field only starts the request: the step moves on when the created agent's editor
                 // renders, so a failed create leaves the user here to fix the name and try again. Next blurs the field
-                // via the facade, which triggers the same autosave as a click outside — an empty name shows the required
-                // error without creating, and the step stays until the user types one.
-                // `skipIfAlreadyPresent`: on back-navigation from the model step the `createdAgent` anchor is already
-                // on the page, which would otherwise bounce the user straight forward. Paired with the engine's
-                // "Next falls through to moveOn when the advance is already satisfied" rule.
-                advance: {
-                    kind: 'anchor-appears',
-                    anchor: CREATE_AGENT_TOUR_ANCHORS.createdAgent,
-                    skipIfAlreadyPresent: true,
+                // via the facade, which triggers the same autosave as a click outside. The agent detail cancels
+                // autosave while the name is empty or a duplicate — its inline error explains why — so the step stays
+                // on screen until the user types a usable name. The Next button is gated on the same predicate so a
+                // user can tell up front that pressing it would do nothing.
+                // Back-navigation from the model step re-enters with the `createdAgent` anchor still on the page; the
+                // engine's `enteredViaBack` auto-skips that already-present match, so no explicit flag is needed here.
+                buttons: {
+                    next: {
+                        label: 'Next',
+                        onPress: () => tourActions.blurAgentNameInput(),
+                        enabledWhen: () => tourActions.canCreateAgent(),
+                    },
+                    back: false,
                 },
-                beforeAdvance: () => tourActions.blurAgentNameInput(),
+                advance: { kind: 'anchor-appears', anchor: CREATE_AGENT_TOUR_ANCHORS.createdAgent },
                 routeScope: AGENTS_URL,
                 showProgress: true,
             },

@@ -22,6 +22,7 @@ import { AppSvgIconComponent, AuthorshipDetailsDialogService } from '@shared/com
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
 
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../../features/create-flow-tour/create-flow-tour-anchors';
 import { ToastService } from '../../../../services/notifications';
 import { NODE_DIFF_BADGES } from '../../../core/constants/node-diff-badges';
 import { COMPACT_HEADER_NODE_TYPES, PANEL_COMPONENT_MAP } from '../../../core/enums/node-panel.map';
@@ -88,8 +89,10 @@ interface PanelInstanceView {
                 class="node-panel"
                 data-test="node-panel"
                 [attr.aria-label]="nodeNameToDisplay() || 'Node panel'"
+                [attr.data-tour]="createFlowTourAnchors.nodeSettingsPanel"
                 [class.shake-attention]="isShaking()"
                 [class.expanded]="isExpanded()"
+                [class.tour-read-only]="readOnly()"
                 (keydown.escape)="onPanelEscape($event)"
             >
                 <header
@@ -169,6 +172,7 @@ interface PanelInstanceView {
                                 #closeButton
                                 type="button"
                                 class="close-btn"
+                                [attr.data-tour]="createFlowTourAnchors.nodeSettingsClose"
                                 aria-label="Close"
                                 matTooltip="Close"
                                 matTooltipPosition="below"
@@ -241,8 +245,16 @@ interface PanelInstanceView {
 export class NodePanelShellComponent {
     public readonly node = input<NodeModel | null>(null);
     public readonly currentFlowId = input<number | null>(null);
+    /**
+     * When true, the panel is shown but non-interactive — hover and clicks on its body do nothing. The Create Flow
+     * tour's `node-settings-fields` step and its four field-specific sub-steps turn this on so the user cannot edit
+     * or close the panel mid-walkthrough. Normal use leaves it false.
+     */
+    public readonly readOnly = input<boolean>(false);
     public readonly save = output<NodeModel>();
     public readonly autosave = output<NodeModel>();
+
+    protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 
     public readonly panelComponent = computed(() => {
         const node = this.node();

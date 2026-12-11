@@ -56,11 +56,17 @@ export interface TourStep {
     readonly back?: TourBack;
     readonly buttons?: TourButtons;
     /**
-     * Side effect the step runs when the user presses Next, before the default advance behavior kicks in. Lets a step
-     * trigger an action that the declared `advance` then observes — e.g. blurring a form field so the request it starts
-     * eventually produces the `anchor-appears` anchor. A thrown error ends the run as stopped.
+     * Synchronous, idempotent. Called by the engine when the step becomes the current step. Use sparingly — e.g.
+     * toggle a "tour mode" flag on a store so a feature changes its behavior while the step is up. A throw ends the
+     * run.
      */
-    readonly beforeAdvance?: () => void;
+    readonly onEnter?: () => void;
+    /**
+     * Synchronous, idempotent. Called by the engine when the step leaves the current step. Use sparingly — e.g.
+     * toggle a "tour mode" flag on a store so a feature changes its behavior while the step is up. A throw ends the
+     * run.
+     */
+    readonly onLeave?: () => void;
     /**
      * While this step is current, a navigation that ends anywhere but this URL ends the tour as skipped. Only the path
      * counts: query parameters and the fragment may change.
@@ -89,6 +95,10 @@ export interface TourTarget {
      * it. Default 0: looked up once, when the step starts.
      */
     readonly waitMs?: number;
+    /**
+     * Whether the user can interact with the target during this step. Default true.
+     */
+    readonly interactive?: boolean;
 }
 
 /**
@@ -110,18 +120,36 @@ export type TourClickTiming = 'after-target' | 'before-target';
  */
 export type TourAdvance =
     | { readonly kind: 'next' }
-    | { readonly kind: 'target-click'; readonly timing: TourClickTiming }
+    | {
+          readonly kind: 'target-click';
+          readonly timing: TourClickTiming;
+          /**
+           * Anchor to watch for clicks. Defaults to the step's own `target.anchor`. Set when the step spotlights a
+           * container but only a specific child inside it should advance — e.g. a dialog highlighted as a whole whose
+           * one button is the real "go" action; without this override, clicks on the dialog's text would also advance.
+           */
+          readonly anchor?: string;
+      }
     | {
           readonly kind: 'anchor-appears';
           readonly anchor: string;
           /**
-           * On entry, if the anchor is already in the DOM, ignore it and only emit on a later appearance. Paired with
-           * a Next button that falls through to plain moveOn, this lets a user back-navigate to a step whose advance
-           * anchor hasn't gone away without being bounced forward on arrival.
+           * Only treat the anchor as appearing when it goes from absent to present after the step shows. Default false,
+           * which also fires if the anchor is already in the document when the step starts — right for "if it's already
+           * done, skip this step". Set to true for steps the tour wants to stand on even when the condition is already
+           * met from an earlier visit or from state the user brought in (the user then advances by pressing Next, or by
+           * taking the action a second time).
            */
-          readonly skipIfAlreadyPresent?: boolean;
+          readonly requireTransition?: boolean;
       }
-    | TourNavigationAdvance;
+    | TourNavigationAdvance
+    /**
+     * Resolves to a step id when the user presses tour-side Next; the engine then jumps to that step. Validates the id
+     * exists in the tour. Use for conditional branching (e.g. skip a step when state makes it redundant). `resolve()`
+     * must be synchronous and read only app-level state, never the DOM. If it throws or returns an unknown id, the run
+     * fails.
+     */
+    | { readonly kind: 'goto'; readonly resolve: () => string };
 
 /**
  * Takes the user to `url`, and moves on once the router has settled there. Next starts the navigation; with
@@ -145,16 +173,59 @@ export interface TourNavigationAdvance {
 export interface TourBack {
     /** The id of the step Back goes to, e.g. past a step whose dropdown has closed in the meantime. */
     readonly toStep: string;
+    /**
+     * Synchronous side effect run before the Back jump; e.g. close a confirmation dialog the current step pointed
+     * into. A throw ends the run, consistent with other hook failures.
+     */
+    readonly onPress?: () => void;
 }
+
+/** The step-level Next button spec. See {@link TourButtons.next}. */
+export type TourButtonNext =
+    | string
+    | false
+    | { readonly label: string; readonly clicksTarget: true }
+    | { readonly label: string; readonly enabledWhen: () => boolean }
+    | { readonly label: string; readonly onPress: () => void; readonly enabledWhen?: () => boolean };
 
 /** A label shows a button, `false` hides it; leaving one out keeps its default. */
 export interface TourButtons {
-    /** Default `Next`, and `Finish` on the last step, where it finishes the tour. */
-    readonly next?: string | false;
+    /**
+     * Default `Next`, and `Finish` on the last step, where it finishes the tour. When `clicksTarget` is set, pressing
+     * Next programmatically clicks the step's target element instead of asking the engine to advance; the step's own
+     * `advance` then fires normally. Lets tour-side Next and a click on the real button in the UI behave identically.
+     * Requires `target`. When `enabledWhen` is set, Next is shown but disabled until the predicate turns true. The
+     * predicate is called synchronously when the step shows and reads app-level state, never the DOM; a throw fails
+     * the run through the usual guarded path. Typically paired with `target-click` or `anchor-appears` so the
+     * selection itself advances — the enabled Next is never actually pressed, just a visual affordance.
+     *
+     * When `onPress` is set, pressing Next runs the side effect first, then advances via the step's own `advance`.
+     * The handler is synchronous (a throw fails the run); use it for one-shot cleanups the step bundles into its
+     * Next press (e.g. drop invalid rows before moving on). May be combined with `enabledWhen` to gate the press
+     * on a reactive predicate — useful when `onPress` triggers a user-visible action (e.g. submitting a form) that
+     * must not fire until the inputs are valid.
+     *
+     * A function form resolves the spec when the step shows — the renderer sees the resolved label/variant and stays
+     * static for that showing. Use for state-dependent labels (e.g. "Next" vs "Remove invalid files"). The resolver
+     * is synchronous, reads app-level state only, and a throw fails the run.
+     */
+    readonly next?: TourButtonNext | (() => TourButtonNext);
     /** Default `Back`. Never shown on the first step. */
     readonly back?: string | false;
     /** Ends the tour as skipped. Hidden by default. */
     readonly skip?: string | false;
+    /**
+     * A button that jumps the tour forward to a specific step id, optionally running a synchronous side effect first
+     * (e.g. close a dialog the step pointed into). Different from `skip`, which ends the tour. `toStep` must exist in
+     * the tour. `onPress` runs before the jump; a throw ends the run, consistent with other hook failures.
+     */
+    readonly skipTo?: {
+        readonly label: string;
+        readonly toStep: string;
+        readonly onPress?: () => void;
+        /** Renders as the popover's primary action instead of the default ghost. Use on steps where the main popover CTA is to skip. */
+        readonly primary?: boolean;
+    };
     /** The close button, which ends the tour as skipped. Shown by default. */
     readonly close?: boolean;
 }
