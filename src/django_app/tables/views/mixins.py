@@ -131,8 +131,8 @@ class BulkDeleteActionMixin:
     OpenAPI schema is attached on each concrete ViewSet with
     `@extend_schema_view`, not here.
 
-    Must come **before** `RecycleBinActionsMixin` in a viewset's bases:
-    `RecycleBinActionsMixin.perform_destroy` does not call `super()`, so the
+    Must come **before** `RecycleBinActionsMixin` (or `RecycleBinDestroyMixin`) in a
+    viewset's bases: their `perform_destroy` does not call `super()`, so the
     other order silently drops the `in_use_restricted` guard on single DELETE.
 
     Single `DELETE` runs the same usage rule as bulk, so a caller cannot bypass a

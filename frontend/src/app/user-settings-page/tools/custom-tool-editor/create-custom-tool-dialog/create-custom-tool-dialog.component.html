@@ -388,6 +388,7 @@
                                     <app-json-editor
                                         [showHeader]="false"
                                         [editorOptions]="jsonEditorOptions()"
+                                        [followsEditorPreferences]="true"
                                         [fullHeight]="true"
                                         [jsonSchema]="toolVariablesSchema"
                                         [extraValidate]="objectDefaultMarkers"
@@ -491,6 +492,7 @@
                             <app-json-editor
                                 [showHeader]="false"
                                 [editorOptions]="jsonEditorOptions()"
+                                [followsEditorPreferences]="true"
                                 [jsonData]="form.controls.variablesJson.value"
                                 [fullHeight]="true"
                                 [jsonSchema]="toolVariablesSchema"

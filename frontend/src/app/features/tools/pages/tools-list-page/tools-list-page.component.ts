@@ -33,15 +33,20 @@ import {
 } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { LABELS_STORE, SidebarWidthOptions, SidebarWidthService } from '@shared/services';
-import { filter } from 'rxjs/operators';
+import { of } from 'rxjs';
+import { catchError, filter } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ListPreferencesService } from '../../../../services/list-preferences.service';
+import { ListSortMemoryService } from '../../../../services/list-sort-memory.service';
 import { isUsableCondition } from '../../../audit/models/audit-filter.models';
 import { CREATE_TOOL_TOUR_ANCHORS } from '../../../create-tool-tour/create-tool-tour-anchors';
 import { EMPTY_TOOLS_FILTER, ToolSortOrder } from '../../models/tool-filter.model';
+import { ToolFilterPresetsApiService } from '../../services/tool-filter-presets-api.service';
 import { ToolsLabelsStorageService } from '../../services/tools-labels-storage.service';
 import { ToolsSearchService } from '../../services/tools-search.service';
 import { ToolsViewStorageService } from '../../services/tools-view-storage.service';
+import { restorePresetState } from '../../utils/tool-filter-preset-body.util';
 import {
     ToolsBulkAction,
     ToolsBulkActionsMenuComponent,
@@ -105,6 +110,7 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
 
     /** Sort orders surfaced by the Sort dropdown (vs filter-side `used_in_*`). */
     private readonly sortDropdownOrders: readonly ToolSortOrder[] = TOOLS_SORT_MENU_ITEMS.map((i) => i.value);
+    private readonly rememberedSortOrders: readonly ToolSortOrder[] = ['default', ...this.sortDropdownOrders];
 
     private readonly bulkTriggerButton = viewChild.required<ElementRef<HTMLButtonElement>>('bulkTriggerButton');
     private readonly filterToggle = viewChild.required<ElementRef<HTMLButtonElement>>('filterToggle');
@@ -121,6 +127,9 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
     private readonly destroyRef = inject(DestroyRef);
     private readonly toolsSearchService = inject(ToolsSearchService);
     private readonly labelsStorage = inject(ToolsLabelsStorageService);
+    private readonly listSortMemory = inject(ListSortMemoryService);
+    private readonly listPreferences = inject(ListPreferencesService);
+    private readonly toolFilterPresetsApi = inject(ToolFilterPresetsApiService);
     public readonly viewState = inject(ToolsViewStorageService);
 
     private readonly noSelectionActions: ToolsBulkAction[] = [
@@ -255,6 +264,9 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
                     this._currentTab.set(nextTab);
                 }
             });
+        const rememberedSort = this.listSortMemory.read('tools', this.rememberedSortOrders);
+        if (rememberedSort !== null) this.viewState.patchFilter({ sortOrder: rememberedSort });
+        if (!this.hasFilter()) this.applyDefaultPreset();
     }
 
     public ngOnDestroy(): void {
@@ -263,6 +275,35 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
         this.viewState.setSelectMode(false);
         this.viewState.clearSelection();
         this.viewState.resetFilter();
+    }
+
+    private hasFilter(): boolean {
+        return this.activeFilterCount() > 0 || this.searchTerm !== '';
+    }
+
+    /**
+     * Applies the filter of the user's default preset as a pick in the presets panel does, but keeps the sort in effect
+     * when the response lands (remembered, or picked meanwhile): the sort the user chose always wins. A preset that is
+     * gone (deleted) or a failed lookup changes nothing, and neither does a response that lands after the user set a
+     * filter.
+     */
+    private applyDefaultPreset(): void {
+        const presetId = this.listPreferences.defaultPresetId('tools');
+        if (presetId === null) return;
+        this.toolFilterPresetsApi
+            .getPresets()
+            .pipe(
+                catchError(() => of([])),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe((presets) => {
+                const preset = presets.find((candidate) => candidate.id === presetId);
+                if (preset === undefined || this.hasFilter()) return;
+                this.viewState.patchFilter({
+                    ...restorePresetState(preset.filter_body),
+                    sortOrder: this.viewState.filter().sortOrder,
+                });
+            });
     }
 
     private readTabFromUrl(): 'custom' | 'mcp' | null {
@@ -320,6 +361,7 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
         this.closeSortMenu();
         // Re-selecting the active sort toggles back to default.
         const next = this.viewState.filter().sortOrder === sort ? 'default' : sort;
+        this.listSortMemory.write('tools', next);
         this.viewState.patchFilter({ sortOrder: next });
     }
 

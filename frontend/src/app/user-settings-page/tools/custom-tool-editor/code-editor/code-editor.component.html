@@ -69,24 +69,41 @@
                     size="1.2rem"
                     class="python-icon"
                 ></app-svg-icon>
-                Python3 <span class="entrypoint-main"> (entrypoint "main")</span>
+                @if (headerTitle(); as title) {
+                    <span class="editor-title__text">
+                        <span [attr.id]="headerTitleId()">{{ title }}</span>
+                        @if (headerHint(); as hint) {
+                            <span
+                                class="editor-hint"
+                                [attr.id]="headerHintId()"
+                                >{{ hint }}</span
+                            >
+                        }
+                    </span>
+                } @else {
+                    Python3 <span class="entrypoint-main"> (entrypoint "main")</span>
+                }
             </span>
         </div>
         <div class="right-section">
-            <app-icon-button
-                icon="copy"
-                size="2rem"
-                ariaLabel="Copy code"
-                (onClick)="copyCode()"
-            ></app-icon-button>
-            @if (allowExpand()) {
+            @if (ownHeaderActions()) {
                 <app-icon-button
-                    icon="editor-expand"
+                    icon="copy"
                     size="2rem"
-                    [ariaLabel]="expandLabel()"
-                    (onClick)="onExpand()"
+                    ariaLabel="Copy code"
+                    (onClick)="copyCode()"
                 ></app-icon-button>
+                @if (allowExpand()) {
+                    <app-icon-button
+                        icon="editor-expand"
+                        size="2rem"
+                        [ariaLabel]="expandLabel()"
+                        (onClick)="onExpand()"
+                    ></app-icon-button>
+                }
             }
+            <!-- A host's own buttons (the settings page draws Copy, Expand and Reset alike). -->
+            <ng-content select="[editorHeaderActions]" />
         </div>
     </div>
 }

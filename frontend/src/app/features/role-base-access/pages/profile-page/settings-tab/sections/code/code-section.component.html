@@ -1,0 +1,117 @@
+<app-settings-section
+    heading="Code"
+    description="What new Python nodes start with (each node can still change it), and how code editors show code."
+>
+    <ng-container ngProjectAs="[settingsSectionActions]">
+        <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
+        <app-button
+            type="outline-secondary"
+            leftIcon="refresh"
+            [style.visibility]="hasOverrides() ? null : 'hidden'"
+            (click)="confirmReset()"
+            >Reset to defaults</app-button
+        >
+    </ng-container>
+
+    <!-- Collapsed, the template's editor sits under its label, across the column. Expanded, it takes the right half at
+         the full height of the page, beside the other settings. One editor either way, so the text being typed stays. -->
+    <div
+        class="code-section__layout"
+        [class.code-section__layout--expanded]="isTemplateExpanded()"
+    >
+        <!-- The editor's header names the template and says what it is for; its Reset sits there with Copy and Expand,
+             so the editor reaches the end of the row. -->
+        <div
+            class="python-template__field"
+            role="group"
+            [attr.aria-labelledby]="templateLabelId"
+            [attr.aria-describedby]="templateDescribedBy()"
+            [attr.aria-invalid]="templateTooLong()"
+            #templateField
+        >
+            <!-- Expanded: drag it to share the width between the settings and the editor, as in a node panel. -->
+            @if (isTemplateExpanded()) {
+                <app-column-resize-divider
+                    ariaLabel="Resize settings and code editor columns"
+                    [column]="hostElement"
+                    [opposite]="templateField"
+                    [(width)]="settingsColumnWidth.width"
+                    [defaultWidth]="settingsColumnWidth.defaultWidth"
+                    [minWidth]="440"
+                    [minOppositeWidth]="360"
+                />
+            }
+            @if (code().python_template === null) {
+                <span
+                    class="visually-hidden"
+                    [id]="templateDefaultNoteId"
+                    >Default</span
+                >
+            }
+            <div class="python-template__pane">
+                <div
+                    class="python-template__editor"
+                    [class.python-template__editor--invalid]="templateTooLong()"
+                >
+                    <app-code-editor
+                        #templateEditor
+                        [pythonCode]="templateText()"
+                        [editorHeight]="isTemplateExpanded() ? null : templateEditorHeight"
+                        [headerTitle]="templateLabel"
+                        [headerHint]="templateHint"
+                        [headerTitleId]="templateLabelId"
+                        [headerHintId]="templateHintId"
+                        [ownHeaderActions]="false"
+                        (pythonCodeChange)="editTemplate($event)"
+                    >
+                        <!-- Copy, Expand and Reset drawn alike: one button, one icon style. -->
+                        <app-activate-button
+                            editorHeaderActions
+                            class="python-template__action"
+                            icon="copy"
+                            tooltip="Copy code"
+                            (triggered)="templateEditor.copyCode()"
+                        />
+                        <app-activate-button
+                            editorHeaderActions
+                            class="python-template__action"
+                            [icon]="isTemplateExpanded() ? 'arrows-minimize' : 'arrows-maximize'"
+                            [tooltip]="isTemplateExpanded() ? 'Collapse editor' : 'Expand editor'"
+                            (triggered)="toggleTemplateExpanded()"
+                        />
+                        <app-activate-button
+                            editorHeaderActions
+                            class="python-template__action"
+                            icon="refresh"
+                            [disabled]="code().python_template === null"
+                            [tooltip]="'Reset ' + templateLabel + ' to default'"
+                            (triggered)="resetTemplate()"
+                        />
+                    </app-code-editor>
+                </div>
+                @if (templateTooLong()) {
+                    <small
+                        class="python-template__error"
+                        role="alert"
+                        [id]="templateErrorId"
+                        >{{ templateLengthError }}</small
+                    >
+                }
+            </div>
+        </div>
+
+        <!-- The editor's own settings right under it. -->
+        <div class="code-section__rows">
+            <app-settings-row
+                [label]="editorFontSize.label"
+                [hint]="editorFontSize.hint"
+            >
+                <app-settings-number-input
+                    [preference]="editorFontSize"
+                    [value]="code().editor_font_size"
+                    (valueChange)="saveEditorFontSize($event)"
+                />
+            </app-settings-row>
+        </div>
+    </div>
+</app-settings-section>

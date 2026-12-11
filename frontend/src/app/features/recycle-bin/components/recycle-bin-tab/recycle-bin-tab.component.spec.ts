@@ -1,8 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal, WritableSignal } from '@angular/core';
+import { Component, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
+import { provideRouter, Router } from '@angular/router';
 import {
     ConfirmationDialogData,
     ConfirmationDialogService,
@@ -22,6 +23,7 @@ import { RecycleBinTabComponent } from './recycle-bin-tab.component';
 
 const API_URL = 'http://api/';
 const FLOWS_BIN = `${API_URL}graphs/recycle-bin/`;
+const VERSIONS_BIN = `${API_URL}flow-versions-bin/recycle-bin/`;
 
 /** The first page of a bin, newest first, plus any other query parameters in the order they are sent. */
 function listUrl(bin: string, query = ''): string {
@@ -41,7 +43,13 @@ const DELETE_SELECTED = '.bin-toolbar__delete-selected button';
 function entry(
     id: number,
     name: string,
-    overrides: { deleted_at?: string; days_left?: number; details?: GetRecycleBinDetailResponse[] } = {}
+    overrides: {
+        deleted_at?: string;
+        days_left?: number;
+        details?: GetRecycleBinDetailResponse[];
+        owner_in_bin?: boolean;
+        owner_id?: number | null;
+    } = {}
 ) {
     return {
         id,
@@ -52,8 +60,27 @@ function entry(
         contents: [] as { name: string; kind: string }[],
         hidden_contents: [] as { kind: string; count: number }[],
         contents_total: 0,
+        contents_counts: [] as { kind: string; count: number }[],
+        owner_in_bin: false,
+        owner_id: null as number | null,
         ...overrides,
     };
+}
+
+/** The ids of the flows the version entries below belong to: one flow per name here. */
+const FLOW_IDS: Record<string, number> = {
+    'Lead Router': 101,
+    Digest: 102,
+    Sync: 103,
+};
+
+/** A flow version's entry: the bin names its flow in the `Flow` detail line and sends its id as `owner_id`. */
+function versionEntry(id: number, name: string, flow: string, ownerInBin = false) {
+    return entry(id, name, {
+        details: [{ label: 'Flow', value: flow, format: 'text' }],
+        owner_in_bin: ownerInBin,
+        owner_id: FLOW_IDS[flow],
+    });
 }
 
 function storageEntry(id: number, path: string) {
@@ -70,6 +97,10 @@ class ResizeObserverStub {
     unobserve(): void {}
     disconnect(): void {}
 }
+
+/** Where the link of a "flow created" toast lands. */
+@Component({ template: '' })
+class FlowPageStub {}
 
 describe('RecycleBinTabComponent', () => {
     let fixture: ComponentFixture<RecycleBinTabComponent>;
@@ -88,6 +119,7 @@ describe('RecycleBinTabComponent', () => {
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
+                provideRouter([{ path: 'flows/:id', component: FlowPageStub }]),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 {
                     provide: PermissionsService,
@@ -115,9 +147,14 @@ describe('RecycleBinTabComponent', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 
     afterEach(() => {
-        httpTesting.verify();
         vi.useRealTimers();
         vi.unstubAllGlobals();
+        try {
+            httpTesting.verify();
+        } finally {
+            // A request a failing test left open must not stop the next test from configuring TestBed.
+            TestBed.resetTestingModule();
+        }
     });
 
     function grant(resource: ResourceCode, ...actions: ActionCode[]): void {
@@ -153,6 +190,22 @@ describe('RecycleBinTabComponent', () => {
 
     function rowNames(element: HTMLElement): string[] {
         return Array.from(element.querySelectorAll('.bin-name-text'), (cell) => cell.textContent?.trim() ?? '');
+    }
+
+    /** The column titles, in order. */
+    function headerTexts(element: HTMLElement): string[] {
+        return Array.from(
+            element.querySelectorAll('.table-header > .table-cell'),
+            (cell) => cell.textContent?.trim() ?? ''
+        );
+    }
+
+    /** What each cell of a row shows, in column order. */
+    function rowTexts(element: HTMLElement, index: number): string[] {
+        return Array.from(
+            element.querySelectorAll('.table-row')[index].querySelectorAll(':scope > .table-cell'),
+            (cell) => cell.textContent?.trim() ?? ''
+        );
     }
 
     function search(term: string): void {
@@ -525,6 +578,201 @@ describe('RecycleBinTabComponent', () => {
         search('flow');
         vi.advanceTimersByTime(300);
         httpTesting.expectOne(listUrl(FLOWS_BIN, '&search=flow')).flush(page([]));
+    });
+
+    describe('Flows tab: nodes and versions apart', () => {
+        /** A flow with 4 nodes of two kinds and 3 versions; the list names one of each. */
+        const REPORT = {
+            ...entry(5, 'Report'),
+            contents: [
+                { name: 'Parse', kind: 'python' },
+                { name: 'Before launch', kind: 'flow_version' },
+            ],
+            contents_total: 7,
+            contents_counts: [
+                { kind: 'task', count: 3 },
+                { kind: 'python', count: 1 },
+                { kind: 'flow_version', count: 3 },
+            ],
+        };
+
+        function contentLists(element: HTMLElement): HTMLElement[] {
+            return Array.from(element.querySelectorAll<HTMLElement>('app-flow-node-list'));
+        }
+
+        function namesIn(list: HTMLElement): string[] {
+            return Array.from(
+                list.querySelectorAll('.flow-node-list__node-name'),
+                (name) => name.textContent?.trim() ?? ''
+            );
+        }
+
+        it('counts the nodes and the versions of each flow in their own columns', () => {
+            grant(ResourceCode.Flows);
+            const element = openFlowsWith([REPORT, entry(6, 'Empty')]);
+
+            expect(headerTexts(element)).toEqual(['Name', 'Nodes', 'Versions', 'Deleted at', 'Days left']);
+            expect(rowTexts(element, 0).slice(1, -2)).toEqual(['4', '3']);
+            expect(rowTexts(element, 1).slice(1, -2)).toEqual(['0', '0']);
+        });
+
+        it('lists the nodes and the versions of an expanded flow apart, and "Show all" loads the row once and fills both', () => {
+            grant(ResourceCode.Flows);
+            const element = openFlowsWith([REPORT]);
+            click(element, 'button.bin-name');
+
+            const moreTexts = (): (string | null)[] =>
+                contentLists(element).map(
+                    (list) => list.querySelector('.flow-node-list__more')?.textContent?.trim() ?? null
+                );
+            expect(contentLists(element).map(namesIn)).toEqual([['Parse'], ['Before launch']]);
+            // Nodes: 4 counted, 1 named; versions: 3 counted, 1 named.
+            expect(moreTexts()).toEqual(['Show all 4', 'Show all 3']);
+
+            click(element, '.flow-node-list__more--action');
+            httpTesting.expectOne(`${API_URL}graphs/5/recycle-bin-contents/`).flush({
+                contents: [
+                    { name: 'Parse', kind: 'python' },
+                    { name: 'Write', kind: 'task' },
+                    { name: 'Send', kind: 'task' },
+                    { name: 'Check', kind: 'task' },
+                    { name: 'Before launch', kind: 'flow_version' },
+                    { name: 'After launch', kind: 'flow_version' },
+                    { name: 'Hotfix', kind: 'flow_version' },
+                ],
+                hidden_contents: [],
+                contents_total: 7,
+            });
+            fixture.detectChanges();
+
+            expect(contentLists(element).map(namesIn)).toEqual([
+                ['Parse', 'Write', 'Send', 'Check'],
+                ['Before launch', 'After launch', 'Hotfix'],
+            ]);
+            expect(moreTexts()).toEqual([null, null]);
+        });
+    });
+
+    describe('Flow versions tab', () => {
+        const VERSIONS_LIST = listUrl(VERSIONS_BIN);
+
+        function openVersionsWith(entries: ReturnType<typeof entry>[]): HTMLElement {
+            grant(ResourceCode.Flows, ActionCode.Create);
+            fixture = TestBed.createComponent(RecycleBinTabComponent);
+            fixture.componentRef.setInput('recycleBinTab', 'flow-versions');
+            fixture.detectChanges();
+            httpTesting.expectOne(VERSIONS_LIST).flush(page(entries));
+            fixture.detectChanges();
+            return fixture.nativeElement as HTMLElement;
+        }
+
+        function selectAll(element: HTMLElement): void {
+            element.querySelector<HTMLInputElement>('.table-header app-checkbox input')!.click();
+            fixture.detectChanges();
+        }
+
+        /** Runs the link of the one success toast and waits for the navigation. */
+        async function followToastLink(): Promise<void> {
+            expect(toast.success).toHaveBeenCalledOnce();
+            const options = toast.success.mock.calls[0][3];
+            expect(options?.action).toBeDefined();
+            options.action.run();
+            await fixture.whenStable();
+        }
+
+        it('restores a version of a live flow straight away, through the version bin', () => {
+            const element = openVersionsWith([versionEntry(8, 'v3 before refactor', 'Lead Router')]);
+
+            click(element, ROW_RESTORE);
+
+            expect(confirm).not.toHaveBeenCalled();
+            const restore = httpTesting.expectOne({ method: 'POST', url: `${VERSIONS_BIN}restore/` });
+            expect(restore.request.body).toEqual({ ids: [8] });
+            restore.flush({
+                restored: [
+                    { id: 8, name: 'v3 before refactor', renamed_from: null, links_restored: true, created_flow: null },
+                ],
+                failed: [],
+            });
+            httpTesting.expectOne(VERSIONS_LIST).flush(page([]));
+        });
+
+        it('asks before a version whose flow is in the recycle bin becomes a new flow, and a cancel restores nothing', () => {
+            confirm.mockReturnValue(of<ConfirmationResult>(false));
+            const element = openVersionsWith([versionEntry(8, 'v3 before refactor', 'Lead Router', true)]);
+
+            click(element, ROW_RESTORE);
+
+            expect(confirm).toHaveBeenCalledOnce();
+            const message = confirm.mock.calls[0][0].message;
+            expect(message).toContain('v3 before refactor');
+            expect(message).toContain('Lead Router');
+            httpTesting.expectNone({ method: 'POST' });
+        });
+
+        it('restores it as a new flow once confirmed, and the toast links to that flow', async () => {
+            const element = openVersionsWith([versionEntry(8, 'v3 before refactor', 'Lead Router', true)]);
+
+            click(element, ROW_RESTORE);
+            const restore = httpTesting.expectOne({ method: 'POST', url: `${VERSIONS_BIN}restore/` });
+            expect(restore.request.body).toEqual({ ids: [8] });
+            restore.flush({
+                restored: [
+                    {
+                        id: 8,
+                        name: 'v3 before refactor',
+                        renamed_from: null,
+                        links_restored: true,
+                        created_flow: { id: 42, name: 'Lead Router from v3 before refactor' },
+                    },
+                ],
+                failed: [],
+            });
+            httpTesting.expectOne(VERSIONS_LIST).flush(page([]));
+
+            expect(toast.success.mock.calls[0][0]).toContain('Lead Router from v3 before refactor');
+            await followToastLink();
+            expect(TestBed.inject(Router).url).toBe('/flows/42');
+        });
+
+        it('asks once for a whole selection with versions of binned flows, then restores them all', () => {
+            const element = openVersionsWith([
+                versionEntry(1, 'v1', 'Lead Router', true),
+                versionEntry(2, 'v2', 'Digest', true),
+                versionEntry(3, 'v3', 'Sync'),
+            ]);
+            selectAll(element);
+
+            click(element, RESTORE_SELECTED);
+
+            expect(confirm).toHaveBeenCalledOnce();
+            const restore = httpTesting.expectOne({ method: 'POST', url: `${VERSIONS_BIN}restore/` });
+            expect(restore.request.body).toEqual({ ids: [1, 2, 3] });
+            restore.flush({ restored: [], failed: [] });
+            httpTesting.expectOne(VERSIONS_LIST).flush(page([]));
+        });
+
+        it('links the bulk toast to the one new flow two versions of the same binned flow created', async () => {
+            const element = openVersionsWith([
+                versionEntry(1, 'v1', 'Lead Router', true),
+                versionEntry(2, 'v2', 'Lead Router', true),
+            ]);
+            selectAll(element);
+
+            click(element, RESTORE_SELECTED);
+            const createdFlow = { id: 42, name: 'Lead Router from v2' };
+            httpTesting.expectOne({ method: 'POST', url: `${VERSIONS_BIN}restore/` }).flush({
+                restored: [
+                    { id: 1, name: 'v1', renamed_from: null, links_restored: true, created_flow: createdFlow },
+                    { id: 2, name: 'v2', renamed_from: null, links_restored: true, created_flow: createdFlow },
+                ],
+                failed: [],
+            });
+            httpTesting.expectOne(VERSIONS_LIST).flush(page([]));
+
+            await followToastLink();
+            expect(TestBed.inject(Router).url).toBe('/flows/42');
+        });
     });
 
     describe('contents the user may not read', () => {

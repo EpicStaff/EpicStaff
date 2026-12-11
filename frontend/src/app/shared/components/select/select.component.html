@@ -223,6 +223,18 @@
                 }
             }
         </div>
+
+        @if (clearLabel(); as clearText) {
+            <div class="selector__footer">
+                <app-button
+                    class="selector__clear"
+                    type="outline-primary"
+                    [disabled]="!hasValue()"
+                    (click)="clear()"
+                    >{{ clearText }}</app-button
+                >
+            </div>
+        }
     </div>
 </ng-template>
 
