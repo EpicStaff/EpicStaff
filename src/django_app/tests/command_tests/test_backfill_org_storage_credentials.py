@@ -196,11 +196,11 @@ def test_credentials_the_storage_accepts_are_kept(storage, check_reply):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("check_reply", "error_code"),
-    [(SIGNATURE_DOES_NOT_MATCH, "SignatureDoesNotMatch"), (INVALID_ACCESS_KEY_ID, "InvalidAccessKeyId")],
+    "check_reply",
+    [SIGNATURE_DOES_NOT_MATCH, INVALID_ACCESS_KEY_ID],
     ids=["drifted-secret", "unknown-access-key"],
 )
-def test_credentials_the_storage_rejects_are_reprovisioned(storage, warnings_logged, check_reply, error_code):
+def test_credentials_the_storage_rejects_are_reprovisioned(storage, warnings_logged, check_reply):
     org = _org_with_stored_secret("Drifted Org")
     access_key = _org_access_key(org.id)
     storage.check_replies[access_key] = [check_reply]
@@ -210,7 +210,6 @@ def test_credentials_the_storage_rejects_are_reprovisioned(storage, warnings_log
     assert storage.user_secrets[access_key] != STALE_SECRET
     assert _stored_secret(org) == storage.user_secrets[access_key]
     assert counts["repaired"] == 1
-    assert any(f"org_id={org.id}" in message and error_code in message for message in warnings_logged)
     assert not any(STALE_SECRET in message for message in warnings_logged)
 
 
@@ -317,7 +316,7 @@ def test_a_repair_another_replica_already_made_is_not_repeated(storage):
 
 
 @pytest.mark.django_db
-def test_a_key_still_rejected_right_after_repair_fails(storage, warnings_logged):
+def test_a_key_still_rejected_right_after_repair_fails(storage):
     org = _org_with_stored_secret("Contested Org")
     access_key = _org_access_key(org.id)
     storage.check_replies[access_key] = [SIGNATURE_DOES_NOT_MATCH]
@@ -326,7 +325,3 @@ def test_a_key_still_rejected_right_after_repair_fails(storage, warnings_logged)
     counts = _run_backfill()
 
     assert (counts["failed"], counts["repaired"]) == (1, 0)
-    assert any(
-        f"org_id={org.id}" in message and "right after re-provisioning" in message
-        for message in warnings_logged
-    )

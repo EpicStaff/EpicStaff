@@ -1,6 +1,10 @@
 import lancedb
 import pyarrow as pa
 import settings
+from domain.errors import EmbeddingError
+from graphrag.config.models.graph_rag_config import GraphRagConfig
+from graphrag_llm.config import ModelConfig
+from graphrag_llm.embedding import create_embedding
 from graphrag_vectors import register_vector_store
 from graphrag_vectors.lancedb import LanceDBVectorStore
 from graphrag_vectors.vector_store_config import VectorStoreConfig
@@ -9,7 +13,6 @@ from graphrag_vectors.vector_store_config import VectorStoreConfig
 def create_vector_store_config(
     rag_id: int,
     subdir: str | None = None,
-    vector_size: int = 1536,
     type: str = "s3_lancedb",
     endpoint: str = settings.STORAGE_ENDPOINT,
     bucket: str = settings.KNOWLEDGE_BUCKET,
@@ -22,12 +25,48 @@ def create_vector_store_config(
         db_uri = f"s3://{bucket}/graphrag/rag_{rag_id}/lancedb"
     return VectorStoreConfig(
         type=type,
-        vector_size=vector_size,
         db_uri=db_uri,
         endpoint=endpoint,
         access_key=access_key,
         secret_key=secret_key,
     )
+
+
+async def match_vector_size_to_embedding_model(
+    config: GraphRagConfig, embedding_model: ModelConfig
+) -> None:
+    """Size the vector store, and each of its index schemas, to the model's vectors.
+
+    LanceDB stores vectors in a fixed-size column, so the size must be known before graphrag
+    creates the tables. It is measured with one embedding call rather than looked up: it
+    depends on the model and on the call arguments (`dimensions` shortens some models'
+    vectors), and litellm's model map neither covers custom models nor knows `dimensions`.
+    The call goes through the model config graphrag indexes with, so the same arguments
+    and credentials apply.
+
+    Raises:
+        EmbeddingError: The probe call failed or returned an empty vector.
+    """
+    client = create_embedding(embedding_model)
+    try:
+        response = await client.embedding_async(input=["a"])
+    except Exception as error:
+        # Provider and model only: the cause can carry the key or connection values.
+        raise EmbeddingError(
+            embedder=type(client).__name__,
+            provider=embedding_model.model_provider,
+            model=embedding_model.model,
+        ) from error
+    vector_size = len(response.first_embedding)
+    if vector_size == 0:
+        raise EmbeddingError(
+            embedder=type(client).__name__,
+            provider=embedding_model.model_provider,
+            model=embedding_model.model,
+        )
+    config.vector_store.vector_size = vector_size
+    for index_schema in config.vector_store.index_schema.values():
+        index_schema.vector_size = vector_size
 
 
 _FIELD_TYPES = {"str": pa.string(), "int": pa.int64(), "float": pa.float32(), "bool": pa.bool_()}

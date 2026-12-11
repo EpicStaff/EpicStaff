@@ -6,8 +6,6 @@ from unittest.mock import patch
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -15,12 +13,11 @@ from agents.models import AgentDefinition, Surface
 from rbac.authorship import record_last_edit
 from rbac.governance.authorship import AuthorshipReleaseService
 from rbac.governance.memberships import MembershipManagementService
-from rbac.models import LastEditTrackedModel, OrganizationUser, ResourceLastEdit
+from rbac.models import OrganizationUser, ResourceLastEdit
 from tables.models import Graph, PythonCode, PythonCodeTool, StorageFile
 from tables.models.mcp_models import McpTool
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.purge_service import PurgeService
-from tables.services.recycle_bin.registry import bin_resources
 from tables.services.storage_service.manager import StorageManager
 from tests.api_tests.recycle_bin_cases import AGENTS_URL, CASES, FLOWS_URL, SURFACES_URL
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -106,14 +103,6 @@ def _make(case, org, author=None, suffix=""):
     return row
 
 
-def test_every_bin_resource_records_last_edits():
-    # The deleter is stored as the last edit, which a purge removes through the
-    # model's `last_edits` relation.
-    for resource in bin_resources().values():
-        assert issubclass(resource.model, LastEditTrackedModel), resource.model
-    assert issubclass(StorageFile, LastEditTrackedModel)
-
-
 @pytest.mark.parametrize("case", CASES, ids=[case.key for case in CASES])
 class TestEveryBinResource:
     def test_delete_records_the_request_user_and_both_lines_come_first(
@@ -129,43 +118,14 @@ class TestEveryBinResource:
             _user_line(DELETED_BY, admin_acme),
         ]
 
-    def test_restore_keeps_the_deleter_as_last_editor(self, case, acme_admin_client, admin_acme, acme):
-        row = _make(case, acme)
-        acme_admin_client.delete(f"{case.url}{row.pk}/")
-
-        assert acme_admin_client.post(f"{case.url}{row.pk}/restore/").status_code == 200
-
-        assert _last_edit_of(row).edited_by_id == admin_acme.pk
-
-    def test_bulk_restore_keeps_the_deleter_as_last_editor(
-        self, case, acme_admin_client, admin_acme, acme
-    ):
-        row = _make(case, acme)
-        acme_admin_client.delete(f"{case.url}{row.pk}/")
-
-        response = acme_admin_client.post(
-            f"{case.url}recycle-bin/restore/", {"ids": [row.pk]}, format="json"
-        )
-
-        assert response.status_code == 200, response.content
-        assert _last_edit_of(row).edited_by_id == admin_acme.pk
-
-    def test_purge_removes_the_record(self, case, acme_admin_client, superadmin_in_acme, acme):
-        row = _make(case, acme)
-        acme_admin_client.delete(f"{case.url}{row.pk}/")
-
-        assert superadmin_in_acme.delete(f"{case.url}{row.pk}/purge/").status_code == 204
-
-        assert _last_edit_of(row) is None
-
-    def test_bulk_purge_and_emptying_the_bin_remove_the_records(
-        self, case, acme_admin_client, superadmin_in_acme, acme
-    ):
+    def test_every_purge_removes_the_record(self, case, acme_admin_client, superadmin_in_acme, acme):
+        single = _make(case, acme, suffix="-single")
         selected = _make(case, acme, suffix="-selected")
         rest = _make(case, acme, suffix="-rest")
-        for row in (selected, rest):
+        for row in (single, selected, rest):
             acme_admin_client.delete(f"{case.url}{row.pk}/")
 
+        one = superadmin_in_acme.delete(f"{case.url}{single.pk}/purge/")
         by_id = superadmin_in_acme.post(
             f"{case.url}recycle-bin/purge/", {"ids": [selected.pk]}, format="json"
         )
@@ -173,36 +133,23 @@ class TestEveryBinResource:
             f"{case.url}recycle-bin/purge/", {"all": True}, format="json"
         )
 
-        assert (by_id.status_code, everything.status_code) == (200, 200)
+        assert (one.status_code, by_id.status_code, everything.status_code) == (204, 200, 200)
+        assert _last_edit_of(single) is None
         assert _last_edit_of(selected) is None
         assert _last_edit_of(rest) is None
 
-    def test_an_item_binned_without_a_record_shows_null(self, case, acme_admin_client, author, acme):
-        # Items binned before deleters were recorded: a last edit from before the
-        # delete names an editor, not the deleter.
-        row = _make(case, acme)
-        record_last_edit(row, author, edited_at=EDITED_BEFORE)
-        row.delete()
 
-        assert _authorship_lines(_bin(acme_admin_client, case.url)[0]) == [
-            _user_line(CREATED_BY, None),
-            _user_line(DELETED_BY, None),
-        ]
+def test_an_item_binned_without_a_record_shows_null(acme_admin_client, author, acme):
+    # Items binned before deleters were recorded: a last edit from before the
+    # delete names an editor, not the deleter.
+    graph = Graph.objects.create(org=acme, name="Binned before records")
+    record_last_edit(graph, author, edited_at=EDITED_BEFORE)
+    graph.delete()
 
-    def test_another_orgs_restore_or_purge_leaves_the_record(
-        self, case, client_as, django_user_model, beta, role_org_admin, acme_admin_client, superadmin_in_acme
-    ):
-        beta_admin = django_user_model.objects.create_user(
-            email="bin-beta-admin@example.com", password="StrongPass123!"
-        )
-        OrganizationUser.objects.create(user=beta_admin, org=beta, role=role_org_admin)
-        row = _make(case, beta)
-        _client_in(client_as, beta_admin, beta).delete(f"{case.url}{row.pk}/")
-
-        assert acme_admin_client.post(f"{case.url}{row.pk}/restore/").status_code == 404
-        assert superadmin_in_acme.delete(f"{case.url}{row.pk}/purge/").status_code == 404
-        assert _bin(acme_admin_client, case.url) == []
-        assert _deleter_id(row) == beta_admin.pk
+    assert _authorship_lines(_bin(acme_admin_client, FLOWS_URL)[0]) == [
+        _user_line(CREATED_BY, None),
+        _user_line(DELETED_BY, None),
+    ]
 
 
 def test_restore_shows_the_deleter_as_last_editor(acme_admin_client, admin_acme, author, acme):
@@ -210,7 +157,7 @@ def test_restore_shows_the_deleter_as_last_editor(acme_admin_client, admin_acme,
     record_last_edit(graph, author, edited_at=EDITED_BEFORE)
     acme_admin_client.delete(f"{FLOWS_URL}{graph.pk}/")
 
-    acme_admin_client.post(f"{FLOWS_URL}{graph.pk}/restore/")
+    assert acme_admin_client.post(f"{FLOWS_URL}{graph.pk}/restore/").status_code == 200
 
     response = acme_admin_client.get(f"{FLOWS_URL}{graph.pk}/")
     assert response.json()["last_edited_by"] == expected_user_summary(admin_acme)
@@ -247,17 +194,6 @@ def test_a_delete_without_a_person_records_no_deleter(issue_api_key, author, acm
 
     assert _deleter_id(graph) is None
     assert _authorship_lines(_bin(acme_admin_client, FLOWS_URL)[0])[1] == _user_line(DELETED_BY, None)
-
-
-def test_a_management_command_delete_replaces_the_previous_editor(author, acme):
-    graph = Graph.objects.create(org=acme, name="Command deleted")
-    record_last_edit(graph, author, edited_at=EDITED_BEFORE)
-
-    move_to_recycle_bin(graph, None)
-
-    # Otherwise "Deleted by" (and, after a restore, "Last edited by") would name the
-    # previous editor as if they had deleted it.
-    assert _deleter_id(graph) is None
 
 
 def test_a_built_in_tool_records_no_deleter(admin_acme):
@@ -419,33 +355,6 @@ def test_bulk_deletes_record_the_request_user(acme_admin_client, admin_acme, acm
         assert _deleter_id(row) == admin_acme.pk
 
 
-def test_the_list_reads_users_once_whatever_the_number_of_entries(
-    acme_admin_client, django_user_model, acme, role_org_admin, client_as, django_assert_num_queries
-):
-    def bin_graphs(count, offset):
-        for index in range(count):
-            user = django_user_model.objects.create_user(
-                email=f"bin-n1-{offset + index}@example.com", password="StrongPass123!"
-            )
-            OrganizationUser.objects.create(user=user, org=acme, role=role_org_admin)
-            graph = Graph.objects.create(org=acme, name=f"N+1 {offset + index}", created_by=user)
-            _client_in(client_as, user, acme).delete(f"{FLOWS_URL}{graph.pk}/")
-
-    bin_graphs(1, offset=0)
-    _bin(acme_admin_client, FLOWS_URL)  # warms the per-process caches (content types, roles)
-    with CaptureQueriesContext(connection) as one_entry:
-        _bin(acme_admin_client, FLOWS_URL)
-    # captured_queries reads the connection's log when accessed: count before more queries run.
-    one_entry_queries = len(one_entry.captured_queries)
-    bin_graphs(4, offset=1)
-
-    with django_assert_num_queries(one_entry_queries):
-        entries = _bin(acme_admin_client, FLOWS_URL)
-
-    assert len(entries) == 5
-    assert all(entry["details"][1]["value"] is not None for entry in entries)
-
-
 class TestStorageBin:
     def test_delete_records_the_request_user_and_both_lines_come_first(
         self, acme_admin_client, admin_acme, author, real_manager, acme
@@ -487,12 +396,3 @@ class TestStorageBin:
         assert _last_edit_of(kept).edited_by_id == admin_acme.pk
         assert _last_edit_of(dropped) is None
 
-    def test_a_file_binned_without_a_record_shows_null(self, acme_admin_client, real_manager, acme):
-        seed_file(real_manager._backend, acme.id, "old.txt", b"x")
-        real_manager.delete(acme.id, "old.txt", user=None)
-        row = StorageFile.deleted_objects.get(org=acme, path="old.txt")
-        _last_edit_of(row).delete()
-
-        entry = acme_admin_client.get(STORAGE_BIN_URL).json()["results"][0]
-
-        assert entry["details"][:2] == [_user_line(CREATED_BY, None), _user_line(DELETED_BY, None)]

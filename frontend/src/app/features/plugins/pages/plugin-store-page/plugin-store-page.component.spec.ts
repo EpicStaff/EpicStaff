@@ -21,6 +21,7 @@ import {
 } from '../../components/plugin-review-dialog/plugin-review-dialog.component';
 import { PluginStoreListing } from '../../models/plugin-store.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
+import { buildErrorBody, buildProblemListErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildPackageReview, buildPluginDetail, buildPluginMarketSourceRef } from '../../testing/plugin-fixtures';
 import { buildStoreFacets, buildStoreInstalled, buildStoreListing } from '../../testing/plugin-store-fixtures';
 import { PLUGIN_STORE_SEARCH_DEBOUNCE_MS, PluginStorePageComponent } from './plugin-store-page.component';
@@ -199,8 +200,8 @@ describe('PluginStorePageComponent', () => {
         return expectInstallRequest();
     }
 
-    function refused(request: TestRequest, statusCode: number, body: Record<string, unknown>): void {
-        request.flush({ status_code: statusCode, ...body }, { status: statusCode, statusText: 'Refused' });
+    function refused(request: TestRequest, statusCode: number, body: object): void {
+        request.flush(body, { status: statusCode, statusText: 'Refused' });
         detectChanges();
     }
 
@@ -873,10 +874,11 @@ describe('PluginStorePageComponent', () => {
 
         it('says why the install was refused, opens no review, and lets the SuperAdmin try again', async () => {
             const message = 'The package is signed by key 0011223344556677, which Acme market does not pin.';
-            refused(await startInstall([buildStoreListing()], 'Weather'), 502, {
-                code: 'market_package_untrusted',
-                message,
-            });
+            refused(
+                await startInstall([buildStoreListing()], 'Weather'),
+                502,
+                buildErrorBody('market_package_untrusted', message, { type: 'server_error' })
+            );
 
             expect(installError()!.getAttribute('role')).toBe('alert');
             expect(text(installError())).toBe(message);
@@ -886,11 +888,11 @@ describe('PluginStorePageComponent', () => {
         });
 
         it('lists the problems of a refused package, and clears them on the next install', async () => {
-            refused(await startInstall([buildStoreListing()], 'Weather'), 400, {
-                code: 'invalid_plugin',
-                message: 'Invalid plugin.',
-                errors: [{ loc: 'manifest.backend.image', message: 'Unknown base image.' }],
-            });
+            refused(
+                await startInstall([buildStoreListing()], 'Weather'),
+                400,
+                buildProblemListErrorBody('invalid_plugin', [['manifest.backend.image', 'Unknown base image.']])
+            );
 
             expect(text(installError()!.querySelector('li'))).toBe('manifest.backend.image: Unknown base image.');
 
@@ -902,10 +904,11 @@ describe('PluginStorePageComponent', () => {
         });
 
         it("shows the server's sentence as text, never as markup", async () => {
-            refused(await startInstall([buildStoreListing()], 'Weather'), 409, {
-                code: 'plugin_identifier_taken',
-                message: 'weather is already installed from <b>Beacon</b>.',
-            });
+            refused(
+                await startInstall([buildStoreListing()], 'Weather'),
+                409,
+                buildErrorBody('plugin_identifier_taken', 'weather is already installed from <b>Beacon</b>.')
+            );
             respond(expectStoreRequest(), [buildStoreListing()]);
 
             expect(text(installError())).toBe('weather is already installed from <b>Beacon</b>.');
@@ -919,10 +922,11 @@ describe('PluginStorePageComponent', () => {
             ['market_release_revoked', 409],
             ['market_index_expired', 409],
         ])('loads the Store again after %s, keeping the reason shown', async (code, statusCode) => {
-            refused(await startInstall([buildStoreListing()], 'Weather'), statusCode, {
-                code,
-                message: 'Server text.',
-            });
+            refused(
+                await startInstall([buildStoreListing()], 'Weather'),
+                statusCode,
+                buildErrorBody(code, 'Server text.')
+            );
 
             respond(expectStoreRequest(), [buildStoreListing({ version: '1.3.0' })]);
 

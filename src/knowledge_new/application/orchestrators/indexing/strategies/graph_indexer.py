@@ -6,15 +6,15 @@ from application.commands import RunIndex
 from application.orchestrators.indexing.base import AbstractIndexOrchestrator
 from application.sealed_secrets import open_sealed_secrets
 from common.utils import utcnow
-from domain.enums import DocumentStatusEnum, IndexStatusEnum, SlotEnum
+from domain.enums import DocumentStatusEnum, IndexStatusEnum, KnowledgeErrorCode, SlotEnum
 from domain.errors import (
     DocumentContentMissingError,
-    DocumentNotFoundError,
     GraphRagConfigNotFoundError,
+    RagHasNoDocumentsError,
     RagNotFoundError,
     RepositoryError,
 )
-from domain.models import GraphDocument, GraphPricingConfig, Rag
+from domain.models import GraphDocument, GraphPricingConfig, IndexingFailure, Rag
 from domain.usage import IndexingRunUsage, UsageTally
 from graphrag.api import build_index
 from graphrag.config.models.graph_rag_config import GraphRagConfig
@@ -29,7 +29,10 @@ from infrastructure.graphrag.model_access import (
 )
 from infrastructure.graphrag.storages import create_storage_config
 from infrastructure.graphrag.usage_metrics import track_usage
-from infrastructure.graphrag.vector_stores import create_vector_store_config
+from infrastructure.graphrag.vector_stores import (
+    create_vector_store_config,
+    match_vector_size_to_embedding_model,
+)
 from infrastructure.token_estimation import qualified_model_name
 from infrastructure.usage_cost import embedding_cost, llm_cost, sum_costs
 from loguru import logger
@@ -82,6 +85,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
             extra_headers=secrets.embedding_extra_headers,
             connection=secrets.embedding_connection,
             call_arguments=embedding_arguments,
+            main_secret_argument=command.embedding_main_secret_argument,
         )
         apply_request_access(
             completion_model,
@@ -89,6 +93,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
             extra_headers=secrets.llm_extra_headers,
             connection=secrets.llm_connection,
             call_arguments=completion_arguments,
+            main_secret_argument=command.llm_main_secret_argument,
         )
         config.cache = graph_rag_cache_config(
             rag.id,
@@ -99,6 +104,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         input_documents["human_readable_id"] = input_documents.index
         with track_usage(config) as usage:
             self.state["usage"] = usage
+            await match_vector_size_to_embedding_model(config, embedding_model)
             results = await build_index(
                 config=config,
                 input_documents=input_documents,
@@ -144,7 +150,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         target_slot: SlotEnum | None = self.state.get("target_slot")
 
         if rag:
-            rag.mark_as_failed(error)
+            rag.mark_as_failed(IndexingFailure.from_error(error))
             rag.finish_document(*command.document_ids)
             await self._update_rag(rag)
             await self._record_usage(rag.id)
@@ -214,7 +220,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         documents = await self.uow.graph_rag_repo.get_documents(rag_id=rag_id, ids=ids)
 
         if not documents:
-            raise DocumentNotFoundError(f"No Document found for RAG(id={rag_id}).")
+            raise RagHasNoDocumentsError(rag_id=rag_id)
         return documents
 
     async def _update_rag(self, rag: Rag):
@@ -296,7 +302,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
             elif has_completed:
                 rag.mark_as_completed()
             elif has_failed:
-                rag.mark_as_failed("Failed to index all documents.")
+                rag.mark_as_failed(IndexingFailure(code=KnowledgeErrorCode.ALL_DOCUMENTS_FAILED))
             else:
                 rag.mark_as_new()
                 # need to delete indexing result of graph rag
@@ -306,6 +312,8 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
 
             if target_slot:
                 rag.slot = target_slot
+            # build_index succeeded, so the RAG's slot now holds an index it can show.
+            rag.indexed_at = utcnow()
 
             await self.uow.graph_rag_repo.update_rag(rag=rag)
             await self.uow.commit()

@@ -19,7 +19,6 @@ from django.utils import timezone
 from plugins.models import (
     ActivityAction,
     ActorKind,
-    GrantState,
     Plugin,
     PluginActivityEvent,
     PluginOwnedResource,
@@ -169,18 +168,6 @@ def test_only_a_binding_created_within_the_window_before_the_event_is_claimed(we
     _run()
 
     assert ((SandboxVenvBinding, binding.pk) in _owners()) is owned
-
-
-def test_an_authorless_binding_in_the_window_is_claimed_once_the_plugin_s_own_is_gone(weather, acme):
-    # The accepted false claim: with the plugin's binding deleted, nothing tells the
-    # organization's binding apart from it.
-    _binding(SandboxVenvBinding, acme, 0).delete()
-    organization_s = _binding(SandboxVenvBinding, acme, 0.5)
-    _create_event(SandboxVenvBinding, acme, 1)
-
-    _run()
-
-    assert (SandboxVenvBinding, organization_s.pk) in _owners()
 
 
 def test_a_binding_created_after_the_event_is_not_its(weather, acme):

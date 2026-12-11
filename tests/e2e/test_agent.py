@@ -29,6 +29,6 @@ def test_legacy_instructions_field_is_rejected(user_client: ApiClient, e2e_llm_c
         },
         expect=None,
     )
-    envelope = assert_error(response, 400, "invalid")
-    # The flattened message names the offending field first (`instructions: ...`).
-    assert envelope["message"].startswith("instructions"), envelope
+    error = assert_error(response, 400, "invalid")
+    # The error names the offending field in `attr`.
+    assert error["attr"] == "instructions", error

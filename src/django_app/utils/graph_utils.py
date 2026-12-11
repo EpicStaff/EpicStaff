@@ -3,6 +3,7 @@ from collections.abc import Iterable
 
 from django.db import connection
 from loguru import logger
+from src.shared.runtime_node_name import format_runtime_node_name
 from tables.models.base_models import BaseGlobalNode
 
 """
@@ -29,9 +30,12 @@ def runtime_node_name(*, node_name: str, node_number: int | None, node_id: int) 
 
     This string is the node's key everywhere a session refers to it (LangGraph
     node, edge ends, decision-table routes, session entrypoint, session message
-    name), so every builder must go through this function.
+    name), so every builder must go through this function. The format itself is
+    `format_runtime_node_name`, which crew parses back with its counterpart.
     """
-    return f"{node_label(node_name=node_name, node_number=node_number)} #{node_id}"
+    return format_runtime_node_name(
+        node_label(node_name=node_name, node_number=node_number), node_id
+    )
 
 
 def generate_node_name(
@@ -74,7 +78,7 @@ def resolve_node_names(ids: Iterable[int], *, graph_ids: Iterable[int]) -> dict[
 
     node_models = BaseGlobalNode.get_all_node_models()
     if not node_models or not graph_ids:
-        return {i: f"unknown node #{i}" for i in ids}
+        return {i: format_runtime_node_name("unknown node", i) for i in ids}
 
     table_to_model = {m._meta.db_table: m for m in node_models}
 
@@ -113,7 +117,7 @@ def resolve_node_names(ids: Iterable[int], *, graph_ids: Iterable[int]) -> dict[
 
     for i in ids:
         if i not in result:
-            result[i] = f"unknown node #{i}"
+            result[i] = format_runtime_node_name("unknown node", i)
 
     return result
 

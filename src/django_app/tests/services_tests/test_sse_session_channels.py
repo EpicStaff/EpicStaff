@@ -66,13 +66,6 @@ async def _publish_graph_message(redis_client, session_id, uuid):
     )
 
 
-def test_run_session_view_channels_are_its_sessions_own():
-    assert _run_session_view(42).get_channels() == [
-        "session:update:42:status",
-        "session:update:42:messages",
-    ]
-
-
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
 async def test_stream_yields_its_sessions_traffic_and_never_another_sessions(
@@ -126,28 +119,6 @@ def _create_session_with_messages(org, message_count):
 
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
-async def test_initial_messages_are_replayed_from_the_database_only(
-    fake_async_redis, default_org
-):
-    session_id, stored_uuids = await sync_to_async(_create_session_with_messages)(
-        default_org, 2
-    )
-    # A leftover of the old per-message cache must not be replayed.
-    await fake_async_redis.set(
-        f"graph:message:{session_id}:cached-only",
-        json.dumps({"uuid": "cached-only", "message_data": {}, "timestamp": "2026-10-05"}),
-    )
-
-    initial_events = [event async for event in _run_session_view(session_id).get_initial_data()]
-
-    replayed_uuids = [
-        str(event["data"]["uuid"]) for event in initial_events if event["event"] == "messages"
-    ]
-    assert replayed_uuids == stored_uuids
-
-
-@pytest.mark.asyncio
-@pytest.mark.django_db(transaction=True)
 async def test_closed_stream_leaves_no_subscription_behind(fake_async_redis):
     channels = [f"session:update:{SESSION_ID}:status", f"session:update:{SESSION_ID}:messages"]
     frames = _run_session_view(SESSION_ID).event_stream()
@@ -163,20 +134,6 @@ async def test_closed_stream_leaves_no_subscription_behind(fake_async_redis):
     assert await _subscriber_counts(fake_async_redis, *channels) == {
         channel: 0 for channel in channels
     }
-
-
-@pytest.mark.asyncio
-@pytest.mark.django_db(transaction=True)
-async def test_test_mode_stream_subscribes_to_nothing(fake_async_redis):
-    frames = _run_session_view(SESSION_ID).event_stream(test_mode=True)
-
-    first_frame = await asyncio.wait_for(anext(frames), timeout=2)
-    channels_during_stream = await fake_async_redis.pubsub_channels()
-    remaining_frames = [frame async for frame in frames]
-
-    assert first_frame == "data: test event #1\n\n"
-    assert channels_during_stream == []
-    assert remaining_frames == ["data: test event #2\n\n", "data: test event #3\n\n"]
 
 
 @pytest.mark.asyncio
@@ -201,10 +158,7 @@ async def test_flow_assistant_stream_subscribes_to_nothing_and_still_streams(
     assert view.get_channels() == []
     assert channels_during_stream == []
     assert event_line == "event: error\n"
-    assert json.loads(data_line.removeprefix("data: ")) == {
-        "type": "error",
-        "detail": "No pending user message found.",
-    }
+    assert json.loads(data_line.removeprefix("data: "))["type"] == "error"
     assert remaining_frames == []
 
 

@@ -124,33 +124,20 @@ def _policy_of(gateway, credentials) -> dict:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("grant", "expected"),
+    ("grant", "expected_shared"),
     [
-        (StorageGrant(read=True), [GET]),
-        (StorageGrant(read=True, write=True, delete=True), [GET, PUT, DELETE]),
-        (StorageGrant(write=True), [PUT]),
-        (StorageGrant(read=True, delete=True), [GET, DELETE]),
+        pytest.param(StorageGrant(), None, id="nothing-granted-own-folder-only"),
+        pytest.param(StorageGrant(read=True, delete=True), [GET, DELETE], id="read-delete"),
     ],
 )
 def test_a_run_gives_a_node_exactly_its_grants_actions(
-    gateway, acme, session, grant, expected
+    gateway, acme, session, grant, expected_shared
 ):
     accounts = _issue(session, acme, [grant])
 
     assert accounts.default is None
-    credentials = accounts.by_grant[storage_account_key(grant, 1)]
-    policy = _policy_of(gateway, credentials)
-    assert _shared_actions_of(policy, session) == expected
-    assert _own_actions_of(policy, session) == [GET, PUT, DELETE]
-    assert credentials.shared_actions == [a for a in StorageAction if a in grant.actions]
-
-
-@pytest.mark.django_db
-def test_a_node_granted_nothing_gets_its_own_folder_only(gateway, acme, session):
-    accounts = _issue(session, acme, [StorageGrant()])
-
-    policy = _policy_of(gateway, accounts.by_grant["---@1"])
-    assert _shared_actions_of(policy, session) is None
+    policy = _policy_of(gateway, accounts.by_grant[storage_account_key(grant, 1)])
+    assert _shared_actions_of(policy, session) == expected_shared
     assert _own_actions_of(policy, session) == [GET, PUT, DELETE]
 
 
@@ -194,17 +181,6 @@ def test_ninety_nodes_over_all_combinations_and_no_grant_mint_one_account_per_di
     }
     assert stored[accounts.by_grant["r-d@1"].access_key] == ["read", "delete"]
     assert stored[accounts.default.access_key] == ["read", "write", "delete"]
-
-
-@pytest.mark.django_db
-def test_ninety_nodes_with_one_combination_mint_one_account(gateway, acme, session):
-    grant = StorageGrant(read=True, write=True)
-
-    accounts = _issue(session, acme, [grant] * 90)
-
-    assert len(gateway.created) == 1
-    assert TemporaryStorageAccount.objects.filter(session=session).count() == 1
-    assert list(accounts.by_grant) == [storage_account_key(grant, 1)]
 
 
 @pytest.mark.django_db

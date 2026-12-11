@@ -120,6 +120,11 @@
                     tooltip="Edit organization"
                     (triggered)="onEditOrganization(row)"
                 />
+            } @else {
+                <app-view-button
+                    tooltip="View allowed models"
+                    (triggered)="onViewAllowedModels(row)"
+                />
             }
             @if (showReactivateOrg(row)) {
                 <app-activate-button

@@ -3,6 +3,7 @@ import { DOCUMENT } from '@angular/common';
 import { inject } from '@angular/core';
 import { map, Observable, Observer, Subscription, switchMap, take } from 'rxjs';
 
+import { tourAnchorSelector } from '../model/tour-anchor';
 import { TourContent, TourFloatingPosition, TourSide } from '../model/tour-content';
 import { TourContentContext, TourDefinition, TourNavigationAdvance, TourStep } from '../model/tour-definition';
 import { TourIntent, TourProgress, TourRenderer, TourStepButtons } from '../renderer/tour-renderer';
@@ -44,6 +45,7 @@ export class TourRun {
     private isStepShown = false;
     /** The buttons of the popover on screen, which may be the left step's; null before the first step shows. */
     private buttonsOnScreen: TourStepButtons | null = null;
+    private isAnchorAppearsAlreadySatisfied = false;
     private isEnded = false;
 
     constructor(
@@ -79,6 +81,7 @@ export class TourRun {
         this.stepSubscriptions = subscriptions;
         const isLeavingShownStep = this.isStepShown;
         this.isStepShown = false;
+        this.isAnchorAppearsAlreadySatisfied = false;
         this.stepIndex = index;
         const step = this.tour.steps[index];
 
@@ -124,8 +127,15 @@ export class TourRun {
                 anchorClicks(this.document, anchor, advance.timing).subscribe(this.guardedObserver(() => this.moveOn()))
             );
         } else if (advance?.kind === 'anchor-appears') {
+            const skipIfAlreadyPresent = advance.skipIfAlreadyPresent ?? false;
+            // Evaluated once on step entry: the engine does not react to the anchor being removed from the DOM later.
+            if (skipIfAlreadyPresent && this.document.querySelector(tourAnchorSelector(advance.anchor))) {
+                this.isAnchorAppearsAlreadySatisfied = true;
+            }
             subscriptions.add(
-                anchorAppears(this.document, advance.anchor).subscribe(this.guardedObserver(() => this.moveOn()))
+                anchorAppears(this.document, advance.anchor, { skipIfAlreadyPresent }).subscribe(
+                    this.guardedObserver(() => this.moveOn())
+                )
             );
         } else if (advance?.kind === 'navigation' && advance.onTargetClick && anchor) {
             // After the target's own handlers: its router link has started the navigation the tour then follows.
@@ -143,8 +153,16 @@ export class TourRun {
                 if (!this.isStepShown) {
                     return;
                 }
+                if (this.currentStep.beforeAdvance) {
+                    this.guarded(this.currentStep.beforeAdvance);
+                    this.tryShortCircuitAnchorAppearsAdvance();
+                    return;
+                }
                 if (this.currentStep.advance?.kind === 'navigation') {
                     this.navigate(this.currentStep.advance);
+                } else if (this.currentStep.advance?.kind === 'target-click' && this.clickTargetAnchor()) {
+                } else if (this.currentStep.advance?.kind === 'anchor-appears') {
+                    this.tryShortCircuitAnchorAppearsAdvance();
                 } else {
                     this.moveOn();
                 }
@@ -165,6 +183,37 @@ export class TourRun {
                 }
                 return;
         }
+    }
+
+    /**
+     * Resolves the current step's target anchor afresh and clicks it; returns whether a click was synthesized. Looks
+     * it up at press time (not the element captured when the step showed) so an Angular re-render that replaced the
+     * element is still followed — same policy as `anchorClicks`.
+     */
+    private clickTargetAnchor(): boolean {
+        const anchor = this.currentStep.target?.anchor;
+        if (!anchor) {
+            return false;
+        }
+        const element = this.document.querySelector(tourAnchorSelector(anchor));
+        if (!(element instanceof HTMLElement)) {
+            return false;
+        }
+        element.click();
+        return true;
+    }
+
+    /**
+     * `anchor-appears` with `skipIfAlreadyPresent` entered when the anchor was already on screen: the subscription is
+     * waiting for a new appearance that may never come, so Next falls through to plain moveOn. Returns whether the
+     * short-circuit fired.
+     */
+    private tryShortCircuitAnchorAppearsAdvance(): boolean {
+        if (!this.isAnchorAppearsAlreadySatisfied) {
+            return false;
+        }
+        this.moveOn();
+        return true;
     }
 
     /** To the next step; past the last one, the tour is finished. */

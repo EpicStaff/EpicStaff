@@ -24,6 +24,10 @@ BLOCKS_ALL = "Maximum {}; 0 blocks every message."
 PER_DAY = " Per conversation per UTC day."
 # The cap is deployment config, so the orchestrator checks it (BindingLimits), not the schema.
 BUDGET = "Tokens; at most the deployment's cap ({} setting)."
+SHARED_BUDGET = (
+    " Shared by every conversation of the desk, so keep token_budget_per_conversation"
+    " a small fraction of it on public desks."
+)
 DURATION = "Seconds, at least 60 and at most the deployment's cap ({} setting)."
 DISPLAYED = "Shown to visitors in the chat widget."
 # A minute is the smallest step the reconcile loop can be relied on to keep.
@@ -94,6 +98,7 @@ class BindingInput(BaseSchema):
         ge=1,
         le=INTEGER_COLUMN_MAX,
         description=BUDGET.format("CHAT_DAILY_TOKEN_BUDGET_MAX")
+        + SHARED_BUDGET
         + " Omitted: CHAT_DAILY_TOKEN_BUDGET_DEFAULT.",
     )
     messages_per_minute: int = Field(
@@ -178,7 +183,7 @@ class BindingPatch(BaseSchema):
         default=None,
         ge=1,
         le=INTEGER_COLUMN_MAX,
-        description=BUDGET.format("CHAT_DAILY_TOKEN_BUDGET_MAX"),
+        description=BUDGET.format("CHAT_DAILY_TOKEN_BUDGET_MAX") + SHARED_BUDGET,
     )
     messages_per_minute: int | None = Field(
         default=None, ge=0, le=1000, description=BLOCKS_ALL.format("messages per minute")

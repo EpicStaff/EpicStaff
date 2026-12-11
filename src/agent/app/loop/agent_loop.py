@@ -27,16 +27,24 @@ from loguru import logger
 from app.emitters.base import Emitter
 from app.exceptions import FallbackLLMFailedError, RunCancelled, SecretDecryptionError
 from app.llm.client import LLMChunk, LLMClient
+from app.llm.failure_kinds import classify_llm_failure
 from app.llm.router_pool import CONNECTION_KEY
 from app.logging_utils import format_exception_for_log, redact_messages, redact_value
 from app.loop.context import AgentContext
+from app.loop.result import LlmSecretReference, LoopCallFailed, LoopResult, LoopTimedOut
 from app.loop.stop_policy import StopPolicy
 from app.secret_decryption import decrypt_header_markers
 from app.tools.registry import ToolRegistry
 from app.usage import TokenUsageAccumulator
-from shared.litellm_model_names import litellm_call_model, litellm_routed_provider
+from shared.litellm_model_names import (
+    litellm_call_model,
+    litellm_generation_kwargs,
+    litellm_model_capability,
+    litellm_needs_cache_markers,
+    litellm_routed_provider,
+)
 from shared.llm_fallback_triggers import FALLBACK_TRIGGERS
-from shared.models.agent_service import LoopResult, StopReason, ToolResult
+from shared.models.agent_service import StopReason, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
 from shared.untrusted_content import wrap_untrusted_tool_result
 
@@ -67,6 +75,20 @@ def _llm_name(llm: LLMData) -> str:
     return llm.config.custom_name or llm.config.model
 
 
+def _call_failure(error: Exception, context: AgentContext) -> LoopCallFailed:
+    secret = (
+        LlmSecretReference(config_name=error.config_name, field_name=error.field_name)
+        if isinstance(error, SecretDecryptionError)
+        else None
+    )
+    return LoopCallFailed(
+        kind=classify_llm_failure(error),
+        # After a switch, active_llm is the fallback: the model that failed last.
+        model_name=context.active_llm.config.model,
+        secret=secret,
+    )
+
+
 def _safe_context_window(model_str: str) -> int | None:
     """Return max input tokens for model_str, or None if unavailable."""
     try:
@@ -90,9 +112,7 @@ def _open_sealed_extra_headers(
     try:
         return decrypt_header_markers(extra_headers, cryptographer, register_secret=register_secret)
     except CryptographerError:
-        raise SecretDecryptionError(
-            f'LLM config "{llm_name}": extra_headers could not be decrypted.'
-        ) from None
+        raise SecretDecryptionError(llm_name, "extra_headers") from None
 
 
 def _open_sealed_connection(
@@ -115,9 +135,7 @@ def _open_sealed_connection(
         try:
             opened["api_key"] = cryptographer.decrypt(llm_config.api_key)
         except CryptographerError:
-            raise SecretDecryptionError(
-                f'LLM config "{llm_name}": api_key could not be decrypted.'
-            ) from None
+            raise SecretDecryptionError(llm_name, "api_key") from None
         register_secret(opened["api_key"])
     if llm_config.connection:
         try:
@@ -125,9 +143,7 @@ def _open_sealed_connection(
                 llm_config.connection, cryptographer, register_secret=register_secret
             )
         except CryptographerError:
-            raise SecretDecryptionError(
-                f'LLM config "{llm_name}": connection could not be decrypted.'
-            ) from None
+            raise SecretDecryptionError(llm_name, "connection") from None
     return llm_config.model_copy(update=opened).connection_kwargs()
 
 
@@ -154,9 +170,10 @@ def _build_model_config(
     """
     llm_config = context.active_llm.config
     model = _model_str(context)
+    model_identity = litellm_call_model(context.active_llm.provider, llm_config.model)
     provider = litellm_routed_provider(model)
     config = {
-        **llm_config.to_litellm_kwargs(provider=provider),
+        **litellm_generation_kwargs(llm_config, model=model_identity),
         "model": model,
         # RouterPool puts these on the Router deployment; LiteLLMClient never sends them
         # as call kwargs. They hold the decrypted secrets.
@@ -176,8 +193,21 @@ def _build_model_config(
     if provider in _STORE_OPT_OUT_PROVIDERS:
         config["store"] = False
 
+    if context.agent.prompt_caching_enabled and litellm_needs_cache_markers(model_identity):
+        # Index 0, not role "system": the S3 manifest is a second system message.
+        config["cache_control_injection_points"] = [
+            {"location": "message", "index": 0},
+            {"location": "message", "index": -1},
+        ]
+
     if context.tool_choice is not None:
         config["tool_choice"] = context.tool_choice
+        # litellm rejects a forced choice (a named tool or "required") for models that refuse one.
+        if (
+            context.tool_choice not in ("auto", "none")
+            and litellm_model_capability(model_identity, "supports_forced_tool_use") is False
+        ):
+            config["tool_choice"] = "auto"
 
     return config
 
@@ -259,25 +289,27 @@ class DefaultAgentLoop(AgentLoop):
             if time_limit is None:
                 return await self._run_inner(context, tools, emitter, stop, state)
 
-            return await asyncio.wait_for(
-                self._run_inner(context, tools, emitter, stop, state),
-                timeout=time_limit,
-            )
-
-        except TimeoutError:
-            logger.warning(
-                "loop timeout correlation_id={} iterations={}",
-                context.correlation_id,
-                state.iterations,
-            )
-            return LoopResult(
-                stop_reason=StopReason.TIMEOUT.value,
-                final_text=state.final_text,
-                tool_invocations=state.tool_invocations,
-                iterations=state.iterations,
-                token_usage=state.usage.to_token_usage(),
-                error=f"execution exceeded {time_limit}s",
-            )
+            # Only here is a TimeoutError the wall-clock limit; without a limit it is an
+            # ordinary failure, handled below.
+            try:
+                return await asyncio.wait_for(
+                    self._run_inner(context, tools, emitter, stop, state),
+                    timeout=time_limit,
+                )
+            except TimeoutError:
+                logger.warning(
+                    "loop timeout correlation_id={} iterations={}",
+                    context.correlation_id,
+                    state.iterations,
+                )
+                return LoopResult(
+                    stop_reason=StopReason.TIMEOUT.value,
+                    final_text=state.final_text,
+                    tool_invocations=state.tool_invocations,
+                    iterations=state.iterations,
+                    token_usage=state.usage.to_token_usage(),
+                    failure=LoopTimedOut(agent_name=context.agent.name, time_limit_s=time_limit),
+                )
 
         except Exception as error:
             logger.error(
@@ -291,7 +323,7 @@ class DefaultAgentLoop(AgentLoop):
                 tool_invocations=state.tool_invocations,
                 iterations=state.iterations,
                 token_usage=state.usage.to_token_usage(),
-                error=str(error),
+                failure=_call_failure(error, context),
             )
 
     async def _run_inner(

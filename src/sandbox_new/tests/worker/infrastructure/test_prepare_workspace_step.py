@@ -7,8 +7,10 @@ the worker's own.
 
 import json
 
+
 from worker.application.orchestrator import ExecutionOrchestrator
 from worker.application.pipeline import Pipeline
+from common.failure_codes import SandboxFailureCode
 from worker.infrastructure.execution.steps import PrepareWorkspaceStep
 from worker.infrastructure.execution.steps import prepare_workspace as prepare_workspace_module
 from worker.infrastructure.execution.privileges import SANDBOX_GID, SANDBOX_UID
@@ -97,7 +99,8 @@ async def test_a_workspace_whose_chown_failed_is_still_removed_after_the_run(
 
     result, _ = result_sink.sent[0]
     assert result.returncode == 1
-    assert "could not chown execution dirs" in result.stderr
+    assert result.failure is SandboxFailureCode.ISOLATION_UNAVAILABLE
+    assert result.stderr == ""
     assert not (tmp_path / "executions" / "exec-1").exists()
 
 

@@ -93,8 +93,8 @@ export class PluginStoreApiService {
      * Emails the organization's admins asking them to add the plugin (anyone who cannot add it). Refused with 404
      * `plugin_not_found`, 409 `plugin_not_running`, `plugin_already_granted`, `plugin_request_not_needed` or
      * `plugin_request_no_recipient`, 429 `plugin_request_too_soon` (the wait per plugin, or the daily limit across
-     * plugins; the server's message says which, `next_request_at` when the caller may ask again), 503
-     * `plugin_request_email_unavailable` and 502 `plugin_request_not_delivered` (nothing recorded).
+     * plugins; the server's message says which, and the error's `context.next_request_at` when the caller may ask
+     * again), 503 `plugin_request_email_unavailable` and 502 `plugin_request_not_delivered` (nothing recorded).
      */
     requestPlugin(identifier: string): Observable<PluginStoreOrganization> {
         return this.http.post<PluginStoreOrganization>(`${this.organizationUrl(identifier)}requests/`, {});

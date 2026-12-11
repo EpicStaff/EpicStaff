@@ -79,7 +79,7 @@ def nodes_before(before_apps):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_node_whose_switch_was_off_ends_up_with_no_box_ticked(nodes_before):
+def test_each_code_slot_keeps_its_boxes_only_if_its_switch_was_on(nodes_before):
     after_apps = _migrate(AFTER)
 
     def stored(model_name, key):
@@ -87,42 +87,11 @@ def test_a_node_whose_switch_was_off_ends_up_with_no_box_ticked(nodes_before):
 
     assert _boxes(stored("PythonNode", "python_off")) == (False, False, False)
     assert _boxes(stored("WebhookTriggerNode", "webhook_off")) == (False, False, False)
-
-
-@pytest.mark.django_db(transaction=True)
-def test_a_node_whose_switch_was_on_keeps_its_boxes(nodes_before):
-    after_apps = _migrate(AFTER)
-
-    def stored(model_name, key):
-        return after_apps.get_model("tables", model_name).objects.get(pk=nodes_before[key])
-
     assert _boxes(stored("PythonNode", "python_on")) == (True, True, True)
     assert _boxes(stored("WebhookTriggerNode", "webhook_on")) == (True, True, True)
-
-
-@pytest.mark.django_db(transaction=True)
-def test_each_code_slot_of_a_classification_table_follows_its_own_switch(nodes_before):
-    after_apps = _migrate(AFTER)
-
-    node = after_apps.get_model("tables", "ClassificationDecisionTableNode").objects.get(
-        pk=nodes_before["cdt_post_only"]
-    )
-
-    assert _boxes(node, "pre_") == (False, False, False)
-    assert _boxes(node, "post_") == (True, True, True)
-
-
-@pytest.mark.django_db(transaction=True)
-def test_the_switch_columns_are_gone(nodes_before):
-    after_apps = _migrate(AFTER)
-
-    for model_name, switches in (
-        ("PythonNode", {"use_storage"}),
-        ("WebhookTriggerNode", {"use_storage"}),
-        ("ClassificationDecisionTableNode", {"pre_use_storage", "post_use_storage"}),
-    ):
-        field_names = {field.name for field in after_apps.get_model("tables", model_name)._meta.fields}
-        assert not field_names & switches
+    cdt = stored("ClassificationDecisionTableNode", "cdt_post_only")
+    assert _boxes(cdt, "pre_") == (False, False, False)
+    assert _boxes(cdt, "post_") == (True, True, True)
 
 
 @pytest.mark.django_db(transaction=True)

@@ -26,7 +26,10 @@ from ai_models.serializers.utils.catalog_config_fields import (
     CatalogConfigFieldsMixin,
     reject_removed_fields,
 )
-from ai_models.utils.litellm_model_info import model_reasoning_support
+from ai_models.utils.litellm_model_info import (
+    model_needs_prompt_cache_markers,
+    model_reasoning_support,
+)
 
 
 class LLMConfigSerializer(
@@ -45,7 +48,6 @@ class LLMConfigSerializer(
     tags = LLMConfigTagSerializer(many=True, required=False)
     tag_model = LLMConfigTag
     model_kind = ModelKind.LLM
-    provider_field = "llm_provider"
     # Org isolation (hybrid): built-in models OR the caller's active-org custom ones.
     model = OrgVisiblePrimaryKeyRelatedField(
         queryset=LLMModel.objects.all(), required=False, allow_null=True
@@ -58,6 +60,7 @@ class LLMConfigSerializer(
             )
         ]
     )
+    needs_prompt_cache_markers = serializers.SerializerMethodField()
 
     class Meta:
         model = LLMConfig
@@ -75,6 +78,9 @@ class LLMConfigSerializer(
             ),
         )
         return attrs
+
+    def get_needs_prompt_cache_markers(self, config: LLMConfig) -> bool:
+        return model_needs_prompt_cache_markers(config.model)
 
 
 class LLMModelSerializer(
@@ -107,6 +113,7 @@ class LLMModelSerializer(
             OrgScopedUniqueTogetherValidator(
                 queryset=LLMModel.objects.all(),
                 fields=["name", "llm_provider"],
+                error_field="name",
                 message="A model with this name already exists for this provider.",
             )
         ]

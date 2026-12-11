@@ -7,6 +7,7 @@ import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
 import { MarketProposedKey, MarketSource } from '../../models/market.model';
+import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import { ACME_NEW_KEY, buildMarketProposedKey, buildMarketSource } from '../../testing/plugin-fixtures';
 import {
     MARKET_KEY_NO_LONGER_PROPOSED,
@@ -71,7 +72,7 @@ describe('MarketKeyConfirmDialogComponent', () => {
     }
 
     function refuse(status: number, code: string, message: string): void {
-        http.expectOne(CONFIRM_URL).flush({ status_code: status, code, message }, { status, statusText: 'Refused' });
+        http.expectOne(CONFIRM_URL).flush(buildErrorBody(code, message), { status, statusText: 'Refused' });
         fixture.detectChanges();
     }
 

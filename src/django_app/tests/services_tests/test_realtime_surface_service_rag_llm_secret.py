@@ -75,64 +75,31 @@ def _llm_config(*, org, secret=None):
 
 
 @pytest.mark.django_db
-def test_graph_rag_resolves_both_embedder_and_llm_secret_ids(org, collection):
-    embedder_secret = secret_service.create(text="sk-emb", org=org, name="emb-graph")
-    llm_secret = secret_service.create(text="sk-llm", org=org, name="llm-graph")
+@pytest.mark.parametrize(
+    ("rag_kind", "with_llm"),
+    [("graph", True), ("graph", False), ("naive", False)],
+    ids=["graph-with-llm", "graph-without-llm", "naive-has-no-llm"],
+)
+def test_resolve_reports_the_rag_embedder_and_llm_secret_ids(org, collection, rag_kind, with_llm):
+    embedder_secret = secret_service.create(text="sk-emb", org=org, name="emb")
     embedder = _embedder(org=org, secret=embedder_secret)
-    llm = _llm_config(org=org, secret=llm_secret)
-    base_rag = BaseRagType.objects.create(
-        source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
-    )
-    GraphRag.objects.create(
-        base_rag_type=base_rag,
-        embedder=embedder,
-        llm=llm,
-        rag_status=GraphRag.GraphRagStatus.COMPLETED,
-    )
+    llm_secret = secret_service.create(text="sk-llm", org=org, name="llm") if with_llm else None
+    if rag_kind == "graph":
+        base_rag = BaseRagType.objects.create(source_collection=collection, rag_type=BaseRagType.RagType.GRAPH)
+        GraphRag.objects.create(
+            base_rag_type=base_rag,
+            embedder=embedder,
+            llm=_llm_config(org=org, secret=llm_secret) if with_llm else None,
+            rag_status=GraphRag.GraphRagStatus.COMPLETED,
+        )
+    else:
+        base_rag = BaseRagType.objects.create(source_collection=collection, rag_type=BaseRagType.RagType.NAIVE)
+        NaiveRag.objects.create(
+            base_rag_type=base_rag, embedder=embedder, rag_status=NaiveRag.NaiveRagStatus.COMPLETED
+        )
 
-    result = _resolve_for_realtime(org, collection, "graph")
+    result = _resolve_for_realtime(org, collection, rag_kind)
 
-    assert result.rag_type_id.startswith("graph:")
+    assert result.rag_type_id.startswith(f"{rag_kind}:")
     assert result.rag_embedder_api_key_secret_id == embedder_secret.pk
-    assert result.rag_llm_api_key_secret_id == llm_secret.pk
-
-
-@pytest.mark.django_db
-def test_graph_rag_without_llm_config_reports_none(org, collection):
-    embedder_secret = secret_service.create(text="sk-emb2", org=org, name="emb-graph2")
-    embedder = _embedder(org=org, secret=embedder_secret)
-    base_rag = BaseRagType.objects.create(
-        source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
-    )
-    GraphRag.objects.create(
-        base_rag_type=base_rag,
-        embedder=embedder,
-        llm=None,
-        rag_status=GraphRag.GraphRagStatus.COMPLETED,
-    )
-
-    result = _resolve_for_realtime(org, collection, "graph")
-
-    assert result.rag_llm_api_key_secret_id is None
-
-
-@pytest.mark.django_db
-def test_naive_rag_never_reports_an_llm_secret_id(org, collection):
-    """Naive RAG has no LLM call — the LLM secret id must stay None even
-    though naive_rag_models.NaiveRag has no `llm` field at all."""
-    embedder_secret = secret_service.create(text="sk-emb3", org=org, name="emb-naive")
-    embedder = _embedder(org=org, secret=embedder_secret)
-    base_rag = BaseRagType.objects.create(
-        source_collection=collection, rag_type=BaseRagType.RagType.NAIVE
-    )
-    NaiveRag.objects.create(
-        base_rag_type=base_rag,
-        embedder=embedder,
-        rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
-    )
-
-    result = _resolve_for_realtime(org, collection, "naive")
-
-    assert result.rag_type_id.startswith("naive:")
-    assert result.rag_embedder_api_key_secret_id == embedder_secret.pk
-    assert result.rag_llm_api_key_secret_id is None
+    assert result.rag_llm_api_key_secret_id == (llm_secret.pk if with_llm else None)

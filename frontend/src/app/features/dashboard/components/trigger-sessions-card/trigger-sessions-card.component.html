@@ -1,0 +1,58 @@
+<div class="trigger-sessions-card__head">
+    <span class="trigger-sessions-card__title">
+        <i
+            class="ti ti-player-play"
+            aria-hidden="true"
+        ></i>
+        Sessions by trigger
+    </span>
+</div>
+
+@if (triggers().length) {
+    <div class="trigger-sessions-card__table-wrap">
+        <table class="trigger-sessions-card__table">
+            <thead>
+                <tr>
+                    <th>Trigger</th>
+                    <th>Share</th>
+                    <th class="trigger-sessions-card__num">Sessions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (trigger of triggers(); track trigger.trigger_type) {
+                    @let type = triggerType(trigger.trigger_type);
+                    <tr>
+                        <td>
+                            <span
+                                [class]="
+                                    'trigger-sessions-card__trigger trigger-sessions-card__trigger--' +
+                                    trigger.trigger_type
+                                "
+                            >
+                                <i
+                                    [class]="'ti ' + type.icon"
+                                    aria-hidden="true"
+                                ></i>
+                                {{ type.label }}
+                            </span>
+                        </td>
+                        <td>
+                            <div class="trigger-sessions-card__share">
+                                <span class="trigger-sessions-card__track">
+                                    <span
+                                        class="trigger-sessions-card__fill"
+                                        [style.width.%]="(trigger.sessions / max()) * 100"
+                                    ></span>
+                                </span>
+                                <span class="trigger-sessions-card__percent">{{ share(trigger.sessions) }}%</span>
+                            </div>
+                        </td>
+                        <td class="trigger-sessions-card__num">{{ trigger.sessions }}</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+} @else {
+    <p class="trigger-sessions-card__empty">No finished sessions in this period.</p>
+}

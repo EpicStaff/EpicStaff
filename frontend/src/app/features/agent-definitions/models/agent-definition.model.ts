@@ -25,10 +25,12 @@ export interface AgentDefinition extends AuthorshipFields {
     /** Read-only: every `instruction_list` content joined by a blank line, compiled by the backend. */
     instructions: string;
     instruction_list: AgentInstruction[];
+    /** Null while `use_default_llm_config` is set. */
     llm_config: number | null;
+    /** The agent follows the organization's current default agent model instead of its own `llm_config`. */
+    use_default_llm_config: boolean;
     /** Used only when the primary LLM is unavailable; never equal to `llm_config`, and null while there is no primary. */
     fallback_llm_config: number | null;
-    fcm_llm_config: number | null;
     agent_definition_realtime_config_id: number | null;
     has_realtime_definition: boolean;
     default_surfaces: AgentDefaultSurface[];
@@ -37,7 +39,7 @@ export interface AgentDefinition extends AuthorshipFields {
     max_iter: number;
     max_rpm: number;
     max_execution_time: number;
-    cache: boolean;
+    prompt_caching_enabled: boolean;
     max_retry_limit: number;
     default_temperature: number | null;
     max_tool_calls: number;
@@ -53,15 +55,16 @@ export interface CreateAgentDefinitionRequest {
     instruction_list?: AgentInstruction[];
     description?: string;
     llm_config?: number | null;
+    /** Set together with `llm_config: null`; the server rejects it while the organization has no default agent model. */
+    use_default_llm_config?: boolean;
     fallback_llm_config?: number | null;
-    fcm_llm_config?: number | null;
     default_surfaces?: AgentDefaultSurface[];
     group?: number | null;
     metadata?: AgentMetadata;
     max_iter?: number;
     max_rpm?: number;
     max_execution_time?: number;
-    cache?: boolean;
+    prompt_caching_enabled?: boolean;
     max_retry_limit?: number;
     default_temperature?: number | null;
     max_tool_calls?: number;

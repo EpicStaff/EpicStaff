@@ -12,7 +12,7 @@
         flex-wrap: wrap;
         justify-content: space-between;
         align-items: center;
-        padding: 20px 40px;
+        padding: 24px 40px 20px;
         border-bottom: 1px solid var(--color-divider-subtle);
 
         .title {
@@ -22,80 +22,142 @@
         .actions {
             display: flex;
             flex-wrap: wrap;
-            column-gap: 1rem;
+            column-gap: 8px;
         }
     }
 
+    // One grid for the name row and the settings rows, so every label starts at the 40px edge (like the section
+    // header and the members list) and every field starts at the same x. The edge tracks are the rows' 40px side padding, so a full-width row (the
+    // dividers, the section header's hover) spans the whole grid while its content keeps to the inner tracks.
     .subheader {
         display: grid;
         // a 134px label column, wider only while a longer label still sits in it
-        grid-template-columns: minmax(134px, max-content) 1fr;
-        align-items: center;
-        column-gap: 24px;
-        padding: 20px 40px;
-        border-bottom: 1px solid var(--color-divider-subtle);
+        grid-template-columns:
+            [row-start] 40px [label-start] minmax(134px, max-content) [label-end] 32px [field-start] 1fr
+            [field-end] 40px [row-end];
 
         .control {
             display: contents;
         }
 
         .label {
-            grid-column: 1;
-            justify-self: end;
-            text-align: right;
+            grid-column: label;
             white-space: nowrap;
-        }
-
-        app-custom-input,
-        app-validation-errors {
-            grid-column: 2;
-        }
-
-        app-validation-errors:empty {
-            display: none;
+            color: var(--color-ks-transparent-text-60);
         }
 
         .required {
             color: var(--accent-color);
         }
 
-        // the same top margin on both cells keeps the label centred on the controls, not on the row with the gap
-        .retention,
-        .retention__label {
+        .organization-name {
+            grid-column: row;
+            display: grid;
+            grid-template-columns: subgrid;
+            align-items: center;
+            padding: 20px 0;
+            border-bottom: 1px solid var(--color-divider-subtle);
+
+            app-custom-input,
+            app-validation-errors {
+                grid-column: field;
+            }
+
+            app-validation-errors:empty {
+                display: none;
+            }
+        }
+
+        .organization-name__label {
+            color: var(--color-text-primary);
+        }
+
+        // One divider closes the section: under the header collapsed, under the settings expanded.
+        .additional-settings__section {
+            border-bottom: 1px solid var(--color-divider-subtle);
+        }
+
+        .additional-settings__toggle {
+            grid-column: row;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            padding: 20px 40px;
+            background: none;
+            border: none;
+            color: var(--color-text-primary);
+            font-family: inherit;
+            text-align: left;
+            cursor: pointer;
+            user-select: none;
+            transition: background-color 0.15s ease;
+
+            &:hover {
+                background: var(--transparent-white-8);
+            }
+
+            // drawn inside: the dialog's border would otherwise cover the ring's outer edge
+            &:focus-visible {
+                outline-offset: -2px;
+            }
+        }
+
+        // Subgrids down to the controls, so their labels share the name label's column. Collapsed controls still
+        // size that column, so the name field does not shift when the section opens.
+        .additional-settings__section,
+        .additional-settings,
+        .additional-settings__body {
+            grid-column: row;
+            grid-template-columns: subgrid;
+        }
+
+        .additional-settings__section,
+        .additional-settings__body {
+            display: grid;
+        }
+
+        // No padding while collapsed: vertical padding would hold the collapsed row open (styles/_collapsible.scss).
+        // The side padding is the grid's edge tracks.
+        .additional-settings__body {
+            align-items: center;
+        }
+
+        .additional-settings.expanded > .additional-settings__body {
+            padding-bottom: 20px;
+        }
+
+        // 16px between the rows: on every cell of a row after the first, not the hint under the audit select.
+        // The same margin on the label and its field keeps the label centred on the field, not on the gap.
+        .control + .control > :not(.retention__hint) {
             margin-top: 16px;
         }
 
         .retention {
-            grid-column: 2;
+            grid-column: field;
             display: flex;
             gap: 8px;
         }
 
         .retention__hint {
-            grid-column: 2;
+            grid-column: field;
             margin-top: 8px;
         }
 
         // top-aligned with the column labels, so the audit hint below its select leaves the row label in place
-        .data-retention__label,
-        .data-retention,
-        .data-retention-status {
-            margin-top: 20px;
-        }
-
         .data-retention__label {
             align-self: start;
         }
 
         .data-retention,
         .data-retention-status {
-            grid-column: 2;
+            grid-column: field;
         }
 
         .data-retention {
             display: flex;
             align-items: flex-start;
-            gap: 24px;
+            gap: 32px;
         }
 
         .data-retention-status {
@@ -116,12 +178,31 @@
             color: var(--color-ks-transparent-text-60);
         }
 
+        // centred on the section's first 56px row, as the other labels are on their controls
+        .allowed-models__label {
+            align-self: start;
+            padding-top: 19px;
+        }
+
+        .allowed-models {
+            grid-column: field;
+        }
+
         // fixed with flex, not width alone: app-select grows to fill a flex row, and the stepper's native
         // input keeps its default ~20-character width unless min-width lets the item shrink below it
         .retention__unit,
         .retention__amount {
             flex: 0 0 160px;
             min-width: 0;
+        }
+
+        .retention__unit {
+            flex-basis: 240px;
+        }
+
+        .dashboard-schedule__unit {
+            align-self: center;
+            color: var(--color-ks-transparent-text-60);
         }
     }
 }

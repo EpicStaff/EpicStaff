@@ -4,7 +4,6 @@ import pytest
 from application.commands import RunSearch
 from application.orchestrators.searching.strategies import naive_search
 from application.orchestrators.searching.strategies.naive_search import NaiveSearchOrchestrator
-from domain.enums import EmbedderProviderEnum
 from domain.errors import SecretDecryptError
 from domain.models import (
     EmbeddingConfig,
@@ -67,7 +66,7 @@ def embedding_api():
 
 
 _EMBEDDING_CONFIG = EmbeddingConfig(
-    provider=EmbedderProviderEnum.OPENAI,
+    provider="openai",
     api_key="test-key",
     model="text-embedding-3-small",
 )
@@ -119,6 +118,21 @@ async def test_search_embeds_the_query_and_returns_the_closest_chunks(embedding_
     ]
 
 
+async def test_search_without_an_embedding_key_sends_no_key_to_the_provider(embedding_api):
+    # Self-hosted providers (ollama, vLLM, TEI) take no key.
+    repo = FakeNaiveRagRepo(embedding_config=_EMBEDDING_CONFIG, found_chunks=[])
+    command = RunSearch(
+        rag_id=1,
+        query="find me",
+        search_config=NaiveSearchConfig(search_limit=5, similarity_threshold=0.3),
+        embedding_api_key=None,
+    )
+
+    await NaiveSearchOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(command)
+
+    assert "api_key" not in embedding_api.await_args.kwargs
+
+
 async def test_embedding_extra_headers_reach_the_embedding_provider(embedding_api, monkeypatch):
     monkeypatch.setattr(litellm_embedder.settings, "CUSTOM_EMBED_BASE_URL", None)
     repo = FakeNaiveRagRepo(embedding_config=_EMBEDDING_CONFIG, found_chunks=[])
@@ -147,6 +161,21 @@ async def test_request_connection_and_settings_reach_the_embedding_provider(
     assert embedding_api.await_args.kwargs["dimensions"] == 256
 
 
+async def test_the_main_secret_argument_names_the_key_sent_to_the_embedding_provider(
+    embedding_api, monkeypatch
+):
+    monkeypatch.setattr(litellm_embedder.settings, "CUSTOM_EMBED_BASE_URL", None)
+    repo = FakeNaiveRagRepo(embedding_config=_EMBEDDING_CONFIG, found_chunks=[])
+
+    await NaiveSearchOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        _make_command(embedding_main_secret_argument="oci_key")
+    )
+
+    request = embedding_api.await_args.kwargs
+    assert "oci_key" in request
+    assert "api_key" not in request
+
+
 async def test_sealed_header_markers_reach_the_embedding_provider_decrypted(
     embedding_api, monkeypatch
 ):
@@ -163,9 +192,9 @@ async def test_sealed_header_markers_reach_the_embedding_provider_decrypted(
 @pytest.mark.parametrize(
     ("field", "command_fields"),
     [
-        ("embedding_api_key", {"embedding_api_key": "sk-never-sealed"}),
+        ("embedding API key", {"embedding_api_key": "sk-never-sealed"}),
         (
-            "embedding_extra_headers",
+            "embedding request headers",
             {"embedding_extra_headers": {"X-Key": "epicstaff_secret(sk-never-sealed)"}},
         ),
     ],

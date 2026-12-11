@@ -47,9 +47,13 @@ async def test_search_sends_extra_headers_and_connections_with_the_api_keys():
         embedding_parameters={"dimensions": 256},
         llm_connection={"aws_region_name": "eu-west-1"},
         llm_parameters={"temperature": 0.1},
+        embedding_main_secret_argument="oci_key",
+        llm_main_secret_argument="oci_key",
     )
 
     assert seen["body"]["embedding_api_key"] == "sk-emb"
+    assert seen["body"]["embedding_main_secret_argument"] == "oci_key"
+    assert seen["body"]["llm_main_secret_argument"] == "oci_key"
     assert seen["body"]["embedding_extra_headers"] == {"X-Emb": "emb-resolved"}
     assert seen["body"]["llm_extra_headers"] == {"X-Llm": "llm-resolved"}
     assert seen["body"]["embedding_connection"] == {"api_base": "http://emb-gateway/v1"}
@@ -68,6 +72,8 @@ async def test_search_without_extra_headers_or_connections_sends_empty_objects()
     client = _client(handler)
     await _search(client)
 
+    assert seen["body"]["embedding_main_secret_argument"] == "api_key"
+    assert seen["body"]["llm_main_secret_argument"] == "api_key"
     assert seen["body"]["embedding_extra_headers"] == {}
     assert seen["body"]["llm_extra_headers"] == {}
     assert seen["body"]["embedding_connection"] == {}

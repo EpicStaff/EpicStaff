@@ -23,7 +23,7 @@ class PythonCodeToolConfigValidator:
             raise PythonCodeToolConfigSerializerError("Field configuration must be an object")
 
         agent_names = {
-            v["name"] for v in tool.variables if v.get("input_type") == _AGENT_INPUT_TYPE
+            v["name"] for v in tool.declared_variables if v.get("input_type") == _AGENT_INPUT_TYPE
         }
         for key in configuration:
             if key in agent_names:
@@ -32,7 +32,7 @@ class PythonCodeToolConfigValidator:
                 )
 
         validated = {}
-        for var in tool.variables:
+        for var in tool.declared_variables:
             if var.get("input_type") not in _USER_INPUT_TYPES:
                 continue
 

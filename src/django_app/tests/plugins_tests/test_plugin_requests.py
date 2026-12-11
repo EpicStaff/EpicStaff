@@ -233,7 +233,7 @@ def test_every_member_without_organizations_update_may_ask(request, client_as, a
 def test_someone_who_can_add_it_need_not_ask(request, client_as, acme, weather, admin_acme, smtp_relay, user):
     response = _in_org(client_as(request.getfixturevalue(user)), acme).post(_url())
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_request_not_needed")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_request_not_needed")
     assert not PluginRequest.objects.exists()
     assert mail.outbox == []
 
@@ -246,7 +246,7 @@ def test_without_an_smtp_relay_the_request_is_refused_and_nothing_is_recorded(me
 
     response = member_client.post(_url())
 
-    assert (response.status_code, response.json()["code"]) == (503, "plugin_request_email_unavailable")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (503, "plugin_request_email_unavailable")
     assert not PluginRequest.objects.exists()
 
 
@@ -257,14 +257,14 @@ def test_with_nobody_to_email_the_request_is_refused_and_nothing_is_recorded(
 
     response = member_client.post(_url())
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_request_no_recipient")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_request_no_recipient")
     assert not PluginRequest.objects.exists()
 
 
 def test_a_plugin_not_installed_is_not_found(member_client, admin_acme, smtp_relay):
     response = member_client.post(_url("nothing"))
 
-    assert (response.status_code, response.json()["code"]) == (404, "plugin_not_found")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (404, "plugin_not_found")
 
 
 def test_a_plugin_not_running_cannot_be_asked_for(member_client, weather, admin_acme, smtp_relay):
@@ -272,7 +272,7 @@ def test_a_plugin_not_running_cannot_be_asked_for(member_client, weather, admin_
 
     response = member_client.post(_url())
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_not_running")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_not_running")
 
 
 @pytest.mark.parametrize("state", [GrantState.ACTIVE, GrantState.SUSPENDED])
@@ -281,7 +281,7 @@ def test_a_plugin_the_organization_has_cannot_be_asked_for(member_client, weathe
 
     response = member_client.post(_url())
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_already_granted")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_already_granted")
     assert mail.outbox == []
 
 
@@ -298,7 +298,7 @@ def test_when_every_email_fails_nothing_stays_recorded_and_the_member_can_ask_ag
 
     failed = member_client.post(_url())
 
-    assert (failed.status_code, failed.json()["code"]) == (502, "plugin_request_not_delivered")
+    assert (failed.status_code, failed.json()["errors"][0]["code"]) == (502, "plugin_request_not_delivered")
     assert not PluginRequest.objects.exists()
     settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
     assert member_client.post(_url()).status_code == 201
@@ -349,11 +349,11 @@ def test_asking_again_within_seven_days_is_too_soon_with_when_and_retry_after(me
 
     response = member_client.post(_url())
 
-    assert (response.status_code, response.json()["code"]) == (429, "plugin_request_too_soon")
-    next_request_at = datetime.fromisoformat(response.json()["next_request_at"].replace("Z", "+00:00"))
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (429, "plugin_request_too_soon")
+    next_request_at = datetime.fromisoformat(response.json()["errors"][0]["context"]["next_request_at"].replace("Z", "+00:00"))
     assert next_request_at == asked_at + REQUEST_COOLDOWN
     assert 0 < int(response["Retry-After"]) <= REQUEST_COOLDOWN.total_seconds()
-    assert "You asked for this plugin on" in response.json()["message"]
+    assert "You asked for this plugin on" in response.json()["errors"][0]["detail"]
     assert mail.outbox == []
     assert PluginRequest.objects.get().requested_at == asked_at
 
@@ -391,7 +391,7 @@ def test_the_eleventh_request_in_a_day_is_too_soon(member_only, acme, weather, a
     assert f"at most {MAX_REQUESTS_PER_DAY} plugin requests a day" in str(refused.value.detail)
     # The oldest of the ten leaves the window first.
     oldest = NOW - timedelta(minutes=MAX_REQUESTS_PER_DAY - 1)
-    assert refused.value.extra_response_data["next_request_at"] == (oldest + timedelta(hours=24)).isoformat().replace(
+    assert refused.value.context["next_request_at"] == (oldest + timedelta(hours=24)).isoformat().replace(
         "+00:00", "Z"
     )
 

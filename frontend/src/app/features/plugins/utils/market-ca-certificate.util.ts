@@ -5,10 +5,10 @@ export const CA_CERTIFICATES_FIELD = 'internal_ca_certificates';
 
 /**
  * What a refusal says is wrong with the CA certificates sent (`market_internal_ca_invalid`,
- * `market_internal_ca_refused`): its `errors[]` items at `internal_ca_certificates`, or `null` when it names none.
+ * `market_internal_ca_refused`): its items whose `attr` is `internal_ca_certificates`, or `null` when it names none.
  */
 export function caCertificatesProblemOf(view: PluginErrorView): string | null {
-    const problems = view.items.filter((item) => item.loc === CA_CERTIFICATES_FIELD).map((item) => item.message);
+    const problems = view.items.filter((item) => item.attr === CA_CERTIFICATES_FIELD).map((item) => item.detail);
     return problems.length > 0 ? problems.join(' ') : null;
 }
 

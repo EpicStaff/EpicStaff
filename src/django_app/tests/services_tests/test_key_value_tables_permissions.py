@@ -1,16 +1,11 @@
 import pytest
 
 from rbac.access.builtin_roles import BuiltInRoleSeeder
-from rbac.access.catalog import grantable_bits_for
 from rbac.access.effective import EffectivePermissions
 from rbac.models import Organization, Role, RolePermission
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
 
 CRUD = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE
-
-
-def test_catalog_grants_crud_but_not_use_on_key_value_tables():
-    assert grantable_bits_for(ResourceType.KEY_VALUE_TABLES.value) == CRUD
 
 
 @pytest.mark.django_db

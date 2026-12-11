@@ -39,6 +39,4 @@ class S3ArtifactStore(AbstractArtifactStore):
             await self._bucket.adelete_objects(stored.key for stored in objects)
         except S3ObjectError as error:
             logger.error("Could not clear '{}' in the artifact store: {}", prefix, error)
-            raise ArtifactStorageError(
-                f"Could not delete every object under '{prefix}': {error}"
-            ) from error
+            raise ArtifactStorageError(failed_count=len(objects), prefix=prefix) from error

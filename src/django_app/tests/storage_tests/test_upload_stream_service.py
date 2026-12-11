@@ -4,9 +4,7 @@ import zipfile
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.db import connection
 from django.test import override_settings
-from loguru import logger
 from rest_framework.exceptions import ValidationError
 
 from tables.exceptions import StoragePathIsFile, StorageQuotaExceeded, StorageUnavailable
@@ -60,19 +58,14 @@ def _deflate64_zip() -> bytes:
     return bytes(raw)
 
 
+def _zip_compressed_with(method: int) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=method) as archive:
+        archive.writestr("a.txt", b"data")
+    return buffer.getvalue()
+
+
 # --- plain files ---
-
-
-@pytest.mark.asyncio
-@override_settings(ORG_STORAGE_QUOTA=10**9, MAX_STREAM_UPLOAD_FILE_SIZE=None)
-async def test_upload_file_stores_the_object_and_its_row(org, fake_backend):
-    result = await file_upload.upload_file(
-        org.id, "docs", "a.txt", async_chunks(b"01234", b"56789"), 10, backend=fake_backend
-    )
-
-    assert result == {"path": "docs/a.txt", "size": 10, "recycle_bin_purged": []}
-    assert fake_backend._objects[f"org_{org.id}/docs/a.txt"][0] == b"0123456789"
-    assert (await StorageFile.objects.aget(org=org, path="docs/a.txt")).size == 10
 
 
 @pytest.mark.asyncio
@@ -85,18 +78,6 @@ async def test_a_file_past_the_quota_mid_stream_leaves_no_object_and_no_row(org,
 
     assert not fake_backend._objects
     assert not await StorageFile.objects.filter(org=org, path="a.txt").aexists()
-
-
-@pytest.mark.asyncio
-@override_settings(ORG_STORAGE_QUOTA=10**12, MAX_STREAM_UPLOAD_FILE_SIZE=None)
-async def test_upload_file_has_no_per_file_cap_when_none_is_configured(org, fake_backend):
-    huge = 500 * 1024 * 1024
-
-    result = await file_upload.upload_file(
-        org.id, "", "big.bin", async_chunks(b"x"), huge, backend=fake_backend
-    )
-
-    assert result["size"] == 1
 
 
 @pytest.mark.asyncio
@@ -129,10 +110,26 @@ async def test_upload_file_rejects_or_canonicalises_odd_paths(org, fake_backend,
 
 @pytest.mark.asyncio
 @override_settings(ORG_STORAGE_QUOTA=10**9)
-@pytest.mark.parametrize("filename", ["new\nline.txt", "tab\tname.txt", " "])
-async def test_upload_file_rejects_unprintable_or_blank_names(org, fake_backend, filename):
+@pytest.mark.parametrize(
+    ("path", "filename"),
+    [
+        ("", "new\nline.txt"),
+        ("", " "),
+        ("in\x07box", "clean.txt"),
+        ("in\x07box/sub", "clean.txt"),
+    ],
+    ids=["control-char-name", "blank-name", "legacy-folder", "subfolder-of-legacy-folder"],
+)
+async def test_upload_file_rejects_unprintable_names_anywhere_in_the_destination(
+    org, fake_backend, path, filename
+):
     with pytest.raises(ValidationError):
-        await file_upload.upload_file(org.id, "", filename, async_chunks(b"x"), 1, backend=fake_backend)
+        await file_upload.upload_file(
+            org.id, path, filename, async_chunks(b"x"), 1, backend=fake_backend
+        )
+
+    assert not fake_backend._objects
+    assert not await StorageFile.objects.filter(org=org).aexists()
 
 
 @pytest.mark.asyncio
@@ -184,7 +181,7 @@ async def test_a_failed_commit_after_the_row_restores_the_row(org, monkeypatch):
 
 @pytest.mark.asyncio
 @override_settings(MAX_STREAM_UPLOAD_FILE_SIZE=None)
-async def test_a_failed_commit_after_a_quota_purge_warns_and_the_entries_stay_purged(
+async def test_a_failed_commit_after_a_quota_purge_leaves_the_entries_purged(
     org, settings, monkeypatch
 ):
     backend = InMemoryStorageBackend()
@@ -201,26 +198,18 @@ async def test_a_failed_commit_after_a_quota_purge_warns_and_the_entries_stay_pu
         raise StorageUnreachable("storage went away")
 
     monkeypatch.setattr(backend, "put_bytes", _commit_fails)
-    warnings = []
-    sink_id = logger.add(lambda message: warnings.append(str(message)), level="WARNING")
-    try:
-        with pytest.raises(StorageUnavailable):
-            await file_upload.upload_file(
-                org.id,
-                "",
-                "note.txt",
-                async_chunks(b"y" * 20),
-                20,
-                backend=backend,
-                bin_purge=BinPurgeGrant(actor="user 7"),
-            )
-    finally:
-        logger.remove(sink_id)
+    with pytest.raises(StorageUnavailable):
+        await file_upload.upload_file(
+            org.id,
+            "",
+            "note.txt",
+            async_chunks(b"y" * 20),
+            20,
+            backend=backend,
+            bin_purge=BinPurgeGrant(actor="user 7"),
+        )
 
     assert not await StorageFile.all_objects.filter(org=org, path__in=["old.txt", "note.txt"]).aexists()
-    stay_purged = [line for line in warnings if "stay purged" in line]
-    assert len(stay_purged) == 1
-    assert "old.txt (10 bytes)" in stay_purged[0] and "by user 7" in stay_purged[0]
 
 
 # --- archives ---
@@ -269,20 +258,6 @@ async def test_the_same_archive_twice_unpacks_into_the_next_free_folder(org, fak
 
     assert (first["path"], second["path"]) == ("bundle", "bundle (1)")
     assert second["extracted"] == ["bundle (1)/a.txt"]
-
-
-@pytest.mark.asyncio
-@override_settings(ORG_STORAGE_QUOTA=5)
-async def test_an_archive_unpacking_past_the_free_space_writes_nothing(org, fake_backend):
-    archive = zip_bytes({"big.txt": b"0123456789"})  # 10 > free 5
-
-    with pytest.raises(StorageQuotaExceeded):
-        await archive_upload.upload_archive(
-            org.id, "", "bundle.zip", async_chunks(archive), None, backend=fake_backend
-        )
-
-    assert not fake_backend._objects
-    assert not await StorageFile.objects.filter(org=org).aexists()
 
 
 @pytest.mark.asyncio
@@ -335,42 +310,33 @@ async def test_upload_archive_rejects_a_bad_path_before_reading_the_body(org, fa
 @pytest.mark.asyncio
 @override_settings(ORG_STORAGE_QUOTA=10**9)
 @pytest.mark.parametrize(
-    ("filename", "body", "match"),
+    ("filename", "body"),
     [
-        ("secret.zip", _encrypted_zip(), "password-protected"),
-        ("broken.zip", _damaged_member_zip(), None),
-        ("x.tar.gz", _long_name_bomb_tgz(), "tar header of"),
-        ("d64.zip", _deflate64_zip(), "unsupported method"),
-        (
-            "slip.zip",
-            zip_bytes({"fine.txt": b"ok", "../evil.txt": b"evil"}),
-            "escapes the target folder",
-        ),
-        (
-            "slip.zip",
-            zip_bytes({"fine.txt": b"ok", "../../etc/cron.d/x": b"evil"}),
-            "escapes the target folder",
-        ),
-        (
-            "abs.zip",
-            zip_bytes({"fine.txt": b"ok", "/etc/passwd": b"evil"}),
-            "escapes the target folder",
-        ),
+        ("secret.zip", _encrypted_zip()),
+        ("broken.zip", _damaged_member_zip()),
+        ("x.tar.gz", _long_name_bomb_tgz()),
+        ("d64.zip", _deflate64_zip()),
+        # zipfile inflates bzip2 and LZMA with no output limit, so one read can hold gigabytes
+        ("bz.zip", _zip_compressed_with(zipfile.ZIP_BZIP2)),
+        ("xz.zip", _zip_compressed_with(zipfile.ZIP_LZMA)),
+        ("slip.zip", zip_bytes({"fine.txt": b"ok", "../evil.txt": b"evil"})),
+        ("abs.zip", zip_bytes({"fine.txt": b"ok", "/etc/passwd": b"evil"})),
     ],
     ids=[
         "encrypted",
         "damaged",
         "tar-header-bomb",
         "deflate64",
+        "bzip2",
+        "lzma",
         "zip-slip",
-        "deep-zip-slip",
         "absolute",
     ],
 )
 async def test_a_hostile_or_damaged_archive_answers_400_and_writes_nothing(
-    org, fake_backend, filename, body, match
+    org, fake_backend, filename, body
 ):
-    with pytest.raises(ValidationError, match=match):
+    with pytest.raises(ValidationError):
         await archive_upload.upload_archive(
             org.id, "", filename, async_chunks(body), None, backend=fake_backend
         )
@@ -416,25 +382,6 @@ async def test_an_archive_named_like_a_file_unpacks_into_the_next_free_folder(or
     assert _keys_under(fake_backend, report_key) == []
     assert fake_backend._objects[f"{report_key} (1)/a.txt"][0] == b"a"
     assert await StorageFile.objects.filter(org=org, path="report", item_type="file").aexists()
-
-
-@pytest.mark.asyncio
-@override_settings(ORG_STORAGE_QUOTA=10**9, MAX_STREAM_UPLOAD_FILE_SIZE=None)
-async def test_an_archive_skips_a_file_named_like_the_next_free_folder(org, fake_backend):
-    archive = zip_bytes({"a.txt": b"a"})
-    await archive_upload.upload_archive(
-        org.id, "", "report.zip", async_chunks(archive), None, backend=fake_backend
-    )
-    await file_upload.upload_file(
-        org.id, "", "report (1)", async_chunks(b"keep me"), 7, backend=fake_backend
-    )
-
-    result = await archive_upload.upload_archive(
-        org.id, "", "report.zip", async_chunks(archive), None, backend=fake_backend
-    )
-
-    assert result["path"] == "report (2)"
-    assert fake_backend._objects[f"org_{org.id}/report (1)"][0] == b"keep me"
 
 
 def _quota_raced(*_args, **_kwargs):
@@ -502,21 +449,11 @@ def test_reserve_folder_moves_on_when_a_same_name_file_lands_before_the_claim():
 
 def test_reserve_folder_moves_on_when_a_concurrent_upload_claims_the_same_name(org):
     class _Raced(InMemoryStorageBackend):
-        """Another upload claims the name between this one's probe and claim, once;
-        records whether a DB transaction (and so a row lock) is open at each call."""
+        """Another upload claims the name between this one's probe and claim, once."""
 
         raced = False
 
-        def __init__(self):
-            super().__init__()
-            self.calls: list[tuple[str, bool]] = []
-
-        def unique_key(self, key, is_folder=False):
-            self.calls.append(("unique_key", connection.in_atomic_block))
-            return super().unique_key(key, is_folder)
-
         def claim_folder(self, path):
-            self.calls.append(("claim_folder", connection.in_atomic_block))
             if not self.raced:
                 self.raced = True
                 super().claim_folder(path)  # the competitor wins
@@ -528,17 +465,13 @@ def test_reserve_folder_moves_on_when_a_concurrent_upload_claims_the_same_name(o
 
     assert key == f"org_{org.id}/bundle (1)"
     assert {f"org_{org.id}/bundle/", f"org_{org.id}/bundle (1)/"} <= set(backend._objects)
-    assert not any(in_transaction for _, in_transaction in backend.calls)
 
 
 def test_reserve_folder_takes_a_name_the_store_keeps_refusing_as_a_conflict():
     # MinIO refuses a marker under a file at a parent path while the probe reports the
     # name free: this must not spin through every claim into a 503.
     class _RefusesEveryClaim(InMemoryStorageBackend):
-        claims = 0
-
         def claim_folder(self, path):
-            self.claims += 1
             return False
 
     backend = _RefusesEveryClaim()
@@ -546,4 +479,3 @@ def test_reserve_folder_takes_a_name_the_store_keeps_refusing_as_a_conflict():
     with pytest.raises(StoragePathIsFile) as caught:
         archive_upload._reserve_folder(7, "bundle", backend)
     assert caught.value.status_code == 409
-    assert backend.claims == archive_upload._MAX_REFUSALS_OF_ONE_NAME

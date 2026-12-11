@@ -109,17 +109,30 @@ def _build_warnings(graph: Graph, flow_ids: list[int] | None = None) -> list[dic
     return SurfaceKnowledgeWarningService().build_warnings(graph, node_surfaces)
 
 
+def _without_reason(warnings: list) -> list:
+    """The reason is display wording; the client reads the structured fields."""
+    return [
+        {key: value for key, value in warning.items() if key != "reason"}
+        if isinstance(warning, dict)
+        else warning
+        for warning in warnings
+    ]
+
+
 @pytest.mark.django_db
 class TestSurfaceKnowledgeWarningService:
-    def test_task_node_surface_without_search_config_warns_once(
-        self, graph, task_node, surface, collection
+    @pytest.mark.parametrize("with_search_config", [False, True])
+    def test_task_node_surface_warns_only_without_a_search_config(
+        self, graph, task_node, surface, collection, with_search_config
     ):
-        SurfaceKnowledge.objects.create(surface=surface, collection=collection)
+        knowledge = SurfaceKnowledge.objects.create(surface=surface, collection=collection)
+        if with_search_config:
+            SurfaceNaiveSearchConfig.objects.create(surface_knowledge=knowledge)
         task_node.surface_list.set([surface])
 
         warnings = _build_warnings(graph)
 
-        assert warnings == [
+        expected = [
             {
                 "type": "knowledge_collection_without_search_config",
                 "node_id": task_node.pk,
@@ -127,39 +140,21 @@ class TestSurfaceKnowledgeWarningService:
                 "node_type": "TaskNode",
                 "collection_id": collection.pk,
                 "collection_name": "surface-knowledge-warning-collection",
-                "reason": (
-                    "Knowledge collection 'surface-knowledge-warning-collection', used by "
-                    "'warning-task-node', has no search configuration set "
-                    "and will not be available to the agent."
-                ),
             }
         ]
-
-    def test_task_node_surface_with_naive_search_config_has_no_warning(
-        self, graph, task_node, surface, collection
-    ):
-        knowledge = SurfaceKnowledge.objects.create(
-            surface=surface, collection=collection
-        )
-        SurfaceNaiveSearchConfig.objects.create(surface_knowledge=knowledge)
-        task_node.surface_list.set([surface])
-
-        warnings = _build_warnings(graph)
-
-        assert warnings == []
+        assert _without_reason(warnings) == ([] if with_search_config else expected)
 
     def test_agent_node_inline_surface_without_search_config_warns(
         self, graph, agent_node, collection
     ):
         inline_surface = AgentInlineSurface.objects.create(agent_node=agent_node)
-
         AgentInlineSurfaceKnowledge.objects.create(
             agent_inline_surface=inline_surface, collection=collection
         )
 
         warnings = _build_warnings(graph)
 
-        assert warnings == [
+        assert _without_reason(warnings) == [
             {
                 "type": "knowledge_collection_without_search_config",
                 "node_id": agent_node.pk,
@@ -167,11 +162,6 @@ class TestSurfaceKnowledgeWarningService:
                 "node_type": "AgentNode",
                 "collection_id": collection.pk,
                 "collection_name": "surface-knowledge-warning-collection",
-                "reason": (
-                    "Knowledge collection 'surface-knowledge-warning-collection', used by "
-                    "'warning-agent-node', has no search configuration set "
-                    "and will not be available to the agent."
-                ),
             }
         ]
 
@@ -182,13 +172,6 @@ class TestSurfaceKnowledgeWarningService:
         subflow_task_node.surface_list.set([surface])
 
         warnings = _build_warnings(graph, [graph.pk, subflow.pk])
-
-        assert warnings == []
-
-    def test_graph_with_nodes_but_no_surfaces_has_no_warnings(
-        self, graph, task_node, agent_node
-    ):
-        warnings = _build_warnings(graph)
 
         assert warnings == []
 
@@ -220,7 +203,7 @@ class TestSessionWarningPersistence:
         )
 
         warning_row = SessionWarningMessage.objects.get(session_id=session_id)
-        assert warning_row.messages == [
+        assert _without_reason(warning_row.messages) == [
             "A persistent variable warning.",
             {
                 "type": "knowledge_collection_without_search_config",
@@ -229,10 +212,5 @@ class TestSessionWarningPersistence:
                 "node_type": "TaskNode",
                 "collection_id": collection.pk,
                 "collection_name": "surface-knowledge-warning-collection",
-                "reason": (
-                    "Knowledge collection 'surface-knowledge-warning-collection', used by "
-                    "'warning-task-node', has no search configuration set "
-                    "and will not be available to the agent."
-                ),
             },
         ]

@@ -8,6 +8,7 @@ import { TourIntent, TourStepView } from '../../core/guided-tour/renderer/tour-r
 import { GuidedTourTestbed, setUpGuidedTourTestbed } from '../../core/guided-tour/testing/guided-tour-testing';
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { CREATE_AGENT_TOUR_KEY, createCreateAgentTour } from './create-agent-tour.definition';
+import { CreateAgentTourActions } from './create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from './create-agent-tour-anchors';
 
 const AGENTS_URL = '/agents';
@@ -68,6 +69,24 @@ describe('Create Agent tour definition', () => {
         expect(isOffered()).toBe(false);
     });
 
+    it('add-agent step: Next clicks the Create agent button and moves on to Name it', async () => {
+        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.sidenavAgents);
+        const addAgentButton = testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.addAgent);
+        const clicks: Event[] = [];
+        addAgentButton.addEventListener('click', (event) => clicks.push(event));
+        await router.navigateByUrl(AGENTS_URL);
+        await testbed.service.start(CREATE_AGENT_TOUR_KEY);
+        press('next', 'next');
+        expect(view().content.title).toBe('Create an agent');
+        expect(view().buttons.next).toBe('Next');
+
+        press('next');
+        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.agentName);
+        await domObserved();
+
+        expect(clicks).toHaveLength(1);
+    });
+
     it('holds on the draft name without Back until the agent is created, then walks to Finish and saves the tour', async () => {
         testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.sidenavAgents);
         testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.addAgent);
@@ -85,8 +104,7 @@ describe('Create Agent tour definition', () => {
         ].map((anchor) => testbed.appendAnchor(anchor));
         await domObserved();
         expect(view().content.title).toBe('Name it');
-        // Back would blur a typed name, which creates the agent behind the tour's back.
-        expect(view().buttons).toMatchObject({ next: false, back: false });
+        expect(view().buttons).toMatchObject({ next: 'Next' });
 
         draft.forEach((element) => element.remove());
         testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.llmConfig);
@@ -99,5 +117,54 @@ describe('Create Agent tour definition', () => {
         press('next', 'next', 'next', 'next');
         expect(testbed.renderer().isDisposed).toBe(true);
         expect(testbed.progressStore.savedTourKeys).toEqual(['create-agent']);
+    });
+
+    it('model step: Back returns to Name it without being bounced forward, and Next continues to Pick a model', async () => {
+        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.sidenavAgents);
+        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.addAgent);
+        await router.navigateByUrl(AGENTS_URL);
+        await testbed.service.start(CREATE_AGENT_TOUR_KEY);
+        press('next', 'next', 'next');
+        // The agent-name anchor stays after creation; the created-agent wrapper gets its anchor only on creation.
+        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.agentName);
+        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.llmConfig);
+        await domObserved();
+        expect(view().content.title).toBe('Name it');
+
+        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.createdAgent);
+        await domObserved();
+        expect(view().content.title).toBe('Pick a model');
+
+        press('back');
+        await domObserved();
+        // `skipIfAlreadyPresent` keeps the pre-existing createdAgent anchor from re-firing on arrival.
+        expect(view().content.title).toBe('Name it');
+
+        press('next');
+        await domObserved();
+        // Next falls through to plain moveOn because the advance is already satisfied.
+        expect(view().content.title).toBe('Pick a model');
+    });
+
+    it('name step: Next calls the registered blur handler and waits for the created agent to appear', async () => {
+        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.sidenavAgents);
+        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.addAgent);
+        await router.navigateByUrl(AGENTS_URL);
+        await testbed.service.start(CREATE_AGENT_TOUR_KEY);
+        press('next', 'next', 'next');
+        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.agentName);
+        await domObserved();
+        expect(view().content.title).toBe('Name it');
+
+        let blurCalls = 0;
+        const tourActions = TestBed.inject(CreateAgentTourActions);
+        const unregister = tourActions.registerAgentNameBlurrer(() => blurCalls++);
+
+        press('next');
+        expect(blurCalls).toBe(1);
+        // No createdAgent anchor yet — the step stays on Name it, nothing moves on.
+        expect(view().content.title).toBe('Name it');
+
+        unregister();
     });
 });

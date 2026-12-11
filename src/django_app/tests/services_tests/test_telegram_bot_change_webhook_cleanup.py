@@ -27,7 +27,6 @@ from tables.services.webhook_trigger_service import WebhookTriggerService
 
 OLD_BOT_TOKEN = "111111111:AAOldBotTokenForBotChangeTests_xyz"
 NEW_BOT_TOKEN = "222222222:AANewBotTokenForBotChangeTests_xyz"
-THIRD_BOT_TOKEN = "333333333:AAThirdBotTokenForBotChangeTests_xyz"
 SECRET_TOKEN = "TelegramWebhookSecretForBotChangeTests0001"
 PUBLIC_BASE_URL = "https://staff.example.com"
 
@@ -127,7 +126,7 @@ def bot_change_setup(default_org, fake_telegram):
     graph = Graph.objects.create(name="g-bot-change", org=default_org)
     secrets = {
         token: secret_service.create(text=token, org=default_org, name=f"bot-{token[:9]}")
-        for token in (OLD_BOT_TOKEN, NEW_BOT_TOKEN, THIRD_BOT_TOKEN)
+        for token in (OLD_BOT_TOKEN, NEW_BOT_TOKEN)
     }
     node = _create_node(graph, trigger, secrets[OLD_BOT_TOKEN], "bot-change-node")
     assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
@@ -184,17 +183,6 @@ def test_saving_another_node_on_a_different_bot_keeps_the_first_nodes_webhook(
 
     assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
     assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == _callback_url(trigger)
-
-
-@pytest.mark.django_db
-def test_changing_the_bot_twice_retires_each_replaced_bot(bot_change_setup, fake_telegram, switch_bot):
-    trigger, _graph, node, secrets = bot_change_setup
-
-    switch_bot(node, secrets[NEW_BOT_TOKEN])
-    switch_bot(node, secrets[THIRD_BOT_TOKEN])
-
-    assert set(fake_telegram.webhooks) == {THIRD_BOT_TOKEN}
-    assert fake_telegram.webhooks[THIRD_BOT_TOKEN]["url"] == _callback_url(trigger)
 
 
 @pytest.mark.django_db

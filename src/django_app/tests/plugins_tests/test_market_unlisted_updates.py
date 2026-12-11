@@ -123,7 +123,7 @@ def test_a_new_install_of_an_unlisted_plugin_is_refused_before_any_download(
     response = _install(superadmin_client, source_id, "1.0.0")
 
     assert response.status_code == 404, response.content
-    assert response.json()["code"] == "market_listing_not_found"
+    assert response.json()["errors"][0]["code"] == "market_listing_not_found"
     assert market_server.requested_names.count(package_path("weather", "1.0.0")) == 0
     assert not PluginPackage.objects.exists()
 
@@ -166,4 +166,4 @@ def test_a_new_install_of_an_unlisted_plugin_is_not_found_whatever_the_version(
     response = _install(superadmin_client, source_id, version)
 
     assert response.status_code == 404, response.content
-    assert response.json()["code"] == "market_listing_not_found"
+    assert response.json()["errors"][0]["code"] == "market_listing_not_found"

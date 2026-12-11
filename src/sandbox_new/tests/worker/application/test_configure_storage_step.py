@@ -10,6 +10,7 @@ import json
 import pytest
 
 from worker.application.steps import ConfigureStorageStep
+from common.failure_codes import SandboxFailureCode
 from worker.domain.models import StorageCredentials
 from tests.builders import make_context, make_worker_job
 
@@ -124,7 +125,8 @@ async def test_storage_without_credentials_fails_the_job(tmp_path, step):
 
     assert context.completed is True
     assert context.returncode == 1
-    assert "storage_credentials are required" in context.stderr
+    assert context.failure is SandboxFailureCode.STORAGE_SCOPE_MISSING
+    assert context.stderr == ""
     assert context.env == {}
     assert context.storage_mutations_path is None
 
@@ -136,6 +138,7 @@ async def test_storage_without_an_org_prefix_fails_the_job(tmp_path, step):
 
     assert context.completed is True
     assert context.returncode == 1
-    assert "storage_org_prefix is required" in context.stderr
+    assert context.failure is SandboxFailureCode.STORAGE_SCOPE_MISSING
+    assert context.stderr == ""
     assert context.env == {}
     assert context.storage_mutations_path is None

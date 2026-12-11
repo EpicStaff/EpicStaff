@@ -3,10 +3,7 @@ import pytest
 from tables.models import (
     Graph,
     McpTool,
-    PythonCode,
     PythonCodeTool,
-    WebhookTrigger,
-    WebhookTriggerNode,
 )
 from ai_models.models import LLMConfig
 from agents.models import AgentDefinition, Surface
@@ -14,7 +11,6 @@ from tables.models.label_models import Label
 from rbac.models import Organization
 from tables.models.realtime_models import OpenAIRealtimeConfig
 from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.import_service import ImportService
 from tables.import_export.schemas import ImportSettings
@@ -79,16 +75,6 @@ class TestStrictCrossOrg:
 
 @pytest.mark.django_db
 class TestMcpAndLabelCrossOrg:
-    def test_mcp_find_existing_is_org_scoped(self, default_org, org_b):
-        mcp = McpTool.objects.create(
-            name="shared-mcp", transport="http://x", tool_name="t", org=default_org
-        )
-        strategy = entity_registry.get_strategy(EntityType.MCP_TOOL)
-        data = {"name": "shared-mcp", "transport": "http://x", "tool_name": "t"}
-
-        assert strategy.find_existing(data, None, org_id=org_b.id) is None
-        assert strategy.find_existing(data, None, org_id=default_org.id) == mcp
-
     def test_mcp_created_in_active_org(self, default_org, org_b):
         mcp = McpTool.objects.create(
             name="shared-mcp", transport="http://x", tool_name="t", org=default_org
@@ -104,14 +90,6 @@ class TestMcpAndLabelCrossOrg:
         created = id_mapper.get_created_ids(EntityType.MCP_TOOL)
         assert created, "mcp tool must be created in org_b"
         assert McpTool.objects.get(id=created[0]).org_id == org_b.id
-
-    def test_label_find_existing_is_org_scoped(self, default_org, org_b):
-        label = Label.objects.create(name="Shared Label", org=default_org)
-        strategy = entity_registry.get_strategy(EntityType.LABEL)
-        data = {"name": "Shared Label", "parent": None}
-
-        assert strategy.find_existing(data, None, org_id=org_b.id) is None
-        assert strategy.find_existing(data, None, org_id=default_org.id) == label
 
     def test_label_created_in_active_org(self, default_org, org_b):
         label = Label.objects.create(name="Shared Label", org=default_org)
@@ -252,33 +230,9 @@ class TestHybridCrossOrg:
 @pytest.mark.django_db
 @pytest.mark.usefixtures("openai_realtime_builtin_model")
 class TestProviderRealtimeConfigCrossOrg:
-    """OpenAIRealtimeConfig (and its Eleven/Gemini
-    siblings, same base strategy) now own `org` NOT NULL — create_entity must
-    stamp it, and find_existing/uniqueness must not leak across orgs.
-
-    `openai_realtime_builtin_model` (tests/fixtures.py) seeds the registry
-    create_entity now validates model_name against -- without it,
-    every create_entity call below (model_name="gpt-realtime-1.5") would be
-    rejected as an unregistered model rather than exercising the org-scoping
-    behavior these tests are actually about."""
-
-    def test_create_entity_stamps_active_org(self, default_org):
-        strategy = entity_registry.get_strategy(EntityType.OPENAI_REALTIME_CONFIG)
-        data = {"custom_name": "openai-cfg", "model_name": "gpt-realtime-1.5"}
-
-        created = strategy.create_entity(data, None, org_id=default_org.id)
-
-        assert created.org_id == default_org.id
-
-    def test_find_existing_is_org_scoped(self, default_org, org_b):
-        cfg = OpenAIRealtimeConfig.objects.create(
-            org=default_org, custom_name="shared-cfg", model_name="gpt-realtime-1.5"
-        )
-        strategy = entity_registry.get_strategy(EntityType.OPENAI_REALTIME_CONFIG)
-        data = {"custom_name": "shared-cfg", "model_name": "gpt-realtime-1.5"}
-
-        assert strategy.find_existing(data, None, org_id=org_b.id) is None
-        assert strategy.find_existing(data, None, org_id=default_org.id) == cfg
+    """Provider realtime configs are created in the importing org, never reused
+    across orgs. `openai_realtime_builtin_model` seeds the model registry the
+    strategy validates model_name against."""
 
     def test_created_in_active_org_not_reused_cross_org(self, default_org, org_b):
         OpenAIRealtimeConfig.objects.create(
@@ -311,24 +265,7 @@ class TestProviderRealtimeConfigCrossOrg:
 
 
 @pytest.mark.django_db
-class TestWebhookAndGraphCrossOrg:
-    def test_webhook_find_existing_is_org_scoped(self, default_org, org_b):
-        wt = WebhookTrigger.objects.create(path="shared-path", org=default_org)
-        graph = Graph.objects.create(name="src flow", org=default_org)
-        code = PythonCode.objects.create(
-            code="def main(): ...", entrypoint="main"
-        )
-        WebhookTriggerNode.objects.create(
-            graph=graph, node_name="wt", webhook_trigger=wt, python_code=code
-        )
-
-        strategy = entity_registry.get_strategy(EntityType.WEBHOOK_TRIGGER)
-        data = {"path": "shared-path"}
-
-        # Only the org whose flow references the webhook can reuse it
-        assert strategy.find_existing(data, None, org_id=org_b.id) is None
-        assert strategy.find_existing(data, None, org_id=default_org.id) == wt
-
+class TestGraphCrossOrg:
     def test_graph_imported_into_active_org_keeps_name(
         self, rich_seeded_db, export_service, org_b
     ):

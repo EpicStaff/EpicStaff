@@ -24,6 +24,7 @@ import {
     MarketSyncActivity,
 } from '../../models/market.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
+import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import {
     ACME_NEW_KEY,
     buildMarketListedKey,
@@ -228,10 +229,10 @@ describe('MarketSourcesPageComponent', () => {
         render([NEVER_SYNCED, SYNCED]);
 
         clickInRow('Acme market', 'Sync now');
-        http.expectOne(`${SOURCES_URL}4/sync/`).flush(
-            { status_code: 404, code: 'market_source_not_found', message: 'Not found.' },
-            { status: 404, statusText: 'Not Found' }
-        );
+        http.expectOne(`${SOURCES_URL}4/sync/`).flush(buildErrorBody('market_source_not_found', 'Not found.'), {
+            status: 404,
+            statusText: 'Not Found',
+        });
         http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([SYNCED]);
         fixture.detectChanges();
 
@@ -723,10 +724,10 @@ describe('MarketSourcesPageComponent', () => {
             render([acme('running'), beacon('running')]);
 
             vi.advanceTimersByTime(3_000);
-            http.expectOne(SOURCES_URL).flush(
-                { status_code: 403, code: 'permission_denied', message: 'Forbidden.' },
-                { status: 403, statusText: 'Forbidden' }
-            );
+            http.expectOne(SOURCES_URL).flush(buildErrorBody('permission_denied', 'Forbidden.'), {
+                status: 403,
+                statusText: 'Forbidden',
+            });
             vi.advanceTimersByTime(60_000);
 
             http.expectNone(SOURCES_URL);
@@ -968,10 +969,10 @@ describe('MarketSourcesPageComponent', () => {
             render([NEVER_SYNCED, SYNCED]);
 
             choosePolicy('Acme market', 'Automatic when nothing new');
-            expectPatch(4).flush(
-                { status_code: 404, code: 'market_source_not_found', message: 'Not found.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+            expectPatch(4).flush(buildErrorBody('market_source_not_found', 'Not found.'), {
+                status: 404,
+                statusText: 'Not Found',
+            });
             http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([SYNCED]);
             fixture.detectChanges();
 
@@ -990,10 +991,10 @@ describe('MarketSourcesPageComponent', () => {
             expect(policy('Acme market')).toBe('Automatic when nothing new');
             expect(trigger().disabled).toBe(true);
 
-            patch.flush(
-                { status_code: 500, code: 'internal_error', message: 'Server error.' },
-                { status: 500, statusText: 'Internal Server Error' }
-            );
+            patch.flush(buildErrorBody('internal_error', 'Server error.', { type: 'server_error' }), {
+                status: 500,
+                statusText: 'Internal Server Error',
+            });
             http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([NEVER_SYNCED]);
             fixture.detectChanges();
 
@@ -1102,10 +1103,10 @@ describe('MarketSourcesPageComponent', () => {
             const patch = expectPatch(4);
             expect(betaSwitch('Acme market').disabled).toBe(true);
 
-            patch.flush(
-                { status_code: 404, code: 'market_source_not_found', message: 'Not found.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+            patch.flush(buildErrorBody('market_source_not_found', 'Not found.'), {
+                status: 404,
+                statusText: 'Not Found',
+            });
             http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([NEVER_SYNCED]);
             fixture.detectChanges();
 
@@ -1275,7 +1276,7 @@ describe('MarketSourcesPageComponent', () => {
 
             clickInRow('Acme market', 'Remove token');
             http.expectOne(`${SOURCES_URL}4/read-token/`).flush(
-                { status_code: 404, code: 'market_source_not_found', message: 'Not found.' },
+                buildErrorBody('market_source_not_found', 'Not found.'),
                 { status: 404, statusText: 'Not Found' }
             );
             http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([SYNCED]);
@@ -1715,7 +1716,7 @@ describe('MarketSourcesPageComponent', () => {
 
             clickInRow('Acme market', 'Mark internal');
             http.expectOne(`${SOURCES_URL}4/`).flush(
-                { status_code: 400, code: 'market_internal_network_disabled', message: SWITCH_OFF_MESSAGE },
+                buildErrorBody('market_internal_network_disabled', SWITCH_OFF_MESSAGE),
                 { status: 400, statusText: 'Bad Request' }
             );
             http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([NEVER_SYNCED]);

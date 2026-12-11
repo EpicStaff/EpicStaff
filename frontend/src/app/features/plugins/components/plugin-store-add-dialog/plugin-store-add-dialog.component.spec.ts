@@ -11,6 +11,7 @@ import type { Mock } from 'vitest';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { PluginStoreOrganization } from '../../models/plugin-store.model';
+import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildStoreInstalledRelease, buildStoreOrganization } from '../../testing/plugin-store-fixtures';
 import { PLUGIN_ERROR_MESSAGES } from '../../utils/plugin-error-message.util';
 import {
@@ -210,7 +211,7 @@ describe('PluginStoreAddDialogComponent', () => {
         render();
 
         button('Add to organization')!.click();
-        http.expectOne(ADD_URL).flush({ status_code: status, code, message: 'Refused.' }, { status, statusText: '' });
+        http.expectOne(ADD_URL).flush(buildErrorBody(code, 'Refused.'), { status, statusText: '' });
         fixture.detectChanges();
 
         expect(dialogRef.close).not.toHaveBeenCalled();

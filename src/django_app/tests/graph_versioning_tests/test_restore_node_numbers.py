@@ -92,16 +92,10 @@ def grown_flow(numbered_flow, version):
 
 
 @pytest.mark.django_db
-def test_restore_keeps_the_numbers_stored_in_the_version(grown_flow, version):
+def test_restore_keeps_the_stored_numbers_and_never_lowers_the_counter(grown_flow, version):
     _restore(grown_flow, version)
 
     assert _numbers_by_name(grown_flow) == {"first": 1, "fourth": 4, "fifth": 5}
-
-
-@pytest.mark.django_db
-def test_restore_never_lowers_the_counter(grown_flow, version):
-    _restore(grown_flow, version)
-
     assert grown_flow.node_number_seq == 7
     added = AgentNode.objects.create(graph=grown_flow, node_name="after restore")
     assert added.node_number == 8
@@ -127,42 +121,20 @@ def test_restore_ignores_the_counter_stored_in_the_snapshot(numbered_flow, versi
     assert numbered_flow.node_number_seq == 5
 
 
-@pytest.mark.django_db
-def test_restore_keeps_a_duplicated_number_on_the_first_node_and_mints_the_second(
-    numbered_flow, version
-):
-    # "first" (#1) comes before "fourth" in source order, so it keeps #1.
-    _set_stored_numbers(version, {"fourth": 1})
-
-    _restore(numbered_flow, version)
-
-    assert _numbers_by_name(numbered_flow) == {"first": 1, "fifth": 5, "fourth": 6}
-    assert numbered_flow.node_number_seq == 6
-
-
 @pytest.mark.parametrize(
-    "unusable_number",
-    [None, "4", 4.0, True, 0, -1, 1_000_001],
-    ids=["null", "string", "float", "bool", "zero", "negative", "above-cap"],
+    "stored_number, restored_number",
+    [(None, 6), ("4", 6), (True, 6), (0, 6), (1_000_001, 6), (1_000_000, 1_000_000)],
+    ids=["null", "string", "bool", "zero", "above-cap", "at-cap"],
 )
 @pytest.mark.django_db
-def test_restore_mints_a_fresh_number_for_an_unusable_stored_one(
-    numbered_flow, version, unusable_number
+def test_restore_mints_a_fresh_number_only_for_an_unusable_stored_one(
+    numbered_flow, version, stored_number, restored_number
 ):
-    _set_stored_numbers(version, {"fourth": unusable_number})
+    _set_stored_numbers(version, {"fourth": stored_number})
 
     _restore(numbered_flow, version)
 
-    assert _numbers_by_name(numbered_flow) == {"first": 1, "fifth": 5, "fourth": 6}
-
-
-@pytest.mark.django_db
-def test_restore_keeps_a_stored_number_at_the_cap(numbered_flow, version):
-    _set_stored_numbers(version, {"fourth": 1_000_000})
-
-    _restore(numbered_flow, version)
-
-    assert _numbers_by_name(numbered_flow) == {"first": 1, "fifth": 5, "fourth": 1_000_000}
+    assert _numbers_by_name(numbered_flow) == {"first": 1, "fifth": 5, "fourth": restored_number}
 
 
 @pytest.mark.django_db

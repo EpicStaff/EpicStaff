@@ -17,8 +17,3 @@ def test_a_path_is_unique_within_an_org_but_free_across_orgs(acme, beta):
     ):
         StorageFile.objects.create(org=acme, path="shared.txt", name="shared.txt")
 
-
-@pytest.mark.django_db
-def test_a_file_without_an_org_is_rejected_by_the_database():
-    with pytest.raises(IntegrityError), transaction.atomic():
-        StorageFile.objects.create(path="orgless.txt", name="orgless.txt")

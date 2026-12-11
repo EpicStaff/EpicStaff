@@ -7,6 +7,7 @@ import {
     InputNumberComponent,
     LoadingSpinnerComponent,
 } from '@shared/components';
+import { ApiErrorDetail } from '@shared/models';
 import { catchError, finalize, of, switchMap, tap } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
@@ -16,7 +17,7 @@ import {
     PluginLimitsUpdate,
     PluginNumericLimitKey,
 } from '../../models/plugin-backend.model';
-import { PluginErrorItem, PluginErrorView } from '../../models/plugin-error.model';
+import { PluginErrorView } from '../../models/plugin-error.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     formatPluginLimit,
@@ -47,7 +48,7 @@ export const NO_DATABASE_BADGE = 'No database';
 /** The badge of any other limit the server says does not apply. */
 export const NOT_ENFORCED_BADGE = 'Not enforced';
 
-/** `overrides.<key>` in an `errors[]` item's `loc`. */
+/** `overrides.<key>` in an error item's `attr`. */
 const LIMIT_LOC_PREFIX = 'overrides.';
 
 interface NumericLimitRow {
@@ -164,8 +165,8 @@ export class PluginLimitsFormComponent {
             this.rows().every((row) => !row.enforced || row.problem === null)
     );
     /** Problems of a refused save that belong to no limit. */
-    protected readonly otherErrorItems = computed<PluginErrorItem[]>(
-        () => this.saveError()?.items.filter((item) => !item.loc.startsWith(LIMIT_LOC_PREFIX)) ?? []
+    protected readonly otherErrorItems = computed<ApiErrorDetail[]>(
+        () => this.saveError()?.items.filter((item) => !item.attr?.startsWith(LIMIT_LOC_PREFIX)) ?? []
     );
     private readonly reloads = signal(0);
     private readonly request = computed(() => ({ identifier: this.identifier(), reload: this.reloads() }));
@@ -270,12 +271,12 @@ function overrideProblem(draft: number | null, bound: number): string | null {
     return null;
 }
 
-function fieldErrorsOf(items: PluginErrorItem[]): Partial<Record<PluginLimitKey, string>> {
+function fieldErrorsOf(items: ApiErrorDetail[]): Partial<Record<PluginLimitKey, string>> {
     const errors: Partial<Record<PluginLimitKey, string>> = {};
     for (const item of items) {
-        if (!item.loc.startsWith(LIMIT_LOC_PREFIX)) continue;
-        const key = item.loc.slice(LIMIT_LOC_PREFIX.length);
-        if (isLimitKey(key)) errors[key] = errors[key] ? `${errors[key]} ${item.message}` : item.message;
+        if (!item.attr?.startsWith(LIMIT_LOC_PREFIX)) continue;
+        const key = item.attr.slice(LIMIT_LOC_PREFIX.length);
+        if (isLimitKey(key)) errors[key] = errors[key] ? `${errors[key]} ${item.detail}` : item.detail;
     }
     return errors;
 }

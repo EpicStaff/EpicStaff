@@ -126,7 +126,10 @@ describe('SecretsSectionComponent bulk delete', () => {
         bulkDeleteButton(fixture)!.click();
         http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}1/` }).flush(null);
         http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}2/` }).flush(
-            { message: 'No Secret matches the given query.' },
+            {
+                type: 'client_error',
+                errors: [{ code: 'not_found', detail: 'Not found.', attr: null, context: null }],
+            },
             { status: 404, statusText: 'Not Found' }
         );
         http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}3/` }).flush(null);
@@ -153,7 +156,10 @@ describe('SecretsSectionComponent bulk delete', () => {
         bulkDeleteButton(fixture)!.click();
         http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}1/` }).flush(null);
         http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}2/` }).flush(
-            { message: 'The database is unavailable.' },
+            {
+                type: 'server_error',
+                errors: [{ code: 'unknown', detail: 'The database is unavailable.', attr: null, context: null }],
+            },
             { status: 500, statusText: 'Server Error' }
         );
 

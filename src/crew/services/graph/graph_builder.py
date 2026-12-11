@@ -312,6 +312,8 @@ class SessionGraphBuilder:
                 embedder_parameters=knowledge_node_data.embedder_parameters,
                 llm_connection=knowledge_node_data.llm_connection,
                 llm_parameters=knowledge_node_data.llm_parameters,
+                embedder_main_secret_argument=knowledge_node_data.embedder_main_secret_argument,
+                llm_main_secret_argument=knowledge_node_data.llm_main_secret_argument,
                 continue_on_search_error=knowledge_node_data.continue_on_search_error,
             )
             self.add_node(knowledge_node)

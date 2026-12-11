@@ -24,7 +24,7 @@ from rbac.identity.tickets import sse_ticket_service
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.fields import resolve_active_org_id
 from rest_framework import status
-from rest_framework.exceptions import APIException, PermissionDenied
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -67,7 +67,7 @@ def _get_graph_in_org_or_404(graph_id: int, org_id: int):
     try:
         return Graph.objects.get(pk=graph_id, org_id=org_id)
     except Graph.DoesNotExist as e:
-        raise Http404(f"Graph {graph_id} not found.") from e
+        raise Http404 from e
 
 
 def _get_conversation_or_404(graph_id: int, conversation_id: int, user):
@@ -88,12 +88,12 @@ def _get_conversation_or_404(graph_id: int, conversation_id: int, user):
             )
         )
     except FlowAssistantConversation.DoesNotExist as e:
-        raise Http404(f"Conversation {conversation_id} not found.") from e
+        raise Http404 from e
 
     if conv.user_id != user.pk:
         raise PermissionDenied("You do not have permission to access this conversation.")
     if conv.deleted_at is not None:
-        raise Http404(f"Conversation {conversation_id} not found.")
+        raise Http404
 
     return conv
 
@@ -508,6 +508,6 @@ class FlowAssistantCancelView(APIView):
             deleted_at__isnull=True,
         ).first()
         if conv is None:
-            return Response({"detail": "Conversation not found."}, status=404)
+            raise NotFound("Conversation not found.")
         async_to_sync(request_cancel)(conv.id)
         return Response({"cancelled": True}, status=status.HTTP_202_ACCEPTED)

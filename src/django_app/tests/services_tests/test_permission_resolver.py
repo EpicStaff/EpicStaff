@@ -22,52 +22,63 @@ from rbac.models.enums import BuiltInRole, Permission
     ("actions", "expected"),
     [
         ([], 0),
-        (["read"], int(Permission.READ)),
         (["create", "read", "update"], int(Permission.CREATE | Permission.READ | Permission.UPDATE)),
+        (["use"], 64),
     ],
 )
 def test_actions_to_bitmask(actions, expected):
     assert actions_to_bitmask(actions) == expected
 
 
-def test_unknown_action_code_is_rejected():
-    with pytest.raises(ValueError, match="Unknown action code"):
-        actions_to_bitmask(["fly"])
+@pytest.mark.parametrize("unknown_action", ["fly", "run"])
+def test_unknown_action_code_is_rejected(unknown_action):
+    with pytest.raises(ValueError):
+        actions_to_bitmask([unknown_action])
 
 
-def test_bitmask_to_actions_keeps_only_applicable_actions_in_catalog_order():
-    bitmask = int(Permission.UPDATE | Permission.READ | Permission.CREATE | Permission.EXPORT)
+@pytest.mark.parametrize(
+    ("bitmask", "applicable", "expected"),
+    [
+        (
+            int(Permission.UPDATE | Permission.READ | Permission.CREATE | Permission.EXPORT),
+            ["create", "read", "update", "delete"],
+            ["create", "read", "update"],
+        ),
+        (int(Permission.READ | Permission.USE), applicable_actions_for("flows"), ["read", "use"]),
+    ],
+    ids=["drops-inapplicable-in-catalog-order", "flows-use"],
+)
+def test_bitmask_to_actions_keeps_only_applicable_actions(bitmask, applicable, expected):
+    assert bitmask_to_actions(bitmask, applicable=applicable) == expected
 
-    assert bitmask_to_actions(bitmask, applicable=["create", "read", "update", "delete"]) == [
-        "create", "read", "update",
-    ]
 
-
-def test_effective_permissions_superadmin_can_anything():
-    eff = EffectivePermissions(is_superadmin=True, role=None, by_resource={})
-    assert eff.can("flows", Permission.DELETE) is True
-    assert eff.can("anything", Permission.EXPORT) is True
-
-
-def test_effective_permissions_non_superadmin_respects_bitmask():
-    eff = EffectivePermissions(
+@pytest.mark.parametrize(
+    ("resource", "permission", "allowed"),
+    [
+        ("flows", Permission.READ, True),
+        ("flows", Permission.UPDATE, True),
+        ("flows", Permission.DELETE, False),
+        ("flows", Permission.USE, False),
+        ("agents", Permission.READ, False),
+    ],
+)
+def test_effective_permissions_respect_the_bitmask(resource, permission, allowed):
+    effective = EffectivePermissions(
         is_superadmin=False,
         role=None,
         by_resource={"flows": int(Permission.READ | Permission.UPDATE)},
     )
-    assert eff.can("flows", Permission.READ) is True
-    assert eff.can("flows", Permission.UPDATE) is True
-    assert eff.can("flows", Permission.DELETE) is False
-    assert eff.can("agents", Permission.READ) is False  # not in by_resource
+    assert effective.can(resource, permission) is allowed
 
 
-def test_to_action_codes_superadmin_returns_star():
-    eff = EffectivePermissions(is_superadmin=True, role=None, by_resource={})
-    assert eff.to_action_codes() == "*"
+def test_effective_permissions_superadmin_can_anything():
+    effective = EffectivePermissions(is_superadmin=True, role=None, by_resource={})
+    assert effective.can("anything", Permission.EXPORT) is True
+    assert effective.to_action_codes() == "*"
 
 
 def test_to_action_codes_non_superadmin_returns_per_resource_lists():
-    eff = EffectivePermissions(
+    effective = EffectivePermissions(
         is_superadmin=False,
         role=None,
         by_resource={
@@ -75,8 +86,7 @@ def test_to_action_codes_non_superadmin_returns_per_resource_lists():
             "agents": int(Permission.READ),
         },
     )
-    result = eff.to_action_codes()
-    assert isinstance(result, dict)
+    result = effective.to_action_codes()
     assert set(result["flows"]) == {"create", "read"}
     assert result["agents"] == ["read"]
 
@@ -135,8 +145,13 @@ def resolver():
 
 
 @pytest.mark.django_db
-def test_resolver_superadmin_bypass(resolver, superadmin_user, org_acme):
+@pytest.mark.parametrize("org_is_active", [True, False], ids=["active", "deactivated"])
+def test_resolver_superadmin_bypass(resolver, superadmin_user, org_acme, org_is_active):
+    org_acme.is_active = org_is_active
+    org_acme.save(update_fields=["is_active"])
+
     effective = resolver.resolve(user=superadmin_user, org_id=org_acme.id)
+
     assert effective.is_superadmin is True
     assert effective.can("anything", Permission.DELETE) is True
 
@@ -158,9 +173,8 @@ def test_resolver_no_membership_raises(resolver, member_user, other_org_is_activ
     other_org = Organization.objects.create(
         name="Other Inc (resolver tests)", is_active=other_org_is_active
     )
-    with pytest.raises(OrgMembershipRequiredError) as exc_info:
+    with pytest.raises(OrgMembershipRequiredError):
         resolver.resolve(user=member_user, org_id=other_org.id)
-    assert exc_info.type is OrgMembershipRequiredError
 
 
 @pytest.mark.django_db
@@ -171,16 +185,6 @@ def test_resolver_inactive_org_raises_organization_deactivated_for_its_member(
     org_acme.save(update_fields=["is_active"])
     with pytest.raises(OrgDeactivatedError):
         resolver.resolve(user=member_user, org_id=org_acme.id)
-
-
-@pytest.mark.django_db
-def test_resolver_inactive_org_allowed_for_superadmin(
-    resolver, superadmin_user, org_acme
-):
-    org_acme.is_active = False
-    org_acme.save(update_fields=["is_active"])
-    effective = resolver.resolve(user=superadmin_user, org_id=org_acme.id)
-    assert effective.is_superadmin is True
 
 
 # ---- OrgContextService ----
@@ -214,15 +218,9 @@ def test_org_context_falls_back_to_header(org_context, member_user, org_acme):
 
 
 @pytest.mark.django_db
-def test_org_context_missing_raises(org_context, member_user):
-    request = _request_with_header(None, user=member_user)
-    with pytest.raises(OrgContextRequiredError):
-        org_context.resolve(request=request, view_kwargs={})
-
-
-@pytest.mark.django_db
-def test_org_context_malformed_header_raises(org_context, member_user):
-    request = _request_with_header("not-an-int", user=member_user)
+@pytest.mark.parametrize("header", [None, "not-an-int"], ids=["missing", "malformed"])
+def test_org_context_without_a_usable_org_raises(org_context, member_user, header):
+    request = _request_with_header(header, user=member_user)
     with pytest.raises(OrgContextRequiredError):
         org_context.resolve(request=request, view_kwargs={})
 
@@ -240,24 +238,3 @@ def test_org_context_superadmin_bypass(org_context, superadmin_user):
     other = Organization.objects.create(name="Other Inc 2 (org-context tests)")
     request = _request_with_header(str(other.id), user=superadmin_user)
     assert org_context.resolve(request=request, view_kwargs={}) == other.id
-
-
-def test_use_action_code_maps_to_its_own_bit_on_flows():
-    assert actions_to_bitmask(["use"]) == int(Permission.USE) == 64
-    flows_actions = applicable_actions_for("flows")
-    assert bitmask_to_actions(int(Permission.READ | Permission.USE), applicable=flows_actions) == [
-        "read",
-        "use",
-    ]
-
-
-def test_run_is_not_an_action_code():
-    with pytest.raises(ValueError):
-        actions_to_bitmask(["run"])
-
-
-def test_holding_read_does_not_grant_use_on_flows():
-    eff = EffectivePermissions(
-        is_superadmin=False, role=None, by_resource={"flows": int(Permission.READ)}
-    )
-    assert eff.can("flows", Permission.USE) is False

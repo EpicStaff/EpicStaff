@@ -195,8 +195,8 @@ def test_another_source_s_higher_version_is_never_offered_nor_installed(
     response = _install(superadmin_client, other.pk, "9.0.0")
 
     assert response.status_code == 409
-    assert response.json()["code"] == "plugin_identifier_taken"
-    assert f"it is installed from the market source {MARKET_NAME}" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "plugin_identifier_taken"
+    assert f"it is installed from the market source {MARKET_NAME}" in response.json()["errors"][0]["detail"]
     assert not [name for name in market_server.requested_names if name.endswith(".esplugin") and "9.0.0" in name]
     assert not any(str(request.url).startswith(OTHER_URL) for request in market_server.requests)
     assert list(PluginPackage.objects.values_list("version", flat=True)) == ["0.1.0"]
@@ -245,7 +245,7 @@ def test_an_expired_index_still_offers_the_update_marked_expired_and_the_install
     response = _install(superadmin_client, weather_installed, "0.2.0")
 
     assert (offered["version"], offered["index_expired"]) == ("0.2.0", True)
-    assert (response.status_code, response.json()["code"]) == (409, "market_index_expired")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "market_index_expired")
     assert _package_requests(market_server, "0.2.0") == 0
 
 
@@ -265,7 +265,7 @@ def test_an_update_must_be_newer_than_the_open_upgrade_s_target(
 
     assert _offered(superadmin_client) is None
     response = _install(superadmin_client, source_id, "0.2.0")
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_version_not_newer")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_version_not_newer")
     assert response.json()["latest_version"] == "0.3.0"
 
     market.publish(manifest=backend_manifest(version="0.4.0"))
@@ -287,8 +287,8 @@ def test_a_plugin_whose_source_was_removed_is_offered_nothing_even_when_the_url_
 
     assert _offered(superadmin_client) is None
     assert response.status_code == 409
-    assert response.json()["code"] == "plugin_identifier_taken"
-    assert f"it is installed from the removed market source {MARKET_URL}" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "plugin_identifier_taken"
+    assert f"it is installed from the removed market source {MARKET_URL}" in response.json()["errors"][0]["detail"]
     assert _package_requests(market_server, "0.2.0") == 0
 
 
@@ -304,13 +304,9 @@ def test_an_install_of_a_version_that_is_not_newer_is_refused_before_downloading
     response = _install(superadmin_client, weather_installed, version)
 
     assert response.status_code == 409
-    assert response.json() == {
-        "status_code": 409,
-        "code": "plugin_version_not_newer",
-        "message": "0.1.0 is not newer than the installed 0.1.0",
-        "installed_version": "0.1.0",
-        "latest_version": "0.1.0",
-    }
+    [error] = response.json()["errors"]
+    assert (error["code"], error["detail"]) == ("plugin_version_not_newer", "0.1.0 is not newer than the installed 0.1.0")
+    assert error["context"] == {"installed_version": "0.1.0", "latest_version": "0.1.0"}
     assert _package_requests(market_server, "0.1.0") == downloads_before
     assert list(PluginPackage.objects.values_list("version", flat=True)) == ["0.1.0"]
 
@@ -343,7 +339,7 @@ def test_the_update_goes_through_the_upgrade_review_and_its_access_growth(
     assert (review["is_upgrade"], review["current_version"]) == (True, "0.1.0")
     assert review["access_growth"]["requires_acknowledgement"] is True
     assert review["access_growth"]["outbound_hosts"] == [GEOCODING_HOST]
-    assert (refused.status_code, refused.json()["code"]) == (400, "access_growth_not_acknowledged")
+    assert (refused.status_code, refused.json()["errors"][0]["code"]) == (400, "access_growth_not_acknowledged")
     assert started.status_code == 202, started.content
     assert started.json()["open_upgrade"]["from_version"] == "0.1.0"
     assert started.json()["upgrade"]["to_version"] == "0.2.0"
@@ -382,7 +378,7 @@ def test_an_update_not_signed_with_the_bound_source_s_key_is_untrusted(
     response = _install(superadmin_client, weather_installed, "0.2.0")
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_package_untrusted"
+    assert response.json()["errors"][0]["code"] == "market_package_untrusted"
     assert list(PluginPackage.objects.values_list("version", flat=True)) == ["0.1.0"]
 
 
@@ -393,7 +389,7 @@ def test_an_update_revoked_before_the_install_is_refused(superadmin_client, weat
 
     response = _install(superadmin_client, weather_installed, "0.2.0")
 
-    assert (response.status_code, response.json()["code"]) == (409, "market_release_revoked")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "market_release_revoked")
     assert _package_requests(market_server, "0.2.0") == 0
 
 
@@ -405,7 +401,7 @@ def test_an_update_revoked_after_the_download_cannot_be_approved(superadmin_clie
 
     response = _approve(superadmin_client, review["id"], reviewed_against_package_id=_current_package_id())
 
-    assert (response.status_code, response.json()["code"]) == (409, "market_release_revoked")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "market_release_revoked")
     assert Plugin.objects.get().current_package.version == "0.1.0"
     assert not PluginUpgrade.objects.exists()
 
@@ -419,7 +415,7 @@ def test_an_update_whose_source_was_removed_before_approval_cannot_be_approved(
 
     response = _approve(superadmin_client, review["id"], reviewed_against_package_id=_current_package_id())
 
-    assert (response.status_code, response.json()["code"]) == (409, "market_source_removed")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "market_source_removed")
     assert Plugin.objects.get().current_package.version == "0.1.0"
     assert not PluginUpgrade.objects.exists()
 
@@ -443,8 +439,8 @@ def test_a_pending_update_moved_to_another_source_is_refused_at_approval_even_wi
     )
 
     assert response.status_code == 409
-    assert response.json()["code"] == "plugin_identifier_taken"
-    assert f"it is installed from the market source {MARKET_NAME}" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "plugin_identifier_taken"
+    assert f"it is installed from the market source {MARKET_NAME}" in response.json()["errors"][0]["detail"]
     plugin = Plugin.objects.select_related("current_package").get()
     assert (plugin.current_package.version, plugin.market_source_id) == ("0.1.0", weather_installed)
     assert PluginPackage.objects.get(pk=review["id"]).review_state == ReviewState.PENDING

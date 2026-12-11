@@ -9,11 +9,14 @@ import {
     SelectItem,
 } from '@shared/components';
 import { NodeType } from '@shared/models';
+import { DefaultModelsStorageService } from '@shared/services';
 import { formatNodeLabel } from '@shared/utils';
+import { filter, map, switchMap } from 'rxjs';
 
 import { convertDecisionTableToCdt } from '../../../core/helpers/dt-to-cdt-converter';
 import { generatePortsForDecisionTableNode } from '../../../core/helpers/helpers';
 import { TABLE_NODE_WIDTH } from '../../../core/helpers/node-size.util';
+import { orgDefaultConfigIdWhenLoaded } from '../../../core/helpers/org-default-models.util';
 import { Condition, ConditionGroup, DecisionTableNode } from '../../../core/models/decision-table.model';
 import { DecisionTableNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
@@ -58,6 +61,7 @@ export class DecisionTableNodePanelComponent extends BaseSidePanel<DecisionTable
     private cdr = inject(ChangeDetectorRef);
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
     private readonly diffState = inject(FlowDiffStateService);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
 
     public conditionGroups = signal<ConditionGroup[]>([]);
     protected readonly routeDiffFields = ROUTE_DIFF_FIELDS;
@@ -207,47 +211,61 @@ export class DecisionTableNodePanelComponent extends BaseSidePanel<DecisionTable
                 type: 'warning',
                 appearance: 'raised',
             })
-            .subscribe((result) => {
-                if (result !== true) {
-                    return;
-                }
-
+            .pipe(
+                filter((result) => result === true),
                 // Build from the CURRENT panel state (not this.node(), the committed flow-state node)
                 // so uncommitted edits — e.g. a condition just added in the open panel — are included
                 // in the conversion. Otherwise converting without closing/saving first drops them.
-                const dtNode = this.createUpdatedNode();
-                const { node: cdtNode, portIdMap } = convertDecisionTableToCdt(dtNode);
+                map(() => this.createUpdatedNode()),
+                // The new table starts on the organization's default LLM when there is one: wait until the
+                // defaults are known, so the result never depends on whether the flow page has loaded them yet.
+                // Not tied to the panel's lifetime: closing the panel meanwhile must not drop a confirmed conversion.
+                // An accepted trade-off: what is converted is the `dtNode` snapshot taken at confirm time, so when the
+                // defaults are slow, an edit made to the decision table while they load is not in the new table.
+                switchMap((dtNode) =>
+                    orgDefaultConfigIdWhenLoaded(this.defaultModelsStorage, 'cdt_llm_config').pipe(
+                        map((orgDefaultConfigId) => ({ dtNode, orgDefaultConfigId }))
+                    )
+                )
+            )
+            .subscribe(({ dtNode, orgDefaultConfigId }) => this.replaceWithCdt(dtNode, orgDefaultConfigId));
+    }
 
-                // Strategy (a): clear selection first so the DT panel unmounts and
-                // captureCurrentNodeState() cannot write a stale DT node back into
-                // flow state when emitSave() calls commitSidePanelToFlow().
-                this.sidePanelService.clearSelection();
+    private replaceWithCdt(dtNode: DecisionTableNodeModel, orgDefaultConfigId: number | null): void {
+        // Deleted while the defaults loaded: nothing left to convert.
+        if (!this.flowService.nodes().some((node) => node.id === dtNode.id)) return;
 
-                this.flowService.replaceNodePreservingEdges(dtNode.id, cdtNode, {
-                    portIdMap,
-                });
+        const { node: cdtNode, portIdMap } = convertDecisionTableToCdt(dtNode, orgDefaultConfigId);
 
-                // Materialize live canvas edges for ALL converted groups that route via
-                // group.next_node. replaceNodePreservingEdges only remaps PRE-EXISTING edges,
-                // so a row whose next node was set via the grid "Next Node" dropdown would otherwise have no edge until a
-                // reload. Rebuilding from next_node here matches the post-reload behavior.
-                const cdtTable = cdtNode.data.table;
-                this.flowService.resetDecisionTableConnections(
-                    cdtNode.id,
-                    cdtTable.condition_groups,
-                    cdtTable.default_next_node,
-                    cdtTable.next_error_node
-                );
+        // Strategy (a): clear selection first so the DT panel unmounts and
+        // captureCurrentNodeState() cannot write a stale DT node back into
+        // flow state when emitSave() calls commitSidePanelToFlow().
+        this.sidePanelService.clearSelection();
 
-                // The conversion is irreversible (see confirm dialog: "This action cannot be undone").
-                // Reset undo/redo history so Undo/CTRL+Z can't revert to the pre-conversion DT node,
-                // whose stale backendId would otherwise be sent in the save payload and rejected by the
-                // backend .
-                this.undoRedoService.clear();
+        this.flowService.replaceNodePreservingEdges(dtNode.id, cdtNode, {
+            portIdMap,
+        });
 
-                this.sidePanelService.setSelectedNodeId(cdtNode.id);
-                this.sidePanelService.requestFullSave();
-            });
+        // Materialize live canvas edges for ALL converted groups that route via
+        // group.next_node. replaceNodePreservingEdges only remaps PRE-EXISTING edges,
+        // so a row whose next node was set via the grid "Next Node" dropdown would otherwise have no edge until a
+        // reload. Rebuilding from next_node here matches the post-reload behavior.
+        const cdtTable = cdtNode.data.table;
+        this.flowService.resetDecisionTableConnections(
+            cdtNode.id,
+            cdtTable.condition_groups,
+            cdtTable.default_next_node,
+            cdtTable.next_error_node
+        );
+
+        // The conversion is irreversible (see confirm dialog: "This action cannot be undone").
+        // Reset undo/redo history so Undo/CTRL+Z can't revert to the pre-conversion DT node,
+        // whose stale backendId would otherwise be sent in the save payload and rejected by the
+        // backend .
+        this.undoRedoService.clear();
+
+        this.sidePanelService.setSelectedNodeId(cdtNode.id);
+        this.sidePanelService.requestFullSave();
     }
 
     private cloneConditionGroups(groups: ConditionGroup[]): ConditionGroup[] {

@@ -37,4 +37,5 @@ export const environment = {
     isSessionAuditEnabled: true,
     isUserAuditEnabled: true,
     isPluginsEnabled: false,
+    isDashboardEnabled: true,
 };

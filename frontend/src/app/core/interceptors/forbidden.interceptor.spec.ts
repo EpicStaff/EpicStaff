@@ -1,13 +1,8 @@
-// Side-effect import: this module's `declare module '@angular/common/http'` augmentation
-// (adding `validationErrors` to HttpErrorResponse) only applies to files TypeScript actually
-// compiles together. ProfileService's dependency graph pulls in shared/utils/http-error.util.ts,
-// which reads that property, so without this import the whole spec program fails to type-check.
-import './validation-errors.interceptor';
-
 import { HttpClient, HttpContext, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
+import { extractErrorCode } from '@shared/utils';
 import { firstValueFrom } from 'rxjs';
 import type { Mock } from 'vitest';
 
@@ -30,9 +25,9 @@ import { SKIP_FORBIDDEN_RELOAD } from './skip-forbidden-reload.context';
 
 const CURRENT_PAGE = '/agents';
 
-/** A 403 as the backend sends it. */
+/** A 403 as the backend sends it: the error envelope. */
 function forbidden(code: string, message: string): object {
-    return { status_code: 403, code, message };
+    return { type: 'client_error', errors: [{ code, detail: message, attr: null, context: null }] };
 }
 
 describe('forbiddenInterceptor', () => {
@@ -70,7 +65,7 @@ describe('forbiddenInterceptor', () => {
         return errors;
     }
 
-    function refuse(url: string, body: object): void {
+    function refuse(url: string, body: object | null): void {
         http.expectOne(url).flush(body, { status: 403, statusText: 'Forbidden' });
     }
 
@@ -99,7 +94,7 @@ describe('forbiddenInterceptor', () => {
 
         refuse('/api/flows/1/', forbidden(code, 'Refused by a rule on this row.'));
 
-        expect(errors.map((error) => error.error.code)).toEqual([code]);
+        expect(errors.map((error) => extractErrorCode(error))).toEqual([code]);
         http.expectNone(PROFILE_URL);
         expect(await shownToasts()).toEqual([]);
         expect(await navigations()).toEqual([]);

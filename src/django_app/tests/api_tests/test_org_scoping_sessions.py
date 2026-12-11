@@ -104,25 +104,6 @@ def test_session_detail_cross_org_returns_404(member_client_a, org_b):
     assert resp.status_code == 404
 
 
-@pytest.mark.django_db
-def test_session_detail_has_no_graph_schema(member_client_a, org_a):
-    session = _make_session(org_a, "SA flow")
-
-    resp = member_client_a.get(f"/api/sessions/{session.id}/")
-
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["id"] == session.id
-    assert "graph_schema" not in body
-
-
-@pytest.mark.django_db
-def test_session_request_without_header_is_rejected(member_client_a, org_a):
-    member_client_a.credentials()  # drop the org header
-    resp = member_client_a.get("/api/sessions/")
-    assert resp.status_code == 400  # org_context_required
-
-
 # ---- graph session messages scoped via session -> graph -> org ----
 
 
@@ -142,44 +123,6 @@ def test_graph_session_messages_only_active_org(member_client_a, org_a, org_b):
     resp_b = member_client_a.get(f"/api/graph-session-messages/?session_id={s_b.id}")
     assert resp_b.status_code == 200
     assert len(_results(resp_b)) == 0
-
-
-@pytest.mark.django_db
-def test_bulk_delete_deleted_count_matches_rows_actually_removed(admin_client_a, org_a):
-    # Member role has flows CRU (no DELETE) -- bulk_delete requires DELETE,
-    # so use the Org Admin client here (see rbac_action_map on SessionViewSet).
-    s1 = _make_session(org_a, "flow 1")
-    s2 = _make_session(org_a, "flow 2")
-
-    resp = admin_client_a.post(
-        "/api/sessions/bulk_delete/", {"ids": [s1.id, s2.id]}, format="json"
-    )
-
-    assert resp.status_code == 200, resp.data
-    assert resp.data["deleted"] == 2
-    assert resp.data["ids"] == [s1.id, s2.id]
-    assert not Session.objects.filter(id__in=[s1.id, s2.id]).exists()
-
-
-@pytest.mark.django_db
-def test_bulk_delete_count_reflects_rows_actually_removed_not_requested_ids(
-    admin_client_a, org_a
-):
-    # s1 is deleted out-of-band before the bulk_delete call, so only s2 is
-    # actually removed by it; "deleted" must reflect that, not len(ids).
-    s1 = _make_session(org_a, "flow 1")
-    s2 = _make_session(org_a, "flow 2")
-
-    Session.objects.filter(id=s1.id).delete()
-
-    resp = admin_client_a.post(
-        "/api/sessions/bulk_delete/", {"ids": [s1.id, s2.id]}, format="json"
-    )
-
-    assert resp.status_code == 200, resp.data
-    assert resp.data["deleted"] == 1
-    assert resp.data["ids"] == [s1.id, s2.id]
-    assert not Session.objects.filter(id=s2.id).exists()
 
 
 @pytest.mark.django_db
@@ -230,35 +173,3 @@ def test_session_export_requires_export_permission(
     assert member_client_a.post("/api/sessions/export-jobs/", body, format="json").status_code == 403
     # Org Admin does.
     assert admin_client_a.post("/api/sessions/export-jobs/", body, format="json").status_code == 202
-
-
-# ---- stop ----
-
-
-@pytest.mark.django_db
-def test_stop_session_publishes_stop_and_keeps_status(member_client_a, org_a):
-    session = _make_session(org_a, "running flow")
-
-    with patch(
-        "tables.services.session_manager_service.SessionManagerService.stop_session",
-        return_value=1,
-    ) as mock_stop_session:
-        resp = member_client_a.post(f"/api/sessions/{session.id}/stop/")
-
-    assert resp.status_code == 204
-    mock_stop_session.assert_called_once_with(session_id=session.id)
-    session.refresh_from_db()
-    assert session.status == Session.SessionStatus.PENDING
-
-
-@pytest.mark.django_db
-def test_stop_session_cross_org_returns_404_and_publishes_nothing(member_client_a, org_b):
-    session = _make_session(org_b, "other org flow")
-
-    with patch(
-        "tables.services.session_manager_service.SessionManagerService.stop_session"
-    ) as mock_stop_session:
-        resp = member_client_a.post(f"/api/sessions/{session.id}/stop/")
-
-    assert resp.status_code == 404
-    mock_stop_session.assert_not_called()

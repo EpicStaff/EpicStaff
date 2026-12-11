@@ -1,0 +1,57 @@
+<app-dashboard-dialog
+    title="Active triggers"
+    description="Triggers waiting for an event or a schedule."
+    [count]="count()"
+    [pageSize]="pageSize"
+    [(page)]="page"
+>
+    @if (resource.error()) {
+        <app-fetch-error-state
+            title="Could not load active triggers"
+            (retry)="resource.reload()"
+        />
+    } @else {
+        <app-table
+            compact
+            [columns]="columns()"
+            [data]="rows()"
+            (filterChange)="onFilterChange($event)"
+        >
+            <ng-template
+                appTableCell="type"
+                let-row
+            >
+                <span [class]="'triggers-dialog__trigger triggers-dialog__trigger--' + row['type']">
+                    <i
+                        [class]="'ti ' + row['icon']"
+                        aria-hidden="true"
+                    ></i>
+                    {{ row['label'] }}
+                </span>
+            </ng-template>
+            <ng-template
+                appTableCell="flow"
+                let-row
+            >
+                <a
+                    class="triggers-dialog__flow-link"
+                    [routerLink]="['/flows', row['graphId']]"
+                >
+                    {{ row['flow'] }}
+                </a>
+            </ng-template>
+            <ng-template
+                appTableCell="when"
+                let-row
+            >
+                <span class="triggers-dialog__muted">{{ row['when'] }}</span>
+            </ng-template>
+            <ng-template
+                appTableCell="status"
+                let-row
+            >
+                <span class="triggers-dialog__status">{{ row['status'] }}</span>
+            </ng-template>
+        </app-table>
+    }
+</app-dashboard-dialog>

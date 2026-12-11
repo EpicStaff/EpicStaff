@@ -1,10 +1,8 @@
 """The chunk size and overlap rule shared by naive and GraphRAG chunking settings.
 
-Both chunkers step by `chunk_size - chunk_overlap`, so the rule and its error items must
+Both chunkers step by `chunk_size - chunk_overlap`, so the rule and its error messages must
 be the same for both; knowledge_new enforces it again in `application/chunking_limits.py`.
 """
-
-from typing import Any
 
 
 def max_chunk_overlap(chunk_size: int) -> int:
@@ -38,8 +36,11 @@ def chunk_size_and_overlap_errors(
     *,
     size_bounds: tuple[int, int],
     overlap_bounds: tuple[int, int],
-) -> list[dict[str, Any]]:
-    """Return one `InvalidChunkParametersException` error item per broken size or overlap rule.
+) -> dict[str, list[str]]:
+    """Return the broken size and overlap rules as `{field: [message]}`, empty when none is.
+
+    The shape is the detail `InvalidChunkParametersException` takes, so the error
+    envelope names each field in `attr`.
 
     Args:
         size_bounds: Inclusive (minimum, maximum) chunk size of the chunker.
@@ -47,29 +48,13 @@ def chunk_size_and_overlap_errors(
     """
     min_size, max_size = size_bounds
     min_overlap, max_overlap = overlap_bounds
-    errors: list[dict[str, Any]] = []
+    errors: dict[str, list[str]] = {}
     if not min_size <= chunk_size <= max_size:
-        errors.append(
-            {
-                "field": "chunk_size",
-                "value": chunk_size,
-                "reason": f"'chunk_size' must be between {min_size} and {max_size}",
-            }
-        )
+        errors["chunk_size"] = [f"'chunk_size' must be between {min_size} and {max_size}"]
     if not min_overlap <= chunk_overlap <= max_overlap:
-        errors.append(
-            {
-                "field": "chunk_overlap",
-                "value": chunk_overlap,
-                "reason": f"'chunk_overlap' must be between {min_overlap} and {max_overlap}",
-            }
-        )
+        errors["chunk_overlap"] = [
+            f"'chunk_overlap' must be between {min_overlap} and {max_overlap}"
+        ]
     elif chunk_overlap > max_chunk_overlap(chunk_size):
-        errors.append(
-            {
-                "field": "chunk_overlap",
-                "value": chunk_overlap,
-                "reason": "'chunk_overlap' must be at most half of 'chunk_size'",
-            }
-        )
+        errors["chunk_overlap"] = ["'chunk_overlap' must be at most half of 'chunk_size'"]
     return errors

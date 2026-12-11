@@ -120,8 +120,8 @@ def test_installing_from_the_other_source_is_still_refused_with_the_same_message
         STORE_INSTALL_URL, {"source_id": second, "plugin_identifier": "weather", "version": "0.1.0"}, format="json"
     )
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_identifier_taken")
-    assert response.json()["message"] == (
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_identifier_taken")
+    assert response.json()["errors"][0]["detail"] == (
         f"The plugin identifier 'weather' is taken: it is installed from the market source {MARKET_NAME}."
     )
 

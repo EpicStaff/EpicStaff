@@ -51,12 +51,6 @@ def registered_scrubbers(monkeypatch):
     return _replace
 
 
-def test_version_snapshot_scrubber_is_registered_after_app_load():
-    registered_types = [type(scrubber) for scrubber in snapshot_scrubbers()]
-
-    assert registered_types.count(VersionSnapshotAuthorshipScrubber) == 1
-
-
 def test_registering_the_same_scrubber_type_twice_is_refused():
     registered_before = snapshot_scrubbers()
 
@@ -87,13 +81,6 @@ def test_each_operation_runs_every_registered_scrubber_and_sums_their_counts(
     assert total == 5
     assert first.calls == [(operation, arguments)]
     assert second.calls == [(operation, arguments)]
-
-
-@pytest.mark.django_db
-def test_operations_rewrite_nothing_without_registered_scrubbers(registered_scrubbers):
-    registered_scrubbers()
-
-    assert SnapshotAuthorshipScrubService().scrub_every_user() == 0
 
 
 @pytest.mark.django_db

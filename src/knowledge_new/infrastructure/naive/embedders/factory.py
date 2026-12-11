@@ -1,30 +1,19 @@
 from application.ports import AbstractEmbedder
-from domain.enums import EmbedderProviderEnum
-from domain.errors import UnsupportedError
 from domain.models import EmbeddingConfig
 from infrastructure.naive.embedders import strategies
 
-_STRATEGIES: dict[EmbedderProviderEnum, type[AbstractEmbedder]] = {
-    EmbedderProviderEnum.COHERE: strategies.CohereLiteLLMEmbedder,
-    EmbedderProviderEnum.GEMINI: strategies.LiteLLMEmbedder,
-    EmbedderProviderEnum.MISTRAL: strategies.LiteLLMEmbedder,
-    EmbedderProviderEnum.OPENAI: strategies.LiteLLMEmbedder,
-    EmbedderProviderEnum.TOGETHER_AI: strategies.LiteLLMEmbedder,
-}
 
+def build_embedder(provider: str, api_key: str | None, config: EmbeddingConfig) -> AbstractEmbedder:
+    """Create the embedder for `provider`.
 
-def build_embedder(
-    provider: EmbedderProviderEnum, api_key: str, config: EmbeddingConfig
-) -> AbstractEmbedder:
-    """Create the embedder registered for `provider`.
+    Every provider is accepted: one litellm does not support fails inside the embedding
+    call, as an `EmbeddingError`.
 
     Args:
-        provider: Embedding provider selecting the embedder implementation.
+        provider: Provider row name; `cohere` gets its own embedder, every other provider
+            the generic litellm one.
         config: Configuration passed to the embedder.
-
-    Raises:
-        UnsupportedError: If `provider` has no registered embedder.
     """
-    if provider not in _STRATEGIES:
-        raise UnsupportedError(that="embedding provider", got=provider)
-    return _STRATEGIES[provider](api_key, config)
+    if provider == "cohere":
+        return strategies.CohereLiteLLMEmbedder(api_key, config)
+    return strategies.LiteLLMEmbedder(api_key, config)

@@ -8,7 +8,7 @@ pk (no existence leak).
 import pytest
 from rest_framework.test import APIClient
 
-from ai_models.models import EmbeddingModel, LLMConfig, LLMModel
+from ai_models.models import EmbeddingModel, LLMModel
 from tables.models.graph_models import Graph, SubGraphNode
 from tables.models.llm_models import RealtimeModel, RealtimeTranscriptionModel
 from tables.models.python_models import PythonCode, PythonCodeTool
@@ -55,10 +55,6 @@ def _python_tool(org, *, built_in=False, name="tool"):
     )
 
 
-def _llm_config(org, name="cfg"):
-    return LLMConfig.objects.create(custom_name=name, org=org)
-
-
 # Hybrid models: built-ins have org=None/is_custom=False (visible to every org);
 # custom rows are org-owned/is_custom=True (visible only to that org).
 def _llm_model(org, *, is_custom, name="llm"):
@@ -98,144 +94,85 @@ def _save_url(graph_id: int) -> str:
 
 
 @pytest.mark.django_db
-def test_bulk_save_rejects_cross_org_subgraph(client_admin_a, org_a, org_b):
-    graph = Graph.objects.create(name="a-graph", org=org_a)
-    b_subgraph = Graph.objects.create(name="b-subgraph", org=org_b)
-    resp = client_admin_a.post(
-        _save_url(graph.id),
-        {
-            "save_version": graph.save_version,
-            "subgraph_node_list": [{"graph": graph.id, "subgraph": b_subgraph.id}],
-        },
-        format="json",
-    )
-    assert _rejected(resp), resp.data
-    assert not SubGraphNode.objects.filter(graph=graph).exists()
-
-
-@pytest.mark.django_db
-def test_bulk_save_allows_same_org_subgraph(client_admin_a, org_a):
-    graph = Graph.objects.create(name="a-graph", org=org_a)
-    a_subgraph = Graph.objects.create(name="a-subgraph", org=org_a)
-    resp = client_admin_a.post(
-        _save_url(graph.id),
-        {
-            "save_version": graph.save_version,
-            "subgraph_node_list": [{"graph": graph.id, "subgraph": a_subgraph.id}],
-        },
-        format="json",
-    )
-    assert resp.status_code == 200, resp.data
-    assert SubGraphNode.objects.filter(graph=graph, subgraph=a_subgraph).count() == 1
-
-
-# ---- #4 config -> model (hybrid): reject cross-org custom, allow shared built-ins ----
-
-
-@pytest.mark.django_db
-def test_llmconfig_rejects_cross_org_custom_model(client_admin_a, org_b):
-    b_model = _llm_model(org_b, is_custom=True, name="b-llm")
-    resp = client_admin_a.post(
-        "/api/llm-configs/", {"custom_name": "c", "model": b_model.id}, format="json"
-    )
-    assert _rejected(resp), resp.data
-
-
-@pytest.mark.django_db
-def test_llmconfig_allows_builtin_model(client_admin_a):
-    builtin = _llm_model(None, is_custom=False, name="builtin-llm")
-    resp = client_admin_a.post(
-        "/api/llm-configs/", {"custom_name": "c", "model": builtin.id}, format="json"
-    )
-    assert resp.status_code == 201, resp.data
-
-
-@pytest.mark.django_db
-def test_llmconfig_allows_same_org_custom_model(client_admin_a, org_a):
-    a_model = _llm_model(org_a, is_custom=True, name="a-llm")
-    resp = client_admin_a.post(
-        "/api/llm-configs/", {"custom_name": "c", "model": a_model.id}, format="json"
-    )
-    assert resp.status_code == 201, resp.data
-
-
-@pytest.mark.django_db
-def test_embeddingconfig_rejects_cross_org_custom_model(client_admin_a, org_b):
-    b_model = _embedding_model(org_b, is_custom=True, name="b-emb")
-    resp = client_admin_a.post(
-        "/api/embedding-configs/",
-        {"custom_name": "c", "model": b_model.id},
-        format="json",
-    )
-    assert _rejected(resp), resp.data
-
-
-@pytest.mark.django_db
-def test_embeddingconfig_allows_builtin_model(client_admin_a):
-    builtin = _embedding_model(None, is_custom=False, name="builtin-emb")
-    resp = client_admin_a.post(
-        "/api/embedding-configs/",
-        {"custom_name": "c", "model": builtin.id},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
-
-
-@pytest.mark.django_db
-def test_realtimeconfig_rejects_cross_org_custom_model(client_admin_a, org_b):
-    b_model = _realtime_model(org_b, is_custom=True, name="b-rm")
-    resp = client_admin_a.post(
-        "/api/realtime-model-configs/",
-        {"custom_name": "c", "realtime_model": b_model.id},
-        format="json",
-    )
-    assert _rejected(resp), resp.data
-
-
-@pytest.mark.django_db
-def test_realtimeconfig_allows_builtin_model(client_admin_a):
-    builtin = _realtime_model(None, is_custom=False, name="builtin-rm")
-    resp = client_admin_a.post(
-        "/api/realtime-model-configs/",
-        {"custom_name": "c", "realtime_model": builtin.id},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
-
-
-@pytest.mark.django_db
-def test_realtimetranscriptionconfig_rejects_cross_org_custom_model(
-    client_admin_a, org_b
+@pytest.mark.parametrize(("subgraph_owner", "expected_status"), [("org_a", 200), ("org_b", 400)])
+def test_bulk_save_subgraph_must_be_the_orgs_own(
+    request, client_admin_a, org_a, subgraph_owner, expected_status
 ):
-    b_model = _realtime_transcription_model(org_b, is_custom=True, name="b-rtm")
+    graph = Graph.objects.create(name="a-graph", org=org_a)
+    subgraph = Graph.objects.create(name="subgraph", org=request.getfixturevalue(subgraph_owner))
+
     resp = client_admin_a.post(
+        _save_url(graph.id),
+        {
+            "save_version": graph.save_version,
+            "subgraph_node_list": [{"graph": graph.id, "subgraph": subgraph.id}],
+        },
+        format="json",
+    )
+
+    assert resp.status_code == expected_status, resp.data
+    if expected_status == 400:
+        assert _rejected(resp), resp.data
+    stored = list(SubGraphNode.objects.filter(graph=graph).values_list("subgraph_id", flat=True))
+    assert stored == ([subgraph.id] if expected_status == 200 else [])
+
+
+# ---- config -> model / tool (hybrid): reject cross-org custom, allow shared built-ins ----
+
+# case -> (url, field, factory(org, built_in), extra body)
+HYBRID_REFERENCES = {
+    "llm-config": (
+        "/api/llm-configs/",
+        "model",
+        lambda org, built_in: _llm_model(org, is_custom=not built_in, name="xorg-llm"),
+        {"custom_name": "c"},
+    ),
+    "embedding-config": (
+        "/api/embedding-configs/",
+        "model",
+        lambda org, built_in: _embedding_model(org, is_custom=not built_in, name="xorg-emb"),
+        {"custom_name": "c"},
+    ),
+    "realtime-config": (
+        "/api/realtime-model-configs/",
+        "realtime_model",
+        lambda org, built_in: _realtime_model(org, is_custom=not built_in, name="xorg-rt"),
+        {"custom_name": "c"},
+    ),
+    "realtime-transcription-config": (
         "/api/realtime-transcription-model-configs/",
-        {"custom_name": "c", "realtime_transcription_model": b_model.id},
-        format="json",
-    )
-    assert _rejected(resp), resp.data
-
-
-# ---- #7 PythonCodeToolConfig.tool (hybrid) ----
+        "realtime_transcription_model",
+        lambda org, built_in: _realtime_transcription_model(org, is_custom=not built_in, name="xorg-rtt"),
+        {"custom_name": "c"},
+    ),
+    "python-code-tool-config": (
+        "/api/python-code-tool-configs/",
+        "tool",
+        lambda org, built_in: _python_tool(org, built_in=built_in, name="xorg-tool"),
+        {"name": "c", "configuration": {}},
+    ),
+}
 
 
 @pytest.mark.django_db
-def test_pythoncodetoolconfig_rejects_cross_org_tool(client_admin_a, org_b):
-    b_tool = _python_tool(org_b, name="b-tool")
-    resp = client_admin_a.post(
-        "/api/python-code-tool-configs/",
-        {"name": "c", "tool": b_tool.id, "configuration": {}},
-        format="json",
-    )
+@pytest.mark.parametrize("case", list(HYBRID_REFERENCES))
+def test_config_rejects_another_orgs_custom_reference(client_admin_a, org_b, case):
+    url, field, make, extra = HYBRID_REFERENCES[case]
+    foreign = make(org_b, False)
+
+    resp = client_admin_a.post(url, {**extra, field: foreign.id}, format="json")
+
     assert _rejected(resp), resp.data
 
 
 @pytest.mark.django_db
-def test_pythoncodetoolconfig_allows_builtin_tool(client_admin_a):
-    builtin = _python_tool(None, built_in=True, name="builtin-tool-cfg")
-    resp = client_admin_a.post(
-        "/api/python-code-tool-configs/",
-        {"name": "c", "tool": builtin.id, "configuration": {}},
-        format="json",
-    )
+@pytest.mark.parametrize(
+    "case", ["llm-config", "embedding-config", "realtime-config", "python-code-tool-config"]
+)
+def test_config_accepts_a_built_in_reference(client_admin_a, case):
+    url, field, make, extra = HYBRID_REFERENCES[case]
+    built_in = make(None, True)
+
+    resp = client_admin_a.post(url, {**extra, field: built_in.id}, format="json")
+
     assert resp.status_code == 201, resp.data

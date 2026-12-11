@@ -36,14 +36,13 @@
     </div>
     <div class="default-llms-card__controls">
         <div class="default-llms-card__select-wrapper">
-            <app-select
+            <app-llm-model-selector
+                [kind]="modelKind()"
                 [ariaLabelledby]="titleId()"
-                [tooltip]="card().title"
-                [locked]="!permissionService.can(ResourceCode.LlmConfigs, ActionCode.Update)"
+                [readonly]="!permissionService.can(ResourceCode.LlmConfigs, ActionCode.Update)"
                 [placeholder]="card().selectLabel"
-                [items]="selectItems()"
-                [selectedValue]="selectedConfigId()"
-                (changed)="selectConfig($event)"
+                [ngModel]="selectedConfigId()"
+                (ngModelChange)="selectConfig($event)"
             />
         </div>
         <button

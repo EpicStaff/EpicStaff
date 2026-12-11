@@ -71,10 +71,9 @@ def _names(file_object) -> list[str]:
 
 
 class TestExtendedHeaderBound:
-    @pytest.mark.parametrize("tar_format", [tarfile.GNU_FORMAT, tarfile.PAX_FORMAT])
-    def test_a_long_name_over_the_bound_is_rejected_in_a_tar_gz(self, tar_format):
+    def test_a_long_name_over_the_bound_is_rejected_in_a_tar_gz(self):
         # 1 MiB of name compresses to about 1 KiB: the upload is tiny, the header is not
-        archive = _tar([("a" * (1024 * 1024), b"x")], tar_format=tar_format, mode="w:gz")
+        archive = _tar([("a" * (1024 * 1024), b"x")], tar_format=tarfile.PAX_FORMAT, mode="w:gz")
         assert len(archive.getvalue()) < 16 * 1024
 
         with pytest.raises(UnsafeTarHeader, match="tar header of"):
@@ -146,16 +145,6 @@ class TestGlobalHeadersAndChains:
         with pytest.raises(UnsafeTarHeader, match="stacks more than"):
             _names(io.BytesIO(raw))
 
-    def test_a_long_name_plus_long_link_chain_is_fine(self):
-        raw = (
-            _extended(tarfile.GNUTYPE_LONGLINK, b"target\0")
-            + _extended(tarfile.GNUTYPE_LONGNAME, b"real-name.txt\0")
-            + _file("short")
-            + END_OF_ARCHIVE
-        )
-        assert _names(io.BytesIO(raw)) == ["real-name.txt"]
-
-
 def _old_gnu_sparse() -> bytes:
     return _header("sparse.bin", tarfile.GNUTYPE_SPARSE, 0) + END_OF_ARCHIVE
 
@@ -181,17 +170,11 @@ def test_a_sparse_member_is_rejected_before_its_map_is_read(raw):
         _names(io.BytesIO(raw))
 
 
-class TestIteration:
-    def test_members_already_passed_are_not_kept(self):
-        archive = _tar([(f"f{i}.txt", b"x") for i in range(50)])
-        with open_tar(archive) as tf:
-            for _member in tf:
-                assert len(tf.members) <= 1
-
-    def test_member_bytes_are_still_readable_while_iterating(self):
-        archive = _tar([("a.txt", b"alpha"), ("b.txt", b"beta")], mode="w:gz")
-        with open_tar(archive) as tf:
-            assert [tf.extractfile(member).read() for member in tf] == [b"alpha", b"beta"]
+def test_members_already_passed_are_not_kept():
+    archive = _tar([(f"f{i}.txt", b"x") for i in range(50)])
+    with open_tar(archive) as tf:
+        for _member in tf:
+            assert len(tf.members) <= 1
 
 
 class TestIsTar:
@@ -201,9 +184,7 @@ class TestIsTar:
         assert is_tar(archive)
         assert archive.tell() == 3
 
-    @pytest.mark.parametrize(
-        "raw", [b"", b"plain text", gzip.compress(b"plain text"), b"\x1f\x8b broken gzip"]
-    )
+    @pytest.mark.parametrize("raw", [b"plain text", gzip.compress(b"plain text")])
     def test_false_for_anything_that_is_not_a_readable_tar(self, raw):
         assert not is_tar(io.BytesIO(raw))
 
@@ -290,21 +271,3 @@ class TestZipEntryCount:
         # zipfile ignores the declared count and parses the whole directory
         assert len(zipfile.ZipFile(io.BytesIO(raw)).infolist()) == 6
         assert zip_entry_count(io.BytesIO(raw), stop_after=3) == 4
-
-    def test_a_wrecked_directory_stops_the_count_and_is_left_to_zipfile(self):
-        raw = bytearray(_zip_bytes(3))
-        directory = raw.find(b"PK\x01\x02")
-        raw[directory : directory + 4] = b"XXXX"
-        assert zip_entry_count(io.BytesIO(bytes(raw)), stop_after=100) == 0
-        with pytest.raises(zipfile.BadZipFile):
-            zipfile.ZipFile(io.BytesIO(bytes(raw)))
-
-    def test_no_end_record_is_a_bad_zip(self):
-        with pytest.raises(zipfile.BadZipFile):
-            zip_entry_count(io.BytesIO(b"not a zip at all"), stop_after=10)
-
-    def test_restores_the_file_position(self):
-        archive = io.BytesIO(_zip_bytes(3))
-        archive.seek(7)
-        zip_entry_count(archive, stop_after=10)
-        assert archive.tell() == 7

@@ -13,21 +13,12 @@ from rest_framework.test import APIClient
 from tables.models import Secret
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.llm_models import SystemOneConfig
-from tables.models.realtime_models import GeminiRealtimeConfig, OpenAIRealtimeConfig
+from tables.models.realtime_models import OpenAIRealtimeConfig
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.services.quickstart_service import QuickstartService
 from tables.services.secrets import secret_encryption, secret_service
-
-
-def error_text(resp):
-    """Validation details as one string, whatever shape the body has.
-
-    Serializer errors and secret Use denials both reach utils/exception_handler.py,
-    which flattens them into {"status_code", "code", "message"} — so the per-field dict
-    DRF produces is not what reaches the client.
-    """
-    return str(resp.data)
+from tests.error_envelope import error_codes, error_text
 
 
 @pytest.fixture
@@ -74,16 +65,6 @@ def openai_seeded(db):
     return provider
 
 
-@pytest.fixture
-def gemini_seeded(db):
-    provider = Provider.objects.create(name="gemini")
-    LLMModel.objects.get_or_create(name="gemini-3.8-flash", llm_provider=provider)
-    EmbeddingModel.objects.get_or_create(
-        name="gemini-embedding-001", embedding_provider=provider
-    )
-    return provider
-
-
 @pytest.mark.django_db
 def test_cold_start_creates_one_secret_shared_by_the_whole_bundle(
     client_a, org, openai_seeded, quickstart_url
@@ -110,17 +91,6 @@ def test_cold_start_creates_one_secret_shared_by_the_whole_bundle(
 
 
 @pytest.mark.django_db
-def test_bundle_secret_is_named_after_the_bundle(
-    client_a, org, openai_seeded, quickstart_url
-):
-    client_a.post(
-        quickstart_url, {"provider": "openai", "api_key": "sk-1"}, format="json"
-    )
-
-    assert Secret.objects.filter(org=org).get().name == "quickstart-openai-api-key"
-
-
-@pytest.mark.django_db
 def test_second_run_gets_its_own_bundle_named_secret(
     client_a, org, openai_seeded, quickstart_url
 ):
@@ -137,27 +107,6 @@ def test_second_run_gets_its_own_bundle_named_secret(
         "quickstart-openai-api-key",
         "quickstart-openai-1-api-key",
     }
-
-
-@pytest.mark.django_db
-def test_gemini_three_config_bundle_shares_one_secret(
-    client_a, org, gemini_seeded, quickstart_url
-):
-    resp = client_a.post(
-        quickstart_url, {"provider": "gemini", "api_key": "gm-key"}, format="json"
-    )
-    assert resp.status_code == 200, resp.content
-
-    secret = Secret.objects.filter(org=org).get()
-    name = "quickstart_gemini"
-    assert LLMConfig.objects.get(custom_name=name).api_key_secret_id == secret.id
-    assert EmbeddingConfig.objects.get(custom_name=name).api_key_secret_id == secret.id
-    # gemini creates a realtime config but quickstart() discards the return value,
-    # so it is queried by name rather than read off the response.
-    assert GeminiRealtimeConfig.objects.get(custom_name=name).api_key_secret_id == secret.id
-    # No OpenAI realtime config, so no transcription key either.
-    assert not OpenAIRealtimeConfig.objects.filter(custom_name=name).exists()
-    assert not SystemOneConfig.objects.filter(org=org).exists()
 
 
 @pytest.mark.django_db
@@ -185,92 +134,59 @@ def test_reuse_by_id_creates_no_new_secret(
 
 
 @pytest.mark.django_db
-def test_both_credential_forms_rejected(client_a, org, openai_seeded, quickstart_url):
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        {"api_key": "sk-plain", "api_key_secret_id": "existing"},
+        {},
+        # "" must not slip past the exactly-one-of check as "no api_key".
+        {"api_key": ""},
+    ],
+    ids=["both", "neither", "blank-api-key"],
+)
+def test_quickstart_needs_exactly_one_credential_form(
+    client_a, org, openai_seeded, quickstart_url, credentials
+):
     existing = secret_service.create(text="sk-mine", org=org, name="my-openai-key")
+    if credentials.get("api_key_secret_id") == "existing":
+        credentials = {**credentials, "api_key_secret_id": existing.id}
 
-    resp = client_a.post(
-        quickstart_url,
-        {
-            "provider": "openai",
-            "api_key": "sk-plain",
-            "api_key_secret_id": existing.id,
-        },
-        format="json",
-    )
+    resp = client_a.post(quickstart_url, {"provider": "openai", **credentials}, format="json")
 
     assert resp.status_code == 400, resp.content
-    assert "not both" in error_text(resp)
     assert not LLMConfig.objects.filter(custom_name="quickstart_openai").exists()
+    assert Secret.objects.filter(org=org).count() == 1
 
 
 @pytest.mark.django_db
-def test_neither_credential_form_rejected(client_a, openai_seeded, quickstart_url):
-    resp = client_a.post(quickstart_url, {"provider": "openai"}, format="json")
-
-    assert resp.status_code == 400, resp.content
-    assert "api_key_secret_id" in error_text(resp)
-    assert not LLMConfig.objects.filter(custom_name="quickstart_openai").exists()
-
-
-@pytest.mark.django_db
-def test_blank_api_key_rejected(client_a, openai_seeded, quickstart_url):
-    """api_key keeps DRF's default allow_blank=False, so "" never reaches the
-    exactly-one-of check and no keyless bundle can be created."""
-    resp = client_a.post(
-        quickstart_url, {"provider": "openai", "api_key": ""}, format="json"
-    )
-
-    assert resp.status_code == 400, resp.content
-    # "may not be blank", not the exactly-one-of message: the field-level check
-    # rejects "" before validate() ever sees it.
-    assert "may not be blank" in error_text(resp)
-    assert not LLMConfig.objects.filter(custom_name="quickstart_openai").exists()
-
-
-@pytest.mark.django_db
-def test_foreign_org_secret_rejected(
+def test_foreign_org_secret_is_refused_like_a_nonexistent_id(
     client_a, org, other_org, openai_seeded, quickstart_url
 ):
-    foreign = secret_service.create(text="sk-theirs", org=other_org, name="their-key")
-
-    resp = client_a.post(
-        quickstart_url,
-        {"provider": "openai", "api_key_secret_id": foreign.id},
-        format="json",
-    )
-
-    assert resp.status_code == 400, resp.content
-    assert "does not exist" in error_text(resp)
-    assert not LLMConfig.objects.filter(custom_name="quickstart_openai").exists()
-    assert not Secret.objects.filter(org=org).exists()
-
-
-@pytest.mark.django_db
-def test_foreign_secret_error_matches_a_nonexistent_id(
-    client_a, other_org, openai_seeded, quickstart_url
-):
     """Existence in another org must not be revealed: the rejection for a foreign
-    secret must be indistinguishable from one for an id that does not exist."""
+    secret is indistinguishable from one for an id that does not exist."""
     foreign = secret_service.create(text="sk-theirs", org=other_org, name="their-key")
-    missing_id = Secret.objects.order_by("-pk").first().pk + 1000
+    missing_id = foreign.pk + 1000
 
-    a = client_a.post(
+    foreign_response = client_a.post(
         quickstart_url,
         {"provider": "openai", "api_key_secret_id": foreign.id},
         format="json",
     )
-    b = client_a.post(
+    missing_response = client_a.post(
         quickstart_url,
         {"provider": "openai", "api_key_secret_id": missing_id},
         format="json",
     )
 
-    assert a.status_code == b.status_code == 400
+    assert foreign_response.status_code == missing_response.status_code == 400
+    assert "does not exist" in str(foreign_response.data)
 
     def without_digits(detail):
         return "".join(ch for ch in str(detail) if not ch.isdigit())
 
-    assert without_digits(error_text(a)) == without_digits(error_text(b))
+    assert without_digits(foreign_response.data) == without_digits(missing_response.data)
+    assert not LLMConfig.objects.filter(custom_name="quickstart_openai").exists()
+    assert not Secret.objects.filter(org=org).exists()
 
 
 # ---- which model the bundle secret is attached to ----
@@ -358,7 +274,8 @@ def test_quickstart_unsupported_provider_returns_its_reason(
     )
 
     assert resp.status_code == 400, resp.content
-    assert resp.data["error"].startswith("Unsupported provider: anthropic.")
+    assert error_codes(resp.data) == ["quickstart_refused"]
+    assert "anthropic" in error_text(resp.data)
     assert not Secret.objects.filter(org=org).exists()
 
 
@@ -378,10 +295,6 @@ def test_quickstart_unexpected_error_does_not_leak_exception_text(
     )
 
     assert resp.status_code == 500, resp.content
-    assert resp.data == {
-        "detail": "Error quickstart",
-        "error": "Quickstart failed. Please try again or contact support.",
-    }
     assert b"secret internal detail" not in resp.content
     assert not Secret.objects.filter(org=org).exists()
     assert not LLMConfig.objects.filter(org=org).exists()

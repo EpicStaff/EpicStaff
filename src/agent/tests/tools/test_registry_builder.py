@@ -481,6 +481,7 @@ async def test_knowledge_tools_naive_target_forwards_the_embedder_secrets_sealed
     assert targets[0].llm_connection is None
     assert targets[0].embedder_parameters == {"dimensions": 256}
     assert targets[0].llm_parameters is None
+    assert targets[0].embedder_main_secret_argument == "api_key"
 
 
 async def test_knowledge_tools_graph_target_forwards_the_secrets_sealed_and_connections():
@@ -492,6 +493,7 @@ async def test_knowledge_tools_graph_target_forwards_the_secrets_sealed_and_conn
             extra_headers={"X-Emb": _EMBEDDER_HEADER},
             connection={"api_base": "http://emb-gateway/v1"},
             parameters={"dimensions": 256},
+            main_secret_argument="oci_key",
         ),
     )
     llm = LLMData(
@@ -502,6 +504,7 @@ async def test_knowledge_tools_graph_target_forwards_the_secrets_sealed_and_conn
             extra_headers={"X-Llm": _LLM_HEADER},
             connection={"aws_region_name": "eu-west-1"},
             parameters={"temperature": 0.1},
+            main_secret_argument="oci_key",
         ),
     )
     entry = SearchConfigEntry(
@@ -527,3 +530,5 @@ async def test_knowledge_tools_graph_target_forwards_the_secrets_sealed_and_conn
     assert targets[0].llm_connection == {"aws_region_name": "eu-west-1"}
     assert targets[0].embedder_parameters == {"dimensions": 256}
     assert targets[0].llm_parameters == {"temperature": 0.1}
+    assert targets[0].embedder_main_secret_argument == "oci_key"
+    assert targets[0].llm_main_secret_argument == "oci_key"

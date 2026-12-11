@@ -1,11 +1,21 @@
 import asyncio
+from collections.abc import Mapping
+from http import HTTPStatus
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.concurrency import asynccontextmanager
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from foundation.cryptographer import FernetRotatedCryptographer
+from foundation.schemas import (
+    INTERNAL_ERROR_DETAIL,
+    UNKNOWN_ERROR_CODE,
+    ErrorDetailSchema,
+    ErrorResponseSchema,
+)
 from loguru import logger
 from redis.exceptions import RedisError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.controllers import webhook_routes
 from app.core.settings import settings
@@ -21,6 +31,41 @@ LISTENER_SHUTDOWN_TIMEOUT_SECONDS = 8
 # The Redis hash where tunnels that had a public URL of their own once published it for
 # Django to read. No tunnel publishes one any more, so its entries are stale.
 STALE_TUNNEL_URLS_HASH_KEY = "tunnel_urls"
+
+
+def _error_response(
+    status_code: int,
+    errors: list[ErrorDetailSchema],
+    headers: Mapping[str, str] | None = None,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content=ErrorResponseSchema.for_status(status_code, errors).model_dump(mode="json"),
+        headers=headers,
+    )
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """Answer framework refusals and any unhandled error with foundation's error envelope."""
+
+    @app.exception_handler(Exception)
+    async def _server_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        # The fallback for any exception no more specific handler claims. Not logged here:
+        # Starlette re-raises it after this answer, and the server logs it with its traceback.
+        return _error_response(
+            500, [ErrorDetailSchema(code=UNKNOWN_ERROR_CODE, detail=INTERNAL_ERROR_DETAIL)]
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_exception_handler(
+        request: Request, exc: StarletteHTTPException
+    ) -> JSONResponse:
+        code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
+        return _error_response(
+            exc.status_code,
+            [ErrorDetailSchema(code=code, detail=exc.detail)],
+            headers=exc.headers,
+        )
 
 
 @asynccontextmanager
@@ -88,6 +133,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    register_exception_handlers(app)
 
     app.include_router(webhook_routes.router)
 

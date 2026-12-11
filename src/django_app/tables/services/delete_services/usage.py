@@ -94,12 +94,10 @@ class UsageReport:
 class BucketCollector:
     """Accumulates deduplicated references for one resource-type bucket.
 
-    Several FK paths routinely reach the same parent -- an AgentDefinition
-    naming one LLMConfig as both its `llm_config` and its `fcm_llm_config` is
-    *one* agent, not two; a Flow reaching a config through both a
-    decision-table node and an assistant is one flow. Collecting through a
-    keyed map makes double-counting structurally impossible, instead of
-    leaving each collector to remember a dedup pass.
+    Several FK paths routinely reach the same parent -- a Flow reaching a
+    config through both a decision-table node and an assistant is *one* flow,
+    not two. Collecting through a keyed map makes double-counting structurally
+    impossible, instead of leaving each collector to remember a dedup pass.
 
     `.distinct()` on the underlying queryset does not help: it is per-query, so
     it cannot deduplicate rows that several queries append into one bucket.

@@ -70,3 +70,27 @@ def llm_config_connection(config: LLMConfig) -> dict[str, str]:
     """
     provider = config.model.llm_provider if config.model else None
     return _connection_arguments(config, provider.name if provider else "")
+
+
+def provider_main_secret_argument(provider_name: str) -> str:
+    """Return the LiteLLM argument the provider's main secret is sent as (`oci_key` for OCI)."""
+    provider = CatalogRepository.default().provider(provider_name)
+    return provider.main_secret_argument if provider else "api_key"
+
+
+def embedding_config_main_secret_argument(config: EmbeddingConfig) -> str:
+    """Return the LiteLLM argument the embedding config's API key is sent as.
+
+    Reads `config.model.embedding_provider`: select it with the config to avoid two queries.
+    """
+    provider = config.model.embedding_provider if config.model else None
+    return provider_main_secret_argument(provider.name if provider else "")
+
+
+def llm_config_main_secret_argument(config: LLMConfig) -> str:
+    """Return the LiteLLM argument the LLM config's API key is sent as.
+
+    Reads `config.model.llm_provider`: select it with the config to avoid two queries.
+    """
+    provider = config.model.llm_provider if config.model else None
+    return provider_main_secret_argument(provider.name if provider else "")

@@ -1,0 +1,66 @@
+@use '../../styles/dashboard-card';
+
+:host {
+    @include dashboard-card.card;
+}
+
+.active-triggers-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+}
+
+.active-triggers-card__title {
+    @include dashboard-card.card-label;
+}
+
+.active-triggers-card__count {
+    color: var(--accent-color);
+}
+
+.active-triggers-card__summary {
+    font-size: 12px;
+    color: var(--color-text-secondary);
+}
+
+.active-triggers-card__table-wrap {
+    @include dashboard-card.table-wrap;
+}
+
+.active-triggers-card__table {
+    @include dashboard-card.table;
+}
+
+.active-triggers-card__trigger {
+    @include dashboard-card.trigger-label;
+}
+
+.active-triggers-card__muted {
+    color: var(--color-text-secondary);
+}
+
+.active-triggers-card__status {
+    @include dashboard-card.status-dot;
+}
+
+.active-triggers-card__empty {
+    margin: 0;
+    font-size: 14px;
+    color: var(--color-text-secondary);
+}
+
+.active-triggers-card__head-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.active-triggers-card__view-all {
+    @include dashboard-card.view-all;
+}
+
+.active-triggers-card__flow-link {
+    @include dashboard-card.flow-link;
+}

@@ -1,5 +1,3 @@
-import json
-
 import pytest
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -87,102 +85,58 @@ def cdt_node(org_owning_the_llm_config, default_org):
     )
 
 
+def _org_admin(django_user_model, org):
+    role = Role.objects.get(name=BuiltInRole.ORG_ADMIN, is_built_in=True)
+    return _member(django_user_model, org, role, "orgadmin@example.com")
+
+
+def _flows_update_only(django_user_model, org):
+    # Passes the view gate, but the LLM config dependency needs LLM_CONFIGS.CREATE.
+    role = _custom_role(org, {ResourceType.FLOWS: Permission.UPDATE})
+    return _member(django_user_model, org, role, "flows-only@example.com")
+
+
+def _flows_read_only(django_user_model, org):
+    role = _custom_role(org, {ResourceType.FLOWS: Permission.READ})
+    return _member(django_user_model, org, role, "readonly@example.com")
+
+
 @pytest.mark.django_db
-class TestPartialImportOrgScoping:
-    def test_superadmin_partial_import_stamps_active_org(
-        self, cdt_node, default_org, superadmin_user
-    ):
-        # Regression: partial import used to create the dependency with
-        # org=None, violating the NOT NULL org constraint (IntegrityError 500).
-        # The node's default_llm_config is always created (it belongs to a
-        # different org than the one importing, so find_existing never
-        # matches), so this deterministically exercises org stamping.
-        graph = cdt_node.graph
-        data = _cdt_node_export(cdt_node)
-        file = data_to_json_file(data=data, filename="nodes.json")
+@pytest.mark.parametrize(
+    ("make_user", "expected_status", "configs_created"),
+    [
+        # Regression: partial import used to create the dependency with org=None (500).
+        (lambda django_user_model, org, superadmin_user: superadmin_user, 200, 1),
+        (lambda django_user_model, org, _: _org_admin(django_user_model, org), 200, 1),
+        (lambda django_user_model, org, _: _flows_update_only(django_user_model, org), 403, 0),
+        (lambda django_user_model, org, _: _flows_read_only(django_user_model, org), 403, 0),
+    ],
+    ids=["superadmin", "org-admin", "flows-update-only", "flows-read-only"],
+)
+def test_partial_import_creates_dependencies_in_the_active_org_only_when_permitted(
+    cdt_node,
+    default_org,
+    django_user_model,
+    superadmin_user,
+    make_user,
+    expected_status,
+    configs_created,
+):
+    user = make_user(django_user_model, default_org, superadmin_user)
+    file = data_to_json_file(data=_cdt_node_export(cdt_node), filename="nodes.json")
+    llm_configs_before = LLMConfig.objects.count()
 
-        llm_configs_before = LLMConfig.objects.count()
-        client = _partial_client(superadmin_user, default_org)
-        resp = client.post(
-            reverse("graphs-partial-import", args=[graph.id]),
-            {"file": file},
-            format="multipart",
-        )
+    response = _partial_client(user, default_org).post(
+        reverse("graphs-partial-import", args=[cdt_node.graph.id]),
+        {"file": file},
+        format="multipart",
+    )
 
-        assert resp.status_code == 200, resp.content
-        assert LLMConfig.objects.count() == llm_configs_before + 1
-        # every llm_config (including the newly imported one) lives in an org
-        assert not LLMConfig.objects.filter(org__isnull=True).exists()
-
-    def test_denied_without_llm_configs_create_permission(
-        self, cdt_node, default_org, django_user_model
-    ):
-        # FLOWS.UPDATE passes the view-level gate, but the default_llm_config
-        # dependency needs LLM_CONFIGS.CREATE — which this role lacks — so the
-        # import is rejected and rolled back (nothing persisted).
-        role = _custom_role(default_org, {ResourceType.FLOWS: Permission.UPDATE})
-        user = _member(django_user_model, default_org, role, "flows-only@example.com")
-
-        graph = cdt_node.graph
-        data = _cdt_node_export(cdt_node)
-        file = data_to_json_file(data=data, filename="nodes.json")
-
-        llm_configs_before = LLMConfig.objects.count()
-        client = _partial_client(user, default_org)
-        resp = client.post(
-            reverse("graphs-partial-import", args=[graph.id]),
-            {"file": file},
-            format="multipart",
-        )
-
-        assert resp.status_code == 403
-        assert "llm_configs" in json.dumps(resp.json())
-        assert LLMConfig.objects.count() == llm_configs_before  # rolled back
-
-    def test_denied_without_flows_update_at_view_gate(
-        self, cdt_node, default_org, django_user_model
-    ):
-        # Only FLOWS.READ: blocked by HasOrgPermission before the service runs.
-        role = _custom_role(default_org, {ResourceType.FLOWS: Permission.READ})
-        user = _member(django_user_model, default_org, role, "readonly@example.com")
-
-        graph = cdt_node.graph
-        data = _cdt_node_export(cdt_node)
-        file = data_to_json_file(data=data, filename="nodes.json")
-
-        llm_configs_before = LLMConfig.objects.count()
-        client = _partial_client(user, default_org)
-        resp = client.post(
-            reverse("graphs-partial-import", args=[graph.id]),
-            {"file": file},
-            format="multipart",
-        )
-
-        assert resp.status_code == 403
-        assert LLMConfig.objects.count() == llm_configs_before
-
-    def test_org_admin_partial_import_succeeds(
-        self, cdt_node, default_org, django_user_model
-    ):
-        # Org Admin has CREATE on every workspace resource → import succeeds
-        # and the new llm_config is stamped with the active org.
-        org_admin_role = Role.objects.get(name=BuiltInRole.ORG_ADMIN, is_built_in=True)
-        user = _member(
-            django_user_model, default_org, org_admin_role, "orgadmin@example.com"
-        )
-
-        graph = cdt_node.graph
-        data = _cdt_node_export(cdt_node)
-        file = data_to_json_file(data=data, filename="nodes.json")
-
-        llm_configs_before = LLMConfig.objects.count()
-        client = _partial_client(user, default_org)
-        resp = client.post(
-            reverse("graphs-partial-import", args=[graph.id]),
-            {"file": file},
-            format="multipart",
-        )
-
-        assert resp.status_code == 200, resp.content
-        assert LLMConfig.objects.count() == llm_configs_before + 1
-        assert not LLMConfig.objects.filter(org__isnull=True).exists()
+    assert response.status_code == expected_status, response.content
+    assert LLMConfig.objects.count() == llm_configs_before + configs_created
+    assert (
+        LLMConfig.objects.filter(
+            org=default_org, custom_name="partial-import-scoping-cfg"
+        ).count()
+        == configs_created
+    )

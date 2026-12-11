@@ -13,6 +13,7 @@ from rbac.models import Organization
 from rest_framework import status
 
 from tests.import_export_tests.venv_fakes import SANDBOX_CLIENT, FakeSandbox, upstream_venv
+from tests.error_envelope import error_codes
 
 
 @pytest.fixture
@@ -70,7 +71,7 @@ def test_create_refuses_a_name_the_org_already_has(auth_client, default_org, san
     response = auth_client.post("/api/venvs/", {"name": "data", "libs": []}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["code"] == "venv_name_taken"
+    assert error_codes(response.data) == ["venv_name_taken"]
     assert list(sandbox.venvs) == [4711]
     assert SandboxVenvBinding.objects.count() == 1
 
@@ -92,7 +93,7 @@ def test_rename_refuses_a_name_another_venv_of_the_org_has(auth_client, default_
     response = auth_client.patch(f"/api/venvs/{binding.pk}/", {"name": "data"}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["code"] == "venv_name_taken"
+    assert error_codes(response.data) == ["venv_name_taken"]
     assert sandbox.venvs[4712]["name"] == "scratch"
 
 

@@ -104,7 +104,7 @@ class ConfigValidationService:
                     and connection.get(name) == stored_connection[name]
                 )
             }
-        self._raise_errors(provider, parameters, parameter_errors, connection, connection_errors)
+        _raise_errors(parameter_errors, connection_errors)
 
     def validate_import(
         self, provider: str, parameters: object, connection: object, org_id: int
@@ -127,7 +127,7 @@ class ConfigValidationService:
             connection_errors = {
                 name: messages for name, messages in connection_errors.items() if name in connection
             }
-        self._raise_errors(provider, parameters, parameter_errors, connection, connection_errors)
+        _raise_errors(parameter_errors, connection_errors)
 
     def defaults(self, kind: ModelKind, provider: str, model_name: str) -> dict:
         """Return every setting that has a default, fitted to the model.
@@ -255,39 +255,18 @@ class ConfigValidationService:
                 errors.setdefault(field, []).extend(messages)
         return errors
 
-    def _raise_errors(
-        self,
-        provider: str,
-        parameters: object,
-        parameter_errors: dict[str, list[str]] | list[str],
-        connection: object,
-        connection_errors: dict[str, list[str]] | list[str],
-    ) -> None:
-        detail = {
-            key: errors
-            for key, errors in (("parameters", parameter_errors), ("connection", connection_errors))
-            if errors
-        }
-        if not detail:
-            return
-        provider_spec = self._repository.provider(provider)
-        shown_connection_fields = {
-            field.name
-            for field in (provider_spec.connection_fields if provider_spec else ())
-            if not field.secret
-        }
-        raise ConfigValidationError(
-            detail,
-            errors=[
-                *_error_entries("parameters", parameter_errors, parameters, lambda name: True),
-                *_error_entries(
-                    "connection",
-                    connection_errors,
-                    connection,
-                    lambda name: name in shown_connection_fields,
-                ),
-            ],
-        )
+
+def _raise_errors(
+    parameter_errors: dict[str, list[str]] | list[str],
+    connection_errors: dict[str, list[str]] | list[str],
+) -> None:
+    detail = {
+        key: errors
+        for key, errors in (("parameters", parameter_errors), ("connection", connection_errors))
+        if errors
+    }
+    if detail:
+        raise ConfigValidationError(detail)
 
 
 def _errors(schema: dict, value: object) -> dict[str, list[str]] | list[str]:
@@ -322,29 +301,6 @@ def _secret_fields(connection_schema: dict) -> set[str]:
         for name, fragment in connection_schema["properties"].items()
         if fragment.get("x-widget") == "secret"
     }
-
-
-def _error_entries(
-    part: str, errors: dict[str, list[str]] | list[str], values: object, shows_value
-) -> list[dict]:
-    """Return one `{"field", "value", "reason"}` entry per message, the field as a dotted path.
-
-    `shows_value(name)` says whether the field's value may be echoed back; it is asked
-    with None for the part itself, when the part is not an object.
-    """
-    if isinstance(errors, list):
-        return [_error_entry(part, values, reason, shows_value(None)) for reason in errors]
-    return [
-        _error_entry(f"{part}.{name}", values.get(name), reason, shows_value(name))
-        for name, reasons in errors.items()
-        for reason in reasons
-    ]
-
-
-def _error_entry(field: str, value: object, reason: str, shows_value: bool) -> dict:
-    if shows_value:
-        return {"field": field, "value": value, "reason": reason}
-    return {"field": field, "reason": reason}
 
 
 def _marker_errors(connection: dict, secret_fields: set[str], org_id: int) -> dict[str, list[str]]:

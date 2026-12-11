@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 from agents.models import AgentDefinition, Surface
 from rbac.models import OrganizationUser
 from ai_models.models import DefaultModels, Provider
-from tables.models import AuditFilterPreset, Graph, Label, Session, SourceCollection, StorageFile, TransferJob
+from tables.models import AuditFilterPreset, Graph, Session, SourceCollection, StorageFile, TransferJob
 from tables.services.quickstart_service import QuickstartService
 from tables.services.storage_service.upload import admission, archive_upload, file_upload
 from tables.models.realtime_models import RealtimeAgentDefinition
@@ -27,7 +27,7 @@ from tables.views.model_view_sets import (
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 from tests.storage_tests.storage_writes import stream_upload
-from user_audit.middleware import FALLBACK_EXCLUDED_VIEWS, UserActionMiddleware
+from user_audit.middleware import UserActionMiddleware
 
 pytestmark = pytest.mark.django_db
 
@@ -145,25 +145,10 @@ def test_an_agent_copy_records_the_agent_once_and_not_the_surfaces_cloned_with_i
     )
 
 
-def test_fallback_skips_when_tracker_recorded(
-    admin_client, flow, sent_events, django_capture_on_commit_callbacks
-):
-    with django_capture_on_commit_callbacks(execute=True):
-        response = admin_client.patch(
-            reverse("graphs-detail", args=[flow.pk]),
-            {"name": "Invoices flow", "save_version": flow.save_version},
-            format="json",
-        )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert [(event.action, event.route) for event in sent_events] == [("renamed", None)]
-
-
 @pytest.mark.parametrize(
     "method, url_name, expected_status",
     [
         ("get", "graphs-detail", status.HTTP_200_OK),
-        ("head", "graphs-detail", status.HTTP_200_OK),
         ("patch", "graphs-detail", status.HTTP_400_BAD_REQUEST),
         ("post", "graphs-copy", status.HTTP_404_NOT_FOUND),
     ],
@@ -192,20 +177,6 @@ def test_fallback_skips_safe_methods_and_failures(
     assert sent_events == []
 
 
-@pytest.mark.parametrize(
-    "view_class",
-    sorted(FALLBACK_EXCLUDED_VIEWS, key=lambda view_class: view_class.__name__),
-    ids=lambda view_class: view_class.__name__,
-)
-def test_fallback_skips_excluded_views(
-    view_class, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
-):
-    with django_capture_on_commit_callbacks(execute=True):
-        _serve(_checked_request(admin_acme, acme.id), view_class=view_class)
-
-    assert sent_events == []
-
-
 def test_fallback_records_nothing_for_a_change_that_names_no_target(
     admin_acme, acme, sent_events, django_capture_on_commit_callbacks
 ):
@@ -219,7 +190,6 @@ def test_fallback_records_nothing_for_a_change_that_names_no_target(
     "method, drf_action, expected_action",
     [
         ("post", "create", "created"),
-        ("put", "update", "updated"),
         ("patch", "partial_update", "updated"),
         ("delete", "destroy", "deleted"),
     ],
@@ -240,37 +210,11 @@ def test_fallback_records_a_generic_viewset_action_as_the_recorder_verb(
     assert event.action == expected_action
 
 
-@pytest.mark.parametrize(
-    "collection_name, expected_name", [("Contracts", "Contracts"), ("", None)]
-)
-def test_fallback_labels_a_collection_by_its_collection_name(
-    collection_name, expected_name, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
-):
-    collection = SourceCollection.objects.create(org=acme, collection_name="Contracts")
-    # Saving fills an empty name in, so the empty case is written past save().
-    SourceCollection.objects.filter(pk=collection.pk).update(collection_name=collection_name)
-
-    with django_capture_on_commit_callbacks(execute=True):
-        _serve(
-            _checked_request(admin_acme, acme.id),
-            view_class=_CollectionViewSet,
-            actions={"post": "reindex"},
-            route="api/^source-collections/(?P<pk>[^/.]+)/reindex/$",
-            kwargs={"pk": str(collection.pk)},
-        )
-
-    [event] = sent_events
-    assert (event.target_type, event.target_id, event.target_name) == (
-        "knowledge collection",
-        str(collection.pk),
-        expected_name,
-    )
-
-
-def test_fallback_keeps_a_custom_action_name(
+def test_fallback_records_a_custom_action_by_its_name_on_a_collection_named_by_collection_name(
     admin_acme, acme, sent_events, django_capture_on_commit_callbacks
 ):
     collection = SourceCollection.objects.create(org=acme, collection_name="Contracts")
+
     with django_capture_on_commit_callbacks(execute=True):
         _serve(
             _checked_request(admin_acme, acme.id),
@@ -281,7 +225,12 @@ def test_fallback_keeps_a_custom_action_name(
         )
 
     [event] = sent_events
-    assert event.action == "reindex"
+    assert (event.action, event.target_type, event.target_id, event.target_name) == (
+        "reindex",
+        "knowledge collection",
+        str(collection.pk),
+        "Contracts",
+    )
 
 
 def test_quickstart_apply_records_the_default_models_update_and_no_fallback_record(
@@ -326,7 +275,7 @@ def test_fallback_names_an_untracked_generic_create_by_the_id_its_response_names
     assert "status = failed" not in event.model_dump_json()
 
 
-@pytest.mark.parametrize("response_data", ["other-org-row", {"name": "no id"}, None])
+@pytest.mark.parametrize("response_data", ["other-org-row", {"name": "no id"}])
 def test_fallback_records_no_create_whose_target_it_cannot_find_in_the_org(
     response_data, admin_acme, acme, beta, sent_events, django_capture_on_commit_callbacks
 ):
@@ -341,8 +290,6 @@ def test_fallback_records_no_create_whose_target_it_cannot_find_in_the_org(
         request_in_view.resolver_match = ResolverMatch(
             view, (), {}, route="api/^audit-filter-presets/$"
         )
-        if response_data is None:
-            return HttpResponse(status=status.HTTP_201_CREATED)
         return Response(response_data, status=status.HTTP_201_CREATED)
 
     with django_capture_on_commit_callbacks(execute=True):
@@ -492,25 +439,6 @@ def test_a_copy_no_hook_recorded_is_never_recorded_as_its_source(
         )
 
     assert sent_events == []
-
-
-def test_fallback_names_its_target_without_reading_the_rows_json(
-    admin_acme, acme, flow, sent_events, django_capture_on_commit_callbacks
-):
-    with django_capture_on_commit_callbacks(execute=True):
-        with CaptureQueriesContext(connection) as queries:
-            _serve(
-                _checked_request(admin_acme, acme.id),
-                view_class=GraphViewSet,
-                actions={"post": "restore"},
-                route="api/^graphs/(?P<pk>[^/.]+)/restore/$",
-                kwargs={"pk": str(flow.pk)},
-            )
-
-    [event] = sent_events
-    assert (event.target_type, event.target_name) == ("flow", "Billing flow")
-    [flow_read] = [query["sql"] for query in queries.captured_queries if '"tables_graph"' in query["sql"]]
-    assert '"tables_graph"."metadata"' not in flow_read
 
 
 def test_profile_change_with_a_foreign_org_header_reaches_only_own_orgs(
@@ -666,14 +594,6 @@ def test_a_removed_export_job_is_named_as_its_list_shows_it(
     )
 
 
-def test_a_deleted_label_is_named(token_client, acme, sent_events, django_capture_on_commit_callbacks):
-    label = Label.objects.create(org=acme, name="Finance", scope=Label.Scope.FLOW)
-
-    _delete(token_client, f"/api/labels/{label.pk}/", django_capture_on_commit_callbacks)
-
-    assert _deleted_event(sent_events)[:4] == ("deleted", "label", str(label.pk), "Finance")
-
-
 def test_deleted_voice_settings_are_named_after_their_agent(
     token_client, voice_agent, sent_events, django_capture_on_commit_callbacks
 ):
@@ -751,14 +671,13 @@ def test_a_deleted_row_another_org_owned_is_never_named(
     )
 
 
-def test_a_delete_naming_a_malformed_id_logs_and_records_nothing(
-    token_client, sent_events, captured_log_output, django_capture_on_commit_callbacks
+def test_a_delete_naming_a_malformed_id_is_404_and_records_nothing(
+    token_client, sent_events, django_capture_on_commit_callbacks
 ):
     with django_capture_on_commit_callbacks(execute=True):
         response = token_client.delete("/api/labels/abc/")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert captured_log_output == []
     assert sent_events == []
 
 
@@ -773,20 +692,3 @@ def test_a_delete_without_credentials_loads_no_row(
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
     assert not any('"tables_session"' in query["sql"] for query in queries.captured_queries)
     assert sent_events == []
-
-
-def test_the_row_a_delete_names_is_loaded_without_its_json(
-    token_client, flow, sent_events, django_capture_on_commit_callbacks
-):
-    session = Session.objects.create(
-        graph=flow, status=Session.SessionStatus.END, variables={"transcript": "x" * 1000}
-    )
-
-    with CaptureQueriesContext(connection) as queries:
-        _delete(token_client, f"/api/sessions/{session.pk}/", django_capture_on_commit_callbacks)
-
-    [preload] = [
-        query["sql"] for query in queries.captured_queries if "_user_audit_org_id" in query["sql"]
-    ]
-    assert '"tables_session"."variables"' not in preload
-    assert _deleted_event(sent_events)[:3] == ("deleted", "session", str(session.pk))

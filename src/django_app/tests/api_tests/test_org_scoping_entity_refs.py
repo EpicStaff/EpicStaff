@@ -7,7 +7,6 @@ from rest_framework.test import APIClient
 
 from tables.models import Graph
 from tables.models.graph_models import (
-    AgentNode,
     Condition,
     ConditionGroup,
     DecisionTableNode,
@@ -55,48 +54,28 @@ def _graph(org, name="g"):
 
 
 @pytest.mark.django_db
-def test_graph_label_ids_cross_org_rejected(client_a, org_a, org_b):
-    other_label = Label.objects.create(name="b-label", org=org_b)
-    resp = client_a.post(
-        "/api/graphs/", {"name": "g1", "label_ids": [other_label.id]}, format="json"
-    )
-    assert resp.status_code == 400
-    assert "label_ids" in str(resp.data)
+@pytest.mark.parametrize(
+    ("label_org", "scope", "expected_status"),
+    [
+        ("org_b", Label.Scope.FLOW, 400),
+        ("org_a", Label.Scope.TOOL, 400),
+        ("org_a", Label.Scope.FLOW, 201),
+    ],
+    ids=["another-orgs-label", "tool-scope-label", "own-flow-label"],
+)
+def test_graph_label_ids_take_only_the_orgs_flow_labels(
+    request, client_a, label_org, scope, expected_status
+):
+    label = Label.objects.create(name="label", org=request.getfixturevalue(label_org), scope=scope)
 
+    resp = client_a.post("/api/graphs/", {"name": "g1", "label_ids": [label.id]}, format="json")
 
-@pytest.mark.django_db
-def test_graph_label_ids_accepts_flow_scope_label(client_a, org_a):
-    flow_label = Label.objects.create(name="flow-label", org=org_a, scope=Label.Scope.FLOW)
-    resp = client_a.post(
-        "/api/graphs/", {"name": "g1", "label_ids": [flow_label.id]}, format="json"
-    )
-    assert resp.status_code == 201, resp.data
-    assert resp.data["label_ids"] == [flow_label.id]
-
-
-@pytest.mark.django_db
-def test_graph_label_ids_rejects_tool_scope_label(client_a, org_a):
-    tool_label = Label.objects.create(name="tool-label", org=org_a, scope=Label.Scope.TOOL)
-    resp = client_a.post(
-        "/api/graphs/", {"name": "g1", "label_ids": [tool_label.id]}, format="json"
-    )
-    assert resp.status_code == 400
-    assert "label_ids" in str(resp.data)
-
-
-# ---- B: graph FK repoint on a node (update) ----
-
-
-@pytest.mark.django_db
-def test_agent_node_graph_repoint_cross_org_rejected(client_a, org_a, org_b):
-    graph_a = _graph(org_a, "a")
-    graph_b = _graph(org_b, "b")
-    node = AgentNode.objects.create(graph=graph_a, node_name="n1")
-    resp = client_a.patch(
-        f"/api/agentnodes/{node.id}/", {"graph": graph_b.id}, format="json"
-    )
-    assert resp.status_code == 400
-    assert "graph" in str(resp.data)
+    assert resp.status_code == expected_status, resp.data
+    if expected_status == 400:
+        assert "label_ids" in str(resp.data)
+        assert not Graph.objects.filter(name="g1").exists()
+    else:
+        assert resp.data["label_ids"] == [label.id]
 
 
 # ---- C: edge start/end node refs (same-graph) ----
@@ -155,61 +134,6 @@ def test_decision_table_next_node_cross_graph_rejected(client_a, org_a, org_b):
     assert "default_next_node_id" in str(resp.data)
 
 
-@pytest.mark.django_db
-def test_decision_table_condition_group_next_node_cross_graph_rejected(
-    client_a, org_a, org_b
-):
-    graph_a = _graph(org_a, "a")
-    graph_b = _graph(org_b, "b")
-    foreign = StartNode.objects.create(graph=graph_b, variables={})
-    resp = client_a.post(
-        "/api/decision-table-node/",
-        {
-            "graph": graph_a.id,
-            "node_name": "dt1",
-            "condition_groups": [
-                {
-                    "group_name": "grp1",
-                    "group_type": "simple",
-                    "next_node_id": foreign.id,  # node in another graph/org
-                }
-            ],
-        },
-        format="json",
-    )
-    assert resp.status_code == 400
-    assert "next_node_id" in str(resp.data)
-    # No leak: the rejected request must not have created the node.
-    assert not DecisionTableNode.objects.filter(node_name="dt1").exists()
-
-
-@pytest.mark.django_db
-def test_decision_table_condition_group_next_node_patch_cross_graph_rejected(
-    client_a, org_a, org_b
-):
-    graph_a = _graph(org_a, "a")
-    graph_b = _graph(org_b, "b")
-    foreign = StartNode.objects.create(graph=graph_b, variables={})
-    dt = DecisionTableNode.objects.create(graph=graph_a, node_name="dt1")
-    resp = client_a.patch(
-        f"/api/decision-table-node/{dt.id}/",
-        {
-            "condition_groups": [
-                {
-                    "group_name": "grp1",
-                    "group_type": "simple",
-                    "next_node_id": foreign.id,  # node in another graph/org
-                }
-            ]
-        },
-        format="json",
-    )
-    assert resp.status_code == 400
-    assert "next_node_id" in str(resp.data)
-    # No leak: the rejected patch must not have created the cross-org group.
-    assert not ConditionGroup.objects.filter(decision_table_node=dt).exists()
-
-
 def _foreign_decision_table_group(org):
     foreign_node = DecisionTableNode.objects.create(graph=_graph(org, "b"), node_name="dt_b")
     foreign_group = ConditionGroup.objects.create(
@@ -234,6 +158,28 @@ def _write_decision_table(client, method, graph, condition_groups):
         {"condition_groups": condition_groups},
         format="json",
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("method", ["post", "patch"])
+def test_decision_table_condition_group_next_node_cross_graph_rejected(
+    client_a, org_a, org_b, method
+):
+    graph_a = _graph(org_a, "a")
+    foreign = StartNode.objects.create(graph=_graph(org_b, "b"), variables={})
+
+    resp = _write_decision_table(
+        client_a,
+        method,
+        graph_a,
+        [{"group_name": "grp1", "group_type": "simple", "next_node_id": foreign.id}],
+    )
+
+    assert resp.status_code == 400
+    assert "next_node_id" in str(resp.data)
+    # The rejected write leaves no node (create) and no group (update) behind.
+    assert DecisionTableNode.objects.filter(graph=graph_a).count() == (0 if method == "post" else 1)
+    assert not ConditionGroup.objects.exists()
 
 
 @pytest.mark.django_db
@@ -291,29 +237,3 @@ def test_decision_table_condition_parent_id_cross_org_ignored(
     assert list(foreign_group.conditions.values_list("condition_name", flat=True)) == ["cond_b"]
     injected = Condition.objects.get(condition_name="injected")
     assert injected.condition_group.decision_table_node.graph_id == graph_a.id
-
-
-@pytest.mark.django_db
-def test_decision_table_condition_group_next_node_same_graph_ok(client_a, org_a):
-    graph_a = _graph(org_a, "a")
-    target = StartNode.objects.create(graph=graph_a, variables={})
-    resp = client_a.post(
-        "/api/decision-table-node/",
-        {
-            "graph": graph_a.id,
-            "node_name": "dt1",
-            "condition_groups": [
-                {
-                    "group_name": "grp1",
-                    "group_type": "simple",
-                    "next_node_id": target.id,  # node in the same graph
-                }
-            ],
-        },
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
-
-    # Cross-org and same-org init-realtime coverage lives in
-    # tests/api_tests/init_realtime_agent_definition_test.py, which exercises
-    # the agent_definition_id path (the only path init-realtime accepts).

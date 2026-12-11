@@ -7,6 +7,7 @@ import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
 import { MarketListedKey, MarketSource } from '../../models/market.model';
+import { buildErrorBody, buildProblemListErrorBody } from '../../testing/plugin-error-fixtures';
 import {
     ACME_NEW_KEY,
     buildMarketListedKey,
@@ -92,10 +93,10 @@ describe('MarketSourceAddDialogComponent', () => {
     }
 
     function denyAccess(request: ReturnType<HttpTestingController['expectOne']>): void {
-        request.flush(
-            { status_code: 502, code: 'market_access_denied', message: ACCESS_DENIED_MESSAGE },
-            { status: 502, statusText: 'Bad Gateway' }
-        );
+        request.flush(buildErrorBody('market_access_denied', ACCESS_DENIED_MESSAGE, { type: 'server_error' }), {
+            status: 502,
+            statusText: 'Bad Gateway',
+        });
         fixture.detectChanges();
     }
 
@@ -262,10 +263,7 @@ describe('MarketSourceAddDialogComponent', () => {
         typeUrl('https://market.acme.example/');
         click('Check market');
 
-        http.expectOne(PREVIEW_URL).flush(
-            { status_code: status, code, message: serverMessage },
-            { status, statusText: 'Refused' }
-        );
+        http.expectOne(PREVIEW_URL).flush(buildErrorBody(code, serverMessage), { status, statusText: 'Refused' });
         fixture.detectChanges();
 
         expect(alertText()).toBe(expected);
@@ -278,12 +276,11 @@ describe('MarketSourceAddDialogComponent', () => {
         click('Check market');
 
         http.expectOne(PREVIEW_URL).flush(
-            {
-                status_code: 502,
-                code: 'market_invalid',
-                message: 'Invalid market.',
-                errors: [{ loc: 'market.json.protocol', message: 'Input should be 1' }],
-            },
+            buildProblemListErrorBody(
+                'market_invalid',
+                [['market.json.protocol', 'Input should be 1']],
+                'server_error'
+            ),
             { status: 502, statusText: 'Bad Gateway' }
         );
         fixture.detectChanges();
@@ -300,10 +297,10 @@ describe('MarketSourceAddDialogComponent', () => {
         reachFingerprintStep();
         click('Add source');
 
-        http.expectOne(SOURCES_URL).flush(
-            { status_code: 409, code: 'market_key_changed', message: 'Key changed.' },
-            { status: 409, statusText: 'Conflict' }
-        );
+        http.expectOne(SOURCES_URL).flush(buildErrorBody('market_key_changed', 'Key changed.'), {
+            status: 409,
+            statusText: 'Conflict',
+        });
         fixture.detectChanges();
 
         expect(alertText()).toBe(PLUGIN_ERROR_MESSAGES.market_key_changed);
@@ -574,12 +571,7 @@ describe('MarketSourceAddDialogComponent', () => {
 
         /** A refusal of the certificates, the problem named at their field as the server sends it. */
         function certificatesRefusal(code: string, problem: string): object {
-            return {
-                status_code: 400,
-                code,
-                message: 'The CA certificates were refused.',
-                errors: [{ loc: 'internal_ca_certificates', message: problem }],
-            };
+            return buildProblemListErrorBody(code, [['internal_ca_certificates', problem]]);
         }
 
         function refuseCheck(body: object): void {
@@ -670,7 +662,7 @@ describe('MarketSourceAddDialogComponent', () => {
             toggleNetwork();
             click('Check market');
 
-            refuseCheck({ status_code: 400, code: 'market_internal_network_disabled', message: SWITCH_OFF_MESSAGE });
+            refuseCheck(buildErrorBody('market_internal_network_disabled', SWITCH_OFF_MESSAGE));
 
             expect(Array.from(element.querySelectorAll('[role="alert"]')).map((alert) => text(alert))).toEqual([
                 SWITCH_OFF_MESSAGE,
@@ -728,9 +720,12 @@ describe('MarketSourceAddDialogComponent', () => {
             typeCertificates(PEM);
             click('Check market');
 
-            refuseCheck({ status_code: 400, code: 'invalid', message: 'url: Enter a valid URL.' });
+            refuseCheck(buildErrorBody('invalid', 'Enter a valid URL.', { attr: 'url' }));
 
-            expect(alertText()).toBe(PLUGIN_ERROR_MESSAGES.invalid);
+            expect(text(element.querySelector('[role="alert"] span'))).toBe(PLUGIN_ERROR_MESSAGES.invalid);
+            expect(Array.from(element.querySelectorAll('[role="alert"] li')).map((item) => text(item))).toEqual([
+                'url: Enter a valid URL.',
+            ]);
             expect(certificatesInput()!.getAttribute('aria-invalid')).toBeNull();
         });
 

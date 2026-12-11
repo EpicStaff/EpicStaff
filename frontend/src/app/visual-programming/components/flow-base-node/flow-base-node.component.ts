@@ -19,7 +19,7 @@ import { MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
 import { EFResizeHandleType, FFlowModule } from '@foblex/flow';
 import { AppSvgIconComponent, GoToButtonComponent } from '@shared/components';
 import { KEY_VALUE_MODE_COLORS, NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
-import { LlmConfigStorageService } from '@shared/services';
+import { DefaultModelsStorageService, LlmConfigStorageService } from '@shared/services';
 import { flowUrl } from '@shared/utils';
 
 import { AgentDefinitionsApiService } from '../../../features/agent-definitions/services/agent-definitions-api.service';
@@ -34,6 +34,7 @@ import {
     enableTooltipOnlyWhenTruncated,
     NodeWarningBadge,
 } from '../../core/helpers/node-warning-badge.util';
+import { loadedOrgDefaultConfigId } from '../../core/helpers/org-default-models.util';
 import {
     AgentNodeModel,
     ClassificationDecisionTableNodeModel,
@@ -88,6 +89,7 @@ import { NoteColorPickerComponent } from '../note-color-picker/note-color-picker
 export class FlowBaseNodeComponent implements OnInit {
     private readonly agentDefinitionsApi = inject(AgentDefinitionsApiService);
     private readonly llmConfigStorage = inject(LlmConfigStorageService);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly keyValueTablesStorage = inject(KeyValueTablesStorageService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly flowSettings = inject(FlowSettingsService);
@@ -346,28 +348,35 @@ export class FlowBaseNodeComponent implements OnInit {
     }
 
     public get hasMissingAgentLlm(): boolean {
-        const agentId = this.assignedAgentDefinitionId;
-        if (agentId == null) return false;
-        const agent = this.agentDefinitionsApi.definitions().find((a) => a.id === agentId);
-        if (!agent) return false;
-        if (agent.llm_config == null) return true;
-        if (!this.llmConfigStorage.isConfigsLoaded()) return false;
-        const availableIds = new Set(this.llmConfigStorage.configs().map((c) => c.id));
-        return !availableIds.has(agent.llm_config);
+        return this.agentLlmProblem !== null;
     }
 
     public get agentLlmWarningTooltip(): string {
+        return this.agentLlmProblem ?? '';
+    }
+
+    /**
+     * Why the assigned agent has no model to run with; null when it has one, or while what is needed to tell has not
+     * loaded. An agent that follows the organization's default agent model lacks one only while there is no default
+     * (the server clears a default whose config is deleted).
+     */
+    private get agentLlmProblem(): string | null {
         const agentId = this.assignedAgentDefinitionId;
-        if (agentId == null) return '';
+        if (agentId == null) return null;
         const agent = this.agentDefinitionsApi.definitions().find((a) => a.id === agentId);
-        if (!agent) return '';
+        if (!agent) return null;
+        if (agent.use_default_llm_config) {
+            return loadedOrgDefaultConfigId(this.defaultModelsStorage, 'agent_llm_config') === null
+                ? 'The assigned agent uses the default Agent LLM, but the organization has none. Set one in Settings > AI Models.'
+                : null;
+        }
         if (agent.llm_config == null) return 'The assigned agent has no AI model configured.';
-        if (!this.llmConfigStorage.isConfigsLoaded()) return '';
+        if (!this.llmConfigStorage.isConfigsLoaded()) return null;
         const availableIds = new Set(this.llmConfigStorage.configs().map((c) => c.id));
         if (!availableIds.has(agent.llm_config)) {
             return "The assigned agent's AI model was deleted. Reassign a model to the agent.";
         }
-        return '';
+        return null;
     }
 
     public get hasMissingAgent(): boolean {

@@ -2,7 +2,8 @@
 
 These are the reason the map lives on the backend: a hand-maintained list of
 `(resource, action)` pairs drifts silently from the catalog, and nothing on the
-frontend can catch it.
+frontend can catch it. The catalog endpoint test pins that every grantable action
+is a key; these pin what the role editor would offer to grant.
 """
 
 import pytest
@@ -10,7 +11,6 @@ import pytest
 from rbac.access.catalog import (
     RECOMMENDED_WITH,
     RESOURCE_TYPE_METADATA,
-    build_catalog,
     recommended_with_for,
 )
 
@@ -19,58 +19,24 @@ GRANTABLE = {
     for entry in RESOURCE_TYPE_METADATA
     for action in entry["applicable_actions"]
 }
+PLATFORM_ONLY = {
+    (entry["code"], action)
+    for entry in RESOURCE_TYPE_METADATA
+    for action in entry["platform_actions"]
+}
 
 
-def _rules():
+def test_every_rule_recommends_only_other_grantable_org_permissions():
     for resource, by_action in RECOMMENDED_WITH.items():
         for action, targets in by_action.items():
-            yield (resource, action), targets
-
-
-def test_every_key_is_a_grantable_pair():
-    for pair, _ in _rules():
-        assert pair in GRANTABLE, f"{pair[0]}:{pair[1]} is not a grantable permission"
-
-
-def test_every_target_is_a_grantable_pair():
-    for pair, targets in _rules():
-        for target in targets:
-            assert target in GRANTABLE, (
-                f"{pair[0]}:{pair[1]} recommends {target[0]}:{target[1]}, "
-                "which is not a grantable permission"
-            )
-
-
-def test_no_permission_recommends_itself():
-    for pair, targets in _rules():
-        assert pair not in targets, f"{pair[0]}:{pair[1]} recommends itself"
-
-
-def test_no_duplicate_targets():
-    for pair, targets in _rules():
-        assert len(targets) == len(
-            set(targets)
-        ), f"{pair[0]}:{pair[1]} lists a target twice"
-
-
-def test_every_grantable_pair_has_an_entry():
-    for resource, action in sorted(GRANTABLE):
-        assert action in recommended_with_for(
-            resource
-        ), f"{resource}:{action} is grantable but absent from the map"
-
-
-def test_platform_actions_are_never_recommended():
-    platform = {
-        (entry["code"], action)
-        for entry in RESOURCE_TYPE_METADATA
-        for action in entry["platform_actions"]
-    }
-    for pair, targets in _rules():
-        assert pair not in platform, f"{pair[0]}:{pair[1]} is platform-only"
-        assert not platform & set(
-            targets
-        ), f"{pair[0]}:{pair[1]} recommends a platform-only action"
+            pair = (resource, action)
+            assert pair in GRANTABLE, f"{resource}:{action} is not a grantable permission"
+            assert pair not in targets, f"{resource}:{action} recommends itself"
+            for target in targets:
+                assert target in GRANTABLE - PLATFORM_ONLY, (
+                    f"{resource}:{action} recommends {target[0]}:{target[1]}, "
+                    "which an org role cannot be granted"
+                )
 
 
 @pytest.mark.parametrize("authoring_action", ["create", "update"])
@@ -91,25 +57,8 @@ def test_authoring_covers_what_read_needs(authoring_action):
         )
 
 
-def test_accessor_returns_wire_shape():
+def test_accessor_returns_the_wire_shape_the_role_editor_reads():
     flows = recommended_with_for("flows")
+
     assert flows["delete"] == [{"resource_type": "flows", "action": "read"}]
-    assert flows["read"] == [
-        {"resource_type": "projects", "action": "read"},
-        {"resource_type": "llm_configs", "action": "read"},
-    ]
-
-
-def test_running_a_flow_recommends_reading_it():
-    assert recommended_with_for("flows")["use"] == [
-        {"resource_type": "flows", "action": "read"}
-    ]
-
-
-def test_accessor_is_empty_for_unknown_resource():
-    assert recommended_with_for("nonsense") == {}
-
-
-def test_build_catalog_does_not_mutate_module_state():
-    build_catalog()
-    assert all("recommended_with" not in e for e in RESOURCE_TYPE_METADATA)
+    assert flows["use"] == [{"resource_type": "flows", "action": "read"}]

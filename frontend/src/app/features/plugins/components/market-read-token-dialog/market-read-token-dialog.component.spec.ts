@@ -7,6 +7,7 @@ import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
 import { MarketSource } from '../../models/market.model';
+import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildMarketSource, buildMarketSourceSync } from '../../testing/plugin-fixtures';
 import { READ_TOKEN_PROBLEMS } from '../../utils/market-read-token.util';
 import { MarketReadTokenDialogComponent, MarketReadTokenDialogData } from './market-read-token-dialog.component';
@@ -198,10 +199,10 @@ describe('MarketReadTokenDialogComponent', () => {
         typeToken(TOKEN);
         click('Replace token');
 
-        http.expectOne(TOKEN_URL).flush(
-            { status_code: 404, code: 'market_source_not_found', message: 'Not found.' },
-            { status: 404, statusText: 'Not Found' }
-        );
+        http.expectOne(TOKEN_URL).flush(buildErrorBody('market_source_not_found', 'Not found.'), {
+            status: 404,
+            statusText: 'Not Found',
+        });
         fixture.detectChanges();
 
         expect(text(element.querySelector('[role="alert"]'))).toBe(

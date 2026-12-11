@@ -22,9 +22,15 @@ function throttledResponse(retryAfter: string): HttpErrorResponse {
         statusText: 'Too Many Requests',
         headers: new HttpHeaders({ 'Retry-After': retryAfter }),
         error: {
-            status_code: 429,
-            code: 'throttled',
-            message: 'Request was throttled. Expected available in 58 seconds.',
+            type: 'client_error',
+            errors: [
+                {
+                    code: 'throttled',
+                    detail: 'Request was throttled. Expected available in 58 seconds.',
+                    attr: null,
+                    context: null,
+                },
+            ],
         },
     });
 }

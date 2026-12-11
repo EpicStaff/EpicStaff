@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from agents.models import AgentDefaultSurface, AgentDefinition, Surface, SurfacePlace
 from rbac.models import Organization
 from src.shared.models import CombinedSurfacePythonToolData
 from tables.models.graph_models import Graph, TaskNode
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode, PythonCodeTool, PythonCodeToolConfig
 from tables.services.converter_service import ConverterService
 from tables.services.realtime_surface_service import RealtimeSurfaceService
 from tables.services.task_node_payload_service import TaskNodePayloadService
@@ -127,6 +128,61 @@ class TestConvertConnection:
         assert tool_data.data.python_code.global_kwargs == {"read_only": True}
 
 
+SCHEMA_SHAPED_VARIABLES = {"properties": {"text": {"type": "string"}}, "required": ["text"]}
+
+
+def _tool_with_variables(org, variables):
+    return PythonCodeTool.objects.create(
+        org=org,
+        name="Odd Variables",
+        description="test",
+        python_code=PythonCode.objects.create(code="def main(**kw): return kw"),
+        variables=variables,
+    )
+
+
+def _convert_configured(tool):
+    config = PythonCodeToolConfig.objects.create(
+        name="odd-config", tool=tool, org=tool.org, configuration={}
+    )
+    return ConverterService().convert_python_code_tool_config_to_pydantic(config)
+
+
+def _convert_direct(tool):
+    return ConverterService().convert_python_code_tool_to_pydantic(tool)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("convert", [_convert_direct, _convert_configured], ids=["direct", "configured"])
+class TestToolWhoseVariablesAreNotAList:
+    """An args JSON schema stored instead of a list, from an API create or an import of
+    an old export, must not stop the agent run."""
+
+    def test_the_tool_runs_with_no_variables(self, org, convert):
+        tool_data = convert(_tool_with_variables(org, SCHEMA_SHAPED_VARIABLES))
+
+        assert tool_data.variables == []
+        assert tool_data.python_code.global_kwargs == {}
+
+    def test_entries_that_are_not_named_variables_do_not_hide_the_valid_ones(
+        self, org, convert
+    ):
+        tool_data = convert(
+            _tool_with_variables(
+                org,
+                [
+                    "text",
+                    {"input_type": "user_input", "required": True, "default_value": "x"},
+                    {**_variable("read_only", False, True), "name": 7},
+                    _variable("read_only", False, True),
+                ],
+            )
+        )
+
+        assert [variable["name"] for variable in tool_data.variables] == ["read_only"]
+        assert tool_data.python_code.global_kwargs == {"read_only": True}
+
+
 @pytest.mark.django_db
 def test_flow_node_gets_one_payload_per_connection(
     org, agent_definition, two_connection_surface, database_tool
@@ -138,7 +194,11 @@ def test_flow_node_gets_one_payload_per_connection(
     task_node.surface_list.set([two_connection_surface])
 
     task_data = TaskNodePayloadService(ConverterService()).build_task_node_data(
-        task_node, node_name="connection-payload-node", graph_id=graph.pk, session_id=None
+        task_node,
+        node_name="connection-payload-node",
+        graph_id=graph.pk,
+        session_id=None,
+        default_model_resolver=OrgDefaultModelResolver(None, roles=()),
     )
 
     assert {

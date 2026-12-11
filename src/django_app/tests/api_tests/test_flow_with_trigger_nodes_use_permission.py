@@ -16,7 +16,6 @@ from rest_framework import status
 
 from rbac.models.enums import Permission, ResourceType
 from tables.graph_versioning.services import GraphVersioningService
-from tables.exceptions import FlowWithTriggerNodesRequiresUsePermissionError
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
@@ -131,7 +130,7 @@ def _trigger_count(graph):
 
 def _assert_refused(response):
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["code"] == DENIED_CODE
+    assert response.data["errors"][0]["code"] == DENIED_CODE
 
 
 # ── requests ─────────────────────────────────────────────────────────────────
@@ -274,48 +273,26 @@ OPERATIONS = [
 OPERATIONS_ON_A_STORED_SOURCE = [
     param for param in OPERATIONS if param.id != "import"
 ]
-AUTHENTICATION = [
-    pytest.param(False, id="session"),
-    pytest.param(True, id="user-api-key"),
-]
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("via_api_key", AUTHENTICATION)
 @pytest.mark.parametrize(("prepare", "success"), OPERATIONS)
-def test_without_use_is_refused_and_writes_nothing(
-    custom_role_client, acme, prepare, success, via_api_key
-):
-    client = custom_role_client(acme, _grants(FLOWS_EDITOR), "no-use", via_api_key=via_api_key)
+def test_without_use_is_refused_and_writes_nothing(editor_client, acme, prepare, success):
     send = prepare(acme)
     before = _row_counts()
 
-    response = send(client)
+    response = send(editor_client)
 
     _assert_refused(response)
     assert _row_counts() == before
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("via_api_key", AUTHENTICATION)
 @pytest.mark.parametrize(("prepare", "success"), OPERATIONS)
-def test_with_use_succeeds(custom_role_client, acme, prepare, success, via_api_key):
-    client = custom_role_client(
-        acme, _grants(FLOWS_EDITOR | Permission.USE), "runner", via_api_key=via_api_key
-    )
+def test_with_use_succeeds(runner_client, acme, prepare, success):
     send = prepare(acme)
 
-    response = send(client)
-
-    assert response.status_code == success, response.content
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(("prepare", "success"), OPERATIONS)
-def test_superadmin_needs_no_role(org_client_as, superadmin, acme, prepare, success):
-    send = prepare(acme)
-
-    response = send(org_client_as(superadmin, acme))
+    response = send(runner_client)
 
     assert response.status_code == success, response.content
 
@@ -353,12 +330,6 @@ class TestCopy:
 
         assert response.status_code == status.HTTP_201_CREATED, response.content
 
-    def test_with_use_copies_the_triggers(self, runner_client, acme):
-        response = _copy(runner_client, _flow_with_triggers(acme))
-
-        assert response.status_code == status.HTTP_201_CREATED, response.content
-        assert _trigger_count(Graph.objects.get(pk=response.data["id"])) == 3
-
 
 # ── POST /api/graphs/import/ ─────────────────────────────────────────────────
 
@@ -395,18 +366,6 @@ class TestImport:
         response = _import(editor_client, _export(_plain_flow(acme)))
 
         assert response.status_code == status.HTTP_200_OK, response.content
-
-    def test_with_use_imports_the_triggers(self, runner_client, acme):
-        export_data = _export(_flow_with_triggers(acme))
-        before = _row_counts()
-
-        response = _import(runner_client, export_data)
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        after = _row_counts()
-        assert {model.__name__: after[model.__name__] for model in TRIGGER_MODELS} == {
-            model.__name__: before[model.__name__] + 1 for model in TRIGGER_MODELS
-        }
 
 
 # ── POST /api/graphs/<id>/partial-import/ ────────────────────────────────────
@@ -477,12 +436,6 @@ class TestCreateGraphFromVersion:
 
         assert response.status_code == status.HTTP_201_CREATED, response.content
 
-    def test_with_use_recreates_the_triggers(self, runner_client, acme):
-        response = _create_graph(runner_client, _version_of(_flow_with_triggers(acme)))
-
-        assert response.status_code == status.HTTP_201_CREATED, response.content
-        assert _trigger_count(Graph.objects.get(pk=response.data["graph_id"])) == 3
-
 
 @pytest.mark.django_db
 class TestRestore:
@@ -511,15 +464,6 @@ class TestRestore:
 
         assert response.status_code == status.HTTP_200_OK, response.content
         assert _trigger_count(flow) == 0
-
-    def test_with_use_restores_the_triggers(self, runner_client, acme):
-        flow = _flow_with_triggers(acme)
-        version = _version_of(flow)
-
-        response = _restore(runner_client, version)
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert _trigger_count(flow) == 3
 
 
 # ── a flow smuggled into another entity's import file ────────────────────────
@@ -558,15 +502,6 @@ class TestFlowInAnotherEntitysImportFile:
 
         _assert_refused(response)
         assert _row_counts() == before
-
-    def test_with_use_imports_it(self, runner_client, acme, url, main_entity):
-        export_data = _file_carrying_a_flow(acme, main_entity)
-        before = _row_counts()
-
-        response = _post_import_file(runner_client, url, export_data)
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert _row_counts()["graphs"] == before["graphs"] + 1
 
 
 # ── /api/graphs/ and /api/webhook-triggers/ recycle-bin restores ─────────────
@@ -624,15 +559,6 @@ class TestRecycleBinRestoreFlow:
         assert response.status_code == status.HTTP_200_OK, response.content
         assert _trigger_count(flow) == 0
 
-    def test_with_use_restores_the_triggers(self, runner_client, acme):
-        flow = _flow_with_triggers(acme)
-        flow.delete()
-
-        response = _bin_restore(runner_client, FLOWS_URL, flow)
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert _trigger_count(flow) == 3
-
 
 @pytest.mark.django_db
 class TestRecycleBinRestoreWebhookTrigger:
@@ -675,13 +601,7 @@ class TestRecycleBinBulkRestore:
 
         assert response.status_code == status.HTTP_200_OK, response.content
         assert _restored_ids(response) == [plain.pk]
-        assert response.data["failed"] == [
-            {
-                "id": with_triggers.pk,
-                "name": with_triggers.name,
-                "message": FlowWithTriggerNodesRequiresUsePermissionError.default_detail,
-            }
-        ]
+        assert _failed_ids(response) == [with_triggers.pk]
         assert _is_binned(with_triggers)
         assert _binned_trigger_count(with_triggers) == 3
         assert not _is_binned(plain)

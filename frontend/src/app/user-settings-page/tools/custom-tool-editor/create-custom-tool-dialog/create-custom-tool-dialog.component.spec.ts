@@ -174,6 +174,21 @@ function timeoutInput(fixture: ComponentFixture<CreateCustomToolDialogComponent>
     return dialogElement(fixture).querySelector('app-execution-timeout-field input');
 }
 
+/** The 409 the backend sends when a tool change leaves connections without a required setting. */
+function brokenConnectionsRefusal(brokenConnections: unknown[]): unknown {
+    return {
+        type: 'client_error',
+        errors: [
+            {
+                code: 'tool_update_breaks_connections',
+                detail: 'This change makes a setting required that some connections do not set.',
+                attr: null,
+                context: { broken_connections: brokenConnections },
+            },
+        ],
+    };
+}
+
 describe('CreateCustomToolDialogComponent', () => {
     const TOOL_READING_SECRET: GetPythonCodeToolRequest = {
         ...STORED_TOOL,
@@ -225,18 +240,15 @@ describe('CreateCustomToolDialogComponent', () => {
                 () =>
                     new HttpErrorResponse({
                         status: 409,
-                        error: {
-                            code: 'tool_update_breaks_connections',
-                            broken_connections: [
-                                {
-                                    surface: 'Shared',
-                                    flow: null,
-                                    node: null,
-                                    connection: 'production',
-                                    missing_settings: ['token'],
-                                },
-                            ],
-                        },
+                        error: brokenConnectionsRefusal([
+                            {
+                                surface: 'Shared',
+                                flow: null,
+                                node: null,
+                                connection: 'production',
+                                missing_settings: ['token'],
+                            },
+                        ]),
                     })
             )
         );
@@ -343,7 +355,7 @@ describe('CreateCustomToolDialogComponent', () => {
                 () =>
                     new HttpErrorResponse({
                         status: 409,
-                        error: { code: 'tool_update_breaks_connections', broken_connections: [] },
+                        error: brokenConnectionsRefusal([]),
                     })
             )
         );

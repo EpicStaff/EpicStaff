@@ -51,9 +51,23 @@ def _set_prices(config, value) -> None:
 
 
 @pytest.mark.django_db
-def test_prices_round_trip(export_service, default_org, strategy, llm_config_to_export):
-    _set_prices(llm_config_to_export, 0.0000025)
+@pytest.mark.parametrize(
+    ("exported_price", "drop_fields", "imported_price"),
+    [
+        pytest.param(0.0000025, False, 0.0000025, id="priced"),
+        pytest.param(None, True, None, id="pre-prices export"),
+    ],
+)
+def test_import_creates_the_config_with_its_prices(
+    export_service, default_org, strategy, llm_config_to_export,
+    exported_price, drop_fields, imported_price,
+):
+    if exported_price is not None:
+        _set_prices(llm_config_to_export, exported_price)
     export_data, config_data = _export(export_service, llm_config_to_export)
+    if drop_fields:
+        for field in PRICE_FIELDS:
+            config_data.pop(field)
 
     new_config = strategy.create_entity(
         config_data, _identity_mapper(export_data), org_id=default_org.id
@@ -62,73 +76,37 @@ def test_prices_round_trip(export_service, default_org, strategy, llm_config_to_
     new_config.refresh_from_db()
     assert new_config.pk != llm_config_to_export.pk
     for field in PRICE_FIELDS:
-        assert config_data[field] == 0.0000025
-        assert getattr(new_config, field) == 0.0000025
+        assert getattr(new_config, field) == imported_price
 
 
 @pytest.mark.django_db
-def test_export_without_prices_imports_as_null(
-    export_service, default_org, strategy, llm_config_to_export
+@pytest.mark.parametrize(
+    ("stored_price", "file_prices", "matches"),
+    [
+        pytest.param(None, "as exported", True, id="unpriced"),
+        pytest.param(None, "dropped", True, id="pre-prices export"),
+        pytest.param(0.0000025, "as exported", True, id="priced"),
+        pytest.param(None, 0.5, False, id="different price"),
+    ],
+)
+def test_reimport_finds_the_existing_config_only_when_prices_agree(
+    export_service, default_org, strategy, llm_config_to_export,
+    stored_price, file_prices, matches,
 ):
+    if stored_price is not None:
+        _set_prices(llm_config_to_export, stored_price)
     export_data, config_data = _export(export_service, llm_config_to_export)
     for field in PRICE_FIELDS:
-        config_data.pop(field)
-
-    new_config = strategy.create_entity(
-        config_data, _identity_mapper(export_data), org_id=default_org.id
-    )
-
-    new_config.refresh_from_db()
-    for field in PRICE_FIELDS:
-        assert getattr(new_config, field) is None
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("drop_fields", [False, True], ids=["current", "pre-prices"])
-def test_reimport_finds_the_existing_config(
-    export_service, default_org, strategy, llm_config_to_export, drop_fields
-):
-    export_data, config_data = _export(export_service, llm_config_to_export)
-    if drop_fields:
-        for field in PRICE_FIELDS:
+        if file_prices == "dropped":
             config_data.pop(field)
+        elif file_prices != "as exported":
+            config_data[field] = file_prices
 
     found = strategy.find_existing(
         config_data, _identity_mapper(export_data), org_id=default_org.id
     )
 
-    assert found is not None
-    assert found.id == llm_config_to_export.id
-
-
-@pytest.mark.django_db
-def test_reimport_of_a_priced_config_finds_it(
-    export_service, default_org, strategy, llm_config_to_export
-):
-    _set_prices(llm_config_to_export, 0.0000025)
-    export_data, config_data = _export(export_service, llm_config_to_export)
-
-    found = strategy.find_existing(
-        config_data, _identity_mapper(export_data), org_id=default_org.id
-    )
-
-    assert found is not None
-    assert found.id == llm_config_to_export.id
-
-
-@pytest.mark.django_db
-def test_reimport_with_a_different_price_does_not_match(
-    export_service, default_org, strategy, llm_config_to_export
-):
-    export_data, config_data = _export(export_service, llm_config_to_export)
-    for field in PRICE_FIELDS:
-        config_data[field] = 0.5
-
-    found = strategy.find_existing(
-        config_data, _identity_mapper(export_data), org_id=default_org.id
-    )
-
-    assert found is None
+    assert (found.id if found else None) == (llm_config_to_export.id if matches else None)
 
 
 @pytest.mark.django_db

@@ -167,7 +167,7 @@ def test_a_finished_rotation_nobody_confirmed_is_refused_and_keeps_the_last_good
     # re-signed by the new key, so it is no longer the listed file.
     response = _install(superadmin_client, source_id)
     assert response.status_code == 502
-    assert response.json()["code"] == "market_package_mismatch"
+    assert response.json()["errors"][0]["code"] == "market_package_mismatch"
 
 
 def test_a_confirmed_key_takes_over_once_the_rotation_finishes_and_retires_the_old_key(
@@ -213,7 +213,7 @@ def test_after_the_old_key_retires_a_package_it_signed_is_refused(
     response = _install(superadmin_client, source_id, "0.2.0")
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_package_untrusted"
+    assert response.json()["errors"][0]["code"] == "market_package_untrusted"
 
 
 def test_a_package_pending_when_the_old_key_retired_can_no_longer_be_approved(
@@ -230,7 +230,7 @@ def test_a_package_pending_when_the_old_key_retired_can_no_longer_be_approved(
     response = superadmin_client.post(f"{PACKAGES_URL}{review.json()['id']}/approve/", {}, format="json")
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_package_untrusted"
+    assert response.json()["errors"][0]["code"] == "market_package_untrusted"
 
 
 def test_an_index_signed_by_a_proposed_key_fails_the_sync_and_records_the_proposal(

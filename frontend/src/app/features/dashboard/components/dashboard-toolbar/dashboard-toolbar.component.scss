@@ -1,0 +1,41 @@
+:host {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.dashboard-toolbar__divider {
+    width: 1px;
+    height: 20px;
+    background: var(--color-divider-subtle);
+}
+
+.dashboard-toolbar__period {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dashboard-toolbar__label {
+    color: var(--color-text-secondary);
+}
+
+.dashboard-toolbar__date {
+    flex: none;
+    width: 140px;
+}
+
+:host ::ng-deep {
+    .date-picker .date-picker__trigger {
+        height: 2rem;
+        gap: 2px;
+        padding: 0 6px;
+    }
+
+    .date-picker .date-picker__input {
+        flex: 1 1 auto;
+        width: auto;
+        min-width: 0;
+    }
+}

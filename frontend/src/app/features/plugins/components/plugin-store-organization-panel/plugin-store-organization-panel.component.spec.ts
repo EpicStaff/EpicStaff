@@ -19,6 +19,7 @@ import {
 } from '../../models/plugin-store.model';
 import { PluginSuspendPreview } from '../../models/plugin-suspend-preview.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
+import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildSuspendPreview } from '../../testing/plugin-fixtures';
 import { buildStoreInstalled, buildStoreOrganization } from '../../testing/plugin-store-fixtures';
 import { PLUGIN_ERROR_MESSAGES } from '../../utils/plugin-error-message.util';
@@ -548,12 +549,9 @@ describe('PluginStoreOrganizationPanelComponent', () => {
             confirmRequest();
             button('Send request').click();
             http.expectOne(REQUESTS_URL).flush(
-                {
-                    status_code: 429,
-                    code: 'plugin_request_too_soon',
-                    message,
-                    next_request_at: '2026-11-25T12:00:00Z',
-                },
+                buildErrorBody('plugin_request_too_soon', message, {
+                    context: { next_request_at: '2026-11-25T12:00:00Z' },
+                }),
                 { status: 429, statusText: 'Too Many Requests' }
             );
             fixture.detectChanges();
@@ -566,10 +564,10 @@ describe('PluginStoreOrganizationPanelComponent', () => {
         it('keeps the refusal shown once the page has loaded the plugin again', () => {
             confirmRequest();
             button('Send request').click();
-            http.expectOne(REQUESTS_URL).flush(
-                { status_code: 429, code: 'plugin_request_too_soon', message: 'Too soon.' },
-                { status: 429, statusText: 'Too Many Requests' }
-            );
+            http.expectOne(REQUESTS_URL).flush(buildErrorBody('plugin_request_too_soon', 'Too soon.'), {
+                status: 429,
+                statusText: 'Too Many Requests',
+            });
             fixture.componentRef.setInput('organization', buildStoreOrganization({ actions: [] }));
             fixture.detectChanges();
 
@@ -583,10 +581,7 @@ describe('PluginStoreOrganizationPanelComponent', () => {
         ] as const)('says why a request was refused with %s', (code, status, expectedReloads) => {
             confirmRequest();
             button('Send request').click();
-            http.expectOne(REQUESTS_URL).flush(
-                { status_code: status, code, message: 'Refused.' },
-                { status, statusText: '' }
-            );
+            http.expectOne(REQUESTS_URL).flush(buildErrorBody(code, 'Refused.'), { status, statusText: '' });
             fixture.detectChanges();
 
             expect(text(element.querySelector('[role="alert"]'))).toBe(PLUGIN_ERROR_MESSAGES[code]);
@@ -642,7 +637,9 @@ describe('PluginStoreOrganizationPanelComponent', () => {
             if (status === 201) request.flush(buildStoreOrganization({ actions: [] }));
             else
                 request.flush(
-                    { status_code: 503, code: 'plugin_request_email_unavailable' },
+                    buildErrorBody('plugin_request_email_unavailable', 'Email is not set up.', {
+                        type: 'server_error',
+                    }),
                     { status, statusText: '' }
                 );
             settle();
@@ -684,7 +681,7 @@ describe('PluginStoreOrganizationPanelComponent', () => {
             fixture.detectChanges();
             button('Send request').click();
             http.expectOne(REQUESTS_URL).flush(
-                { status_code: 502, code: 'plugin_request_not_delivered', message: 'Not sent.' },
+                buildErrorBody('plugin_request_not_delivered', 'Not sent.', { type: 'server_error' }),
                 { status: 502, statusText: '' }
             );
             fixture.detectChanges();

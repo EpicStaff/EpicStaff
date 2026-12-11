@@ -34,7 +34,10 @@ describe('UsePermissionRefusalService', () => {
     }
 
     function refusal(code: string): HttpErrorResponse {
-        return new HttpErrorResponse({ status: 403, error: { status_code: 403, code, message: 'Refused' } });
+        return new HttpErrorResponse({
+            status: 403,
+            error: { type: 'client_error', errors: [{ code, detail: 'Refused', attr: null, context: null }] },
+        });
     }
 
     // The resource whose Use permission is missing, as the caution names it.
@@ -61,17 +64,38 @@ describe('UsePermissionRefusalService', () => {
             'the secrets refusal code on another status',
             new HttpErrorResponse({
                 status: 400,
-                error: { code: 'code_with_secrets_requires_secrets_use_permission' },
+                error: {
+                    type: 'client_error',
+                    errors: [{ code: 'code_with_secrets_requires_secrets_use_permission', detail: 'Refused.' }],
+                },
             }),
         ],
         [
             'the bulk-save trigger node 403',
-            new HttpErrorResponse({ status: 403, error: { code: 'trigger_nodes_require_use_permission' } }),
+            new HttpErrorResponse({
+                status: 403,
+                error: {
+                    type: 'client_error',
+                    errors: [{ code: 'trigger_nodes_require_use_permission', detail: 'Refused.' }],
+                },
+            }),
         ],
-        ['another 403', new HttpErrorResponse({ status: 403, error: { code: 'permission_denied' } })],
+        [
+            'another 403',
+            new HttpErrorResponse({
+                status: 403,
+                error: { type: 'client_error', errors: [{ code: 'permission_denied', detail: 'Refused.' }] },
+            }),
+        ],
         [
             'the refusal code on another status',
-            new HttpErrorResponse({ status: 400, error: { code: 'flow_with_trigger_nodes_requires_use_permission' } }),
+            new HttpErrorResponse({
+                status: 400,
+                error: {
+                    type: 'client_error',
+                    errors: [{ code: 'flow_with_trigger_nodes_requires_use_permission', detail: 'Refused.' }],
+                },
+            }),
         ],
         ['a server error', new HttpErrorResponse({ status: 500 })],
     ])('passes %s through unchanged, without a dialog', (_case, failure) => {

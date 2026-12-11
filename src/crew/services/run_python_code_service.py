@@ -5,16 +5,18 @@ from typing import Any
 
 import settings
 from clients.sandbox import SandboxClient
-from foundation.transport.http import ClientError
+from foundation.schemas import ErrorDetailSchema
 from loguru import logger
 from models.state import State
 from pydantic import ValidationError
 from services.graph.events import StopEvent, until_stopped
+from services.graph.exceptions import PublicError
 from services.redis_service import AsyncPubsubSubscriber, RedisService
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.models import CodeResultData, ExecutionRequest, PythonCodeData
 from src.shared.models.storage_scope import StorageCredentials
 from src.shared.redis_keys import crew_code_result_channel
+from src.shared.sandbox_answers import stderr_with_failure
 from src.shared.sandbox_errors import (
     SandboxError,
     SandboxExecutionLostError,
@@ -24,7 +26,6 @@ from utils.singleton_meta import SingletonMeta
 
 # Matches the sandbox's own timeout exit code, so callers need no new branch.
 TIMEOUT_RETURNCODE = 124
-TIMEOUT_STDERR_MESSAGE = "Timed out waiting for the result"
 
 
 def build_state_globals(state: State) -> dict[str, Any]:
@@ -73,10 +74,12 @@ class RunPythonCodeService(metaclass=SingletonMeta):
         by `subscribe_to_results` hands each result to the execution waiting for it.
         Every way the execution can fail without a result -- the sandbox stayed full,
         refused it, lost it, or became unreachable -- returns a synthesized
-        CodeResultData with returncode 1 and the reason as stderr. No result within
+        CodeResultData with returncode 1, an empty stderr and the failure as its
+        `error` (the SandboxError's code and message). No result within
         settings.CODE_RESULT_TIMEOUT (None waits as long as the sandbox still has the
-        execution) returns returncode TIMEOUT_RETURNCODE. Callers branch on returncode
-        like they already do for every other non-zero outcome.
+        execution) returns returncode TIMEOUT_RETURNCODE, with the failure as its `error`
+        too. Callers read a failure with `sandbox_failure` first, then the returncode for
+        a failure of the code itself.
 
         Raises:
             StopSession: `stop_event` was set while submitting or waiting for the result;
@@ -137,14 +140,14 @@ class RunPythonCodeService(metaclass=SingletonMeta):
                 until_stopped(result_future, stop_event),
                 backstop=settings.CODE_RESULT_TIMEOUT,
             )
-        except SandboxResultTimeoutError:
+        except SandboxResultTimeoutError as error:
             logger.error(
                 "No code result for execution ID {} after {} seconds; giving up.",
                 execution_id,
                 settings.CODE_RESULT_TIMEOUT,
             )
-            return _failed_result(execution_id, TIMEOUT_RETURNCODE, TIMEOUT_STDERR_MESSAGE)
-        except (SandboxError, ClientError) as error:
+            return _failed_result(execution_id, TIMEOUT_RETURNCODE, error)
+        except SandboxError as error:
             if isinstance(error, SandboxExecutionLostError):
                 logger.log(
                     BENCH_LEVEL,
@@ -153,9 +156,9 @@ class RunPythonCodeService(metaclass=SingletonMeta):
                     session_id=python_code_data.session_id,
                     execution_id=execution_id,
                 )
-            # The class name only: the message is for the user, who gets it as stderr.
+            # The class name only: the message is for the user, who gets it as the error's detail.
             logger.error("Code execution {} failed ({})", execution_id, type(error).__name__)
-            return _failed_result(execution_id, 1, str(error))
+            return _failed_result(execution_id, 1, error)
         finally:
             self._pending_results.pop(execution_id, None)
 
@@ -186,12 +189,56 @@ def _log_rejected(
     )
 
 
-def _failed_result(execution_id: str, returncode: int, stderr: str) -> dict[str, Any]:
+def streamed_execution_data(
+    code_result: dict[str, Any], failure: ErrorDetailSchema | None
+) -> dict[str, Any]:
+    """Return the code result as the running-graph UI expects it in a python message.
+
+    The UI shows its Error section from `error` as a string, so a `{code, detail}` dict
+    there would render an empty block. `stderr` carries the shown text instead: the code's
+    own stderr, then `failure` (the result's `sandbox_failure`) on the line after it.
+    `error` is left out.
+    """
+    shown = {key: value for key, value in code_result.items() if key != "error"}
+    if failure is not None:
+        shown["stderr"] = stderr_with_failure(code_result["stderr"], failure)
+    return shown
+
+
+def raise_for_failed_run(
+    code_result: dict[str, Any],
+    failure: ErrorDetailSchema | None,
+    error_class: type[PublicError],
+    *,
+    subject: str | None = None,
+    returncode_error_class: type[PublicError] | None = None,
+) -> None:
+    """Raise for a run that failed; return quietly for one that didn't.
+
+    A run the sandbox failed raises `error_class` with the sandbox's own `code` (e.g.
+    `isolation_unavailable`) and `detail`; a run the code itself failed raises
+    `returncode_error_class` (default `error_class`) with the code's stderr.
+
+    Args:
+        failure: The result's `sandbox_failure`, read once by the caller.
+        subject: Leads the message, as `"<subject>: <detail or stderr>"`.
+    """
+    prefix = f"{subject}: " if subject else ""
+    if failure is not None:
+        raise error_class(f"{prefix}{failure.detail}", code=failure.code)
+    if code_result["returncode"] != 0:
+        raise (returncode_error_class or error_class)(f"{prefix}{code_result['stderr']}")
+
+
+def _failed_result(execution_id: str, returncode: int, error: SandboxError) -> dict[str, Any]:
     """A result for an execution the sandbox never produced one for."""
     return CodeResultData(
         execution_id=execution_id,
         returncode=returncode,
         stdout="",
-        stderr=stderr,
+        stderr="",
         result_data=None,
+        error=ErrorDetailSchema(code=error.code, detail=str(error)).model_dump(
+            include={"code", "detail"}
+        ),
     ).model_dump()

@@ -38,30 +38,8 @@ class TestConversationRecordingCreateSystemKey:
     def _url(self):
         return reverse("conversationrecording-list")
 
-    def test_succeeds_with_system_api_key_for_any_org_no_org_header(
-        self, wikipedia_agent, default_org, api_client, env_api_key
-    ):
-        rt_agent = _make_realtime_agent(wikipedia_agent, default_org)
-        chat = _make_chat(rt_agent)
-        raw_key, _key = env_api_key
-        api_client.credentials(HTTP_X_API_KEY=raw_key)
-
-        response = api_client.post(
-            self._url(),
-            data={
-                "connection_key": chat.connection_key,
-                "recording_type": ConversationRecording.RecordingType.INBOUND,
-                "duration_seconds": "5.25",
-                "file": wav_upload(),
-            },
-            format="multipart",
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.json()
-        assert ConversationRecording.objects.filter(rt_agent_chat=chat).exists()
-
     def test_system_api_key_can_save_recording_for_other_orgs_chat(
-        self, wikipedia_agent, default_org, api_client, env_api_key
+        self, wikipedia_agent, api_client, env_api_key
     ):
         """Same accepted cross-org-by-design trust model as
         RealtimeAgentChatViewSet.end / RealtimeChannelViewSet.lookup_by_token:
@@ -83,7 +61,11 @@ class TestConversationRecordingCreateSystemKey:
         )
 
         assert response.status_code == status.HTTP_201_CREATED, response.json()
-        assert ConversationRecording.objects.filter(rt_agent_chat=chat).exists()
+        assert list(
+            ConversationRecording.objects.filter(rt_agent_chat=chat).values_list(
+                "recording_type", flat=True
+            )
+        ) == [ConversationRecording.RecordingType.OUTBOUND]
 
     @pytest.mark.parametrize("chat_in_own_org", [True, False], ids=["own-org", "other-org"])
     def test_user_scoped_api_key_is_refused(

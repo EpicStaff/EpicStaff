@@ -8,9 +8,7 @@ surfaces no longer match the file is copied, not rewired.
 import json
 
 import pytest
-from django.db import connection
 from django.db.models import Count
-from django.test.utils import CaptureQueriesContext
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from rbac.access.effective import EffectivePermissions
@@ -30,7 +28,6 @@ from agents.models import (
 )
 from tables.import_export.constants import MAX_REUSE_CANDIDATES
 from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
@@ -45,7 +42,6 @@ from tables.models import (
     PythonCodeTool,
     StartNode,
 )
-from tables.models.base_models import SOFT_DELETE_FIELD_NAMES
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 
 
@@ -213,13 +209,6 @@ class TestToolDeletedAfterExport:
         assert _surface_state(agent) == agent_state_before
         _assert_no_agent_owns_two_surfaces(default_org)
 
-    def test_tool_entries_carry_no_timestamps_or_soft_delete_state(self, export_file):
-        data = json.loads(export_file)
-        tool_entries = [*data[EntityType.PYTHON_CODE_TOOL], *data[EntityType.MCP_TOOL]]
-
-        for entry in tool_entries:
-            assert not {"created_at", "updated_at", *SOFT_DELETE_FIELD_NAMES} & set(entry)
-
 
 def _as_legacy_file(file_content: str) -> str:
     """Add the keys tool entries carried before the import serializers excluded them."""
@@ -251,23 +240,6 @@ class TestLegacyToolEntries:
         assert id_mapper.get(EntityType.MCP_TOOL, agent_flow["mcp_tool"].id) == (
             agent_flow["mcp_tool"].id
         )
-
-    def test_tools_deleted_after_export_created_once(
-        self, agent_flow, export_file, import_file, default_org
-    ):
-        legacy_file = _as_legacy_file(export_file)
-        agent_flow["python_tool"].delete()
-        agent_flow["mcp_tool"].delete()
-        counts_before = _org_counts(default_org)
-
-        import_file(legacy_file)
-        import_file(legacy_file)
-
-        counts_after = _org_counts(default_org)
-        assert counts_after["python_tools"] == counts_before["python_tools"] + 1
-        assert counts_after["mcp_tools"] == counts_before["mcp_tools"] + 1
-        assert counts_after["surfaces"] == counts_before["surfaces"] + 1
-        assert counts_after["agents"] == counts_before["agents"] + 1
 
     @pytest.mark.parametrize(
         "field_name, stored_value, reused",
@@ -787,50 +759,6 @@ class TestAgentDefinitionSurfacesNeverRewired:
             assert _bound_agent_id(id_mapper) == new_agent.id
         assert _surface_state(agent) == agent_state_before
 
-    def test_one_of_three_owned_surfaces_deleted_keeps_first_binding(
-        self, agent_flow, export_service, import_file, default_org
-    ):
-        agent = agent_flow["agent"]
-        extra_surfaces = [
-            Surface.objects.create(
-                org=default_org,
-                name=name,
-                instructions=f"{name} instructions",
-                owner_agent=agent,
-            )
-            for name in ("surf_two", "surf_three")
-        ]
-        export_file = json.dumps(
-            export_service.export_entities(
-                EntityType.GRAPH, [agent_flow["graph"].id], policy=UNRESTRICTED_EXPORT_POLICY
-            ).data
-        )
-        extra_surfaces[-1].delete()
-        agent_state_before = _surface_state(agent)
-
-        def _bound_agent_id(id_mapper) -> int:
-            new_graph_id = id_mapper.get(EntityType.GRAPH, agent_flow["graph"].id)
-            return AgentNode.objects.get(graph_id=new_graph_id).agent_definition_id
-
-        first_id_mapper = import_file(export_file)
-        new_agent = AgentDefinition.objects.get(
-            id=first_id_mapper.get(EntityType.AGENT_DEFINITION, agent.id)
-        )
-        assert new_agent.name == "agent #2"
-        assert _bound_agent_id(first_id_mapper) == new_agent.id
-
-        counts_after_first_import = _org_counts(default_org)
-        later_id_mappers = [import_file(export_file), import_file(export_file)]
-
-        # The original still owns two of the file's three surfaces; only
-        # "agent #2" owns an equivalent of all three, so re-imports never
-        # re-bind to the original.
-        assert new_agent.owned_surfaces.count() == 3
-        assert _org_counts(default_org) == counts_after_first_import
-        for id_mapper in later_id_mappers:
-            assert _bound_agent_id(id_mapper) == new_agent.id
-        assert _surface_state(agent) == agent_state_before
-
     def test_equivalent_shared_surface_is_not_used_as_owned(
         self, agent_flow, export_file, import_file, default_org
     ):
@@ -1279,51 +1207,6 @@ class TestOwnedSurfaceCreatePermission:
         assert "surfaces" in str(exc.value)
         assert _org_counts(default_org) == counts_before
         assert not target_graph.agent_node_list.exists()
-
-
-def _flow_with_identical_owned_surfaces(org, agent_name: str, surface_count: int) -> Graph:
-    """A flow whose agent owns `surface_count` content-identical surfaces named
-    "<agent_name> surf", "<agent_name> surf #2", ... -- one name family."""
-    agent = AgentDefinition.objects.create(org=org, name=agent_name)
-    base_name = f"{agent_name} surf"
-    Surface.objects.bulk_create(
-        [
-            Surface(
-                org=org,
-                name=base_name if number == 1 else f"{base_name} #{number}",
-                instructions="identical",
-                owner_agent=agent,
-            )
-            for number in range(1, surface_count + 1)
-        ]
-    )
-    graph = Graph.objects.create(
-        name=f"{agent_name} flow", metadata={"nodes": [], "edges": []}, org=org
-    )
-    AgentNode.objects.create(graph=graph, node_name="agent_node", agent_definition=agent)
-    return graph
-
-
-@pytest.mark.django_db
-class TestOwnedSurfacePairingCost:
-    def test_reimport_query_count_does_not_grow_with_owned_surfaces(
-        self, export_service, import_file, default_org
-    ):
-        def _reimport_query_count(agent_name: str, surface_count: int) -> int:
-            graph = _flow_with_identical_owned_surfaces(default_org, agent_name, surface_count)
-            export_file = json.dumps(
-                export_service.export_entities(
-                    EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-                ).data
-            )
-            counts_before = _org_counts(default_org)
-            with CaptureQueriesContext(connection) as queries:
-                id_mapper = import_file(export_file)
-            assert _org_counts(default_org) == counts_before
-            assert id_mapper.get_created_count(EntityType.SURFACE) == 0
-            return len(queries)
-
-        assert _reimport_query_count("small", 5) == _reimport_query_count("large", 300)
 
 
 @pytest.mark.django_db

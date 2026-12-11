@@ -3,6 +3,7 @@ from typing import Any
 from ai_models.models import EmbeddingConfig
 from django.db import transaction
 from loguru import logger
+from rest_framework.exceptions import ValidationError
 from src.shared.models import UserAction
 from src.shared.models.knowledge_new import ChunkingConfig
 from tables.constants.knowledge_constants import (
@@ -43,6 +44,17 @@ from user_audit.recorder import record_user_action
 
 # The fields of a document config that decide how its document is chunked.
 CHUNKING_SETTING_FIELDS = ("chunk_strategy", "chunk_size", "chunk_overlap", "additional_params")
+
+
+def _field_reasons(error: InvalidChunkParametersException) -> list[dict[str, Any]]:
+    """List a config's chunking problems as `{field, reason}`, the shape a bulk update reports."""
+    if not isinstance(error.detail, dict):
+        return [{"field": None, "reason": str(error.detail)}]
+    return [
+        {"field": field, "reason": str(message)}
+        for field, messages in error.detail.items()
+        for message in messages
+    ]
 
 
 class NaiveRagService:
@@ -239,31 +251,26 @@ class NaiveRagService:
         Absent keys are allowed: the chunkers apply their own defaults.
 
         Raises:
-            InvalidChunkParametersException: One error item per invalid parameter.
+            InvalidChunkParametersException: Its detail names each invalid parameter by its
+                dotted path (`additional_params.csv.rows_in_chunk`).
         """
-        errors: list[dict[str, Any]] = []
+        errors: dict[str, list[str]] = {}
 
-        def add_error(field: str, value: Any, reason: str) -> None:
-            errors.append({"field": f"additional_params.{field}", "value": value, "reason": reason})
+        def add_error(field: str, reason: str) -> None:
+            errors.setdefault(f"additional_params.{field}", []).append(reason)
 
         def is_integer(value: Any) -> bool:
             return isinstance(value, int) and not isinstance(value, bool)
 
         if not isinstance(additional_params, dict):
             raise InvalidChunkParametersException(
-                errors=[
-                    {
-                        "field": "additional_params",
-                        "value": additional_params,
-                        "reason": "'additional_params' must be an object",
-                    }
-                ],
+                {"additional_params": ["'additional_params' must be an object"]}
             )
 
         if "csv" in additional_params:
             csv_params = additional_params["csv"]
             if not isinstance(csv_params, dict):
-                add_error("csv", csv_params, "'csv' must be an object")
+                add_error("csv", "'csv' must be an object")
             else:
                 if "rows_in_chunk" in csv_params:
                     rows_in_chunk = csv_params["rows_in_chunk"]
@@ -272,7 +279,6 @@ class NaiveRagService:
                     ):
                         add_error(
                             "csv.rows_in_chunk",
-                            rows_in_chunk,
                             f"'rows_in_chunk' must be an integer between {MIN_ROWS_IN_CHUNK}"
                             f" and {MAX_ROWS_IN_CHUNK}",
                         )
@@ -283,7 +289,6 @@ class NaiveRagService:
                     ):
                         add_error(
                             "csv.headers_level",
-                            headers_level,
                             f"'headers_level' must be an integer between {MIN_HEADERS_LEVEL}"
                             f" and {MAX_HEADERS_LEVEL}",
                         )
@@ -291,20 +296,19 @@ class NaiveRagService:
         if "character" in additional_params:
             character_params = additional_params["character"]
             if not isinstance(character_params, dict):
-                add_error("character", character_params, "'character' must be an object")
+                add_error("character", "'character' must be an object")
             else:
                 regex = character_params.get("regex")
                 if regex is not None and not isinstance(regex, str):
-                    add_error("character.regex", regex, "'regex' must be a string")
+                    add_error("character.regex", "'regex' must be a string")
                 elif regex is not None and len(regex) > MAX_CHUNK_REGEX_LENGTH:
                     add_error(
                         "character.regex",
-                        regex,
                         f"'regex' must be at most {MAX_CHUNK_REGEX_LENGTH} characters long",
                     )
 
         if errors:
-            raise InvalidChunkParametersException(errors=errors)
+            raise InvalidChunkParametersException(errors)
 
     @classmethod
     def validate_chunking_settings(
@@ -331,7 +335,8 @@ class NaiveRagService:
             file_type: The document's file type.
 
         Raises:
-            InvalidChunkParametersException: One error item per broken rule.
+            InvalidChunkParametersException: Its detail lists each broken rule under the
+                field it concerns.
         """
         errors = chunk_size_and_overlap_errors(
             chunk_size,
@@ -342,22 +347,20 @@ class NaiveRagService:
 
         if not cls.is_strategy_allowed_for_file_type(chunk_strategy, file_type):
             allowed = cls.get_allowed_strategies_for_file_type(file_type)
-            errors.append(
-                {
-                    "field": "chunk_strategy",
-                    "value": chunk_strategy,
-                    "reason": f"chunk_strategy '{chunk_strategy}' is not valid"
-                    f" for file type '{file_type}'. Allowed: {', '.join(sorted(allowed))}",
-                }
+            reason = (
+                f"chunk_strategy '{chunk_strategy}' is not valid"
+                f" for file type '{file_type}'. Allowed: {', '.join(sorted(allowed))}"
             )
+            errors["chunk_strategy"] = [reason]
 
         try:
             cls.validate_additional_params(additional_params)
         except InvalidChunkParametersException as error:
-            errors += error.errors
+            # Its fields are all under `additional_params`, so none collides with the above.
+            errors.update(error.detail)
 
         if errors:
-            raise InvalidChunkParametersException(errors=errors)
+            raise InvalidChunkParametersException(errors)
 
     @classmethod
     def _update_document_config(
@@ -615,6 +618,10 @@ class NaiveRagService:
                 - failed_count: Number of failed configs
                 - configs: List of all configs with their current DB values
                 - config_errors: Dict mapping config_id to list of error dicts
+
+        Raises:
+            ValidationError: An item's config is missing or belongs to another RAG; the
+                detail names each such item as `<position>.id`. Nothing is saved.
         """
         rag = cls.get_naive_rag(naive_rag_id)
 
@@ -627,9 +634,22 @@ class NaiveRagService:
         config_map = {c.naive_rag_document_id: c for c in config_query}
         missing_ids = config_ids - set(config_map.keys())
         if missing_ids:
-            raise DocumentConfigNotFoundException(
-                f"Configs not found or don't belong to"
-                f" NaiveRag {naive_rag_id}: {sorted(missing_ids)}"
+            # The body is a list of configs, so each refusal is named by the item's
+            # position and its `id` field.
+            raise ValidationError(
+                {
+                    str(index): {
+                        "id": [
+                            (
+                                f"Config {item['id']} not found or doesn't belong to"
+                                f" NaiveRag {naive_rag_id}."
+                            )
+                        ]
+                    }
+                    for index, item in enumerate(data)
+                    if item["id"] in missing_ids
+                },
+                code=DocumentConfigNotFoundException.default_code,
             )
 
         errors = {}
@@ -650,7 +670,7 @@ class NaiveRagService:
                     total_unupdated_configs.append(config)
 
             except InvalidChunkParametersException as e:
-                errors[config.naive_rag_document_id] = e.errors
+                errors[config.naive_rag_document_id] = _field_reasons(e)
                 total_failed_configs.append(config)
 
         if total_updated_configs:
@@ -708,9 +728,9 @@ class NaiveRagService:
             expects. Nothing is saved.
 
         Raises:
-            DocumentConfigNotFoundException: A config is missing or belongs to another RAG.
-            InvalidChunkParametersException: A merged config breaks a chunking rule; every
-                error item carries the `document_config_id` it belongs to.
+            ValidationError: A config is missing or belongs to another RAG.
+            InvalidChunkParametersException: A merged config breaks a chunking rule; the
+                detail nests each config's problems under its position in `overrides`.
         """
         config_ids = {item["document_config_id"] for item in overrides}
         configs = {
@@ -721,21 +741,22 @@ class NaiveRagService:
         }
         missing_ids = config_ids - set(configs)
         if missing_ids:
-            raise DocumentConfigNotFoundException(
+            raise ValidationError(
                 f"Configs not found or don't belong to"
-                f" NaiveRag {naive_rag_id}: {sorted(missing_ids)}"
+                f" NaiveRag {naive_rag_id}: {sorted(missing_ids)}",
+                code=DocumentConfigNotFoundException.default_code,
             )
 
-        errors: list[dict[str, Any]] = []
-        for item in overrides:
+        errors: dict[str, Any] = {}
+        for index, item in enumerate(overrides):
             config_id = item["document_config_id"]
             fields = {key: value for key, value in item.items() if key != "document_config_id"}
             try:
                 cls._update_document_config(configs[config_id], fields, commit=False)
             except InvalidChunkParametersException as error:
-                errors += [{"document_config_id": config_id, **entry} for entry in error.errors]
+                errors[str(index)] = error.detail
         if errors:
-            raise InvalidChunkParametersException(errors=errors)
+            raise InvalidChunkParametersException(errors)
 
         return {
             config_id: ChunkingConfig(
@@ -876,7 +897,9 @@ class NaiveRagService:
         missing_ids = set(config_ids) - set(found_ids)
         if missing_ids:
             logger.warning(
-                f"Configs not found or don't belong to NaiveRag {naive_rag_id}: {sorted(missing_ids)}"
+                "Configs not found or don't belong to NaiveRag {}: {}",
+                naive_rag_id,
+                sorted(missing_ids),
             )
 
         configs.delete()

@@ -3,6 +3,7 @@ import { ActionCode, ResourceCode } from '@shared/models';
 
 import type { TourDefinition } from '../../core/guided-tour';
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { CreateAgentTourActions } from './create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from './create-agent-tour-anchors';
 
 export const CREATE_AGENT_TOUR_KEY = 'create-agent';
@@ -22,6 +23,7 @@ const TARGET_WAIT_MS = 1500;
  */
 export function createCreateAgentTour(): TourDefinition {
     const permissionsService = inject(PermissionsService);
+    const tourActions = inject(CreateAgentTourActions);
 
     return {
         key: CREATE_AGENT_TOUR_KEY,
@@ -61,10 +63,13 @@ export function createCreateAgentTour(): TourDefinition {
             {
                 id: 'add-agent',
                 target: { anchor: CREATE_AGENT_TOUR_ANCHORS.addAgent, side: 'bottom', waitMs: TARGET_WAIT_MS },
-                content: { title: 'Create an agent', body: ['Click Create agent to start a new one.'] },
-                // The click opens the draft; the next step waits for its name field.
+                content: {
+                    title: 'Create an agent',
+                    body: ['Click Create agent, or press Next, to start a new one.'],
+                },
+                // The click opens the draft; the next step waits for its name field. Pressing Next synthesizes the
+                // same click on the Create agent button via the engine's target-click Next support.
                 advance: { kind: 'target-click', timing: 'after-target' },
-                buttons: { next: false },
                 // From here on every step points inside the Agents page.
                 routeScope: AGENTS_URL,
                 showProgress: true,
@@ -75,27 +80,35 @@ export function createCreateAgentTour(): TourDefinition {
                 content: {
                     title: 'Name it',
                     body: [
-                        'Type a name, then press Enter or click outside the field. The agent is created right away. There is no Save button.',
+                        'Type a name, then press Enter, click outside the field, or press Next. The agent is created right away. There is no Save button.',
                     ],
                 },
+                buttons: { next: 'Next', back: false },
                 // Leaving the field only starts the request: the step moves on when the created agent's editor
-                // renders, so a failed create leaves the user here to fix the name and try again.
-                advance: { kind: 'anchor-appears', anchor: CREATE_AGENT_TOUR_ANCHORS.createdAgent },
-                // Clicking Back would blur a typed name, which creates the agent, while the tour went back to Create agent.
-                buttons: { next: false, back: false },
+                // renders, so a failed create leaves the user here to fix the name and try again. Next blurs the field
+                // via the facade, which triggers the same autosave as a click outside — an empty name shows the required
+                // error without creating, and the step stays until the user types one.
+                // `skipIfAlreadyPresent`: on back-navigation from the model step the `createdAgent` anchor is already
+                // on the page, which would otherwise bounce the user straight forward. Paired with the engine's
+                // "Next falls through to moveOn when the advance is already satisfied" rule.
+                advance: {
+                    kind: 'anchor-appears',
+                    anchor: CREATE_AGENT_TOUR_ANCHORS.createdAgent,
+                    skipIfAlreadyPresent: true,
+                },
+                beforeAdvance: () => tourActions.blurAgentNameInput(),
                 routeScope: AGENTS_URL,
                 showProgress: true,
             },
             {
                 id: 'model',
-                // The created agent's editor replaces the draft's.
+                // The agent-name input stays in the DOM after creation (same element, still writable), so Back to
+                // `name` lands on the real field and the user can edit the name there as well.
                 target: { anchor: CREATE_AGENT_TOUR_ANCHORS.llmConfig, side: 'left', waitMs: TARGET_WAIT_MS },
                 content: {
                     title: 'Pick a model',
                     body: ['Choose the AI model this agent thinks with. Changes save automatically.'],
                 },
-                // The agent exists now: the draft Back would point at is gone.
-                buttons: { back: false },
                 routeScope: AGENTS_URL,
                 showProgress: true,
             },

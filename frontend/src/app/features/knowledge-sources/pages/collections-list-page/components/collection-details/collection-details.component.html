@@ -21,7 +21,9 @@
     } @else {
         <app-collection-basics
             [collection]="fullCollection()!"
+            [exporting]="isExporting()"
             (viewDetailsClick)="openDetails($event)"
+            (exportRequested)="onExportRequested()"
             (deleteClick)="onCollectionDelete()"
         />
 

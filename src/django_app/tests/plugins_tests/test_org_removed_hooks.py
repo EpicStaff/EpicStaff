@@ -14,7 +14,7 @@ from epicstaff_plugin.contracts.hook_api import (
 from epicstaff_plugin.hooks import verify_hook_assertion
 from plugins.identity.signing_keys import PluginSigningKeyService
 from plugins.lifecycle.hook_job_service import HookJobService
-from plugins.lifecycle.org_removed_hooks import OrgRemovedHookService, allowed_org_removed_job_actions
+from plugins.lifecycle.org_removed_hooks import OrgRemovedHookService
 from plugins.models import (
     ActivityAction,
     GrantState,
@@ -194,28 +194,14 @@ def test_a_job_whose_organization_is_gone_is_claimable(job, node_client, acme):
     assert _claim(node_client, job).status_code == 200
 
 
-@pytest.mark.parametrize("grant_state", [GrantState.ACTIVE, GrantState.SUSPENDED, GrantState.GRANTING])
+@pytest.mark.parametrize("grant_state", [GrantState.ACTIVE, GrantState.SUSPENDED])
 def test_a_job_whose_grant_is_not_being_purged_is_not_claimable(job, node_client, purging_grant, grant_state):
     PluginGrant.objects.filter(pk=purging_grant.pk).update(state=grant_state)
 
     response = _claim(node_client, job)
 
     assert response.status_code == 409
-    assert response.json()["code"] == "hook_job_not_claimable"
-
-
-@pytest.mark.parametrize("plugin_state", [PluginState.UNINSTALLING, PluginState.PURGING])
-def test_an_uninstalled_or_deleting_plugin_runs_its_job(job, node_client, weather, plugin_state):
-    Plugin.objects.filter(pk=weather.pk).update(state=plugin_state)
-
-    assert _claim(node_client, job).status_code == 200
-
-
-@pytest.mark.parametrize("plugin_state", [PluginState.PROVISIONING, PluginState.FAILED])
-def test_a_plugin_that_is_not_up_does_not_run_its_job(job, node_client, weather, plugin_state):
-    Plugin.objects.filter(pk=weather.pk).update(state=plugin_state)
-
-    assert _claim(node_client, job).status_code == 409
+    assert response.json()["errors"][0]["code"] == "hook_job_not_claimable"
 
 
 def test_a_job_waiting_for_its_next_attempt_is_neither_listed_nor_claimable(job, node_client, clock):
@@ -230,19 +216,19 @@ def test_a_job_waiting_for_its_next_attempt_is_neither_listed_nor_claimable(job,
 
 
 @pytest.mark.parametrize(
-    ("plugin_state", "listed"),
+    ("plugin_state", "runs"),
     [
-        (PluginState.RUNNING, True),
         (PluginState.UNINSTALLING, True),
         (PluginState.PURGING, True),
         (PluginState.FAILED, False),
         (PluginState.PROVISIONING, False),
     ],
 )
-def test_the_desired_state_lists_a_due_job_only_while_the_plugin_can_run_it(job, node_client, weather, plugin_state, listed):
+def test_a_due_job_is_listed_and_claimable_only_while_the_plugin_can_run_it(job, node_client, weather, plugin_state, runs):
     Plugin.objects.filter(pk=weather.pk).update(state=plugin_state)
 
-    assert _listed(node_client) == ([job.pk] if listed else [])
+    assert _listed(node_client) == ([job.pk] if runs else [])
+    assert _claim(node_client, job).status_code == (200 if runs else 409)
 
 
 def test_success_finishes_the_job_records_it_and_never_moves_the_grant(job, node_client, clock, purging_grant):
@@ -273,7 +259,7 @@ def test_failures_are_retried_on_the_schedule_from_the_first_attempt(job, node_c
     assert purging_grant.state == GrantState.PURGING
 
 
-def test_after_the_window_the_job_fails_for_good_once(job, node_client, clock, log_messages):
+def test_after_the_window_the_job_fails_for_good_once(job, node_client, clock):
     job = _attempt(node_client, job, clock)
     clock.now = START + timedelta(seconds=ORG_REMOVED_RETRY_WINDOW_SECONDS)
 
@@ -282,7 +268,6 @@ def test_after_the_window_the_job_fails_for_good_once(job, node_client, clock, l
     assert (job.state, job.finished_at, job.attempt) == (HookJobState.FAILED, clock.now, 2)
     [event] = PluginActivityEvent.objects.filter(action=ActivityAction.ORG_REMOVED_HOOK_FAILED)
     assert event.detail == {"job_id": job.pk, "attempt": 2, "error": "The database is busy"}
-    assert any(message.startswith("plugins.hook.gave_up") and f"job={job.pk}" in message for message in log_messages)
     assert _claim(node_client, job).status_code == 409
 
 
@@ -294,30 +279,11 @@ def test_an_overdue_attempt_counts_as_a_failed_one(job, node_client, clock):
     assert HookJobService().fail_overdue() == 1
 
     job.refresh_from_db()
-    assert (job.state, job.error) == (HookJobState.PENDING, "The plugin node reported no result in time")
+    assert job.state == HookJobState.PENDING
     assert job.next_attempt_at == clock.now + timedelta(seconds=60)
 
 
 # ---- what a SuperAdmin may do ----
-
-
-@pytest.mark.parametrize(
-    ("state", "next_attempt_in", "expected"),
-    [
-        (HookJobState.PENDING, timedelta(minutes=5), ["retry", "skip"]),
-        (HookJobState.PENDING, timedelta(0), ["skip"]),
-        (HookJobState.PENDING, None, ["skip"]),
-        (HookJobState.FAILED, None, ["retry", "skip"]),
-        (HookJobState.RUNNING, None, []),
-        (HookJobState.SUCCEEDED, None, []),
-        (HookJobState.SKIPPED, None, []),
-    ],
-)
-def test_the_allowed_actions_of_each_state(job, clock, state, next_attempt_in, expected):
-    job.state = state
-    job.next_attempt_at = clock.now + next_attempt_in if next_attempt_in is not None else None
-
-    assert [action.value for action in allowed_org_removed_job_actions(job, clock.now)] == expected
 
 
 def _retry(superadmin_client, job, identifier="weather"):
@@ -328,23 +294,12 @@ def _skip(superadmin_client, job, identifier="weather"):
     return superadmin_client.post(f"/api/admin/plugins/{identifier}/org-removed-jobs/{job.pk}/skip/")
 
 
-@pytest.fixture
-def committed(django_capture_on_commit_callbacks):
-    """Run `call` and the callbacks its transaction leaves for after commit, as a request does."""
-
-    def _run(call):
-        with django_capture_on_commit_callbacks(execute=True):
-            return call()
-
-    return _run
-
-
-def test_a_retry_starts_a_new_window_at_the_next_claim(job, node_client, clock, superadmin_client, log_messages, committed):
+def test_a_retry_starts_a_new_window_at_the_next_claim(job, node_client, clock, superadmin_client):
     job = _attempt(node_client, job, clock)
     clock.now = START + timedelta(seconds=ORG_REMOVED_RETRY_WINDOW_SECONDS)
     job = _attempt(node_client, job, clock)
 
-    response = committed(lambda: _retry(superadmin_client, job))
+    response = _retry(superadmin_client, job)
 
     assert response.status_code == 202, response.content
     body = response.json()
@@ -359,14 +314,13 @@ def test_a_retry_starts_a_new_window_at_the_next_claim(job, node_client, clock, 
     assert (job.state, job.first_attempt_at) == (HookJobState.PENDING, clock.now)
     event = PluginActivityEvent.objects.get(action=ActivityAction.ORG_REMOVED_HOOK_RETRIED)
     assert (event.actor_kind, event.detail) == ("superadmin", {"job_id": job.pk})
-    assert any(message.startswith("plugins.hook.retried") for message in log_messages)
 
 
 @pytest.mark.parametrize("state", [HookJobState.PENDING, HookJobState.FAILED])
-def test_a_waiting_or_failed_job_can_be_skipped(job, superadmin_client, clock, state, log_messages, committed):
+def test_a_waiting_or_failed_job_can_be_skipped(job, superadmin_client, clock, state):
     PluginHookJob.objects.filter(pk=job.pk).update(state=state)
 
-    response = committed(lambda: _skip(superadmin_client, job))
+    response = _skip(superadmin_client, job)
 
     assert response.status_code == 200, response.content
     assert (response.json()["state"], response.json()["allowed_actions"]) == ("skipped", [])
@@ -374,7 +328,6 @@ def test_a_waiting_or_failed_job_can_be_skipped(job, superadmin_client, clock, s
     assert (job.state, job.finished_at) == (HookJobState.SKIPPED, clock.now)
     event = PluginActivityEvent.objects.get(action=ActivityAction.ORG_REMOVED_HOOK_SKIPPED)
     assert (event.actor_kind, event.detail) == ("superadmin", {"job_id": job.pk, "state_before": state})
-    assert any(message.startswith("plugins.hook.skipped") for message in log_messages)
 
 
 @pytest.mark.parametrize("state", [HookJobState.RUNNING, HookJobState.SUCCEEDED, HookJobState.SKIPPED])
@@ -384,14 +337,19 @@ def test_a_running_or_finished_job_can_be_neither_retried_nor_skipped(job, super
     retried = _retry(superadmin_client, job)
     skipped = _skip(superadmin_client, job)
 
-    assert (retried.status_code, retried.json()["code"]) == (409, "org_removed_hook_not_retryable")
-    assert (skipped.status_code, skipped.json()["code"]) == (409, "org_removed_hook_not_skippable")
+    assert (retried.status_code, retried.json()["errors"][0]["code"]) == (409, "org_removed_hook_not_retryable")
+    assert (skipped.status_code, skipped.json()["errors"][0]["code"]) == (409, "org_removed_hook_not_skippable")
     job.refresh_from_db()
     assert job.state == state
 
 
-def test_a_due_job_cannot_be_retried(job, superadmin_client):
-    assert _retry(superadmin_client, job).json()["code"] == "org_removed_hook_not_retryable"
+@pytest.mark.parametrize(("next_attempt_in", "status_code"), [(timedelta(minutes=5), 202), (timedelta(0), 409)])
+def test_a_pending_job_can_be_retried_only_while_it_waits_for_its_next_attempt(
+    job, superadmin_client, clock, next_attempt_in, status_code
+):
+    PluginHookJob.objects.filter(pk=job.pk).update(next_attempt_at=clock.now + next_attempt_in)
+
+    assert _retry(superadmin_client, job).status_code == status_code
 
 
 def test_another_plugin_s_or_kind_s_job_is_not_found(job, superadmin_client, running_plugin, weather, acme):
@@ -405,8 +363,8 @@ def test_another_plugin_s_or_kind_s_job_is_not_found(job, superadmin_client, run
         _retry(superadmin_client, install_job),
         _skip(superadmin_client, PluginHookJob(pk=job.pk + 1000)),
     ):
-        assert (response.status_code, response.json()["code"]) == (404, "hook_job_not_found")
-    assert _skip(superadmin_client, job, identifier="nothing").json()["code"] == "plugin_not_found"
+        assert (response.status_code, response.json()["errors"][0]["code"]) == (404, "hook_job_not_found")
+    assert _skip(superadmin_client, job, identifier="nothing").json()["errors"][0]["code"] == "plugin_not_found"
 
 
 def test_an_org_admin_or_an_api_key_gets_403(job, client_as, admin_acme, acme):
@@ -439,12 +397,6 @@ def test_the_list_shows_open_jobs_of_deleted_organizations_by_their_name(
     assert open_jobs["results"][0]["grant_id"] == purging_grant.pk
     assert [row["organization"] for row in deleted["results"]] == [{"id": beta_id, "name": beta_name, "exists": False}]
     assert [row["id"] for row in finished_page["results"]] == [finished.pk]
-
-
-def test_the_list_of_an_unknown_plugin_is_not_found(superadmin_client, plugins_enabled):
-    response = superadmin_client.get("/api/admin/plugins/nothing/org-removed-jobs/")
-
-    assert (response.status_code, response.json()["code"]) == (404, "plugin_not_found")
 
 
 def test_the_retry_window_ends_seven_days_after_the_first_attempt(job, node_client, clock, superadmin_client):

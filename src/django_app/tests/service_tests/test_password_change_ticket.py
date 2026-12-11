@@ -21,12 +21,9 @@ def fake_redis():
 # Env.time() parses durations such as "5m" into float seconds; redis-py rejects float `ex`.
 @override_settings(PASSWORD_CHANGE_TICKET_TTL=300.0)
 def test_issue_accepts_float_ttl_from_env_time(fake_redis):
-    user = SimpleNamespace(pk=42)
-    service = PasswordChangeTicketService()
-
-    ticket, expires_in = service.issue(user)
+    _ticket, expires_in = PasswordChangeTicketService().issue(SimpleNamespace(pk=42))
 
     assert expires_in == 300
-    assert isinstance(expires_in, int)
-    assert 0 < fake_redis.ttl(service._cache_key(ticket)) <= 300
-    assert fake_redis.get(service._cache_key(ticket)) == b"42"
+    [stored_key] = fake_redis.keys()
+    assert 0 < fake_redis.ttl(stored_key) <= 300
+    assert fake_redis.get(stored_key) == b"42"

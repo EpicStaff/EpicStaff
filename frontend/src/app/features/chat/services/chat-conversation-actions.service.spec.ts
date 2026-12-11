@@ -64,7 +64,10 @@ describe('ChatConversationActionsService', () => {
     const post = (action: 'claim' | 'release' | 'close'): TestRequest =>
         httpMock.expectOne({ method: 'POST', url: `${conversationUrl}/${action}` });
     const refuse = (request: TestRequest, code: string, status = 409): void =>
-        request.flush({ code, message: `Refused: ${code}` }, { status, statusText: 'Error' });
+        request.flush(
+            { type: 'client_error', errors: [{ code, detail: `Refused: ${code}`, attr: null, context: null }] },
+            { status, statusText: 'Error' }
+        );
 
     beforeEach(() => {
         vi.clearAllMocks();

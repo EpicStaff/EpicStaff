@@ -51,8 +51,7 @@ CONVERSIONS = {
 @pytest.mark.django_db
 @pytest.mark.parametrize("conversion", list(CONVERSIONS))
 def test_converted_code_carries_the_graphs_org_id(converter, conversion):
-    """org_id must come from Graph.org_id, NOT from the separate GraphOrganization
-    storage-prefix table (never populated here, so the prefix stays None)."""
+    """org_id must come from Graph.org_id."""
     org = Organization.objects.create(name=f"Org {conversion}")
     # Push the graph id away from the org id, so reading the wrong column can't pass.
     Graph.objects.bulk_create(Graph(name=f"filler-{index}", org=org) for index in range(3))
@@ -62,7 +61,6 @@ def test_converted_code_carries_the_graphs_org_id(converter, conversion):
     data = CONVERSIONS[conversion](converter, org, graph.pk)
 
     assert data.python_code.org_id == org.pk
-    assert data.python_code.storage_org_prefix is None
 
 
 @pytest.mark.django_db

@@ -21,14 +21,14 @@ its reason and Retry-After.
 """
 
 import math
-from typing import Literal
+from typing import ClassVar, Literal
 
 from loguru import logger
 from src.shared.bench_log import BENCH_LEVEL
 
 from manager.application.ports import WorkerSlots
 from manager.application.registry import ExecutionRegistry
-from manager.domain.errors import SandboxOverloadedError
+from manager.domain.errors import BaseError
 
 __all__ = [
     "DEFAULT_RETRY_AFTER_SECONDS",
@@ -37,6 +37,7 @@ __all__ = [
     "MIN_RETRY_AFTER_SECONDS",
     "SUBMISSION_IN_PROGRESS_RETRY_AFTER_SECONDS",
     "IntakeGate",
+    "SandboxOverloadedError",
 ]
 
 # Retry-After when there is no wait prediction to derive it from (a cap rejection).
@@ -53,6 +54,24 @@ MAX_RETRY_AFTER_SECONDS = 30
 SUBMISSION_IN_PROGRESS_RETRY_AFTER_SECONDS = 1
 
 type RefusalReason = Literal["cap", "prediction", "held_cap", "in_progress"]
+
+
+class SandboxOverloadedError(BaseError):
+    """The sandbox cannot take another execution now.
+
+    Declared with the gate that raises it, not in the domain: admission is a matter of
+    the service's own load, not a rule about venvs, wheels or jobs.
+
+    Args:
+        retry_after: Seconds the caller should wait before re-posting.
+    """
+
+    code: ClassVar[str] = "overloaded"
+    default_message: str = "The sandbox is full; retry later."
+
+    def __init__(self, *, retry_after: int) -> None:
+        super().__init__()
+        self.retry_after = retry_after
 
 
 class IntakeGate:

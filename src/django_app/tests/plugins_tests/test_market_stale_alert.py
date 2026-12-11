@@ -74,7 +74,7 @@ def test_a_stale_source_says_so_keeps_its_plugins_listed_and_refuses_installs(
         {"source_id": source_id, "plugin_identifier": "weather", "version": "0.1.0"},
         format="json",
     )
-    assert (install.status_code, install.json()["code"]) == (409, "market_index_expired")
+    assert (install.status_code, install.json()["errors"][0]["code"]) == (409, "market_index_expired")
 
 
 def test_a_current_source_is_not_stale_and_sends_nothing(superadmin_client, market, source_id, smtp_relay, superadmins):

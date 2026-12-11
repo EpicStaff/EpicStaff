@@ -27,41 +27,34 @@ def test_instructions_joins_non_blank_contents_in_list_order():
     assert agent_definition.instructions == "second\n\nfirst"
 
 
-def test_instructions_is_empty_for_empty_instruction_list():
-    assert AgentDefinition(name="empty").instructions == ""
-
-
-def test_migration_moves_legacy_instructions_into_single_named_instruction():
+@pytest.mark.parametrize(
+    ("legacy_instructions", "expected_instruction_list"),
+    [
+        ("Be concise.", [{"name": "Instruction_1.md", "content": "Be concise."}]),
+        ("   ", []),
+    ],
+    ids=["moved-into-one-file", "blank-becomes-empty-list"],
+)
+def test_migration_moves_legacy_instructions_into_instruction_list(
+    legacy_instructions, expected_instruction_list
+):
     agent_definition = SimpleNamespace(
-        instructions="Be concise.",
+        instructions=legacy_instructions,
         instruction_list=[],
         metadata={"instructions_format": "markdown", "color": "blue"},
     )
 
     instruction_list_migration.convert_to_instruction_list(agent_definition)
 
-    assert agent_definition.instruction_list == [
-        {"name": "Instruction_1.md", "content": "Be concise."}
-    ]
+    assert agent_definition.instruction_list == expected_instruction_list
     assert agent_definition.metadata == {"color": "blue"}
 
 
-def test_migration_leaves_blank_legacy_instructions_as_empty_list():
-    agent_definition = SimpleNamespace(instructions="   ", instruction_list=[], metadata={})
-
-    instruction_list_migration.convert_to_instruction_list(agent_definition)
-
-    assert agent_definition.instruction_list == []
-
-
-def test_migration_reverse_compiles_instruction_list_like_the_model_property():
+def test_migration_reverse_compiles_instruction_list_skipping_blanks():
     instruction_list = [
         {"name": "A.md", "content": "one"},
         {"name": "Blank.md", "content": ""},
         {"name": "B.md", "content": "two"},
     ]
 
-    compiled = instruction_list_migration.compile_instructions(instruction_list)
-
-    assert compiled == AgentDefinition(name="x", instruction_list=instruction_list).instructions
-    assert compiled == "one\n\ntwo"
+    assert instruction_list_migration.compile_instructions(instruction_list) == "one\n\ntwo"

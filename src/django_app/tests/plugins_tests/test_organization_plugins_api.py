@@ -136,7 +136,7 @@ def test_a_role_without_organizations_update_cannot_add(request, client_as, acme
 
     response = _in_org(client_as(caller), acme).post(_url())
 
-    assert (response.status_code, response.json()["code"]) == (403, "permission_denied")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (403, "permission_denied")
     assert not PluginGrant.objects.exists()
 
 
@@ -167,7 +167,7 @@ def test_a_plugin_declaring_access_the_caller_s_role_lacks_is_refused_and_a_supe
     refused = _in_org(client_as(limited_admin), acme).post(_url())
     added = superadmin_in(acme).post(_url())
 
-    assert (refused.status_code, refused.json()["code"]) == (403, "permission_escalation_denied")
+    assert (refused.status_code, refused.json()["errors"][0]["code"]) == (403, "permission_escalation_denied")
     assert added.status_code == 201, added.content
     assert _grant(plugin, acme).created_by.is_superadmin
 
@@ -188,8 +188,8 @@ def test_a_plugin_with_no_approved_version_is_not_found(admin_client, installati
     unknown = admin_client.post(_url(identifier="nothing"))
     waiting = admin_client.post(_url())
 
-    assert (unknown.status_code, unknown.json()["code"]) == (404, "plugin_not_found")
-    assert (waiting.status_code, waiting.json()["code"]) == (404, "plugin_not_found")
+    assert (unknown.status_code, unknown.json()["errors"][0]["code"]) == (404, "plugin_not_found")
+    assert (waiting.status_code, waiting.json()["errors"][0]["code"]) == (404, "plugin_not_found")
 
 
 @pytest.mark.parametrize("state", [PluginState.MAINTENANCE, PluginState.UNINSTALLING, PluginState.FAILED])
@@ -198,7 +198,7 @@ def test_a_plugin_that_is_not_running_cannot_be_added(admin_client, weather, sta
 
     response = admin_client.post(_url())
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_not_running")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_not_running")
     assert not PluginGrant.objects.exists()
 
 
@@ -208,7 +208,7 @@ def test_an_organization_with_a_grant_in_any_state_cannot_add_it_again(admin_cli
 
     response = admin_client.post(_url())
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_already_granted")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_already_granted")
     assert PluginGrant.objects.count() == 1
 
 
@@ -218,7 +218,7 @@ def test_nobody_adds_a_plugin_to_a_deactivated_organization(superadmin_in, admin
 
     for client in (superadmin_in(acme), admin_client):
         response = client.post(_url())
-        assert (response.status_code, response.json()["code"]) == (403, "organization_deactivated")
+        assert (response.status_code, response.json()["errors"][0]["code"]) == (403, "organization_deactivated")
     assert not PluginGrant.objects.exists()
 
 
@@ -312,7 +312,7 @@ def test_a_grant_that_is_already_suspended_or_being_deleted_cannot_be_removed(ad
 
     response = admin_client.post(_url(REMOVE))
 
-    assert (response.status_code, response.json()["code"]) == (409, "grant_not_suspendable")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "grant_not_suspendable")
 
 
 @pytest.mark.parametrize("user", ["member_only", "viewer_only"])
@@ -328,7 +328,7 @@ def test_a_role_without_organizations_update_cannot_remove_preview_or_resume(
 
     response = _call(_in_org(client_as(request.getfixturevalue(user)), acme), action)
 
-    assert (response.status_code, response.json()["code"]) == (403, "permission_denied")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (403, "permission_denied")
     grant_state = PluginGrant.objects.values_list("state", flat=True).get(pk=grant.pk)
     assert grant_state == (GrantState.SUSPENDED if action == RESUME else GrantState.ACTIVE)
 
@@ -361,8 +361,8 @@ def test_a_superadmin_s_suspension_binds_the_org_admin_and_only_a_superadmin_res
     removal = admin_client.post(_url(REMOVE))
     resumed = superadmin_in(acme).post(_url(RESUME))
 
-    assert (refused.status_code, refused.json()["code"]) == (409, "grant_suspended_by_superadmin")
-    assert (removal.status_code, removal.json()["code"]) == (409, "grant_not_suspendable")
+    assert (refused.status_code, refused.json()["errors"][0]["code"]) == (409, "grant_suspended_by_superadmin")
+    assert (removal.status_code, removal.json()["errors"][0]["code"]) == (409, "grant_not_suspendable")
     assert resumed.status_code == 200, resumed.content
     grant.refresh_from_db()
     assert grant.state == GrantState.ACTIVE
@@ -378,7 +378,7 @@ def test_a_superadmin_s_removal_through_the_store_binds_the_org_admin(
 
     assert removed.status_code == 200, removed.content
     assert removed.json()["grant"]["suspension_cause"] == "grant"
-    assert (refused.status_code, refused.json()["code"]) == (409, "grant_suspended_by_superadmin")
+    assert (refused.status_code, refused.json()["errors"][0]["code"]) == (409, "grant_suspended_by_superadmin")
     grant.refresh_from_db()
     assert (grant.state, grant.suspension_cause) == (GrantState.SUSPENDED, SuspensionCause.GRANT)
     assert superadmin_in(acme).post(_url(RESUME)).status_code == 200
@@ -415,7 +415,7 @@ def test_a_grant_suspended_by_an_uninstall_cannot_be_resumed_from_the_organizati
 
     for client in (admin_client, superadmin_in(acme)):
         response = client.post(_url(RESUME))
-        assert (response.status_code, response.json()["code"]) == (409, "plugin_uninstalling")
+        assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_uninstalling")
 
 
 def test_a_grant_that_is_not_suspended_cannot_be_resumed(admin_client, weather, acme, grant_to):
@@ -423,7 +423,7 @@ def test_a_grant_that_is_not_suspended_cannot_be_resumed(admin_client, weather, 
 
     response = admin_client.post(_url(RESUME))
 
-    assert (response.status_code, response.json()["code"]) == (409, "grant_not_suspended")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "grant_not_suspended")
 
 
 def test_resuming_applies_the_ceiling_to_the_version_the_plugin_runs_now(
@@ -440,7 +440,7 @@ def test_resuming_applies_the_ceiling_to_the_version_the_plugin_runs_now(
 
     response = client.post(_url(RESUME))
 
-    assert (response.status_code, response.json()["code"]) == (403, "permission_escalation_denied")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (403, "permission_escalation_denied")
     assert _grant(plugin, acme).state == GrantState.SUSPENDED
 
 
@@ -472,7 +472,7 @@ def test_another_organization_s_grant_is_never_reached(admin_client, weather, be
 
     response = _call(admin_client, action)
 
-    assert (response.status_code, response.json()["code"]) == (404, "grant_not_found")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (404, "grant_not_found")
     assert PluginGrant.objects.values("state", "suspended_at", "suspension_cause").get(pk=grant.pk) == before
 
 
@@ -491,7 +491,7 @@ def test_naming_an_organization_the_caller_is_not_in_is_refused_and_writes_nothi
 ):
     response = _call(_in_org(client_as(admin_acme), beta), action)
 
-    assert (response.status_code, response.json()["code"]) == (403, "org_membership_required")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (403, "org_membership_required")
     assert not PluginGrant.objects.exists()
 
 
@@ -499,7 +499,7 @@ def test_naming_an_organization_the_caller_is_not_in_is_refused_and_writes_nothi
 def test_every_org_endpoint_needs_an_organization(client_as, admin_acme, weather, action):
     response = _call(client_as(admin_acme), action)
 
-    assert (response.status_code, response.json()["code"]) == (400, "org_context_required")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (400, "org_context_required")
 
 
 @pytest.mark.parametrize("action", ALL_ACTIONS)
@@ -509,7 +509,7 @@ def test_a_superadmin_naming_an_unknown_organization_gets_not_found(client_as, s
 
     response = _call(client, action)
 
-    assert (response.status_code, response.json()["code"]) == (404, "organization_not_found")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (404, "organization_not_found")
 
 
 # ---- credentials ----
@@ -519,7 +519,7 @@ def test_a_superadmin_naming_an_unknown_organization_gets_not_found(client_as, s
 def test_anonymous_callers_must_log_in(anonymous_client, acme, weather, action):
     response = _call(_in_org(anonymous_client, acme), action)
 
-    assert (response.status_code, response.json()["code"]) == (401, "not_authenticated")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (401, "not_authenticated")
 
 
 @pytest.mark.parametrize("key_type", ["user key", "system key"])
@@ -531,7 +531,7 @@ def test_api_keys_are_refused(issue_api_key, admin_acme, acme, weather, key_type
 
     response = _call(client, action)
 
-    assert (response.status_code, response.json()["code"]) == (403, "permission_denied")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (403, "permission_denied")
     assert not PluginGrant.objects.exists()
 
 

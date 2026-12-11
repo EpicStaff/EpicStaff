@@ -105,6 +105,11 @@ async function render(document: DisplayedListDocument, bytes: BlobPart, setup: S
     return { fixture, api, toast, confirm, confirmWithOptions, button, click, monaco, type };
 }
 
+/** A refused request's body: one error in the `{type, errors}` envelope. */
+function refusal(code: string, detail: string): unknown {
+    return { type: 'client_error', errors: [{ code, detail, attr: null, context: null }] };
+}
+
 describe('DocumentContentEditorComponent', () => {
     describe('offering the editor', () => {
         it.each<{
@@ -221,10 +226,19 @@ describe('DocumentContentEditorComponent', () => {
         });
 
         it.each([
-            ['someone else saved first', { status: 409, error: { code: 'content_hash_conflict' } }],
+            [
+                'someone else saved first',
+                {
+                    status: 409,
+                    error: refusal('content_hash_conflict', 'Changed meanwhile.'),
+                },
+            ],
             [
                 'the document is being indexed',
-                { status: 409, error: { code: 'document_indexing_in_progress', message: 'Being indexed in: Docs' } },
+                {
+                    status: 409,
+                    error: refusal('document_indexing_in_progress', 'Being indexed in: Docs'),
+                },
             ],
         ])('keeps the draft when %s', async (_, failure) => {
             const { click, type, monaco } = await render(TEXT_DOCUMENT, 'old text', {

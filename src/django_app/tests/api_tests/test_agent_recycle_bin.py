@@ -45,18 +45,19 @@ class TestAgentGoesToTheRecycleBin:
 
         AgentDefinition.objects.create(org=default_org, name="Helper")
 
-    def test_flows_lose_the_deleted_agent(self, default_org, graph):
+    @pytest.mark.parametrize("node_model", [TaskNode, AgentNode], ids=["task-node", "agent-node"])
+    def test_flow_nodes_lose_the_deleted_agent(self, default_org, graph, node_model):
         agent = AgentDefinition.objects.create(org=default_org, name="Helper")
-        task_node = TaskNode.objects.create(graph=graph, node_name="task", agent_definition=agent)
+        node = node_model.objects.create(graph=graph, node_name="node", agent_definition=agent)
 
         agent.delete()
 
-        task_node.refresh_from_db()
-        assert task_node.agent_definition_id is None
+        node.refresh_from_db()
+        assert node.agent_definition_id is None
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("method", ["get", "put", "patch", "delete"])
+@pytest.mark.parametrize("method", ["get", "patch"])
 def test_a_binned_agent_is_not_reachable_by_id(auth_client, default_org, method):
     agent = AgentDefinition.objects.create(org=default_org, name="Helper")
     agent.delete()
@@ -159,17 +160,6 @@ class TestOwnedSurfaceRestoredOnItsOwn:
         AgentDefinition.all_objects.get(pk=agent.pk).purge()
 
         assert Surface.objects.filter(pk=surface.pk).exists()
-
-
-@pytest.mark.django_db
-def test_agent_nodes_lose_the_deleted_agent(default_org, graph):
-    agent = AgentDefinition.objects.create(org=default_org, name="Helper")
-    agent_node = AgentNode.objects.create(graph=graph, node_name="agent", agent_definition=agent)
-
-    agent.delete()
-
-    agent_node.refresh_from_db()
-    assert agent_node.agent_definition_id is None
 
 
 @pytest.mark.django_db

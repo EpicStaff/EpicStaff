@@ -17,7 +17,7 @@ import json
 import pytest
 
 from fixtures.llm import Quickstart
-from helpers.api import ApiClient
+from helpers.api import ApiClient, error_attrs
 from helpers.knowledge import (
     NaiveCollection,
     create_naive_collection,
@@ -203,16 +203,7 @@ def test_preview_is_replaced_by_the_next_one(user_client: ApiClient, chunk_colle
     assert chunk_texts(split) == PARAGRAPHS
 
 
-def refusal_names_field(response, field: str) -> bool:
-    """Whether a 400 names `field`: in its `errors` list (service rules) or its message (field validation)."""
-    body = response.json()
-    errors = body.get("errors")
-    if isinstance(errors, list):
-        return field in {error["field"] for error in errors}
-    return field in body.get("message", "")
-
-
-# (settings sent, the field the refusal must name)
+# (settings sent, the field the refusal must name in an error's `attr`, dotted when nested)
 REFUSED_SETTINGS = [
     pytest.param({"chunk_size": 100, "chunk_overlap": 100}, "chunk_overlap", id="overlap-equals-size"),
     pytest.param({"chunk_size": 100, "chunk_overlap": 150}, "chunk_overlap", id="overlap-above-size"),
@@ -254,7 +245,7 @@ def test_invalid_settings_are_refused_on_update_and_change_nothing(
 
     response = user_client.put(document_config_path(rag_id, config_id), json=body, expect=400)
 
-    assert refusal_names_field(response, field), response.text
+    assert field in error_attrs(response, 400), response.text
     assert read_document_config(user_client, rag_id, config_id) == before
 
 
@@ -268,7 +259,7 @@ def test_invalid_settings_are_refused_by_the_preview(
 
     response = user_client.post(f"{document_config_path(rag_id, config_id)}process-chunking/", json=body, expect=400)
 
-    assert refusal_names_field(response, field), response.text
+    assert field in error_attrs(response, 400), response.text
 
 
 def test_overlap_of_exactly_half_the_size_is_accepted(

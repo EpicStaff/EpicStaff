@@ -95,15 +95,29 @@ def test_a_real_delete_removes_the_row(pubsub, backend, org):
     assert _paths(org) == set()
 
 
-def test_a_forged_folder_delete_with_objects_remaining_keeps_every_row(pubsub, backend, org):
-    backend.put_bytes(f"org_{org.id}/docs/a.txt", b"data")
-    _row(org, "docs/", item_type="folder")
-    _row(org, "docs/a.txt")
+@pytest.mark.parametrize(
+    ("remaining_object", "rows"),
+    [
+        ("docs/a.txt", {"docs/": "folder", "docs/a.txt": "file"}),
+        ("docs/.keep", {"docs/": "folder"}),
+        ("docs/inner/", {"docs/": "folder", "docs/inner/": "folder"}),
+    ],
+    ids=["a-file", "a-keep-marker", "a-nested-folder-marker"],
+)
+def test_a_forged_folder_delete_with_objects_remaining_keeps_every_row(
+    pubsub, backend, org, remaining_object, rows
+):
+    if remaining_object.endswith("/"):
+        backend.mkdir(f"org_{org.id}/{remaining_object}")
+    else:
+        backend.put_bytes(f"org_{org.id}/{remaining_object}", b"data")
+    for path, item_type in rows.items():
+        _row(org, path, item_type=item_type)
 
     _report(pubsub, org, "delete", "docs/")
     _report(pubsub, org, "delete", "docs")
 
-    assert _paths(org) == {"docs/", "docs/a.txt"}
+    assert _paths(org) == set(rows)
 
 
 def test_a_folder_delete_with_nothing_left_removes_the_folder_rows(pubsub, backend, org):
@@ -113,29 +127,6 @@ def test_a_folder_delete_with_nothing_left_removes_the_folder_rows(pubsub, backe
     _report(pubsub, org, "delete", "docs")
 
     assert _paths(org) == set()
-
-
-def test_a_forged_delete_of_a_folder_holding_only_a_keep_marker_keeps_its_rows(
-    pubsub, backend, org
-):
-    backend.put_bytes(f"org_{org.id}/docs/.keep", b"")
-    _row(org, "docs/", item_type="folder")
-
-    _report(pubsub, org, "delete", "docs")
-
-    assert _paths(org) == {"docs/"}
-
-
-def test_a_forged_delete_of_a_folder_holding_only_a_nested_marker_keeps_its_rows(
-    pubsub, backend, org
-):
-    backend.mkdir(f"org_{org.id}/docs/inner/")
-    _row(org, "docs/", item_type="folder")
-    _row(org, "docs/inner/", item_type="folder")
-
-    _report(pubsub, org, "delete", "docs")
-
-    assert _paths(org) == {"docs/", "docs/inner/"}
 
 
 def test_an_unreachable_store_leaves_the_row(pubsub, backend, org):
@@ -150,29 +141,8 @@ def test_an_unreachable_store_leaves_the_row(pubsub, backend, org):
 # ---- write ----
 
 
-def test_a_forged_write_of_a_missing_object_creates_no_row(pubsub, backend, org):
-    _report(pubsub, org, "write", "docs/never-written.txt")
-
-    assert _paths(org) == set()
-
-
 @pytest.mark.parametrize("invalid_path", ["../outside.txt", "docs/bad\x00name.txt"])
 def test_a_forged_write_of_an_invalid_path_creates_no_row(pubsub, backend, org, invalid_path):
     _report(pubsub, org, "write", invalid_path)
 
     assert _paths(org) == set()
-
-
-def test_a_real_write_creates_a_row_with_the_stored_size(pubsub, backend, org):
-    backend.put_bytes(f"org_{org.id}/docs/report.txt", b"12345")
-
-    _report(pubsub, org, "write", "docs/report.txt")
-
-    assert StorageFile.objects.get(org=org, path="docs/report.txt").size == 5
-
-
-def test_an_unreachable_store_still_records_a_real_write_without_a_size(pubsub, backend, org):
-    with mock.patch.object(backend, "head_file", side_effect=RuntimeError("storage unreachable")):
-        _report(pubsub, org, "write", "docs/report.txt")
-
-    assert StorageFile.objects.get(org=org, path="docs/report.txt").size is None

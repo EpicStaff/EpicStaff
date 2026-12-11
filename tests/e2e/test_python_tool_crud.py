@@ -22,7 +22,7 @@ agents/validators/surface_validator.py):
 
 import pytest
 
-from helpers.api import ApiClient, assert_error, page_results
+from helpers.api import ApiClient, assert_error, assert_field_error, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.python_tools import (
     SETTINGS_TOOL_CODE,
@@ -138,44 +138,40 @@ def test_a_built_in_tool_cannot_be_deleted(tools_client: ApiClient) -> None:
 def test_name_is_unique_in_the_organization(tools_client: ApiClient) -> None:
     tool = create_python_tool(tools_client)
     response = tools_client.post(TOOL_PATH, json=python_tool_body(name=tool["name"]), expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "name" in envelope["message"]
+    assert_field_error(response, 400, "name", "unique")
 
 
 @pytest.mark.parametrize("entrypoint", ["not-a-name", "1main", "class"], ids=["dash", "digit", "keyword"])
 def test_entrypoint_must_be_a_python_name(tools_client: ApiClient, entrypoint: str) -> None:
     response = tools_client.post(TOOL_PATH, json=python_tool_body(entrypoint=entrypoint), expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "entrypoint" in envelope["message"]
+    assert_field_error(response, 400, "python_code.entrypoint", "invalid")
 
 
 def test_execution_timeout_below_the_minimum_is_refused(tools_client: ApiClient) -> None:
     body = python_tool_body()
     body["python_code"]["execution_timeout"] = 1
-    envelope = assert_error(tools_client.post(TOOL_PATH, json=body, expect=None), 400, "invalid")
-    assert "execution_timeout" in envelope["message"]
+    assert_field_error(tools_client.post(TOOL_PATH, json=body, expect=None), 400, "python_code.execution_timeout", "invalid")
 
 
-@pytest.mark.parametrize("description", ["", "\x01\x02\x1b"], ids=["empty", "only_control_characters"])
-def test_description_needs_visible_text(tools_client: ApiClient, description: str) -> None:
+@pytest.mark.parametrize(
+    ("description", "code"), [("", "blank"), ("\x01\x02\x1b", "invalid")], ids=["empty", "only_control_characters"]
+)
+def test_description_needs_visible_text(tools_client: ApiClient, description: str, code: str) -> None:
     response = tools_client.post(TOOL_PATH, json=python_tool_body(description=description), expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "description" in envelope["message"]
+    assert_field_error(response, 400, "description", code)
 
 
 def test_python_code_is_required(tools_client: ApiClient) -> None:
     body = python_tool_body()
     del body["python_code"]
-    envelope = assert_error(tools_client.post(TOOL_PATH, json=body, expect=None), 400, "invalid")
-    assert "python_code" in envelope["message"]
+    assert_field_error(tools_client.post(TOOL_PATH, json=body, expect=None), 400, "python_code", "required")
 
 
 def test_code_reading_an_undeclared_secret_is_refused(tools_client: ApiClient) -> None:
     code = 'def main():\n    return get_secret("e2e_undeclared_secret")\n'
     response = tools_client.post(TOOL_PATH, json=python_tool_body(code=code, variables=[]), expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "secret_ids" in envelope["message"]
-    assert "e2e_undeclared_secret" in envelope["message"]
+    error = assert_field_error(response, 400, "python_code.secret_ids", "invalid")
+    assert "e2e_undeclared_secret" in error["detail"]
 
 
 def test_declared_secret_is_linked_by_name_never_by_value(tools_client: ApiClient) -> None:
@@ -199,7 +195,7 @@ def test_a_label_of_another_organization_is_refused(
     response = tools_client.post(
         TOOL_PATH, json=python_tool_body(labels=[foreign_label["id"]]), expect=None
     )
-    assert_error(response, 400, "invalid")
+    assert_field_error(response, 400, "labels", "does_not_exist")
 
 
 # Per-tool configurations
@@ -243,23 +239,23 @@ def test_config_values_are_cast_to_the_declared_type(tools_client: ApiClient, co
 
 def test_config_must_set_every_required_variable(tools_client: ApiClient, configurable_tool: dict) -> None:
     response = tools_client.post(CONFIG_PATH, json=config_body(configurable_tool, prefix="only"), expect=None)
-    assert response.status_code == 400, response.text
-    assert "token" in response.json()["message"]
-    assert "required" in response.json()["message"]
+    # The config validator names no field and gives DRF's generic code: only its text names the variable.
+    error = assert_error(response, 400, "error")
+    assert "'token' is required" in error["detail"]
 
 
 def test_config_cannot_set_a_variable_the_agent_fills(tools_client: ApiClient, configurable_tool: dict) -> None:
     response = tools_client.post(
         CONFIG_PATH, json=config_body(configurable_tool, prefix="p", token="t", x=1), expect=None
     )
-    assert response.status_code == 400, response.text
-    assert "set by the agent" in response.json()["message"]
+    error = assert_error(response, 400, "error")
+    assert "'x' is set by the agent" in error["detail"]
 
 
 def test_config_name_is_unique_per_tool(tools_client: ApiClient, configurable_tool: dict) -> None:
     body = config_body(configurable_tool, prefix="p", token="t")
     tools_client.post(CONFIG_PATH, json=body, expect=201)
-    assert_error(tools_client.post(CONFIG_PATH, json=body, expect=None), 400, "invalid")
+    assert_error(tools_client.post(CONFIG_PATH, json=body, expect=None), 400, "unique")
 
 
 # Surface connections
@@ -279,9 +275,10 @@ def post_surface(client: ApiClient, python_tools: list[dict]):
     )
 
 
-def assert_connection_refused(response, expected_text: str) -> None:
-    envelope = assert_error(response, 400, "surface_invalid")
-    assert expected_text in envelope["message"], envelope["message"]
+def assert_connection_refused(response, attr: str, expected_text: str) -> None:
+    """A surface refusal naming the connection's field; `expected_text` tells which rule refused it."""
+    error = assert_field_error(response, 400, attr, "surface_invalid")
+    assert expected_text in error["detail"], error
 
 
 def test_a_tool_can_be_connected_twice_under_different_names(tools_client: ApiClient, connectable_tool: dict) -> None:
@@ -312,43 +309,43 @@ def test_two_connections_cannot_share_the_name_the_agent_sees(tools_client: ApiC
         tools_client,
         [connection(connectable_tool["id"], settings=settings), connection(connectable_tool["id"], settings=settings)],
     )
-    assert_connection_refused(response, "the same tool name")
+    assert_connection_refused(response, "python_tools.1.name", "the same tool name")
 
 
 def test_connection_cannot_set_an_unknown_variable(tools_client: ApiClient, connectable_tool: dict) -> None:
     settings = {"prefix": "a", "token": "b", "unknown": 1}
     response = post_surface(tools_client, [connection(connectable_tool["id"], settings=settings)])
-    assert_connection_refused(response, "Not user-set variables")
+    assert_connection_refused(response, "python_tools.0.settings", "Not user-set variables")
 
 
 def test_connection_cannot_set_the_agents_argument(tools_client: ApiClient, connectable_tool: dict) -> None:
     settings = {"prefix": "a", "token": "b", "x": 1}
     response = post_surface(tools_client, [connection(connectable_tool["id"], settings=settings)])
-    assert_connection_refused(response, "Not user-set variables")
+    assert_connection_refused(response, "python_tools.0.settings", "Not user-set variables")
 
 
 def test_connection_must_set_every_required_variable(tools_client: ApiClient, connectable_tool: dict) -> None:
     response = post_surface(tools_client, [connection(connectable_tool["id"], settings={"prefix": "a"})])
-    assert_connection_refused(response, "Required and not set")
+    assert_connection_refused(response, "python_tools.0.settings", "Required and not set")
 
 
 def test_secret_marker_is_refused_inside_a_nested_setting(tools_client: ApiClient, connectable_tool: dict) -> None:
     settings = {"prefix": "a", "token": "b", "options": {"key": secret_marker("e2e_any_secret")}}
     response = post_surface(tools_client, [connection(connectable_tool["id"], settings=settings)])
-    assert_connection_refused(response, "top-level string setting")
+    assert_connection_refused(response, "python_tools.0.settings", "top-level string setting")
 
 
 def test_denied_connection_carries_no_configuration(tools_client: ApiClient, connectable_tool: dict) -> None:
     response = post_surface(
         tools_client, [connection(connectable_tool["id"], mode="deny", settings={"prefix": "a", "token": "b"})]
     )
-    assert_connection_refused(response, "A denied tool has no connection to configure")
+    assert_connection_refused(response, "python_tools.0.settings", "A denied tool has no connection to configure")
 
 
 def test_a_tool_is_not_both_connected_and_denied(tools_client: ApiClient, connectable_tool: dict) -> None:
     allowed = connection(connectable_tool["id"], name="allowed_one", settings={"prefix": "a", "token": "b"})
     denied = connection(connectable_tool["id"], mode="deny")
-    assert_connection_refused(post_surface(tools_client, [allowed, denied]), "both connects and denies")
+    assert_connection_refused(post_surface(tools_client, [allowed, denied]), "python_tools.1.mode", "both connects and denies")
 
 
 def test_surface_update_keeps_a_connection_by_id_and_drops_the_omitted(
@@ -400,10 +397,8 @@ def test_tool_update_that_breaks_a_connection_needs_confirmation(tools_client: A
     }
     new_variables = [*SETTINGS_VARIABLES, region]
     refused = tools_client.patch(tool_path(tool), json={"variables": new_variables}, expect=None)
-    assert refused.status_code == 409, refused.text
-    envelope = refused.json()
-    assert envelope["code"] == "tool_update_breaks_connections"
-    [broken] = envelope["broken_connections"]
+    error = assert_error(refused, 409, "tool_update_breaks_connections")
+    [broken] = error["context"]["broken_connections"]
     assert broken["surface"] == surface["name"]
     assert broken["connection"] == f"live_{suffix}"
     assert broken["missing_settings"] == ["region"]
@@ -431,7 +426,9 @@ def test_other_organizations_tool_is_not_visible(tools_client: ApiClient, foreig
 
 
 def test_other_organizations_tool_cannot_be_connected(tools_client: ApiClient, foreign_tool: dict) -> None:
-    assert_error(post_surface(tools_client, [connection(foreign_tool["id"])]), 400, "invalid")
+    assert_field_error(
+        post_surface(tools_client, [connection(foreign_tool["id"])]), 400, "python_tools.0.python_tool", "does_not_exist"
+    )
 
 
 def test_other_organization_does_not_see_the_tool_or_its_config(
@@ -447,4 +444,4 @@ def test_other_organization_does_not_see_the_tool_or_its_config(
     foreign_config = other_org_superadmin_client.post(
         CONFIG_PATH, json=config_body(configurable_tool, prefix="p", token="t"), expect=None
     )
-    assert_error(foreign_config, 400, "invalid")
+    assert_field_error(foreign_config, 400, "tool", "does_not_exist")

@@ -106,59 +106,26 @@ LIST_ORG_IDS = {
     ORGANIZATIONS_URL: _organization_ids,
 }
 
+# A Beta row read by id through a key is a 404: test_admin_surface_api_key_coverage.
+
 
 @pytest.mark.django_db
 @pytest.mark.usefixtures("org_data")
+@pytest.mark.parametrize("caller", ["admin_of_both", "superadmin"])
 @pytest.mark.parametrize("url", LIST_ORG_IDS)
-def test_user_key_lists_only_its_org(key_client, admin_of_both, acme, url):
-    response = key_client(admin_of_both).get(url)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert LIST_ORG_IDS[url](response) == {acme.id}
-
-
-@pytest.mark.django_db
-@pytest.mark.usefixtures("org_data")
-@pytest.mark.parametrize("url", LIST_ORG_IDS)
-def test_user_key_list_ignores_other_org_ids(key_client, admin_of_both, acme, beta, url):
-    response = key_client(admin_of_both).get(url, {"org_ids": str(beta.id)})
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert LIST_ORG_IDS[url](response) == {acme.id}
-
-
-@pytest.mark.django_db
-@pytest.mark.usefixtures("org_data")
-def test_user_key_roles_ignore_other_assignable_org_ids(key_client, admin_of_both, acme, beta):
-    response = key_client(admin_of_both).get(ROLES_URL, {"assignable_org_ids": str(beta.id)})
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert _role_org_ids(response) == {acme.id}
-
-
-@pytest.mark.django_db
-@pytest.mark.usefixtures("org_data")
-@pytest.mark.parametrize("url", LIST_ORG_IDS)
-def test_superadmin_key_lists_only_its_org(key_client, superadmin, acme, beta, url):
-    response = key_client(superadmin).get(url, {"org_ids": str(beta.id)})
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert LIST_ORG_IDS[url](response) == {acme.id}
-
-
-@pytest.mark.django_db
-@pytest.mark.usefixtures("org_data")
-@pytest.mark.parametrize(
-    "query",
-    [{}, {"org_ids": "BETA"}, {"organization_id": "BETA"}],
-    ids=["absent", "org_ids", "organization_id"],
-)
-def test_superadmin_key_lists_users_of_its_org_only(
-    key_client, superadmin, admin_of_both, beta_only_member, beta, query
+def test_user_key_lists_only_its_org_whatever_org_the_request_names(
+    request, key_client, acme, beta, caller, url
 ):
-    query = {name: str(beta.id) for name in query}
+    response = key_client(request.getfixturevalue(caller)).get(url, {"org_ids": str(beta.id)})
 
-    response = key_client(superadmin).get(USERS_URL, query)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert LIST_ORG_IDS[url](response) == {acme.id}
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("org_data")
+def test_superadmin_key_lists_users_of_its_org_only(key_client, superadmin, admin_of_both):
+    response = key_client(superadmin).get(USERS_URL)
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert _user_emails(response) == {admin_of_both.email}
@@ -206,53 +173,22 @@ def test_key_lists_assignable_users_of_its_org_only(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("caller", ["admin_of_both", "superadmin"])
-def test_key_cannot_open_role_of_other_org(request, key_client, beta_role, caller):
-    response = key_client(request.getfixturevalue(caller)).get(f"{ROLES_URL}{beta_role.id}/")
+@pytest.mark.parametrize(
+    ("url_of", "expected_id_of"),
+    [
+        (lambda f: f"{ROLES_URL}{f('acme_role').id}/", lambda f: f("acme_role").id),
+        (lambda f: f"{ROLES_URL}{f('role_member').id}/", lambda f: f("role_member").id),
+        (lambda f: f"{ORGANIZATIONS_URL}{f('acme').id}/", lambda f: f("acme").id),
+    ],
+    ids=["own-org-role", "built-in-role", "own-organization"],
+)
+def test_key_opens_rows_of_its_org_by_id(request, key_client, admin_of_both, url_of, expected_id_of):
+    f = request.getfixturevalue
 
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-
-
-@pytest.mark.django_db
-def test_key_can_open_role_of_its_org(key_client, admin_of_both, acme_role):
-    response = key_client(admin_of_both).get(f"{ROLES_URL}{acme_role.id}/")
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["id"] == acme_role.id
-
-
-@pytest.mark.django_db
-def test_key_can_open_built_in_role(key_client, admin_of_both, role_member):
-    response = key_client(admin_of_both).get(f"{ROLES_URL}{role_member.id}/")
+    response = key_client(admin_of_both).get(url_of(f))
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["id"] == role_member.id
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("caller", ["admin_of_both", "superadmin"])
-def test_key_cannot_open_other_organization(request, key_client, beta, caller):
-    response = key_client(request.getfixturevalue(caller)).get(f"{ORGANIZATIONS_URL}{beta.id}/")
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-
-
-@pytest.mark.django_db
-def test_key_can_open_its_organization(key_client, admin_of_both, acme):
-    response = key_client(admin_of_both).get(f"{ORGANIZATIONS_URL}{acme.id}/")
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["id"] == acme.id
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("caller", ["admin_of_both", "superadmin"])
-def test_key_cannot_read_retention_of_other_organization(request, key_client, beta, caller):
-    OrganizationConfig.objects.create(org=beta)
-
-    response = key_client(request.getfixturevalue(caller)).get(retention_url(beta.id))
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    assert response.json()["id"] == expected_id_of(f)
 
 
 @pytest.mark.django_db
@@ -266,41 +202,24 @@ def test_key_reads_retention_of_its_organization(key_client, admin_of_both, acme
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("caller", ["admin_of_both", "superadmin"])
 @pytest.mark.parametrize(
-    "query", ["absent", "other_org", "malformed"], ids=["absent", "other_org", "malformed"]
+    ("url_of", "query_of"),
+    [
+        (lambda f: PLUGIN_ROLE_ROWS_URL, lambda f: {}),
+        (lambda f: PLUGIN_ROLE_ROWS_URL, lambda f: {"org_id": f("beta").id}),
+        (lambda f: PLUGIN_ROLE_ROWS_URL, lambda f: {"org_id": "x"}),
+        (lambda f: plugin_role_permissions_url(f("role_member").id), lambda f: {}),
+        (lambda f: plugin_role_permissions_url(f("role_member").id), lambda f: {"org_id": f("beta").id}),
+    ],
+    ids=["rows-absent", "rows-other-org", "rows-malformed", "built-in-role-absent", "built-in-role-other-org"],
 )
-def test_key_plugin_role_rows_use_key_org(request, key_client, acme, beta, caller, query):
-    params = {"absent": {}, "other_org": {"org_id": beta.id}, "malformed": {"org_id": "x"}}
+def test_key_plugin_role_permissions_use_the_key_org(request, key_client, superadmin, acme, url_of, query_of):
+    f = request.getfixturevalue
 
-    response = key_client(request.getfixturevalue(caller)).get(
-        PLUGIN_ROLE_ROWS_URL, params[query]
-    )
+    response = key_client(superadmin).get(url_of(f), query_of(f))
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["organization"]["id"] == acme.id
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("query", [{}, {"org_id": "BETA"}], ids=["absent", "other_org"])
-def test_key_plugin_permissions_of_built_in_role_use_key_org(
-    key_client, admin_of_both, role_member, acme, beta, query
-):
-    query = {name: beta.id for name in query}
-
-    response = key_client(admin_of_both).get(plugin_role_permissions_url(role_member.id), query)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["organization"]["id"] == acme.id
-
-
-@pytest.mark.django_db
-def test_key_cannot_open_plugin_permissions_of_other_org_role(
-    key_client, admin_of_both, beta_role
-):
-    response = key_client(admin_of_both).get(plugin_role_permissions_url(beta_role.id))
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
 
 
 @pytest.mark.django_db

@@ -23,20 +23,13 @@ def _tool(*, built_in: bool, org=None) -> PythonCodeTool:
 
 
 @pytest.mark.django_db
-def test_a_built_in_tool_runs_in_the_builtin_tools_venv():
-    tool_data = ConverterService().convert_python_code_tool_to_pydantic(_tool(built_in=True))
+@pytest.mark.parametrize(("built_in", "expected"), [(True, "builtin_tools"), (False, None)])
+def test_a_session_tool_names_the_system_venv_only_when_built_in(built_in, expected, default_org):
+    tool = _tool(built_in=built_in, org=None if built_in else default_org)
 
-    assert tool_data.python_code.system_venv == "builtin_tools"
-    assert tool_data.python_code.venv_id is None
+    tool_data = ConverterService().convert_python_code_tool_to_pydantic(tool)
 
-
-@pytest.mark.django_db
-def test_a_custom_tool_names_no_system_venv(default_org):
-    tool_data = ConverterService().convert_python_code_tool_to_pydantic(
-        _tool(built_in=False, org=default_org)
-    )
-
-    assert tool_data.python_code.system_venv is None
+    assert tool_data.python_code.system_venv == expected
 
 
 @pytest.mark.django_db

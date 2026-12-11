@@ -32,7 +32,8 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode, effectiveLlmConfigId, ResourceCode, toLlmConfigSelection } from '@shared/models';
+import { DefaultModelsStorageService } from '@shared/services';
 import { MarkdownComponent } from 'ngx-markdown';
 import { catchError, of } from 'rxjs';
 
@@ -185,10 +186,16 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
         return this.agentDefinitions().find((agent) => agent.id === id)?.name ?? null;
     });
 
+    /** The model the selected agent runs with: its own, or the organization's default agent model while it follows it. */
     public readonly selectedAgentLlmConfigId = computed<number | null>(() => {
         const id = this.agentDefinitionId();
         if (id == null) return null;
-        return this.agentDefinitions().find((agent) => agent.id === id)?.llm_config ?? null;
+        const agent = this.agentDefinitions().find((definition) => definition.id === id);
+        if (!agent) return null;
+        return effectiveLlmConfigId(
+            toLlmConfigSelection(agent),
+            this.defaultModelsStorage.defaultModels()?.agent_llm_config ?? null
+        );
     });
 
     public readonly agentInvalid = computed<boolean>(() => {
@@ -304,6 +311,7 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
         (id) => this.surfacesById().get(id as number)?.name
     );
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly nodeSaveErrors = inject(NodeSaveErrorsStore);
     private readonly dialog: Dialog = inject(Dialog);
     private readonly injector: Injector = inject(Injector);

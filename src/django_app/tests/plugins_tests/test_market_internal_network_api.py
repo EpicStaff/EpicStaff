@@ -8,6 +8,7 @@ import ipaddress
 import pytest
 from plugins.models import MarketSource
 
+from tests.error_envelope import attr_details, error_codes
 from tests.plugins_tests.market_helpers import (  # noqa: F401
     MARKET_HOST,
     MARKET_URL,
@@ -139,8 +140,8 @@ def test_asking_for_the_internal_network_while_the_server_does_not_allow_it_is_r
         response = _add(superadmin_client, market_key, internal_network=True)
 
     assert response.status_code == 400
-    assert response.json()["code"] == "market_internal_network_disabled"
-    assert response.json()["message"] == SWITCH_OFF_MESSAGE
+    assert response.json()["errors"][0]["code"] == "market_internal_network_disabled"
+    assert response.json()["errors"][0]["detail"] == SWITCH_OFF_MESSAGE
     assert market_server.requests == []
     assert MarketSource.objects.count() == 0
 
@@ -156,12 +157,8 @@ def test_ca_certificates_without_the_internal_network_are_refused(
         response = _add(superadmin_client, market_key, internal_ca_certificates=COMPANY_CA.pem.decode())
 
     assert response.status_code == 400
-    assert response.json() == {
-        "status_code": 400,
-        "code": "market_internal_ca_refused",
-        "message": CA_REFUSED_MESSAGE,
-        "errors": [{"loc": "internal_ca_certificates", "message": CA_REFUSED_MESSAGE}],
-    }
+    assert error_codes(response.json()) == ["market_internal_ca_refused"]
+    assert attr_details(response.json()) == [{"attr": "internal_ca_certificates", "detail": CA_REFUSED_MESSAGE}]
     assert market_server.requests == []
 
 
@@ -203,7 +200,8 @@ def test_marking_a_source_while_the_server_does_not_allow_it_is_refused_and_chan
     response = _patch(superadmin_client, source_id, {"internal_network": True})
 
     assert response.status_code == 400
-    assert response.json() == {"status_code": 400, "code": "market_internal_network_disabled", "message": SWITCH_OFF_MESSAGE}
+    [error] = response.json()["errors"]
+    assert (error["code"], error["detail"]) == ("market_internal_network_disabled", SWITCH_OFF_MESSAGE)
     assert MarketSource.objects.get(pk=source_id).internal_network is False
     assert not any("internal_network_changed" in line for line in log_messages)
 
@@ -252,8 +250,8 @@ def test_ca_certificates_for_a_source_not_on_the_internal_network_are_refused(su
     response = _patch(superadmin_client, source_id, {"internal_ca_certificates": COMPANY_CA.pem.decode()})
 
     assert response.status_code == 400
-    assert response.json()["code"] == "market_internal_ca_refused"
-    assert response.json()["errors"] == [{"loc": "internal_ca_certificates", "message": CA_REFUSED_MESSAGE}]
+    assert error_codes(response.json()) == ["market_internal_ca_refused"]
+    assert attr_details(response.json()) == [{"attr": "internal_ca_certificates", "detail": CA_REFUSED_MESSAGE}]
     assert MarketSource.objects.get(pk=source_id).internal_ca_certificates is None
 
 
@@ -275,12 +273,9 @@ def test_ca_certificates_are_checked_when_written(superadmin_client, switch_on, 
     response = _patch(superadmin_client, source_id, {"internal_ca_certificates": text})
 
     assert response.status_code == 400
-    body = response.json()
-    assert body["code"] == "market_internal_ca_invalid"
-    [error] = body["errors"]
-    assert error["loc"] == "internal_ca_certificates"
-    assert message in error["message"]
-    assert body["message"] == error["message"]
+    [error] = response.json()["errors"]
+    assert (error["code"], error["attr"]) == ("market_internal_ca_invalid", "internal_ca_certificates")
+    assert message in error["detail"]
     assert MarketSource.objects.get(pk=source_id).internal_ca_certificates is None
 
 

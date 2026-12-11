@@ -53,47 +53,53 @@ def _row(*, response, secret_id):
     return next(row for row in rows if row["id"] == secret_id)
 
 
-def test_list_reports_hidden_when_caller_cannot_read_the_resource(
-    default_org, django_user_model, used_secret
+# The secret is used by one LLM config: readable to an LLM-config reader, hidden
+# (but still counted) for a caller who cannot read LLM configs.
+VISIBILITY = [
+    pytest.param(
+        ResourceType.FLOWS.value,
+        {"readable": 0, "hidden": 1},
+        {"readable_total": 0, "hidden_total": 1, "category_keys": []},
+        id="cannot-read-the-resource",
+    ),
+    pytest.param(
+        ResourceType.LLM_CONFIGS.value,
+        {"readable": 1, "hidden": 0},
+        {"readable_total": 1, "hidden_total": 0, "category_keys": ["llm_configs"]},
+        id="can-read-the-resource",
+    ),
+]
+
+
+@pytest.mark.parametrize("resource_type, usage_count, usage_detail", VISIBILITY)
+def test_usage_reports_only_what_the_caller_may_read(
+    default_org, django_user_model, used_secret, resource_type, usage_count, usage_detail
 ):
     client = _client_reading(
         org=default_org,
         django_user_model=django_user_model,
-        email="flows_only@example.com",
-        resource_types=[ResourceType.FLOWS.value],
+        email=f"reader_{resource_type}@example.com",
+        resource_types=[resource_type],
     )
 
-    response = client.get("/api/secrets/")
+    listed = client.get("/api/secrets/")
+    retrieved = client.get(f"/api/secrets/{used_secret.pk}/")
+    detail = client.get(f"/api/secrets/{used_secret.pk}/usage/").json()
 
-    assert response.status_code == 200
-    assert _row(response=response, secret_id=used_secret.pk)["usage_count"] == {
-        "readable": 0,
-        "hidden": 1,
-    }
-
-
-def test_list_reports_readable_when_caller_can_read_the_resource(
-    default_org, django_user_model, used_secret
-):
-    client = _client_reading(
-        org=default_org,
-        django_user_model=django_user_model,
-        email="llm_reader@example.com",
-        resource_types=[ResourceType.LLM_CONFIGS.value],
-    )
-
-    response = client.get("/api/secrets/")
-
-    assert _row(response=response, secret_id=used_secret.pk)["usage_count"] == {
-        "readable": 1,
-        "hidden": 0,
-    }
+    assert listed.status_code == 200
+    assert _row(response=listed, secret_id=used_secret.pk)["usage_count"] == usage_count
+    assert retrieved.json()["usage_count"] == usage_count
+    assert {
+        "readable_total": detail["readable_total"],
+        "hidden_total": detail["hidden_total"],
+        "category_keys": [category["key"] for category in detail["categories"]],
+    } == usage_detail
 
 
 def test_unused_secret_is_distinguishable_from_fully_hidden(
     default_org, django_user_model, used_secret, unused_secret
 ):
-    """The whole point: 0/0 means unused, 0/1 means used but invisible."""
+    """0/0 means unused, 0/1 means used but invisible."""
     client = _client_reading(
         org=default_org,
         django_user_model=django_user_model,
@@ -107,57 +113,3 @@ def test_unused_secret_is_distinguishable_from_fully_hidden(
         "readable": 0,
         "hidden": 0,
     }
-    assert _row(response=response, secret_id=used_secret.pk)["usage_count"] == {
-        "readable": 0,
-        "hidden": 1,
-    }
-
-
-def test_retrieve_matches_list(default_org, django_user_model, used_secret):
-    client = _client_reading(
-        org=default_org,
-        django_user_model=django_user_model,
-        email="retrieve@example.com",
-        resource_types=[ResourceType.FLOWS.value],
-    )
-
-    listed = _row(response=client.get("/api/secrets/"), secret_id=used_secret.pk)[
-        "usage_count"
-    ]
-    retrieved = client.get(f"/api/secrets/{used_secret.pk}/").json()["usage_count"]
-
-    assert retrieved == listed
-
-
-def test_usage_detail_omits_unreadable_categories_and_reports_hidden_total(
-    default_org, django_user_model, used_secret
-):
-    client = _client_reading(
-        org=default_org,
-        django_user_model=django_user_model,
-        email="detail@example.com",
-        resource_types=[ResourceType.FLOWS.value],
-    )
-
-    body = client.get(f"/api/secrets/{used_secret.pk}/usage/").json()
-
-    assert body["readable_total"] == 0
-    assert body["hidden_total"] == 1
-    assert body["categories"] == []
-
-
-def test_usage_detail_lists_readable_category(
-    default_org, django_user_model, used_secret
-):
-    client = _client_reading(
-        org=default_org,
-        django_user_model=django_user_model,
-        email="detail_ok@example.com",
-        resource_types=[ResourceType.LLM_CONFIGS.value],
-    )
-
-    body = client.get(f"/api/secrets/{used_secret.pk}/usage/").json()
-
-    assert body["readable_total"] == 1
-    assert body["hidden_total"] == 0
-    assert [category["key"] for category in body["categories"]] == ["llm_configs"]

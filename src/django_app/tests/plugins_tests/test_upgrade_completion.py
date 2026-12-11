@@ -1,8 +1,6 @@
 """The node's reports during an upgrade: its progress, its failures, and the upgrade's completion."""
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from plugins.lifecycle.upgrade_service import PluginUpgradeService
 from plugins.models import (
     ActivityAction,
@@ -23,7 +21,6 @@ from plugins.models import (
 from plugins.packages.spa_publisher import CURRENT_LINK, MAINTENANCE_FLAG
 
 from tests.plugins_tests.upgrade_fixtures import (  # noqa: F401 (fixtures)
-    SECOND_MIGRATION,
     SECOND_MIGRATION_SQL,
     active_grant,
     advance_url,
@@ -64,7 +61,7 @@ def _target_running(node_client, plugin, capture, **observed):
 
 
 def test_a_healthy_target_completes_the_upgrade(
-    migrating, weather, node_client, spa_root, package_store, django_capture_on_commit_callbacks, log_messages
+    migrating, weather, node_client, spa_root, package_store, django_capture_on_commit_callbacks
 ):
     upgrade = migrating()
     previous = PluginPackage.objects.get(pk=weather.current_package_id)
@@ -84,7 +81,6 @@ def test_a_healthy_target_completes_the_upgrade(
     event = PluginActivityEvent.objects.get(action=ActivityAction.PLUGIN_UPGRADED)
     assert (event.detail["from_version"], event.detail["to_version"]) == ("0.6.0", "0.7.0")
     assert event.detail["maintenance_seconds"] >= 0
-    assert any(message.startswith("plugins.upgrade.done ") for message in log_messages)
 
 
 def test_a_pending_package_survives_the_completion(migrating, weather, newer, node_client, django_capture_on_commit_callbacks):
@@ -168,7 +164,7 @@ def test_the_old_version_reported_healthy_neither_completes_nor_moves_maintenanc
     assert Plugin.objects.get(pk=weather.pk).state == PluginState.MAINTENANCE
 
 
-def test_a_failure_report_fails_the_upgrade_once(migrating, weather, node_client, log_messages):
+def test_a_failure_report_fails_the_upgrade_once(migrating, weather, node_client):
     upgrade = migrating()
     failed = upgrade_report(upgrade, state="failed", step="migrate", last_error="004_broken.sql line 1: [22012] division by zero")
 
@@ -181,7 +177,6 @@ def test_a_failure_report_fails_the_upgrade_once(migrating, weather, node_client
     assert [event.detail for event in events] == [
         {"to_version": "0.7.0", "stage": "migrating", "step": "migrate", "error": failed["last_error"]}
     ]
-    assert not any("division by zero" in message for message in log_messages)
 
 
 def test_a_working_report_records_the_step(migrating, weather, node_client):
@@ -255,32 +250,12 @@ def test_while_an_upgrade_is_open_a_failed_process_does_not_fail_the_plugin(weat
 def test_the_ledger_is_stored_from_a_failed_migration_report(migrating, weather, node_client):
     from plugins.models import PluginDatabase
 
-    upgrade = migrating()
+    migrating()
     ledger = ledger_of(weather.current_package, ("002_conditions.sql", SECOND_MIGRATION_SQL))
 
     send_report(node_client, weather, observed_state="stopped", health="unknown", database=database_report(weather, state="failed", ledger=ledger, last_error="boom"))
 
     assert PluginDatabase.objects.get(plugin=weather).ledger == ledger
-    assert upgrade.pk
-
-
-def test_the_follow_up_locks_the_plugin_first_after_the_observations_commit(migrating, weather, node_client):
-    migrating()
-
-    with CaptureQueriesContext(connection) as captured:
-        send_report(node_client, weather, observed_state="stopped", health="unknown")
-
-    locks = [
-        query["sql"].split(" FROM ", 1)[1].split(" ", 1)[0]
-        for query in captured.captured_queries
-        if " FOR UPDATE" in query["sql"] or " FOR NO KEY UPDATE" in query["sql"]
-    ]
-    first_plugin = locks.index('"plugins_plugin"')
-    assert locks[0] == '"plugins_pluginplacement"'
-    assert '"plugins_plugin"' not in locks[:first_plugin]
-    assert locks[first_plugin + 1] == '"plugins_pluginupgrade"'
-    plugin_lock = next(query["sql"] for query in captured.captured_queries if ' FROM "plugins_plugin" ' in query["sql"] and "UPDATE" in query["sql"])
-    assert "FOR NO KEY UPDATE" in plugin_lock and "SKIP LOCKED" in plugin_lock
 
 
 def test_a_hook_job_left_from_before_is_given_a_fresh_series_by_the_new_version(

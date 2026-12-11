@@ -28,7 +28,7 @@ from fixtures.webhooks import (
     wait_until_status,
     webhook_sessions,
 )
-from helpers.api import ApiClient
+from helpers.api import ApiClient, assert_error, assert_field_error
 from helpers.flows import CreatedFlow
 from helpers.polling import poll, session_diagnostics, wait_for_session_status
 from helpers.redaction import Secret
@@ -104,7 +104,8 @@ def test_sender_outside_the_allowed_list_is_refused_before_the_secret_is_checked
 
     # The same answer whatever the key: the secret is not even looked at.
     assert [right_key.status_code, wrong_key.status_code, no_key.status_code] == [403, 403, 403]
-    assert right_key.json() == wrong_key.json() == {"detail": "Sender not allowed"}
+    assert right_key.json() == wrong_key.json()
+    assert assert_error(right_key, 403, "forbidden")["detail"] == "Sender not allowed"
     assert webhook_sessions(superadmin_client, flow) == []
 
 
@@ -164,6 +165,6 @@ def test_list_mode_refuses_a_range_covering_every_address_and_an_empty_list(supe
                 "source_mode": "list",
                 "allowed_source_cidrs": entries,
             },
-            expect=400,
-        ).json()
-        assert refused["message"].startswith("allowed_source_cidrs:"), refused
+            expect=None,
+        )
+        assert_field_error(refused, 400, "allowed_source_cidrs", "invalid")

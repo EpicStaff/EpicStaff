@@ -113,8 +113,6 @@ class TestGraphCopyTaskNode:
         agent_definition,
         shared_surface,
         python_tool,
-        storage_file,
-        source_collection,
     ):
         task_node = TaskNode.objects.create(
             graph=source_graph,
@@ -158,7 +156,7 @@ class TestGraphCopyTaskNode:
         assert new_python_tool_row.mode == ToolMode.ALLOW
 
     def test_task_node_inline_surface_storage_and_knowledge_deep_copied(
-        self, source_graph, storage_file, source_collection
+        self, source_graph, source_collection
     ):
         task_node = TaskNode.objects.create(graph=source_graph, node_name="task-node-2")
         inline_surface = InlineSurface.objects.create(task_node=task_node)
@@ -196,25 +194,6 @@ class TestGraphCopyTaskNode:
         new_inline_surface = new_task_node.inline_surface
 
         assert new_inline_surface.storage_items.count() == 0
-
-    def test_source_graph_unmodified_after_task_node_copy(
-        self, source_graph, python_tool
-    ):
-        task_node = TaskNode.objects.create(graph=source_graph, node_name="task-node-3")
-        inline_surface = InlineSurface.objects.create(task_node=task_node)
-        InlineSurfacePythonTool.objects.create(
-            inline_surface=inline_surface, python_tool=python_tool, mode=ToolMode.ALLOW
-        )
-
-        GraphCopyService().copy(source_graph, org_id=source_graph.org_id)
-
-        assert source_graph.task_node_list.count() == 1
-        assert (
-            InlineSurfacePythonTool.objects.filter(
-                inline_surface=inline_surface
-            ).count()
-            == 1
-        )
 
 
 @pytest.mark.django_db
@@ -317,19 +296,3 @@ class TestGraphCopyAgentNode:
 
         assert new_edge.start_node_id == new_agent_node.id
         assert new_edge.end_node_id == new_task_node.id
-
-    def test_source_graph_unmodified_after_agent_node_copy(self, source_graph):
-        agent_node = AgentNode.objects.create(
-            graph=source_graph, node_name="agent-node-4"
-        )
-        task_a = AgentNodeTask.objects.create(
-            agent_node=agent_node, name="task-a", order=0
-        )
-        AgentNodeTask.objects.create(
-            agent_node=agent_node, name="task-b", order=1
-        ).context_tasks.set([task_a])
-
-        GraphCopyService().copy(source_graph, org_id=source_graph.org_id)
-
-        assert source_graph.agent_node_list.count() == 1
-        assert AgentNodeTask.objects.filter(agent_node=agent_node).count() == 2

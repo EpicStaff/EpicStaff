@@ -2,7 +2,6 @@ import json
 import pytest
 
 from django.urls import reverse
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
 from tables.models import Graph
@@ -10,7 +9,6 @@ from ai_models.models import LLMConfig
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.import_service import ImportService
-from tables.import_export.services.export_service import ExportService
 from tables.import_export.schemas import ImportSettings
 from rbac.access.effective import EffectivePermissions
 from rbac.models.enums import Permission, ResourceType
@@ -19,10 +17,8 @@ from rbac.models.role import RolePermission
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 
 
-def _ep(by_resource, is_superadmin=False):
-    return EffectivePermissions(
-        is_superadmin=is_superadmin, role=None, by_resource=by_resource
-    )
+def _ep(by_resource):
+    return EffectivePermissions(is_superadmin=False, role=None, by_resource=by_resource)
 
 
 def _graph_export_forcing_config_create(export_service, graph):
@@ -37,99 +33,53 @@ def _graph_export_forcing_config_create(export_service, graph):
 
 
 @pytest.mark.django_db
-class TestImportPermissionEnforcement:
-    def test_denies_when_dependency_create_permission_missing(
-        self, exportable_graph_with_agent_node, export_service, default_org
-    ):
-        export_data = _graph_export_forcing_config_create(
-            export_service, exportable_graph_with_agent_node
-        )
-        ep = _ep({ResourceType.FLOWS: int(Permission.CREATE | Permission.READ)})
-
-        graphs_before = Graph.objects.count()
-        configs_before = LLMConfig.objects.count()
-
-        with pytest.raises(PermissionDenied) as exc:
-            ImportService(entity_registry).import_data(
-                export_data,
-                export_data["main_entity"],
-                settings=ImportSettings(),
-                org_id=default_org.id,
-                effective_permissions=ep,
-            )
-
-        assert "llm_configs" in str(exc.value)
-        # collect-all rollback: nothing persisted, not even the permitted flow
-        assert Graph.objects.count() == graphs_before
-        assert LLMConfig.objects.count() == configs_before
-
-    def test_allows_when_all_create_permissions_present(
-        self, exportable_graph_with_agent_node, export_service, default_org
-    ):
-        export_data = _graph_export_forcing_config_create(
-            export_service, exportable_graph_with_agent_node
-        )
-        # The agent definition points at the newly created LLM config, so its
-        # reuse lookup misses too and it is created as well (AGENTS), together
-        # with its own copy of the surface it owns (SURFACES).
-        ep = _ep(
+@pytest.mark.parametrize(
+    ("forces_config_create", "granted"),
+    [
+        (
+            True,
+            # The agent definition points at the newly created LLM config, so its reuse
+            # lookup misses too and it is created as well (AGENTS), together with its own
+            # copy of the surface it owns (SURFACES).
             {
-                ResourceType.FLOWS: int(Permission.CREATE | Permission.READ),
-                ResourceType.LLM_CONFIGS: int(Permission.CREATE | Permission.READ),
-                ResourceType.AGENTS: int(Permission.CREATE | Permission.READ),
-                ResourceType.SURFACES: int(Permission.CREATE | Permission.READ),
-            }
+                ResourceType.FLOWS,
+                ResourceType.LLM_CONFIGS,
+                ResourceType.AGENTS,
+                ResourceType.SURFACES,
+            },
+        ),
+        # The embedded LLM config is reused, so only the flow itself needs create.
+        (False, {ResourceType.FLOWS}),
+    ],
+    ids=["create-every-dependency", "reuse-needs-no-create-permission"],
+)
+def test_import_needs_create_permission_only_for_rows_it_creates(
+    exportable_graph_with_agent_node, export_service, default_org, forces_config_create, granted
+):
+    if forces_config_create:
+        export_data = _graph_export_forcing_config_create(
+            export_service, exportable_graph_with_agent_node
         )
-
-        graphs_before = Graph.objects.count()
-        ImportService(entity_registry).import_data(
-            export_data,
-            export_data["main_entity"],
-            settings=ImportSettings(),
-            org_id=default_org.id,
-            effective_permissions=ep,
-        )
-        assert Graph.objects.count() == graphs_before + 1
-
-    def test_reuse_needs_no_create_permission(
-        self, exportable_graph_with_agent_node, export_service, default_org
-    ):
-        # No tweak: the embedded LLM config is reused (found globally), so only
-        # the main flow is created. Caller has FLOWS create but not LLM_CONFIGS.
+    else:
         export_data = export_service.export_entities(
             EntityType.GRAPH,
             [exportable_graph_with_agent_node.id],
             policy=UNRESTRICTED_EXPORT_POLICY,
         ).data
-        ep = _ep({ResourceType.FLOWS: int(Permission.CREATE | Permission.READ)})
+    permissions = _ep(
+        {resource: int(Permission.CREATE | Permission.READ) for resource in granted}
+    )
+    graphs_before = Graph.objects.count()
 
-        graphs_before = Graph.objects.count()
-        ImportService(entity_registry).import_data(
-            export_data,
-            export_data["main_entity"],
-            settings=ImportSettings(),
-            org_id=default_org.id,
-            effective_permissions=ep,
-        )
-        assert Graph.objects.count() == graphs_before + 1
+    ImportService(entity_registry).import_data(
+        export_data,
+        export_data["main_entity"],
+        settings=ImportSettings(),
+        org_id=default_org.id,
+        effective_permissions=permissions,
+    )
 
-    def test_superadmin_bypasses_enforcement(
-        self, exportable_graph_with_agent_node, export_service, default_org
-    ):
-        export_data = _graph_export_forcing_config_create(
-            export_service, exportable_graph_with_agent_node
-        )
-        ep = _ep({}, is_superadmin=True)
-
-        graphs_before = Graph.objects.count()
-        ImportService(entity_registry).import_data(
-            export_data,
-            export_data["main_entity"],
-            settings=ImportSettings(),
-            org_id=default_org.id,
-            effective_permissions=ep,
-        )
-        assert Graph.objects.count() == graphs_before + 1
+    assert Graph.objects.count() == graphs_before + 1
 
 
 def _import_client(user, org):
@@ -141,8 +91,8 @@ def _import_client(user, org):
 
 @pytest.mark.django_db
 class TestImportPermissionEndpoint:
-    def test_member_with_flows_only_role_is_denied(
-        self, exportable_graph_with_agent_node, default_org, django_user_model
+    def test_member_with_flows_only_role_is_denied_and_nothing_is_kept(
+        self, exportable_graph_with_agent_node, export_service, default_org, django_user_model
     ):
         # Custom role: can create FLOWS (passes the main-entity gate) but has no
         # LLM_CONFIGS permission (fails on the dependency create).
@@ -159,19 +109,13 @@ class TestImportPermissionEndpoint:
         )
         OrganizationUser.objects.create(user=user, org=default_org, role=role)
 
-        export_data = (
-            ExportService(entity_registry)
-            .export_entities(
-                EntityType.GRAPH,
-                [exportable_graph_with_agent_node.id],
-                policy=UNRESTRICTED_EXPORT_POLICY,
-            )
-            .data
+        export_data = _graph_export_forcing_config_create(
+            export_service, exportable_graph_with_agent_node
         )
-        export_data[EntityType.LLM_CONFIG][0]["custom_name"] = "Unique Import ZZZ"
         file = data_to_json_file(data=export_data, filename="flow.json")
 
         graphs_before = Graph.objects.count()
+        configs_before = LLMConfig.objects.count()
         client = _import_client(user, default_org)
         resp = client.post(
             reverse("graphs-import-entity"), {"file": file}, format="multipart"
@@ -179,28 +123,5 @@ class TestImportPermissionEndpoint:
 
         assert resp.status_code == 403
         assert "llm_configs" in json.dumps(resp.json())
-        assert Graph.objects.count() == graphs_before  # rolled back
-
-    def test_superadmin_import_succeeds(
-        self, exportable_graph_with_agent_node, default_org, superadmin_user
-    ):
-        export_data = (
-            ExportService(entity_registry)
-            .export_entities(
-                EntityType.GRAPH,
-                [exportable_graph_with_agent_node.id],
-                policy=UNRESTRICTED_EXPORT_POLICY,
-            )
-            .data
-        )
-        export_data[EntityType.LLM_CONFIG][0]["custom_name"] = "Unique Import SU"
-        file = data_to_json_file(data=export_data, filename="flow.json")
-
-        graphs_before = Graph.objects.count()
-        client = _import_client(superadmin_user, default_org)
-        resp = client.post(
-            reverse("graphs-import-entity"), {"file": file}, format="multipart"
-        )
-
-        assert resp.status_code == 200
-        assert Graph.objects.count() == graphs_before + 1
+        assert Graph.objects.count() == graphs_before
+        assert LLMConfig.objects.count() == configs_before

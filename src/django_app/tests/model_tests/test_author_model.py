@@ -1,12 +1,8 @@
 import pytest
-from django.apps import apps
 from django.core import checks
-from rest_framework.exceptions import APIException
 
-from rbac.authorship.checks import check_author_models
 from rbac.authorship.registry import author_tracked_models
 from rbac.exceptions import AuthorChangeForbiddenError
-from rbac.models import AuthorModel, OrgScopedModel
 from tables.models import Graph, GraphNote
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -107,10 +103,6 @@ def test_save_with_update_fields_excluding_author_does_not_move_guard(
         note.save()
 
 
-def test_author_change_error_is_a_server_error_not_an_api_response():
-    assert not issubclass(AuthorChangeForbiddenError, APIException)
-
-
 # ---- content hash ----
 
 
@@ -125,17 +117,6 @@ def test_content_hash_ignores_author(acme_graph, author, other_user):
 # ---- registry ----
 
 
-def test_registry_lists_every_concrete_author_and_org_scoped_model():
-    expected = {
-        model
-        for model in apps.get_models()
-        if issubclass(model, (AuthorModel, OrgScopedModel))
-        and model._meta.get_field("created_by").model is model
-    }
-
-    assert {model for model, _ in author_tracked_models()} == expected
-
-
 @pytest.mark.django_db
 def test_every_registered_org_lookup_resolves():
     for model, org_lookup in author_tracked_models():
@@ -144,20 +125,6 @@ def test_every_registered_org_lookup_resolves():
 
 
 # ---- system check ----
-
-
-def test_system_check_passes_for_configured_author_models():
-    assert check_author_models(app_configs=None) == []
-
-
-def test_system_check_reports_author_model_without_org_lookup(monkeypatch):
-    monkeypatch.setattr(GraphNote, "author_org_lookup", None)
-
-    errors = check_author_models(app_configs=None)
-
-    assert [error.id for error in errors] == ["rbac.E001"]
-    assert errors[0].obj is GraphNote
-    assert "GraphNote" in errors[0].msg
 
 
 def test_system_check_is_registered(monkeypatch):

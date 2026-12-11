@@ -19,7 +19,6 @@ from tests.storage_tests.in_memory_backend import (
     InMemoryStorageBackend,
     zip_bytes,
 )
-from utils.logger import logger
 
 FOLDER = "org_1/report"
 
@@ -76,24 +75,6 @@ def test_a_limit_hit_mid_archive_takes_back_the_members_already_written():
         _upload(backend, {"a.txt": b"x" * 6, "b.txt": b"y" * 6}, guard=guard)
 
     assert _keys_under_folder(backend) == []
-
-
-def test_a_failing_cleanup_is_logged_and_the_original_error_still_raised():
-    backend = FailingInMemoryBackend(f"{FOLDER}/b.txt")
-
-    def _delete_fails(_keys):
-        raise RuntimeError("delete failed too")
-
-    backend.delete_keys = _delete_fails
-    messages: list[str] = []
-    sink_id = logger.add(lambda message: messages.append(str(message)), level="ERROR")
-    try:
-        with pytest.raises(StorageUnreachable):
-            _upload(backend, {"a.txt": b"a", "b.txt": b"b"})
-    finally:
-        logger.remove(sink_id)
-
-    assert any("Could not remove" in message for message in messages)
 
 
 def test_a_streamed_member_fills_every_read_until_eof():

@@ -5,6 +5,7 @@ import pytest
 from django.db import connection
 from psycopg_pool import PoolTimeout
 
+from tests.error_envelope import error_codes
 from utils.exception_handler import custom_exception_handler
 
 POOL_TIMEOUT_TEXT = "couldn't get a connection after 10.00 sec"
@@ -31,11 +32,7 @@ def test_pool_timeout_renders_as_503_with_retry_after(exc):
 
     assert response.status_code == 503
     assert response["Retry-After"] == "5"
-    assert response.data == {
-        "status_code": 503,
-        "code": "database_pool_exhausted",
-        "message": "The server is busy. Please retry shortly.",
-    }
+    assert error_codes(response.data) == ["database_pool_exhausted"]
 
 
 def test_other_operational_error_stays_the_generic_500(monkeypatch):

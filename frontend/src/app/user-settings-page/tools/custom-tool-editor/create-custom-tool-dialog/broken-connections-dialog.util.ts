@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ConfirmationDialogData } from '@shared/components';
-import { escapeHtml } from '@shared/utils';
+import { escapeHtml, extractErrorCode, extractErrorContext } from '@shared/utils';
 
 /** A surface connection of the tool that an update would leave without a required setting, as the backend lists it. */
 export interface BrokenToolConnection {
@@ -16,11 +16,9 @@ const BROKEN_CONNECTIONS_ERROR_CODE = 'tool_update_breaks_connections';
 
 /** The connections a refused tool update would break, or null when the error is something else. */
 export function brokenConnectionsOf(error: HttpErrorResponse): BrokenToolConnection[] | null {
-    const body: unknown = error.error;
-    if (error.status !== 409 || typeof body !== 'object' || body === null) return null;
-    const { code, broken_connections } = body as { code?: unknown; broken_connections?: unknown };
-    if (code !== BROKEN_CONNECTIONS_ERROR_CODE || !Array.isArray(broken_connections)) return null;
-    return broken_connections as BrokenToolConnection[];
+    if (error.status !== 409 || extractErrorCode(error) !== BROKEN_CONNECTIONS_ERROR_CODE) return null;
+    const brokenConnections = extractErrorContext(error)?.['broken_connections'];
+    return Array.isArray(brokenConnections) ? (brokenConnections as BrokenToolConnection[]) : null;
 }
 
 /** Asks whether to save a tool update that leaves the listed connections without a required setting. */

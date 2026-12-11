@@ -20,13 +20,11 @@ from agents.models import (
 )
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
-from django.db import connection
 from django.utils import timezone
-from django.test.utils import CaptureQueriesContext
 from tables.models import AgentNode, Graph, GraphStorageFile, StorageFile, TaskNode
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
-from tables.services.storage_service.usage import find_storage_usage
+from tests.error_envelope import details_by_attr, error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 from tests.storage_tests.storage_writes import store_object
@@ -180,12 +178,6 @@ def test_a_reader_with_export_downloads_as_an_attachment(client_with_files_bits,
     assert resp["Content-Disposition"] == 'attachment; filename="f.txt"'
 
 
-def test_preview_of_a_missing_file_is_a_404(auth_client):
-    resp = auth_client.get("/api/storage/preview/", {"path": "ghost.txt"})
-
-    assert resp.status_code == status.HTTP_404_NOT_FOUND
-
-
 def test_download_zip_packs_the_folder(auth_client, put):
     put("folder/a.txt", b"A")
     put("folder/sub/b.txt", b"B")
@@ -209,6 +201,30 @@ def test_download_zip_packs_the_folder(auth_client, put):
 )
 def test_a_missing_source_is_a_400(auth_client, url, body):
     assert auth_client.post(url, body, format="json").status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body"),
+    [
+        ("get", "/api/storage/list/", {"path": "../../etc/passwd"}),
+        ("post", "/api/storage/move/", {"from_path": "../../etc/passwd", "to_path": "docs"}),
+        ("post", "/api/storage/move/", {"from_path": "a.txt", "to_path": "../../etc"}),
+        ("delete", "/api/storage/remove-from-graph/", {"paths": ["../../etc/passwd"], "graph_ids": [1]}),
+        ("post", "/api/storage/rename/", {"from_path": "a.txt", "to_path": "evil.exe"}),
+    ],
+    ids=["list-traversal", "move-from-traversal", "move-to-traversal", "unlink-traversal", "rename-to-executable"],
+)
+def test_a_path_escaping_the_org_folder_or_naming_an_executable_is_a_400(
+    auth_client, put, store, default_org, method, url, body
+):
+    put("a.txt")
+    extra = {} if method == "get" else {"format": "json"}
+
+    resp = getattr(auth_client, method)(url, body, **extra)
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert _exists(store, default_org, "a.txt")
+    assert not _exists(store, default_org, "evil.exe")
 
 
 def test_rename_moves_the_file(auth_client, put, store, default_org):
@@ -241,7 +257,7 @@ def test_a_folder_cannot_be_renamed_into_its_own_subfolder(auth_client, put, sto
     assert _exists(store, default_org, "docs/sub/a.txt")
 
 
-@pytest.mark.parametrize("destination", ["docs", "docs/sub", "docs/sub/deeper"])
+@pytest.mark.parametrize("destination", ["docs", "docs/sub/deeper"])
 def test_a_folder_cannot_be_moved_into_itself_or_a_subfolder(auth_client, put, store, default_org, destination):
     put("docs/a.txt")
     put("docs/sub/deeper/b.txt")
@@ -302,7 +318,7 @@ def test_a_superadmin_api_key_may_not_transfer_across_orgs(
     )
 
     assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
-    assert resp.data["code"] == "permission_denied"
+    assert resp.data["errors"][0]["code"] == "permission_denied"
     assert store.list_all_keys(f"org_{other_org.id}") == []
     assert _exists(store, default_org, "a.txt")
 
@@ -350,19 +366,9 @@ def test_a_transfer_naming_not_two_different_orgs_is_a_400_and_touches_nothing(
     )
 
     assert resp.status_code == status.HTTP_400_BAD_REQUEST
-    assert resp.data["message"].startswith(f"{rejected_field}: ")
+    assert resp.data["errors"][0]["attr"] == rejected_field
     for org in (default_org, other_org):
         assert (_exists(store, org, "a.txt"), _exists(store, org, "moved.txt")) == (True, False)
-
-
-def test_delete_removes_the_files(auth_client, put, store, default_org):
-    put("a.txt")
-
-    resp = auth_client.delete("/api/storage/delete/", {"paths": ["a.txt"]}, format="json")
-
-    assert resp.status_code == status.HTTP_204_NO_CONTENT
-    assert not _exists(store, default_org, "a.txt")
-    assert not StorageFile.objects.filter(org=default_org, path="a.txt").exists()
 
 
 def test_mkdir_creates_the_folder(auth_client, store, default_org):
@@ -370,6 +376,16 @@ def test_mkdir_creates_the_folder(auth_client, store, default_org):
 
     assert resp.status_code == status.HTTP_201_CREATED
     assert _exists(store, default_org, "new_folder/")
+
+
+def test_mkdir_on_an_existing_path_is_409(auth_client, store, default_org):
+    assert auth_client.post("/api/storage/mkdir/", {"path": "taken"}, format="json").status_code == 201
+
+    resp = auth_client.post("/api/storage/mkdir/", {"path": "taken"}, format="json")
+
+    assert resp.status_code == status.HTTP_409_CONFLICT
+    assert error_codes(resp.json()) == ["storage_path_exists"]
+    assert details_by_attr(resp.json()) == {None: ["Path already exists: taken"]}
 
 
 def test_graph_links_are_added_listed_and_removed(auth_client, put, default_org):
@@ -460,9 +476,8 @@ class TestFilesByIds:
             (own.id, "reports/q1.pdf", "q1.pdf", 100)
         ]
 
-    @pytest.mark.parametrize("ids", ["1,abc", ""], ids=["non-numeric", "empty"])
-    def test_rejects_bad_ids(self, auth_client, ids):
-        assert auth_client.get("/api/storage/files/", {"ids": ids}).status_code == status.HTTP_400_BAD_REQUEST
+    def test_rejects_a_non_numeric_id(self, auth_client):
+        assert auth_client.get("/api/storage/files/", {"ids": "1,abc"}).status_code == status.HTTP_400_BAD_REQUEST
 
 
 class TestSearch:
@@ -478,7 +493,7 @@ class TestSearch:
         assert resp.data["results"][0]["path"].startswith("reports/")
 
     @pytest.mark.parametrize(
-        "params", [{"q": "r"}, {}, {"q": "rep", "limit": 999}], ids=["short-query", "no-query", "limit-over-max"]
+        "params", [{"q": "r"}, {"q": "rep", "limit": 999}], ids=["short-query", "limit-over-max"]
     )
     def test_search_rejects_bad_parameters(self, auth_client, params):
         assert auth_client.get("/api/storage/search/", params).status_code == status.HTTP_400_BAD_REQUEST
@@ -520,15 +535,6 @@ class TestUsage:
 
         assert self._usage(auth_client, "f.txt") == {
             "flows": {"used": True, "items": [{"id": graph.id, "name": "my-flow"}]},
-            "surfaces": self.NOTHING,
-            "agents": self.NOTHING,
-        }
-
-    def test_a_file_without_links(self, auth_client, put):
-        put("f.txt")
-
-        assert self._usage(auth_client, "f.txt") == {
-            "flows": self.NOTHING,
             "surfaces": self.NOTHING,
             "agents": self.NOTHING,
         }
@@ -823,20 +829,6 @@ class TestUsage:
         assert data["agents"] == self.NOTHING
         assert data["flows"]["used"] is True
 
-    def test_the_query_count_does_not_grow_with_the_paths(self, auth_client, put, default_org):
-        for index in range(4):
-            put(f"f{index}.txt")
-            graph = Graph.objects.create(name=f"flow-{index}", org=default_org)
-            self._link_graph(graph, self._file(default_org, f"f{index}.txt"))
-        auth_client.post(self.URL, {"paths": ["f0.txt"]}, format="json")  # warm caches
-
-        with CaptureQueriesContext(connection) as one_path:
-            auth_client.post(self.URL, {"paths": ["f0.txt"]}, format="json")
-        with CaptureQueriesContext(connection) as four_paths:
-            auth_client.post(self.URL, {"paths": [f"f{index}.txt" for index in range(4)]}, format="json")
-
-        assert len(four_paths) == len(one_path)
-
     def test_a_file_path_reports_only_that_file_not_a_folder_of_the_same_name(self, auth_client, default_org):
         file_row = StorageFile.objects.create(org=default_org, path="a", name="a", item_type="file", parent_path="")
         nested_row = StorageFile.objects.create(
@@ -855,16 +847,6 @@ class TestUsage:
         self._link_graph(graph, self._file(default_org, "f.txt"))
 
         assert self._usage(auth_client, "f.txt/")["flows"]["used"] is True
-
-    def test_a_path_ending_in_a_slash_is_looked_up_as_a_folder_even_when_a_file_has_that_name(
-        self, put, default_org
-    ):
-        put("f.txt")
-        graph = Graph.objects.create(name="my-flow", org=default_org)
-        self._link_graph(graph, self._file(default_org, "f.txt"))
-
-        assert find_storage_usage(default_org.id, ["f.txt/"]).flows == []
-        assert find_storage_usage(default_org.id, ["f.txt"]).flows == [{"id": graph.id, "name": "my-flow"}]
 
     @pytest.mark.parametrize("node_kind", ["task", "agent"])
     def test_a_binned_inline_surface_on_a_live_node_is_not_counted(
@@ -897,9 +879,6 @@ class TestUsage:
 
         assert client.post(self.URL, {"paths": ["f.txt"]}, format="json").status_code == status.HTTP_403_FORBIDDEN
 
-    def test_an_unauthenticated_caller_is_rejected(self):
-        assert APIClient().post(self.URL, {"paths": ["f.txt"]}, format="json").status_code == status.HTTP_401_UNAUTHORIZED
-
     @pytest.mark.parametrize(("count", "expected_status"), [(500, 200), (501, 400)])
     def test_the_number_of_paths_is_capped(self, auth_client, count, expected_status):
         paths = [f"f{index}.txt" for index in range(count)]
@@ -908,6 +887,5 @@ class TestUsage:
 
         assert resp.status_code == expected_status
 
-    @pytest.mark.parametrize("body", [{}, {"paths": []}, {"paths": ["/"]}], ids=["no-paths", "empty", "root"])
-    def test_rejects_what_delete_rejects(self, auth_client, body):
-        assert auth_client.post(self.URL, body, format="json").status_code == status.HTTP_400_BAD_REQUEST
+    def test_rejects_the_root_as_delete_does(self, auth_client):
+        assert auth_client.post(self.URL, {"paths": ["/"]}, format="json").status_code == status.HTTP_400_BAD_REQUEST

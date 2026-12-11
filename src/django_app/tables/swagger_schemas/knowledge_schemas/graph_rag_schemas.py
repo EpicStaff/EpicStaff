@@ -2,7 +2,7 @@ from drf_spectacular.utils import OpenApiResponse
 from tables.clients.errors import KnowledgeGraphNotIndexedError
 
 # Upstream errors reach the browser through utils/exception_handler.py as
-# {status_code, code, message}.
+# the error envelope {type, errors: [{code, detail, attr, context}]}.
 GRAPH_INDEX_READ_RESPONSES = {
     200: OpenApiResponse(description="Data read from the graph index output"),
     400: OpenApiResponse(description="Invalid query parameter or unsupported table"),

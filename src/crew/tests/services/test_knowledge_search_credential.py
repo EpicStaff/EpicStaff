@@ -62,7 +62,11 @@ def test_extra_headers_and_connections_reach_the_client():
         rag_embedder_parameters={"dimensions": 256},
         rag_llm_connection={"aws_region_name": "eu-west-1"},
         rag_llm_parameters={"temperature": 0.1},
+        rag_embedder_main_secret_argument="oci_key",
+        rag_llm_main_secret_argument="oci_key",
     )
+    assert kwargs["embedding_main_secret_argument"] == "oci_key"
+    assert kwargs["llm_main_secret_argument"] == "oci_key"
     assert kwargs["embedding_extra_headers"] == {"X-Emb": "emb-resolved"}
     assert kwargs["llm_extra_headers"] == {"X-Llm": "llm-resolved"}
     assert kwargs["embedding_connection"] == {"api_base": "http://emb-gateway/v1"}

@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from fixtures.llm import MOCK_LLM_BASE_URL_IN_STACK
-from helpers.api import ApiClient, assert_error, page_results
+from helpers.api import ApiClient, assert_error, assert_field_error, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.model_catalog import EMBEDDING_KIND, LLM_KIND, catalog_models
 
@@ -45,14 +45,12 @@ def test_embedding_providers_differ_from_llm_providers(user_client: ApiClient) -
 
 def test_provider_list_rejects_an_unknown_kind(user_client: ApiClient) -> None:
     response = user_client.get("/api/ai-models/providers/", params={"kind": "banana"}, expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "kind" in envelope["message"]
+    assert_field_error(response, 400, "kind", "invalid_choice")
 
 
 def test_models_list_requires_a_provider(user_client: ApiClient) -> None:
     response = user_client.get("/api/ai-models/models/", params={"kind": LLM_KIND}, expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "provider" in envelope["message"]
+    assert_field_error(response, 400, "provider", "required")
 
 
 def test_provider_rows_list_openai(user_client: ApiClient, openai_provider_id: int) -> None:
@@ -174,7 +172,7 @@ def test_custom_llm_model_name_is_unique_per_provider(user_client: ApiClient, op
     duplicate = user_client.post(
         "/api/llm-models/", json={"name": model["name"], "llm_provider": openai_provider_id}, expect=None
     )
-    assert_error(duplicate, 400, "invalid")
+    assert_error(duplicate, 400, "unique")
 
 
 def test_custom_llm_model_refuses_the_removed_connection_fields(
@@ -189,8 +187,7 @@ def test_custom_llm_model_refuses_the_removed_connection_fields(
         },
         expect=None,
     )
-    envelope = assert_error(refused, 400, "invalid")
-    assert "base_url" in envelope["message"]
+    assert_field_error(refused, 400, "base_url", "invalid")
 
 
 def test_custom_llm_model_is_renamed(user_client: ApiClient, openai_provider_id: int) -> None:
@@ -227,8 +224,8 @@ def test_custom_llm_model_in_use_is_not_deleted(
     ).json()
     # ai_models/views/model_view_sets.py: RestrictedError -> InUseRestrictedError (403).
     refused = superadmin_client.delete(f"/api/llm-models/{model['id']}/", expect=None)
-    envelope = assert_error(refused, 403, "in_use_restricted")
-    assert config["custom_name"] in envelope["message"]
+    error = assert_error(refused, 403, "in_use_restricted")
+    assert config["custom_name"] in error["detail"]
     superadmin_client.delete(f"/api/llm-configs/{config['id']}/", expect=204)
     superadmin_client.delete(f"/api/llm-models/{model['id']}/", expect=204)
 
@@ -261,8 +258,7 @@ def test_other_organization_cannot_point_a_config_at_the_custom_llm_model(
         expect=None,
     )
     # OrgVisiblePrimaryKeyRelatedField: another organization's row is rejected like a missing pk.
-    envelope = assert_error(refused, 400, "invalid")
-    assert "model" in envelope["message"]
+    assert_field_error(refused, 400, "model", "does_not_exist")
 
 
 # Custom embedding models
@@ -294,7 +290,7 @@ def test_custom_embedding_model_lifecycle(
     duplicate = user_client.post(
         "/api/embedding-models/", json={"name": new_name, "embedding_provider": openai_provider_id}, expect=None
     )
-    assert_error(duplicate, 400, "invalid")
+    assert_error(duplicate, 400, "unique")
 
     superadmin_client.delete(f"/api/embedding-models/{model['id']}/", expect=204)
     assert_error(user_client.get(f"/api/embedding-models/{model['id']}/", expect=None), 404, "not_found")

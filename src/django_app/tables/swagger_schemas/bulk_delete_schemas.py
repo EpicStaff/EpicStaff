@@ -7,7 +7,7 @@ from tables.serializers.serializers import (
     BulkDeleteRequestSerializer,
     BulkDeleteResultSerializer,
 )
-from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
+from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE, error_example
 
 CROSS_ORG_CASCADE_409_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.STR,
@@ -19,14 +19,12 @@ CROSS_ORG_CASCADE_409_RESPONSE = OpenApiResponse(
     examples=[
         OpenApiExample(
             "Cross-org cascade",
-            value={
-                "status_code": 409,
-                "code": "cross_org_cascade",
-                "message": (
-                    "This item is linked to data it can't be deleted with. "
-                    "Nothing was deleted. Contact an administrator."
-                ),
-            },
+            value=error_example(
+                "cross_org_cascade",
+                "This item is linked to data it can't be deleted with. "
+                "Nothing was deleted. Contact an administrator.",
+                status_code=409,
+            ),
             response_only=True,
             status_codes=["409"],
         ),

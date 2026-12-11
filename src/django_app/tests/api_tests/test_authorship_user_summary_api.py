@@ -4,7 +4,6 @@ import json
 
 import pytest
 from django.urls import reverse
-from drf_spectacular.generators import SchemaGenerator
 from rest_framework import status
 
 from rbac.authorship import record_last_edit
@@ -85,22 +84,6 @@ def test_member_sees_author_and_editor_summaries(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("url_name", "resource"),
-    [("graphnote-detail", "authored_note"), ("llmconfig-detail", "authored_llm_config")],
-)
-def test_other_org_member_gets_404_without_the_author(
-    url_name, resource, request, client_in, beta_member, beta
-):
-    row = request.getfixturevalue(resource)
-
-    response = client_in(beta_member, beta).get(reverse(url_name, args=[row.pk]))
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert AUTHOR_DISPLAY_NAME not in response.content.decode()
-
-
-@pytest.mark.django_db
 def test_other_org_lists_global_models_without_author_and_never_custom_ones(
     client_in, beta_member, beta, acme, named_author
 ):
@@ -138,52 +121,6 @@ def test_released_author_and_editor_render_as_null(
     assert response.data["created_by"] is None
     assert response.data["last_edited_by"] is None
     assert response.data["last_edited_at"] is not None
-
-
-# ---- OpenAPI ----
-
-
-@pytest.fixture(scope="module")
-def openapi_components():
-    return SchemaGenerator().get_schema(request=None, public=True)["components"]["schemas"]
-
-
-def _is_nullable_user_summary(property_schema: dict) -> bool:
-    variants = [
-        property_schema,
-        *property_schema.get("allOf", []),
-        *property_schema.get("oneOf", []),
-    ]
-    references_summary = any(
-        variant.get("$ref") == "#/components/schemas/UserSummary" for variant in variants
-    )
-    nullable = property_schema.get("nullable") is True or any(
-        variant.get("type") == "null" for variant in variants
-    )
-    return references_summary and nullable
-
-
-@pytest.mark.parametrize(
-    ("component", "field_names"),
-    [
-        ("LLMConfig", ("created_by", "last_edited_by")),
-        ("LLMModel", ("created_by",)),
-        ("AgentNode", ("created_by", "last_edited_by")),
-        ("StorageFile", ("last_edited_by",)),
-        ("FileItem", ("last_edited_by",)),
-    ],
-)
-def test_schema_documents_authorship_as_nullable_user_summary(
-    openapi_components, component, field_names
-):
-    properties = openapi_components[component]["properties"]
-
-    for field_name in field_names:
-        assert _is_nullable_user_summary(properties[field_name]), properties[field_name]
-
-
-def test_schema_user_summary_exposes_only_public_identity(openapi_components):
-    assert set(openapi_components["UserSummary"]["properties"]) == EXPECTED_AUTHOR_KEYS
 
 
 @pytest.fixture

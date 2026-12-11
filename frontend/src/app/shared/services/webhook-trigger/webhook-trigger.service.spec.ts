@@ -122,12 +122,13 @@ describe('WebhookTriggerService', () => {
         service.changed$.subscribe(() => notices++);
 
         act();
-        httpMock
-            .expectOne(url)
-            .flush(
-                { status_code: 403, code: 'permission_denied', message: 'Forbidden.' },
-                { status: 403, statusText: 'Forbidden' }
-            );
+        httpMock.expectOne(url).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'permission_denied', detail: 'Forbidden.', attr: null, context: null }],
+            },
+            { status: 403, statusText: 'Forbidden' }
+        );
         expect(notices).toBe(0);
 
         act();

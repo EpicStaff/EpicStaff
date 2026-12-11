@@ -7,22 +7,16 @@ OMITTED = object()
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("create_method", ["create_user", "create_superuser"])
 @pytest.mark.parametrize(
-    ("email", "display_name", "expected"),
+    ("create_method", "email", "display_name", "expected"),
     [
-        ("john.smith@acme.com", OMITTED, "John Smith"),
-        ("mary_ann@acme.com", None, "Mary Ann"),
-        ("mary_ann@acme.com", "", "Mary Ann"),
-        ("mary_ann@acme.com", "   ", "Mary Ann"),
-        ("mary_ann@acme.com", "\t\n", "Mary Ann"),
-        ("john.smith@acme.com", "Jane", "Jane"),
+        ("create_user", "John.Smith@ACME.COM", OMITTED, "John Smith"),
+        ("create_user", "mary_ann@acme.com", "\t\n", "Mary Ann"),
         # An explicit name is stored exactly as given.
-        ("john.smith@acme.com", "  Jane  ", "  Jane  "),
-        # Derived after the email's domain is normalised.
-        ("John.Smith@ACME.COM", OMITTED, "John Smith"),
+        ("create_user", "john.smith@acme.com", "  Jane  ", "  Jane  "),
+        ("create_superuser", "mary_ann@acme.com", None, "Mary Ann"),
     ],
-    ids=["omitted", "none", "empty", "spaces", "whitespace", "explicit", "explicit-untrimmed", "mixed-case-email"],
+    ids=["omitted", "blank", "explicit-untrimmed", "superuser"],
 )
 def test_a_missing_display_name_is_derived_from_the_email(create_method, email, display_name, expected):
     extra = {} if display_name is OMITTED else {"display_name": display_name}

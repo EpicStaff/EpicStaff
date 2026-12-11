@@ -73,7 +73,7 @@ def test_existing_triggers_live_and_binned_get_distinct_ids_and_keep_the_old_url
 
 
 @pytest.mark.django_db(transaction=True)
-def test_reversing_is_refused_by_name_while_two_organizations_share_a_live_path():
+def test_reversing_is_refused_naming_the_shared_paths_while_two_organizations_share_a_live_path():
     try:
         new_apps = _migrate(AFTER)
         organization_model = new_apps.get_model("rbac", "Organization")
@@ -85,7 +85,7 @@ def test_reversing_is_refused_by_name_while_two_organizations_share_a_live_path(
             trigger_model._base_manager.create(org=org, path="invoices")
         trigger_model._base_manager.create(org=first_org, path="refunds")
 
-        with pytest.raises(IrreversibleError, match=r"paths.*: invoices, orders\. Rename"):
+        with pytest.raises(IrreversibleError, match=r": invoices, orders\."):
             _migrate(BEFORE)
 
         columns = _columns("tables_webhooktrigger")

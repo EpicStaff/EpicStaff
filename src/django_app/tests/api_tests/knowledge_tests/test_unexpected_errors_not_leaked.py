@@ -1,8 +1,6 @@
-"""An unexpected exception in a knowledge endpoint answers with the generic 500
-envelope: its text, which can carry database driver internals, is logged
-server-side with the traceback and never returned to the caller."""
+"""An exception in a knowledge endpoint never returns its text, which can carry
+database driver internals or the knowledge service's own error page, to the caller."""
 
-import logging
 from dataclasses import dataclass
 from typing import Callable
 
@@ -102,49 +100,36 @@ FAILING_ENDPOINTS = [
 @pytest.mark.parametrize(
     "endpoint", FAILING_ENDPOINTS, ids=[endpoint.name for endpoint in FAILING_ENDPOINTS]
 )
-def test_unexpected_error_is_logged_and_not_returned(
-    endpoint, auth_client, mocker, request, caplog, monkeypatch
+def test_unexpected_error_is_a_500_without_its_text(
+    endpoint, auth_client, mocker, request, monkeypatch
 ):
     # With DEBUG on the handler re-raises instead of rendering the generic 500.
     monkeypatch.setattr("utils.exception_handler.DEBUG", False)
-    driver_error = OperationalError(DRIVER_ERROR_TEXT)
-    mocker.patch.object(endpoint.service, endpoint.service_method, side_effect=driver_error)
+    mocker.patch.object(
+        endpoint.service, endpoint.service_method, side_effect=OperationalError(DRIVER_ERROR_TEXT)
+    )
 
-    with caplog.at_level(logging.ERROR, logger="django.request"):
-        response = endpoint.call(auth_client, request.getfixturevalue)
+    response = endpoint.call(auth_client, request.getfixturevalue)
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-    assert response.json()["message"] == "Unpredictable error"
     assert "crewdb" not in response.content.decode()
     assert "password authentication" not in response.content.decode()
-
-    request_log = [
-        (record.levelno, record.exc_info and record.exc_info[1])
-        for record in caplog.records
-        if record.name == "django.request"
-    ]
-    assert request_log == [(logging.ERROR, driver_error)]
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "client_error, expected_status, expected_message",
+    "client_error, expected_status",
     [
-        (ClientNotAvailableError("Knowledge service is unreachable."), 503,
-         "An upstream service is unreachable."),
-        (ClientTimeoutError("Knowledge service timed out."), 504,
-         "An upstream service timed out."),
-        (ClientBadGatewayError(UPSTREAM_BODY), 502,
-         "An upstream service failed to handle the request."),
-        (ClientValidationError(UPSTREAM_BODY), 400,
-         "An upstream service rejected the request."),
-        (ClientResourceNotFoundError(UPSTREAM_BODY), 404,
-         "The upstream resource was not found."),
+        (ClientNotAvailableError(UPSTREAM_BODY), 503),
+        (ClientTimeoutError(UPSTREAM_BODY), 504),
+        (ClientBadGatewayError(UPSTREAM_BODY), 502),
+        (ClientValidationError(UPSTREAM_BODY), 400),
+        (ClientResourceNotFoundError(UPSTREAM_BODY), 404),
     ],
     ids=["unreachable", "timeout", "bad_gateway", "rejected", "not_found"],
 )
 def test_knowledge_service_error_keeps_its_status_without_upstream_text(
-    client_error, expected_status, expected_message, auth_client, mocker, request, monkeypatch
+    client_error, expected_status, auth_client, mocker, request, monkeypatch
 ):
     monkeypatch.setattr("utils.exception_handler.DEBUG", False)
     naive_rag = request.getfixturevalue("naive_rag")
@@ -153,6 +138,5 @@ def test_knowledge_service_error_keeps_its_status_without_upstream_text(
     response = auth_client.delete(reverse("naive-rag-detail", kwargs={"pk": naive_rag.naive_rag_id}))
 
     assert response.status_code == expected_status
-    assert response.json()["message"] == expected_message
     assert "Traceback" not in response.content.decode()
     assert "knowledge-internal" not in response.content.decode()

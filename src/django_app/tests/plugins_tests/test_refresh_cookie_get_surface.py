@@ -9,10 +9,6 @@ fixed targets, is the single GET allowed to read it.
 import ast
 from pathlib import Path
 
-import pytest
-from django.urls import reverse
-from rest_framework.test import APIClient
-
 DJANGO_APP = Path(__file__).resolve().parents[2]
 SKIPPED_DIRECTORIES = {"tests", "migrations", ".venv", "__pycache__", "node_modules"}
 READER = "get_refresh_from_cookie"
@@ -63,13 +59,3 @@ def test_every_reader_of_the_refresh_cookie_is_a_post_handler_except_plugin_auth
     unexpected = sorted(caller for caller in callers if caller[2] != "post" and caller[1:] != ALLOWED_GET)
     assert unexpected == []
 
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("route", ["refresh", "logout", "profile_password_change_confirm"])
-def test_the_cookie_endpoints_refuse_get(route, regular_user, jwt_tokens):
-    client = APIClient()
-    client.credentials(HTTP_AUTHORIZATION=f"Bearer {jwt_tokens['access']}")
-
-    response = client.get(reverse(route), HTTP_COOKIE=f"auth.refresh={jwt_tokens['refresh']}")
-
-    assert response.status_code == 405

@@ -14,35 +14,22 @@ class _Apps:
 
 
 @pytest.mark.django_db
-def test_extra_filter_backfills_only_matching_rows():
+@pytest.mark.parametrize(
+    ("extra_filter", "builtin_stamped"),
+    [({"is_custom": True}, False), (None, True)],
+)
+def test_backfill_stamps_the_default_org_on_the_rows_the_filter_selects(
+    extra_filter, builtin_stamped
+):
     org = Organization.objects.create(name="Default Organization")
     provider = Provider.objects.create(name="prov-x")
-    custom = LLMModel.objects.create(
-        name="custom-1", llm_provider=provider, is_custom=True
-    )
-    builtin = LLMModel.objects.create(
-        name="builtin-1", llm_provider=provider, is_custom=False
-    )
+    custom = LLMModel.objects.create(name="custom-1", llm_provider=provider, is_custom=True)
+    builtin = LLMModel.objects.create(name="builtin-1", llm_provider=provider, is_custom=False)
 
-    assign_default_org(
-        _Apps(), "tables.LLMModel", org, extra_filter={"is_custom": True}
-    )
+    kwargs = {} if extra_filter is None else {"extra_filter": extra_filter}
+    assign_default_org(_Apps(), "tables.LLMModel", org, **kwargs)
 
     custom.refresh_from_db()
     builtin.refresh_from_db()
-    assert custom.org_id == org.id  # custom row stamped
-    assert builtin.org_id is None  # built-in left global
-
-
-@pytest.mark.django_db
-def test_no_extra_filter_backfills_all_null_rows():
-    org = Organization.objects.create(name="Default Organization")
-    provider = Provider.objects.create(name="prov-y")
-    a = LLMModel.objects.create(name="a", llm_provider=provider, is_custom=True)
-    b = LLMModel.objects.create(name="b", llm_provider=provider, is_custom=False)
-
-    assign_default_org(_Apps(), "tables.LLMModel", org)
-
-    a.refresh_from_db()
-    b.refresh_from_db()
-    assert a.org_id == org.id and b.org_id == org.id
+    assert custom.org_id == org.id
+    assert builtin.org_id == (org.id if builtin_stamped else None)

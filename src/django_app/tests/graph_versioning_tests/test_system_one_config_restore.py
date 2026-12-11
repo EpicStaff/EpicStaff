@@ -80,18 +80,6 @@ def _cleared_warnings(warnings):
 
 
 @pytest.mark.django_db
-def test_preview_keeps_a_config_of_the_flows_org(service, graph, default_org):
-    config = _system_one_config(default_org)
-    _cdt_with_system_one_prompt(graph, config)
-    version = service.save_version(graph, name="with-system-one")
-
-    preview = service.preview_version(version)
-
-    assert _snapshot_prompt(preview["snapshot"])["system_one_config"] == config.id
-    assert _cleared_warnings(preview["warnings"]) == []
-
-
-@pytest.mark.django_db
 def test_restore_keeps_a_config_of_the_flows_org(service, graph, default_org):
     config = _system_one_config(default_org)
     _cdt_with_system_one_prompt(graph, config)

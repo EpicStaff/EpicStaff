@@ -112,51 +112,49 @@ def test_telegram_trigger_merges_org_and_keeps_payload(default_org, monkeypatch)
     assert session.variables.get("telegram_payload") == {"m": 1}
 
 
-@pytest.mark.django_db
-def test_telegram_trigger_payload_sets_org_path_declared_under_its_key(
-    default_org, monkeypatch
-):
-    graph = _graph_declaring_org_path_under(default_org, "telegram_payload")
-    _stub_telegram_registration(monkeypatch)
-    TelegramTriggerNode.objects.create(
-        graph=graph,
-        node_name="tg_node",
-        webhook_trigger=WebhookTrigger.objects.create(
-            path="tgpath", org=default_org
-        ),
-    )
-    _stub_publish(monkeypatch)
-
-    TelegramTriggerService().handle_telegram_trigger(
-        path="tgpath",
-        payload={"last_event": "new"},
-        config_id=trigger_config_id(default_org.id, "tgpath"),
-    )
-
-    session = Session.objects.get(graph=graph)
-    assert session.variables["telegram_payload"] == {"last_event": "new"}
+def _telegram_node(graph, trigger):
+    return TelegramTriggerNode.objects.create(graph=graph, node_name="tg_node", webhook_trigger=trigger)
 
 
-@pytest.mark.django_db
-def test_webhook_trigger_payload_sets_org_path_declared_under_its_key(
-    default_org, monkeypatch
-):
-    graph = _graph_declaring_org_path_under(default_org, "trigger_payload")
-    WebhookTriggerNode.objects.create(
+def _webhook_node(graph, trigger):
+    return WebhookTriggerNode.objects.create(
         graph=graph,
         node_name="wh_node",
         python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
-        webhook_trigger=WebhookTrigger.objects.create(
-            path="whpath", org=default_org
-        ),
+        webhook_trigger=trigger,
     )
+
+
+def _handle_telegram(**kwargs):
+    TelegramTriggerService().handle_telegram_trigger(**kwargs)
+
+
+def _handle_webhook(**kwargs):
+    WebhookTriggerService().handle_webhook_trigger(**kwargs)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("payload_key", "make_node", "handle"),
+    [
+        ("telegram_payload", _telegram_node, _handle_telegram),
+        ("trigger_payload", _webhook_node, _handle_webhook),
+    ],
+    ids=["telegram", "webhook"],
+)
+def test_trigger_payload_sets_org_path_declared_under_its_key(
+    default_org, monkeypatch, payload_key, make_node, handle
+):
+    graph = _graph_declaring_org_path_under(default_org, payload_key)
+    _stub_telegram_registration(monkeypatch)
+    make_node(graph, WebhookTrigger.objects.create(path="trigger-path", org=default_org))
     _stub_publish(monkeypatch)
 
-    WebhookTriggerService().handle_webhook_trigger(
-        path="whpath",
+    handle(
+        path="trigger-path",
         payload={"last_event": "new"},
-        config_id=trigger_config_id(default_org.id, "whpath"),
+        config_id=trigger_config_id(default_org.id, "trigger-path"),
     )
 
     session = Session.objects.get(graph=graph)
-    assert session.variables["trigger_payload"] == {"last_event": "new"}
+    assert session.variables[payload_key] == {"last_event": "new"}

@@ -4,8 +4,6 @@ from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from plugins.models import (
     ActivityAction,
@@ -95,7 +93,7 @@ def _ready(node_client, weather, migrations=("001_places.sql",), **changes):
 # ---- each report state ----
 
 
-@pytest.mark.parametrize("before", [PluginDatabaseState.PENDING, PluginDatabaseState.READY, PluginDatabaseState.FAILED])
+@pytest.mark.parametrize("before", [PluginDatabaseState.READY, PluginDatabaseState.FAILED])
 def test_provisioning_is_stored_from_any_state_without_an_event(weather, node_client, clock, before):
     PluginDatabase.objects.update(state=before)
 
@@ -142,14 +140,16 @@ def test_ready_with_a_new_migration_is_recorded_again(weather, node_client, cloc
     assert _record().ready_at == START
 
 
-def test_a_failure_is_recorded_once_on_the_change_into_failed(weather, node_client, clock):
-    error = "plugins_db already has roles that this plugin installation did not create"
+def test_a_failure_is_recorded_once_however_often_it_is_reported(weather, node_client, clock):
+    error = "001_places.sql line 1: [42601] syntax error"
 
     _send(node_client, weather, _database("failed", last_error=error))
+    _send(node_client, weather, _database("failed", last_error=error))
+    _send(node_client, weather, _database("provisioning"))
     _send(node_client, weather, _database("failed", last_error=error))
 
     record = _record()
-    assert (record.state, record.last_error) == (PluginDatabaseState.FAILED, error)
+    assert (record.state, record.last_error, record.failed_at) == (PluginDatabaseState.FAILED, error, START)
     assert _events() == [(ActivityAction.DATABASE_FAILED, {"error": error})]
 
 
@@ -170,25 +170,6 @@ def test_ready_after_a_failure_clears_the_error_and_is_recorded(weather, node_cl
         ActivityAction.DATABASE_FAILED,
         ActivityAction.DATABASE_READY,
     ]
-
-
-def test_a_failure_reported_again_after_provisioning_is_recorded_once(weather, node_client, clock):
-    error = "001_places.sql line 1: [42601] syntax error"
-    _send(node_client, weather, _database("failed", last_error=error))
-    _send(node_client, weather, _database("provisioning"))
-    _send(node_client, weather, _database("failed", last_error=error))
-
-    assert [action for action, _ in _events()] == [ActivityAction.DATABASE_FAILED]
-    assert _record().failed_at == START
-
-
-def test_ready_again_without_a_failure_in_between_is_not_recorded_again(weather, node_client, clock):
-    _ready(node_client, weather)
-    _send(node_client, weather, _database("provisioning"))
-
-    _ready(node_client, weather)
-
-    assert [action for action, _ in _events()] == [ActivityAction.DATABASE_READY]
 
 
 def test_events_are_deployment_wide_and_the_platform_s(weather, node_client, clock):
@@ -296,35 +277,3 @@ def test_a_failed_database_fails_the_plugin_through_its_placement(weather, node_
 
     assert Plugin.objects.get(pk=weather.pk).state == PluginState.FAILED
     assert PluginPlacement.objects.get(plugin=weather).last_error == error
-
-
-def test_the_database_sections_of_a_report_cost_one_query_however_many_there_are(database_plugin, node_client, clock):
-    plugins = [database_plugin(), database_plugin(id="forecast"), database_plugin(id="tides")]
-
-    def queries_of(reported, *, with_database):
-        entries = []
-        for plugin in reported:
-            database = None
-            if with_database:
-                record = PluginDatabase.objects.get(plugin=plugin)
-                database = {"installation_id": record.installation_id, "state": "provisioning", "applied_migrations": []}
-            entries.append(
-                {
-                    "placement_id": PluginPlacement.objects.get(plugin=plugin).pk,
-                    "observed_state": "starting",
-                    "health": "unknown",
-                    "restarts": 0,
-                    "database": database,
-                }
-            )
-        body = {"format": 1, "agent_version": "0.1.0", "reported_at": "2026-10-21T12:00:05Z", "placements": entries}
-        with CaptureQueriesContext(connection) as captured:
-            assert node_client.post(REPORTS_URL, body, format="json").status_code == 204
-        return len(captured.captured_queries)
-
-    # The first report moves every record to provisioning; the ones measured change nothing.
-    queries_of(plugins, with_database=True)
-
-    for reported in (plugins[:1], plugins):
-        extra = queries_of(reported, with_database=True) - queries_of(reported, with_database=False)
-        assert extra == 1

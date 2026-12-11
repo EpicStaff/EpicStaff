@@ -13,19 +13,25 @@ import zipfile
 from litestar import status_codes
 
 from manager.domain.enums import WheelStatus
+from manager.application.ports.errors import EnvironmentBuildError
+from manager.domain.errors import WheelNameMismatchError
 from manager.domain.models import CustomLibrary, Wheel
 
 WHEEL_NAME = "My_Library-1.0.0-py3-none-any.whl"
+BUILD_FAILURE = "Could not build a wheel from this source: No module named 'setuptools'"
 
 
-def make_wheel(library_id: int, status: WheelStatus, error: str | None = None) -> Wheel:
-    return Wheel(
+def make_wheel(library_id: int, status: WheelStatus, failure: Exception | None = None) -> Wheel:
+    """A version in `status`; one given a `failure` is failed by it, as a build would."""
+    wheel = Wheel(
         library_id=library_id,
         source_filename="my-library-1.0.0.tar.gz",
         upload_sha256=str(library_id).ljust(64, "0"),
         status=status,
-        error=error,
     )
+    if failure is not None:
+        wheel.mark_as_failed(failure)
+    return wheel
 
 
 def wheel_bytes(package: str = "my_library") -> bytes:
@@ -67,14 +73,14 @@ def test_list_carries_the_state_of_each_librarys_versions(client, uow):
         CustomLibrary(name="a"), CustomLibrary(name="b"), CustomLibrary(name="c")
     )
     uow.wheel_repo.seed(
-        make_wheel(failing.id, WheelStatus.FAILED, error="no setup.py"),
+        make_wheel(failing.id, WheelStatus.FAILED, EnvironmentBuildError(BUILD_FAILURE)),
         make_wheel(building.id, WheelStatus.PROCESSING),
     )
 
     body = client.get("/custom-libraries").json()
 
     assert [(library["status"], library["error"]) for library in body["result"]] == [
-        ("failed", "no setup.py"),
+        ("failed", BUILD_FAILURE),
         ("processing", None),
         (None, None),
     ]
@@ -83,12 +89,32 @@ def test_list_carries_the_state_of_each_librarys_versions(client, uow):
 
 def test_retrieve_carries_the_state_of_the_librarys_versions(client, uow):
     stored = uow.custom_library_repo.seed(CustomLibrary(name="my-library"))[0]
-    uow.wheel_repo.seed(make_wheel(stored.id, WheelStatus.FAILED, error="no setup.py"))
+    uow.wheel_repo.seed(make_wheel(stored.id, WheelStatus.FAILED, EnvironmentBuildError(BUILD_FAILURE)))
 
     body = client.get(f"/custom-libraries/{stored.id}").json()
 
     assert body["status"] == "failed"
-    assert body["error"] == "no setup.py"
+    assert body["error"] == BUILD_FAILURE
+
+
+def test_a_failure_naming_internal_ids_reads_as_the_fixed_text_for_its_code(client, uow):
+    stored = uow.custom_library_repo.seed(CustomLibrary(name="my-library"))[0]
+    uow.wheel_repo.seed(
+        make_wheel(
+            stored.id,
+            WheelStatus.FAILED,
+            WheelNameMismatchError(
+                custom_library_id=4711, library_name="my-library", wheel_name="other-lib"
+            ),
+        )
+    )
+
+    response = client.get(f"/custom-libraries/{stored.id}")
+
+    assert response.json()["error"] == (
+        "This wheel is a different distribution from the one the custom library holds."
+    )
+    assert "4711" not in response.text
 
 
 def test_list_applies_ids_limit_and_offset(client, uow):
@@ -148,7 +174,7 @@ def test_create_answers_409_for_a_name_already_taken(client, uow):
     )
 
     assert response.status_code == status_codes.HTTP_409_CONFLICT
-    assert response.json()["errors"][0]["code"] == "conflict"
+    assert response.json()["errors"][0]["code"] == "custom_library_name_taken"
     # Refused before the second wheel is stored, and the first library and its file
     # are untouched.
     assert len(uow.custom_library_repo.rows) == 1
@@ -167,7 +193,7 @@ def test_retrieve_answers_404_for_a_library_that_is_not_there(client):
     response = client.get("/custom-libraries/404")
 
     assert response.status_code == status_codes.HTTP_404_NOT_FOUND
-    assert response.json()["errors"][0]["code"] == "not_found"
+    assert response.json()["errors"][0]["code"] == "custom_library_not_found"
 
 
 def test_remove_answers_204_and_the_library_stops_answering(client, uow):
@@ -198,7 +224,7 @@ def test_remove_answers_409_for_a_library_a_venv_uses(client, uow):
     response = client.delete(f"/custom-libraries/{stored.id}")
 
     assert response.status_code == status_codes.HTTP_409_CONFLICT
-    assert response.json()["errors"][0]["code"] == "conflict"
+    assert response.json()["errors"][0]["code"] == "custom_library_in_use"
 
 
 def test_create_puts_the_library_in_the_scope_sent_with_the_file(client, uow):

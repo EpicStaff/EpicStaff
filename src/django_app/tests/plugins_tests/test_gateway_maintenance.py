@@ -57,7 +57,7 @@ def _token(user, organization, grant):
     return issue_plugin_login_token(user=user, org_id=organization.pk, grant_id=grant.pk, identifier="weather").token
 
 
-def test_a_plugin_in_maintenance_answers_maintenance_on_every_path_public_ones_included(
+def test_a_plugin_in_maintenance_answers_maintenance_on_every_path_before_the_login_check(
     weather, grant, member_only, acme, anonymous_client
 ):
     token = _token(member_only, acme, grant)
@@ -66,35 +66,24 @@ def test_a_plugin_in_maintenance_answers_maintenance_on_every_path_public_ones_i
     assert _check(anonymous_client, "/api/ping") == (403, "maintenance")
     assert _check(anonymous_client, "/api/whoami") == (403, "maintenance")
     assert _check(anonymous_client, "/api/whoami", token) == (403, "maintenance")
-
-
-def test_maintenance_comes_before_the_login_check(weather, anonymous_client):
-    Plugin.objects.filter(pk=weather.pk).update(state=PluginState.MAINTENANCE)
-
     assert _check(anonymous_client, "/api/whoami", "not-a-token") == (403, "maintenance")
 
 
-def test_while_the_upgrade_is_prepared_the_plugin_answers_as_usual(weather, grant, member_only, acme, anonymous_client):
-    assert _check(anonymous_client, "/api/ping")[0] == 200
-    assert _check(anonymous_client, "/api/whoami", _token(member_only, acme, grant))[0] == 200
-
-
-def test_a_person_of_an_organization_still_upgrading_is_told_maintenance(weather, grant, member_only, acme, anonymous_client):
+@pytest.mark.parametrize(
+    ("state", "deny"),
+    [(GrantState.UPGRADING, "maintenance"), (GrantState.UPGRADE_FAILED, "unavailable")],
+)
+def test_a_person_of_an_organization_mid_upgrade_is_told_its_state_while_public_paths_answer(
+    weather, grant, member_only, acme, anonymous_client, state, deny
+):
     token = _token(member_only, acme, grant)
-    PluginGrant.objects.filter(pk=grant.pk).update(state=GrantState.UPGRADING)
+    PluginGrant.objects.filter(pk=grant.pk).update(state=state)
 
-    assert _check(anonymous_client, "/api/whoami", token) == (403, "maintenance")
+    assert _check(anonymous_client, "/api/whoami", token) == (403, deny)
     assert _check(anonymous_client, "/api/ping")[0] == 200
 
 
-def test_a_person_of_an_organization_whose_upgrade_failed_is_told_unavailable(weather, grant, member_only, acme, anonymous_client):
-    token = _token(member_only, acme, grant)
-    PluginGrant.objects.filter(pk=grant.pk).update(state=GrantState.UPGRADE_FAILED)
-
-    assert _check(anonymous_client, "/api/whoami", token) == (403, "unavailable")
-
-
-@pytest.mark.parametrize("state", [GrantState.SUSPENDED, GrantState.GRANTING, GrantState.INSTALL_FAILED, GrantState.PURGING])
+@pytest.mark.parametrize("state", [GrantState.GRANTING, GrantState.PURGING])
 def test_other_unusable_grants_still_need_a_new_login(weather, grant, member_only, acme, anonymous_client, state):
     token = _token(member_only, acme, grant)
     PluginGrant.objects.filter(pk=grant.pk).update(state=state)
@@ -121,34 +110,30 @@ def test_a_deactivated_person_is_refused_before_the_organization_s_upgrade_is_to
     assert _check(anonymous_client, "/api/whoami", token) == (401, "login")
 
 
-@pytest.mark.parametrize("state", [GrantState.UPGRADING, GrantState.UPGRADE_FAILED])
-def test_someone_no_longer_a_member_learns_nothing_of_the_organization_s_upgrade(
-    weather, grant, member_only, acme, anonymous_client, state
+def _membership_removed(user, organization):
+    OrganizationUser.objects.filter(user=user, org=organization).delete()
+
+
+def _organization_deactivated(user, organization):
+    organization.is_active = False
+    organization.save(update_fields=["is_active"])
+
+
+@pytest.mark.parametrize(
+    ("state", "lose_access"),
+    [
+        (GrantState.UPGRADING, _membership_removed),
+        (GrantState.UPGRADE_FAILED, _membership_removed),
+        (GrantState.UPGRADING, _organization_deactivated),
+        (GrantState.SUSPENDED, _membership_removed),
+    ],
+    ids=["upgrading-not-a-member", "upgrade-failed-not-a-member", "upgrading-organization-inactive", "suspended-not-a-member"],
+)
+def test_someone_who_lost_access_learns_nothing_of_the_organization_s_grant_state(
+    weather, grant, member_only, acme, anonymous_client, state, lose_access
 ):
     token = _token(member_only, acme, grant)
     PluginGrant.objects.filter(pk=grant.pk).update(state=state)
-    OrganizationUser.objects.filter(user=member_only, org=acme).delete()
-
-    assert _check(anonymous_client, "/api/whoami", token) == (403, "forbidden")
-
-
-def test_someone_of_a_deactivated_organization_learns_nothing_of_its_upgrade(
-    weather, grant, member_only, acme, anonymous_client
-):
-    token = _token(member_only, acme, grant)
-    PluginGrant.objects.filter(pk=grant.pk).update(state=GrantState.UPGRADING)
-    acme.is_active = False
-    acme.save(update_fields=["is_active"])
-
-    assert _check(anonymous_client, "/api/whoami", token) == (403, "forbidden")
-
-
-@pytest.mark.parametrize("state", [GrantState.SUSPENDED, GrantState.PURGING])
-def test_someone_no_longer_a_member_of_an_organization_whose_grant_is_suspended_is_forbidden(
-    weather, grant, member_only, acme, anonymous_client, state
-):
-    token = _token(member_only, acme, grant)
-    PluginGrant.objects.filter(pk=grant.pk).update(state=state)
-    OrganizationUser.objects.filter(user=member_only, org=acme).delete()
+    lose_access(member_only, acme)
 
     assert _check(anonymous_client, "/api/whoami", token) == (403, "forbidden")

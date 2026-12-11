@@ -2,6 +2,8 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import {
     CatalogModel,
     CatalogProvider,
@@ -17,7 +19,26 @@ import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { ModelConfigDialogComponent, ModelConfigDialogData } from './model-config-dialog.component';
 
-const OPENAI: CatalogProvider = { name: 'openai', label: 'OpenAI', recommended: true, custom_models: true };
+const PROVIDER_KEY_HELP = 'The stored secret that holds the provider key: the API key from your AI provider';
+const OPENAI: CatalogProvider = {
+    name: 'openai',
+    label: 'OpenAI',
+    recommended: true,
+    custom_models: true,
+    custom_models_allowed: true,
+    main_secret_label: 'Provider key',
+    main_secret_help_text: PROVIDER_KEY_HELP,
+};
+/** Its main secret is a PEM private key, not an API key. */
+const OCI: CatalogProvider = {
+    name: 'oci',
+    label: 'Oracle Cloud',
+    recommended: false,
+    custom_models: true,
+    custom_models_allowed: true,
+    main_secret_label: 'Private key',
+    main_secret_help_text: 'The stored secret that holds your OCI API signing key: the full PEM private key',
+};
 
 const LARGE_MODEL: CatalogModel = {
     name: 'gpt-large',
@@ -35,7 +56,15 @@ const SMALL_MODEL: CatalogModel = {
     custom: false,
     is_favorite: false,
 };
-const OTHER: CatalogProvider = { name: 'other', label: 'Other', recommended: false, custom_models: false };
+const OTHER: CatalogProvider = {
+    name: 'other',
+    label: 'Other',
+    recommended: false,
+    custom_models: false,
+    custom_models_allowed: false,
+    main_secret_label: 'Provider key',
+    main_secret_help_text: PROVIDER_KEY_HELP,
+};
 const PROD_KEY = { id: 3, name: 'prod-key', tail: 'abcd' } as Secret;
 
 const NO_CONNECTION: ModelSchemas['connection'] = { type: 'object', properties: {}, additionalProperties: false };
@@ -115,6 +144,7 @@ const STORED_CONFIG: GetLlmConfigRequest = {
     connection: {},
     needs_review: false,
     review_reasons: [],
+    model_allowed: true,
     timeout: 120,
     is_visible: true,
     extra_headers: {},
@@ -122,6 +152,7 @@ const STORED_CONFIG: GetLlmConfigRequest = {
     output_cost_per_token: null,
     tags: [],
     created_at: null,
+    needs_prompt_cache_markers: false,
     created_by: null,
     last_edited_by: null,
     last_edited_at: null,
@@ -138,7 +169,10 @@ class ResizeObserverStub {
 }
 
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+});
 
 interface Rendered {
     fixture: ComponentFixture<ModelConfigDialogComponent>;
@@ -218,7 +252,18 @@ function answerSchemasIfAsked(rendered: Rendered, model: string, schemas: ModelS
 
 function refuse(rendered: Rendered, url: string, errors: { field: string; reason: string }[]): void {
     saveButton(rendered.fixture).click();
-    rendered.http.expectOne(url).flush({ errors }, { status: 400, statusText: 'Bad Request' });
+    rendered.http.expectOne(url).flush(
+        {
+            type: 'client_error',
+            errors: errors.map(({ field, reason }) => ({
+                code: 'invalid',
+                detail: reason,
+                attr: field,
+                context: null,
+            })),
+        },
+        { status: 400, statusText: 'Bad Request' }
+    );
     rendered.fixture.detectChanges();
 }
 
@@ -497,6 +542,58 @@ describe('ModelConfigDialogComponent', () => {
         expect(body['connection']).toEqual({ aws_access_key_id: 'epicstaff_secret(prod-key)' });
     });
 
+    describe('the main secret field', () => {
+        const OCI_TEXT = { label: 'Private key', help: OCI.main_secret_help_text };
+
+        /** The field's label and the text of its help tooltip. */
+        function mainSecret(fixture: ComponentFixture<ModelConfigDialogComponent>): { label: string; help: string } {
+            const field = fixture.debugElement.query(By.css('[formcontrolname="api_key_secret_id"]'));
+            return {
+                label: field.query(By.css('.tooltip-label-text')).nativeElement.textContent.trim(),
+                help: field.query(By.directive(MatTooltip)).injector.get(MatTooltip).message,
+            };
+        }
+
+        /** The stored OCI config, its model list and its model's settings, up to the shown Connection section. */
+        function answerOciConfig(rendered: Rendered): void {
+            answer(rendered, '/api/llm-configs/3/', { ...STORED_CONFIG, provider: 'oci' });
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: 'oci' });
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'gpt-large' });
+        }
+
+        it.each([
+            { provider: OCI, text: OCI_TEXT },
+            { provider: OPENAI, text: { label: 'Provider key', help: PROVIDER_KEY_HELP } },
+        ])('is named as the catalog names it for a new $provider.label config', ({ provider, text }) => {
+            const rendered = render({ kind: 'llm' });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OCI]);
+            choose(rendered.fixture, '.dialog__provider', provider.label);
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: provider.name, search: '' });
+            choose(rendered.fixture, '.dialog__model', 'gpt-large');
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'gpt-large' });
+
+            expect(mainSecret(rendered.fixture)).toEqual(text);
+        });
+
+        it('is named for OCI in a stored OCI config, the providers having arrived first', () => {
+            const rendered = render({ kind: 'llm', configId: STORED_CONFIG.id });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OCI]);
+            answerOciConfig(rendered);
+
+            expect(mainSecret(rendered.fixture)).toEqual(OCI_TEXT);
+        });
+
+        it('is renamed for OCI in a stored OCI config once the providers arrive after the config', () => {
+            const rendered = render({ kind: 'llm', configId: STORED_CONFIG.id });
+            answerOciConfig(rendered);
+            expect(mainSecret(rendered.fixture)).toEqual({ label: 'Provider key', help: PROVIDER_KEY_HELP });
+
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OCI]);
+
+            expect(mainSecret(rendered.fixture)).toEqual(OCI_TEXT);
+        });
+    });
+
     describe('a refused save', () => {
         it('says an error for a field that is not on screen, and one for another field, in the banner', () => {
             const rendered = renderEdit();
@@ -514,6 +611,184 @@ describe('ModelConfigDialogComponent', () => {
             expect(banner(rendered.fixture)).toContain('Already taken.');
             expect(banner(rendered.fixture)).not.toContain('Must be at most 16384.');
         });
+    });
+
+    describe("a config whose model the organization's allowed models leave out", () => {
+        const BLOCKED: GetLlmConfigRequest = {
+            ...STORED_CONFIG,
+            model_allowed: false,
+            needs_review: true,
+            review_reasons: ['Model is not allowed in this organization.', 'The model left the catalog.'],
+        };
+
+        function modelButton(rendered: Rendered): HTMLButtonElement {
+            return element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!;
+        }
+
+        function providerButton(rendered: Rendered): HTMLButtonElement {
+            return element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__provider .selector__btn')!;
+        }
+
+        it('opens with no model and no Save, still says why, and saves the model picked next by name', () => {
+            const rendered = render({ kind: 'llm', configId: BLOCKED.id });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI]);
+            answer(rendered, '/api/llm-configs/3/', BLOCKED);
+            answer(rendered, '/api/ai-models/models/', [SMALL_MODEL], { provider: 'openai' });
+
+            rendered.http.expectNone((candidate) => candidate.url.startsWith('/api/ai-models/schemas/'));
+            expect(providerButton(rendered).textContent).toContain('OpenAI');
+            expect(modelButton(rendered).textContent).toContain('Select a model');
+            expect(saveButton(rendered.fixture).disabled).toBe(true);
+            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
+            expect(reviewIssues[0].message).toContain('Model is not allowed in this organization.');
+
+            choose(rendered.fixture, '.dialog__model', 'gpt-small');
+            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
+
+            const body = save(rendered, '/api/llm-configs/3/', 'PUT');
+            expect(body).toEqual(
+                expect.objectContaining({
+                    provider: 'openai',
+                    model_name: 'gpt-small',
+                    custom_name: 'support assistant',
+                })
+            );
+            expect(body).not.toHaveProperty('model');
+        });
+
+        it.each([
+            { order: 'providers first', providersFirst: true },
+            { order: 'config first', providersFirst: false },
+        ])('clears its provider too when the organization no longer offers it ($order)', ({ providersFirst }) => {
+            const rendered = render({ kind: 'llm', configId: BLOCKED.id });
+            if (providersFirst) answer(rendered, '/api/ai-models/providers/', [OTHER]);
+            answer(rendered, '/api/llm-configs/3/', BLOCKED);
+            if (!providersFirst) answer(rendered, '/api/ai-models/providers/', [OTHER]);
+            rendered.http
+                .match((candidate) => candidate.url === '/api/ai-models/models/')
+                .forEach((request) => request.flush([SMALL_MODEL]));
+            rendered.fixture.detectChanges();
+
+            expect(providerButton(rendered).textContent).toContain('Select a provider');
+            expect(modelButton(rendered).disabled).toBe(true);
+            expect(saveButton(rendered.fixture).disabled).toBe(true);
+            rendered.http.expectNone((candidate) => candidate.url.startsWith('/api/ai-models/schemas/'));
+        });
+    });
+
+    describe('the hint under the model list of a provider that takes custom models', () => {
+        const NO_MODELS_HINT = 'No allowed models for this provider. Type a custom model name.';
+        const NOT_LISTED_HINT = "Not listed? Type the model's name in the search and pick it.";
+        const TYPED_OTHER: CatalogProvider = { ...OTHER, custom_models_allowed: true };
+
+        function modelHint(rendered: Rendered): string | undefined {
+            return element(rendered.fixture)
+                .querySelector('.dialog__model')!
+                .parentElement!.querySelector('app-hint-message')
+                ?.textContent?.trim();
+        }
+
+        function chooseProvider(rendered: Rendered, label: string): void {
+            choose(rendered.fixture, '.dialog__provider', label);
+        }
+
+        function renderProviders(): Rendered {
+            const rendered = render({ kind: 'llm' });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, TYPED_OTHER]);
+            return rendered;
+        }
+
+        it('says no model is allowed when the provider lists none, and still takes a typed name', () => {
+            const rendered = renderProviders();
+            typeName(rendered.fixture, 'support assistant');
+            chooseProvider(rendered, 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'openai', search: '' });
+
+            expect(modelHint(rendered)).toBe(NO_MODELS_HINT);
+
+            element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
+            rendered.fixture.detectChanges();
+            const search = document.querySelector<HTMLInputElement>('.selector__search')!;
+            search.value = 'my-finetune';
+            search.dispatchEvent(new Event('input'));
+            rendered.fixture.detectChanges();
+            Array.from(document.querySelectorAll<HTMLButtonElement>('.selector__option'))
+                .find((option) => option.textContent?.trim() === 'Use "my-finetune"')!
+                .click();
+            rendered.fixture.detectChanges();
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'my-finetune' });
+
+            const body = save(rendered, '/api/llm-configs/', 'POST');
+            expect(body).toEqual(expect.objectContaining({ provider: 'openai', model_name: 'my-finetune' }));
+        });
+
+        it('keeps the "Not listed?" hint when the provider lists a model', () => {
+            const rendered = renderProviders();
+            chooseProvider(rendered, 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: 'openai', search: '' });
+
+            expect(modelHint(rendered)).toBe(NOT_LISTED_HINT);
+        });
+
+        it('keeps the "Not listed?" hint when a search finds nothing', () => {
+            vi.useFakeTimers();
+            const rendered = renderProviders();
+            chooseProvider(rendered, 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: 'openai', search: '' });
+            element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
+            rendered.fixture.detectChanges();
+            const search = document.querySelector<HTMLInputElement>('.selector__search')!;
+            search.value = 'nothing-like-it';
+            search.dispatchEvent(new Event('input'));
+            vi.advanceTimersByTime(300);
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'openai', search: 'nothing-like-it' });
+
+            expect(modelHint(rendered)).toBe(NOT_LISTED_HINT);
+        });
+
+        it("does not say it while the next provider's models load", () => {
+            const rendered = renderProviders();
+            chooseProvider(rendered, 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'openai', search: '' });
+
+            chooseProvider(rendered, 'Other');
+
+            expect(modelHint(rendered)).toBe(NOT_LISTED_HINT);
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'other', search: '' });
+            expect(modelHint(rendered)).toBe(NO_MODELS_HINT);
+        });
+    });
+
+    it('offers no typed model name where the organization does not allow custom models', () => {
+        const rendered = render({ kind: 'llm' });
+        answer(rendered, '/api/ai-models/providers/', [{ ...OPENAI, custom_models_allowed: false }]);
+        choose(rendered.fixture, '.dialog__provider', 'OpenAI');
+        answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: 'openai', search: '' });
+
+        expect(element(rendered.fixture).textContent).not.toContain('Not listed?');
+        element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
+        rendered.fixture.detectChanges();
+        const search = document.querySelector<HTMLInputElement>('.selector__search')!;
+        search.value = 'my-finetune';
+        search.dispatchEvent(new Event('input'));
+        rendered.fixture.detectChanges();
+
+        expect(
+            Array.from(document.querySelectorAll('.selector__option')).some((option) =>
+                option.textContent?.includes('Use "my-finetune"')
+            )
+        ).toBe(false);
+    });
+
+    it('says there is nothing to pick, instead of empty lists, when no provider is available', () => {
+        const rendered = render({ kind: 'llm' });
+        answer(rendered, '/api/ai-models/providers/', []);
+
+        const text = element(rendered.fixture).textContent!.replace(/\s+/g, ' ');
+        expect(text).toContain('No models available');
+        expect(text).toContain('Ask an organization admin to enable models.');
+        expect(element(rendered.fixture).querySelector('.dialog__provider')).toBeNull();
+        expect(saveButton(rendered.fixture).disabled).toBe(true);
     });
 
     describe('favorite models', () => {
@@ -558,7 +833,10 @@ describe('ModelConfigDialogComponent', () => {
             star('gpt-large').click();
             rendered.fixture.detectChanges();
             favoriteRequest(rendered, 'POST').flush(
-                { message: 'Unknown model.' },
+                {
+                    type: 'client_error',
+                    errors: [{ code: 'not_found', detail: 'Unknown model.', attr: null, context: null }],
+                },
                 { status: 404, statusText: 'Not Found' }
             );
             rendered.fixture.detectChanges();
@@ -632,6 +910,7 @@ describe('ModelConfigDialogComponent', () => {
             connection: {},
             needs_review: false,
             review_reasons: [],
+            model_allowed: true,
             created_at: null,
             created_by: null,
             last_edited_by: null,
@@ -662,6 +941,20 @@ describe('ModelConfigDialogComponent', () => {
             for (const field of ['timeout', 'input_cost_per_token', 'output_cost_per_token']) {
                 expect(body).not.toHaveProperty(field);
             }
+        });
+
+        it('is created without an API key, for a provider that needs none', () => {
+            const rendered = render({ kind: 'embedding' }, [PROD_KEY]);
+            answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });
+            typeName(rendered.fixture, 'search index');
+            choose(rendered.fixture, '.dialog__provider', 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [{ ...LARGE_MODEL, name: 'embed-large' }]);
+            choose(rendered.fixture, '.dialog__model', 'embed-large');
+            answer(rendered, '/api/ai-models/schemas/', EMBEDDING_SCHEMAS, { kind: 'embedding' });
+
+            const body = save(rendered, '/api/embedding-configs/', 'POST');
+
+            expect(body).toEqual(expect.objectContaining({ custom_name: 'search index', api_key_secret_id: null }));
         });
 
         it('is edited with its stored settings and saved by its model id', () => {

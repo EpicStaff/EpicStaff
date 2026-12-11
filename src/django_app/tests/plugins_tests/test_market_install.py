@@ -334,8 +334,8 @@ def test_a_package_signed_only_with_a_key_the_deployment_trusts_is_refused(
     response = _install(superadmin_client, source_id)
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_package_untrusted"
-    assert trusts_release_key.public_key.display_id in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "market_package_untrusted"
+    assert trusts_release_key.public_key.display_id in response.json()["errors"][0]["detail"]
     assert _nothing_stored(package_store)
     assert _store(superadmin_client)["results"][0]["installed"] is None
 
@@ -355,9 +355,9 @@ def test_a_package_unsigned_or_signed_with_a_key_the_source_does_not_pin_is_refu
 
     assert response.status_code == 502
     body = response.json()
-    assert body["code"] == "market_package_untrusted"
+    assert body["errors"][0]["code"] == "market_package_untrusted"
     expected = "is not signed" if signer == "unsigned" else f"is signed with key {other.public_key.display_id}"
-    assert expected in body["message"]
+    assert expected in body["errors"][0]["detail"]
     assert _nothing_stored(package_store)
     assert any(
         line.startswith("plugins.market.install_refused actor=") and line.endswith("code=market_package_untrusted")
@@ -380,7 +380,7 @@ def test_a_signature_by_a_pinned_key_that_does_not_verify_is_an_invalid_signatur
     response = _install(superadmin_client, source_id)
 
     assert response.status_code == 400
-    assert response.json()["code"] == "invalid_signature"
+    assert response.json()["errors"][0]["code"] == "invalid_signature"
     assert _nothing_stored(package_store)
 
 
@@ -395,8 +395,8 @@ def test_a_package_with_another_sha256_of_the_same_length_is_a_mismatch(
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_package_mismatch"
-    assert "its sha256 is" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "market_package_mismatch"
+    assert "its sha256 is" in response.json()["errors"][0]["detail"]
     assert _nothing_stored(package_store)
 
 
@@ -417,8 +417,8 @@ def test_a_content_length_above_the_listed_size_is_refused_before_the_body_is_re
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_package_mismatch"
-    assert f"more than {len(data)} bytes" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "market_package_mismatch"
+    assert f"more than {len(data)} bytes" in response.json()["errors"][0]["detail"]
     assert chunks_read == []
     assert _nothing_stored(package_store)
 
@@ -438,8 +438,8 @@ def test_a_streamed_package_longer_or_shorter_than_the_listed_size_is_a_mismatch
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_package_mismatch"
-    assert "size" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "market_package_mismatch"
+    assert "size" in response.json()["errors"][0]["detail"]
     assert _nothing_stored(package_store)
 
 
@@ -462,7 +462,7 @@ def test_a_listed_size_above_the_package_cap_is_refused_without_downloading(
 
     response = _install(superadmin_client, source_id)
 
-    assert response.json()["code"] == expected_code
+    assert response.json()["errors"][0]["code"] == expected_code
     assert _package_requests(market_server) == (0 if expected_code == "package_too_large" else 1)
     assert _nothing_stored(package_store)
 
@@ -512,10 +512,8 @@ def test_a_stored_listing_this_epicstaff_no_longer_reads_is_an_audited_invalid_m
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 502
-    body = response.json()
-    assert body["code"] == "market_invalid"
-    assert "Sync the source again" in body["message"]
-    assert [error["loc"] for error in body["errors"]] == ["index.plugins[weather].versions[0].package.sha256"]
+    [error] = response.json()["errors"]
+    assert (error["code"], error["attr"]) == ("market_invalid", "index.plugins[weather].versions[0].package.sha256")
     assert _package_requests(market_server) == 0
     assert _nothing_stored(package_store)
     assert any(
@@ -532,8 +530,8 @@ def test_a_redirected_package_is_not_followed_and_its_target_is_named(
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_unreachable"
-    assert "redirects to https://elsewhere.example/p" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "market_unreachable"
+    assert "redirects to https://elsewhere.example/p" in response.json()["errors"][0]["detail"]
     assert _package_requests(market_server) == 1
     assert not any("elsewhere.example" in str(request.url) for request in market_server.requests)
     assert _nothing_stored(package_store)
@@ -564,8 +562,8 @@ def test_an_internal_network_source_installs_nothing_once_the_server_stops_allow
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 400
-    assert response.json()["code"] == "market_internal_network_disabled"
-    assert "PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "market_internal_network_disabled"
+    assert "PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED" in response.json()["errors"][0]["detail"]
     assert _package_requests(market_server) == 0
     assert _nothing_stored(package_store)
 
@@ -577,8 +575,8 @@ def test_a_compressed_package_is_refused(superadmin_client, weather_listed, mark
 
     response = _install(superadmin_client, weather_listed)
 
-    assert response.json()["code"] == "market_unreachable"
-    assert "answered compressed (gzip)" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "market_unreachable"
+    assert "answered compressed (gzip)" in response.json()["errors"][0]["detail"]
     assert _nothing_stored(package_store)
 
 
@@ -595,8 +593,8 @@ def test_a_package_whose_manifest_is_another_plugin_or_version_is_a_mismatch_nam
     response = _install(superadmin_client, source_id)
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_package_mismatch"
-    assert f"its {field} is" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "market_package_mismatch"
+    assert f"its {field} is" in response.json()["errors"][0]["detail"]
     assert _nothing_stored(package_store)
 
 
@@ -621,7 +619,7 @@ def test_a_version_a_later_sync_dropped_is_a_changed_listing_and_nothing_is_down
     response = _install(superadmin_client, source_id, version="0.1.0")
 
     assert response.status_code == 409
-    assert response.json()["code"] == "market_listing_changed"
+    assert response.json()["errors"][0]["code"] == "market_listing_changed"
     assert _package_requests(market_server) == 0
 
 
@@ -636,7 +634,7 @@ def test_a_version_that_is_not_a_stable_one_of_the_listing_is_a_changed_listing(
     response = _install(superadmin_client, source_id, version=version)
 
     assert response.status_code == 409
-    assert response.json()["code"] == "market_listing_changed"
+    assert response.json()["errors"][0]["code"] == "market_listing_changed"
     assert market_server.requested_names.count(package_path("weather", version)) == 0
 
 
@@ -658,7 +656,7 @@ def test_a_plugin_the_listing_does_not_offer_is_not_found(superadmin_client, sou
     response = _install(superadmin_client, source_id)
 
     assert response.status_code == 404
-    assert response.json()["code"] == "market_listing_not_found"
+    assert response.json()["errors"][0]["code"] == "market_listing_not_found"
     assert _package_requests(market_server) == 0
 
 
@@ -666,7 +664,7 @@ def test_an_unknown_source_is_not_found_and_nothing_is_fetched(superadmin_client
     response = _install(superadmin_client, 999999)
 
     assert response.status_code == 404
-    assert response.json()["code"] == "market_source_not_found"
+    assert response.json()["errors"][0]["code"] == "market_source_not_found"
     assert market_server.requests == []
 
 
@@ -692,7 +690,7 @@ def test_a_request_that_is_not_a_source_an_identifier_and_a_version_is_a_validat
     response = superadmin_client.post(INSTALL_URL, body, format="json")
 
     assert response.status_code == 400
-    assert response.json()["code"] == "invalid"
+    assert response.json()["errors"][0]["code"] == "invalid"
     assert len(market_server.requests) == requests_before
     assert not PluginPackage.objects.exists()
 
@@ -709,7 +707,7 @@ def test_a_source_removed_while_its_package_downloads_stores_nothing(
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 404
-    assert response.json()["code"] == "market_source_not_found"
+    assert response.json()["errors"][0]["code"] == "market_source_not_found"
     assert _nothing_stored(package_store)
 
 
@@ -747,7 +745,8 @@ def test_a_version_the_market_withdrew_is_refused_without_downloading(
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 409
-    assert response.json() == {"status_code": 409, "code": "market_release_revoked", "message": expected}
+    [error] = response.json()["errors"]
+    assert (error["code"], error["detail"]) == ("market_release_revoked", expected)
     assert _package_requests(market_server) == 0
     assert _nothing_stored(package_store)
     assert any(line.endswith("code=market_release_revoked") for line in log_messages)
@@ -772,7 +771,7 @@ def test_a_package_whose_version_was_withdrawn_after_the_download_cannot_be_appr
     response = _approve(superadmin_client, review["id"])
 
     assert response.status_code == 409
-    assert response.json()["code"] == "market_release_revoked"
+    assert response.json()["errors"][0]["code"] == "market_release_revoked"
     assert PluginPackage.objects.get().review_state == ReviewState.PENDING
     assert not Plugin.objects.get().current_package_id
     assert superadmin_client.post(f"{PACKAGES_URL}{review['id']}/reject/").status_code == 204
@@ -786,8 +785,8 @@ def test_an_install_from_an_expired_index_is_refused_without_downloading(
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 409
-    assert response.json()["code"] == "market_index_expired"
-    assert "Sync the source again once the market has published a fresh index" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "market_index_expired"
+    assert "Sync the source again once the market has published a fresh index" in response.json()["errors"][0]["detail"]
     assert _package_requests(market_server) == 0
     assert _nothing_stored(package_store)
     assert any(line.endswith("code=market_index_expired") for line in log_messages)
@@ -811,8 +810,8 @@ def test_a_plugin_installed_from_an_upload_takes_the_identifier(
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 409
-    assert response.json()["code"] == "plugin_identifier_taken"
-    assert "it is installed from an upload" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "plugin_identifier_taken"
+    assert "it is installed from an upload" in response.json()["errors"][0]["detail"]
     assert _package_requests(market_server) == 0
 
 
@@ -825,7 +824,7 @@ def test_a_plugin_installed_from_another_source_takes_the_identifier(
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 409
-    assert "it is installed from the market source Other market" in response.json()["message"]
+    assert "it is installed from the market source Other market" in response.json()["errors"][0]["detail"]
     assert _package_requests(market_server) == 0
 
 
@@ -838,7 +837,7 @@ def test_a_package_uploaded_by_hand_waiting_for_review_takes_the_identifier(
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 409
-    assert "a package of it uploaded by hand is waiting for review" in response.json()["message"]
+    assert "a package of it uploaded by hand is waiting for review" in response.json()["errors"][0]["detail"]
     assert _package_requests(market_server) == 0
 
 
@@ -851,7 +850,7 @@ def test_a_package_from_another_source_waiting_for_review_takes_the_identifier(
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 409
-    assert "a package of it from the market source Other market is waiting for review" in response.json()["message"]
+    assert "a package of it from the market source Other market is waiting for review" in response.json()["errors"][0]["detail"]
     assert _package_requests(market_server) == 1
 
 
@@ -874,8 +873,8 @@ def test_an_upload_that_lands_after_the_early_checks_is_caught_under_the_plugin_
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 409
-    assert response.json()["code"] == "plugin_identifier_taken"
-    assert "a package of it uploaded by hand is waiting for review" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "plugin_identifier_taken"
+    assert "a package of it uploaded by hand is waiting for review" in response.json()["errors"][0]["detail"]
     [pending] = PluginPackage.objects.all()
     assert (pending.market_source_url, pending.review_state) == (None, ReviewState.PENDING)
     assert list(package_store.objects) == [pending.storage_key]
@@ -899,7 +898,7 @@ def test_an_uninstalled_plugin_keeps_its_own_refusal(superadmin_client, weather_
     response = _install(superadmin_client, weather_listed)
 
     assert response.status_code == 409
-    assert response.json()["code"] == "plugin_uninstalling"
+    assert response.json()["errors"][0]["code"] == "plugin_uninstalling"
 
 
 # ---- approving: runs like an upload, binds the plugin ----
@@ -947,7 +946,7 @@ def test_a_package_whose_source_was_removed_cannot_be_approved_and_can_be_reject
     response = _approve(superadmin_client, review["id"])
 
     assert response.status_code == 409
-    assert response.json()["code"] == "market_source_removed"
+    assert response.json()["errors"][0]["code"] == "market_source_removed"
     assert PluginPackage.objects.get().review_state == ReviewState.PENDING
     again = superadmin_client.get(f"{PACKAGES_URL}{review['id']}/review/").json()
     assert again["market_source"] == {"id": None, "name": None, "url": MARKET_URL}
@@ -963,7 +962,7 @@ def test_a_package_whose_key_the_source_no_longer_pins_cannot_be_approved(supera
     response = _approve(superadmin_client, review["id"])
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_package_untrusted"
+    assert response.json()["errors"][0]["code"] == "market_package_untrusted"
     package = PluginPackage.objects.get()
     assert (package.review_state, package.trust, package.signer_public_key) == (ReviewState.PENDING, "untrusted", None)
     assert not Plugin.objects.get().current_package_id
@@ -1016,7 +1015,8 @@ def test_uploading_a_package_of_a_plugin_installed_from_a_market_is_refused(
     )
 
     assert response.status_code == 409
-    assert response.json() == {"status_code": 409, "code": "plugin_bound_to_market", "message": expected}
+    [error] = response.json()["errors"]
+    assert (error["code"], error["detail"]) == ("plugin_bound_to_market", expected)
     assert list(PluginPackage.objects.values_list("version", flat=True)) == ["0.1.0"]
 
 
@@ -1030,7 +1030,7 @@ def test_an_org_admin_is_refused(client_as, admin_acme, acme, weather_listed, ma
     response = _install(client, weather_listed)
 
     assert response.status_code == 403
-    assert response.json()["code"] == "permission_denied"
+    assert response.json()["errors"][0]["code"] == "permission_denied"
     assert _package_requests(market_server) == 0
     assert not PluginPackage.objects.exists()
 
@@ -1044,7 +1044,7 @@ def test_api_keys_are_refused_even_a_superadmin_s(issue_api_key, superadmin_user
     response = _install(client, weather_listed)
 
     assert response.status_code == 403
-    assert response.json()["code"] == "permission_denied"
+    assert response.json()["errors"][0]["code"] == "permission_denied"
     assert _package_requests(market_server) == 0
 
 
@@ -1056,7 +1056,7 @@ def test_a_plugin_service_account_key_gets_nothing(weather_client, source_id, ma
 
     # The admin views read no plugin credential, so the key counts for nothing: anonymous.
     assert response.status_code == 401
-    assert response.json()["code"] == "not_authenticated"
+    assert response.json()["errors"][0]["code"] == "not_authenticated"
     assert market_server.requested_names.count(package_path("radar", "1.0.0")) == 0
     assert not PluginPackage.objects.filter(plugin__identifier="radar").exists()
 
@@ -1065,4 +1065,4 @@ def test_anonymous_callers_must_log_in(anonymous_client):
     response = _install(anonymous_client, 1)
 
     assert response.status_code == 401
-    assert response.json()["code"] == "not_authenticated"
+    assert response.json()["errors"][0]["code"] == "not_authenticated"

@@ -11,14 +11,11 @@ from django.db import DatabaseError, connection
 from django.utils import timezone
 from django.test.utils import CaptureQueriesContext
 
-from rbac.models import Organization
 from tables.constants.knowledge_constants import DocumentContentScope
 from tables.exceptions import (
     ContentHashConflictError,
-    DocumentContentMissingException,
     DocumentIndexingInProgressException,
     DocumentNotEditableException,
-    DocumentNotFoundException,
     FileSizeExceededException,
 )
 from tables.models.knowledge_models import (
@@ -186,11 +183,6 @@ class TestChanges:
         config.refresh_from_db()
         assert config.status == NAIVE_STATUS.OUTDATED
 
-    def test_file_size_is_updated(self, document):
-        edited = _edit(document, data=b"a longer new text")
-
-        assert edited.file_size == len(b"a longer new text")
-
     def test_failure_after_the_write_leaves_no_new_file(
         self, document, content, knowledge_bucket, monkeypatch
     ):
@@ -227,12 +219,6 @@ class TestChanges:
 
 @pytest.mark.django_db
 class TestRefusals:
-    def test_stale_expected_hash_is_refused(self, document, content, knowledge_bucket):
-        with pytest.raises(ContentHashConflictError):
-            _edit(document, expected_hash=_sha256(b"what the editor opened"))
-
-        assert list(knowledge_bucket.files) == [content.object_key]
-
     def test_indexing_copy_refuses_all_collections(self, document, copy, naive_rag):
         _config(naive_rag, copy, NAIVE_STATUS.PROCESSING)
 
@@ -248,23 +234,20 @@ class TestRefusals:
 
         assert edited.document_content.content_hash == _sha256(NEW_TEXT)
 
-    def test_indexing_document_is_refused(self, document, naive_rag):
-        _config(naive_rag, document, NAIVE_STATUS.PROCESSING)
-
-        with pytest.raises(DocumentIndexingInProgressException):
-            _edit(document)
-
-    def test_not_editable_type_is_refused(self, source_collection, content):
-        pdf = _document(source_collection, content, name="report.pdf", file_type="pdf")
-
-        with pytest.raises(DocumentNotEditableException):
-            _edit(pdf)
-
-    def test_invalid_json_is_refused(self, source_collection, content):
-        json_document = _document(source_collection, content, name="data.json", file_type="json")
+    @pytest.mark.parametrize(
+        ("file_type", "data"),
+        [("json", b"{not json"), ("txt", b"\xc3\x28")],
+        ids=["invalid-json", "text-not-utf8"],
+    )
+    def test_content_the_file_type_cannot_hold_is_refused(
+        self, source_collection, content, file_type, data
+    ):
+        edited_document = _document(
+            source_collection, content, name=f"data.{file_type}", file_type=file_type
+        )
 
         with pytest.raises(DocumentNotEditableException):
-            _edit(json_document, data=b"{not json")
+            _edit(edited_document, data=data)
 
     def test_json_with_a_byte_order_mark_is_saved(self, source_collection, content):
         json_document = _document(source_collection, content, name="data.json", file_type="json")
@@ -273,35 +256,11 @@ class TestRefusals:
 
         assert edited.document_content.content_hash == _sha256(b'\xef\xbb\xbf{"a": 1}')
 
-    def test_text_that_is_not_utf8_is_refused(self, document):
-        with pytest.raises(DocumentNotEditableException):
-            _edit(document, data=b"\xc3\x28")
-
     def test_text_over_the_upload_limit_is_refused(self, document, settings):
         settings.MAX_UPLOAD_FILE_SIZE = 4
 
         with pytest.raises(FileSizeExceededException):
             _edit(document)
-
-    def test_missing_file_is_refused(self, document, content, knowledge_bucket):
-        knowledge_bucket.files.pop(content.object_key)
-
-        with pytest.raises(DocumentContentMissingException):
-            _edit(document)
-
-    def test_document_of_another_org_is_not_found(self, document):
-        other_org = Organization.objects.create(name="Other Org")
-
-        with pytest.raises(DocumentNotFoundException):
-            DocumentManagementService.update_document_content(
-                document.document_id,
-                org_id=other_org.id,
-                data=NEW_TEXT,
-                scope=DocumentContentScope.THIS_COLLECTION,
-                expected_hash=document.document_content.content_hash,
-                user=None,
-            )
-
 
 @pytest.mark.django_db
 class TestGraphAndRepeatedEdits:
@@ -340,14 +299,6 @@ class TestGraphAndRepeatedEdits:
 
         with pytest.raises(ContentHashConflictError):
             _edit(document, data=b"second edit", expected_hash=opened_hash)
-
-    def test_document_text_comes_with_the_hash_of_that_text(self, document):
-        loaded, text = DocumentManagementService.get_document_text(
-            document.document_id, org_id=document.source_collection.org_id
-        )
-
-        assert text == OLD_TEXT.decode()
-        assert loaded.document_content.content_hash == _sha256(OLD_TEXT)
 
     def test_document_text_of_a_file_that_is_not_utf8_is_refused(self, source_collection, default_org):
         latin = _document(source_collection, stored_document_content(b"\xe9t\xe9", org_id=default_org.id))

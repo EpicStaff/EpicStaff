@@ -15,19 +15,9 @@ from tables.services.secrets import secret_service
 from tables.services.secrets.secret_use_service import SecretActor
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.api_tests.test_secret_use_fk_fields import (  # noqa: F401  -- fixtures
-    GATED,
-    GATED_6B,
-    elevenlabs_config_pointing_at_secret_a,
-    embedding_config_pointing_at_secret_a,
-    gemini_config_pointing_at_secret_a,
     mcp_tool_pointing_at_secret_a,
-    openai_realtime_config_pointing_at_secret_a,
-    realtime_config_pointing_at_secret_a,
-    realtime_transcription_config_pointing_at_secret_a,
     secret_b,
-    system_one_config_pointing_at_secret_a,
     telegram_trigger_node_pointing_at_secret_a,
-    twilio_channel_pointing_at_secret_a,
 )
 
 REGISTER = "tables.signals.webhook_signals.WebhookTriggerService.register_webhooks"
@@ -48,7 +38,19 @@ def _bin(secret):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("endpoint,field,fixture_name", GATED + GATED_6B)
+# The binned-but-unchanged rule lives in one shared field; one row per kind of owner.
+@pytest.mark.parametrize(
+    "endpoint,field,fixture_name",
+    [
+        ("/api/llm-configs/", "api_key_secret_id", "llm_config_pointing_at_secret_a"),
+        ("/api/mcp-tools/", "auth_secret_id", "mcp_tool_pointing_at_secret_a"),
+        (
+            "/api/telegram-trigger-nodes/",
+            "telegram_bot_api_key_secret_id",
+            "telegram_trigger_node_pointing_at_secret_a",
+        ),
+    ],
+)
 def test_an_unchanged_binned_secret_is_kept_without_use_permission(
     request, no_use_client_6b, endpoint, field, fixture_name, secret_a
 ):

@@ -5,6 +5,8 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
+from ai_models.models import DefaultModels
+from rbac.models import Organization
 from tables.models.graph_models import (
     ClassificationConditionGroup,
     ClassificationConditionGroupSection,
@@ -12,6 +14,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTablePrompt,
     Graph,
 )
+from tests.error_envelope import details_by_attr, error_codes
 from tests.fixtures import *  # noqa: F401,F403
 
 
@@ -47,149 +50,34 @@ def _make_cdt_node_payload(graph_id, group_name, *, temp_id=None):
 
 
 # ---------------------------------------------------------------------------
-# Bulk save — null/blank group_name → 400
+# A blank group_name is refused on both write paths
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db
-def test_bulk_save_cdt_null_group_name_rejected(auth_client, graph):
-    payload = {
-        "save_version": graph.save_version,
-        "classification_decision_table_node_list": [
-            _make_cdt_node_payload(graph.id, group_name=None),
-        ],
-    }
-    resp = auth_client.post(_save_url(graph.id), payload, format="json")
+@pytest.mark.parametrize(
+    "write_path, group_name",
+    [("bulk", None), ("bulk", "   "), ("per-node", "   ")],
+)
+def test_blank_group_name_rejected(auth_client, graph, write_path, group_name):
+    if write_path == "bulk":
+        payload = {
+            "save_version": graph.save_version,
+            "classification_decision_table_node_list": [
+                _make_cdt_node_payload(graph.id, group_name=group_name),
+            ],
+        }
+        resp = auth_client.post(_save_url(graph.id), payload, format="json")
+    else:
+        resp = auth_client.post(
+            _cdt_list_url(),
+            _make_cdt_node_payload(graph.id, group_name=group_name),
+            format="json",
+        )
 
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    assert "classification_decision_table_node_list" in resp.data["errors"]
-    body = str(resp.content)
-    assert "group_name" in body
-
-
-@pytest.mark.django_db
-def test_bulk_save_cdt_empty_string_group_name_rejected(auth_client, graph):
-    payload = {
-        "save_version": graph.save_version,
-        "classification_decision_table_node_list": [
-            _make_cdt_node_payload(graph.id, group_name=""),
-        ],
-    }
-    resp = auth_client.post(_save_url(graph.id), payload, format="json")
-
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    assert "classification_decision_table_node_list" in resp.data["errors"]
-    body = str(resp.content)
-    assert "group_name" in body
-
-
-@pytest.mark.django_db
-def test_bulk_save_cdt_whitespace_group_name_rejected(auth_client, graph):
-    payload = {
-        "save_version": graph.save_version,
-        "classification_decision_table_node_list": [
-            _make_cdt_node_payload(graph.id, group_name="   "),
-        ],
-    }
-    resp = auth_client.post(_save_url(graph.id), payload, format="json")
-
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    assert "classification_decision_table_node_list" in resp.data["errors"]
-    body = str(resp.content)
-    assert "group_name" in body
-
-
-# ---------------------------------------------------------------------------
-# Per-node POST — null/blank group_name → 400
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_per_node_post_null_group_name_rejected(auth_client, graph):
-    payload = {
-        "graph": graph.id,
-        "node_name": "cdt_per_node",
-        "condition_groups": [{"group_name": None, "order": 0}],
-    }
-    resp = auth_client.post(_cdt_list_url(), payload, format="json")
-
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    body = str(resp.content)
-    assert "group_name" in body
-
-
-@pytest.mark.django_db
-def test_per_node_post_empty_string_group_name_rejected(auth_client, graph):
-    payload = {
-        "graph": graph.id,
-        "node_name": "cdt_per_node_empty",
-        "condition_groups": [{"group_name": "", "order": 0}],
-    }
-    resp = auth_client.post(_cdt_list_url(), payload, format="json")
-
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    body = str(resp.content)
-    assert "group_name" in body
-
-
-@pytest.mark.django_db
-def test_per_node_post_whitespace_group_name_rejected(auth_client, graph):
-    payload = {
-        "graph": graph.id,
-        "node_name": "cdt_per_node_ws",
-        "condition_groups": [{"group_name": "   ", "order": 0}],
-    }
-    resp = auth_client.post(_cdt_list_url(), payload, format="json")
-
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    body = str(resp.content)
-    assert "group_name" in body
-
-
-# ---------------------------------------------------------------------------
-# Regression — valid group_name succeeds
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_bulk_save_cdt_valid_group_name_succeeds(auth_client, graph):
-    payload = {
-        "save_version": graph.save_version,
-        "classification_decision_table_node_list": [
-            _make_cdt_node_payload(graph.id, group_name="valid_group"),
-        ],
-    }
-    resp = auth_client.post(_save_url(graph.id), payload, format="json")
-
-    assert resp.status_code == status.HTTP_200_OK, resp.content
-    node = ClassificationDecisionTableNode.objects.get(
-        graph=graph, node_name="cdt_test_node"
-    )
-    groups = ClassificationConditionGroup.objects.filter(
-        classification_decision_table_node=node
-    )
-    assert groups.count() == 1
-    assert groups.first().group_name == "valid_group"
-
-
-@pytest.mark.django_db
-def test_per_node_post_valid_group_name_succeeds(auth_client, graph):
-    payload = {
-        "graph": graph.id,
-        "node_name": "cdt_per_node_valid",
-        "condition_groups": [{"group_name": "good_name", "order": 0}],
-    }
-    resp = auth_client.post(_cdt_list_url(), payload, format="json")
-
-    assert resp.status_code == status.HTTP_201_CREATED, resp.content
-    node = ClassificationDecisionTableNode.objects.get(
-        graph=graph, node_name="cdt_per_node_valid"
-    )
-    groups = ClassificationConditionGroup.objects.filter(
-        classification_decision_table_node=node
-    )
-    assert groups.count() == 1
-    assert groups.first().group_name == "good_name"
+    assert "group_name" in str(resp.content)
+    assert not ClassificationDecisionTableNode.objects.filter(graph=graph).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -285,36 +173,18 @@ def cdt_with_prompted_group(graph):
 
 
 @pytest.mark.django_db
-def test_bulk_save_clearing_group_prompt_writes_null(auth_client, graph, cdt_with_prompted_group):
-    node, _ = cdt_with_prompted_group
-
-    # The flow editor sends both references as null when a group's prompt is cleared.
-    resp = _bulk_save(
-        auth_client,
-        graph,
-        {
-            "id": node.id,
-            "graph": graph.id,
-            "node_name": node.node_name,
-            "condition_groups": [
-                {"group_name": "g1", "order": 0, "prompt_key": None, "prompt": None}
-            ],
-        },
-    )
-
-    assert resp.status_code == status.HTTP_200_OK, resp.content
-    group = ClassificationConditionGroup.objects.get(classification_decision_table_node=node)
-    assert group.prompt_id is None
-
-
-@pytest.mark.django_db
-def test_bulk_save_unknown_group_prompt_key_unlinks_prompt(
-    auth_client, graph, cdt_with_prompted_group
+@pytest.mark.parametrize(
+    "prompt_key",
+    # The flow editor sends a null key when a group's prompt is cleared, and keeps a stale
+    # key with a null numeric id after the prompt is deleted or renamed.
+    [None, "deleted-prompt"],
+    ids=["cleared", "unknown-key"],
+)
+def test_bulk_save_group_without_resolvable_prompt_unlinks_it(
+    auth_client, graph, cdt_with_prompted_group, prompt_key
 ):
     node, _ = cdt_with_prompted_group
 
-    # The flow editor keeps a group's key after its prompt is deleted or renamed and
-    # sends it with a null numeric id.
     resp = _bulk_save(
         auth_client,
         graph,
@@ -323,7 +193,7 @@ def test_bulk_save_unknown_group_prompt_key_unlinks_prompt(
             "graph": graph.id,
             "node_name": node.node_name,
             "condition_groups": [
-                {"group_name": "g1", "order": 0, "prompt_key": "deleted-prompt", "prompt": None}
+                {"group_name": "g1", "order": 0, "prompt_key": prompt_key, "prompt": None}
             ],
         },
     )
@@ -333,10 +203,15 @@ def test_bulk_save_unknown_group_prompt_key_unlinks_prompt(
     assert group.prompt_id is None
 
 
-def _assert_item_rejected_and_rolled_back(resp, graph, version_before, node, *, index, error):
+def _assert_item_rejected_and_rolled_back(resp, graph, version_before, node, *, index):
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    errors = resp.data["errors"]["classification_decision_table_node_list"]
-    assert errors == [{"index": index, "errors": [error]}]
+    # Only the item at `index` is named: `classification_decision_table_node_list.<index>[.<field>]`.
+    rejected_items = {
+        attr.split(".")[1]
+        for attr in details_by_attr(resp.data)
+        if attr and attr.startswith("classification_decision_table_node_list.")
+    }
+    assert rejected_items == {str(index)}, resp.data
     # The whole save rolls back: the node, its group and the version are untouched.
     node.refresh_from_db()
     assert node.node_name == "cdt_prompt"
@@ -380,7 +255,6 @@ def test_bulk_save_unknown_group_prompt_id_rejected(auth_client, graph, cdt_with
         version_before,
         node,
         index=1,
-        error=f"Prompt {foreign_prompt.id} doesn't exist or belong to another organization.",
     )
     group = ClassificationConditionGroup.objects.get(classification_decision_table_node=node)
     assert group.prompt_id == prompt.id
@@ -421,7 +295,6 @@ def test_bulk_save_unknown_group_section_rejected_per_item(
         version_before,
         node,
         index=1,
-        error=f"Section {missing_section_id} doesn't exist on this node.",
     )
     group = ClassificationConditionGroup.objects.get(classification_decision_table_node=node)
     assert group.section_id is None
@@ -462,41 +335,6 @@ def _post_rename_with(client, graph, version_before, node, **node_fields):
         },
         format="json",
     )
-
-
-@pytest.mark.django_db
-def test_bulk_save_group_value_of_wrong_type_rejected_per_item(
-    auth_client, graph, cdt_with_prompted_group
-):
-    node, prompt = cdt_with_prompted_group
-    graph.refresh_from_db()
-    version_before = graph.save_version
-
-    resp = _post_rename_with(
-        auth_client,
-        graph,
-        version_before,
-        node,
-        condition_groups=[{"group_name": "g1", "order": "first", "dock_visible": "sometimes"}],
-    )
-
-    _assert_item_rejected_and_rolled_back(
-        resp,
-        graph,
-        version_before,
-        node,
-        index=1,
-        error={
-            "condition_groups": [
-                {
-                    "order": ["A valid integer is required."],
-                    "dock_visible": ["Must be a valid boolean."],
-                }
-            ]
-        },
-    )
-    group = ClassificationConditionGroup.objects.get(classification_decision_table_node=node)
-    assert (group.order, group.dock_visible, group.prompt_id) == (0, True, prompt.id)
 
 
 @pytest.mark.django_db
@@ -584,7 +422,6 @@ def test_bulk_save_soft_deleted_section_of_another_node_rejected_per_item(
         version_before,
         node,
         index=1,
-        error=f"Section {section_id} already belongs to another node.",
     )
     _assert_foreign_section_untouched(soft_deleted_foreign_section)
 
@@ -606,11 +443,7 @@ def test_per_node_post_soft_deleted_section_of_another_node_rejected(
     )
 
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    assert resp.json() == {
-        "status_code": 400,
-        "code": "section_id_conflict",
-        "message": f"Section {section_id} already belongs to another node.",
-    }
+    assert error_codes(resp.json()) == ["section_id_conflict"]
     assert not ClassificationDecisionTableNode.objects.filter(
         node_name="cdt_section_conflict"
     ).exists()
@@ -649,3 +482,84 @@ def test_bulk_save_writes_and_clears_the_fallback_llm_config(auth_client, graph,
     assert clear_resp.status_code == status.HTTP_200_OK, clear_resp.content
     stored.refresh_from_db()
     assert stored.fallback_llm_config_id is None
+
+
+# ---------------------------------------------------------------------------
+# The node's Default LLM: its own config or the organization default
+# ---------------------------------------------------------------------------
+
+
+def _cdt_default(org, config):
+    DefaultModels.objects.create(org=org, cdt_llm_config=config)
+
+
+def _agent_default_only(org, config):
+    DefaultModels.objects.create(org=org, agent_llm_config=config)
+
+
+def _another_org_cdt_default(org, config):
+    DefaultModels.objects.create(
+        org=Organization.objects.create(name="cdt-default-other-org"), cdt_llm_config=config
+    )
+
+
+@pytest.mark.parametrize(
+    "defaults, node_fields, expected",
+    [
+        (_cdt_default, {}, (True, None)),
+        (None, {}, (False, None)),
+        (_agent_default_only, {}, (False, None)),
+        (_another_org_cdt_default, {}, (False, None)),
+        # An explicit null is a choice: the node has no Default LLM.
+        (_cdt_default, {"default_llm_config": None}, (False, None)),
+    ],
+    ids=[
+        "org-default-and-nothing-chosen",
+        "no-default",
+        "only-the-agent-default",
+        "only-another-org-has-a-default",
+        "explicit-null-config",
+    ],
+)
+@pytest.mark.django_db
+def test_bulk_save_new_node_uses_the_org_default_when_it_chooses_nothing(
+    auth_client, graph, llm_config, defaults, node_fields, expected
+):
+    if defaults is not None:
+        defaults(graph.org, llm_config)
+
+    resp = _bulk_save(
+        auth_client, graph, {**_make_cdt_node_payload(graph.id, group_name="row"), **node_fields}
+    )
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    [saved] = resp.data["classification_decision_table_node_list"]
+    assert (saved["use_default_llm_config"], saved["default_llm_config"]) == expected
+    stored = ClassificationDecisionTableNode.objects.get(id=saved["id"])
+    assert (stored.use_default_llm_config, stored.default_llm_config_id) == expected
+
+
+@pytest.mark.parametrize(
+    "defaults",
+    [None, _agent_default_only, _another_org_cdt_default],
+    ids=["no-default", "only-the-agent-default", "only-another-org-has-a-default"],
+)
+@pytest.mark.django_db
+def test_bulk_save_choosing_the_org_default_without_one_is_rejected(
+    auth_client, graph, llm_config, defaults
+):
+    if defaults is not None:
+        defaults(graph.org, llm_config)
+    version_before = graph.save_version
+
+    resp = _bulk_save(
+        auth_client,
+        graph,
+        {**_make_cdt_node_payload(graph.id, group_name="row"), "use_default_llm_config": True},
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert "Your organization has no default model for this." in str(resp.content, "utf-8")
+    assert not ClassificationDecisionTableNode.objects.filter(graph=graph).exists()
+    graph.refresh_from_db()
+    assert graph.save_version == version_before

@@ -122,19 +122,14 @@ def old_version_with_switch(flow):
 
 
 @pytest.mark.django_db
-def test_restoring_a_snapshot_whose_switch_was_off_leaves_every_box_off(
-    flow, old_version_with_switch, admin_acme
-):
-    _restore(old_version_with_switch(False), admin_acme)
-
-    assert _stored_flags(flow) == (False, False, False)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("switch", [True, None])
-def test_restoring_a_snapshot_whose_switch_was_on_or_missing_keeps_its_boxes(
-    flow, old_version_with_switch, admin_acme, switch
+@pytest.mark.parametrize(
+    "switch, restored_flags",
+    [(False, (False, False, False)), (True, (True, True, True)), (None, (True, True, True))],
+    ids=["off", "on", "missing"],
+)
+def test_restoring_a_snapshot_with_the_retired_switch_applies_it_to_the_boxes(
+    flow, old_version_with_switch, admin_acme, switch, restored_flags
 ):
     _restore(old_version_with_switch(switch), admin_acme)
 
-    assert _stored_flags(flow) == (True, True, True)
+    assert _stored_flags(flow) == restored_flags

@@ -186,30 +186,24 @@ def test_error_status_links_the_files_the_session_wrote(
 
 @pytest.mark.django_db
 def test_status_update_for_concurrently_deleted_session_skips_persist(
-    pubsub_with_redis, running_session, mocker
+    default_org, pubsub_with_redis, running_session, mocker
 ):
-    """Simulates the bulk_delete race -- the session row still
-    exists when session_status_handler's Session.objects.get() runs, but is
-    gone (deleted concurrently by bulk_delete) by the time the handler's
-    UPDATE runs, so the UPDATE affects 0 rows."""
+    """The bulk_delete race: the row is still there when the handler locks it,
+    but gone by its UPDATE, which then affects 0 rows."""
     pubsub, redis_client = pubsub_with_redis
     _store_final_variables(redis_client, running_session.id, {"counter": 1})
-
-    persist_mock = mocker.patch.object(
-        pubsub.persistent_variables_service, "persist_session_results"
+    StorageFile.objects.create(org=default_org, path="report.txt", name="report.txt")
+    redis_client.sadd(
+        f"session:{running_session.id}:storage_mutations",
+        f"{default_org.id}:report.txt",
     )
-    save_files_mock = mocker.patch.object(pubsub, "_save_session_storage_files")
 
-    # Session.objects.get() (used by the handler to fetch the row) still
-    # succeeds, but the subsequent filter(pk=...).update(...) call
-    # returns 0 rows updated, as it would if bulk_delete's transaction
-    # removed the row in between.
     real_filter = redis_pubsub.Session.objects.filter
 
     def _filter_returning_zero_update(*args, **kwargs):
-        qs = real_filter(*args, **kwargs)
-        mocker.patch.object(qs, "update", return_value=0)
-        return qs
+        queryset = real_filter(*args, **kwargs)
+        mocker.patch.object(queryset, "update", return_value=0)
+        return queryset
 
     mocker.patch.object(
         redis_pubsub.Session.objects,
@@ -217,13 +211,11 @@ def test_status_update_for_concurrently_deleted_session_skips_persist(
         side_effect=_filter_returning_zero_update,
     )
 
-    # Must not raise even though the UPDATE reports 0 affected rows.
     pubsub.session_status_handler(
         _status_message(running_session.id, Session.SessionStatus.END)
     )
 
-    persist_mock.assert_not_called()
-    save_files_mock.assert_not_called()
+    assert not SessionStorageFile.objects.filter(session=running_session).exists()
 
 
 @pytest.mark.django_db
@@ -341,7 +333,6 @@ def test_repeated_status_does_not_restart_the_time_to_live_clock(
 
     running_session.refresh_from_db()
     assert running_session.status_updated_at == an_hour_ago
-
 
 
 @pytest.mark.django_db

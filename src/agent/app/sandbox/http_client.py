@@ -30,6 +30,7 @@ from foundation.transport.http import (
 )
 
 from shared.models.sandbox_execution import ExecutionRequest
+from shared.sandbox_answers import refusal_error
 from shared.sandbox_errors import (
     SandboxError,
     SandboxExecutionLostError,
@@ -108,7 +109,8 @@ class SandboxHttpClient(AsyncClient):
         Raises:
             SandboxOverloadedError: The sandbox was still full when the budget ran out.
             SandboxUnreachableError: The sandbox could not be reached within the budget.
-            SandboxError: The sandbox refused the execution; the message is its error body.
+            SandboxError: The sandbox refused the execution; the message is the `detail`
+                of a 4xx error envelope, or a fixed fact for any other answer.
         """
         payload = request.model_dump(mode="json")
         deadline = monotonic() + self.queue_timeout
@@ -123,14 +125,15 @@ class SandboxHttpClient(AsyncClient):
                 # filled up; re-posting would then wait on a 503 for nothing.
                 if earlier_attempt_unanswered and await self._is_known(request.execution_id):
                     return
-                failure: SandboxError = SandboxOverloadedError(self.queue_timeout)
+                failure: SandboxError = SandboxOverloadedError()
                 requested_wait = _retry_after_seconds(error.response)
             except _UNANSWERED_ERRORS:
                 earlier_attempt_unanswered = True
                 failure = SandboxUnreachableError()
                 requested_wait = 0.0
             except ClientHTTPStatusError as error:
-                raise SandboxError(error.response.text) from error
+                # `from None`: the httpx error holds the request, and with it the secrets.
+                raise refusal_error(error.response) from None
 
             remaining = deadline - monotonic()
             if remaining <= 0:
@@ -189,7 +192,7 @@ class SandboxHttpClient(AsyncClient):
         except TimeoutError:
             # The result itself may raise TimeoutError; only an expired backstop is ours.
             if timeout.expired():
-                raise SandboxResultTimeoutError(backstop) from None
+                raise SandboxResultTimeoutError() from None
             raise
         finally:
             result_task.cancel()

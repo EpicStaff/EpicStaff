@@ -7,7 +7,7 @@ import uuid
 
 import pytest
 
-from helpers.api import BASE_URL, ApiClient, assert_error, describe_response, page_results
+from helpers.api import BASE_URL, ApiClient, assert_error, describe_response, error_items, page_results
 from helpers.bootstrap import Bootstrap, unique_suffix
 from helpers.redaction import Secret, protect, register_secret
 
@@ -152,16 +152,13 @@ def test_llm_config_cannot_bind_another_orgs_secret(
     # Another org's secret must be indistinguishable from one that does not exist.
     cross_org = post_config(other_secret["id"])
     missing = post_config(NON_EXISTENT_ID)
-    observed = (
-        f"other org's secret -> {cross_org.status_code} {cross_org.json().get('code')!r}; "
-        f"non-existent secret -> {missing.status_code} {missing.json().get('code')!r}"
-    )
-    assert 400 <= cross_org.status_code < 500, f"{observed}\n{describe_response(cross_org)}"
-    assert cross_org.status_code == missing.status_code, observed
-    assert cross_org.json().get("code") == missing.json().get("code"), observed
+    assert 400 <= missing.status_code < 500, describe_response(missing)
+    missing_error = error_items(missing, missing.status_code)[0]
+    cross_org_error = assert_error(cross_org, missing.status_code, missing_error["code"])
+    assert cross_org_error["attr"] == missing_error["attr"], describe_response(cross_org)
 
     own_configs = page_results(user_client.get("/api/llm-configs/", params={"limit": 1000}).json())
-    assert custom_name not in {config["custom_name"] for config in own_configs}, observed
+    assert custom_name not in {config["custom_name"] for config in own_configs}
 
 
 def test_session_of_another_org_is_not_found(user_client: ApiClient, other_org_session_id: int) -> None:

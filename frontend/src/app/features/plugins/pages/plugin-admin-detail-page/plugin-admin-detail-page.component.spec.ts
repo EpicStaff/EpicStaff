@@ -23,6 +23,7 @@ import { PluginActivityApiService } from '../../services/plugin-activity-api.ser
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginStoreApiService } from '../../services/plugin-store-api.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
+import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import {
     buildFailedMigrationUpgrade,
     buildMigratingUpgrade,
@@ -83,7 +84,10 @@ const DELETING = buildPluginDetail({
 function notFound(): HttpErrorResponse {
     return new HttpErrorResponse({
         status: 404,
-        error: { status_code: 404, code: 'plugin_not_found', message: 'Not found.' },
+        error: {
+            type: 'client_error',
+            errors: [{ code: 'plugin_not_found', detail: 'Not found.', attr: null, context: null }],
+        },
     });
 }
 
@@ -492,10 +496,7 @@ describe('PluginAdminDetailPageComponent plugin from a market source', () => {
         const message =
             "Beacon market's index expired on 2026-11-18; sync again once the market publishes a fresh one.";
 
-        expectInstall().flush(
-            { status_code: 409, code: 'market_index_expired', message },
-            { status: 409, statusText: 'Conflict' }
-        );
+        expectInstall().flush(buildErrorBody('market_index_expired', message), { status: 409, statusText: 'Conflict' });
         refresh();
 
         expect(dialogs.opened).toEqual([]);

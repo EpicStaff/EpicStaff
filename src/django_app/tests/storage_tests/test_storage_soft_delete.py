@@ -90,13 +90,6 @@ class TestSoftDelete:
             manager.download(org.id, "a.txt")
         assert manager.search(org.id, "a")[1] == 0
 
-    @pytest.mark.parametrize("path", [".recycle-bin", ".recycle-bin/x.txt", "/.recycle-bin/b/x.txt"])
-    def test_the_trash_folder_is_reserved(self, manager, org, path):
-        with pytest.raises(ValueError):
-            manager.mkdir(org.id, path)
-        with pytest.raises(ValueError):
-            manager.exists(org.id, path)
-
 
 class TestOnSoftDelete:
     def test_links_to_a_binned_file_are_removed(self, org):

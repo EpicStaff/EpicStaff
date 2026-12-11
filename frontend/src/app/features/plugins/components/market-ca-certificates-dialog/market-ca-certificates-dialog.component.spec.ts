@@ -7,6 +7,7 @@ import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
 import { MarketCaCertificate, MarketSource } from '../../models/market.model';
+import { buildErrorBody, buildProblemListErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildMarketSource, buildMarketSourceSync } from '../../testing/plugin-fixtures';
 import {
     MarketCaCertificatesDialogComponent,
@@ -153,15 +154,10 @@ describe('MarketCaCertificatesDialogComponent', () => {
         typeCertificates(PEM);
         click('Add certificates');
 
-        http.expectOne(SOURCE_URL).flush(
-            {
-                status_code: 400,
-                code,
-                message: 'The CA certificates were refused.',
-                errors: [{ loc: 'internal_ca_certificates', message: problem }],
-            },
-            { status: 400, statusText: 'Bad Request' }
-        );
+        http.expectOne(SOURCE_URL).flush(buildProblemListErrorBody(code, [['internal_ca_certificates', problem]]), {
+            status: 400,
+            statusText: 'Bad Request',
+        });
         fixture.detectChanges();
         await fixture.whenStable();
 
@@ -182,10 +178,10 @@ describe('MarketCaCertificatesDialogComponent', () => {
         typeCertificates(PEM);
         click('Add certificates');
 
-        http.expectOne(SOURCE_URL).flush(
-            { status_code: 400, code: 'market_internal_network_disabled', message },
-            { status: 400, statusText: 'Bad Request' }
-        );
+        http.expectOne(SOURCE_URL).flush(buildErrorBody('market_internal_network_disabled', message), {
+            status: 400,
+            statusText: 'Bad Request',
+        });
         fixture.detectChanges();
 
         expect(text(element.querySelector('[role="alert"]'))).toBe(message);

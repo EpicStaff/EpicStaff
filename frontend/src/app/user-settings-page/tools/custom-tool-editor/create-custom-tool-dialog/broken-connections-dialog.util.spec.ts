@@ -21,16 +21,21 @@ function errorResponse(status: number, body: unknown): HttpErrorResponse {
     return new HttpErrorResponse({ status, error: body });
 }
 
+function refusal(code: string, context: Record<string, unknown> | null): unknown {
+    return { type: 'client_error', errors: [{ code, detail: 'Refused.', attr: null, context }] };
+}
+
 describe('brokenConnectionsOf', () => {
     it('reads the connections a refused tool update lists', () => {
-        const error = errorResponse(409, { code: 'tool_update_breaks_connections', broken_connections: BROKEN });
+        const error = errorResponse(409, refusal('tool_update_breaks_connections', { broken_connections: BROKEN }));
 
         expect(brokenConnectionsOf(error)).toEqual(BROKEN);
     });
 
     it.each([
-        ['another conflict', 409, { code: 'something_else', broken_connections: BROKEN }],
-        ['another status', 400, { code: 'tool_update_breaks_connections', broken_connections: BROKEN }],
+        ['another conflict', 409, refusal('something_else', { broken_connections: BROKEN })],
+        ['another status', 400, refusal('tool_update_breaks_connections', { broken_connections: BROKEN })],
+        ['no connections in the context', 409, refusal('tool_update_breaks_connections', null)],
         ['no body', 409, null],
     ])('is null for %s', (_label, status, body) => {
         expect(brokenConnectionsOf(errorResponse(status, body))).toBeNull();

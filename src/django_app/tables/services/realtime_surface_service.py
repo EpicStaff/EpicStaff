@@ -16,7 +16,9 @@ from ai_models.services.config_parameters import (
 )
 from ai_models.services.connection_arguments import (
     embedding_config_connection,
+    embedding_config_main_secret_argument,
     llm_config_connection,
+    llm_config_main_secret_argument,
 )
 from loguru import logger
 from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY
@@ -56,6 +58,8 @@ class RealtimeAgentSurfaceResolution:
     rag_llm_connection: dict[str, str] | None = None
     rag_embedder_parameters: dict[str, Any] | None = None
     rag_llm_parameters: dict[str, Any] | None = None
+    rag_embedder_main_secret_argument: str = "api_key"
+    rag_llm_main_secret_argument: str = "api_key"
 
 
 @dataclass
@@ -71,6 +75,8 @@ class RealtimeKnowledgeResolution:
     rag_llm_connection: dict[str, str] | None = None
     rag_embedder_parameters: dict[str, Any] | None = None
     rag_llm_parameters: dict[str, Any] | None = None
+    rag_embedder_main_secret_argument: str = "api_key"
+    rag_llm_main_secret_argument: str = "api_key"
 
 
 GRAPH_SEARCH_CONFIG_FIELDS: tuple[tuple[str, type], ...] = (
@@ -281,6 +287,11 @@ class RealtimeSurfaceService:
             rag_embedder_parameters=(
                 embedding_config_parameters(naive_rag.embedder) if naive_rag.embedder else None
             ),
+            rag_embedder_main_secret_argument=(
+                embedding_config_main_secret_argument(naive_rag.embedder)
+                if naive_rag.embedder
+                else "api_key"
+            ),
         )
 
     def _resolve_graph_rag(
@@ -323,4 +334,12 @@ class RealtimeSurfaceService:
                 embedding_config_parameters(graph_rag.embedder) if graph_rag.embedder else None
             ),
             rag_llm_parameters=llm_config_parameters(graph_rag.llm) if graph_rag.llm else None,
+            rag_embedder_main_secret_argument=(
+                embedding_config_main_secret_argument(graph_rag.embedder)
+                if graph_rag.embedder
+                else "api_key"
+            ),
+            rag_llm_main_secret_argument=(
+                llm_config_main_secret_argument(graph_rag.llm) if graph_rag.llm else "api_key"
+            ),
         )

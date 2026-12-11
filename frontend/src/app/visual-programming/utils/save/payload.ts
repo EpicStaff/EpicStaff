@@ -244,6 +244,7 @@ function buildCdtNodePayload(
                 }) satisfies CreatePromptConfigRequest
         ),
         default_llm_config: tableData.default_llm_config ?? null,
+        use_default_llm_config: tableData.use_default_llm_config ?? false,
         fallback_llm_config: tableData.fallback_llm_config ?? null,
         ...(defaultRef.backendId != null ? { default_next_node_id: defaultRef.backendId } : {}),
         ...(defaultRef.tempId != null ? { default_next_node_temp_id: defaultRef.tempId } : {}),

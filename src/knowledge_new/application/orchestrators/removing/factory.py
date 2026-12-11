@@ -32,5 +32,5 @@ def build_remover(strategy: RAGStrategy, uow: AbstractUnitOfWork) -> AbstractRag
         UnsupportedError: If no remover is registered for `strategy`.
     """
     if strategy not in _STRATEGIES:
-        raise UnsupportedError("remove strategy", strategy)
+        raise UnsupportedError(that="remove strategy", got=strategy)
     return _STRATEGIES[strategy](uow)

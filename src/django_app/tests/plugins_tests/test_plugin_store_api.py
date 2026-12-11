@@ -464,7 +464,7 @@ def test_an_organization_header_that_is_not_an_id_is_refused(client_as, member_o
     response = client.get(STORE_URL)
 
     assert response.status_code == 400
-    assert response.json()["code"] == "org_context_required"
+    assert response.json()["errors"][0]["code"] == "org_context_required"
 
 
 # ---- who may browse ----
@@ -502,7 +502,7 @@ def test_anonymous_callers_must_log_in(anonymous_client, browsable, url):
     response = anonymous_client.get(_page_url(browsable) if url == "page" else url)
 
     assert response.status_code == 401
-    assert response.json()["code"] == "not_authenticated"
+    assert response.json()["errors"][0]["code"] == "not_authenticated"
 
 
 @pytest.mark.parametrize("key_type", ["user key", "system key"])
@@ -514,7 +514,7 @@ def test_api_keys_are_refused(issue_api_key, member_only, acme, browsable, key_t
     for url in (STORE_URL, FACETS_URL, _page_url(browsable)):
         response = client.get(url)
         assert response.status_code == 403, url
-        assert response.json()["code"] == "permission_denied"
+        assert response.json()["errors"][0]["code"] == "permission_denied"
 
 
 def test_a_plugin_service_account_key_gets_nothing(weather_client, browsable):
@@ -836,7 +836,7 @@ def test_a_plugin_the_listing_does_not_offer_has_no_page(member_client, weather_
     response = member_client.get(_page_url(weather_releases, identifier))
 
     assert response.status_code == 404
-    assert response.json()["code"] == "market_listing_not_found"
+    assert response.json()["errors"][0]["code"] == "market_listing_not_found"
 
 
 def test_an_unknown_source_has_no_page(member_client, weather_releases):
@@ -852,7 +852,7 @@ def test_a_stored_entry_this_epicstaff_no_longer_reads_has_no_page_and_is_logged
     response = member_client.get(_page_url(weather_releases))
 
     assert response.status_code == 404
-    assert response.json()["code"] == "market_listing_not_found"
+    assert response.json()["errors"][0]["code"] == "market_listing_not_found"
     assert any("no longer reads" in message for message in log_messages)
 
 

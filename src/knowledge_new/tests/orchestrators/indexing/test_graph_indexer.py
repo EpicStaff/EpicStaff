@@ -10,18 +10,25 @@ import pytest
 from application.commands import RunIndex
 from application.orchestrators.indexing.strategies import graph_indexer
 from application.orchestrators.indexing.strategies.graph_indexer import GraphIndexOrchestrator
-from domain.enums import DocumentStatusEnum, IndexStatusEnum, SlotEnum
+from domain.enums import DocumentStatusEnum, IndexStatusEnum, KnowledgeErrorCode, SlotEnum
 from domain.errors import (
     ContentStorageUnavailableError,
     DocumentContentMissingError,
     DocumentNotFoundError,
+    EmbeddingError,
     GraphRagConfigNotFoundError,
     InvalidChunkingConfigError,
     RagNotFoundError,
     SecretDecryptError,
 )
-from domain.models import EmbeddingConfig, GraphDocument, GraphPricingConfig, Rag
+from domain.models import EmbeddingConfig, GraphDocument, GraphPricingConfig, IndexingFailure, Rag
 from domain.usage import IndexingRunUsage
+from graphrag.config.models.graph_rag_config import GraphRagConfig
+from graphrag_llm.config import ModelConfig
+from graphrag_llm.types import LLMEmbeddingResponse
+from infrastructure.graphrag import vector_stores
+from infrastructure.graphrag.vector_stores import create_vector_store_config
+from loguru import logger
 from tests.fakes.document_content_reader import FakeDocumentContentReader
 from tests.orchestrators.conftest import CRYPTOGRAPHER, seal, sealed_marker
 
@@ -39,27 +46,94 @@ def _new_rag(rag_id: int = 1) -> Rag:
     return Rag(id=rag_id, status=IndexStatusEnum.NEW, indexing_document_ids=set())
 
 
+def _embedding_model() -> ModelConfig:
+    return ModelConfig(
+        model_provider="openai", model="text-embedding-3-small", api_key="set-by-request"
+    )
+
+
+def _completion_model() -> ModelConfig:
+    return ModelConfig(model_provider="openai", model="gpt-4o", api_key="set-by-request")
+
+
+def _graphrag_config() -> GraphRagConfig:
+    """A real GraphRagConfig shaped as the repository loads it, before a request reaches it.
+
+    graphrag's own validator fills `vector_store.index_schema` with one schema per embedded
+    field, each sized from the stored vector store config.
+    """
+    return GraphRagConfig(
+        completion_models={"default_completion_model": _completion_model()},
+        embedding_models={"default_embedding_model": _embedding_model()},
+        vector_store=create_vector_store_config(rag_id=1, subdir="a"),
+    )
+
+
+class _FakeEmbeddingModel:
+    """Stands in for a graphrag_llm embedding model: every vector it returns has `size` floats.
+
+    Given an `error`, every call raises it instead, as a provider that refuses the call.
+    """
+
+    def __init__(self, model_config: ModelConfig, size: int, error: Exception | None = None):
+        self.model_config = model_config
+        self._size = size
+        self._error = error
+
+    async def embedding_async(self, *, input: list[str], **kwargs) -> LLMEmbeddingResponse:
+        if self._error is not None:
+            raise self._error
+        return LLMEmbeddingResponse(
+            object="list",
+            model=self.model_config.model,
+            data=[
+                {"object": "embedding", "index": index, "embedding": [0.5] * self._size}
+                for index, _ in enumerate(input)
+            ],
+            usage={"prompt_tokens": len(input), "total_tokens": len(input)},
+        )
+
+
+def _embedding_provider_returning(
+    monkeypatch, size: int, error: Exception | None = None
+) -> list[_FakeEmbeddingModel]:
+    """Make the embedding models the vector store is sized from return `size`-long vectors.
+
+    Given an `error`, the models raise it instead. Returns the models created, so a test can
+    see which model config was asked.
+    """
+    created: list[_FakeEmbeddingModel] = []
+
+    def create_embedding(model_config: ModelConfig, *args, **kwargs) -> _FakeEmbeddingModel:
+        created.append(_FakeEmbeddingModel(model_config, size, error))
+        return created[-1]
+
+    monkeypatch.setattr(vector_stores, "create_embedding", create_embedding)
+    return created
+
+
+@pytest.fixture(autouse=True)
+def _embedding_provider(monkeypatch) -> None:
+    """No test in this file reaches a real embedding provider."""
+    _embedding_provider_returning(monkeypatch, 1536)
+
+
 def _make_config(
     *,
     input_storage=None,
     output_storage=None,
     update_output_storage=None,
-    vector_store=None,
     chunk_size: int = 1200,
     chunk_overlap: int = 100,
 ) -> types.SimpleNamespace:
     """Build a fake GraphRagConfig-like object with real models, as the repository loads it."""
-    from graphrag_llm.config import ModelConfig
-
-    embedding_model = ModelConfig(
-        model_provider="openai", model="text-embedding-3-small", api_key="set-by-request"
-    )
-    completion_model = ModelConfig(model_provider="openai", model="gpt-4o", api_key="set-by-request")
+    embedding_model = _embedding_model()
+    completion_model = _completion_model()
     return types.SimpleNamespace(
         input_storage=input_storage,
         output_storage=output_storage,
         update_output_storage=update_output_storage,
-        vector_store=vector_store,
+        vector_store=_graphrag_config().vector_store,
         chunking=types.SimpleNamespace(size=chunk_size, overlap=chunk_overlap),
         embedding_models={"default_embedding_model": embedding_model},
         completion_models={"default_completion_model": completion_model},
@@ -255,6 +329,81 @@ async def test_index_builds_the_graph_from_the_documents_and_completes_the_rag(m
     assert row_texts == {"first document text", "second document text"}
 
 
+@pytest.mark.parametrize("embedding_size", [768, 1024])
+async def test_the_vector_store_is_sized_to_the_vectors_the_embedding_model_returns(
+    monkeypatch, embedding_size
+):
+    """A model whose vectors are not the stored size must not fail graphrag's vector load."""
+    probed_models = _embedding_provider_returning(monkeypatch, embedding_size)
+    config = _graphrag_config()
+    repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
+    sizes_seen_by_build_index: list[tuple[int, dict[str, int]]] = []
+
+    async def fake_build_index(*, config, **kwargs):
+        # Copied now: graphrag creates the vector tables during build_index, so the sizes
+        # it sees when called are the ones that count, not what the config holds afterwards.
+        vector_store = config.vector_store
+        sizes_seen_by_build_index.append(
+            (
+                vector_store.vector_size,
+                {name: schema.vector_size for name, schema in vector_store.index_schema.items()},
+            )
+        )
+        return [_result("generate_text_embeddings")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(frozenset({7}))
+    )
+
+    assert sizes_seen_by_build_index == [
+        (
+            embedding_size,
+            {
+                "text_unit_text": embedding_size,
+                "community_full_content": embedding_size,
+                "entity_description": embedding_size,
+            },
+        )
+    ]
+    # The size is asked of the model with the request's key, as graphrag will call it.
+    assert {model.model_config.api_key for model in probed_models} == {"sk-test"}
+
+
+@pytest.mark.parametrize(
+    ("probe_size", "probe_error"),
+    [
+        (1536, Exception("Incorrect API key provided: sk-test")),
+        (0, None),
+    ],
+    ids=["probe-call-raises", "probe-returns-empty-vector"],
+)
+async def test_an_embedding_model_that_cannot_be_sized_fails_the_rag_without_the_key(
+    monkeypatch, probe_size, probe_error
+):
+    _embedding_provider_returning(monkeypatch, probe_size, probe_error)
+    rag = _new_rag()
+    repo = FakeGraphRagRepo(rag=rag, config=_graphrag_config(), documents=[_text_document(7)])
+    build_index_calls = []
+
+    async def fake_build_index(**kwargs):
+        build_index_calls.append(kwargs)
+        return [_result("generate_text_embeddings")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    with pytest.raises(EmbeddingError):
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+            _make_request(frozenset({7}))
+        )
+
+    assert build_index_calls == []
+    assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
+    assert rag.failure.code == KnowledgeErrorCode.EMBEDDING_FAILED
+    assert "sk-test" not in repr(rag.failure.fields)
+
+
 async def test_reindex_claims_its_documents_and_reads_every_file_in_one_transaction(
     monkeypatch,
 ):
@@ -354,6 +503,35 @@ async def test_indexing_errors_raise_exception_group_and_mark_rag_failed(monkeyp
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
 
 
+async def test_failed_workflows_store_a_fixed_fact_and_log_every_raw_error(monkeypatch):
+    rag = _new_rag()
+    repo = FakeGraphRagRepo(rag=rag, config=_make_config(), documents=[_text_document(7)])
+
+    async def fake_build_index(**kwargs):
+        return [
+            _result("extract_graph", ValueError("LLM answered 429: quota for org-abc exceeded")),
+            _result("embed_text", OSError("lancedb path /srv/rag_1 is read-only")),
+        ]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+    logged: list[str] = []
+    sink_id = logger.add(logged.append, level="DEBUG", diagnose=False)
+    try:
+        with pytest.raises(ExceptionGroup):
+            await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+                _make_request(frozenset({7}))
+            )
+    finally:
+        logger.remove(sink_id)
+
+    assert rag.status == IndexStatusEnum.FAILED
+    assert rag.failure == IndexingFailure(code=KnowledgeErrorCode.UNEXPECTED_ERROR)
+    log = "".join(logged)
+    assert "RunIndex(rag_id=1, document_ids=frozenset({7})," in log
+    assert "ValueError: LLM answered 429: quota for org-abc exceeded" in log
+    assert "OSError: lancedb path /srv/rag_1 is read-only" in log
+
+
 async def test_missing_rag_raises_and_marks_nothing(monkeypatch):
     repo = FakeGraphRagRepo(rag=None, config=object(), documents=[])
     uow = FakeUoW(repo)
@@ -437,6 +615,63 @@ async def test_cancellation_while_building_marks_rag_cancelled(monkeypatch):
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.CANCELLED]
     assert repo.status_updates == []
     assert rag.indexing_document_ids == set()
+
+
+async def test_successful_run_stamps_the_rag_as_indexed(monkeypatch):
+    rag = _new_rag()
+    repo = FakeGraphRagRepo(rag=rag, config=_make_config(), documents=[_text_document(7)])
+
+    async def fake_build_index(**kwargs):
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+    started = datetime.now(UTC)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(frozenset({7}))
+    )
+
+    assert started <= rag.indexed_at <= datetime.now(UTC)
+
+
+EARLIER_INDEX = datetime(2026, 1, 15, 9, 30, tzinfo=UTC)
+
+
+async def _failing_build_index(**kwargs):
+    return [_result("extract_graph", ValueError("boom"))]
+
+
+async def _cancelled_build_index(**kwargs):
+    raise asyncio.CancelledError()
+
+
+@pytest.mark.parametrize(
+    ("build_index", "raised"),
+    [
+        (_failing_build_index, ExceptionGroup),
+        (_cancelled_build_index, asyncio.CancelledError),
+    ],
+    ids=["failed", "cancelled"],
+)
+async def test_unfinished_run_keeps_the_rag_indexed_at_of_the_earlier_index(
+    monkeypatch, build_index, raised
+):
+    """A run that adds a document and does not finish leaves the earlier index usable."""
+    rag = Rag(
+        id=1,
+        status=IndexStatusEnum.COMPLETED,
+        indexing_document_ids=set(),
+        indexed_at=EARLIER_INDEX,
+    )
+    repo = FakeGraphRagRepo(rag=rag, config=_make_config(), documents=[_text_document(7)])
+    monkeypatch.setattr(graph_indexer, "build_index", build_index)
+
+    with pytest.raises(raised):
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+            _make_request(frozenset({7}))
+        )
+
+    assert rag.indexed_at == EARLIER_INDEX
 
 
 async def test_graph_rag_never_resolves_to_partial_when_failed_doc_exists(monkeypatch):
@@ -697,6 +932,37 @@ async def test_the_run_names_its_cache_by_the_settings_it_runs_with(monkeypatch)
     assert other_key == cooler
 
 
+async def test_a_key_sent_under_its_own_argument_rotates_without_a_new_cache(monkeypatch):
+    oci = {"embedding_main_secret_argument": "oci_key", "llm_main_secret_argument": "oci_key"}
+    first = await _cache_prefix_of_run(monkeypatch, **oci)
+    rotated = await _cache_prefix_of_run(monkeypatch, llm_api_key=seal("sk-rotated"), **oci)
+
+    assert rotated == first
+
+
+async def test_the_main_secret_arguments_name_the_keys_both_graphrag_models_send(monkeypatch):
+    config = _make_config()
+    repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
+
+    async def fake_build_index(**kwargs):
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(
+            frozenset({7}),
+            embedding_main_secret_argument="oci_key",
+            llm_main_secret_argument="oci_key",
+        )
+    )
+
+    embedding_model = config.embedding_models["default_embedding_model"]
+    completion_model = config.completion_models["default_completion_model"]
+    assert (embedding_model.api_key, embedding_model.call_args["oci_key"]) == (None, "sk-test")
+    assert (completion_model.api_key, completion_model.call_args["oci_key"]) == (None, "sk-llm")
+
+
 async def test_absent_llm_api_key_reaches_the_completion_model_as_none(monkeypatch):
     config = _make_config()
     repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
@@ -718,14 +984,14 @@ async def test_absent_llm_api_key_reaches_the_completion_model_as_none(monkeypat
 @pytest.mark.parametrize(
     ("field", "command_fields"),
     [
-        ("embedding_api_key", {"embedding_api_key": "sk-never-sealed"}),
-        ("llm_api_key", {"llm_api_key": "sk-never-sealed"}),
+        ("embedding API key", {"embedding_api_key": "sk-never-sealed"}),
+        ("LLM API key", {"llm_api_key": "sk-never-sealed"}),
         (
-            "embedding_extra_headers",
+            "embedding request headers",
             {"embedding_extra_headers": {"X-Key": "epicstaff_secret(sk-never-sealed)"}},
         ),
         (
-            "llm_extra_headers",
+            "LLM request headers",
             {"llm_extra_headers": {"X-Key": "epicstaff_secret(sk-never-sealed)"}},
         ),
         (
@@ -761,19 +1027,18 @@ async def test_secret_that_cannot_be_decrypted_fails_the_rag_without_its_value(
 
     assert build_index_calls == []
     assert repo.rag_status_log == [IndexStatusEnum.FAILED]
-    assert field in rag.error_message
-    assert "sk-never-sealed" not in rag.error_message
+    assert rag.failure == IndexingFailure(
+        code=KnowledgeErrorCode.SECRET_DECRYPT_FAILED, fields={"field": field}
+    )
 
 
 def _metered_config() -> types.SimpleNamespace:
     """A config whose models are real graphrag_llm models answering from litellm's mock."""
-    from graphrag_llm.config import ModelConfig
-
     return types.SimpleNamespace(
         input_storage=None,
         output_storage=None,
         update_output_storage=None,
-        vector_store=None,
+        vector_store=_graphrag_config().vector_store,
         chunking=types.SimpleNamespace(size=1200, overlap=100),
         embedding_models={
             "default_embedding_model": ModelConfig(
@@ -883,7 +1148,7 @@ async def test_failed_run_records_usage_consumed_before_the_failure(monkeypatch)
 
     (run,) = repo.usage_runs
     assert run.llm_input_tokens > 0
-    assert repo.rag_status_log[-1] == IndexStatusEnum.FAILED
+    assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
 
 
 async def test_concurrent_runs_keep_their_usage_apart(monkeypatch):
@@ -1016,12 +1281,16 @@ async def test_unreachable_storage_fails_the_run_before_graphrag_starts(monkeypa
 
 
 @pytest.mark.parametrize(
-    ("chunk_size", "chunk_overlap"),
-    [(5001, 5000), (10001, 0), (1000, 501)],
+    ("chunk_size", "chunk_overlap", "expected_reason"),
+    [
+        (5001, 5000, "chunk_overlap 5000 is more than half of chunk_size 5001"),
+        (10001, 0, "chunk_size 10001 is not between 100 and 10000"),
+        (1000, 501, "chunk_overlap 501 is more than half of chunk_size 1000"),
+    ],
     ids=["one-token-step", "size-above-maximum", "overlap-just-over-half"],
 )
 async def test_chunking_outside_the_limits_fails_the_rag_before_any_llm_call(
-    monkeypatch, chunk_size, chunk_overlap
+    monkeypatch, chunk_size, chunk_overlap, expected_reason
 ):
     rag = _new_rag()
     config = _make_config(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
@@ -1041,6 +1310,9 @@ async def test_chunking_outside_the_limits_fails_the_rag_before_any_llm_call(
 
     assert build_index_called == []
     assert repo.rag_status_log == [IndexStatusEnum.FAILED]
+    assert rag.failure == IndexingFailure(
+        code=KnowledgeErrorCode.INVALID_CHUNKING_CONFIG, fields={"reason": expected_reason}
+    )
     assert repo.status_updates == []
 
 

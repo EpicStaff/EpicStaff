@@ -14,85 +14,29 @@ def org(db):
 
 
 @pytest.mark.django_db
-def test_seeding_survives_org_row_colliding_with_realtime_builtin(org):
-    """An org-owned RealtimeModel sharing a built-in's (name, provider) must not
-    break upload_models, and must not be adopted into the catalog."""
+@pytest.mark.parametrize("model_cls", [RealtimeModel, RealtimeTranscriptionModel])
+def test_seeding_survives_and_never_adopts_an_org_row_named_like_a_builtin(org, model_cls):
     upload_models.Command().handle()
-
     provider = Provider.objects.get(name="openai")
-    # Must be a name upload_models actually seeds as builtin -- a disconnected
-    # literal (e.g. a hardcoded "test-realtime-model") would never collide
-    # with anything and make this test vacuous. Read it from what the first
-    # `handle()` call above just created, so this doesn't go stale the moment
-    # the real catalog's model names change again.
+    # Read the name from what was just seeded, so the collision is real whatever the catalog holds.
     collision_name = (
-        RealtimeModel.objects.filter(provider=provider, is_custom=False, org__isnull=True)
+        model_cls.objects.filter(provider=provider, is_custom=False, org__isnull=True)
         .values_list("name", flat=True)
         .first()
     )
-    assert collision_name, "upload_models must seed at least one builtin openai realtime model"
-    org_row = RealtimeModel.objects.create(
+    assert collision_name, "upload_models must seed at least one built-in openai row"
+    org_row = model_cls.objects.create(
         name=collision_name, provider=provider, org=org, is_custom=True
     )
 
     upload_models.Command().handle()
 
     org_row.refresh_from_db()
-    assert org_row.org_id == org.id
-    assert org_row.is_custom is True
+    assert (org_row.org_id, org_row.is_custom) == (org.id, True)
     assert (
-        RealtimeModel.objects.filter(
-            name=collision_name, provider=provider, org__isnull=True
-        ).count()
+        model_cls.objects.filter(name=collision_name, provider=provider, org__isnull=True).count()
         == 1
     )
-
-
-@pytest.mark.django_db
-def test_seeding_survives_org_row_colliding_with_transcription_builtin(org):
-    """Same guarantee for the transcription registry, whose name defaults to
-    'whisper-1' — also present in the seed list."""
-    upload_models.Command().handle()
-
-    provider = Provider.objects.get(name="openai")
-    org_row = RealtimeTranscriptionModel.objects.create(
-        name="whisper-1", provider=provider, org=org, is_custom=True
-    )
-
-    upload_models.Command().handle()
-
-    org_row.refresh_from_db()
-    assert org_row.org_id == org.id
-    assert org_row.is_custom is True
-    assert (
-        RealtimeTranscriptionModel.objects.filter(
-            name="whisper-1", provider=provider, org__isnull=True
-        ).count()
-        == 1
-    )
-
-
-@pytest.mark.django_db
-def test_seeding_never_adopts_an_org_llm_model(org):
-    """An org's custom row sharing a catalog (name, provider) must not be flipped
-    into a predefined built-in visible to every tenant."""
-    upload_models.Command().handle()
-    provider = Provider.objects.get(name="openai")
-
-    org_row = LLMModel.objects.create(
-        name="org-only-model",
-        llm_provider=provider,
-        org=org,
-        is_custom=True,
-        predefined=False,
-    )
-
-    upload_models.Command().handle()
-
-    org_row.refresh_from_db()
-    assert org_row.org_id == org.id
-    assert org_row.is_custom is True
-    assert org_row.predefined is False, "seeding adopted an org-owned row"
 
 
 @pytest.mark.django_db

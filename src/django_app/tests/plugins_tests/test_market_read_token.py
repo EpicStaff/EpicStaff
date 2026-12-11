@@ -190,19 +190,16 @@ def test_a_private_market_previewed_without_a_token_asks_for_one(superadmin_clie
     response = superadmin_client.post(PREVIEW_URL, {"url": MARKET_URL}, format="json")
 
     assert response.status_code == 502
-    assert response.json() == {
-        "status_code": 502,
-        "code": "market_access_denied",
-        "message": f"{MARKET_URL}market.json answered HTTP 401: this market is private and needs a read token.",
-    }
+    [error] = response.json()["errors"]
+    assert (error["code"], error["detail"]) == ("market_access_denied", f"{MARKET_URL}market.json answered HTTP 401: this market is private and needs a read token.")
 
 
 def test_adding_a_private_market_with_a_wrong_token_saves_nothing(superadmin_client, private_server, market_key):
     response = _add(superadmin_client, market_key, token=OTHER_TOKEN)
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_access_denied"
-    assert response.json()["message"] == (
+    assert response.json()["errors"][0]["code"] == "market_access_denied"
+    assert response.json()["errors"][0]["detail"] == (
         f"{MARKET_URL}market.json answered HTTP 401: the market refused EpicStaff's read token; replace it."
     )
     assert not MarketSource.objects.exists()
@@ -257,7 +254,7 @@ def test_an_install_with_a_token_that_can_no_longer_be_decrypted_is_access_denie
     )
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_access_denied"
+    assert response.json()["errors"][0]["code"] == "market_access_denied"
 
 
 # ---- replacing and removing it ----

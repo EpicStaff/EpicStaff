@@ -260,7 +260,7 @@ def test_installing_a_beta_from_a_source_not_opted_in_is_refused_before_any_down
     response = _install(superadmin_client, weather_with_beta, "1.1.0-beta.1")
 
     assert response.status_code == 409, response.content
-    assert response.json()["code"] == "market_listing_changed"
+    assert response.json()["errors"][0]["code"] == "market_listing_changed"
     assert _requests(market_server, "1.1.0-beta.1") == 0
     assert not PluginPackage.objects.exists()
 

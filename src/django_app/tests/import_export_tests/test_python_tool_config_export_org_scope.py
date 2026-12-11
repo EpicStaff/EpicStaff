@@ -12,7 +12,6 @@ import pytest
 
 from agents.models import AgentDefinition, Surface, SurfacePythonTool, ToolMode
 from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
 from tables.models import AgentNode, Graph, StartNode
 from tables.models.python_models import PythonCode, PythonCodeTool, PythonCodeToolConfig
 
@@ -152,12 +151,8 @@ class TestBuiltInToolConfigExportIsOrgScoped:
             [builtin_tool.id],
             policy=UNRESTRICTED_EXPORT_POLICY,
         ).data
-        strategy_data = entity_registry.get_strategy(
-            EntityType.PYTHON_CODE_TOOL
-        ).export_entity(builtin_tool)
 
         assert _tool_entry(export_data, builtin_tool.id)["python_code_tool_config"] == []
-        assert strategy_data["python_code_tool_config"] == []
 
 
 @pytest.fixture

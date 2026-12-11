@@ -37,12 +37,25 @@
                     id="llm-config-select"
                     class="form-select"
                     formControlName="llm_config"
+                    [attr.aria-describedby]="isDefaultUnavailable() ? 'llm-config-default-hint' : null"
                 >
-                    <option [ngValue]="null">— Use default —</option>
+                    <option
+                        [ngValue]="null"
+                        [disabled]="isDefaultOptionDisabled()"
+                    >
+                        {{ defaultOptionLabel() }}
+                    </option>
                     @for (cfg of llmConfigs(); track cfg.id) {
                         <option [ngValue]="cfg.id">{{ cfg.custom_name }}</option>
                     }
                 </select>
+                @if (isDefaultUnavailable()) {
+                    <span
+                        id="llm-config-default-hint"
+                        class="form-hint"
+                        >{{ noDefaultHint }}</span
+                    >
+                }
             }
         </div>
 

@@ -20,14 +20,13 @@ import pytest
 from rest_framework.test import APIClient
 
 from agents.models import AgentDefinition
-from rbac.models import Organization, OrganizationUser, Role
-from rbac.models.enums import BuiltInRole
+from rbac.models import Organization
 from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tables.services.secrets import secret_service
 from tests.fixtures import *  # noqa: F401,F403
 from tests.sealed_values import open_sealed
 
-FOREIGN_PLAINTEXT = "sk-FOREIGN-must-never-be-decrypted-9c02"
+NAMED_PLAINTEXT = "sk-named-in-config-must-never-be-sent-9c02"
 REALTIME_PLAINTEXT = "sk-rt-definition-realtime-key"
 TRANSCRIPTION_PLAINTEXT = "sk-rt-definition-transcription-key"
 
@@ -102,19 +101,24 @@ def test_agent_definition_realtime_keys_are_resolved_and_sealed(
 
 
 @pytest.mark.django_db
-def test_agent_definition_config_cannot_name_another_orgs_secret(
-    default_org_client, rt_agent_definition, redis_client_mock
+@pytest.mark.parametrize("in_another_org", [True, False], ids=["other-org", "same-org"])
+def test_config_cannot_swap_in_a_secret_other_than_the_agents_own(
+    default_org_client, rt_agent_definition, default_org, redis_client_mock, in_another_org
 ):
-    foreign_org = Organization.objects.create(name="Org Foreign RT Definition")
-    foreign_secret = secret_service.create(
-        text=FOREIGN_PLAINTEXT, org=foreign_org, name="foreign-rt-definition-key"
+    secret_org = (
+        Organization.objects.create(name="Org Foreign RT Definition")
+        if in_another_org
+        else default_org
+    )
+    named_secret = secret_service.create(
+        text=NAMED_PLAINTEXT, org=secret_org, name="named-in-config-key"
     )
 
     resp = default_org_client.post(
         "/api/init-realtime/",
         {
             "agent_definition_id": rt_agent_definition.pk,
-            "config": {"rt_api_key_secret_id": foreign_secret.pk},
+            "config": {"rt_api_key_secret_id": named_secret.pk},
         },
         format="json",
     )
@@ -123,68 +127,4 @@ def test_agent_definition_config_cannot_name_another_orgs_secret(
     payload = _published_payload(redis_client_mock)
     assert open_sealed(payload["rt_api_key"]) == REALTIME_PLAINTEXT
     published = "".join(str(call) for call in redis_client_mock.publish.call_args_list)
-    assert FOREIGN_PLAINTEXT not in published
-
-
-@pytest.mark.django_db
-def test_agent_definition_config_cannot_swap_in_another_secret_of_the_org(
-    default_org_client, rt_agent_definition, default_org, redis_client_mock
-):
-    own_secret = secret_service.create(
-        text="sk-own-rt-definition-key", org=default_org, name="own-rt-definition-key"
-    )
-
-    resp = default_org_client.post(
-        "/api/init-realtime/",
-        {
-            "agent_definition_id": rt_agent_definition.pk,
-            "config": {"rt_api_key_secret_id": own_secret.pk},
-        },
-        format="json",
-    )
-
-    assert resp.status_code == 201, resp.data
-    payload = _published_payload(redis_client_mock)
-    assert open_sealed(payload["rt_api_key"]) == REALTIME_PLAINTEXT
-    published = "".join(str(call) for call in redis_client_mock.publish.call_args_list)
-    assert "sk-own-rt-definition-key" not in published
-
-
-@pytest.fixture
-def member_client(default_org, django_user_model):
-    """A Member of the organization: may start realtime sessions, holds no `secrets: use`."""
-    member = django_user_model.objects.create_user(
-        email="rt-definition-member@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(
-        user=member,
-        org=default_org,
-        role=Role.objects.get(name=BuiltInRole.MEMBER, is_built_in=True, org__isnull=True),
-    )
-    client = APIClient()
-    client.force_authenticate(user=member)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(default_org.id))
-    return client
-
-
-@pytest.mark.django_db
-def test_a_member_without_secrets_use_cannot_send_an_org_secret_through_the_config(
-    member_client, rt_agent_definition, default_org, redis_client_mock
-):
-    org_secret = secret_service.create(
-        text="sk-org-secret-the-member-may-not-use", org=default_org, name="payments-key"
-    )
-
-    resp = member_client.post(
-        "/api/init-realtime/",
-        {
-            "agent_definition_id": rt_agent_definition.pk,
-            "config": {"rt_api_key_secret_id": org_secret.pk},
-        },
-        format="json",
-    )
-
-    assert resp.status_code == 201, resp.data
-    assert open_sealed(_published_payload(redis_client_mock)["rt_api_key"]) == REALTIME_PLAINTEXT
-    published = "".join(str(call) for call in redis_client_mock.publish.call_args_list)
-    assert "sk-org-secret-the-member-may-not-use" not in published
+    assert NAMED_PLAINTEXT not in published

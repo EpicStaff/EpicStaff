@@ -1,0 +1,63 @@
+<div class="flow-duration-card__head">
+    <span class="flow-duration-card__title">
+        <i
+            class="ti ti-clock"
+            aria-hidden="true"
+        ></i>
+        Duration per flow
+        <span class="flow-duration-card__count">{{ count() }}</span>
+    </span>
+    <div class="flow-duration-card__head-right">
+        @if (count() > flows().length) {
+            <button
+                type="button"
+                class="flow-duration-card__view-all"
+                (click)="openAll()"
+            >
+                View all {{ count() }}
+            </button>
+        }
+    </div>
+</div>
+
+@if (flows().length) {
+    <div class="flow-duration-card__table-wrap">
+        <table class="flow-duration-card__table">
+            <thead>
+                <tr>
+                    <th>Flow</th>
+                    <th class="flow-duration-card__num">Runs</th>
+                    <th class="flow-duration-card__num">Success</th>
+                    <th>Avg duration</th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (flow of flows(); track flow.graph_id) {
+                    <tr>
+                        <td
+                            class="flow-duration-card__name"
+                            [title]="flow.graph_name"
+                        >
+                            <a
+                                class="flow-duration-card__flow-link"
+                                [routerLink]="['/flows', flow.graph_id]"
+                            >
+                                {{ flow.graph_name }}
+                            </a>
+                        </td>
+                        <td class="flow-duration-card__num">{{ flow.runs }}</td>
+                        <td class="flow-duration-card__num">{{ flow.success_rate }}%</td>
+                        <td>
+                            <app-flow-duration-bar
+                                [avgSeconds]="flow.avg_seconds"
+                                [scale]="scale()"
+                            />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+} @else {
+    <p class="flow-duration-card__empty">No finished sessions in this period.</p>
+}

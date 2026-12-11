@@ -104,18 +104,7 @@ class TestPythonToolLookupBound:
             )
             assert found.python_code.code == code
 
-    def test_match_past_the_bound_is_missed_safely(self, default_org):
-        codes = [f"return {number}" for number in range(SEEDED_ROWS)]
-        _seed_python_tools(default_org, codes)
-
-        found, _ = _find_existing(
-            EntityType.PYTHON_CODE_TOOL, _python_tool_entry(codes[3]), IDMapper(), default_org
-        )
-
-        # The import creates a copy instead of reusing a wrong row.
-        assert found is None
-
-    def test_reimport_after_a_miss_reuses_the_copy_it_created(self, default_org, import_service):
+    def test_a_match_past_the_bound_is_copied_once_then_reused(self, default_org, import_service):
         codes = [f"return {number}" for number in range(SEEDED_ROWS)]
         _seed_python_tools(default_org, codes)
         bundle = {EntityType.PYTHON_CODE_TOOL: [_python_tool_entry(codes[3])]}
@@ -195,8 +184,6 @@ def test_agent_lookup_loads_at_most_the_bound(default_org):
     assert rows <= 2 * MAX_REUSE_CANDIDATES
 
 
-# Tool or default rows on every seeded candidate: far more than any lookup below
-# may load, since the entries carry none.
 @pytest.mark.django_db
 def test_built_in_tool_stored_with_trailing_newline_is_reused(default_org):
     built_in_tool = PythonCodeTool.objects.create(

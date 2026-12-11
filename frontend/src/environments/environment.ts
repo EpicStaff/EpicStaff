@@ -10,4 +10,5 @@ export const environment = {
     isUserAuditEnabled: true,
     // Needs PLUGINS_ENABLED on the backend and nginx (plugin hosts named by PLUGINS_HOST_TEMPLATE).
     isPluginsEnabled: false,
+    isDashboardEnabled: true,
 };

@@ -117,3 +117,22 @@ def test_copy_keeps_system_one_entries(default_org):
         new_prompt.input_map,
     ) == ("system_one", config.id, questions, {"company": "variables.company"})
     assert SystemOneConfig.objects.count() == 1
+
+
+@pytest.mark.parametrize("uses_default", [True, False], ids=["org-default", "own-config"])
+@pytest.mark.django_db
+def test_copy_keeps_the_choice_of_default_llm(default_org, llm_config, uses_default):
+    src = Graph.objects.create(name="src", org=default_org)
+    ClassificationDecisionTableNode.objects.create(
+        graph=src,
+        node_name="cdt",
+        use_default_llm_config=uses_default,
+        default_llm_config=None if uses_default else llm_config,
+    )
+
+    new_graph = GraphCopyService().copy(src, org_id=default_org.id)
+
+    copied = ClassificationDecisionTableNode.objects.get(graph=new_graph)
+    assert (copied.use_default_llm_config, copied.default_llm_config_id) == (
+        (True, None) if uses_default else (False, llm_config.id)
+    )

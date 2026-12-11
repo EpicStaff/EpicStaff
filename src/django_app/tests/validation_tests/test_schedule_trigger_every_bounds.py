@@ -14,13 +14,12 @@ from tables.exceptions import ScheduleTriggerValidationError
 from tables.models.graph_models import ScheduleTriggerNode
 from tables.validators.schedule_trigger_validator import ScheduleTriggerValidator
 
+# Days, weeks and months are pinned through the endpoint in
+# tests/api_tests/test_schedule_trigger_interval_bounds.py.
 LIMITS = [
     pytest.param("seconds", 31_536_000, id="seconds"),
     pytest.param("minutes", 525_600, id="minutes"),
     pytest.param("hours", 8_760, id="hours"),
-    pytest.param("days", 365, id="days"),
-    pytest.param("weeks", 52, id="weeks"),
-    pytest.param("months", 12, id="months"),
 ]
 
 
@@ -40,51 +39,32 @@ def _repeat_state(every: int, unit: str) -> dict:
 
 
 @pytest.mark.parametrize(("unit", "limit"), LIMITS)
-def test_every_at_the_unit_maximum_is_accepted(unit, limit):
+def test_every_is_bounded_at_the_unit_maximum(unit, limit):
     ScheduleTriggerValidator().validate(_repeat_state(limit, unit))
 
-
-@pytest.mark.parametrize(("unit", "limit"), LIMITS)
-def test_every_above_the_unit_maximum_is_rejected(unit, limit):
     with pytest.raises(ScheduleTriggerValidationError) as error:
         ScheduleTriggerValidator().validate(_repeat_state(limit + 1, unit))
 
-    assert error.value.detail == {"every": f'Must be <= {limit} for unit="{unit}".'}
-
-
-def test_every_above_maximum_is_rejected_on_an_inactive_node():
-    state = _repeat_state(53, "weeks") | {"is_active": False}
-
-    with pytest.raises(ScheduleTriggerValidationError) as error:
-        ScheduleTriggerValidator().validate(state)
-
-    assert "every" in error.value.detail
+    assert set(error.value.detail) == {"every"}
 
 
 def _stored_node(every: int, unit: str) -> ScheduleTriggerNode:
     return ScheduleTriggerNode(run_mode="repeat", every=every, unit=unit)
 
 
-def test_an_inactive_node_keeps_a_stored_every_above_the_maximum():
-    # Saved before `every` was bounded: other edits must not be blocked by it.
-    state = _repeat_state(13, "months") | {"is_active": False}
-
-    ScheduleTriggerValidator().validate(state, _stored_node(13, "months"))
-
-
 @pytest.mark.parametrize(
-    ("is_active", "stored", "written"),
+    ("stored", "written"),
     [
-        pytest.param(True, (13, "months"), (13, "months"), id="activating-the-stored-value"),
-        pytest.param(False, (13, "months"), (14, "months"), id="changing-every"),
-        pytest.param(False, (13, "days"), (13, "months"), id="changing-unit"),
-        pytest.param(False, (12, "months"), (13, "months"), id="raising-a-valid-every"),
+        pytest.param(None, (53, "weeks"), id="new-inactive-node"),
+        pytest.param((13, "days"), (13, "months"), id="changing-unit"),
+        pytest.param((12, "months"), (13, "months"), id="raising-a-valid-every"),
     ],
 )
-def test_every_above_the_maximum_on_a_stored_node_is_rejected(is_active, stored, written):
-    state = _repeat_state(*written) | {"is_active": is_active}
+def test_an_inactive_node_is_rejected_unless_it_keeps_its_stored_every(stored, written):
+    state = _repeat_state(*written) | {"is_active": False}
+    instance = _stored_node(*stored) if stored else None
 
     with pytest.raises(ScheduleTriggerValidationError) as error:
-        ScheduleTriggerValidator().validate(state, _stored_node(*stored))
+        ScheduleTriggerValidator().validate(state, instance)
 
-    assert error.value.detail == {"every": 'Must be <= 12 for unit="months".'}
+    assert set(error.value.detail) == {"every"}

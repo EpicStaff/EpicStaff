@@ -62,26 +62,35 @@ def _make_tool(*, org=None, built_in=False, name="tool"):
     )
 
 
-# ---- McpTool (strict) ----
-
-
-@pytest.mark.django_db
-def test_mcptool_list_only_active_org(client_a, org_a, org_b):
-    McpTool.objects.create(name="mine", transport="t", tool_name="x", org=org_a)
-    McpTool.objects.create(name="theirs", transport="t", tool_name="x", org=org_b)
-    names = {m["name"] for m in _results(client_a.get("/api/mcp-tools/"))}
-    assert "mine" in names and "theirs" not in names
-
-
-@pytest.mark.django_db
-def test_mcptool_create_lands_in_active_org(client_a, org_a):
-    resp = client_a.post(
+# url, make(org, name)
+STRICTLY_SCOPED_LISTS = {
+    "mcp-tools": (
         "/api/mcp-tools/",
-        {"name": "new", "transport": "http://x", "tool_name": "t"},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
-    assert McpTool.objects.get(id=resp.data["id"]).org_id == org_a.id
+        lambda org, name: McpTool.objects.create(name=name, transport="t", tool_name="x", org=org),
+    ),
+    "custom-python-code-tools": (
+        "/api/python-code-tool/",
+        lambda org, name: _make_tool(built_in=False, org=org, name=name),
+    ),
+    "python-code-tool-configs": (
+        "/api/python-code-tool-configs/",
+        lambda org, name: PythonCodeToolConfig.objects.create(
+            name=name, tool=_make_tool(built_in=True, org=None, name=f"bt-{name}"), org=org
+        ),
+    ),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("resource", list(STRICTLY_SCOPED_LISTS))
+def test_list_shows_only_the_active_orgs_rows(client_a, org_a, org_b, resource):
+    url, make = STRICTLY_SCOPED_LISTS[resource]
+    make(org_a, "mine")
+    make(org_b, "theirs")
+
+    names = {row["name"] for row in _results(client_a.get(url))}
+
+    assert "mine" in names and "theirs" not in names
 
 
 @pytest.mark.django_db
@@ -92,6 +101,16 @@ def test_mcptool_detail_cross_org_404(client_a, org_b):
     assert client_a.get(f"/api/mcp-tools/{other.id}/").status_code == 404
 
 
+@pytest.mark.django_db
+def test_mcptool_copy_cross_org_404(client_a, org_b):
+    other = McpTool.objects.create(
+        name="theirs", transport="t", tool_name="x", org=org_b
+    )
+    resp = client_a.post(f"/api/mcp-tools/{other.id}/copy/", {}, format="json")
+    assert resp.status_code == 404
+    assert McpTool.objects.count() == 1
+
+
 # ---- PythonCodeTool (hybrid: built-in global + custom per-org) ----
 
 
@@ -100,14 +119,6 @@ def test_pythoncodetool_builtin_visible_to_every_org(client_a):
     _make_tool(built_in=True, org=None, name="builtin-tool")
     names = {t["name"] for t in _results(client_a.get("/api/python-code-tool/"))}
     assert "builtin-tool" in names
-
-
-@pytest.mark.django_db
-def test_pythoncodetool_custom_isolated_per_org(client_a, org_a, org_b):
-    _make_tool(built_in=False, org=org_a, name="mine")
-    _make_tool(built_in=False, org=org_b, name="theirs")
-    names = {t["name"] for t in _results(client_a.get("/api/python-code-tool/"))}
-    assert "mine" in names and "theirs" not in names
 
 
 @pytest.mark.django_db
@@ -127,49 +138,6 @@ def test_pythoncodetool_create_lands_as_custom(client_a, org_a):
     assert created.built_in is False
 
 
-# ---- PythonCodeToolConfig (strict; per-org even for a built-in tool) ----
-
-
-@pytest.mark.django_db
-def test_pythoncodetoolconfig_list_only_active_org(client_a, org_a, org_b):
-    builtin = _make_tool(built_in=True, org=None, name="bt")
-    PythonCodeToolConfig.objects.create(name="mine", tool=builtin, org=org_a)
-    PythonCodeToolConfig.objects.create(name="theirs", tool=builtin, org=org_b)
-    names = {
-        c["name"] for c in _results(client_a.get("/api/python-code-tool-configs/"))
-    }
-    assert "mine" in names and "theirs" not in names
-
-
-@pytest.mark.django_db
-def test_pythoncodetoolconfig_create_lands_in_active_org(client_a, org_a):
-    tool = _make_tool(built_in=True, org=None, name="bt")
-    resp = client_a.post(
-        "/api/python-code-tool-configs/",
-        {"name": "cfg", "tool": tool.id, "configuration": {}},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
-    assert PythonCodeToolConfig.objects.get(id=resp.data["id"]).org_id == org_a.id
-
-
-# ---- copy action: CopyActionMixin always forwards org_id for org-scoped
-# viewsets (get_active_org_id present) — PythonCodeToolCopyService and
-# McpToolCopyService must accept + apply it. ----
-
-
-@pytest.mark.django_db
-def test_pythoncodetool_copy_lands_in_active_org(client_a, org_a):
-    tool = _make_tool(built_in=False, org=org_a, name="mine")
-    resp = client_a.post(f"/api/python-code-tool/{tool.id}/copy/", {}, format="json")
-    assert resp.status_code == 201, resp.data
-    new_tool = PythonCodeTool.objects.get(id=resp.data["id"])
-    assert new_tool.id != tool.id
-    assert new_tool.org_id == org_a.id
-    assert new_tool.built_in is False
-    assert new_tool.python_code_id != tool.python_code_id
-
-
 @pytest.mark.django_db
 def test_pythoncodetool_copy_with_custom_name(client_a, org_a):
     tool = _make_tool(built_in=False, org=org_a, name="mine")
@@ -177,40 +145,4 @@ def test_pythoncodetool_copy_with_custom_name(client_a, org_a):
         f"/api/python-code-tool/{tool.id}/copy/", {"name": "renamed"}, format="json"
     )
     assert resp.status_code == 201, resp.data
-    assert resp.data["name"] == "renamed"
-
-
-@pytest.mark.django_db
-def test_pythoncodetool_copy_of_built_in_lands_in_active_org_as_custom(client_a, org_a):
-    # Copying a built-in tool must succeed and produce a normal, org-owned,
-    # non-built-in custom tool — not raise. See test_tool_copy.py for the
-    # full coverage of this behavior.
-    tool = _make_tool(built_in=True, org=None, name="bt")
-    resp = client_a.post(f"/api/python-code-tool/{tool.id}/copy/", {}, format="json")
-    assert resp.status_code == 201, resp.data
-    new_tool = PythonCodeTool.objects.get(id=resp.data["id"])
-    assert new_tool.id != tool.id
-    assert new_tool.org_id == org_a.id
-    assert new_tool.built_in is False
-    assert new_tool.python_code_id != tool.python_code_id
-
-
-@pytest.mark.django_db
-def test_mcptool_copy_lands_in_active_org(client_a, org_a):
-    tool = McpTool.objects.create(
-        name="mine", transport="t", tool_name="x", org=org_a
-    )
-    resp = client_a.post(f"/api/mcp-tools/{tool.id}/copy/", {}, format="json")
-    assert resp.status_code == 201, resp.data
-    new_tool = McpTool.objects.get(id=resp.data["id"])
-    assert new_tool.id != tool.id
-    assert new_tool.org_id == org_a.id
-
-
-@pytest.mark.django_db
-def test_mcptool_copy_cross_org_404(client_a, org_b):
-    other = McpTool.objects.create(
-        name="theirs", transport="t", tool_name="x", org=org_b
-    )
-    resp = client_a.post(f"/api/mcp-tools/{other.id}/copy/", {}, format="json")
-    assert resp.status_code == 404
+    assert PythonCodeTool.objects.get(id=resp.data["id"]).name == "renamed"

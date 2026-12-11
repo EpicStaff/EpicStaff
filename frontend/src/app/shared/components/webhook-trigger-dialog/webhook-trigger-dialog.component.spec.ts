@@ -20,11 +20,17 @@ const TRIGGER: WebhookTriggerModel = {
 
 /** The 400 the backend sends when a write would change a secret reference and the caller lacks Secrets "Use". */
 const SECRET_USE_REFUSAL = {
-    status_code: 400,
-    code: 'invalid',
-    message:
-        'auth_secret_id: Changing the secrets referenced here requires the "Use" permission on ' +
-        'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
+    type: 'client_error',
+    errors: [
+        {
+            code: 'invalid',
+            detail:
+                'Changing the secrets referenced here requires the "Use" permission on ' +
+                'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
+            attr: 'auth_secret_id',
+            context: null,
+        },
+    ],
 };
 
 // jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
@@ -60,7 +66,10 @@ function render(data: WebhookTriggerDialogData): Setup {
     const fixture = TestBed.createComponent(WebhookTriggerDialogComponent);
     fixture.detectChanges();
     for (const request of httpMock.match((req) => req.url.includes('/secrets/'))) {
-        request.flush({ detail: 'forbidden' }, { status: 403, statusText: 'Forbidden' });
+        request.flush(
+            { type: 'client_error', errors: [{ code: 'unknown', detail: 'forbidden', attr: null, context: null }] },
+            { status: 403, statusText: 'Forbidden' }
+        );
     }
     fixture.detectChanges();
     return { fixture, host: fixture.nativeElement as HTMLElement, httpMock, close, keydown };

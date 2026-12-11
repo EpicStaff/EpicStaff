@@ -121,8 +121,6 @@ CASES = [
     ),
 ]
 
-REALTIME_CASES = [case for case in CASES if case.resource == ResourceType.LLM_CONFIGS]
-
 
 def _case_id(case: CarriedEntityCase) -> str:
     return str(case.entity_type)
@@ -191,19 +189,6 @@ class TestFlowImportGatesCarriedEntities:
 
         assert response.status_code == 403
         assert case.resource.value in json.dumps(response.json())
-        assert _rows_in_org(case, acme) == 0
-        assert Graph.objects.filter(org=acme).count() == 0
-
-    @pytest.mark.parametrize("case", REALTIME_CASES, ids=_case_id)
-    def test_builtin_member_cannot_create_realtime_config_via_flow_import(
-        self, case, acme, member_only, flow_file_carrying, client_as
-    ):
-        file = flow_file_carrying(case)
-
-        response = _post_import(client_as, member_only, acme, file)
-
-        assert response.status_code == 403
-        assert ResourceType.LLM_CONFIGS.value in json.dumps(response.json())
         assert _rows_in_org(case, acme) == 0
         assert Graph.objects.filter(org=acme).count() == 0
 

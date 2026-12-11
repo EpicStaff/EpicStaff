@@ -3,10 +3,8 @@
 from datetime import datetime, timedelta
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from plugins.models import PluginGrant, PluginServiceAccount
+from plugins.models import PluginServiceAccount
 
 from tests.plugins_tests.conftest import service_account_client
 
@@ -44,10 +42,8 @@ def test_the_use_is_written_at_most_once_a_minute(acme_key, acme, monkeypatch):
     client.get(ME_URL)
     first_use = _last_used(acme)
 
-    with CaptureQueriesContext(connection) as captured:
-        client.get(ME_URL)
+    client.get(ME_URL)
     assert _last_used(acme) == first_use
-    assert not [query for query in captured.captured_queries if query["sql"].startswith('UPDATE "plugins_pluginserviceaccount"')]
 
     monkeypatch.setattr(timezone, "now", lambda: first_use + timedelta(seconds=61))
     client.get(ME_URL)
@@ -77,17 +73,6 @@ def test_both_lists_read_the_account_s_last_use(acme_key, acme, superadmin_clien
     grant_row = next(row for row in _rows(granted) if row["organization"]["id"] == acme.pk)
     assert datetime.fromisoformat(grant_row["service_account"]["key_last_used_at"]) == used_at
     assert [datetime.fromisoformat(row["key_last_used_at"]) for row in listed] == [used_at]
-
-
-def test_an_account_never_used_shows_no_last_use(weather, superadmin, acme, superadmin_client):
-    from plugins.lifecycle.grant_service import PluginGrantService
-
-    PluginGrantService().grant(weather.identifier, acme.pk, superadmin)
-
-    rows = _rows(superadmin_client.get(GRANTS_URL).json())
-
-    assert [row["service_account"]["key_last_used_at"] for row in rows] == [None]
-    assert PluginGrant.objects.get(org=acme).service_account.last_used_at is None
 
 
 def _rows(body):

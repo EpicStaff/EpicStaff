@@ -691,7 +691,7 @@ def test_an_unknown_image_is_not_found(media_store, sha256):
     response = APIClient().get(_media_url(sha256))
 
     assert response.status_code == 404
-    assert response.json()["code"] == "not_found"
+    assert response.json()["errors"][0]["code"] == "not_found"
 
 
 def test_a_refused_image_is_not_found(superadmin_client, weather_with_images, market, market_server, media_store):

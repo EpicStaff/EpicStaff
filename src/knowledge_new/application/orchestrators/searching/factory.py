@@ -38,5 +38,5 @@ def build_search(
         UnsupportedError: If no searcher is registered for `strategy`.
     """
     if strategy not in _STRATEGIES:
-        raise UnsupportedError("search strategy", strategy)
+        raise UnsupportedError(that="search strategy", got=strategy)
     return _STRATEGIES[strategy](uow, cryptographer)

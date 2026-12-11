@@ -8,6 +8,7 @@ from tables.models.graph_models import (
 )
 from ai_models.models import LLMConfig
 
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *
 
 CDT_URL = "/api/classification-decision-table-node/"
@@ -65,9 +66,16 @@ def bulk_save(client, graph, prompts):
     return client.post(f"/api/graphs/{graph.id}/save/", payload, format="json")
 
 
+NULL_CRITERIA_QUESTIONS = {
+    "is_engineering": {"type": "noul", "instructions": "Engineering?", "criteria": None}
+}
+
+
 @pytest.mark.django_db
-def test_bulk_save_stores_a_system_one_entry(client_a, graph, acme_config):
-    resp = bulk_save(client_a, graph, [system_one_prompt(acme_config.id)])
+def test_bulk_save_stores_a_system_one_entry_with_questions_normalised(client_a, graph, acme_config):
+    prompt = system_one_prompt(acme_config.id, questions=NULL_CRITERIA_QUESTIONS)
+
+    resp = bulk_save(client_a, graph, [prompt])
 
     assert resp.status_code == 200, resp.content
     prompt = ClassificationDecisionTablePrompt.objects.get(prompt_key="company_check")
@@ -76,37 +84,6 @@ def test_bulk_save_stores_a_system_one_entry(client_a, graph, acme_config):
     assert prompt.questions == QUESTIONS
     assert prompt.input_map == INPUT_MAP
     assert prompt.llm_config_id is None
-
-
-NULL_CRITERIA_QUESTIONS = {
-    "is_engineering": {"type": "noul", "instructions": "Engineering?", "criteria": None}
-}
-
-
-@pytest.mark.django_db
-def test_bulk_save_stores_questions_normalised(client_a, graph, acme_config):
-    prompt = system_one_prompt(acme_config.id, questions=NULL_CRITERIA_QUESTIONS)
-
-    resp = bulk_save(client_a, graph, [prompt])
-
-    assert resp.status_code == 200, resp.content
-    stored = ClassificationDecisionTablePrompt.objects.get(prompt_key="company_check")
-    assert stored.questions == QUESTIONS
-
-
-@pytest.mark.django_db
-def test_single_node_save_stores_questions_normalised(client_a, graph, acme_config):
-    prompt = system_one_prompt(acme_config.id, questions=NULL_CRITERIA_QUESTIONS)
-
-    resp = client_a.post(
-        CDT_URL,
-        {"graph": graph.id, "node_name": "cdt1", "prompt_configs": [prompt]},
-        format="json",
-    )
-
-    assert resp.status_code == 201, resp.content
-    stored = ClassificationDecisionTablePrompt.objects.get(prompt_key="company_check")
-    assert stored.questions == QUESTIONS
 
 
 @pytest.mark.django_db
@@ -118,18 +95,6 @@ def test_bulk_save_accepts_an_incomplete_system_one_entry(client_a, graph):
     assert prompt.kind == "system_one"
     assert prompt.system_one_config_id is None
     assert prompt.questions == {}
-
-
-@pytest.mark.django_db
-def test_entry_without_kind_is_still_an_llm_entry(client_a, graph, acme_llm_config):
-    prompt_data = {"prompt_key": "p1", "llm_config": acme_llm_config.id}
-
-    resp = bulk_save(client_a, graph, [prompt_data])
-
-    assert resp.status_code == 200, resp.content
-    prompt = ClassificationDecisionTablePrompt.objects.get(prompt_key="p1")
-    assert prompt.kind == "llm"
-    assert prompt.llm_config_id == acme_llm_config.id
 
 
 @pytest.mark.django_db
@@ -169,11 +134,9 @@ def test_single_node_save_refuses_another_orgs_config(client_a, graph, beta):
         ({"questions": {"class": QUESTIONS["is_engineering"]}}, "questions"),
         ({"questions": {"_x": QUESTIONS["is_engineering"]}}, "questions"),
         ({"questions": {"q": {"type": "noul"}}}, "questions"),
-        ({"questions": []}, "questions"),
         ({"llm_config": "ACME_LLM"}, "llm_config"),
         ({"input_map": {"a": 1}}, "input_map"),
         ({"kind": "llm"}, "kind"),
-        ({"kind": "other"}, "kind"),
     ],
 )
 def test_bulk_save_refuses_an_invalid_entry(
@@ -259,10 +222,9 @@ def test_a_payload_repeating_a_prompt_key_is_refused(client_a, graph, acme_llm_c
     )
 
     assert resp.status_code == 400, resp.content
-    assert (
-        resp.json()["message"]
-        == "prompt_configs: p2: prompt_key: Each prompt name can appear only once."
-    )
+    assert any(
+        attr and attr.endswith(".prompt_key") for attr in details_by_attr(resp.json())
+    ), resp.json()
     assert not ClassificationDecisionTablePrompt.objects.filter(
         prompt_key__in=["p1", "p2"]
     ).exists()

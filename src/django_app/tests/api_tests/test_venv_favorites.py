@@ -160,23 +160,6 @@ def test_without_the_filter_every_venv_is_listed(
 
 
 @pytest.mark.django_db
-def test_the_filter_combines_with_the_sort_order(auth_client, binding, sandbox_client):
-    """Sorting applies to what is left after the narrowing, so both travel together."""
-    favorite(auth_client, binding)
-    sandbox_client.list.return_value = upstream_page(binding)
-
-    auth_client.get("/api/venvs/", {"is_favorite": "true", "order": "name_desc"})
-
-    assert sandbox_client.list.call_args.kwargs == {
-        "ids": [binding.resource_id],
-        "search": None,
-        "order": "name_desc",
-        "limit": None,
-        "offset": None,
-    }
-
-
-@pytest.mark.django_db
 def test_a_single_venv_carries_the_mark_too(auth_client, binding, sandbox_client):
     favorite(auth_client, binding)
     sandbox_client.retrieve.return_value = upstream_page(binding)["result"][0]
@@ -184,22 +167,6 @@ def test_a_single_venv_carries_the_mark_too(auth_client, binding, sandbox_client
     response = auth_client.get(f"/api/venvs/{binding.pk}/")
 
     assert response.data["is_favorite"] is True
-
-
-@pytest.mark.django_db
-def test_a_venv_is_nobodys_favorite_when_it_is_created(auth_client, sandbox_client):
-    sandbox_client.create.return_value = {
-        "id": 4713,
-        "name": "fresh",
-        "libs": [],
-        "status": "declared",
-        "error": None,
-    }
-
-    response = auth_client.post("/api/venvs/", {"name": "fresh", "libs": []}, format="json")
-
-    assert response.status_code == status.HTTP_201_CREATED
-    assert response.data["is_favorite"] is False
 
 
 @pytest.mark.django_db

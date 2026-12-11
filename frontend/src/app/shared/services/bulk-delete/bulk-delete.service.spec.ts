@@ -120,7 +120,16 @@ describe('BulkDeleteService', () => {
     it('opens no dialog and deletes nothing when the preview fails', () => {
         const target = createTarget();
         target.previewBulkDelete.mockReturnValue(
-            throwError(() => new HttpErrorResponse({ status: 500, error: { message: 'Server exploded' } }))
+            throwError(
+                () =>
+                    new HttpErrorResponse({
+                        status: 500,
+                        error: {
+                            type: 'server_error',
+                            errors: [{ code: 'unknown', detail: 'Server exploded', attr: null, context: null }],
+                        },
+                    })
+            )
         );
 
         expect(run([buildGroup(target, [1])])).toEqual([]);

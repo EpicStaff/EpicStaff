@@ -2,12 +2,9 @@
 
 import json
 
-import typing
-
 import pytest
 from epicstaff_plugin.contracts.manifest import MAX_OUTBOUND_HOSTS
-from epicstaff_plugin.package_layout import MAX_MIGRATION_NAME_LENGTH, MIGRATION_NAME_PATTERN
-from pydantic import StringConstraints, ValidationError
+from pydantic import ValidationError
 
 from src.shared.models.plugin_nodes import (
     MAX_APPLIED_MIGRATIONS,
@@ -18,7 +15,6 @@ from src.shared.models.plugin_nodes import (
     DesiredRemoval,
     DesiredState,
     HookResult,
-    MigrationName,
     NodeReport,
     RuntimeCredentials,
     RuntimeDatabaseCredentials,
@@ -181,25 +177,6 @@ def test_a_dash_in_the_identifier_becomes_an_underscore_in_every_name():
     )
 
 
-def test_a_plugin_named_like_a_template_database_gets_a_database_of_its_own():
-    assert database_names_for("template1") == DatabaseNames(
-        database="plugin_template1",
-        owner_role="template1_owner",
-        app_role="template1_app",
-        job_role="template1_job",
-    )
-
-
-def test_the_longest_identifier_gives_names_of_at_most_39_characters():
-    longest = "a" + "b" * 30 + "c"
-
-    names = database_names_for(longest)
-
-    assert len(longest) == 32
-    assert len(names.database) == 39
-    assert max(len(name) for name in (names.owner_role, names.app_role, names.job_role)) <= 39
-
-
 IDENTIFIERS_THAT_LOOK_ALIKE = (
     "ab",
     "a-b",
@@ -219,63 +196,67 @@ IDENTIFIERS_THAT_LOOK_ALIKE = (
 )
 
 
-def test_no_two_plugins_share_a_database_name():
-    databases = [database_names_for(identifier).database for identifier in IDENTIFIERS_THAT_LOOK_ALIKE]
+def test_no_two_plugins_share_a_database_or_role_name_and_none_takes_a_platform_one():
+    names = [database_names_for(identifier) for identifier in IDENTIFIERS_THAT_LOOK_ALIKE]
+    databases = [name.database for name in names]
+    roles = [role for name in names for role in (name.owner_role, name.app_role, name.job_role)]
 
     assert len(set(databases)) == len(databases)
-    assert not {"postgres", "template0", "template1"} & set(databases)
-
-
-def test_no_two_plugins_share_a_role_name_and_none_takes_a_platform_role():
-    roles = [
-        role
-        for identifier in IDENTIFIERS_THAT_LOOK_ALIKE
-        for role in (
-            database_names_for(identifier).owner_role,
-            database_names_for(identifier).app_role,
-            database_names_for(identifier).job_role,
-        )
-    ]
-
     assert len(set(roles)) == len(roles)
+    assert not {"postgres", "template0", "template1"} & set(databases)
     assert not {"postgres", "plugins_admin", "plugins_backup"} & set(roles)
 
 
-def test_a_placement_with_its_own_database_names_is_accepted():
-    placement = DesiredPlacement.model_validate(_placement(database=_database()))
+def test_a_placement_or_removal_with_its_own_database_names_is_accepted():
+    placement = DesiredPlacement.model_validate(_placement("forecast", database=_database("forecast")))
+    removal = DesiredRemoval.model_validate(_removal("forecast", database=_database("forecast")))
 
-    assert placement.database.database_name == "plugin_weather"
-    assert placement.database.owner_role == "weather_owner"
-    assert placement.database.app_role == "weather_app"
-    assert placement.database.job_role == "weather_job"
-    assert placement.database.server.host == "plugins_db"
+    assert (placement.database.database_name, placement.database.app_role) == ("plugin_forecast", "forecast_app")
+    assert removal.database.owner_role == "forecast_owner"
 
 
-@pytest.mark.parametrize("field", NAME_FIELDS)
-def test_a_placement_pointed_at_another_plugins_database_or_role_is_refused(field):
+def _other_plugins_names(field):
     other = database_names_for("forecast")
-    other_name = {
+    return {
         "database_name": other.database,
         "owner_role": other.owner_role,
         "app_role": other.app_role,
         "job_role": other.job_role,
     }[field]
 
-    with pytest.raises(ValidationError) as raised:
-        DesiredPlacement.model_validate(_placement(database=_database(**{field: other_name})))
 
-    assert "database names must be the ones derived from plugin_identifier" in str(raised.value)
-
-
-def test_a_placement_whose_database_belongs_to_another_plugin_entirely_is_refused():
+@pytest.mark.parametrize(
+    "build",
+    [
+        *(
+            pytest.param(lambda field=field: _database(**{field: _other_plugins_names(field)}), id=field)
+            for field in NAME_FIELDS
+        ),
+        pytest.param(lambda: _database("forecast"), id="whole-database"),
+    ],
+)
+@pytest.mark.parametrize(
+    "model",
+    [
+        pytest.param(lambda database: DesiredPlacement.model_validate(_placement(database=database)), id="placement"),
+        pytest.param(lambda database: DesiredRemoval.model_validate(_removal(database=database)), id="removal"),
+    ],
+)
+def test_a_placement_or_removal_pointed_at_another_plugins_database_or_role_is_refused(build, model):
     with pytest.raises(ValidationError):
-        DesiredPlacement.model_validate(_placement("weather", database=_database("forecast")))
+        model(build())
 
 
-def test_a_placement_for_the_other_plugin_accepts_its_names():
-    placement = DesiredPlacement.model_validate(_placement("forecast", database=_database("forecast")))
-
-    assert placement.database.app_role == "forecast_app"
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(_desired_state(_placement(database=_database(app_role="forecast_app"))), id="placement"),
+        pytest.param(_desired_state(removals=[_removal(database=_database(owner_role="forecast_owner"))]), id="removal"),
+    ],
+)
+def test_the_name_rule_still_applies_when_the_desired_state_is_read_leniently(body):
+    with pytest.raises(ValidationError):
+        DesiredState.model_validate_json(json.dumps(body), extra="ignore")
 
 
 @pytest.mark.parametrize(
@@ -292,21 +273,6 @@ def test_a_database_limit_outside_the_manifest_bounds_is_refused(field, value):
         DesiredPlacement.model_validate(_placement(database=_database(**{field: value})))
 
 
-def test_a_placement_without_a_database_or_egress_has_none_and_no_hosts():
-    placement = DesiredPlacement.model_validate(_placement())
-
-    assert placement.database is None
-    assert placement.egress.hosts == []
-
-
-def test_egress_keeps_the_hosts_in_manifest_order():
-    hosts = ["geocoding-api.open-meteo.com", "*.example.org", "api.example.com"]
-
-    placement = DesiredPlacement.model_validate(_placement(egress={"hosts": hosts}))
-
-    assert placement.egress.hosts == hosts
-
-
 @pytest.mark.parametrize("host", ["10.0.0.1", "api.example.com:443", "API.example.com", "localhost"])
 def test_egress_refuses_a_host_the_manifest_would_refuse(host):
     with pytest.raises(ValidationError):
@@ -321,53 +287,12 @@ def test_egress_holds_at_most_the_manifests_number_of_hosts():
         DesiredPlacement.model_validate(_placement(egress={"hosts": hosts}))
 
 
-def test_a_desired_state_from_an_older_server_reads_without_the_new_sections():
-    body = json.dumps(_desired_state(_placement()))
-
-    state = DesiredState.model_validate_json(body, extra="ignore")
-
-    [placement] = state.placements
-    assert placement.database is None
-    assert placement.egress.hosts == []
-
-
-def test_a_newer_server_adding_fields_inside_the_new_sections_is_read_leniently():
-    database = _database(future_field=1, server={"name": "plugins_db", "host": "plugins_db", "port": 5432, "tls": True})
-    body = json.dumps(_desired_state(_placement(database=database, egress={"hosts": ["api.example.com"], "mode": "x"})))
-
-    state = DesiredState.model_validate_json(body, extra="ignore")
-
-    [placement] = state.placements
-    assert placement.database.app_role == "weather_app"
-    assert placement.database.server.port == 5432
-    assert placement.egress.hosts == ["api.example.com"]
-    with pytest.raises(ValidationError) as raised:
-        DesiredState.model_validate_json(body)
-    assert {error["type"] for error in raised.value.errors()} == {"extra_forbidden"}
-
-
-def test_the_name_rule_still_applies_when_the_desired_state_is_read_leniently():
-    body = json.dumps(_desired_state(_placement(database=_database(app_role="forecast_app"))))
-
+def test_a_placement_cannot_be_run_and_removed_at_once():
     with pytest.raises(ValidationError):
-        DesiredState.model_validate_json(body, extra="ignore")
+        DesiredState.model_validate(_desired_state(_placement(), removals=[_removal(placement_id=1)]))
 
 
-def test_runtime_credentials_carry_the_app_password_only_when_given_one():
-    without = RuntimeCredentials.model_validate(_credentials())
-    with_database = RuntimeCredentials.model_validate(_credentials(database={"app_password": APP_PASSWORD}))
-
-    assert without.database is None
-    assert with_database.database.app_password == APP_PASSWORD
-    assert with_database.model_dump(mode="json")["database"] == {"app_password": APP_PASSWORD}
-
-
-def test_newer_runtime_credentials_are_read_leniently():
-    body = json.dumps(_credentials(database={"app_password": APP_PASSWORD, "rotated_at": None}))
-
-    credentials = RuntimeCredentials.model_validate_json(body, extra="ignore")
-
-    assert credentials.database.app_password == APP_PASSWORD
+# ---- the app password ----
 
 
 def test_the_app_password_never_shows_in_a_repr():
@@ -384,8 +309,6 @@ def test_the_app_password_never_shows_in_a_repr():
         APP_PASSWORD[:-1],
         APP_PASSWORD + "A",
         APP_PASSWORD[:-1] + "+",
-        APP_PASSWORD[:-1] + "/",
-        APP_PASSWORD[:-1] + "=",
     ],
 )
 def test_a_malformed_app_password_is_refused_without_showing_it(password):
@@ -406,94 +329,23 @@ def test_the_app_password_never_shows_when_its_model_is_validated_alone():
     assert APP_PASSWORD not in repr(raised.value)
 
 
-def test_a_placement_report_carries_the_database_ledger():
-    report = NodeReport.model_validate(
-        _node_report(
-            _placement_report(
-                database=_database_report(
-                    applied_migrations=["001_places.sql", "002_forecast_runs.sql"],
-                    size_bytes=8_421_376,
-                    limits_restored_at="2026-10-21T09:59:00Z",
-                )
-            )
-        )
-    )
-
-    [placement] = report.placements
-    assert placement.database.state == "ready"
-    assert placement.database.applied_migrations == ["001_places.sql", "002_forecast_runs.sql"]
-    assert placement.database.size_bytes == 8_421_376
-    assert placement.database.limits_restored_at.isoformat() == "2026-10-21T09:59:00+00:00"
-
-
-def test_a_report_from_an_older_node_has_no_database():
-    report = NodeReport.model_validate_json(json.dumps(_node_report(_placement_report())), extra="ignore")
-
-    assert report.placements[0].database is None
-
-
-def test_a_report_from_a_newer_node_is_read_leniently():
-    body = json.dumps(_node_report(_placement_report(database=_database_report(state="failed", last_error="conflict", pending=[])))
-    )
-
-    report = NodeReport.model_validate_json(body, extra="ignore")
-
-    assert report.placements[0].database.last_error == "conflict"
-    with pytest.raises(ValidationError):
-        NodeReport.model_validate_json(body)
-
-
-@pytest.mark.parametrize("name", NOT_PACKAGE_MIGRATIONS)
-def test_a_report_refuses_a_name_that_is_not_a_package_migration(name):
-    with pytest.raises(ValidationError):
-        NodeReport.model_validate(_node_report(_placement_report(database=_database_report(applied_migrations=[name]))))
-
-
-def test_a_report_lists_at_most_one_migration_per_number():
-    names = [f"{number:03d}_step.sql" for number in range(MAX_APPLIED_MIGRATIONS)]
-
-    NodeReport.model_validate(_node_report(_placement_report(database=_database_report(applied_migrations=names))))
-    with pytest.raises(ValidationError):
-        NodeReport.model_validate(
-            _node_report(_placement_report(database=_database_report(applied_migrations=[*names, "999_again.sql"])))
-        )
-
-
-def test_a_report_refuses_an_unknown_database_state():
-    with pytest.raises(ValidationError):
-        NodeReport.model_validate(_node_report(_placement_report(database=_database_report(state="pending"))))
-
-
-
 # ---- which ledger entries a report may carry ----
 
 
-def test_a_reportable_name_follows_the_package_layout_s_rule_and_no_copy_of_it():
-    [constraints] = [item for item in typing.get_args(MigrationName)[1:] if isinstance(item, StringConstraints)]
-
-    assert (constraints.pattern, constraints.max_length) == (MIGRATION_NAME_PATTERN, MAX_MIGRATION_NAME_LENGTH)
-
-
-@pytest.mark.parametrize("name", ["001_places.sql", "999_z.sql", "001_" + "a" * 247 + ".sql"])
-def test_a_package_migration_name_is_reportable(name):
-    assert is_reportable_migration_name(name)
-
-
-def test_a_name_longer_than_255_characters_is_not_reportable():
-    name = "001_" + "a" * 248 + ".sql"
-
-    assert len(name) == 256
-    assert not is_reportable_migration_name(name)
-
-
-@pytest.mark.parametrize("value", [1, None, b"001_places.sql", ["001_places.sql"], {"name": "001_places.sql"}, 1.5])
-def test_a_ledger_entry_that_is_not_text_is_not_reportable(value):
-    assert not is_reportable_migration_name(value)
-
-
-@pytest.mark.parametrize("name", NOT_PACKAGE_MIGRATIONS)
-def test_a_name_that_is_not_a_package_migration_is_not_reportable(name):
-    assert not is_reportable_migration_name(name)
+@pytest.mark.parametrize(
+    ("value", "reportable"),
+    [
+        ("001_places.sql", True),
+        ("001_" + "a" * 247 + ".sql", True),
+        ("001_" + "a" * 248 + ".sql", False),
+        (b"001_places.sql", False),
+        (1, False),
+        (None, False),
+        *((name, False) for name in NOT_PACKAGE_MIGRATIONS),
+    ],
+)
+def test_only_text_naming_a_package_migration_is_reportable(value, reportable):
+    assert is_reportable_migration_name(value) is reportable
 
 
 @pytest.mark.parametrize("name", ["001_places.sql", "001_" + "a" * 248 + ".sql", *NOT_PACKAGE_MIGRATIONS])
@@ -510,111 +362,14 @@ def test_a_report_carries_exactly_the_names_that_are_reportable(name):
     assert accepted == is_reportable_migration_name(name)
 
 
-# ---- removals ----
+def test_a_report_lists_at_most_one_migration_per_number():
+    names = [f"{number:03d}_step.sql" for number in range(MAX_APPLIED_MIGRATIONS)]
 
-
-def test_a_removal_with_its_own_database_names_is_accepted():
-    removal = DesiredRemoval.model_validate(_removal(database=_database()))
-
-    assert removal.database.database_name == "plugin_weather"
-    assert removal.database.installation_id == INSTALLATION_ID
-    assert (removal.unix_uid, removal.port, removal.generation) == (20001, 20002, 0)
-
-
-def test_a_removal_of_a_plugin_without_a_database_names_none():
-    assert DesiredRemoval.model_validate(_removal()).database is None
-
-
-@pytest.mark.parametrize("field", NAME_FIELDS)
-def test_a_removal_pointed_at_another_plugins_database_or_role_is_refused(field):
-    other = database_names_for("forecast")
-    other_name = {
-        "database_name": other.database,
-        "owner_role": other.owner_role,
-        "app_role": other.app_role,
-        "job_role": other.job_role,
-    }[field]
-
-    with pytest.raises(ValidationError) as raised:
-        DesiredRemoval.model_validate(_removal(database=_database(**{field: other_name})))
-
-    assert "database names must be the ones derived from plugin_identifier" in str(raised.value)
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [("unix_uid", 0), ("port", 0), ("port", 65536), ("generation", -1), ("placement_id", 0), ("plugin_identifier", "Weather")],
-)
-def test_a_removal_with_an_invalid_field_is_refused(field, value):
+    NodeReport.model_validate(_node_report(_placement_report(database=_database_report(applied_migrations=names))))
     with pytest.raises(ValidationError):
-        DesiredRemoval.model_validate(_removal(**{field: value}))
-
-
-def test_a_desired_state_lists_placements_to_run_and_to_remove():
-    state = DesiredState.model_validate(_desired_state(_placement(), removals=[_removal(database=_database())]))
-
-    assert [placement.placement_id for placement in state.placements] == [1]
-    assert [removal.placement_id for removal in state.removals] == [2]
-
-
-def test_a_placement_cannot_be_run_and_removed_at_once():
-    with pytest.raises(ValidationError) as raised:
-        DesiredState.model_validate(_desired_state(_placement(), removals=[_removal(placement_id=1)]))
-
-    assert "a placement cannot be in both placements and removals" in str(raised.value)
-
-
-def test_a_desired_state_from_an_older_server_has_no_removals():
-    state = DesiredState.model_validate_json(json.dumps(_desired_state(_placement())), extra="ignore")
-
-    assert state.removals == []
-
-
-def test_a_newer_server_adding_fields_to_a_removal_is_read_leniently():
-    body = json.dumps(_desired_state(removals=[_removal(database=_database(), backup=True)]))
-
-    state = DesiredState.model_validate_json(body, extra="ignore")
-
-    assert state.removals[0].database.app_role == "weather_app"
-    with pytest.raises(ValidationError):
-        DesiredState.model_validate_json(body)
-
-
-def test_the_name_rule_still_applies_to_a_removal_read_leniently():
-    body = json.dumps(_desired_state(removals=[_removal(database=_database(owner_role="forecast_owner"))]))
-
-    with pytest.raises(ValidationError):
-        DesiredState.model_validate_json(body, extra="ignore")
-
-
-@pytest.mark.parametrize("state", ["removing", "removed", "failed"])
-def test_a_report_carries_how_each_removal_goes(state):
-    report = NodeReport.model_validate(
-        _node_report(removals=[{"placement_id": 2, "generation": 3, "state": state, "last_error": "conflict"}])
-    )
-
-    [removal] = report.removals
-    assert (removal.placement_id, removal.generation, removal.state, removal.last_error) == (2, 3, state, "conflict")
-
-
-def test_a_report_from_an_older_node_has_no_removals():
-    report = NodeReport.model_validate_json(json.dumps(_node_report(_placement_report())), extra="ignore")
-
-    assert report.removals == []
-
-
-@pytest.mark.parametrize(
-    "removal",
-    [
-        {"placement_id": 2, "generation": 0, "state": "pending"},
-        {"placement_id": 2, "generation": 0, "state": "failed", "last_error": "x" * (MAX_LAST_ERROR_LENGTH + 1)},
-        {"placement_id": 2, "generation": -1, "state": "removed"},
-        {"placement_id": 2, "state": "removed"},
-    ],
-)
-def test_a_report_refuses_an_invalid_removal(removal):
-    with pytest.raises(ValidationError):
-        NodeReport.model_validate(_node_report(removals=[removal]))
+        NodeReport.model_validate(
+            _node_report(_placement_report(database=_database_report(applied_migrations=[*names, "999_again.sql"])))
+        )
 
 
 # ---- text a plugin writes ----

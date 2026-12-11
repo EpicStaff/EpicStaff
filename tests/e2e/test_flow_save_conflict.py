@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from helpers.api import ApiClient, assert_error
+from helpers.api import ApiClient, assert_error, assert_field_error
 from helpers.bootstrap import unique_suffix
 from helpers.flow_edits import get_graph, python_node_item, python_nodes_by_name, save_flow
 from helpers.flows import CreatedFlow, create_python_flow
@@ -62,8 +62,8 @@ def test_second_save_from_the_same_base_version_is_refused_and_stores_nothing(
         deleted_python_node_ids=[original_node["id"]],
         expect=None,
     )
-    envelope = assert_error(stale, 409, CONFLICT_CODE)
-    assert f"current_version: {first['save_version']}" in envelope["message"]
+    error = assert_error(stale, 409, CONFLICT_CODE)
+    assert error["context"]["current_version"] == first["save_version"]
 
     unchanged = get_graph(user_client, graph_id)
     assert set(python_nodes_by_name(unchanged)) == {PYTHON_NODE_NAME, "first_writer"}
@@ -100,8 +100,8 @@ def test_a_save_from_a_version_ahead_of_the_flow_is_refused_too(user_client: Api
     response = save_flow(
         user_client, flow.graph_id, ahead, python_nodes=[python_node_item(flow.graph_id, "never")], expect=None
     )
-    envelope = assert_error(response, 409, CONFLICT_CODE)
-    assert f"current_version: {flow.saved['save_version']}" in envelope["message"]
+    error = assert_error(response, 409, CONFLICT_CODE)
+    assert error["context"]["current_version"] == flow.saved["save_version"]
     assert "never" not in python_nodes_by_name(get_graph(user_client, flow.graph_id))
 
 
@@ -152,6 +152,5 @@ def test_updating_the_flow_needs_the_current_version_and_moves_it(user_client: A
 
 def test_updating_the_flow_without_a_version_is_refused(user_client: ApiClient, flow: CreatedFlow) -> None:
     response = user_client.patch(f"/api/graphs/{flow.graph_id}/", json={"name": "no-version"}, expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "save_version" in envelope["message"]
+    assert_field_error(response, 400, "save_version", "invalid")
     assert get_graph(user_client, flow.graph_id)["name"] == flow.created["name"]

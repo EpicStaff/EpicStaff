@@ -18,7 +18,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { BlobPreviewComponent, ButtonComponent, ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { escapeHtml } from '@shared/utils';
+import { escapeHtml, extractErrorCode, extractHttpErrorMessage } from '@shared/utils';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import { filter, finalize, map, Observable, of, switchMap } from 'rxjs';
@@ -139,7 +139,7 @@ export class DocumentContentEditorComponent {
                     this.mode.set('edit');
                 },
                 error: (error: HttpErrorResponse) =>
-                    this.toast.error(error.error?.message ?? 'Failed to open the document for editing'),
+                    this.toast.error(extractHttpErrorMessage(error, 'Failed to open the document for editing')),
             });
     }
 
@@ -230,10 +230,10 @@ export class DocumentContentEditorComponent {
     }
 
     private onSaveError(error: HttpErrorResponse): void {
-        if (error.error?.code === 'content_hash_conflict') {
+        if (extractErrorCode(error) === 'content_hash_conflict') {
             this.conflict.set(true);
             return;
         }
-        this.toast.error(error.error?.message ?? 'Failed to save the document');
+        this.toast.error(extractHttpErrorMessage(error, 'Failed to save the document'));
     }
 }

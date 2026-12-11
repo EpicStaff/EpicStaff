@@ -122,7 +122,7 @@ class KeyValueTableService:
                 [table.pk],
             )
             if cursor.fetchone() is None:
-                raise KeyValueTableNotFoundError(table.pk)
+                raise KeyValueTableNotFoundError()
 
     def delete(self, table: KeyValueTable, keys: list[str]) -> dict[str, Any]:
         """Delete the entries stored under `keys` in `table` and return their values by key.
@@ -231,7 +231,7 @@ class KeyValueTableService:
         # _lock_table_for_entry_writes), so the lock order is table -> entries on both sides.
         with transaction.atomic():
             if KeyValueTable.objects.select_for_update().filter(pk=table.pk).first() is None:
-                raise KeyValueTableNotFoundError(table.pk)
+                raise KeyValueTableNotFoundError()
             move_to_recycle_bin(table, deleted_by)
 
     def usage(self, table: KeyValueTable) -> dict[str, int]:

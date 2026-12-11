@@ -1,0 +1,102 @@
+<app-dashboard-dialog
+    [title]="data.kind === 'flow' ? 'Usage by flow' : 'Usage by source'"
+    [description]="
+        data.kind === 'flow'
+            ? 'Tokens and estimated cost of each flow in the selected period.'
+            : 'Tokens and estimated cost by who started the sessions in the selected period.'
+    "
+    [count]="count()"
+    [pageSize]="pageSize"
+    [(page)]="page"
+>
+    @if (resource.error()) {
+        <app-fetch-error-state
+            title="Could not load token usage"
+            (retry)="resource.reload()"
+        />
+    } @else {
+        <app-table
+            [layoutKey]="'dashboard-token-usage-' + data.kind"
+            compact
+            [columns]="columns()"
+            [data]="rows()"
+            (headerIconClick)="onSort($event)"
+            (filterChange)="onFilterChange($event)"
+        >
+            <ng-template
+                appTableCell="name"
+                let-row
+            >
+                <span class="token-usage-dialog__name">
+                    <i
+                        [class]="'ti ' + row['icon']"
+                        aria-hidden="true"
+                    ></i>
+                    @if (row['graphId']) {
+                        <a
+                            class="token-usage-dialog__flow-link"
+                            [routerLink]="['/flows', row['graphId']]"
+                        >
+                            {{ row['name'] }}
+                        </a>
+                    } @else {
+                        {{ row['name'] }}
+                    }
+                </span>
+            </ng-template>
+            <ng-template
+                appTableCell="kind"
+                let-row
+            >
+                {{ row['kind'] }}
+            </ng-template>
+            <ng-template
+                appTableCell="sessions"
+                let-row
+            >
+                {{ row['sessions'] }}
+            </ng-template>
+            <ng-template
+                appTableCell="prompt"
+                let-row
+            >
+                <span class="token-usage-dialog__muted">{{ row['prompt'] }}</span>
+            </ng-template>
+            <ng-template
+                appTableCell="completion"
+                let-row
+            >
+                <span class="token-usage-dialog__muted">{{ row['completion'] }}</span>
+            </ng-template>
+            <ng-template
+                appTableCell="cached"
+                let-row
+            >
+                <span class="token-usage-dialog__muted">{{ row['cached'] }}</span>
+            </ng-template>
+            <ng-template
+                appTableCell="total"
+                let-row
+            >
+                {{ row['total'] }}
+            </ng-template>
+            <ng-template
+                appTableCell="share"
+                let-row
+            >
+                <span class="token-usage-dialog__muted">{{ row['share'] }}%</span>
+            </ng-template>
+            <ng-template
+                appTableCell="cost_usd"
+                let-row
+            >
+                <span
+                    [title]="row['unknownCost'] ? row['unknownCost'] + ' sessions without a known price' : ''"
+                    [class.token-usage-dialog__unknown]="row['unknownCost']"
+                >
+                    {{ row['cost_usd'] }}
+                </span>
+            </ng-template>
+        </app-table>
+    }
+</app-dashboard-dialog>

@@ -1,6 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import {
     afterRenderEffect,
+    booleanAttribute,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -129,6 +130,8 @@ export class AppTableComponent {
      * columns as defined.
      */
     layoutKey = input<string | null>(null);
+    /** Denser body rows: 28px high with 12px text. */
+    compact = input(false, { transform: booleanAttribute });
 
     selectionChange = output<TableRow[]>();
     filterChange = output<{ key: string; values: unknown[] }>();

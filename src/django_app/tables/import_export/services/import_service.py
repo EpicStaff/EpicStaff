@@ -14,6 +14,7 @@ from user_audit.recorder import record_user_action
 
 from tables.import_export.archive import ImportArchive, InvalidArchiveError
 from tables.import_export.constants import DEPENDENCY_ORDER
+from tables.import_export.default_model_choices import resolve_default_model_choices
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
@@ -66,7 +67,7 @@ class ImportService:
         id_mapper = IDMapper()
         denied_resources = set()
         assert_no_top_level_node_lists(export_data)
-        export_data = prepare_import_data(export_data)
+        export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
         # A trigger node in the file is live once created, so the whole import needs
         # flows:USE; refused here, before the transaction opens, so nothing is written.
         if effective_permissions is not None and TriggerNodeInspector.has_any_in_export(

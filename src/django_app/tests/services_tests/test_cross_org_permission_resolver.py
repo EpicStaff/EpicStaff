@@ -2,7 +2,6 @@ import pytest
 
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
-from rbac.access.effective import EffectivePermissions
 from rbac.access.cross_org_resolver import (
     CrossOrgPermissionResolver,
 )
@@ -24,15 +23,6 @@ def role_org_admin(db):
     return Role.objects.get(
         name=BuiltInRole.ORG_ADMIN, is_built_in=True, org__isnull=True
     )
-
-
-def test_from_role_builds_by_resource(role_member):
-    eff = EffectivePermissions.from_role(role_member)
-    assert eff.is_superadmin is False
-    assert eff.role == role_member
-    # Member seed grants projects=CRU; roles=0.
-    assert eff.can(ResourceType.PROJECTS.value, Permission.READ) is True
-    assert eff.can(ResourceType.ROLES.value, Permission.READ) is False
 
 
 @pytest.mark.django_db

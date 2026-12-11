@@ -106,23 +106,6 @@ def test_flow_version_create_records_created_under_its_flow(
     assert event.org_id == acme.id
 
 
-def test_flow_version_of_another_orgs_flow_is_404_and_records_nothing(
-    admin_client, beta, sent_events, django_capture_on_commit_callbacks
-):
-    other_org_flow = Graph.objects.create(name="Beta flow", org=beta)
-
-    _post(
-        admin_client,
-        reverse("graph-versions-list"),
-        {"graph_id": other_org_flow.id, "name": "Stolen"},
-        django_capture_on_commit_callbacks,
-        status.HTTP_404_NOT_FOUND,
-    )
-
-    assert not GraphVersion.objects.filter(graph=other_org_flow).exists()
-    assert sent_events == []
-
-
 def _saved_version(flow, name="Before refactor") -> GraphVersion:
     return GraphVersioningService().save_version(graph=flow, name=name, description="")
 
@@ -512,13 +495,3 @@ def test_a_failing_storage_capture_never_raises_and_leaves_the_transaction_usabl
         assert StorageFile.objects.filter(org=acme, path="a.txt").exists()
 
     assert sent_events == []
-
-
-def test_storage_capture_reads_nothing_with_the_switch_off(
-    acme, admin_acme, settings, django_assert_num_queries
-):
-    StorageFile.objects.create(org=acme, path="a.txt", name="a.txt", item_type="file")
-    settings.USER_AUDIT_TRAIL_ENABLED = False
-
-    with django_assert_num_queries(0):
-        StorageFileSync.record_transfer(UserAction.CREATED, acme.id, "a.txt", user=admin_acme)

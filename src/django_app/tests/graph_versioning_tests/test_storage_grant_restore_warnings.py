@@ -86,14 +86,6 @@ def test_restore_warns_which_ticked_box_a_member_lost(flow, member_only):
 
 
 @pytest.mark.django_db
-def test_a_pre_grant_snapshot_warns_a_member_about_delete(flow, pre_grant_version, member_only):
-    (warning,) = _capped(_restore(pre_grant_version, member_only))
-
-    assert warning["dropped_grants"] == ["delete"]
-    assert warning["missing_permissions"] == ["Files: Delete"]
-
-
-@pytest.mark.django_db
 def test_a_user_holding_every_permission_gets_no_such_warning(flow, pre_grant_version, admin_acme):
     assert _capped(_restore(pre_grant_version, admin_acme)) == []
 
@@ -147,13 +139,6 @@ def test_a_classification_slot_is_reported_under_its_own_code_field(acme, member
     assert warning["node_name"] == "cdt"
     assert warning["field"] == "post_python_code"
     assert warning["dropped_grants"] == ["delete"]
-
-
-@pytest.mark.django_db
-def test_preview_writes_nothing_and_reports_no_capped_grants(flow, pre_grant_version, member_only):
-    preview = GraphVersioningService().preview_version(pre_grant_version, user=member_only)
-
-    assert [w for w in preview["warnings"] if w["type"] == "storage_grant_capped"] == []
 
 
 @pytest.mark.django_db

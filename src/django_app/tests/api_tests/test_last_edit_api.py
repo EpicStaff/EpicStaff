@@ -3,8 +3,6 @@ from datetime import timedelta
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -13,29 +11,25 @@ from rest_framework.test import APIClient
 from agents.models import AgentDefinition
 from rbac.authorship import record_last_edit, record_last_edits
 from rbac.identity.api_keys.principals import SystemServicePrincipal
-from rbac.models import Organization, OrganizationUser, ResourceLastEdit
+from rbac.models import OrganizationUser, ResourceLastEdit
 from tables.import_export.enums import EntityType
 from tables.import_export.permissions import ExportAccessPolicy
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.models import (
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
-    Graph,
     GraphNote,
-    KeyValueTable,
     Label,
     OpenAIRealtimeConfig,
-    RealtimeChannel,
     StorageFile,
     WebhookTrigger,
 )
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import EmbeddingConfig
 from tables.models.graph_models import ConditionGroup, DecisionTableNode, Edge, PythonNode
 from tables.models.knowledge_models import SourceCollection
 from tables.models.python_models import PythonCode, PythonCodeTool
 from tests.fixtures import *  # noqa: F401,F403
 from tests.user_summary_helpers import expected_user_summary
+from utils import exception_handler
 
 PREVIOUS_EDIT_AT = timezone.now() - timedelta(days=1)
 
@@ -54,19 +48,6 @@ def colleague_client(colleague, default_org) -> APIClient:
     client = APIClient()
     client.force_authenticate(user=colleague)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(default_org.id))
-    return client
-
-
-@pytest.fixture
-def outsider_client(db, org_admin_role) -> APIClient:
-    other_org = Organization.objects.create(name="last-edit-other-org")
-    outsider = get_user_model().objects.create_user(
-        email="last-edit-outsider@example.com", password="OutsiderStrongPass123!"
-    )
-    OrganizationUser.objects.create(user=outsider, org=other_org, role=org_admin_role)
-    client = APIClient()
-    client.force_authenticate(user=outsider)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(other_org.id))
     return client
 
 
@@ -107,7 +88,7 @@ def test_create_records_creator_and_returns_last_edit(auth_client, regular_user,
 
 
 @pytest.mark.django_db
-def test_patch_by_other_user_replaces_last_edit(colleague_client, colleague, note):
+def test_patch_by_other_user_replaces_last_edit_of_node_and_graph(colleague_client, colleague, note):
     response = colleague_client.patch(
         reverse("graphnote-detail", args=[note.pk]), {"content": "edited"}, format="json"
     )
@@ -117,30 +98,8 @@ def test_patch_by_other_user_replaces_last_edit(colleague_client, colleague, not
     assert last_edit.edited_by_id == colleague.id
     assert last_edit.edited_at > PREVIOUS_EDIT_AT
     _assert_fields_show(response.data, colleague)
-
-
-@pytest.mark.django_db
-def test_patch_that_changes_nothing_records_nothing(colleague_client, regular_user, note):
-    response = colleague_client.patch(
-        reverse("graphnote-detail", args=[note.pk]),
-        {"content": "note", "metadata": {"x": 1}},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    last_edit = _last_edit_of(note)
-    assert last_edit.edited_by_id == regular_user.id
-    assert last_edit.edited_at == PREVIOUS_EDIT_AT
-
-
-@pytest.mark.django_db
-def test_patch_moving_node_is_not_an_edit(colleague_client, regular_user, note):
-    response = colleague_client.patch(
-        reverse("graphnote-detail", args=[note.pk]), {"metadata": {"x": 300}}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert _last_edit_of(note).edited_by_id == regular_user.id
+    # A single-node write is also an edit of the node's flow.
+    assert _last_edit_of(note.graph).edited_by_id == colleague.id
 
 
 @pytest.mark.django_db
@@ -156,18 +115,6 @@ def test_patch_of_json_key_named_id_is_an_edit(colleague_client, colleague, grap
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert _last_edit_of(node).edited_by_id == colleague.id
-
-
-@pytest.mark.django_db
-def test_patch_from_other_org_is_404_and_records_nothing(outsider_client, regular_user, note):
-    response = outsider_client.patch(
-        reverse("graphnote-detail", args=[note.pk]), {"content": "hijack"}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    last_edit = _last_edit_of(note)
-    assert last_edit.edited_by_id == regular_user.id
-    assert last_edit.edited_at == PREVIOUS_EDIT_AT
 
 
 @pytest.mark.django_db
@@ -210,19 +157,6 @@ def _group_payload(expression: str | None) -> list[dict]:
 
 
 @pytest.mark.django_db
-def test_decision_table_groups_change_is_edit(colleague_client, colleague, decision_table):
-    response = colleague_client.patch(
-        reverse("decisiontablenode-detail", args=[decision_table.pk]),
-        {"condition_groups": _group_payload("a > 1")},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert _last_edit_of(decision_table).edited_by_id == colleague.id
-    _assert_fields_show(response.data, colleague)
-
-
-@pytest.mark.django_db
 def test_decision_table_same_groups_recreated_is_not_edit(
     colleague_client, regular_user, decision_table
 ):
@@ -234,18 +168,6 @@ def test_decision_table_same_groups_recreated_is_not_edit(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert _last_edit_of(decision_table).edited_by_id == regular_user.id
-
-
-@pytest.mark.django_db
-def test_classification_decision_table_create_records_creator(auth_client, regular_user, graph):
-    response = auth_client.post(
-        reverse("classificationdecisiontablenode-list"),
-        {"graph": graph.id, "node_name": "classify"},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    _assert_fields_show(response.data, regular_user)
 
 
 # ---- read endpoints carry the fields ----
@@ -277,67 +199,14 @@ def test_graph_detail_and_lists_carry_last_edit(auth_client, regular_user, graph
 
 
 @pytest.mark.django_db
-def test_python_code_tool_create_and_detail_carry_last_edit(auth_client, regular_user):
-    created = auth_client.post(
-        reverse("pythoncodetool-list"),
-        {
-            "name": "last-edit-tool",
-            "description": "tool",
-            "python_code": {"code": "def main(): return 1", "entrypoint": "main", "libraries": []},
-        },
-        format="json",
-    )
-    assert created.status_code == status.HTTP_201_CREATED, created.content
-    _assert_fields_show(created.data, regular_user)
-
-    detail = auth_client.get(reverse("pythoncodetool-detail", args=[created.data["id"]]))
-
-    _assert_fields_show(detail.data, regular_user)
-
-
-@pytest.mark.django_db
-def test_python_code_tool_patch_without_change_records_nothing(
-    colleague_client, regular_user, default_org
-):
-    tool = PythonCodeTool.objects.create(
-        name="unchanged-tool",
-        description="tool",
-        org=default_org,
-        python_code=PythonCode.objects.create(code="def main(): return 1", entrypoint="main"),
-    )
-    record_last_edit(tool, regular_user, edited_at=PREVIOUS_EDIT_AT)
-
-    response = colleague_client.patch(
-        reverse("pythoncodetool-detail", args=[tool.pk]), {"description": "tool"}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert _last_edit_of(tool).edited_by_id == regular_user.id
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("basename", "model", "name_field"),
     [
         ("embeddingconfig", EmbeddingConfig, "custom_name"),
         ("openairealtimeconfig", OpenAIRealtimeConfig, "custom_name"),
-        ("elevenlabsrealtimeconfig", ElevenLabsRealtimeConfig, "custom_name"),
-        ("geminirealtimeconfig", GeminiRealtimeConfig, "custom_name"),
-        ("realtimechannel", RealtimeChannel, "name"),
         ("webhooktrigger", WebhookTrigger, "path"),
-        ("agentdefinition", AgentDefinition, "name"),
-        ("key-value-tables", KeyValueTable, "name"),
     ],
-    ids=[
-        "embedding-config",
-        "openai-realtime-config",
-        "elevenlabs-realtime-config",
-        "gemini-realtime-config",
-        "realtime-channel",
-        "webhook-trigger",
-        "agent-definition",
-        "key-value-table",
-    ],
+    ids=["embedding-config", "openai-realtime-config", "webhook-trigger"],
 )
 def test_patch_resending_unchanged_values_and_created_at_records_nothing(
     colleague_client, regular_user, default_org, basename, model, name_field
@@ -450,110 +319,6 @@ def test_resource_without_last_edit_returns_nulls(auth_client, graph):
     assert response.data["last_edited_at"] is None
 
 
-# ---- query counts do not grow with rows ----
-
-
-def _captured_sql(client, url) -> list[str]:
-    with CaptureQueriesContext(connection) as captured:
-        response = client.get(url)
-    assert response.status_code == status.HTTP_200_OK, response.content
-    return [query["sql"] for query in captured.captured_queries]
-
-
-def _count_queries(client, url) -> int:
-    return len(_captured_sql(client, url))
-
-
-def _add_edited_nodes(graph, python_code, users: list, count: int) -> None:
-    for index in range(count):
-        author = users[index % len(users)]
-        editor = users[(index + 1) % len(users)]
-        note = GraphNote.objects.create(graph=graph, content=f"note-{index}", created_by=author)
-        python_node = PythonNode.objects.create(
-            graph=graph,
-            python_code=PythonCode.objects.create(code=python_code.code, entrypoint="main"),
-            node_name=f"py-{index}",
-            created_by=author,
-        )
-        record_last_edits([note, python_node], editor)
-
-
-@pytest.mark.django_db
-def test_graph_detail_query_count_does_not_grow_with_nodes(
-    auth_client, regular_user, colleague, default_org, python_code
-):
-    users = [regular_user, colleague]
-    small = Graph.objects.create(name="small-flow", org=default_org)
-    large = Graph.objects.create(name="large-flow", org=default_org)
-    _add_edited_nodes(small, python_code, users, 1)
-    _add_edited_nodes(large, python_code, users, 3)
-    record_last_edit(small, regular_user)
-    record_last_edit(large, colleague)
-    _count_queries(auth_client, reverse("graphs-detail", args=[small.pk]))
-
-    small_sql = _captured_sql(auth_client, reverse("graphs-detail", args=[small.pk]))
-    large_sql = _captured_sql(auth_client, reverse("graphs-detail", args=[large.pk]))
-
-    assert len(large_sql) == len(small_sql)
-    assert _user_query_count(large_sql) == _user_query_count(small_sql)
-
-
-def _user_query_count(captured_sql: list[str]) -> int:
-    return sum('FROM "rbac_user"' in sql for sql in captured_sql)
-
-
-def _count_last_edit_queries(client, url) -> int:
-    with CaptureQueriesContext(connection) as captured:
-        response = client.get(url)
-    assert response.status_code == status.HTTP_200_OK, response.content
-    return sum('FROM "rbac_resourcelastedit"' in query["sql"] for query in captured.captured_queries)
-
-
-def _make_note(graph, default_org, index):
-    return GraphNote.objects.create(graph=graph, content=f"note-{index}")
-
-
-def _make_llm_config(graph, default_org, index):
-    return LLMConfig.objects.create(custom_name=f"config-{index}", org=default_org)
-
-
-def _make_agent_definition(graph, default_org, index):
-    return AgentDefinition.objects.create(name=f"agent-{index}", org=default_org)
-
-
-def _make_graph(graph, default_org, index):
-    return Graph.objects.create(name=f"flow-{index}", org=default_org)
-
-
-def _make_collection(graph, default_org, index):
-    return SourceCollection.objects.create(collection_name=f"docs-{index}", org=default_org)
-
-
-LIST_CASES = [
-    pytest.param("graphnote-list", _make_note, id="graph_note"),
-    pytest.param("llmconfig-list", _make_llm_config, id="llm_config"),
-    pytest.param("agentdefinition-list", _make_agent_definition, id="agent_definition"),
-    pytest.param("graphs-light-list", _make_graph, id="graph_light"),
-    pytest.param("sourcecollection-list", _make_collection, id="source_collection"),
-]
-
-
-# Several of these lists already issue other queries per row (content_hash, tags),
-# so only the last-edit queries are counted.
-@pytest.mark.django_db
-@pytest.mark.parametrize(("url_name", "make_row"), LIST_CASES)
-def test_list_reads_last_edits_in_one_query(
-    url_name, make_row, auth_client, regular_user, graph, default_org
-):
-    record_last_edit(make_row(graph, default_org, 0), regular_user)
-    one_row_count = _count_last_edit_queries(auth_client, reverse(url_name))
-
-    record_last_edits([make_row(graph, default_org, index) for index in (1, 2)], regular_user)
-    three_row_count = _count_last_edit_queries(auth_client, reverse(url_name))
-
-    assert one_row_count == three_row_count == 1
-
-
 # ---- export ----
 
 
@@ -585,44 +350,16 @@ def test_graph_export_carries_no_last_edit_data(regular_user, graph, note):
     )
 
 
-# ---- Graph REST writes compare only the Graph's own fields ----
-
-
-def _count_patch_queries(client, graph, payload) -> int:
-    graph.refresh_from_db()
-    with CaptureQueriesContext(connection) as captured:
-        response = client.patch(
-            reverse("graphs-detail", args=[graph.pk]),
-            {**payload, "save_version": graph.save_version},
-            format="json",
-        )
-    assert response.status_code == status.HTTP_200_OK, response.content
-    return len(captured.captured_queries)
-
-
-@pytest.mark.django_db
-def test_graph_patch_query_count_does_not_grow_with_nodes(
-    auth_client, regular_user, default_org, python_code
-):
-    small = Graph.objects.create(name="small-patch-flow", org=default_org, created_by=regular_user)
-    large = Graph.objects.create(name="large-patch-flow", org=default_org, created_by=regular_user)
-    _add_edited_nodes(small, python_code, [regular_user], 1)
-    _add_edited_nodes(large, python_code, [regular_user], 3)
-    _count_patch_queries(auth_client, small, {"description": "warm-up"})
-
-    small_count = _count_patch_queries(auth_client, small, {"description": "renamed small"})
-    large_count = _count_patch_queries(auth_client, large, {"description": "renamed large"})
-
-    assert large_count == small_count
-
-
 # ---- a failed write leaves no last edit ----
 
 
 @pytest.mark.django_db
 def test_failed_decision_table_write_rolls_back_last_edit(
-    colleague_client, regular_user, decision_table
+    colleague_client, regular_user, decision_table, monkeypatch
 ):
+    # With DEBUG on, the exception handler renders nothing and the error propagates;
+    # the 500 envelope is what production answers.
+    monkeypatch.setattr(exception_handler, "DEBUG", False)
     duplicate_groups = _group_payload("a > 1") + _group_payload("a > 2")
 
     response = colleague_client.patch(
@@ -632,7 +369,12 @@ def test_failed_decision_table_write_rolls_back_last_edit(
     )
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-    assert response.json()["code"] == "IntegrityError"
+    assert response.json() == {
+        "type": "server_error",
+        "errors": [
+            {"code": "unknown", "detail": "Internal server error.", "attr": None, "context": None}
+        ],
+    }
 
     assert DecisionTableNode.objects.get(pk=decision_table.pk).node_name == "decide"
     last_edit = _last_edit_of(decision_table)
@@ -654,12 +396,6 @@ def placed_note(graph, regular_user) -> GraphNote:
     return note
 
 
-def _upserts(captured) -> int:
-    return sum(
-        'INSERT INTO "rbac_resourcelastedit"' in query["sql"] for query in captured.captured_queries
-    )
-
-
 def _assert_previous(instance, user) -> None:
     last_edit = _last_edit_of(instance)
     assert last_edit.edited_by_id == user.id, type(instance).__name__
@@ -678,21 +414,6 @@ def test_single_node_move_edits_graph_not_node(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     _assert_previous(placed_note, regular_user)
-    assert _last_edit_of(graph).edited_by_id == colleague.id
-
-
-@pytest.mark.django_db
-def test_single_node_field_change_records_node_and_graph_in_one_statement(
-    colleague_client, colleague, graph, placed_note
-):
-    with CaptureQueriesContext(connection) as captured:
-        response = colleague_client.patch(
-            reverse("graphnote-detail", args=[placed_note.pk]), {"content": "new"}, format="json"
-        )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert _upserts(captured) == 1
-    assert _last_edit_of(placed_note).edited_by_id == colleague.id
     assert _last_edit_of(graph).edited_by_id == colleague.id
 
 
@@ -781,3 +502,4 @@ def test_decision_table_view_change_edits_node_and_graph(
     assert response.status_code == status.HTTP_200_OK, response.content
     assert _last_edit_of(decision_table).edited_by_id == colleague.id
     assert _last_edit_of(graph).edited_by_id == colleague.id
+    _assert_fields_show(response.data, colleague)

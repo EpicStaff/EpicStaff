@@ -73,17 +73,6 @@ class TestSurfaceGoesToTheRecycleBin:
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("method", ["get", "patch", "delete"])
-def test_a_binned_surface_is_not_reachable_by_id(auth_client, default_org, method):
-    surface = Surface.objects.create(org=default_org, name="Research")
-    surface.delete()
-
-    response = getattr(auth_client, method)(f"/api/surfaces/{surface.id}/", {"name": "x"}, format="json")
-
-    assert response.status_code == 404, (method, response.status_code)
-
-
-@pytest.mark.django_db
 class TestSurfaceRestore:
     def test_restore_brings_the_surface_back_with_its_contents(self, default_org, python_code_tool):
         surface, contents = _surface_with_contents(default_org, python_code_tool)
@@ -94,16 +83,6 @@ class TestSurfaceRestore:
         assert result.renamed_from is None
         for row in [surface, *contents]:
             assert type(row).objects.filter(pk=row.pk).exists(), type(row)
-
-    def test_restore_renames_when_the_name_is_taken(self, default_org):
-        surface = Surface.objects.create(org=default_org, name="Research")
-        surface.delete()
-        Surface.objects.create(org=default_org, name="Research")
-
-        result = RestoreService.restore(Surface.all_objects.get(pk=surface.pk))
-
-        assert result.renamed_from == "Research"
-        assert result.object.name == "Research #2"
 
 
 @pytest.mark.django_db

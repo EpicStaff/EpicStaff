@@ -10,21 +10,25 @@ from __future__ import annotations
 import pytest
 from app.emitters.base import Emitter
 from app.exceptions import (
-    AgentServiceError,
+    LoopFailedError,
     InvalidOutputSchemaError,
     SchemaValidationError,
 )
-from app.llm.client import LLMChunk
-from app.loop.agent_loop import AgentLoop
+from app.llm.client import LLMChunk, ToolCallFragment
+from app.loop.agent_loop import AgentLoop, DefaultAgentLoop
 from app.loop.context import AgentContext
 from app.loop.stop_policy import StopPolicy
 from app.output.enforcer import StructuredOutputEnforcer
 from app.tools.registry import ToolRegistry
 from app.tools.system_tools.structured_output import ANSWER_TOOL
-from shared.models.agent_service import AgentSpec, LoopResult, TokenUsage, ToolResult
+from app.llm.failure_kinds import LlmFailureKind
+from app.loop.result import LoopCallFailed, LoopFailure, LoopResult, LoopTimedOut
+from shared.models.agent_service import AgentSpec, TokenUsage, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
 from tests.cancellation import never_cancelled
 from tests.log_capture import log_line_starting_with, capture_logs_at
+from tests.loop.test_default_agent_loop import FakeLLMClient, text_chunks
+from tests.secret_sealing import agent_cryptographer
 
 # ---------------------------------------------------------------------------
 # Test doubles
@@ -194,6 +198,32 @@ async def test_schema_enforce_debug_log_redacts_the_validation_error():
     assert "<redacted" in log_line
 
 
+@pytest.mark.parametrize(
+    ("schema", "args", "expected"),
+    [
+        (
+            {"type": "object", "properties": {"metadata": {"type": "object"}}, "required": ["metadata"]},
+            {"metadata": '{"secret": "METADATA_SECRET"}'},
+            {"metadata": {"secret": "METADATA_SECRET"}},
+        ),
+        (
+            {"type": "array", "items": {"type": "object"}},
+            {"result": '[{"secret": "METADATA_SECRET"}]'},
+            [{"secret": "METADATA_SECRET"}],
+        ),
+    ],
+    ids=["object-schema", "wrapped-array-schema"],
+)
+async def test_json_encoded_container_is_accepted_without_a_retry(schema, args, expected):
+    # The script holds a single attempt, so a retry would fail on an empty script.
+    loop = ScriptedLoop([(args, TokenUsage())])
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+
+    result = await enforcer.enforce(_make_context(), schema, FakeEmitter())
+
+    assert (result.parsed, result.iterations, result.tool_invocations) == (expected, 1, 1)
+
+
 async def test_usage_is_summed_across_attempts():
     u = TokenUsage(prompt_tokens=3, completion_tokens=1, total_tokens=4)
     loop = ScriptedLoop(
@@ -324,9 +354,9 @@ class FailingLoop(AgentLoop):
     Tracks how many times run() was called.
     """
 
-    def __init__(self, stop_reason: str, error: str | None) -> None:
+    def __init__(self, stop_reason: str, failure: LoopFailure) -> None:
         self._stop_reason = stop_reason
-        self._error = error
+        self._failure = failure
         self.call_count = 0
 
     async def run(
@@ -343,50 +373,33 @@ class FailingLoop(AgentLoop):
             iterations=0,
             stop_reason=self._stop_reason,
             token_usage=TokenUsage(),
-            error=self._error,
+            failure=self._failure,
         )
 
 
-async def test_llm_error_during_enforcement_raises_agent_service_error():
-    """Loop returns llm_error → AgentServiceError with the original message, not SchemaValidationError."""
-    loop = FailingLoop(stop_reason="llm_error", error="boom")
+LLM_CALL_FAILED = LoopCallFailed(kind=LlmFailureKind.AUTH, model_name="gpt-4o")
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "failure"),
+    [
+        ("llm_error", LLM_CALL_FAILED),
+        ("timeout", LoopTimedOut(agent_name="a", time_limit_s=30)),
+    ],
+    ids=["llm-error", "timeout"],
+)
+async def test_a_failed_loop_during_enforcement_raises_with_why_it_failed(stop_reason, failure):
+    """The loop's failure travels on, not a SchemaValidationError, and nothing is retried."""
+    loop = FailingLoop(stop_reason=stop_reason, failure=failure)
     enforcer = StructuredOutputEnforcer(loop, max_retries=2)
     context = _make_context()
 
-    with pytest.raises(AgentServiceError) as exc_info:
+    with pytest.raises(LoopFailedError) as exc_info:
         await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
 
-    assert "boom" in str(exc_info.value)
-    assert not isinstance(exc_info.value, SchemaValidationError)
+    assert exc_info.value.failure == failure
     assert loop.call_count == 1
     assert context.tool_choice is None
-
-
-async def test_timeout_during_enforcement_raises_agent_service_error():
-    """Loop returns timeout → AgentServiceError, not SchemaValidationError."""
-    loop = FailingLoop(stop_reason="timeout", error="execution exceeded 30s")
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
-    context = _make_context()
-
-    with pytest.raises(AgentServiceError) as exc_info:
-        await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
-
-    assert "execution exceeded 30s" in str(exc_info.value)
-    assert not isinstance(exc_info.value, SchemaValidationError)
-    assert loop.call_count == 1
-    assert context.tool_choice is None
-
-
-async def test_failure_stop_reason_with_no_error_message_uses_fallback():
-    """When error field is None, a fallback message is constructed from stop_reason."""
-    loop = FailingLoop(stop_reason="llm_error", error=None)
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
-    context = _make_context()
-
-    with pytest.raises(AgentServiceError) as exc_info:
-        await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
-
-    assert "llm_error" in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------
@@ -400,7 +413,7 @@ BARE_FIELD_MAP_SCHEMA = {"reasoning": {"type": "string", "description": "why"}}
 async def test_bare_field_map_schema_raises_before_any_llm_call():
     """A bare field map has no top-level 'type' — enforce() must reject it
     without ever calling the loop, since the schema is known upfront."""
-    loop = FailingLoop(stop_reason="llm_error", error="should never run")
+    loop = FailingLoop(stop_reason="llm_error", failure=LLM_CALL_FAILED)
     enforcer = StructuredOutputEnforcer(loop, max_retries=2)
     context = _make_context()
 
@@ -413,7 +426,7 @@ async def test_bare_field_map_schema_raises_before_any_llm_call():
 async def test_invalid_output_schema_is_not_retried():
     """InvalidOutputSchemaError is raised once, not wrapped as SchemaValidationError
     and not retried across max_retries attempts."""
-    loop = FailingLoop(stop_reason="llm_error", error="should never run")
+    loop = FailingLoop(stop_reason="llm_error", failure=LLM_CALL_FAILED)
     enforcer = StructuredOutputEnforcer(loop, max_retries=3)
     context = _make_context()
 
@@ -501,3 +514,145 @@ async def test_missing_result_key_exhausts_retries_as_schema_validation_error():
 
     with pytest.raises(SchemaValidationError):
         await enforcer.enforce(context, STRING_SCHEMA, FakeEmitter())
+
+
+# ---------------------------------------------------------------------------
+# Tests: the model calls schema fields as if they were tools (real loop)
+# ---------------------------------------------------------------------------
+
+
+EMAIL_SCHEMA = {
+    "type": "object",
+    "properties": {"initial_email": {"type": "string"}, "status": {"type": "string"}},
+    "required": ["initial_email", "status"],
+}
+
+LIST_OF_TITLES_SCHEMA = {
+    "type": "array",
+    "items": {"type": "object", "properties": {"title": {"type": "string"}}},
+}
+
+
+def _tool_calls_response(*calls: tuple[str, str, str]) -> list[LLMChunk]:
+    chunks = [
+        LLMChunk(tool_call_fragment=ToolCallFragment(id=call_id, name=name, arguments_delta=args))
+        for call_id, name, args in calls
+    ]
+    chunks.append(LLMChunk(finish_reason="tool_calls"))
+    return chunks
+
+
+def _tool_results(context: AgentContext) -> dict[str, str]:
+    return {
+        message["tool_call_id"]: message["content"]
+        for message in context.messages
+        if message.get("role") == "tool"
+    }
+
+
+def _field_explanation(name: str) -> str:
+    return (
+        f"'{name}' is not a tool: it is a field of the {ANSWER_TOOL} arguments. "
+        f"Call {ANSWER_TOOL} once, with all fields in its arguments."
+    )
+
+
+async def test_field_called_as_tool_gets_explanation_and_unknown_name_keeps_generic_error():
+    llm = FakeLLMClient(
+        [
+            _tool_calls_response(
+                ("call-email", "initial_email", '{"value": "Hi"}'),
+                ("call-search", "web_search", "{}"),
+                ("call-status", "status", "{}"),
+            ),
+            _tool_calls_response(
+                ("call-answer", ANSWER_TOOL, '{"initial_email": "Hi", "status": "sent"}')
+            ),
+        ]
+    )
+    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2)
+    context = _make_context()
+
+    result = await enforcer.enforce(context, EMAIL_SCHEMA, FakeEmitter())
+
+    tool_results = _tool_results(context)
+    assert _field_explanation("initial_email") in tool_results["call-email"]
+    assert _field_explanation("status") in tool_results["call-status"]
+    assert "Unknown tool: web_search" in tool_results["call-search"]
+    assert result.parsed == {"initial_email": "Hi", "status": "sent"}
+    assert [tool.name for tool in llm.received_tools[0]] == [ANSWER_TOOL]
+
+
+async def test_corrective_message_names_fields_called_as_tools_when_no_answer_captured():
+    llm = FakeLLMClient(
+        [
+            _tool_calls_response(
+                ("call-email", "initial_email", "{}"), ("call-status", "status", "{}")
+            ),
+            _tool_calls_response(
+                ("call-answer", ANSWER_TOOL, '{"initial_email": "Hi", "status": "sent"}')
+            ),
+        ]
+    )
+    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2)
+    context = _make_context()
+
+    await enforcer.enforce(context, EMAIL_SCHEMA, FakeEmitter())
+
+    user_messages = [m["content"] for m in context.messages if m.get("role") == "user"]
+    assert user_messages[-1] == (
+        f"You called initial_email, status as tools, but they are fields of the {ANSWER_TOOL} "
+        f"arguments, not tools. Call {ANSWER_TOOL} once, with all fields in its arguments, "
+        "matching the required schema."
+    )
+
+
+_TEXT_ONLY_CORRECTIVE = (
+    f"You must call {ANSWER_TOOL}. "
+    f"Call {ANSWER_TOOL} with your final answer matching the required schema."
+)
+
+
+@pytest.mark.parametrize(
+    "earlier_attempts",
+    [
+        [_tool_calls_response(("call-email", "initial_email", "{}"))],
+        [text_chunks("first"), text_chunks("second")],
+    ],
+    ids=["after-a-field-called-as-tool", "after-text-only-attempts"],
+)
+async def test_text_only_attempt_gets_the_plain_corrective(earlier_attempts):
+    llm = FakeLLMClient(
+        [
+            *earlier_attempts,
+            text_chunks("plain text"),
+            _tool_calls_response(
+                ("call-answer", ANSWER_TOOL, '{"initial_email": "Hi", "status": "sent"}')
+            ),
+        ]
+    )
+    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=3)
+    context = _make_context()
+
+    await enforcer.enforce(context, EMAIL_SCHEMA, FakeEmitter())
+
+    user_messages = [m["content"] for m in context.messages if m.get("role") == "user"]
+    assert user_messages[-1] == _TEXT_ONLY_CORRECTIVE
+
+
+async def test_wrapped_schema_counts_only_result_as_a_field():
+    llm = FakeLLMClient(
+        [
+            _tool_calls_response(("call-result", "result", "{}"), ("call-title", "title", "{}")),
+            _tool_calls_response(("call-answer", ANSWER_TOOL, '{"result": [{"title": "A"}]}')),
+        ]
+    )
+    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2)
+    context = _make_context()
+
+    result = await enforcer.enforce(context, LIST_OF_TITLES_SCHEMA, FakeEmitter())
+
+    tool_results = _tool_results(context)
+    assert _field_explanation("result") in tool_results["call-result"]
+    assert "Unknown tool: title" in tool_results["call-title"]
+    assert result.parsed == [{"title": "A"}]

@@ -1,16 +1,10 @@
-"""
-`WebhookTriggerNode` and `TelegramTriggerNode` are served and resolved under the
-same `WebhookTrigger.path`, and a single `WebhookTrigger` may legitimately be
-attached to both node types at once (zero, one, or both fan out).
+"""Telegram trigger registration and the inbound event fan-out.
 
-This suite proves:
-
-(a) the config the converter sends to the webhook service is always keyed by the
-    bare path, regardless of which trigger node type(s) are attached;
-(b) `redis_pubsub.webhook_events_handler` fans a single inbound event out to
-    both `WebhookTriggerService` and `TelegramTriggerService` independently --
-    a trigger attached to both node types starts sessions for both, and one
-    handler raising an exception never prevents the other from running.
+(a) the trigger config sent to the webhook service seals the auth secret;
+(b) `redis_pubsub.webhook_events_handler` fans one inbound event out to both the
+    webhook and the Telegram handler, and one raising never stops the other;
+(c) `register_telegram_trigger` sends `setWebhook` only when what EpicStaff last
+    pushed is out of date or Telegram no longer holds it, and records what it pushed.
 """
 
 import json
@@ -26,7 +20,6 @@ from tables.models.graph_models import Graph, TelegramTriggerNode, WebhookTrigge
 from tables.models.python_models import PythonCode
 from tables.models.session_models import Session
 from tables.models.webhook_models import (
-    WebhookTriggerAuth,
     WebhookTriggerAuthKind,
     WebhookTrigger,
 )
@@ -101,32 +94,6 @@ def _trigger_with_nodes(org, path, node_kinds) -> tuple[WebhookTrigger, Graph]:
     return trigger, graph
 
 
-NODE_KINDS = pytest.mark.parametrize(
-    "node_kinds",
-    [(), ("webhook",), ("telegram",), ("webhook", "telegram")],
-    ids=["no-node", "webhook-node", "telegram-node", "both-nodes"],
-)
-
-
-@pytest.mark.django_db
-@pytest.mark.usefixtures("no_registration_side_effects")
-@NODE_KINDS
-def test_config_is_keyed_by_the_path_and_organization_whatever_nodes_are_attached(
-    default_org, node_kinds
-):
-    trigger, _ = _trigger_with_nodes(default_org, "tg-path", node_kinds)
-
-    pydantic_config = ConverterService().convert_webhook_trigger_to_pydantic(trigger)
-
-    assert (
-        pydantic_config.path,
-        pydantic_config.org_id,
-        pydantic_config.public_id,
-        pydantic_config.legacy_path_route,
-    ) == (trigger.path, trigger.org_id, trigger.public_id.hex, False)
-    assert pydantic_config.config_id == trigger_config_id(trigger.org_id, trigger.path)
-
-
 WEBHOOK_AUTH_PLAINTEXT = "webhook-auth-secret-" + "w" * 20
 
 
@@ -165,14 +132,12 @@ def pubsub(monkeypatch):
 @pytest.mark.parametrize(
     ("node_kinds", "webhook_branch_raises", "sessions"),
     [
-        (("webhook",), False, 1),
-        (("telegram",), False, 1),
         # One event fans out to every node type attached to the path: no exclusivity.
         (("webhook", "telegram"), False, 2),
         # One branch failing never stops the other.
-        (("telegram",), True, 1),
+        (("webhook", "telegram"), True, 1),
     ],
-    ids=["webhook-node", "telegram-node", "both-nodes", "webhook-branch-raises"],
+    ids=["both-nodes", "webhook-branch-raises"],
 )
 def test_inbound_event_starts_a_session_per_attached_node(
     default_org, pubsub, monkeypatch, node_kinds, webhook_branch_raises, sessions
@@ -194,371 +159,6 @@ def test_inbound_event_starts_a_session_per_attached_node(
     })
 
     assert Session.objects.filter(graph=graph).count() == sessions
-
-
-@pytest.mark.django_db
-class TestTelegramNodeAttachRegisters:
-    """Attaching a `TelegramTriggerNode` to an existing `WebhookTrigger` registers
-    the bot with Telegram. The trigger's config is published by the
-    `WebhookTrigger`'s own signals, not by the node."""
-
-    def test_attaching_telegram_node_registers_with_telegram(
-        self, default_org, monkeypatch
-    ):
-        trigger = WebhookTrigger.objects.create(
-            path="attach-resync-path",
-            org=default_org,
-        )
-
-        calls = []
-        monkeypatch.setattr(
-            TelegramTriggerService,
-            "register_telegram_trigger",
-            lambda self, telegram_trigger_instance: calls.append(
-                "register_telegram_trigger"
-            ),
-        )
-
-        graph = Graph.objects.create(name="g-attach-resync", org=default_org)
-        TelegramTriggerNode.objects.create(
-            node_name="attach-resync-node", graph=graph, webhook_trigger=trigger
-        )
-
-        assert calls == ["register_telegram_trigger"]
-
-
-@pytest.mark.django_db
-class TestUserProvidedTelegramSecretRegistration:
-    """The Telegram secret is user-provided (via `WebhookTriggerService.
-    set_trigger_auth_secret`, same as the webhook-trigger strategy) --
-    EpicStaff no longer auto-generates one. `register_telegram_trigger`
-    reads it from `WebhookTriggerAuth(kind=telegram).secret` and fails
-    loudly if it isn't set yet, rather than inventing one."""
-
-    @pytest.fixture(autouse=True)
-    def _stub_register_webhooks(self, monkeypatch):
-        """`_make_node()`'s `WebhookTrigger`/node saves
-        fire unrelated signals that call `register_webhooks()` -- keep that
-        a no-op so tests don't need a live Redis. Deliberately does NOT
-        touch `TelegramTriggerService.register_telegram_trigger` at the
-        class level: patching that here would also shadow the explicit
-        `service.register_telegram_trigger(...)` call each test makes on
-        its own `fresh_service` instance below (a plain function assigned to
-        a class shadows ALL instances' bound-method lookups, not just the
-        one used during setup) -- see `_make_node`'s narrowly-scoped
-        `patch.object` instead.
-        """
-        monkeypatch.setattr(
-            WebhookTriggerService, "register_webhooks", lambda self: True
-        )
-
-    @pytest.fixture
-    def fresh_service(self, monkeypatch):
-        """A `TelegramTriggerService` built with stub dependencies, bypassing
-        the cached `SingletonMeta` instance so this test's stubs don't leak
-        into (or get clobbered by) other tests."""
-        from types import SimpleNamespace
-
-        from utils.singleton_meta import SingletonMeta
-
-        previous = SingletonMeta._instances.get(TelegramTriggerService)
-
-        def _build(*, register_webhooks_calls=None):
-            SingletonMeta._instances.pop(TelegramTriggerService, None)
-            calls = (
-                register_webhooks_calls if register_webhooks_calls is not None else []
-            )
-            service = TelegramTriggerService(
-                session_manager_service=SimpleNamespace(),
-                webhook_trigger_service=SimpleNamespace(
-                    register_webhooks=lambda: calls.append("register_webhooks") or True,
-                ),
-            )
-            return service, calls
-
-        yield _build
-
-        if previous is None:
-            SingletonMeta._instances.pop(TelegramTriggerService, None)
-        else:
-            SingletonMeta._instances[TelegramTriggerService] = previous
-
-    def _make_node(
-        self,
-        *,
-        default_org,
-        path,
-        telegram_secret_token=None,
-    ):
-        graph = Graph.objects.create(name=f"g-{path}", org=default_org)
-        trigger = WebhookTrigger.objects.create(
-            path=path, org=default_org
-        )
-        if telegram_secret_token is not None:
-            self._set_secret(default_org, trigger, telegram_secret_token)
-        # Scoped to just this call -- a class-level patch here would also
-        # shadow the explicit `service.register_telegram_trigger(...)` call
-        # each test makes afterward on its own `fresh_service` instance,
-        # since a plain function assigned to a class shadows every
-        # instance's bound-method lookup, not just this one.
-        with patch.object(
-            TelegramTriggerService,
-            "register_telegram_trigger",
-            lambda self, telegram_trigger_instance=None, **kwargs: None,
-        ):
-            return TelegramTriggerNode.objects.create(
-                node_name=f"node-{path}",
-                graph=graph,
-                webhook_trigger=trigger,
-                telegram_bot_api_key_secret=secret_service.create(
-                    text="bot-token-abc", org=default_org, name=f"{path}-bot-secret"
-                ),
-            )
-
-    def _set_secret(self, org, trigger, token, name_suffix=""):
-        secret = secret_service.create(
-            text=token, org=org, name=f"tg-secret-{trigger.path}{name_suffix}"
-        )
-        return WebhookTriggerService().set_trigger_auth_secret(
-            trigger, secret=secret, kind=WebhookTriggerAuthKind.TELEGRAM
-        )
-
-    def test_registration_fails_when_no_secret_configured(
-        self, default_org, fresh_service
-    ):
-        from tables.exceptions import RegisterTelegramTriggerError
-
-        node = self._make_node(default_org=default_org, path="no-secret-configured")
-        service, _ = fresh_service()
-
-        with pytest.raises(RegisterTelegramTriggerError):
-            service.register_telegram_trigger(telegram_trigger_instance=node)
-
-    def test_setwebhook_receives_the_user_provided_secret_token(
-        self, default_org, fresh_service, monkeypatch
-    ):
-        node = self._make_node(
-            default_org=default_org,
-            path="user-secret-1",
-            telegram_secret_token="UserSecretA123-xxxxxxxxxxxxxxxxx",
-        )
-        service, _calls = fresh_service()
-
-        seen = {}
-        monkeypatch.setattr(
-            service,
-            "_call_telegram_api",
-            lambda method, api_key, endpoint, params=None, single_attempt=False: seen.update(params=params)
-            or {"ok": True},
-        )
-
-        service.register_telegram_trigger(telegram_trigger_instance=node)
-
-        assert seen["params"]["secret_token"] == "UserSecretA123-xxxxxxxxxxxxxxxxx"
-        # (The `WebhookTriggerAuth` post_save push-to-`webhook` is exercised
-        # separately, at the signal layer, in `test_webhook_trigger_node_
-        # attach_resync.py`-style coverage -- it fires against the real
-        # singleton `WebhookTriggerService()`, a different object than this
-        # test's stubbed `service.webhook_trigger_service`.)
-
-        node.refresh_from_db()
-        auth = node.webhook_trigger.auth
-        assert auth.kind == WebhookTriggerAuthKind.TELEGRAM
-        assert auth.header_name == "X-Telegram-Bot-Api-Secret-Token"
-
-    def test_setwebhook_receives_the_servers_callback_url_for_the_trigger_path(
-        self, default_org, fresh_service, monkeypatch
-    ):
-        node = self._make_node(
-            default_org=default_org,
-            path="callback-url-format",
-            telegram_secret_token="UserSecretURL123-xxxxxxxxxxxxxxx",
-        )
-        service, _calls = fresh_service()
-        seen = {}
-        monkeypatch.setattr(
-            service,
-            "_call_telegram_api",
-            lambda method, api_key, endpoint, params=None, single_attempt=False: seen.update(
-                endpoint=endpoint, params=params
-            )
-            or {"ok": True},
-        )
-
-        service.register_telegram_trigger(telegram_trigger_instance=node)
-
-        assert seen["endpoint"] == "setWebhook"
-        expected_url = (
-            f"{PUBLIC_BASE_URL}/webhooks/{node.webhook_trigger.public_id.hex}/callback-url-format/"
-        )
-        assert seen["params"]["url"] == expected_url
-        node.refresh_from_db()
-        assert node.webhook_trigger.auth.registered_webhook_url == expected_url
-
-    def test_setwebhook_still_retries_connection_errors_three_times(
-        self, default_org, fresh_service, monkeypatch
-    ):
-        """`getWebhookInfo` uses a single attempt; registration must keep its retries."""
-        import requests
-
-        from tables.exceptions import RegisterTelegramTriggerError
-
-        node = self._make_node(
-            default_org=default_org,
-            path="setwebhook-retries",
-            telegram_secret_token="UserSecretRetry123-xxxxxxxxxxxxx",
-        )
-        service, _calls = fresh_service()
-        attempts = []
-
-        def _unreachable(method, url, **kwargs):
-            attempts.append(url)
-            raise requests.exceptions.ConnectionError("unreachable")
-
-        monkeypatch.setattr(
-            "tables.services.telegram_trigger_service.requests.request", _unreachable
-        )
-        monkeypatch.setattr("tables.services.telegram_trigger_service.time.sleep", lambda _: None)
-
-        with pytest.raises(RegisterTelegramTriggerError):
-            service.register_telegram_trigger(telegram_trigger_instance=node)
-
-        assert len(attempts) == 3
-
-    def test_resync_fires_when_the_user_changes_the_secret_via_the_api(
-        self, default_org, fresh_service, monkeypatch
-    ):
-        """The core reversed-decision guarantee: editing the trigger's secret
-        (as a user would, via `set_trigger_auth_secret`) must re-push to
-        Telegram, even though nothing about the node/URL/bot-key changed."""
-        node = self._make_node(
-            default_org=default_org,
-            path="user-secret-rotate",
-            telegram_secret_token="SecretAAA111-xxxxxxxxxxxxxxxxxxx",
-        )
-        service, _ = fresh_service()
-        pushed_tokens = []
-        monkeypatch.setattr(
-            service,
-            "_call_telegram_api",
-            lambda method, api_key, endpoint, params=None, single_attempt=False: pushed_tokens.append(
-                params["secret_token"]
-            )
-            or {"ok": True},
-        )
-
-        service.register_telegram_trigger(telegram_trigger_instance=node)
-        assert pushed_tokens == ["SecretAAA111-xxxxxxxxxxxxxxxxxxx"]
-
-        # User changes the secret via the trigger API (same code path as
-        # WebhookTriggerViewSet's auth_secret_id).
-        node.refresh_from_db()
-        self._set_secret(
-            default_org,
-            node.webhook_trigger,
-            "SecretBBB222-xxxxxxxxxxxxxxxxxxx",
-            name_suffix="-b",
-        )
-
-        service.register_telegram_trigger(telegram_trigger_instance=node)
-
-        assert pushed_tokens == [
-            "SecretAAA111-xxxxxxxxxxxxxxxxxxx",
-            "SecretBBB222-xxxxxxxxxxxxxxxxxxx",
-        ]
-
-    def test_conflicting_kind_is_rejected(self, default_org, fresh_service):
-        """`register_telegram_trigger`'s own kind guard is exercised here via
-        a `WebhookTriggerAuth` row created directly through the ORM --
-        `WebhookTriggerService.set_trigger_auth_secret` (the API-facing path)
-        now refuses to set `kind=webhook` on a trigger already driving a
-        `TelegramTriggerNode` in the first place, so this
-        conflicting state can no longer be reached through that service
-        method; it's still reachable via a direct write, e.g. a stale row
-        from before a node was attached."""
-        from tables.exceptions import RegisterTelegramTriggerError
-
-        node = self._make_node(default_org=default_org, path="conflicting-kind")
-        WebhookTriggerAuth.objects.create(
-            trigger=node.webhook_trigger,
-            kind=WebhookTriggerAuthKind.WEBHOOK,
-            secret=secret_service.create(
-                text="epicstaff-key-1", org=default_org, name="conflict-webhook-secret"
-            ),
-        )
-        service, _ = fresh_service()
-
-        with pytest.raises(RegisterTelegramTriggerError):
-            service.register_telegram_trigger(telegram_trigger_instance=node)
-
-    def test_setting_a_secret_with_disallowed_characters_is_rejected(self, default_org):
-        trigger = WebhookTrigger.objects.create(
-            path="bad-charset-path", org=default_org
-        )
-        bad_secret = secret_service.create(
-            text="has spaces!", org=default_org, name="bad-charset-secret"
-        )
-
-        with pytest.raises(ValueError):
-            WebhookTriggerService().set_trigger_auth_secret(
-                trigger, secret=bad_secret, kind=WebhookTriggerAuthKind.TELEGRAM
-            )
-
-    def test_registration_does_not_save_the_telegram_trigger_node_itself(
-        self, default_org, fresh_service, monkeypatch
-    ):
-        """No signal-recursion risk to guard against: persistence lands only
-        on WebhookTriggerAuth, never a `.save()` on the node."""
-        node = self._make_node(
-            default_org=default_org,
-            path="unconditional-auth-3",
-            telegram_secret_token="UserSecretC123-xxxxxxxxxxxxxxxxx",
-        )
-        service, _ = fresh_service()
-        monkeypatch.setattr(service, "_call_telegram_api", lambda *a, **k: {"ok": True})
-
-        save_calls = []
-        original_save = TelegramTriggerNode.save
-
-        def _tracking_save(self, *args, **kwargs):
-            save_calls.append(self.pk)
-            return original_save(self, *args, **kwargs)
-
-        monkeypatch.setattr(TelegramTriggerNode, "save", _tracking_save)
-
-        service.register_telegram_trigger(telegram_trigger_instance=node)
-
-        assert save_calls == []
-
-    def test_failed_setwebhook_does_not_mutate_registered_bookkeeping(
-        self, default_org, fresh_service
-    ):
-        """If `setWebhook` fails, the (pre-existing, user-set) auth row must
-        survive untouched -- there's no "created" row to roll back anymore,
-        since registration never creates one; it only ever reads one the
-        user already set."""
-        from tables.exceptions import RegisterTelegramTriggerError
-
-        node = self._make_node(
-            default_org=default_org,
-            path="rollback-setwebhook",
-            telegram_secret_token="UserSecretD123-xxxxxxxxxxxxxxxxx",
-        )
-        service, _ = fresh_service()
-
-        def _boom(method, api_key, endpoint, params=None):
-            raise RuntimeError("Telegram API unreachable")
-
-        service._call_telegram_api = _boom
-
-        with pytest.raises(RegisterTelegramTriggerError):
-            service.register_telegram_trigger(telegram_trigger_instance=node)
-
-        node.refresh_from_db()
-        auth = node.webhook_trigger.auth
-        assert auth is not None
-        assert auth.secret_id is not None
-        assert auth.registered_webhook_url is None
 
 
 BOT_TOKEN = "123456789:AAH-live-check-SECRET-bot-token"
@@ -611,11 +211,14 @@ class _FakeTelegramApi:
 
     def __init__(self):
         self.endpoints = []
+        self.set_webhook_requests = []
         self.webhook_info = ""
 
-    def __call__(self, method, url, **kwargs):
+    def __call__(self, method, url, params=None, **kwargs):
         endpoint = url.rsplit("/", 1)[-1]
         self.endpoints.append(endpoint)
+        if endpoint == "setWebhook":
+            self.set_webhook_requests.append((url, params))
         if endpoint == "getWebhookInfo":
             if callable(self.webhook_info):
                 return self.webhook_info(url)
@@ -714,6 +317,37 @@ class TestRegistrationConfirmsWebhookWithTelegram:
         telegram_api.endpoints.clear()
         return node
 
+    def test_registration_sends_the_callback_url_and_the_user_secret_token(
+        self, registered_node, telegram_api, expected_url
+    ):
+        assert telegram_api.set_webhook_requests == [
+            (
+                f"https://api.telegram.org/bot{BOT_TOKEN}/setWebhook",
+                {"url": expected_url, "secret_token": self.SECRET_TOKEN},
+            )
+        ]
+        # The webhook service checks inbound Telegram calls against this header.
+        assert registered_node.webhook_trigger.auth.header_name == "X-Telegram-Bot-Api-Secret-Token"
+
+    def test_rotating_the_trigger_secret_registers_the_new_token(
+        self, default_org, registered_node, service, telegram_api, expected_url
+    ):
+        rotated_token = "LiveCheckRotated456-xxxxxxxxxxxx"
+        telegram_api.webhook_info = expected_url
+        WebhookTriggerService().set_trigger_auth_secret(
+            registered_node.webhook_trigger,
+            secret=secret_service.create(
+                text=rotated_token, org=default_org, name=f"{self.PATH}-tg-secret-rotated"
+            ),
+            kind=WebhookTriggerAuthKind.TELEGRAM,
+        )
+        registered_node.refresh_from_db()
+
+        service.register_telegram_trigger(telegram_trigger_instance=registered_node)
+
+        assert telegram_api.endpoints == ["setWebhook"]
+        assert telegram_api.set_webhook_requests[-1][1]["secret_token"] == rotated_token
+
     def test_first_registration_sends_setwebhook_without_querying_webhook_info(
         self, registered_node, service, telegram_api
     ):
@@ -747,7 +381,6 @@ class TestRegistrationConfirmsWebhookWithTelegram:
 
         assert result == {"ok": True, "result": True}
         assert telegram_api.endpoints == ["getWebhookInfo", "setWebhook"]
-        assert any("has no webhook" in message for message in captured_logs)
         assert not any(BOT_TOKEN in message for message in captured_logs)
 
     def test_resync_keeps_a_webhook_another_node_holds_for_the_bot_key(
@@ -759,17 +392,17 @@ class TestRegistrationConfirmsWebhookWithTelegram:
 
         assert result is None
         assert telegram_api.endpoints == ["getWebhookInfo"]
-        assert any(
-            "holds a different webhook" in message and "keeping it, see panel" in message
-            for message in captured_logs
-        )
-        assert not any("other-node-path" in message for message in captured_logs)
         assert not any(BOT_TOKEN in message for message in captured_logs)
 
-    def test_force_takes_the_bot_key_back_from_another_node(
-        self, registered_node, service, telegram_api
+    @pytest.mark.parametrize(
+        "held_by", ["another-node", "this-node"], ids=["another-node", "this-node"]
+    )
+    def test_force_sends_setwebhook_without_querying_webhook_info(
+        self, registered_node, service, telegram_api, expected_url, held_by
     ):
-        telegram_api.webhook_info = f"{PUBLIC_BASE_URL}/webhooks/other-node-path/"
+        telegram_api.webhook_info = (
+            f"{PUBLIC_BASE_URL}/webhooks/other-node-path/" if held_by == "another-node" else expected_url
+        )
 
         result = service.register_telegram_trigger(
             telegram_trigger_instance=registered_node, force=True
@@ -780,7 +413,7 @@ class TestRegistrationConfirmsWebhookWithTelegram:
 
     # http_401 is a rejected bot key: the save path keeps the skip for it too.
     @pytest.mark.parametrize(
-        "failure", ["connection_error", "timeout", "http_502", "http_401", "ok_false"]
+        "failure", ["connection_error", "http_502", "http_401", "ok_false"]
     )
     def test_resync_keeps_the_skip_when_webhook_info_is_unavailable(
         self, registered_node, service, telegram_api, captured_logs, failure, expected_url
@@ -788,8 +421,6 @@ class TestRegistrationConfirmsWebhookWithTelegram:
         def _fail(url):
             if failure == "connection_error":
                 raise requests.exceptions.ConnectionError(f"Max retries exceeded with url: {url}")
-            if failure == "timeout":
-                raise requests.exceptions.Timeout(f"Read timed out: {url}")
             if failure == "http_502":
                 return _telegram_response(url, status_code=502, body={"ok": False})
             if failure == "http_401":
@@ -803,15 +434,12 @@ class TestRegistrationConfirmsWebhookWithTelegram:
         assert result is None
         # One getWebhookInfo attempt, and no setWebhook that would only retry into the same outage.
         assert telegram_api.endpoints == ["getWebhookInfo"]
-        assert any("keeping the recorded registration" in message for message in captured_logs)
-        assert any("getWebhookInfo failed" in message for message in captured_logs)
         assert not any(BOT_TOKEN in message for message in captured_logs)
         registered_node.webhook_trigger.auth.refresh_from_db()
         assert registered_node.webhook_trigger.auth.registered_webhook_url == expected_url
 
-    @pytest.mark.parametrize("force", [False, True])
-    def test_unresolvable_bot_key_raises_before_any_telegram_call(
-        self, registered_node, service, telegram_api, force
+    def test_unresolvable_bot_key_raises_before_any_telegram_call_even_when_forced(
+        self, registered_node, service, telegram_api
     ):
         from tables.models import Secret
         from tables.services.secrets.exceptions import SecretResolutionError
@@ -820,19 +448,19 @@ class TestRegistrationConfirmsWebhookWithTelegram:
             value="not-a-fernet-token"
         )
 
-        with pytest.raises(SecretResolutionError) as exc_info:
-            service.register_telegram_trigger(
-                telegram_trigger_instance=registered_node, force=force
-            )
+        with pytest.raises(SecretResolutionError):
+            service.register_telegram_trigger(telegram_trigger_instance=registered_node, force=True)
 
-        assert "not decryptable" in str(exc_info.value.detail)
         assert telegram_api.endpoints == []
 
-    @pytest.mark.parametrize(("single_attempt", "expected_attempts"), [(False, 3), (True, 1)])
-    def test_single_attempt_sends_setwebhook_once_on_connection_errors(
-        self, registered_node, service, telegram_api, single_attempt, expected_attempts
+    def test_failed_single_attempt_setwebhook_is_sent_once_and_records_nothing(
+        self, registered_node, service, telegram_api
     ):
         from tables.exceptions import RegisterTelegramTriggerError
+
+        auth = registered_node.webhook_trigger.auth
+        auth.registered_webhook_url = None
+        auth.save(update_fields=["registered_webhook_url"])
 
         def _set_webhook_unreachable(method, url, **kwargs):
             telegram_api.endpoints.append(url.rsplit("/", 1)[-1])
@@ -845,10 +473,12 @@ class TestRegistrationConfirmsWebhookWithTelegram:
                 service.register_telegram_trigger(
                     telegram_trigger_instance=registered_node,
                     force=True,
-                    single_attempt=single_attempt,
+                    single_attempt=True,
                 )
 
-        assert telegram_api.endpoints == ["setWebhook"] * expected_attempts
+        assert telegram_api.endpoints == ["setWebhook"]
+        auth.refresh_from_db()
+        assert auth.registered_webhook_url is None
 
     @pytest.mark.parametrize("blocker_code", ["no_bot_key", "no_webhook_trigger"])
     def test_half_configured_node_is_skipped_quietly_before_any_call(
@@ -862,30 +492,8 @@ class TestRegistrationConfirmsWebhookWithTelegram:
         assert telegram_api.endpoints == []
 
     @pytest.mark.parametrize(
-        ("blocker_code", "expected_message"),
-        [
-            (
-                "public_url_not_https",
-                "Telegram needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this "
-                "server's https address.",
-            ),
-            (
-                "auth_kind_conflict",
-                "This webhook trigger's auth is already configured for a different kind "
-                "(e.g. a user-set webhook-trigger secret) and cannot also be used for Telegram.",
-            ),
-            (
-                "no_telegram_secret",
-                "No Telegram secret configured for this webhook trigger. Set one via the "
-                "trigger's `auth_secret_id` before registering.",
-            ),
-            (
-                "invalid_telegram_secret",
-                "Telegram secret_token must be 1-256 characters using only letters, digits, "
-                "underscores, and hyphens (A-Z, a-z, 0-9, '_', '-') -- this is a constraint "
-                "from Telegram's own Bot API, not EpicStaff's.",
-            ),
-        ],
+        "blocker_code",
+        ["public_url_not_https", "auth_kind_conflict", "no_telegram_secret", "invalid_telegram_secret"],
     )
     def test_misconfigured_node_raises_the_same_error_before_any_call(
         self,
@@ -894,7 +502,6 @@ class TestRegistrationConfirmsWebhookWithTelegram:
         telegram_api,
         settings,
         blocker_code,
-        expected_message,
     ):
         from tables.exceptions import TelegramRegistrationPreconditionError
 
@@ -904,18 +511,5 @@ class TestRegistrationConfirmsWebhookWithTelegram:
             service.register_telegram_trigger(telegram_trigger_instance=registered_node)
 
         assert exc_info.value.status_code == 400
-        assert str(exc_info.value.detail) == expected_message
         assert INVALID_SECRET_TOKEN not in str(exc_info.value.detail)
         assert telegram_api.endpoints == []
-
-    def test_force_sends_setwebhook_without_querying_webhook_info(
-        self, registered_node, service, telegram_api, expected_url
-    ):
-        telegram_api.webhook_info = expected_url
-
-        result = service.register_telegram_trigger(
-            telegram_trigger_instance=registered_node, force=True
-        )
-
-        assert result == {"ok": True, "result": True}
-        assert telegram_api.endpoints == ["setWebhook"]

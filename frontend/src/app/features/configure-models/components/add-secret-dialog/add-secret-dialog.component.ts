@@ -22,7 +22,12 @@ import { EnterSubmitDirective } from '@shared/directives';
 import { notWhitespaceValidator } from '@shared/form-validators';
 import { Secret } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { extractHttpErrorMessage, isAllowedSecretName } from '@shared/utils';
+import {
+    extractFieldErrorMessages,
+    extractHttpErrorMessage,
+    isAllowedSecretName,
+    joinErrorMessages,
+} from '@shared/utils';
 
 // The shared secret-name rule, identical to the server's: the name is inserted into Python code, also inside strings.
 // An error of its own rather than `Validators.pattern`, whose message does not say which characters a name may use.
@@ -109,7 +114,11 @@ export class AddSecretDialogComponent {
             error: (err: HttpErrorResponse) => {
                 this.dialogRef.disableClose = disableCloseBeforeSubmit;
                 this.isSubmitting.set(false);
-                this.errorMessage.set(extractHttpErrorMessage(err));
+                // The value is the only field the server can refuse, so its reason is shown without the field name.
+                const valueReasons = extractFieldErrorMessages(err, 'value');
+                this.errorMessage.set(
+                    valueReasons.length ? joinErrorMessages(valueReasons) : extractHttpErrorMessage(err)
+                );
             },
         });
     }

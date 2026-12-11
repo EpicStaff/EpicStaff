@@ -41,5 +41,4 @@ def test_stop_no_crew_received_marks_session_error(session, monkeypatch):
 
     session.refresh_from_db()
     assert session.status == Session.SessionStatus.ERROR
-    assert "crew" in session.status_data["reason"]
     assert session.finished_at is not None

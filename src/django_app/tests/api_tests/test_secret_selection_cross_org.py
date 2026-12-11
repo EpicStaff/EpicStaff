@@ -20,6 +20,7 @@ from tables.models.graph_models import Graph, TelegramTriggerNode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.services.secrets import secret_service
+from tests.error_envelope import details_by_attr
 
 
 @pytest.fixture
@@ -53,26 +54,66 @@ def foreign_secret(org_b):
     return secret_service.create(text="sk-org-b-private", org=org_b, name="b-key")
 
 
-@pytest.mark.django_db
-def test_llm_config_rejects_foreign_secret(client_a, org_a, foreign_secret):
-    model = LLMModel.objects.create(name="gpt-4o-xorg", llm_provider=None, org=org_a)
+def _llm_config(org):
+    model = LLMModel.objects.create(name="gpt-4o-xorg", llm_provider=None, org=org)
+    return "/api/llm-configs/", {"custom_name": "xorg", "model": model.id}, "api_key_secret_id"
 
-    resp = client_a.post(
-        "/api/llm-configs/",
-        {
-            "custom_name": "cfg-xorg",
-            "model": model.id,
-            "api_key_secret_id": foreign_secret.id,
-        },
-        format="json",
-    )
+
+def _embedding_config(org):
+    model = EmbeddingModel.objects.create(name="embed-xorg", org=org)
+    return "/api/embedding-configs/", {"custom_name": "xorg", "model": model.id}, "api_key_secret_id"
+
+
+def _mcp_tool(org):
+    payload = {"name": "xorg", "transport": "https://example.com/sse", "tool_name": "search"}
+    return "/api/mcp-tools/", payload, "auth_secret_id"
+
+
+def _realtime_config(org):
+    model = RealtimeModel.objects.create(name="gpt-4o-realtime-xorg", org=org)
+    payload = {"custom_name": "xorg", "realtime_model": model.id}
+    return "/api/realtime-model-configs/", payload, "api_key_secret_id"
+
+
+def _realtime_transcription_config(org):
+    model = RealtimeTranscriptionModel.objects.create(name="whisper-xorg", org=org)
+    payload = {"custom_name": "xorg", "realtime_transcription_model": model.id}
+    return "/api/realtime-transcription-model-configs/", payload, "api_key_secret_id"
+
+
+def _telegram_trigger_node(org):
+    graph = Graph.objects.create(name="tg-xorg-graph", org=org)
+    payload = {"node_name": "xorg", "graph": graph.id, "fields": []}
+    return "/api/telegram-trigger-nodes/", payload, "telegram_bot_api_key_secret_id"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "build, model",
+    [
+        pytest.param(_llm_config, LLMConfig, id="llm-config"),
+        pytest.param(_embedding_config, EmbeddingConfig, id="embedding-config"),
+        pytest.param(_mcp_tool, McpTool, id="mcp-tool"),
+        pytest.param(_realtime_config, RealtimeConfig, id="realtime-config"),
+        pytest.param(
+            _realtime_transcription_config,
+            RealtimeTranscriptionConfig,
+            id="realtime-transcription-config",
+        ),
+        pytest.param(_telegram_trigger_node, TelegramTriggerNode, id="telegram-trigger-node"),
+    ],
+)
+def test_create_rejects_another_orgs_secret(client_a, org_a, foreign_secret, build, model):
+    url, payload, secret_field = build(org_a)
+    before = model.objects.count()
+
+    resp = client_a.post(url, {**payload, secret_field: foreign_secret.id}, format="json")
 
     assert resp.status_code == 400, resp.content
-    # This project's exception handler flattens ValidationError into
-    # {"code", "message", "status_code"}, so the field name lives in "message".
-    assert "api_key_secret_id" in resp.data["message"]
-    assert "does not exist" in resp.data["message"]
-    assert not LLMConfig.objects.filter(custom_name="cfg-xorg").exists()
+    assert details_by_attr(resp.data)[secret_field] == [
+        f'Invalid pk "{foreign_secret.id}" - object does not exist.'
+    ]
+    assert model.objects.count() == before
 
 
 @pytest.mark.django_db
@@ -110,8 +151,8 @@ def test_rejection_is_indistinguishable_from_a_nonexistent_id(
     def _without_digits(detail):
         return "".join(ch for ch in str(detail) if not ch.isdigit())
 
-    assert _without_digits(foreign.data["message"]) == _without_digits(
-        nonexistent.data["message"]
+    assert _without_digits(foreign.data["errors"][0]["detail"]) == _without_digits(
+        nonexistent.data["errors"][0]["detail"]
     )
 
 
@@ -132,97 +173,3 @@ def test_patch_cannot_swap_in_a_foreign_secret(client_a, org_a, foreign_secret):
     assert resp.status_code == 400, resp.content
     config.refresh_from_db()
     assert config.api_key_secret_id == own.id
-
-
-@pytest.mark.django_db
-def test_embedding_config_rejects_foreign_secret(client_a, org_a, foreign_secret):
-    model = EmbeddingModel.objects.create(name="embed-xorg", org=org_a)
-
-    resp = client_a.post(
-        "/api/embedding-configs/",
-        {
-            "custom_name": "embed-xorg",
-            "model": model.id,
-            "api_key_secret_id": foreign_secret.id,
-        },
-        format="json",
-    )
-
-    assert resp.status_code == 400, resp.content
-    assert not EmbeddingConfig.objects.filter(custom_name="embed-xorg").exists()
-
-
-@pytest.mark.django_db
-def test_mcp_tool_rejects_foreign_secret(client_a, foreign_secret):
-    resp = client_a.post(
-        "/api/mcp-tools/",
-        {
-            "name": "tool-xorg",
-            "transport": "https://example.com/sse",
-            "tool_name": "search",
-            "auth_secret_id": foreign_secret.id,
-        },
-        format="json",
-    )
-
-    assert resp.status_code == 400, resp.content
-    assert not McpTool.objects.filter(name="tool-xorg").exists()
-
-
-@pytest.mark.django_db
-def test_realtime_config_rejects_foreign_secret(client_a, org_a, foreign_secret):
-    model = RealtimeModel.objects.create(name="gpt-4o-realtime-xorg", org=org_a)
-
-    resp = client_a.post(
-        "/api/realtime-model-configs/",
-        {
-            "custom_name": "rt-xorg",
-            "realtime_model": model.id,
-            "api_key_secret_id": foreign_secret.id,
-        },
-        format="json",
-    )
-
-    assert resp.status_code == 400, resp.content
-    assert not RealtimeConfig.objects.filter(custom_name="rt-xorg").exists()
-
-
-@pytest.mark.django_db
-def test_realtime_transcription_config_rejects_foreign_secret(
-    client_a, org_a, foreign_secret
-):
-    model = RealtimeTranscriptionModel.objects.create(name="whisper-xorg", org=org_a)
-
-    resp = client_a.post(
-        "/api/realtime-transcription-model-configs/",
-        {
-            "custom_name": "rtt-xorg",
-            "realtime_transcription_model": model.id,
-            "api_key_secret_id": foreign_secret.id,
-        },
-        format="json",
-    )
-
-    assert resp.status_code == 400, resp.content
-    assert not RealtimeTranscriptionConfig.objects.filter(
-        custom_name="rtt-xorg"
-    ).exists()
-
-
-@pytest.mark.django_db
-def test_telegram_trigger_node_rejects_foreign_secret(client_a, org_a, foreign_secret):
-    graph = Graph.objects.create(name="tg-xorg-graph", org=org_a)
-
-    resp = client_a.post(
-        "/api/telegram-trigger-nodes/",
-        {
-            "node_name": "tg-xorg",
-            "graph": graph.id,
-            "telegram_bot_api_key_secret_id": foreign_secret.id,
-            "fields": [],
-        },
-        format="json",
-    )
-
-    assert resp.status_code == 400, resp.content
-    assert not TelegramTriggerNode.objects.filter(node_name="tg-xorg").exists()

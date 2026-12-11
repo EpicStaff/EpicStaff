@@ -6,6 +6,7 @@ import { NavigationEnd, Router } from '@angular/router';
 import { AppSvgIconComponent, UserAvatarComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { FullMembership, GetMeResponse } from '@shared/models';
+import { extractServerMessage } from '@shared/utils';
 import { EMPTY } from 'rxjs';
 import { catchError, filter, finalize, map, switchMap } from 'rxjs/operators';
 
@@ -46,7 +47,9 @@ export class UserMenuComponent {
     organizations = computed<FullMembership[]>(() => this.user().memberships);
 
     canVisitWorkspace = computed(() => this.permissionService.canAccessWorkspace());
+    canVisitDashboard = computed(() => this.permissionService.canOpenDashboard());
 
+    isDashboardRoute = computed(() => this.currentUrl().startsWith('/dashboard'));
     isWorkspaceRoute = computed(() => this.currentUrl().startsWith('/workspace'));
 
     isProfileRoute = computed(() => this.currentUrl().startsWith('/profile'));
@@ -104,6 +107,11 @@ export class UserMenuComponent {
         void this.router.navigate(['/workspace']);
     }
 
+    onDashboardClick(): void {
+        this.isUserMenuOpen.set(false);
+        void this.router.navigate(['/dashboard']);
+    }
+
     onProfileClick(): void {
         this.isUserMenuOpen.set(false);
         void this.router.navigate(['/profile']);
@@ -124,9 +132,6 @@ export class UserMenuComponent {
 
     /** The server's message when the response carries one (a network error or a non-JSON 5xx does not). */
     private errorMessage(error: unknown): string {
-        if (error instanceof HttpErrorResponse && typeof error.error?.message === 'string') {
-            return error.error.message;
-        }
-        return ORG_SWITCH_FAILED_MESSAGE;
+        return extractServerMessage(error) ?? ORG_SWITCH_FAILED_MESSAGE;
     }
 }

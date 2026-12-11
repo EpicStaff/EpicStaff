@@ -7,6 +7,7 @@ from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from tables.exceptions import StorageQuotaExceeded
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
 from tables.services.storage_service.archive_unpacking.safe_readers import (
+    SUPPORTED_ZIP_COMPRESSION,
     UnsafeTarHeader,
     is_tar,
     open_tar,
@@ -20,11 +21,6 @@ _ARCHIVE_SIGNATURES = (b"PK\x03\x04", b"\x1f\x8b", b"\xfd7zXZ\x00")
 # empty stream: "BZh" alone also starts plain text.
 _BZIP2_BLOCK_MAGICS = (b"1AY&SY", b"\x17rE8P\x90")
 _TAR_MAGIC_OFFSET = 257
-
-# Other methods (Deflate64, implode) pass the directory check and fail only on extraction.
-_SUPPORTED_ZIP_COMPRESSION = frozenset(
-    {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA}
-)
 
 
 def inspect_archive(
@@ -112,7 +108,9 @@ def _zip_members(file_object, filename: str, max_entries: int):
                     continue
                 if entry.flag_bits & 0x1:
                     raise ValueError(f"Archive '{filename}' contains password-protected files")
-                if entry.compress_type not in _SUPPORTED_ZIP_COMPRESSION:
+                # Other methods (Deflate64, implode) would pass the directory check and fail
+                # only on extraction; bzip2 and LZMA would inflate without a memory bound.
+                if entry.compress_type not in SUPPORTED_ZIP_COMPRESSION:
                     method = zipfile.compressor_names.get(entry.compress_type, entry.compress_type)
                     raise ValueError(
                         f"Archive '{filename}' compresses {entry.filename!r} with an unsupported "

@@ -14,6 +14,7 @@ from services.audit_export_cleanup_service import (
     build_export_redis_client,
 )
 from services.plugin_market_sync_tick_service import PluginMarketSyncTickService
+from services.dashboard_build_service import DashboardBuildService
 from services.recycle_bin_purge_service import RecycleBinPurgeService
 from services.redis_service import RedisService
 from services.retention_service import RetentionService
@@ -61,6 +62,10 @@ transfer_job_sweep_service = TransferJobSweepService(
     timezone=ZoneInfo(settings.TIMEZONE),
 )
 plugin_market_sync_tick_service = PluginMarketSyncTickService(
+    redis_service=redis_service,
+    timezone=ZoneInfo(settings.TIMEZONE),
+)
+dashboard_build_service = DashboardBuildService(
     redis_service=redis_service,
     timezone=ZoneInfo(settings.TIMEZONE),
 )
@@ -141,6 +146,8 @@ async def main():
 
         await plugin_market_sync_tick_service.start()
         logger.info("PluginMarketSyncTickService started successfully.")
+        await dashboard_build_service.start()
+        logger.info("DashboardBuildService started successfully.")
 
     except Exception as e:
         logger.error(f"Error during initialization: {e}")
@@ -159,6 +166,7 @@ async def shutdown():
     recycle_bin_purge_service.stop()
     transfer_job_sweep_service.stop()
     plugin_market_sync_tick_service.stop()
+    dashboard_build_service.stop()
     retention_service.stop()
     if redis_service.aioredis_client:
         await redis_service.aioredis_client.close()

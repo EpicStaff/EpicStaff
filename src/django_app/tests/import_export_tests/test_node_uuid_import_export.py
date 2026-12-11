@@ -20,15 +20,12 @@ from tables.models import Graph
 from tables.models.graph_models import PythonNode
 from tests.graph_node_builders import (
     MULTIPLE_PER_GRAPH_NODE_MODELS,
-    NODE_MODELS,
     create_every_node,
     create_node,
     node_uuids_by_model,
 )
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import acme, beta  # noqa: F401
-
-by_model_name = {"ids": lambda model: model.__name__}
 
 REPLACE_IN_PLACE = ImportSettings(preserve_uuids=True, replace_existing=True)
 
@@ -64,59 +61,23 @@ def _all_uuids(graph) -> set:
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("model", NODE_MODELS, **by_model_name)
-def test_export_contains_node_uuid(export_service, default_org, model):
-    graph = _flow(default_org)
-    node = create_node(model, graph)
-
-    assert _exported_node_uuids(_export(export_service, graph)) == {node.id: str(node.uuid)}
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("model", NODE_MODELS, **by_model_name)
-def test_replace_import_keeps_node_uuid(export_service, import_service, default_org, model):
-    graph = _flow(default_org)
-    node = create_node(model, graph)
-    export_data = _export(export_service, graph)
-
-    imported = _import(import_service, export_data, REPLACE_IN_PLACE)
-
-    assert imported.pk == graph.pk
-    replaced = model.objects.get(graph=graph)
-    assert replaced.id != node.id
-    assert replaced.uuid == node.uuid
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("model", NODE_MODELS, **by_model_name)
-def test_import_as_new_flow_gives_new_node_uuid(
-    export_service, import_service, default_org, model
-):
-    graph = _flow(default_org)
-    node = create_node(model, graph)
-
-    imported = _import(import_service, _export(export_service, graph), ImportSettings())
-
-    assert imported.pk != graph.pk
-    assert model.objects.get(graph=imported).uuid != node.uuid
-    assert model.objects.get(graph=graph).uuid == node.uuid
-
-
-@pytest.mark.django_db
-def test_import_keeping_the_flow_uuid_without_replace_gives_new_node_uuids(
-    export_service, import_service, default_org
+@pytest.mark.parametrize(
+    "settings",
+    [ImportSettings(), ImportSettings(preserve_uuids=True, replace_existing=False)],
+    ids=["new-flow", "flow-uuid-kept-without-replace"],
+)
+def test_import_beside_the_source_flow_gives_new_node_uuids(
+    export_service, import_service, default_org, settings
 ):
     graph = _flow(default_org)
     create_every_node(graph)
+    source_uuids = _all_uuids(graph)
 
-    imported = _import(
-        import_service,
-        _export(export_service, graph),
-        ImportSettings(preserve_uuids=True, replace_existing=False),
-    )
+    imported = _import(import_service, _export(export_service, graph), settings)
 
     assert imported.pk != graph.pk
-    assert _all_uuids(imported).isdisjoint(_all_uuids(graph))
+    assert _all_uuids(imported).isdisjoint(source_uuids)
+    assert _all_uuids(graph) == source_uuids
 
 
 @pytest.mark.django_db

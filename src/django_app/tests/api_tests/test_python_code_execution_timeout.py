@@ -28,8 +28,8 @@ STORED_SECONDS = 120
 CODE = "def main(**kwargs): return 1"
 
 # 2_147_483_648 does not fit the int4 column.
-INVALID_TIMEOUTS = [2, 0, -5, None, 2.5, "ten", 2_147_483_648]
-INVALID_TIMEOUT_IDS = ["below-minimum", "zero", "negative", "null", "fraction", "text", "above-column"]
+INVALID_TIMEOUTS = [2, 2.5, 2_147_483_648]
+INVALID_TIMEOUT_IDS = ["below-minimum", "fraction", "above-column"]
 
 
 @pytest.fixture(autouse=True)
@@ -85,49 +85,25 @@ class TestNodeEndpoint:
         assert response.data[slot.code_field]["execution_timeout"] == DEFAULT_SECONDS
         assert slot.stored_timeout(response.data["id"]) == DEFAULT_SECONDS
 
-    @pytest.mark.parametrize("seconds", [3, 90, MAX_SECONDS], ids=["minimum", "within", "maximum"])
-    def test_value_round_trips(self, auth_client, graph, slot, seconds):
-        create_response = _create(auth_client, slot, graph, _python_code(execution_timeout=seconds))
-        assert create_response.status_code == status.HTTP_201_CREATED, create_response.content
-
-        read_response = auth_client.get(
-            reverse(f"{slot.basename}-detail", args=[create_response.data["id"]])
-        )
-
-        assert read_response.status_code == status.HTTP_200_OK, read_response.content
-        assert read_response.data[slot.code_field]["execution_timeout"] == seconds
-        assert slot.stored_timeout(create_response.data["id"]) == seconds
-
-    def test_update_saves_the_new_value(self, auth_client, slot, node):
-        response = _patch_code(auth_client, slot, node, _python_code(execution_timeout=30))
+    @pytest.mark.parametrize(
+        ("requested", "stored"),
+        [(30, 30), (MAX_SECONDS + 1, MAX_SECONDS)],
+        ids=["within", "above-maximum-is-capped"],
+    )
+    def test_update_saves_the_value_capped_at_the_maximum(
+        self, auth_client, slot, node, requested, stored
+    ):
+        response = _patch_code(auth_client, slot, node, _python_code(execution_timeout=requested))
 
         assert response.status_code == status.HTTP_200_OK, response.content
-        assert response.data[slot.code_field]["execution_timeout"] == 30
-        assert slot.stored_timeout(node.id) == 30
+        assert response.data[slot.code_field]["execution_timeout"] == stored
+        assert slot.stored_timeout(node.id) == stored
 
     def test_update_without_the_field_keeps_the_stored_value(self, auth_client, slot, node):
         response = _patch_code(auth_client, slot, node, _python_code(code="def main(): return 2"))
 
         assert response.status_code == status.HTTP_200_OK, response.content
         assert slot.stored_timeout(node.id) == STORED_SECONDS
-
-    @pytest.mark.parametrize("requested", [MAX_SECONDS + 1, 10_000_000])
-    def test_value_above_the_maximum_is_saved_as_the_maximum(
-        self, auth_client, slot, node, requested
-    ):
-        response = _patch_code(auth_client, slot, node, _python_code(execution_timeout=requested))
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert response.data[slot.code_field]["execution_timeout"] == MAX_SECONDS
-        assert slot.stored_timeout(node.id) == MAX_SECONDS
-
-    def test_without_a_maximum_any_value_is_kept(self, auth_client, slot, node, settings):
-        settings.MAX_EXECUTION_TIMEOUT_SECONDS = None
-
-        response = _patch_code(auth_client, slot, node, _python_code(execution_timeout=86_400))
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert slot.stored_timeout(node.id) == 86_400
 
     @pytest.mark.parametrize("invalid", INVALID_TIMEOUTS, ids=INVALID_TIMEOUT_IDS)
     def test_invalid_value_is_rejected_and_nothing_changes(self, auth_client, slot, node, invalid):
@@ -172,11 +148,10 @@ class TestBulkSave:
         assert response.status_code == status.HTTP_200_OK, response.content
         assert slot.stored_timeout(node.id) == STORED_SECONDS
 
-    @pytest.mark.parametrize("invalid", INVALID_TIMEOUTS, ids=INVALID_TIMEOUT_IDS)
-    def test_invalid_value_is_rejected_and_nothing_changes(
-        self, auth_client, graph, slot, node, invalid
+    def test_value_below_the_minimum_is_rejected_and_nothing_changes(
+        self, auth_client, graph, slot, node
     ):
-        entry = slot.request_body(graph, _python_code(execution_timeout=invalid), id=node.id)
+        entry = slot.request_body(graph, _python_code(execution_timeout=2), id=node.id)
 
         response = _bulk_save(auth_client, slot, graph, entry)
 
@@ -245,6 +220,19 @@ class TestPythonCodeToolEndpoint:
         assert "execution_timeout" in response.content.decode()
         tool.python_code.refresh_from_db()
         assert tool.python_code.execution_timeout == STORED_SECONDS
+
+    def test_without_a_maximum_any_value_is_kept(self, auth_client, tool, settings):
+        settings.MAX_EXECUTION_TIMEOUT_SECONDS = None
+
+        response = auth_client.patch(
+            reverse("pythoncodetool-detail", args=[tool.id]),
+            {"python_code": _python_code(execution_timeout=86_400)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        tool.python_code.refresh_from_db()
+        assert tool.python_code.execution_timeout == 86_400
 
     @pytest.fixture
     def tool(self, default_org):

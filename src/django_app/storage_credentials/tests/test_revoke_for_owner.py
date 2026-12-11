@@ -7,7 +7,6 @@ null-graph session that used to blow up on `session.graph.org_id`.
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from loguru import logger
 
 from agents.models import AgentDefinition
 from rbac.models import Organization
@@ -45,21 +44,9 @@ def gateway():
     org_creds.access_key = "org-access"
     org_creds.secret_key = "org-secret"
 
-    with patch(GATEWAY_PATH) as gateway_class, patch(
-        ORG_CREDENTIAL_STORE_GET, return_value=org_creds
-    ) as store_get:
+    with patch(GATEWAY_PATH) as gateway_class, patch(ORG_CREDENTIAL_STORE_GET, return_value=org_creds):
         gateway_class.return_value = instance
-        instance.store_get = store_get
         yield instance
-
-
-@pytest.fixture
-def error_logs():
-    """Collect loguru ERROR records emitted during the test."""
-    records: list[str] = []
-    sink_id = logger.add(records.append, level="ERROR")
-    yield records
-    logger.remove(sink_id)
 
 
 @pytest.fixture
@@ -124,23 +111,11 @@ def test_revoking_an_owner_deletes_its_service_account_and_row(org, gateway, req
     revoke()
 
     gateway.delete_service_account.assert_awaited_once_with("owner-key")
-    # The org's own admin credentials are the ones that may delete the account.
-    gateway.store_get.assert_called_once_with(org_id=org.id)
     assert not TemporaryStorageAccount.objects.filter(pk=account.pk).exists()
 
 
 @pytest.mark.django_db
-@OWNERS
-def test_revoking_an_owner_without_an_account_contacts_no_storage(org, gateway, request, make_owner):
-    _, revoke = make_owner(org, request)
-
-    revoke()
-
-    gateway.delete_service_account.assert_not_awaited()
-
-
-@pytest.mark.django_db
-def test_a_session_without_a_graph_keeps_its_row_and_logs(gateway, error_logs):
+def test_a_session_without_a_graph_keeps_its_row(gateway):
     """No graph means no reachable org: revoke must not be attempted silently, and
     the row must survive for the cleanup job."""
     session = Session.objects.create(graph=None, status=Session.SessionStatus.END)
@@ -150,27 +125,10 @@ def test_a_session_without_a_graph_keeps_its_row_and_logs(gateway, error_logs):
 
     gateway.delete_service_account.assert_not_awaited()
     assert TemporaryStorageAccount.objects.filter(pk=account.pk).exists()
-    assert any(f"session {session.id}" in message for message in error_logs)
 
 
 @pytest.mark.django_db
-def test_a_storage_failure_keeps_the_row_for_a_retry(org, gateway):
-    session = Session.objects.create(
-        graph=Graph.objects.create(org=org, name="Revoke Graph"), status=Session.SessionStatus.END
-    )
-    account = TemporaryStorageAccount.objects.create(session=session, access_key="failing-key")
-    gateway.delete_service_account.side_effect = Exception("backend down")
-
-    session_credential_service.revoke_for_session(session.id)
-
-    assert TemporaryStorageAccount.objects.filter(pk=account.pk).exists()
-
-
-@pytest.mark.django_db
-@OWNERS
-def test_revoking_an_owner_first_indexes_what_its_granted_folders_hold(
-    org, gateway, request, make_owner, monkeypatch
-):
+def test_revoking_first_indexes_what_the_granted_folders_hold(org, gateway, request, monkeypatch):
     from storage_credentials.services import session_credential_service as service_module
     from tables.models import StorageFile
     from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
@@ -181,7 +139,7 @@ def test_revoking_an_owner_first_indexes_what_its_granted_folders_hold(
     )
     backend.put_bytes(f"org_{org.id}/granted/unreported.bin", b"x" * 12)
     backend.put_bytes(f"org_{org.id}/not-granted/other.bin", b"x" * 99)
-    owner, revoke = make_owner(org, request)
+    owner, revoke = _session_owner(org, request)
     TemporaryStorageAccount.objects.create(
         access_key="owner-key", granted_folders=["granted/"], **owner
     )

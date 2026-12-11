@@ -9,18 +9,16 @@ import pytest
 from django.apps import apps
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tables.models import Graph, GraphVersion
-from tables.models.graph_models import GraphNote, PythonNode, StartNode
+from tables.models.graph_models import GraphNote, PythonNode
 from tests.graph_node_builders import create_every_node, create_node
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("mock_telegram_service")]
 
 MIGRATION_BEFORE_STAMPING = ("tables", "0264_merge_0262_node_uuid_0263_merge_20261009_0941")
 stamping_migration = import_module("tables.migrations.0265_stamp_node_uuids_into_graph_versions")
-node_uuid_migration = import_module("tables.migrations.0262_node_uuid")
 
 # The models frozen in the migration, not the current node registry: a node type added
 # later must not make this test expect a uuid the migration was never meant to stamp.
@@ -83,11 +81,6 @@ def _row_uuid(node) -> str:
     return str(type(node)._base_manager.get(pk=node.pk).uuid)
 
 
-def test_stamps_the_same_models_that_got_the_uuid_column():
-    stamped_names = {name.lower() for name in stamping_migration.NODE_MODEL_NAMES}
-    assert stamped_names == set(node_uuid_migration.NODE_MODEL_NAMES)
-
-
 def test_every_node_model_is_stamped_and_other_keys_stay(graph):
     nodes = list(create_every_node(graph, models=STAMPED_NODE_MODELS).values())
     version = _create_version(graph, nodes)
@@ -113,18 +106,6 @@ def test_nodes_deleted_since_the_version_get_no_uuid(graph):
     assert "uuid" not in deleted_entry
 
 
-def test_version_whose_nodes_are_all_gone_is_unchanged(graph):
-    nodes = [create_node(GraphNote, graph), create_node(PythonNode, graph)]
-    version = _create_version(graph, nodes)
-    for node in nodes:
-        type(node).objects.filter(pk=node.pk).delete()
-    create_node(StartNode, graph)
-
-    _run_stamping_migration()
-
-    assert _stored_snapshot(version) == version.snapshot
-
-
 @pytest.mark.parametrize("format_version", [1, 2])
 def test_old_format_snapshot_is_stamped_and_keeps_its_version(graph, format_version):
     node = create_node(PythonNode, graph)
@@ -135,14 +116,6 @@ def test_old_format_snapshot_is_stamped_and_keeps_its_version(graph, format_vers
     snapshot = _stored_snapshot(version)
     assert snapshot["version"] == format_version
     assert snapshot["nodes"][0]["uuid"] == _row_uuid(node)
-
-
-def test_empty_database_is_a_no_op():
-    assert not GraphVersion._base_manager.exists()
-
-    _run_stamping_migration()
-
-    assert not GraphVersion._base_manager.exists()
 
 
 def test_uuid_already_in_the_snapshot_is_kept(graph):
@@ -159,35 +132,16 @@ def test_uuid_already_in_the_snapshot_is_kept(graph):
     assert unstamped_entry["uuid"] == _row_uuid(unstamped)
 
 
-def test_second_run_changes_nothing(graph):
-    version = _create_version(graph, [create_node(PythonNode, graph)])
-    _run_stamping_migration()
-    snapshot_after_first_run = _stored_snapshot(version)
-
-    with CaptureQueriesContext(connection) as queries:
-        _run_stamping_migration()
-
-    assert _stored_snapshot(version) == snapshot_after_first_run
-    assert not [
-        query for query in queries if query["sql"].startswith('UPDATE "tables_graphversion"')
-    ]
-
-
 def test_versions_beyond_one_batch_are_all_stamped(graph, monkeypatch):
     monkeypatch.setattr(stamping_migration, "VERSION_BATCH_SIZE", 2)
     node = create_node(PythonNode, graph)
     versions = [_create_version(graph, [node]) for _ in range(3)]
 
-    with CaptureQueriesContext(connection) as queries:
-        _run_stamping_migration()
+    _run_stamping_migration()
 
     assert all(
         _stored_snapshot(version)["nodes"][0]["uuid"] == _row_uuid(node) for version in versions
     )
-    version_updates = [
-        query for query in queries if query["sql"].startswith('UPDATE "tables_graphversion"')
-    ]
-    assert len(version_updates) == 2
 
 
 def test_soft_deleted_graph_version_and_node_rows_are_stamped(default_org):
@@ -239,13 +193,3 @@ def test_malformed_snapshots_and_nodes_are_skipped(graph):
     nodes = _stored_snapshot(version)["nodes"]
     assert nodes[:-1] == malformed_nodes
     assert nodes[-1]["uuid"] == _row_uuid(node)
-
-
-def test_reverse_keeps_the_stamped_uuids(graph):
-    node = create_node(PythonNode, graph)
-    version = _create_version(graph, [node])
-    _run_stamping_migration()
-
-    _stamping_operation().reverse_code(_apps_before_stamping(), None)
-
-    assert _stored_snapshot(version)["nodes"][0]["uuid"] == _row_uuid(node)

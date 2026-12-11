@@ -1,12 +1,13 @@
 import pytest
-from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser
+from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import Edge, EndNode, Graph, GraphOrganization, StartNode
 from tables.models.session_models import Session
+from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.fixtures import redis_client_mock  # noqa: F401
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -38,12 +39,11 @@ def _flow(default_org, *, flag, org_paths, defaults, org_stored=None):
 
 
 @pytest.fixture
-def viewer_acme(db, django_user_model, acme, role_viewer):
-    user = django_user_model.objects.create_user(
-        email="viewer-acme-persistent@example.com", password="StrongPass123!"
+def runner_acme(custom_role_member, acme):
+    """May run Acme's flows (flows read + use) but not edit them (no flows update)."""
+    return custom_role_member(
+        acme, {ResourceType.FLOWS: Permission.READ | Permission.USE}, "flow-runner-acme"
     )
-    OrganizationUser.objects.create(user=user, org=acme, role=role_viewer)
-    return user
 
 
 @pytest.fixture
@@ -68,46 +68,22 @@ def _run_counter_flow(client, graph, variables):
 
 
 @pytest.mark.django_db
-def test_run_merges_org_variables_into_session(org_client, default_org, redis_client_mock):
-    graph = _flow(
-        default_org,
-        flag=True,
-        org_paths=["counter"],
-        defaults={"counter": 0},
-        org_stored={"counter": 5},
-    )
-
-    resp = org_client.post(
-        reverse("run-session"), {"graph_id": graph.id, "variables": {}}, format="json"
-    )
-    assert resp.status_code == status.HTTP_201_CREATED, resp.content
-    session = Session.objects.get(id=resp.data["session_id"])
-    assert session.variables.get("counter") == 5
-
-
-@pytest.mark.django_db
-def test_run_as_viewer_takes_declared_org_value_from_storage(
-    client_as, viewer_acme, counter_flow_acme, redis_client_mock
+@pytest.mark.parametrize(
+    "payload, expected_extra",
+    [
+        ({"counter": 999, "topic": "news"}, {"topic": "news"}),
+        ({"variables": {"variables": {"counter": 999}}}, {}),
+    ],
+    ids=["flat-override", "nested-variables-wrapper"],
+)
+def test_run_without_flows_update_takes_declared_org_value_from_storage(
+    client_as, runner_acme, counter_flow_acme, redis_client_mock, payload, expected_extra
 ):
-    variables = _run_counter_flow(
-        client_as(viewer_acme), counter_flow_acme, {"counter": 999, "topic": "news"}
-    )
+    variables = _run_counter_flow(client_as(runner_acme), counter_flow_acme, payload)
 
     assert variables["counter"] == 5
-    assert variables["topic"] == "news"
-
-
-@pytest.mark.django_db
-def test_run_as_viewer_cannot_override_through_nested_variables_wrapper(
-    client_as, viewer_acme, counter_flow_acme, redis_client_mock
-):
-    variables = _run_counter_flow(
-        client_as(viewer_acme),
-        counter_flow_acme,
-        {"variables": {"variables": {"counter": 999}}},
-    )
-
-    assert variables["counter"] == 5
+    for key, value in expected_extra.items():
+        assert variables[key] == value
 
 
 @pytest.mark.django_db
@@ -141,10 +117,10 @@ def test_sub_flow_run_with_flows_update_key_takes_declared_org_value_from_storag
 
 
 @pytest.mark.django_db
-def test_run_with_viewer_api_key_takes_declared_org_value_from_storage(
-    issue_api_key, viewer_acme, counter_flow_acme, redis_client_mock
+def test_run_with_api_key_without_flows_update_takes_declared_org_value_from_storage(
+    issue_api_key, runner_acme, counter_flow_acme, redis_client_mock
 ):
-    raw_key, _ = issue_api_key(user=viewer_acme)
+    raw_key, _ = issue_api_key(user=runner_acme)
     client = APIClient()
     client.credentials(HTTP_X_API_KEY=raw_key)
 
@@ -154,11 +130,11 @@ def test_run_with_viewer_api_key_takes_declared_org_value_from_storage(
 
 
 @pytest.mark.django_db
-def test_run_as_viewer_with_flows_update_in_active_org_takes_stored_value(
-    client_as, viewer_acme, beta, role_member, counter_flow_acme, redis_client_mock
+def test_run_with_flows_update_only_in_active_org_takes_stored_value(
+    client_as, runner_acme, beta, role_member, counter_flow_acme, redis_client_mock
 ):
-    OrganizationUser.objects.create(user=viewer_acme, org=beta, role=role_member)
-    client = client_as(viewer_acme)
+    OrganizationUser.objects.create(user=runner_acme, org=beta, role=role_member)
+    client = client_as(runner_acme)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.id))
 
     variables = _run_counter_flow(client, counter_flow_acme, {"counter": 999})
@@ -167,8 +143,8 @@ def test_run_as_viewer_with_flows_update_in_active_org_takes_stored_value(
 
 
 @pytest.mark.django_db
-def test_run_as_viewer_cannot_seed_unstored_declared_path_through_domain_template(
-    client_as, viewer_acme, acme, redis_client_mock
+def test_run_without_flows_update_cannot_seed_unstored_declared_path_through_domain_template(
+    client_as, runner_acme, acme, redis_client_mock
 ):
     graph = _flow(
         acme,
@@ -178,73 +154,37 @@ def test_run_as_viewer_cannot_seed_unstored_declared_path_through_domain_templat
         org_stored={},
     )
 
-    variables = _run_counter_flow(client_as(viewer_acme), graph, {"seed": "forged"})
+    variables = _run_counter_flow(client_as(runner_acme), graph, {"seed": "forged"})
 
     assert variables["counter"] == "{seed}"
     assert variables["seed"] == "forged"
 
 
 @pytest.mark.django_db
-def test_run_hidden_from_non_member(default_org):
-    graph = _flow(default_org, flag=False, org_paths=[], defaults={})
-    outsider = get_user_model().objects.create_user(
-        email="outsider@example.com", password="OutsiderPass123!"
-    )
-    client = APIClient()
-    client.force_authenticate(user=outsider)
-
-    resp = client.post(
-        reverse("run-session"), {"graph_id": graph.id, "variables": {}}, format="json"
-    )
-    assert resp.status_code == status.HTTP_404_NOT_FOUND, resp.content
-
-
-@pytest.mark.django_db
-def test_domain_save_seeds_storage_and_flips_flag(org_client, default_org):
+@pytest.mark.parametrize("default_value", [0, None], ids=["zero", "null"])
+def test_domain_save_seeds_storage_and_flips_flag(org_client, default_org, default_value):
     graph = Graph.objects.create(name="domain", org=default_org)
     GraphOrganization.objects.create(graph=graph)
-    sn = StartNode.objects.create(graph=graph, variables={"variables": {"counter": 0}})
+    start_node = StartNode.objects.create(
+        graph=graph, variables={"variables": {"counter": default_value}}
+    )
 
-    url = reverse("startnode-detail", args=[sn.id])
-    resp = org_client.patch(
-        url,
+    response = org_client.patch(
+        reverse("startnode-detail", args=[start_node.id]),
         {
             "variables": {
-                "variables": {"counter": 0},
+                "variables": {"counter": default_value},
                 "persistent_variables": {"organization": ["counter"], "user": []},
             }
         },
         format="json",
     )
-    assert resp.status_code == status.HTTP_200_OK, resp.content
+
+    assert response.status_code == status.HTTP_200_OK, response.content
     graph.refresh_from_db()
     assert graph.enable_persistent_variables is True
     assert GraphOrganization.objects.get(graph=graph).persistent_variables == {
-        "counter": 0
-    }
-
-
-@pytest.mark.django_db
-def test_domain_save_null_default_is_valid(org_client, default_org):
-    graph = Graph.objects.create(name="domain-null", org=default_org)
-    GraphOrganization.objects.create(graph=graph)
-    sn = StartNode.objects.create(
-        graph=graph, variables={"variables": {"context": None}}
-    )
-    url = reverse("startnode-detail", args=[sn.id])
-    resp = org_client.patch(
-        url,
-        {
-            "variables": {
-                "variables": {"context": None},
-                "persistent_variables": {"organization": ["context"], "user": []},
-            }
-        },
-        format="json",
-    )
-    assert resp.status_code == status.HTTP_200_OK, resp.content
-    assert GraphOrganization.objects.get(graph=graph).persistent_variables == {
-        "context": None
+        "counter": default_value
     }
 
 

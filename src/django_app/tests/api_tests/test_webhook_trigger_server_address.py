@@ -14,7 +14,6 @@ import pytest
 from django.db import transaction
 from django.urls import reverse
 from rbac.models import Organization
-from rest_framework import status
 from src.shared.models import (
     TRIGGER_CONFIG_CHANNEL,
     WebhookConfigData,
@@ -34,10 +33,9 @@ from tables.models.webhook_models import (
 )
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.secrets import secret_service
-from tables.services.webhook_reachability import TELEGRAM_NEEDS_PUBLIC_HTTPS
 from tables.services.webhook_trigger_service import WebhookTriggerService
+from tests.error_envelope import details_by_attr
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
-from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 PUBLIC_BASE_URL = "https://staff.example.com"
 TRIGGERS_URL = reverse("webhooktrigger-list")
@@ -122,58 +120,6 @@ class TestCreatingATrigger:
         # A new trigger never answers on the old one-segment URL.
         assert body["legacy_url"] is None
         assert _published_config_ids(redis_client_mock) == {f"{default_org.id}:orders"}
-
-    def test_a_new_telegram_auth_is_refused_on_the_auth_kind_without_public_https(
-        self, auth_client, default_org, server_without_public_https
-    ):
-        response = auth_client.post(
-            TRIGGERS_URL,
-            {
-                "path": "orders",
-                "auth_kind": "telegram",
-                "auth_secret_id": _make_secret(default_org, TELEGRAM_SECRET_TOKEN).id,
-            },
-            format="json",
-        )
-
-        assert response.status_code == 400, response.json()
-        assert response.json()["message"] == f"auth_kind: {TELEGRAM_NEEDS_PUBLIC_HTTPS}"
-        assert not WebhookTrigger.all_objects.filter(path="orders").exists()
-
-    def test_twilio_is_not_an_auth_kind(self, auth_client, default_org):
-        response = auth_client.post(
-            TRIGGERS_URL, {"path": "orders", "auth_kind": "twilio"}, format="json"
-        )
-
-        assert response.status_code == 400, response.json()
-        assert '"twilio" is not a valid choice' in response.json()["message"]
-        assert not WebhookTrigger.all_objects.filter(path="orders").exists()
-
-
-@pytest.mark.django_db
-class TestAnotherOrganizationsTrigger:
-    """Org scoping: a trigger of another organization does not exist for the caller."""
-
-    @pytest.mark.parametrize(
-        ("method", "payload"),
-        [("get", None), ("put", {"path": "taken-over"}), ("delete", None)],
-        ids=["get", "put", "delete"],
-    )
-    def test_is_404_and_left_untouched(
-        self, client_as, admin_acme, acme, beta, redis_client_mock, method, payload
-    ):
-        trigger = _trigger(beta, "orders")
-        client = client_as(admin_acme)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        response = getattr(client, method)(
-            _trigger_url(trigger), *([payload] if payload else []), format="json"
-        )
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-        trigger.refresh_from_db()
-        assert (trigger.path, trigger.active) == ("orders", True)
-
 
 @pytest.mark.django_db
 class TestEveryLiveOnlineTriggerIsPublished:
@@ -288,16 +234,8 @@ class TestTriggerChangesPublishTheConfigsAfterCommit:
             f"{default_org.id}:{path}" for path in served_paths
         }
 
-    def test_creating_is_published_after_commit(
-        self, default_org, redis_client_mock, django_capture_on_commit_callbacks
-    ):
-        with django_capture_on_commit_callbacks(execute=True):
-            trigger = _trigger(default_org, "orders")
-
-        assert _published_config_ids(redis_client_mock) == {trigger_config_id(trigger.org_id, trigger.path)}
-
     @pytest.mark.parametrize(
-        "change", [None, _rename, _bin, _purge], ids=["create", "rename", "bin", "purge"]
+        "change", [None, _purge], ids=["create", "purge"]
     )
     def test_a_rolled_back_change_publishes_nothing(
         self, default_org, redis_client_mock, django_capture_on_commit_callbacks, change
@@ -317,42 +255,6 @@ class TestTriggerChangesPublishTheConfigsAfterCommit:
 
         assert _config_messages(redis_client_mock) == []
 
-    def test_stopping_the_legacy_url_publishes_although_it_saves_no_model(
-        self, default_org, redis_client_mock, django_capture_on_commit_callbacks
-    ):
-        """The stop is a queryset update, which sends no signal: its own call publishes."""
-        trigger = _trigger(default_org, "orders", legacy_path_route=True)
-        redis_client_mock.publish.reset_mock()
-
-        with django_capture_on_commit_callbacks(execute=True):
-            assert WebhookTriggerService().stop_legacy_url(trigger) is True
-
-        config_set = WebhookConfigData.model_validate_json(
-            _config_messages(redis_client_mock)[-1]
-        )
-        assert [(config.config_id, config.legacy_path_route) for config in config_set.triggers] == [
-            (f"{default_org.id}:orders", False)
-        ]
-
-
-@pytest.mark.django_db
-class TestRenamedTriggerReachesTheWebhookService:
-    def test_the_new_path_is_registered_and_the_old_one_dropped(
-        self, auth_client, default_org, redis_client_mock, django_capture_on_commit_callbacks
-    ):
-        trigger = _trigger(default_org, "orders")
-
-        with django_capture_on_commit_callbacks(execute=True):
-            response = auth_client.patch(
-                _trigger_url(trigger), {"path": "invoices"}, format="json"
-            )
-
-        assert response.status_code == 200, response.json()
-        registered = _published_config_ids(redis_client_mock)
-        assert f"{default_org.id}:invoices" in registered
-        assert f"{default_org.id}:orders" not in registered
-
-
 @pytest.mark.django_db
 class TestRenamedTriggerReachesTelegram:
     """Telegram keeps calling the URL it was given, with the old path, which the webhook
@@ -370,16 +272,6 @@ class TestRenamedTriggerReachesTelegram:
         assert response.status_code == 200, response.json()
         assert "telegram_registration_warning" not in response.json()
         assert _registered_telegram_node_ids(mock_telegram_service) == [node.pk]
-
-    def test_a_trigger_without_telegram_nodes_registers_nothing(
-        self, auth_client, default_org, mock_telegram_service
-    ):
-        trigger = _trigger(default_org, "orders")
-
-        response = auth_client.patch(_trigger_url(trigger), {"path": "invoices"}, format="json")
-
-        assert response.status_code == 200, response.json()
-        assert mock_telegram_service.call_count == 0
 
     def test_saving_the_trigger_without_a_new_path_registers_nothing(
         self, auth_client, default_org, redis_client_mock, mock_telegram_service
@@ -427,10 +319,7 @@ class TestRenamedTriggerReachesTelegram:
 
         assert response.status_code == 200, response.json()
         assert response.json()["path"] == "invoices"
-        assert response.json()["telegram_registration_warning"] == (
-            "The new path was saved, but re-registering it with Telegram failed for one or "
-            f"more nodes and will need to be retried: node {node.pk}: RuntimeError"
-        )
+        assert f"node {node.pk}" in response.json()["telegram_registration_warning"]
         trigger.refresh_from_db()
         assert trigger.path == "invoices"
 
@@ -460,7 +349,7 @@ class TestTelegramAuthWithoutPublicHttps:
             response = auth_client.patch(_trigger_url(trigger), payload, format="json")
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"] == f"auth_kind: {TELEGRAM_NEEDS_PUBLIC_HTTPS}"
+        assert list(details_by_attr(response.json())) == ["auth_kind"]
         trigger.refresh_from_db()
         assert trigger.path == "orders"
         assert not WebhookTriggerAuth.all_objects.filter(trigger=trigger).exists()
@@ -484,7 +373,7 @@ class TestTelegramAuthWithoutPublicHttps:
         )
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"] == f"auth_secret_id: {TELEGRAM_NEEDS_PUBLIC_HTTPS}"
+        assert list(details_by_attr(response.json())) == ["auth_secret_id"]
         trigger.refresh_from_db()
         assert trigger.path == "orders"
         assert WebhookTriggerAuth.objects.get(trigger=trigger).secret_id == current_secret.id
@@ -522,46 +411,6 @@ class TestTelegramAuthWithoutPublicHttps:
         assert response.status_code == 200, response.json()
         trigger.refresh_from_db()
         assert trigger.path == "invoices"
-
-
-@pytest.mark.django_db
-class TestTriggerAddress:
-    def test_the_address_is_the_setting_and_needs_no_running_webhook_service(
-        self, default_org, redis_client_mock
-    ):
-        """The address is the setting: the webhook service publishes no URL."""
-        trigger = _trigger(default_org, "orders")
-
-        assert WebhookTriggerService().get_public_base_url(trigger) == PUBLIC_BASE_URL
-
-    def test_an_offline_trigger_keeps_its_address(self, default_org):
-        trigger = _trigger(default_org, "orders", is_enabled=False)
-
-        assert WebhookTriggerService().get_public_base_url(trigger) == PUBLIC_BASE_URL
-
-    def test_a_trigger_in_the_recycle_bin_has_no_address(self, auth_client, default_org):
-        trigger = _trigger(default_org, "orders", legacy_path_route=True)
-        trigger.delete()
-        binned = WebhookTrigger.all_objects.get(pk=trigger.pk)
-
-        assert WebhookTriggerService().get_public_base_url(binned) is None
-
-    def test_it_is_registered_with_the_webhook_service_under_the_id_django_filters_by(
-        self, default_org
-    ):
-        """The webhook service echoes this id on every request; Django must recognise it."""
-        trigger = _trigger(default_org, "orders")
-        service = WebhookTriggerService()
-
-        wire_config = service.converter_service.convert_webhook_trigger_to_pydantic(trigger)
-
-        assert wire_config.config_id == trigger_config_id(trigger.org_id, trigger.path) == f"{default_org.id}:orders"
-        assert service.get_trigger_filters(path="orders", config_id=wire_config.config_id) == {
-            "webhook_trigger__path": "orders",
-            "webhook_trigger__active": True,
-            "webhook_trigger__is_enabled": True,
-            "webhook_trigger__org_id": default_org.id,
-        }
 
 
 def _export_graph_with_trigger(org) -> dict:

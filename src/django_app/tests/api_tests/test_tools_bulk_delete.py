@@ -82,7 +82,11 @@ def _make_mcp_tool(*, org, name="mcp"):
     )
 
 
-# ---- PythonCodeTool bulk_delete ----
+KINDS = {
+    "python": ("/api/python-code-tool/bulk-delete/", PythonCodeTool, _make_python_tool),
+    "mcp": ("/api/mcp-tools/bulk-delete/", McpTool, _make_mcp_tool),
+}
+EACH_KIND = pytest.mark.parametrize("kind", list(KINDS))
 
 
 @pytest.mark.django_db
@@ -109,72 +113,25 @@ def test_python_code_tool_bulk_delete_deletes_non_builtin_and_skips_builtin(
 
 
 @pytest.mark.django_db
-def test_python_code_tool_bulk_delete_cross_org_not_deleted(client_a, org_a, org_b):
-    foreign = _make_python_tool(built_in=False, org=org_b, name="theirs")
+@EACH_KIND
+def test_bulk_delete_leaves_another_orgs_tool_alone(client_a, org_b, kind):
+    url, model, make_tool = KINDS[kind]
+    foreign = make_tool(org=org_b, name="theirs")
 
-    resp = client_a.post(
-        "/api/python-code-tool/bulk-delete/", {"ids": [foreign.id]}, format="json"
-    )
-
-    assert resp.status_code == 200, resp.data
-    assert resp.data["deleted"] == 0
-    assert PythonCodeTool.objects.filter(id=foreign.id).exists()
-
-
-@pytest.mark.django_db
-def test_python_code_tool_bulk_delete_invalid_ids_returns_400(client_a):
-    resp = client_a.post(
-        "/api/python-code-tool/bulk-delete/", {"ids": "not-a-list"}, format="json"
-    )
-    assert resp.status_code == 400
-
-
-@pytest.mark.django_db
-def test_python_code_tool_bulk_delete_denied_for_viewer(viewer_client_a, org_a):
-    tool = _make_python_tool(built_in=False, org=org_a, name="mine")
-    resp = viewer_client_a.post(
-        "/api/python-code-tool/bulk-delete/", {"ids": [tool.id]}, format="json"
-    )
-    assert resp.status_code == 403
-    assert PythonCodeTool.objects.filter(id=tool.id).exists()
-
-
-# ---- McpTool bulk_delete ----
-
-
-@pytest.mark.django_db
-def test_mcp_tool_bulk_delete_deletes_everything_requested(client_a, org_a):
-    mcp_1 = _make_mcp_tool(org=org_a, name="mine1")
-    mcp_2 = _make_mcp_tool(org=org_a, name="mine2")
-
-    resp = client_a.post(
-        "/api/mcp-tools/bulk-delete/", {"ids": [mcp_1.id, mcp_2.id]}, format="json"
-    )
-
-    assert resp.status_code == 200, resp.data
-    assert resp.data["deleted"] == 2
-    assert resp.data["ids"] == [mcp_1.id, mcp_2.id]
-    assert not McpTool.objects.filter(id__in=[mcp_1.id, mcp_2.id]).exists()
-
-
-@pytest.mark.django_db
-def test_mcp_tool_bulk_delete_cross_org_not_deleted(client_a, org_a, org_b):
-    foreign = _make_mcp_tool(org=org_b, name="theirs")
-
-    resp = client_a.post(
-        "/api/mcp-tools/bulk-delete/", {"ids": [foreign.id]}, format="json"
-    )
+    resp = client_a.post(url, {"ids": [foreign.id]}, format="json")
 
     assert resp.status_code == 200, resp.data
     assert resp.data["deleted"] == 0
-    assert McpTool.objects.filter(id=foreign.id).exists()
+    assert model.objects.filter(id=foreign.id).exists()
 
 
 @pytest.mark.django_db
-def test_mcp_tool_bulk_delete_denied_for_viewer(viewer_client_a, org_a):
-    mcp_tool = _make_mcp_tool(org=org_a, name="mine")
-    resp = viewer_client_a.post(
-        "/api/mcp-tools/bulk-delete/", {"ids": [mcp_tool.id]}, format="json"
-    )
+@EACH_KIND
+def test_bulk_delete_denied_for_viewer(viewer_client_a, org_a, kind):
+    url, model, make_tool = KINDS[kind]
+    tool = make_tool(org=org_a, name="mine")
+
+    resp = viewer_client_a.post(url, {"ids": [tool.id]}, format="json")
+
     assert resp.status_code == 403
-    assert McpTool.objects.filter(id=mcp_tool.id).exists()
+    assert model.objects.filter(id=tool.id).exists()

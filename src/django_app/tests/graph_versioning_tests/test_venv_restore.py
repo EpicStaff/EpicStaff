@@ -1,6 +1,6 @@
-"""Regression tests: restoring a GraphVersion whose nodes carry a custom venv used
-to 500 (`remap_python_code_venv` raised `ValueError`) because `validate_dependencies`
-had no `EntityType.VENV` entry at all."""
+"""Restoring a GraphVersion whose nodes carry a custom venv keeps an in-org venv and clears
+any other with a warning. It used to 500 (`remap_python_code_venv` raised `ValueError`)
+because `validate_dependencies` had no `EntityType.VENV` entry at all."""
 
 import pytest
 
@@ -12,33 +12,31 @@ from tests.fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
-def _restore_from_saved_snapshot(manager, graph, snapshot, deps):
-    """Mirrors GraphVersioningService._prepare: validate, recover venv ids the
-    snapshot references directly, filter, then apply."""
-    deps_validation = manager.validate_dependencies(deps, graph.org_id)
-    manager.resolve_venv_availability(snapshot, deps_validation["available"], graph.org_id)
-    filtered_snapshot, warnings = manager.filter_snapshot(
-        snapshot, deps_validation["missing"], deps_validation["available"]
-    )
-    manager.apply_snapshot_to_graph(graph, filtered_snapshot, deps_validation["available"])
-    return warnings
+def _restore(service, graph, version):
+    graph.refresh_from_db()
+    return service.restore_version(version, expected_save_version=graph.save_version)["warnings"]
 
 
 def _venv_ref_cleared_warnings(warnings):
     return [w for w in warnings if w["type"] == "venv_ref_cleared"]
 
 
+@pytest.mark.parametrize("recorded_in_dependencies", [True, False], ids=["recorded", "pre-venv-version"])
 @pytest.mark.django_db
-def test_restore_keeps_python_node_on_live_in_org_venv(manager, graph, default_org):
+def test_restore_keeps_python_node_on_live_in_org_venv(
+    service, graph, default_org, recorded_in_dependencies
+):
+    """A version saved before venvs were collected has no "Venv" dependency key, but
+    the node's venv id must still resolve against its own org."""
     venv = SandboxVenvBinding.objects.create(org_id=default_org.id, resource_id="1")
     python_code = PythonCode.objects.create(code="def main(): pass", venv=venv)
     PythonNode.objects.create(graph=graph, python_code=python_code, node_name="py")
+    version = service.save_version(graph, name="with-venv")
+    if not recorded_in_dependencies:
+        version.dependencies.pop(EntityType.VENV.value, None)
+        version.save(update_fields=["dependencies"])
 
-    snapshot = manager.create_snapshot(graph)
-    deps = manager.collect_dependencies(graph)
-    assert deps.get(EntityType.VENV.value) == [venv.id]
-
-    warnings = _restore_from_saved_snapshot(manager, graph, snapshot, deps)
+    warnings = _restore(service, graph, version)
 
     restored = graph.python_node_list.get(node_name="py")
     assert restored.python_code.venv_id == venv.id
@@ -46,71 +44,42 @@ def test_restore_keeps_python_node_on_live_in_org_venv(manager, graph, default_o
 
 
 @pytest.mark.django_db
-def test_restore_clears_venv_belonging_to_another_org(manager, graph, default_org, beta):
+def test_restore_clears_venv_belonging_to_another_org(service, graph, beta):
     foreign_venv = SandboxVenvBinding.objects.create(org_id=beta.id, resource_id="1")
     python_code = PythonCode.objects.create(code="def main(): pass", venv=foreign_venv)
-    python_node = PythonNode.objects.create(
-        graph=graph, python_code=python_code, node_name="py"
-    )
+    PythonNode.objects.create(graph=graph, python_code=python_code, node_name="py")
+    version = service.save_version(graph, name="foreign-venv")
 
-    snapshot = manager.create_snapshot(graph)
-    deps = manager.collect_dependencies(graph)
-    assert deps.get(EntityType.VENV.value) == [foreign_venv.id]
-
-    warnings = _restore_from_saved_snapshot(manager, graph, snapshot, deps)
+    warnings = _restore(service, graph, version)
 
     restored = graph.python_node_list.get(node_name="py")
     assert restored.python_code.venv_id is None
-
-    cleared = _venv_ref_cleared_warnings(warnings)
-    assert len(cleared) == 1
-    assert cleared[0]["node_id"] == python_node.id
+    assert [(w["node_id"], w["missing_id"]) for w in _venv_ref_cleared_warnings(warnings)] == [
+        (restored.id, foreign_venv.id)
+    ]
 
 
 @pytest.mark.django_db
-def test_restore_clears_both_cdt_slots_independently(manager, graph, default_org, beta):
+def test_restore_clears_both_cdt_slots_independently(service, graph, beta):
     foreign_venv = SandboxVenvBinding.objects.create(org_id=beta.id, resource_id="1")
     pre_code = PythonCode.objects.create(code="def main(): return 1", venv=foreign_venv)
     post_code = PythonCode.objects.create(code="def main(): return 2", venv=foreign_venv)
-    cdt_node = ClassificationDecisionTableNode.objects.create(
+    ClassificationDecisionTableNode.objects.create(
         graph=graph, node_name="cdt", pre_python_code=pre_code, post_python_code=post_code
     )
+    version = service.save_version(graph, name="foreign-cdt-venv")
 
-    snapshot = manager.create_snapshot(graph)
-    deps = manager.collect_dependencies(graph)
-
-    warnings = _restore_from_saved_snapshot(manager, graph, snapshot, deps)
+    warnings = _restore(service, graph, version)
 
     restored = graph.classification_decision_table_node_list.get(node_name="cdt")
     assert restored.pre_python_code.venv_id is None
     assert restored.post_python_code.venv_id is None
-
     cleared = _venv_ref_cleared_warnings(warnings)
-    assert len(cleared) == 2
-    assert {w["node_id"] for w in cleared} == {cdt_node.id}
-    assert {(w["field"], w["missing_id"]) for w in cleared} == {
-        ("pre_python_code", foreign_venv.id),
-        ("post_python_code", foreign_venv.id),
+    assert {(w["node_id"], w["field"], w["missing_id"]) for w in cleared} == {
+        (restored.id, "pre_python_code", foreign_venv.id),
+        (restored.id, "post_python_code", foreign_venv.id),
     }
-
-
-@pytest.mark.django_db
-def test_restore_recovers_venv_missing_from_recorded_dependencies(manager, graph, default_org):
-    """Pre-venv-collection version: `dependencies` has no "Venv" key, but the node
-    carries a real id that must still resolve against its own org."""
-    venv = SandboxVenvBinding.objects.create(org_id=default_org.id, resource_id="1")
-    python_code = PythonCode.objects.create(code="def main(): pass", venv=venv)
-    PythonNode.objects.create(graph=graph, python_code=python_code, node_name="py")
-
-    snapshot = manager.create_snapshot(graph)
-    deps = manager.collect_dependencies(graph)
-    deps.pop(EntityType.VENV.value, None)
-
-    warnings = _restore_from_saved_snapshot(manager, graph, snapshot, deps)
-
-    restored = graph.python_node_list.get(node_name="py")
-    assert restored.python_code.venv_id == venv.id
-    assert _venv_ref_cleared_warnings(warnings) == []
+    assert len(cleared) == 2
 
 
 @pytest.mark.django_db

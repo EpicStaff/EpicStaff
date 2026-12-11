@@ -110,6 +110,8 @@ class KnowledgeSearchService:
         rag_embedder_parameters: dict[str, Any] | None = None,
         rag_llm_connection: dict[str, str] | None = None,
         rag_llm_parameters: dict[str, Any] | None = None,
+        rag_embedder_main_secret_argument: str = "api_key",
+        rag_llm_main_secret_argument: str = "api_key",
         writer: Optional["StreamWriter"] = None,
         session_id: int | None = None,
         node_name: str | None = None,
@@ -168,6 +170,8 @@ class KnowledgeSearchService:
             embedding_parameters=rag_embedder_parameters,
             llm_connection=rag_llm_connection,
             llm_parameters=rag_llm_parameters,
+            embedding_main_secret_argument=rag_embedder_main_secret_argument,
+            llm_main_secret_argument=rag_llm_main_secret_argument,
         )
         try:
             outcome = await until_stopped(searching, stop_event)

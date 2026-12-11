@@ -2,6 +2,7 @@ from collections.abc import Hashable
 from functools import partial
 
 from tables.import_export.constants import MAIN_ENTITY_KEY
+from tables.import_export.default_model_choices import unused_carried_llm_config_ids
 from tables.import_export.enums import EntityType
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 
@@ -220,8 +221,33 @@ _PROJECTORS = {
 }
 
 
+def _without_dropped_llm_configs(data: dict, org_id: int | None) -> dict:
+    """Return `data` with each carried default config the import into `org_id` drops blanked.
+
+    Nothing is created from such a config, so it has nothing to review. It is replaced
+    by None rather than removed: `file_index` counts every entry, so the configs after
+    it keep their position in the file.
+    """
+    dropped_ids = unused_carried_llm_config_ids(data, org_id)
+    if not dropped_ids:
+        return data
+    return {
+        **data,
+        EntityType.LLM_CONFIG: [
+            None if isinstance(config, dict) and _file_id(config) in dropped_ids else config
+            for config in data[EntityType.LLM_CONFIG]
+        ],
+    }
+
+
 class InspectService:
     def inspect(self, data: dict, org_id: int | None = None) -> dict:
+        """List what the importer must review before importing `data` into `org_id`.
+
+        Reviews the file as the import into `org_id` would read it: a carried default
+        config the import drops is not listed (see `resolve_default_model_choices`).
+        """
+        data = _without_dropped_llm_configs(data, org_id)
         review_items = []
         for key, entities in data.items():
             if key in _META_KEYS or not isinstance(entities, list):

@@ -275,9 +275,15 @@ describe('ChatThreadComposerComponent', () => {
                     new HttpErrorResponse({
                         status: 409,
                         error: {
-                            code: 'conversation_closed',
-                            message: 'Conversation is closed',
-                            close_reason: 'ended',
+                            type: 'client_error',
+                            errors: [
+                                {
+                                    code: 'conversation_closed',
+                                    detail: 'Conversation is closed',
+                                    attr: null,
+                                    context: { close_reason: 'ended' },
+                                },
+                            ],
                         },
                     })
             );

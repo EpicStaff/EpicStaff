@@ -16,6 +16,7 @@ from plugins.exceptions import MarketError
 from plugins.models import MarketFailureCode, MarketListing, MarketSource, MarketSourceKey, Plugin
 from rest_framework.test import APIClient
 
+from tests.error_envelope import attr_details, error_codes
 from tests.plugins_tests.conftest import reload_root_urlconf
 from tests.plugins_tests.market_check_fakes import RefusingMarketCheck
 from tests.plugins_tests.market_helpers import (  # noqa: F401
@@ -104,8 +105,8 @@ def test_a_market_json_signed_by_a_key_it_does_not_list_is_refused(superadmin_cl
 
     assert response.status_code == 502
     body = response.json()
-    assert body["code"] == "market_signature_invalid"
-    assert stranger.public_key.display_id in body["message"]
+    assert body["errors"][0]["code"] == "market_signature_invalid"
+    assert stranger.public_key.display_id in body["errors"][0]["detail"]
 
 
 def test_an_invalid_market_json_lists_each_problem(superadmin_client, market_server, market, market_key):
@@ -117,17 +118,17 @@ def test_an_invalid_market_json_lists_each_problem(superadmin_client, market_ser
 
     assert response.status_code == 502
     body = response.json()
-    assert body["code"] == "market_invalid"
-    assert {"loc": "market.name", "message": "Field required"} in body["errors"]
-    assert all(error["loc"].startswith("market.") for error in body["errors"])
+    assert set(error_codes(body)) == {"market_invalid"}
+    assert {"attr": "market.name", "detail": "Field required"} in attr_details(body)
+    assert all(error["attr"].startswith("market.") for error in attr_details(body))
 
 
 def test_a_refused_address_says_why(superadmin_client, market_server):
     response = _preview(superadmin_client, "http://market.example/epicstaff/")
 
     assert response.status_code == 400
-    assert response.json()["code"] == "market_url_refused"
-    assert response.json()["message"] == "The market address must start with https://."
+    assert response.json()["errors"][0]["code"] == "market_url_refused"
+    assert response.json()["errors"][0]["detail"] == "The market address must start with https://."
     assert market_server.requests == []
 
 
@@ -135,11 +136,8 @@ def test_a_market_that_is_not_there_is_unreachable(superadmin_client, market_ser
     response = _preview(superadmin_client, "https://market.example/elsewhere/")
 
     assert response.status_code == 502
-    assert response.json() == {
-        "status_code": 502,
-        "code": "market_unreachable",
-        "message": "https://market.example/elsewhere/market.json answered HTTP 404 instead of 200.",
-    }
+    [error] = response.json()["errors"]
+    assert (error["code"], error["detail"]) == ("market_unreachable", "https://market.example/elsewhere/market.json answered HTTP 404 instead of 200.")
 
 
 def test_confirming_saves_the_source_with_the_previewed_key_pinned(
@@ -217,8 +215,8 @@ def test_confirming_a_market_serving_revocations_older_than_its_index_names_save
     response = _add(superadmin_client, market_key.public_key.to_text())
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_rolled_back"
-    assert response.json()["message"].startswith("revocations.json sequence 1 is older than the 2 the index names")
+    assert response.json()["errors"][0]["code"] == "market_rolled_back"
+    assert response.json()["errors"][0]["detail"].startswith("revocations.json sequence 1 is older than the 2 the index names")
     assert (MarketSource.objects.count(), MarketSourceKey.objects.count()) == (0, 0)
 
 
@@ -230,7 +228,7 @@ def test_confirming_a_market_whose_index_is_signed_with_another_key_saves_nothin
     response = _add(superadmin_client, market_key.public_key.to_text())
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_signature_invalid"
+    assert response.json()["errors"][0]["code"] == "market_signature_invalid"
     assert MarketSource.objects.count() == 0
 
 
@@ -247,9 +245,9 @@ def test_confirming_a_key_that_no_longer_signs_the_market_saves_nothing(
 
     assert response.status_code == 409
     body = response.json()
-    assert body["code"] == "market_key_changed"
-    assert impostor_key.public_key.fingerprint in body["message"]
-    assert market_key.public_key.fingerprint in body["message"]
+    assert body["errors"][0]["code"] == "market_key_changed"
+    assert impostor_key.public_key.fingerprint in body["errors"][0]["detail"]
+    assert market_key.public_key.fingerprint in body["errors"][0]["detail"]
     assert (MarketSource.objects.count(), MarketSourceKey.objects.count()) == (0, 0)
 
 
@@ -260,8 +258,8 @@ def test_an_address_already_added_is_refused_however_it_is_spelled(superadmin_cl
     response = _add(superadmin_client, market_key.public_key.to_text(), url="https://Market.Example/epicstaff")
 
     assert response.status_code == 409
-    assert response.json()["code"] == "market_source_exists"
-    assert response.json()["message"] == f"{MARKET_URL} is already a market source."
+    assert response.json()["errors"][0]["code"] == "market_source_exists"
+    assert response.json()["errors"][0]["detail"] == f"{MARKET_URL} is already a market source."
     assert MarketSource.objects.count() == 1
     assert len(market_server.requests) == requests_before
 
@@ -344,7 +342,7 @@ def test_an_unknown_source_is_not_found(superadmin_client, method, suffix):
     )
 
     assert response.status_code == 404
-    assert response.json()["code"] == "market_source_not_found"
+    assert response.json()["errors"][0]["code"] == "market_source_not_found"
 
 
 def test_removing_a_source_deletes_its_keys_and_listings(superadmin_client, market_server, market_key):
@@ -478,8 +476,8 @@ def test_adding_a_market_whose_index_uses_another_protocol_says_so_and_saves_not
     response = _add(superadmin_client, market_key.public_key.to_text())
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_protocol_unsupported"
-    assert response.json()["message"] == (
+    assert response.json()["errors"][0]["code"] == "market_protocol_unsupported"
+    assert response.json()["errors"][0]["detail"] == (
         "index.json uses market protocol 2; this reader supports protocol 1 only. "
         "Update EpicStaff to read this market."
     )
@@ -496,8 +494,8 @@ def test_previewing_a_market_of_another_protocol_says_so(superadmin_client, mark
     response = _preview(superadmin_client)
 
     assert response.status_code == 502
-    assert response.json()["code"] == "market_protocol_unsupported"
-    assert "uses market protocol 2" in response.json()["message"]
+    assert response.json()["errors"][0]["code"] == "market_protocol_unsupported"
+    assert "uses market protocol 2" in response.json()["errors"][0]["detail"]
 
 
 def test_adding_a_market_whose_files_go_over_the_check_s_limits_saves_nothing(
@@ -514,7 +512,7 @@ def test_adding_a_market_whose_files_go_over_the_check_s_limits_saves_nothing(
     response = _add(superadmin_client, market_key.public_key.to_text())
 
     assert response.status_code == 502
-    assert (response.json()["code"], response.json()["message"]) == (
+    assert (response.json()["errors"][0]["code"], response.json()["errors"][0]["detail"]) == (
         "market_over_limit",
         "Checking index.json used more than 30 seconds of CPU time, so EpicStaff stopped it.",
     )
@@ -630,7 +628,7 @@ def test_opting_in_an_unknown_source_is_not_found(superadmin_client):
     response = superadmin_client.patch(f"{SOURCES_URL}999/", {"include_beta": True}, format="json")
 
     assert response.status_code == 404
-    assert response.json()["code"] == "market_source_not_found"
+    assert response.json()["errors"][0]["code"] == "market_source_not_found"
 
 
 # ---- a market in the middle of a key rotation ----
@@ -727,14 +725,12 @@ def test_confirming_a_key_the_market_does_not_propose_now_is_refused(
     response = _confirm(superadmin_client, source_id, key.to_text())
 
     assert response.status_code == 409
-    assert response.json() == {
-        "status_code": 409,
-        "code": "market_key_changed",
-        "message": (
-            f"The market does not propose key {key.display_id} any more; reload the page and compare "
-            "the fingerprint again."
-        ),
-    }
+    [error] = response.json()["errors"]
+    assert (error["code"], error["detail"]) == (
+        "market_key_changed",
+        f"The market does not propose key {key.display_id} any more; reload the page and compare "
+        "the fingerprint again.",
+    )
     assert list(MarketSourceKey.objects.filter(status="pinned").values_list("public_key", flat=True)) == [
         market_key.public_key.to_text()
     ]
@@ -752,8 +748,8 @@ def test_confirming_past_the_most_keys_the_check_reads_is_refused(superadmin_cli
     response = _confirm(superadmin_client, source_id, new_key.public_key.to_text())
 
     assert response.status_code == 409
-    assert response.json()["code"] == "market_key_changed"
-    assert response.json()["message"] == (
+    assert response.json()["errors"][0]["code"] == "market_key_changed"
+    assert response.json()["errors"][0]["detail"] == (
         f"Key {new_key.public_key.display_id} was not confirmed: this source already pins 32 keys, the most "
         "EpicStaff checks a market with. Remove the source and add it again."
     )
@@ -971,7 +967,7 @@ def test_an_org_admin_is_refused(client_as, admin_acme, acme, gated_source, mark
     response = getattr(client, method)(_route(url, gated_source), REFUSED_BODY, format="json")
 
     assert response.status_code == 403
-    assert response.json()["code"] == "permission_denied"
+    assert response.json()["errors"][0]["code"] == "permission_denied"
     assert _untouched(gated_source)
     assert len(market_server.requests) == requests_before
 
@@ -984,7 +980,7 @@ def test_a_member_is_refused(client_as, member_only, acme, gated_source, market_
     response = getattr(client, method)(_route(url, gated_source), REFUSED_BODY, format="json")
 
     assert response.status_code == 403
-    assert response.json()["code"] == "permission_denied"
+    assert response.json()["errors"][0]["code"] == "permission_denied"
     assert _untouched(gated_source)
 
 
@@ -1001,7 +997,7 @@ def test_api_keys_are_refused_even_a_superadmin_s(
     response = getattr(client, method)(_route(url, gated_source), REFUSED_BODY, format="json")
 
     assert response.status_code == 403
-    assert response.json()["code"] == "permission_denied"
+    assert response.json()["errors"][0]["code"] == "permission_denied"
     assert _untouched(gated_source)
     assert len(market_server.requests) == requests_before
 
@@ -1022,7 +1018,7 @@ def test_anonymous_callers_must_log_in(anonymous_client, method, url):
     response = getattr(anonymous_client, method)(url, format="json")
 
     assert response.status_code == 401
-    assert response.json()["code"] == "not_authenticated"
+    assert response.json()["errors"][0]["code"] == "not_authenticated"
 
 
 @pytest.mark.parametrize("url", [SOURCES_URL, PREVIEW_URL, STORE_URL])

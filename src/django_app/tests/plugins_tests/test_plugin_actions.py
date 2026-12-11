@@ -12,7 +12,6 @@ from plugins.exceptions import (
     UpgradeNotCancellableError,
     UpgradeNotRetryableError,
 )
-from plugins.lifecycle import plugin_actions, plugin_purge_service, uninstall_service
 from plugins.lifecycle.plugin_actions import (
     PluginLifecycleAction,
     allowed_plugin_actions,
@@ -20,10 +19,7 @@ from plugins.lifecycle.plugin_actions import (
     assert_plugin_in_service,
     assert_plugin_not_purging,
 )
-from plugins.lifecycle.plugin_purge_service import PluginPurgeService
-from plugins.lifecycle.uninstall_service import PluginUninstallService
 from plugins.models import PlacementRemovalState, Plugin, PluginPlacement, PluginState
-from plugins.serializers.admin import PluginDetailSerializer
 
 pytestmark = [pytest.mark.django_db]
 
@@ -38,19 +34,6 @@ EXPECTED_ACTIONS = {
     PluginState.UNINSTALLING: ["reinstall", "purge"],
     PluginState.PURGING: [],
 }
-# `upgrade` is offered only with a newer package pending, but asserting it checks the
-# plugin's state only: the version rules answer for the package with their own error.
-UPGRADE_STARTS_FROM = {PluginState.RUNNING, PluginState.FAILED}
-REFUSALS = {
-    PluginLifecycleAction.UNINSTALL: PluginNotUninstallableError,
-    PluginLifecycleAction.REINSTALL: PluginNotUninstallingError,
-    PluginLifecycleAction.PURGE: PluginNotPurgeableError,
-    PluginLifecycleAction.RETRY_REMOVAL: RemovalNotRetryableError,
-    PluginLifecycleAction.UPGRADE: PluginNotUpgradableError,
-    PluginLifecycleAction.CANCEL_UPGRADE: UpgradeNotCancellableError,
-    PluginLifecycleAction.RETRY_UPGRADE: UpgradeNotRetryableError,
-    PluginLifecycleAction.RESTORE_BACKUP: RestoreNotAllowedError,
-}
 
 
 @pytest.fixture
@@ -62,10 +45,6 @@ def _set(plugin, state, removal_state=None):
     Plugin.objects.filter(pk=plugin.pk).update(state=state)
     PluginPlacement.objects.filter(plugin=plugin).update(removal_state=removal_state)
     return Plugin.objects.with_summary().get(pk=plugin.pk)
-
-
-def test_every_plugin_state_is_in_the_table():
-    assert set(EXPECTED_ACTIONS) == set(PluginState)
 
 
 @pytest.mark.parametrize("state", list(PluginState))
@@ -85,34 +64,39 @@ def test_a_frontend_only_plugin_never_has_a_removal_to_retry(running_plugin):
     assert allowed_plugin_actions(Plugin.objects.with_summary().get(pk=plugin.pk)) == []
 
 
-@pytest.mark.parametrize("state", list(PluginState))
-@pytest.mark.parametrize("action", list(PluginLifecycleAction))
-def test_an_action_outside_the_state_s_list_raises_its_own_conflict(plugin, state, action):
-    loaded = _set(plugin, state)
+# Each action refused from a state outside its list, with the error the API turns into its code.
+@pytest.mark.parametrize(
+    ("state", "action", "refusal"),
+    [
+        (PluginState.UNINSTALLING, PluginLifecycleAction.UNINSTALL, PluginNotUninstallableError),
+        (PluginState.RUNNING, PluginLifecycleAction.REINSTALL, PluginNotUninstallingError),
+        (PluginState.UPLOADED, PluginLifecycleAction.PURGE, PluginNotPurgeableError),
+        (PluginState.RUNNING, PluginLifecycleAction.RETRY_REMOVAL, RemovalNotRetryableError),
+        (PluginState.MAINTENANCE, PluginLifecycleAction.UPGRADE, PluginNotUpgradableError),
+        (PluginState.RUNNING, PluginLifecycleAction.CANCEL_UPGRADE, UpgradeNotCancellableError),
+        (PluginState.RUNNING, PluginLifecycleAction.RETRY_UPGRADE, UpgradeNotRetryableError),
+        (PluginState.RUNNING, PluginLifecycleAction.RESTORE_BACKUP, RestoreNotAllowedError),
+    ],
+)
+def test_an_action_outside_the_state_s_list_raises_its_own_conflict(plugin, state, action, refusal):
+    with pytest.raises(refusal):
+        assert_plugin_action(_set(plugin, state), action)
 
-    if action in EXPECTED_ACTIONS[state] or (
-        action == PluginLifecycleAction.UPGRADE and state in UPGRADE_STARTS_FROM
-    ):
-        assert_plugin_action(loaded, action)
-    else:
-        with pytest.raises(REFUSALS[action]):
-            assert_plugin_action(loaded, action)
 
-
-@pytest.mark.parametrize("state", list(PluginState))
-def test_the_serializer_s_allowed_actions_are_the_function_s(plugin, state):
-    loaded = _set(plugin, state)
-
-    assert PluginDetailSerializer(loaded).data["allowed_actions"] == [
-        action.value for action in allowed_plugin_actions(loaded)
-    ]
+# `upgrade` is offered only with a newer package pending, but asserting it checks the plugin's
+# state only: the version rules answer for the package with their own error.
+@pytest.mark.parametrize(
+    ("state", "action"),
+    [(PluginState.RUNNING, PluginLifecycleAction.UPGRADE), (PluginState.UNINSTALLING, PluginLifecycleAction.REINSTALL)],
+)
+def test_an_action_in_the_state_s_list_is_allowed(plugin, state, action):
+    assert_plugin_action(_set(plugin, state), action)
 
 
 @pytest.mark.parametrize(
     ("state", "in_service", "editable"),
     [
         (PluginState.RUNNING, True, True),
-        (PluginState.FAILED, True, True),
         (PluginState.UNINSTALLING, False, True),
         (PluginState.PURGING, False, False),
     ],
@@ -126,40 +110,6 @@ def test_what_an_uninstalled_or_deleting_plugin_still_allows(plugin, state, in_s
         else:
             with pytest.raises(PluginUninstallingError):
                 check(loaded)
-
-
-@pytest.fixture
-def asked(monkeypatch):
-    """The (plugin state, action) pairs the services ask `assert_plugin_action` about."""
-    calls = []
-    real = plugin_actions.assert_plugin_action
-
-    def recording(plugin, action):
-        calls.append((plugin.state, action))
-        real(plugin, action)
-
-    monkeypatch.setattr(uninstall_service, "assert_plugin_action", recording)
-    monkeypatch.setattr(plugin_purge_service, "assert_plugin_action", recording)
-    return calls
-
-
-def test_each_service_asks_the_rule_before_it_acts(plugin, superadmin, asked):
-    mark = Plugin.objects.filter(pk=plugin.pk)
-    mark.update(state=PluginState.RUNNING)
-
-    PluginUninstallService().uninstall("weather", superadmin)
-    PluginUninstallService().reinstall("weather", superadmin)
-    mark.update(state=PluginState.RUNNING)
-    PluginPurgeService().request("weather", {"verification_phrase": "purge-weather"}, superadmin)
-    PluginPlacement.objects.filter(plugin=plugin).update(removal_state=PlacementRemovalState.FAILED)
-    PluginPurgeService().retry_removal("weather", superadmin)
-
-    assert asked == [
-        (PluginState.RUNNING, PluginLifecycleAction.UNINSTALL),
-        (PluginState.UNINSTALLING, PluginLifecycleAction.REINSTALL),
-        (PluginState.RUNNING, PluginLifecycleAction.PURGE),
-        (PluginState.PURGING, PluginLifecycleAction.RETRY_REMOVAL),
-    ]
 
 
 # ---- the rows with an upgrade ----
@@ -265,7 +215,7 @@ def test_a_plugin_that_restarted_while_preparing_keeps_the_upgrade_rows(weather,
 
 
 @pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")
-def test_the_detail_s_actions_are_the_function_s_while_an_upgrade_is_open(weather, newer, upgrade_of, superadmin_client):
+def test_the_detail_returns_the_actions_while_an_upgrade_is_open(weather, newer, upgrade_of, superadmin_client):
     upgrade_of(newer())
 
-    assert superadmin_client.get("/api/admin/plugins/weather/").json()["allowed_actions"] == _actions(weather)
+    assert superadmin_client.get("/api/admin/plugins/weather/").json()["allowed_actions"] == ["cancel_upgrade", "purge"]

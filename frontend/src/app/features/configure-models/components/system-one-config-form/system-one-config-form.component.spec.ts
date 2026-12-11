@@ -270,7 +270,10 @@ describe('SystemOneConfigFormComponent', () => {
 
         fixture.componentInstance.submit();
         http.expectOne('/api/system-one-configs/11/').flush(
-            { status_code: status, code: 'invalid', message: 'custom_name: already exists.' },
+            {
+                type: status >= 500 ? 'server_error' : 'client_error',
+                errors: [{ code: 'invalid', detail: 'already exists.', attr: 'custom_name', context: null }],
+            },
             { status, statusText }
         );
 

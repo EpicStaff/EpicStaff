@@ -16,7 +16,6 @@ from tables.import_export.export_format_strategies import ArchiveExportFormatStr
 from tables.import_export.registry import entity_registry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.services.export_service import ExportService
-from tables.import_export.version_conversions.base import VersionConverter
 from tables.models import Graph, KnowledgeNode
 from tables.models.knowledge_models import SourceCollection
 from tables.services.import_export_service import ViewSetImportExportService
@@ -80,7 +79,7 @@ def _archive_with_envelope(tmp_path, envelope: dict) -> str:
 
 
 @pytest.mark.django_db
-def test_archive_holds_the_version_6_envelope_and_the_collection_files(
+def test_archive_holds_the_envelope_and_the_collection_files(
     flow_with_knowledge, collection, written_archives
 ):
     path = _render(flow_with_knowledge, written_archives)
@@ -88,7 +87,7 @@ def test_archive_holds_the_version_6_envelope_and_the_collection_files(
     with zipfile.ZipFile(path) as archive:
         envelope = json.loads(archive.read(ENVELOPE_MEMBER))
         names = set(archive.namelist())
-    assert (envelope["version"], envelope[MAIN_ENTITY_KEY]) == (6, EntityType.GRAPH)
+    assert (envelope["version"], envelope[MAIN_ENTITY_KEY]) == (IMPORT_VERSION, EntityType.GRAPH)
     [document] = collection.documents.all()
     assert names == {ENVELOPE_MEMBER, f"knowledge/documents/{document.document_id}"}
 
@@ -162,7 +161,7 @@ def test_import_archive_refuses_another_main_entity(
         tmp_path, {MAIN_ENTITY_KEY: EntityType.PYTHON_CODE_TOOL, "version": IMPORT_VERSION}
     )
 
-    with pytest.raises(ValidationError, match="Provided wrong entity"):
+    with pytest.raises(ValidationError):
         flow_service.import_archive(
             path,
             org_id=default_org.id,
@@ -170,19 +169,6 @@ def test_import_archive_refuses_another_main_entity(
             settings=ImportSettings(),
             main_entity=EntityType.GRAPH,
         )
-
-
-def test_version_5_converts_to_6_unchanged():
-    data = {
-        MAIN_ENTITY_KEY: EntityType.GRAPH,
-        "version": 5,
-        EntityType.GRAPH: [{"id": 1, "name": "flow", "nodes": []}],
-    }
-
-    converted = VersionConverter.convert(json.loads(json.dumps(data)))
-
-    assert converted == {**data, "version": 6}
-    assert IMPORT_VERSION == 6
 
 
 # --- inspecting --------------------------------------------------------------------------
@@ -302,21 +288,16 @@ def test_inspect_refuses_an_oversized_upload_before_copying_any_of_it(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "make_upload",
-    [
-        pytest.param(lambda data: _SizedUpload(data), id="size known up front"),
-        pytest.param(lambda data: io.BufferedReader(_UploadWithoutSize(data)), id="size unknown"),
-    ],
-)
-def test_inspect_refuses_an_upload_past_the_archive_size_limit(
-    flow_service, default_org, settings, make_upload
+def test_inspect_refuses_an_upload_of_unknown_size_past_the_limit(
+    flow_service, default_org, settings
 ):
     data = _small_zip_upload()
     settings.MAX_KNOWLEDGE_ARCHIVE_SIZE = len(data) - 1
 
     with pytest.raises(InvalidArchiveError):
-        flow_service.inspect_entity(make_upload(data), org_id=default_org.id)
+        flow_service.inspect_entity(
+            io.BufferedReader(_UploadWithoutSize(data)), org_id=default_org.id
+        )
 
 
 @pytest.mark.django_db

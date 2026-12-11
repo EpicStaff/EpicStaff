@@ -24,7 +24,7 @@ def create_app(
     settings = settings or load_settings()
     configure_logging(settings.CHAT_LOG_LEVEL)
     return Litestar(
-        debug=False,  # Litestar debug logs every 4xx as ERROR and leaks tracebacks; error_handlers logs real 500s
+        debug=False,  # Litestar debug logs every 4xx as ERROR and leaks tracebacks; the error handlers log real 500s
         route_handlers=[
             HealthController,
             InboxStreamController,

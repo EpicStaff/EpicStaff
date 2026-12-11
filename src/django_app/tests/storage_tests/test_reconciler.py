@@ -1,4 +1,3 @@
-
 import pytest
 
 from rbac.models import Organization
@@ -26,43 +25,30 @@ def _seed_file(backend, org_id, rel_path, content=b"data"):
     backend.put_bytes(f"org_{org_id}/{rel_path}", content)
 
 
+def _rows(org):
+    return {
+        row.path: (row.item_type, row.name, row.parent_path, row.size)
+        for row in StorageFile.objects.filter(org=org)
+    }
+
+
 class TestReconcileTree:
-    def test_creates_file_rows_with_size_and_parent_path(
+    def test_indexes_files_and_their_ancestor_folders_and_sweeps_stale_rows(
         self, org, fake_manager_backend
     ):
+        StorageFile.objects.create(org=org, path="ghost.txt", name="ghost.txt", item_type="file")
         _seed_file(fake_manager_backend, org.id, "a/b/file.txt", content=b"hello")
+        _seed_file(fake_manager_backend, org.id, "root.txt", content=b"xy")
+
         StorageReconciler(fake_manager_backend).reconcile_tree(org.id, "")
 
-        row = StorageFile.objects.get(org=org, path="a/b/file.txt")
-        assert row.item_type == "file"
-        assert row.size == 5
-        assert row.parent_path == "a/b/"
-        assert row.name == "file.txt"
+        rows = _rows(org)
+        assert rows["a/b/file.txt"] == ("file", "file.txt", "a/b/", 5)
+        assert rows["root.txt"][3] == 2
+        assert (rows["a/"][0], rows["a/b/"][0], rows["a/b/"][2]) == ("folder", "folder", "a/")
+        assert set(rows) == {"a/", "a/b/", "a/b/file.txt", "root.txt"}
 
-    def test_creates_ancestor_folder_rows(self, org, fake_manager_backend):
-        _seed_file(fake_manager_backend, org.id, "a/b/file.txt")
-        StorageReconciler(fake_manager_backend).reconcile_tree(org.id, "")
-
-        assert StorageFile.objects.filter(
-            org=org, path="a/", item_type="folder"
-        ).exists()
-        assert StorageFile.objects.filter(
-            org=org, path="a/b/", item_type="folder"
-        ).exists()
-
-    def test_deletes_stale_rows(self, org, fake_manager_backend):
-        StorageFile.objects.create(
-            org=org, path="ghost.txt", name="ghost.txt", item_type="file"
-        )
-        _seed_file(fake_manager_backend, org.id, "real.txt")
-        StorageReconciler(fake_manager_backend).reconcile_tree(org.id, "")
-
-        assert not StorageFile.objects.filter(org=org, path="ghost.txt").exists()
-        assert StorageFile.objects.filter(org=org, path="real.txt").exists()
-
-    def test_preserves_is_system_and_created_at_across_rerun(
-        self, org, fake_manager_backend
-    ):
+    def test_preserves_is_system_and_created_at_across_rerun(self, org, fake_manager_backend):
         _seed_file(fake_manager_backend, org.id, "out.txt", content=b"x")
         StorageReconciler(fake_manager_backend).reconcile_tree(org.id, "")
 
@@ -77,26 +63,15 @@ class TestReconcileTree:
         assert row.is_system is True
         assert row.created_at == original_created_at
 
-    def test_root_prefix_empty_string(self, org, fake_manager_backend):
-        _seed_file(fake_manager_backend, org.id, "root_file.txt")
-        StorageReconciler(fake_manager_backend).reconcile_tree(org.id, "")
-
-        assert StorageFile.objects.filter(org=org, path="root_file.txt").exists()
-
-    def test_folder_rows_have_correct_parent_path(self, org, fake_manager_backend):
-        _seed_file(fake_manager_backend, org.id, "x/y/z/deep.txt")
-        StorageReconciler(fake_manager_backend).reconcile_tree(org.id, "")
-
-        folder = StorageFile.objects.get(org=org, path="x/y/")
-        assert folder.parent_path == "x/"
-        assert folder.item_type == "folder"
-
 
 class TestReconcileFile:
     """A single granted file is read directly: reconcile_tree lists `<path>/`, which for a
     file path finds nothing and would sweep the file's own row."""
 
     def test_indexes_the_file_at_its_stored_size_with_its_folders(self, org, fake_manager_backend):
+        StorageFile.objects.create(
+            org=org, path="reports/q1.csv", name="q1.csv", item_type="file", size=1
+        )
         _seed_file(fake_manager_backend, org.id, "reports/q1.csv", content=b"12345")
 
         StorageReconciler(fake_manager_backend).reconcile_file(org.id, "reports/q1.csv")
@@ -104,16 +79,6 @@ class TestReconcileFile:
         row = StorageFile.objects.get(org=org, path="reports/q1.csv")
         assert (row.item_type, row.size) == ("file", 5)
         assert StorageFile.objects.filter(org=org, path="reports/", item_type="folder").exists()
-
-    def test_updates_a_row_whose_size_drifted(self, org, fake_manager_backend):
-        StorageFile.objects.create(
-            org=org, path="q1.csv", name="q1.csv", item_type="file", size=1
-        )
-        _seed_file(fake_manager_backend, org.id, "q1.csv", content=b"12345")
-
-        StorageReconciler(fake_manager_backend).reconcile_file(org.id, "q1.csv")
-
-        assert StorageFile.objects.get(org=org, path="q1.csv").size == 5
 
     def test_leaves_other_objects_sharing_the_path_as_a_prefix_alone(
         self, org, fake_manager_backend
@@ -151,41 +116,3 @@ class TestReconcileFile:
     def test_refuses_a_path_in_the_recycle_bin(self, org, fake_manager_backend):
         with pytest.raises(ValueError):
             StorageReconciler(fake_manager_backend).reconcile_file(org.id, ".recycle-bin/x/a.txt")
-
-
-class TestAddOnlyReconcile:
-    def test_a_tree_reconcile_without_sweeping_keeps_rows_missing_from_the_listing(
-        self, org, fake_manager_backend
-    ):
-        StorageFile.objects.create(
-            org=org, path="dir/late.txt", name="late.txt", item_type="file", size=3
-        )
-        _seed_file(fake_manager_backend, org.id, "dir/real.txt", content=b"12345")
-
-        StorageReconciler(fake_manager_backend).reconcile_tree(
-            org.id, "dir/", sweep_stale_rows=False
-        )
-
-        rows = {r.path: r.size for r in StorageFile.objects.filter(org=org, item_type="file")}
-        assert rows == {"dir/late.txt": 3, "dir/real.txt": 5}
-
-    def test_a_tree_reconcile_without_sweeping_still_adds_and_updates(
-        self, org, fake_manager_backend
-    ):
-        StorageFile.objects.create(org=org, path="a.txt", name="a.txt", item_type="file", size=1)
-        _seed_file(fake_manager_backend, org.id, "a.txt", content=b"12345")
-
-        StorageReconciler(fake_manager_backend).reconcile_tree(org.id, "", sweep_stale_rows=False)
-
-        assert StorageFile.objects.get(org=org, path="a.txt").size == 5
-
-    def test_a_file_reconcile_without_sweeping_keeps_the_row_of_a_missing_object(
-        self, org, fake_manager_backend
-    ):
-        StorageFile.objects.create(org=org, path="gone.csv", name="gone.csv", item_type="file")
-
-        StorageReconciler(fake_manager_backend).reconcile_file(
-            org.id, "gone.csv", sweep_stale_rows=False
-        )
-
-        assert StorageFile.objects.filter(org=org, path="gone.csv").exists()

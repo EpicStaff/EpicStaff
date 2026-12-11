@@ -2,6 +2,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
 
 from tables.serializers.serializers import RunPythonCodeSerializer
+from tables.swagger_schemas.common_schemas import error_example
 
 RUN_PYTHON_CODE_POST = {
     "summary": "Run Python Code",
@@ -52,20 +53,16 @@ RUN_PYTHON_CODE_POST = {
             examples=[
                 OpenApiExample(
                     "Both or neither given",
-                    value={
-                        "code": "invalid",
-                        "message": "Provide exactly one of `target` or `python_code_id`.",
-                        "status_code": 400,
-                    },
+                    value=error_example(
+                        "invalid", "Provide exactly one of `target` or `python_code_id`."
+                    ),
                     response_only=True,
                 ),
                 OpenApiExample(
                     "Target not found",
-                    value={
-                        "code": "invalid",
-                        "message": 'target: Invalid pk "42" - object does not exist.',
-                        "status_code": 400,
-                    },
+                    value=error_example(
+                        "invalid", 'target: Invalid pk "42" - object does not exist.'
+                    ),
                     response_only=True,
                 ),
             ],

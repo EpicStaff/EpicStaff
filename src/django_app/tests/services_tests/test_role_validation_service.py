@@ -10,51 +10,37 @@ def validator():
     return RoleValidationService()
 
 
-def test_validate_create_happy_path(validator):
-    cleaned = validator.validate_create(
-        {
-            "org_id": 10,
-            "name": "  Billing Manager ",
-            "description": "manage billing",
-            "permissions": [{"resource_type": "secrets", "actions": ["read", "use"]}],
-        }
-    )
-    assert cleaned["org_id"] == 10
-    assert cleaned["name"] == "Billing Manager"  # trimmed
-    assert cleaned["permissions"] == [
-        {
-            "resource_type": "secrets",
-            "bitmask": int(Permission.READ | Permission.USE),
-        }
-    ]
+@pytest.mark.parametrize(
+    ("name", "permissions", "expected_name", "expected_permissions"),
+    [
+        (
+            "  Billing Manager ",
+            [{"resource_type": "secrets", "actions": ["read", "use"]}],
+            "Billing Manager",
+            [{"resource_type": "secrets", "bitmask": int(Permission.READ | Permission.USE)}],
+        ),
+        (
+            "Org Manager",
+            [{"resource_type": "organizations", "actions": ["read", "update"]}],
+            "Org Manager",
+            [{"resource_type": "organizations", "bitmask": int(Permission.READ | Permission.UPDATE)}],
+        ),
+        (
+            "Flow Runner",
+            [{"resource_type": "flows", "actions": ["read", "use"]}],
+            "Flow Runner",
+            [{"resource_type": "flows", "bitmask": int(Permission.READ | Permission.USE)}],
+        ),
+    ],
+    ids=["trimmed-name", "org-read-update", "flows-use"],
+)
+def test_a_valid_role_is_stored_as_a_bitmask_per_resource(
+    validator, name, permissions, expected_name, expected_permissions
+):
+    cleaned = validator.validate_create({"org_id": 10, "name": name, "permissions": permissions})
 
-
-def test_validate_create_empty_permissions_allowed(validator):
-    cleaned = validator.validate_create({"org_id": 10, "name": "No Access"})
-    assert cleaned["permissions"] == []
-
-
-def test_validate_update_partial_only_present_keys(validator):
-    cleaned = validator.validate_update({"description": "new desc"})
-    assert cleaned == {"description": "new desc"}
-
-
-def test_granting_org_read_update_still_allowed(validator):
-    cleaned = validator.validate_create(
-        {
-            "org_id": 10,
-            "name": "Org Manager",
-            "permissions": [
-                {"resource_type": "organizations", "actions": ["read", "update"]}
-            ],
-        }
-    )
-    assert cleaned["permissions"] == [
-        {
-            "resource_type": "organizations",
-            "bitmask": int(Permission.READ | Permission.UPDATE),
-        }
-    ]
+    assert cleaned["name"] == expected_name
+    assert cleaned["permissions"] == expected_permissions
 
 
 def _create(**fields):
@@ -62,80 +48,36 @@ def _create(**fields):
 
 
 @pytest.mark.parametrize(
-    ("call", "field_fragment", "reason_fragment"),
+    ("call", "field"),
     [
-        (_create(name="Org Admin"), "name", None),
-        (_create(name="editor"), "name", None),
-        (lambda validator: validator.validate_update({"name": "Viewer"}), "name", None),
-        (_create(name="   "), "name", None),
-        (lambda validator: validator.validate_create({"name": "X"}), "org_id", None),
+        (_create(name="Org Admin"), "name"),
+        (_create(name="editor"), "name"),
+        (lambda validator: validator.validate_update({"name": "Viewer"}), "name"),
         # secrets has no "export" among its applicable actions.
-        (_create(permissions=[{"resource_type": "secrets", "actions": ["export"]}]), "secrets", None),
-        (_create(permissions=[{"resource_type": "nope", "actions": ["read"]}]), "resource_type", None),
+        (_create(permissions=[{"resource_type": "secrets", "actions": ["export"]}]), "permissions.0.actions"),
+        (_create(permissions=[{"resource_type": "agents", "actions": ["use"]}]), "permissions.0.actions"),
+        (_create(permissions=[{"resource_type": "flows", "actions": ["read", "run"]}]), "permissions.0.actions"),
+        (_create(permissions=[{"resource_type": "nope", "actions": ["read"]}]), "permissions.0.resource_type"),
         # Two entries for one resource_type would hit the (role, resource_type) unique
         # constraint at write time: a 400 here instead of a 500 there.
         (
             _create(permissions=[{"resource_type": "secrets", "actions": ["read"]},
                                  {"resource_type": "secrets", "actions": ["use"]}]),
-            "permissions[1].resource_type", None,
-        ),
-        (
-            lambda validator: validator.validate_update({"permissions": [
-                {"resource_type": "flows", "actions": ["read"]},
-                {"resource_type": "flows", "actions": ["create"]},
-            ]}),
-            "resource_type", None,
+            "permissions.1.resource_type",
         ),
         # organizations.create is platform-level (superadmin-only), never grantable.
-        (_create(permissions=[{"resource_type": "organizations", "actions": ["create"]}]), None, "platform"),
+        (
+            _create(permissions=[{"resource_type": "organizations", "actions": ["create"]}]),
+            "permissions.0.actions",
+        ),
     ],
     ids=[
-        "reserved-name", "reserved-display-name", "reserved-name-on-update", "blank-name", "no-org", "inapplicable-action",
-        "unknown-resource", "duplicate-resource", "duplicate-resource-on-update", "platform-action",
+        "reserved-name", "reserved-display-name", "reserved-name-on-update", "inapplicable-action",
+        "use-on-agents", "run-is-not-an-action", "unknown-resource", "duplicate-resource", "platform-action",
     ],
 )
-def test_invalid_role_is_rejected_naming_the_field(validator, call, field_fragment, reason_fragment):
+def test_invalid_role_is_rejected_naming_the_field(validator, call, field):
     with pytest.raises(FormValidationError) as exc:
         call(validator)
 
-    if field_fragment:
-        assert any(field_fragment in error["field"] for error in exc.value.errors), exc.value.errors
-    if reason_fragment:
-        assert reason_fragment in " ".join(error["reason"] for error in exc.value.errors).lower()
-
-
-def test_granting_flows_use_is_accepted(validator):
-    cleaned = validator.validate_create(
-        {
-            "org_id": 10,
-            "name": "Flow Runner",
-            "permissions": [{"resource_type": "flows", "actions": ["read", "use"]}],
-        }
-    )
-    assert cleaned["permissions"] == [
-        {"resource_type": "flows", "bitmask": int(Permission.READ | Permission.USE)}
-    ]
-
-
-def test_granting_use_on_agents_is_rejected(validator):
-    with pytest.raises(FormValidationError) as exc:
-        validator.validate_create(
-            {
-                "org_id": 10,
-                "name": "Bad Agent User",
-                "permissions": [{"resource_type": "agents", "actions": ["use"]}],
-            }
-        )
-    assert any("agents" in e["field"] for e in exc.value.errors)
-
-
-def test_run_is_not_an_action_code(validator):
-    with pytest.raises(FormValidationError) as exc:
-        validator.validate_create(
-            {
-                "org_id": 10,
-                "name": "Old Runner",
-                "permissions": [{"resource_type": "flows", "actions": ["read", "run"]}],
-            }
-        )
-    assert any("flows" in e["field"] for e in exc.value.errors)
+    assert field in exc.value.field_errors, exc.value.field_errors

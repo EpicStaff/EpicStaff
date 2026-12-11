@@ -13,11 +13,11 @@ import asyncio
 
 import pytest
 from common.contracts import ExecutionJobMessage
+from common.failure_codes import SandboxFailureCode
 from litestar import status_codes
 
 from manager.presentation.rest.worker_controller import WorkerController
 
-from manager.application.worker_loss import WORKER_LOST_MESSAGE
 from manager.presentation.rest import worker_controller
 
 AUTH = {"Authorization": "Bearer internal-test-token"}
@@ -98,9 +98,8 @@ def test_a_pull_under_a_new_boot_id_fails_the_old_runs_jobs(client, registry, fa
     assert response.status_code == status_codes.HTTP_204_NO_CONTENT
     failure = failure_sink.failures[0]
     assert failure.execution_id == "exec-old"
-    assert failure.message == WORKER_LOST_MESSAGE
     assert failure.session_id == 5
-    assert failure.not_run_reason == "worker_lost"
+    assert failure.failure is SandboxFailureCode.WORKER_LOST
     assert failure.reply_to_crew_channel is True
 
 
@@ -229,9 +228,8 @@ def test_a_heartbeat_missing_an_old_assignment_fails_it_as_lost(
     assert response.status_code == status_codes.HTTP_204_NO_CONTENT
     failure = failure_sink.failures[0]
     assert failure.execution_id == "exec-lost"
-    assert failure.message == WORKER_LOST_MESSAGE
     assert failure.session_id == 5
-    assert failure.not_run_reason == "worker_lost"
+    assert failure.failure is SandboxFailureCode.WORKER_LOST
     assert failure.reply_to_crew_channel is True
 
 

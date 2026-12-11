@@ -9,7 +9,7 @@ import {
     LoadingSpinnerComponent,
     SchemaFieldComponent,
 } from '@shared/components';
-import { JsonSchemaProperty, SchemaWidget } from '@shared/models';
+import { ApiErrorDetail, JsonSchemaProperty, SchemaWidget } from '@shared/models';
 import { catchError, finalize, merge, of, switchMap, tap } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
@@ -19,7 +19,7 @@ import {
     PluginSettingState,
     PluginSettingType,
 } from '../../models/plugin-backend.model';
-import { PluginErrorItem, PluginErrorView } from '../../models/plugin-error.model';
+import { PluginErrorView } from '../../models/plugin-error.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
 import { parsePluginInteger, PluginSettingControlValue } from '../../utils/plugin-setting-value.util';
@@ -44,7 +44,7 @@ const SETTING_WIDGETS: Record<Exclude<PluginSettingType, 'secret'>, SchemaWidget
     enum: 'select',
 };
 
-/** `values.<key>` in an `errors[]` item's `loc`. */
+/** `values.<key>` in an error item's `attr`. */
 const SETTING_LOC_PREFIX = 'values.';
 
 /**
@@ -115,8 +115,8 @@ export class PluginSettingsFormComponent {
         return response.missing_required.map((key) => labels.get(key) ?? key);
     });
     /** Problems of a refused save that belong to no field. */
-    protected readonly otherErrorItems = computed<PluginErrorItem[]>(
-        () => this.saveError()?.items.filter((item) => !item.loc.startsWith(SETTING_LOC_PREFIX)) ?? []
+    protected readonly otherErrorItems = computed<ApiErrorDetail[]>(
+        () => this.saveError()?.items.filter((item) => !item.attr?.startsWith(SETTING_LOC_PREFIX)) ?? []
     );
     /** Each setting as the shared field control reads it; secrets have none. */
     protected readonly settingProperties = computed<Readonly<Record<string, JsonSchemaProperty>>>(() => {
@@ -356,12 +356,12 @@ function toStoredValue(setting: PluginSettingState, current: SettingControlValue
     return current;
 }
 
-function fieldErrorsOf(items: PluginErrorItem[]): Record<string, string> {
+function fieldErrorsOf(items: ApiErrorDetail[]): Record<string, string> {
     const errors: Record<string, string> = {};
     for (const item of items) {
-        if (!item.loc.startsWith(SETTING_LOC_PREFIX)) continue;
-        const key = item.loc.slice(SETTING_LOC_PREFIX.length);
-        errors[key] = errors[key] ? `${errors[key]} ${item.message}` : item.message;
+        if (!item.attr?.startsWith(SETTING_LOC_PREFIX)) continue;
+        const key = item.attr.slice(SETTING_LOC_PREFIX.length);
+        errors[key] = errors[key] ? `${errors[key]} ${item.detail}` : item.detail;
     }
     return errors;
 }

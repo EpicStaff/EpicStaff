@@ -1,16 +1,15 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { LlmConfigStorageService } from '@shared/services';
-import { catchError, EMPTY, forkJoin } from 'rxjs';
+import { UpdateDefaultModelsRequest } from '@shared/models';
+import { DefaultModelsStorageService } from '@shared/services';
+import { catchError, EMPTY } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
-import { DEFAULT_LLMS_SECTIONS } from '../../constants/default-llms-sections.constant';
+import { DEFAULT_LLMS_CARDS } from '../../constants/default-llms-cards.constant';
 import { DefaultLlmsCard } from '../../interfaces/default-llms-card.interface';
-import { UpdateDefaultModelsRequest } from '../../models/default-models.model';
-import { DefaultModelsStorageService } from '../../services/default-models-storage.service';
 import { DefaultLlmsCardComponent } from '../default-llms-card/default-llms-card.component';
 
-/** The body of the AI Models page's Default Models section: the role cards, grouped ("For Agents"). */
+/** The body of the AI Models page's Default Models section: one grid of the role cards. */
 @Component({
     selector: 'app-default-llms-section',
     imports: [DefaultLlmsCardComponent],
@@ -19,18 +18,15 @@ import { DefaultLlmsCardComponent } from '../default-llms-card/default-llms-card
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DefaultLlmsSectionComponent implements OnInit {
-    private readonly llmConfigStorageService = inject(LlmConfigStorageService);
     private readonly defaultModelsStorageService = inject(DefaultModelsStorageService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly toast = inject(ToastService);
 
-    public readonly sections = DEFAULT_LLMS_SECTIONS;
+    public readonly cards = DEFAULT_LLMS_CARDS;
     public readonly defaultModels = this.defaultModelsStorageService.defaultModels;
 
     ngOnInit(): void {
-        forkJoin([this.llmConfigStorageService.getAllConfigs(), this.defaultModelsStorageService.loadDefaultModels()])
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe();
+        this.defaultModelsStorageService.loadDefaultModels().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
     }
 
     public getSelectedConfigId(card: DefaultLlmsCard): number | null {
@@ -58,10 +54,6 @@ export class DefaultLlmsSectionComponent implements OnInit {
     }
 
     private findCardField(cardId: string): string | null {
-        for (const section of this.sections) {
-            const card = section.cards.find((c) => c.id === cardId);
-            if (card) return card.field;
-        }
-        return null;
+        return this.cards.find((card) => card.id === cardId)?.field ?? null;
     }
 }

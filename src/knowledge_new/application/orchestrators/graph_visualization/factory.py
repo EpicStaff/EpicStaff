@@ -54,7 +54,7 @@ def build_graph_visualization(
         UnsupportedError: If no visualization orchestrator is registered for `strategy`.
     """
     if strategy not in _VISUALIZATION_STRATEGIES:
-        raise UnsupportedError("visualization strategy", strategy)
+        raise UnsupportedError(that="visualization strategy", got=strategy)
     return _VISUALIZATION_STRATEGIES[strategy](uow)
 
 
@@ -67,7 +67,7 @@ def build_entity_detail(
         UnsupportedError: If no entity detail orchestrator is registered for `strategy`.
     """
     if strategy not in _ENTITY_DETAIL_STRATEGIES:
-        raise UnsupportedError("entity detail strategy", strategy)
+        raise UnsupportedError(that="entity detail strategy", got=strategy)
     return _ENTITY_DETAIL_STRATEGIES[strategy](uow)
 
 
@@ -80,5 +80,5 @@ def build_relationship_detail(
         UnsupportedError: If no relationship detail orchestrator is registered for `strategy`.
     """
     if strategy not in _RELATIONSHIP_DETAIL_STRATEGIES:
-        raise UnsupportedError("relationship detail strategy", strategy)
+        raise UnsupportedError(that="relationship detail strategy", got=strategy)
     return _RELATIONSHIP_DETAIL_STRATEGIES[strategy](uow)

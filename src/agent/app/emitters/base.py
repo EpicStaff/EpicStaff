@@ -17,10 +17,15 @@ Hooks mirror the lifecycle of a single ``AgentLoop`` execution:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 from app.llm.client import LLMChunk
-from shared.models.agent_service import AgentRequest, LoopResult, ToolResult
+from shared.models.agent_service import AgentRequest, ToolResult
 from shared.models.ai_providers import LLMData
+
+if TYPE_CHECKING:
+    # Annotation only: app.loop imports the emitters, so a runtime import would be circular.
+    from app.loop.result import LoopResult
 
 
 class Emitter(ABC):

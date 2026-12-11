@@ -177,246 +177,89 @@ def node_graph_seeded_db(rich_seeded_db, default_org, mcp_tool):
 
 
 @pytest.mark.django_db
-class TestAgentTaskNodeRoundTrip:
-    """
-    Exporting a Graph pulls in its AgentNode/TaskNode data inline; importing
-    recreates both nodes, remaps their agent_definition and surface_list,
-    rebuilds the inline surfaces with their tool rows (and modes), rebuilds
-    the AgentNodeTask children with their context_tasks dependency, and never
-    touches storage or knowledge relations.
-    """
+def test_agent_and_task_nodes_round_trip_into_the_same_org(
+    node_graph_seeded_db, export_service, import_service, default_org
+):
+    """Importing recreates both nodes, reuses the org's AgentDefinition, remaps the
+    surface_list, rebuilds inline surfaces with their tool modes and the AgentNodeTask
+    children with their context_tasks; storage items stay behind while knowledge rows
+    relink to the same org's collections."""
+    graph = node_graph_seeded_db["graph"]
+    agent_definition = node_graph_seeded_db["agent_definition"]
+    agent_definition_count_before = AgentDefinition.objects.count()
+    storage_counts_before = (
+        AgentInlineSurfaceStorageItem.objects.count(),
+        InlineSurfaceStorageItem.objects.count(),
+    )
+    knowledge_counts_before = (
+        AgentInlineSurfaceKnowledge.objects.count(),
+        InlineSurfaceKnowledge.objects.count(),
+    )
 
-    def test_nodes_recreated(
-        self, node_graph_seeded_db, export_service, import_service, default_org
-    ):
-        graph = node_graph_seeded_db["graph"]
+    export_data = export_service.export_entities(
+        EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
+    ).data
+    id_mapper, _ = import_service.import_data(export_data, EntityType.GRAPH, org_id=default_org.id)
 
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-        id_mapper, _ = import_service.import_data(
-            export_data, EntityType.GRAPH, org_id=default_org.id
-        )
+    new_graph = Graph.objects.get(id=id_mapper.get_new_ids(EntityType.GRAPH)[0])
+    new_agent_node = new_graph.agent_node_list.get()
+    new_task_node = new_graph.task_node_list.get()
 
-        new_graph_id = id_mapper.get_new_ids(EntityType.GRAPH)[0]
-        new_graph = Graph.objects.get(id=new_graph_id)
+    assert new_agent_node.agent_definition_id == agent_definition.id
+    assert AgentDefinition.objects.count() == agent_definition_count_before
 
-        assert new_graph.agent_node_list.count() == 1
-        assert new_graph.task_node_list.count() == 1
+    [new_surface] = new_agent_node.surface_list.all()
+    assert new_surface.id in id_mapper.get_new_ids(EntityType.SURFACE)
 
-    def test_agent_definition_reused_on_import_into_same_org(
-        self, node_graph_seeded_db, export_service, import_service, default_org
-    ):
-        graph = node_graph_seeded_db["graph"]
-        agent_definition = node_graph_seeded_db["agent_definition"]
-        agent_definition_count_before_import = AgentDefinition.objects.count()
+    agent_inline_surface = new_agent_node.inline_surface
+    assert agent_inline_surface.python_tools.get().mode == ToolMode.DENY
+    assert agent_inline_surface.mcp_tools.get().mode == ToolMode.ALLOW
+    assert new_task_node.inline_surface.python_tools.get().mode == ToolMode.ALLOW
 
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-        id_mapper, _ = import_service.import_data(
-            export_data, EntityType.GRAPH, org_id=default_org.id
-        )
+    new_task1, new_task2 = new_agent_node.tasks.order_by("order")
+    assert (new_task1.name, new_task1.order) == ("task1", 1)
+    assert (new_task2.name, new_task2.order) == ("task2", 2)
+    assert [task.name for task in new_task2.context_tasks.all()] == ["task1"]
 
-        new_graph_id = id_mapper.get_new_ids(EntityType.GRAPH)[0]
-        new_graph = Graph.objects.get(id=new_graph_id)
-        new_agent_node = new_graph.agent_node_list.get()
-
-        # Importing into the same org dedups the AgentDefinition instead of
-        # creating a duplicate row.
-        assert new_agent_node.agent_definition_id == agent_definition.id
-        assert (
-            id_mapper.was_created(EntityType.AGENT_DEFINITION, agent_definition.id)
-            is False
-        )
-        assert agent_definition.id in id_mapper.get_reused_ids(
-            EntityType.AGENT_DEFINITION
-        )
-        assert AgentDefinition.objects.count() == agent_definition_count_before_import
-
-    def test_surface_list_remapped(
-        self, node_graph_seeded_db, export_service, import_service, default_org
-    ):
-        graph = node_graph_seeded_db["graph"]
-
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-        id_mapper, _ = import_service.import_data(
-            export_data, EntityType.GRAPH, org_id=default_org.id
-        )
-
-        new_graph_id = id_mapper.get_new_ids(EntityType.GRAPH)[0]
-        new_graph = Graph.objects.get(id=new_graph_id)
-        new_agent_node = new_graph.agent_node_list.get()
-
-        assert new_agent_node.surface_list.count() == 1
-        new_surface = new_agent_node.surface_list.get()
-        assert new_surface.id in id_mapper.get_new_ids(EntityType.SURFACE)
-
-    def test_inline_surface_tools_and_modes_preserved(
-        self, node_graph_seeded_db, export_service, import_service, default_org
-    ):
-        graph = node_graph_seeded_db["graph"]
-
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-        id_mapper, _ = import_service.import_data(
-            export_data, EntityType.GRAPH, org_id=default_org.id
-        )
-
-        new_graph_id = id_mapper.get_new_ids(EntityType.GRAPH)[0]
-        new_graph = Graph.objects.get(id=new_graph_id)
-        new_agent_node = new_graph.agent_node_list.get()
-        new_task_node = new_graph.task_node_list.get()
-
-        new_agent_inline_surface = new_agent_node.inline_surface
-        assert new_agent_inline_surface is not None
-
-        new_agent_python_tool = new_agent_inline_surface.python_tools.get()
-        assert new_agent_python_tool.mode == ToolMode.DENY
-
-        new_agent_mcp_tool = new_agent_inline_surface.mcp_tools.get()
-        assert new_agent_mcp_tool.mode == ToolMode.ALLOW
-
-        new_task_inline_surface = new_task_node.inline_surface
-        assert new_task_inline_surface is not None
-
-        new_task_python_tool = new_task_inline_surface.python_tools.get()
-        assert new_task_python_tool.mode == ToolMode.ALLOW
-
-    def test_agent_node_tasks_and_context_tasks_recreated(
-        self, node_graph_seeded_db, export_service, import_service, default_org
-    ):
-        graph = node_graph_seeded_db["graph"]
-
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-        id_mapper, _ = import_service.import_data(
-            export_data, EntityType.GRAPH, org_id=default_org.id
-        )
-
-        new_graph_id = id_mapper.get_new_ids(EntityType.GRAPH)[0]
-        new_graph = Graph.objects.get(id=new_graph_id)
-        new_agent_node = new_graph.agent_node_list.get()
-
-        new_tasks = list(new_agent_node.tasks.order_by("order"))
-        assert len(new_tasks) == 2
-
-        new_task1, new_task2 = new_tasks
-        assert new_task1.name == "task1"
-        assert new_task1.order == 1
-        assert new_task2.name == "task2"
-        assert new_task2.order == 2
-
-        context_task_names = {task.name for task in new_task2.context_tasks.all()}
-        assert context_task_names == {"task1"}
-
-    def test_storage_stays_behind_and_knowledge_relinks_in_the_same_org(
-        self, node_graph_seeded_db, export_service, import_service, default_org
-    ):
-        """
-        The fixture seeds one storage item and one knowledge row on each of
-        the AgentInlineSurface and InlineSurface. Storage items never travel,
-        so their counts stay at the fixture's. A knowledge row points at a
-        collection of the importing org, so the new nodes get one each.
-        """
-        graph = node_graph_seeded_db["graph"]
-
-        agent_inline_storage_count_before = (
-            AgentInlineSurfaceStorageItem.objects.count()
-        )
-        agent_inline_knowledge_count_before = (
-            AgentInlineSurfaceKnowledge.objects.count()
-        )
-        task_inline_storage_count_before = InlineSurfaceStorageItem.objects.count()
-        task_inline_knowledge_count_before = InlineSurfaceKnowledge.objects.count()
-
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-        import_service.import_data(export_data, EntityType.GRAPH, org_id=default_org.id)
-
-        assert (
-            AgentInlineSurfaceStorageItem.objects.count()
-            == agent_inline_storage_count_before
-        )
-        assert (
-            AgentInlineSurfaceKnowledge.objects.count()
-            == agent_inline_knowledge_count_before + 1
-        )
-        assert (
-            InlineSurfaceStorageItem.objects.count() == task_inline_storage_count_before
-        )
-        assert (
-            InlineSurfaceKnowledge.objects.count() == task_inline_knowledge_count_before + 1
-        )
+    assert (
+        AgentInlineSurfaceStorageItem.objects.count(),
+        InlineSurfaceStorageItem.objects.count(),
+    ) == storage_counts_before
+    assert (
+        AgentInlineSurfaceKnowledge.objects.count(),
+        InlineSurfaceKnowledge.objects.count(),
+    ) == (knowledge_counts_before[0] + 1, knowledge_counts_before[1] + 1)
 
 
 @pytest.mark.django_db
-class TestGraphImportSurvivesRenamedDefaultOrg:
-    """
-    Regression test for the 500 (`Organization.DoesNotExist`) raised when
-    importing a Graph containing an AgentNode/TaskNode: SurfaceStrategy and
-    AgentDefinitionStrategy resolved the default org via an exact-name
-    `Organization.objects.get(name=DEFAULT_ORGANIZATION_NAME)` lookup, which
-    misses as soon as the org is renamed. The strategies must resolve the
-    active `org_id` passed to the import instead.
-    """
+def test_import_stamps_agent_definition_and_surface_with_the_active_org_when_default_is_renamed(
+    node_graph_seeded_db, export_service, import_service, default_org
+):
+    """The strategies once looked the default org up by its name, so a renamed default
+    org made every import of an agent or task node fail with a 500."""
+    graph = node_graph_seeded_db["graph"]
+    default_org.name = "Renamed Default Org"
+    default_org.is_default = True
+    default_org.save(update_fields=["name", "is_default"])
+    active_org = Organization.objects.create(name="Active Org")
 
-    def test_import_succeeds_when_default_org_is_renamed(
-        self, node_graph_seeded_db, export_service, import_service, default_org
-    ):
-        graph = node_graph_seeded_db["graph"]
+    export_data = export_service.export_entities(
+        EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
+    ).data
+    id_mapper, _ = import_service.import_data(export_data, EntityType.GRAPH, org_id=active_org.id)
 
-        default_org.name = "Renamed Default Org"
-        default_org.is_default = True
-        default_org.save(update_fields=["name", "is_default"])
-
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-
-        id_mapper, _ = import_service.import_data(
-            export_data, EntityType.GRAPH, org_id=default_org.id
+    new_graph = Graph.objects.get(id=id_mapper.get_new_ids(EntityType.GRAPH)[0])
+    assert new_graph.agent_node_list.count() == 1
+    assert new_graph.task_node_list.count() == 1
+    new_agent_definition_ids = id_mapper.get_new_ids(EntityType.AGENT_DEFINITION)
+    new_surface_ids = id_mapper.get_new_ids(EntityType.SURFACE)
+    assert new_agent_definition_ids
+    assert new_surface_ids
+    assert set(
+        AgentDefinition.objects.filter(id__in=new_agent_definition_ids).values_list(
+            "org_id", flat=True
         )
-
-        new_graph_id = id_mapper.get_new_ids(EntityType.GRAPH)[0]
-        new_graph = Graph.objects.get(id=new_graph_id)
-
-        assert new_graph.agent_node_list.count() == 1
-        assert new_graph.task_node_list.count() == 1
-
-    def test_imported_surface_and_agent_definition_stamped_with_active_org(
-        self, node_graph_seeded_db, export_service, import_service, default_org
-    ):
-        graph = node_graph_seeded_db["graph"]
-
-        default_org.name = "Renamed Default Org"
-        default_org.is_default = True
-        default_org.save(update_fields=["name", "is_default"])
-        active_org = Organization.objects.create(name="Active Org")
-
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-
-        id_mapper, _ = import_service.import_data(
-            export_data, EntityType.GRAPH, org_id=active_org.id
-        )
-
-        new_agent_definition_ids = id_mapper.get_new_ids(EntityType.AGENT_DEFINITION)
-        new_surface_ids = id_mapper.get_new_ids(EntityType.SURFACE)
-
-        assert new_agent_definition_ids
-        assert new_surface_ids
-
-        for agent_definition_id in new_agent_definition_ids:
-            agent_definition = AgentDefinition.objects.get(id=agent_definition_id)
-            assert agent_definition.org_id == active_org.id
-
-        for surface_id in new_surface_ids:
-            surface = Surface.objects.get(id=surface_id)
-            assert surface.org_id == active_org.id
+    ) == {active_org.id}
+    assert set(Surface.objects.filter(id__in=new_surface_ids).values_list("org_id", flat=True)) == {
+        active_org.id
+    }

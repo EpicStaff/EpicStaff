@@ -431,7 +431,9 @@ def scan_service_venv(svc_dir: Path) -> list[dict] | None:
         # `uv pip install --python`, not `python -m pip install`: uv-managed
         # venvs are not seeded with pip by default, so the target venv's own
         # pip module may not exist at all.
-        run(["uv", "pip", "install", "--python", str(py), "pip-licenses"], check=True)
+        # Pinned so a new release cannot change the scan's JSON shape:
+        # pip-licenses 6 turned "Author" from a string into a list.
+        run(["uv", "pip", "install", "--python", str(py), "pip-licenses==5.5.5"], check=True)
     except subprocess.CalledProcessError as exc:
         log(f"  pip-licenses install failed for {svc_dir.name}: {exc.stderr.strip()[:300]}")
         return None

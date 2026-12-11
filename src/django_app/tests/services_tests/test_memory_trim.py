@@ -1,4 +1,3 @@
-import sys
 import threading
 
 import fakeredis
@@ -91,11 +90,6 @@ def test_disabled_trim_starts_nothing(started_trim_threads, settings, monkeypatc
     memory_trim.start_periodic_malloc_trim()
 
     assert started_trim_threads() == set()
-
-
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
-def test_read_rss_mb_reports_this_process():
-    assert memory_trim.read_rss_mb() > 0
 
 
 def test_redis_listener_starts_the_trim_thread(started_trim_threads, monkeypatch):

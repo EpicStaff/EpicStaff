@@ -28,8 +28,10 @@
     </div>
 
     <div class="subheader">
-        <div class="control">
-            <label class="label">Organization Name <span class="required">*</span></label>
+        <div class="organization-name">
+            <label class="label organization-name__label text-body">
+                Organization Name <span class="required">*</span>
+            </label>
 
             <!-- The dialog opens with the focus here, its first field. -->
             <app-custom-input
@@ -39,85 +41,167 @@
                 ariaLabel="Organization Name"
                 [formControl]="orgNameControl"
             />
+
+            <app-validation-errors [control]="orgNameControl" />
         </div>
 
-        <app-validation-errors [control]="orgNameControl" />
+        <div class="additional-settings__section">
+            <button
+                type="button"
+                class="additional-settings__toggle text-body"
+                [attr.aria-expanded]="isAdditionalSettingsExpanded()"
+                [attr.aria-controls]="additionalSettingsId"
+                (click)="toggleAdditionalSettings()"
+            >
+                <app-svg-icon
+                    [icon]="isAdditionalSettingsExpanded() ? 'caret-down-filled' : 'caret-right-filled'"
+                    size="14px"
+                />
+                Additional settings
+            </button>
 
-        @if (isEditMode) {
-            <div class="control">
-                <label class="label data-retention__label">Retention</label>
+            <!-- Collapsed, not removed: the retention load, the allowed models and the save keep running. -->
+            <div
+                class="additional-settings grid-collapsible"
+                [class.expanded]="isAdditionalSettingsExpanded()"
+                [id]="additionalSettingsId"
+            >
+                <div class="additional-settings__body">
+                    @if (isEditMode) {
+                        <div class="control">
+                            <label class="label data-retention__label text-body">Retention</label>
 
-                @if (isRetentionLoading()) {
-                    <app-loading-spinner
-                        class="data-retention-status"
-                        size="sm"
-                    />
-                } @else if (retention()) {
-                    <div
-                        class="data-retention"
-                        [appServerErrors]="retentionForm"
-                        [errorsRef]="retentionErrorsRef"
-                    >
-                        @for (column of retentionColumns(); track column.type) {
-                            <div class="data-retention__column">
-                                <span
-                                    class="data-retention__column-label text-body"
-                                    [id]="column.labelId"
-                                >
-                                    {{ column.label }}
-                                </span>
-                                <app-select
-                                    [items]="column.items"
-                                    [formControl]="column.control"
-                                    [ariaLabelledby]="column.labelId"
-                                    [showTipInTrigger]="true"
+                            @if (isRetentionLoading()) {
+                                <app-loading-spinner
+                                    class="data-retention-status"
+                                    size="sm"
                                 />
-                                <app-validation-errors [control]="column.control" />
-                                @if (column.hint) {
-                                    <span class="data-retention__hint text-body-small">{{ column.hint }}</span>
+                            } @else if (retention()) {
+                                <div
+                                    class="data-retention"
+                                    [appServerErrors]="retentionForm"
+                                    [errorsRef]="retentionErrorsRef"
+                                >
+                                    @for (column of retentionColumns(); track column.type) {
+                                        <div class="data-retention__column">
+                                            <span
+                                                class="data-retention__column-label text-body"
+                                                [id]="column.labelId"
+                                            >
+                                                {{ column.label }}
+                                            </span>
+                                            <app-select
+                                                [items]="column.items"
+                                                [formControl]="column.control"
+                                                [ariaLabelledby]="column.labelId"
+                                                [showTipInTrigger]="true"
+                                            />
+                                            <app-validation-errors [control]="column.control" />
+                                            @if (column.hint) {
+                                                <span class="data-retention__hint text-body-small">{{
+                                                    column.hint
+                                                }}</span>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            } @else {
+                                <span class="data-retention-status data-retention__hint text-body-small">
+                                    Data retention could not be loaded.
+                                </span>
+                            }
+                        </div>
+                    }
+
+                    <div class="control">
+                        <label
+                            class="label retention__label text-body"
+                            [id]="auditVisibilityLabelId"
+                        >
+                            Audit visibility for members
+                        </label>
+
+                        <div class="retention">
+                            <app-select
+                                class="retention__unit"
+                                [items]="retentionUnitItems"
+                                [ariaLabelledby]="auditVisibilityLabelId"
+                                [(selectedValue)]="retentionUnit"
+                            />
+                            @if (retentionUnit() !== 'unlimited') {
+                                <app-number-stepper
+                                    class="retention__amount"
+                                    ariaLabel="Audit visibility amount"
+                                    [alwaysShowButtons]="true"
+                                    [integer]="true"
+                                    [min]="1"
+                                    [max]="maxRetentionAmount()"
+                                    [value]="clampedRetentionAmount()"
+                                    (changed)="setRetentionAmount($event)"
+                                />
+                            }
+                        </div>
+                        <span class="retention__hint text-body-small">
+                            How far back members can see audit events. Doesn't change how long they are stored.
+                        </span>
+                    </div>
+
+                    @if (retention(); as retention) {
+                        <div
+                            class="control"
+                            [appServerErrors]="scheduleForm"
+                            [errorsRef]="scheduleErrorsRef"
+                        >
+                            <label
+                                class="label retention__label text-body"
+                                [id]="scheduleLabelId"
+                            >
+                                Dashboard updates
+                            </label>
+                            <div class="retention">
+                                <app-select
+                                    class="retention__unit dashboard-schedule__mode"
+                                    [items]="scheduleModeItems()"
+                                    [formControl]="scheduleForm.controls.mode"
+                                    [ariaLabelledby]="scheduleLabelId"
+                                />
+                                @if (scheduleMode() === 'minutes') {
+                                    <app-number-stepper
+                                        class="retention__amount"
+                                        ariaLabel="Dashboard update interval in minutes"
+                                        [alwaysShowButtons]="true"
+                                        [integer]="true"
+                                        [min]="retention.dashboard_refresh_policy.min_minutes"
+                                        [max]="retention.dashboard_refresh_policy.max_minutes"
+                                        [formControl]="scheduleForm.controls.dashboard_refresh_minutes"
+                                    />
+                                    <span class="dashboard-schedule__unit text-body">minutes</span>
+                                } @else if (scheduleMode() === 'daily') {
+                                    <app-time-picker
+                                        class="retention__amount"
+                                        [formControl]="scheduleForm.controls.dashboard_refresh_daily_at"
+                                    />
+                                    <span class="dashboard-schedule__unit text-body">UTC</span>
                                 }
                             </div>
-                        }
-                    </div>
-                } @else {
-                    <span class="data-retention-status data-retention__hint text-body-small">
-                        Data retention could not be loaded.
-                    </span>
-                }
-            </div>
-        }
+                            <app-validation-errors [control]="scheduleForm.controls.dashboard_refresh_minutes" />
+                            <app-validation-errors [control]="scheduleForm.controls.dashboard_refresh_daily_at" />
+                            <span class="retention__hint text-body-small">{{ scheduleHint() }}</span>
+                        </div>
+                    }
 
-        <div class="control">
-            <label
-                class="label retention__label"
-                [id]="auditVisibilityLabelId"
-            >
-                Audit visibility for members
-            </label>
-
-            <div class="retention">
-                <app-select
-                    class="retention__unit"
-                    [items]="retentionUnitItems"
-                    [ariaLabelledby]="auditVisibilityLabelId"
-                    [(selectedValue)]="retentionUnit"
-                />
-                @if (retentionUnit() !== 'unlimited') {
-                    <app-number-stepper
-                        class="retention__amount"
-                        ariaLabel="Audit visibility amount"
-                        [alwaysShowButtons]="true"
-                        [integer]="true"
-                        [min]="1"
-                        [max]="maxRetentionAmount()"
-                        [value]="clampedRetentionAmount()"
-                        (changed)="setRetentionAmount($event)"
-                    />
-                }
+                    @if (organizationId !== null) {
+                        <div class="control">
+                            <span class="label allowed-models__label text-body">Allowed models</span>
+                            <app-allowed-models-section
+                                class="allowed-models"
+                                [organizationId]="organizationId"
+                                [organizationName]="organizationName"
+                            />
+                        </div>
+                    }
+                </div>
             </div>
-            <span class="retention__hint text-body-small">
-                How far back members can see audit events. Doesn't change how long they are stored.
-            </span>
         </div>
     </div>
 

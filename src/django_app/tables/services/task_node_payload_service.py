@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from agents.services.node_surface_service import NodeSurfaceService
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from src.shared.models import CombinedSurfaceData, TaskNodeData
 from tables.models.graph_models import TaskNode
 from tables.services.base_node_payload_service import BaseNodePayloadService
@@ -21,6 +22,8 @@ class TaskNodePayloadService(BaseNodePayloadService):
         graph_id: int | None,
         session_id: int | None,
         org_id: int | None = None,
+        *,
+        default_model_resolver: OrgDefaultModelResolver,
     ) -> TaskNodeData:
         combined_surface = CombinedSurfaceData(
             **NodeSurfaceService.build_combined_surface(task_node)
@@ -29,7 +32,9 @@ class TaskNodePayloadService(BaseNodePayloadService):
 
         return TaskNodeData(
             node_name=node_name,
-            agent_definition=self._build_agent_definition_data(task_node.agent_definition),
+            agent_definition=self._build_agent_definition_data(
+                task_node.agent_definition, default_model_resolver=default_model_resolver
+            ),
             instructions=task_node.instructions,
             input_map=task_node.input_map or {},
             output_variable_path=task_node.output_variable_path,

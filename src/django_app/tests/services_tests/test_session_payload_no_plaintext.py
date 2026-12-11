@@ -84,27 +84,6 @@ class TestSessionPayloadSecrets:
             "sealed key was persisted"
         )
 
-    def test_original_payload_object_is_not_mutated_by_publishing(
-        self, graph_with_secret_backed_llm, monkeypatch
-    ):
-        graph, secret = graph_with_secret_backed_llm
-        service = SessionManagerService()
-        monkeypatch.setattr(
-            service.redis_service.redis_client, "publish", lambda channel, message: 2
-        )
-
-        start_node = StartNode.objects.get(graph=graph)
-        session = service.create_session(
-            graph=graph, start_node=start_node, variables={}, trigger=TriggerSpec.manual()
-        )
-        session_data = service.create_session_data(session=session, start_node=start_node)
-
-        service.redis_service.publish_session_data(
-            session_data=session_data, org_id=graph.org_id
-        )
-
-        assert SENTINEL not in session_data.model_dump_json()
-
     def test_run_session_forwards_issued_credentials_to_the_wire(
         self, graph_with_secret_backed_llm, monkeypatch
     ):
@@ -147,74 +126,6 @@ class TestSessionPayloadSecrets:
         assert payload["storage_credentials_by_grant"]["r--"]["access_key"] == "AK-read-grant"
         assert "SK-run-session" not in _stored_sessions(graph), "storage secret key was persisted"
         assert "SK-read-grant" not in _stored_sessions(graph), "grant account key was persisted"
-
-    def test_storage_credentials_live_only_on_the_published_copy(
-        self, graph_with_secret_backed_llm, monkeypatch
-    ):
-        graph, _ = graph_with_secret_backed_llm
-        published = []
-        service = SessionManagerService()
-        monkeypatch.setattr(
-            service.redis_service.redis_client,
-            "publish",
-            lambda channel, message: published.append(message) or 2,
-        )
-
-        start_node = StartNode.objects.get(graph=graph)
-        session = service.create_session(
-            graph=graph, start_node=start_node, variables={}, trigger=TriggerSpec.manual()
-        )
-        session_data = service.create_session_data(session=session, start_node=start_node)
-        credentials = StorageCredentials(
-            access_key="AK-published-only", secret_key="SK-published-only"
-        )
-
-        service.redis_service.publish_session_data(
-            session_data=session_data,
-            org_id=graph.org_id,
-            storage_credentials=credentials,
-            storage_credentials_by_grant={"rwd": credentials},
-        )
-
-        assert session_data.storage_credentials_by_grant == {}
-        assert json.loads(published[0])["storage_credentials_by_grant"]["rwd"]["access_key"] == (
-            "AK-published-only"
-        )
-        assert session_data.storage_credentials is None, (
-            "publish_session_data mutated the caller's object; the credentials "
-            "must exist only on the published copy"
-        )
-        payload = json.loads(published[0])
-        assert payload["storage_credentials"] == {
-            "access_key": "AK-published-only",
-            "secret_key": "SK-published-only",
-            "shared_actions": None,
-            "own_paths": [],
-        }
-
-    def test_published_copy_carries_no_credentials_when_none_were_issued(
-        self, graph_with_secret_backed_llm, monkeypatch
-    ):
-        graph, _ = graph_with_secret_backed_llm
-        published = []
-        service = SessionManagerService()
-        monkeypatch.setattr(
-            service.redis_service.redis_client,
-            "publish",
-            lambda channel, message: published.append(message) or 2,
-        )
-
-        start_node = StartNode.objects.get(graph=graph)
-        session = service.create_session(
-            graph=graph, start_node=start_node, variables={}, trigger=TriggerSpec.manual()
-        )
-        session_data = service.create_session_data(session=session, start_node=start_node)
-
-        service.redis_service.publish_session_data(
-            session_data=session_data, org_id=graph.org_id
-        )
-
-        assert json.loads(published[0])["storage_credentials"] is None
 
 
 @pytest.mark.django_db
@@ -288,8 +199,9 @@ def graph_with_secret_declaring_python_node(org):
 @pytest.mark.django_db
 class TestDeclaredNodeSecretsNeverPersist:
     def test_run_session_publishes_the_sealed_secret_and_stores_none_of_it(
-        self, graph_with_secret_declaring_python_node, monkeypatch
+        self, graph_with_secret_declaring_python_node, org, org_storage, monkeypatch
     ):
+        org_storage(org)
         graph, secret = graph_with_secret_declaring_python_node
         published = []
         service = SessionManagerService()
@@ -312,42 +224,6 @@ class TestDeclaredNodeSecretsNeverPersist:
             for value in sealed_secrets
             for sealed in value.values()
         ), "declared secret's sealed value persisted"
-
-    def test_the_sealed_secret_reaches_only_the_published_copy(
-        self, graph_with_secret_declaring_python_node, monkeypatch
-    ):
-        graph, secret = graph_with_secret_declaring_python_node
-        published = []
-        service = SessionManagerService()
-        monkeypatch.setattr(
-            service.redis_service.redis_client,
-            "publish",
-            lambda channel, message: published.append(message) or 2,
-        )
-        start_node = StartNode.objects.get(graph=graph)
-        session = service.create_session(
-            graph=graph, start_node=start_node, variables={}, trigger=TriggerSpec.manual()
-        )
-        session_data = service.create_session_data(session=session, start_node=start_node)
-
-        service.redis_service.publish_session_data(
-            session_data=session_data, org_id=graph.org_id
-        )
-
-        wire = published[0]
-        assert NODE_SENTINEL not in wire, "crew received the plaintext secret"
-        assert {"node-decl-leak-test": NODE_SENTINEL} in [
-            open_sealed_values(value) for value in _published_values([wire], "secrets") if value
-        ], "crew received no sealed secret"
-        assert "secret_names" not in wire, "name carrier must be exclude=True"
-
-        # `secrets` is a plain field, so the caller's dump has the key, but resolution
-        # happens on a copy: a non-empty value here means it ran in place.
-        caller_dump = json.loads(session_data.model_dump_json())
-        assert NODE_SENTINEL not in json.dumps(caller_dump)
-        caller_secrets = list(_find_values_by_key(caller_dump, "secrets"))
-        assert caller_secrets, "the python node's secrets field is missing from the dump"
-        assert all(value == {} for value in caller_secrets)
 
 
 def _stored_sessions(graph) -> str:

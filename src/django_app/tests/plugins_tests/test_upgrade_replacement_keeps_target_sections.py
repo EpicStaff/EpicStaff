@@ -7,6 +7,7 @@ from plugins.models import PluginUpgrade
 from tests.plugins_tests.conftest import mark_running, upload_file
 from tests.plugins_tests.package_builder import backend_manifest, build_package, sample_files
 from tests.plugins_tests.upgrade_fixtures import start_upgrade, upload, weather_manifest
+from tests.error_envelope import attr_details, error_codes
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -22,9 +23,10 @@ def _failed(upgrade: PluginUpgrade) -> None:
     PluginUpgrade.objects.filter(pk=upgrade.pk).update(failed_at=upgrade.started_at, step="migrate", last_error="boom")
 
 
-def _refused_for(response, loc: str, message: str) -> None:
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_upgrade_unavailable")
-    assert {"loc": loc, "message": message} in response.json()["errors"]
+def _refused_for(response, loc: str) -> None:
+    assert response.status_code == 409
+    assert set(error_codes(response.json())) == {"plugin_upgrade_unavailable"}
+    assert loc in [error["attr"] for error in attr_details(response.json())]
 
 
 @pytest.fixture
@@ -62,7 +64,7 @@ def test_a_replacement_without_the_backend_the_failed_target_added_is_refused(
     for key in ("backend", "public_paths", "settings", "limits", "database", "outbound_hosts"):
         manifest.pop(key, None)
 
-    _refused_for(_upload(superadmin_client, manifest), "manifest.backend", "a new version cannot drop the backend")
+    _refused_for(_upload(superadmin_client, manifest), "manifest.backend")
 
 
 def test_a_replacement_without_the_database_the_failed_target_added_is_refused(
@@ -71,7 +73,7 @@ def test_a_replacement_without_the_database_the_failed_target_added_is_refused(
     manifest = weather_manifest("0.8.0")
     del manifest["database"]
 
-    _refused_for(_upload(superadmin_client, manifest), "manifest.database", "a new version cannot drop the database")
+    _refused_for(_upload(superadmin_client, manifest), "manifest.database")
 
 
 def test_a_backend_s_replacement_without_the_database_its_failed_target_added_is_refused(
@@ -80,7 +82,6 @@ def test_a_backend_s_replacement_without_the_database_its_failed_target_added_is
     _refused_for(
         _upload(superadmin_client, backend_manifest(version="0.8.0")),
         "manifest.database",
-        "a new version cannot drop the database",
     )
 
 

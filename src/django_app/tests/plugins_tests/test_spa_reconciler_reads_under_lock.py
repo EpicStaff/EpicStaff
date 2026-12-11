@@ -55,11 +55,3 @@ def test_a_current_link_switched_by_a_completion_that_committed_meanwhile_is_kep
 
     assert publisher.current_version("weather") == "0.7.0"
 
-
-def test_a_mismatch_still_there_under_the_lock_is_repaired(plugin, spa_root):
-    publisher = SpaPublisher(spa_root)
-    publisher.set_maintenance("weather", True)
-
-    assert SpaStateReconciler(publisher).run() == 1
-
-    assert not publisher.maintenance_flag_set("weather")

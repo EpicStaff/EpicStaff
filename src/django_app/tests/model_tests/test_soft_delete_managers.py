@@ -27,22 +27,18 @@ def test_every_soft_delete_model_has_the_three_managers(model):
     assert type(model.all_objects) is models.Manager
     assert model._base_manager.name == "all_objects"
     assert not isinstance(model._base_manager, (ActiveManager, DeletedManager))
-    assert {field.name for field in model._meta.get_fields()} >= {"active", "soft_deleted_at"}
-    assert "is_soft_deleted" not in {field.name for field in model._meta.get_fields()}
 
 
 @pytest.mark.django_db
 class TestManagers:
     def test_binned_row_is_only_in_deleted_objects_and_all_objects(self, graph):
+        assert not Graph.deleted_objects.filter(pk=graph.pk).exists()
+
         DeleteService.delete(graph)
 
         assert not Graph.objects.filter(pk=graph.pk).exists()
         assert list(Graph.deleted_objects.filter(pk=graph.pk)) == [graph]
         assert Graph.all_objects.filter(pk=graph.pk, active=False).exists()
-
-    def test_active_row_is_not_in_deleted_objects(self, graph):
-        assert Graph.objects.filter(pk=graph.pk).exists()
-        assert not Graph.deleted_objects.filter(pk=graph.pk).exists()
 
     def test_reverse_accessor_hides_binned_rows(self, graph):
         task_node = TaskNode.objects.create(graph=graph, node_name="t")
@@ -61,9 +57,6 @@ class TestManagers:
 
         assert binned_task_node.active is False
         assert binned_task_node.graph == graph
-
-    def test_new_rows_are_active_through_the_db_default(self, graph):
-        assert Graph.objects.filter(pk=graph.pk).values_list("active", flat=True).get() is True
 
 
 @pytest.mark.django_db

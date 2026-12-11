@@ -78,7 +78,7 @@ allows 0.
 |---|---|---|
 | `CHAT_CONVERSATION_TOKEN_BUDGET_DEFAULT` | `200000` | Per-conversation daily budget for a binding created without one; at most the max. |
 | `CHAT_CONVERSATION_TOKEN_BUDGET_MAX` | `1000000` | Largest per-conversation budget a binding may set (≤ 2147483647). |
-| `CHAT_DAILY_TOKEN_BUDGET_DEFAULT` | `1000000` | Binding-wide daily budget for a binding created without one; at most the max. |
+| `CHAT_DAILY_TOKEN_BUDGET_DEFAULT` | `1000000` | Binding-wide daily budget for a binding created without one; at most the max. Shared by every visitor of the desk: each conversation a visitor opens may spend up to almost twice the per-conversation budget (the budget is checked only before a run, and a run may spend all of it), and one IP may open `CHAT_IP_CONVERSATION_RATE` new conversations, so with the defaults three conversations from one visitor can use up the desk for everyone until the next UTC day. On public desks keep the per-conversation budget a small fraction of the daily one. |
 | `CHAT_DAILY_TOKEN_BUDGET_MAX` | `50000000` | Largest binding-wide daily budget (≤ 2147483647). |
 
 ## Conversation lifecycle

@@ -1,13 +1,13 @@
 import abc
 
-from domain.errors import EmbeddingError
+from domain.errors import EmbedderRateLimitError, EmbeddingError
 from domain.models import Embedding, EmbeddingConfig
 
 
 class AbstractEmbedder(abc.ABC):
     """Abstract base for turning text into an embedding vector."""
 
-    def __init__(self, api_key: str, config: EmbeddingConfig):
+    def __init__(self, api_key: str | None, config: EmbeddingConfig):
         self.api_key = api_key
         self.config = config
 
@@ -18,17 +18,28 @@ class AbstractEmbedder(abc.ABC):
             text: The text to embed.
 
         Raises:
-            EmbeddingError: If embedding fails for any reason.
+            EmbedderRateLimitError: The provider stayed rate limited through every retry, or asked
+                to wait longer than the embedder retries for.
+            EmbeddingError: Embedding failed for any other reason.
         """
         try:
             return await self._embed(text)
+        except EmbedderRateLimitError:
+            # Its own code gives the user a rate-limit text instead of the generic failure.
+            raise
         except Exception as e:
-            raise EmbeddingError(embedder=type(self).__name__) from e
+            # Provider and model only: the cause can carry the key or connection values.
+            raise EmbeddingError(
+                embedder=type(self).__name__,
+                provider=self.config.provider,
+                model=self.config.model,
+            ) from e
 
     @abc.abstractmethod
     async def _embed(self, text: str) -> Embedding:
         """Return the embedding vector for `text` and the tokens it consumed.
 
-        `embed` translates any error into `EmbeddingError`, so implementations
-        need not wrap exceptions themselves.
+        `embed` translates any error except `EmbedderRateLimitError` into
+        `EmbeddingError`, so implementations need not wrap exceptions themselves; they
+        raise `EmbedderRateLimitError` once their retries of a rate-limited call run out.
         """

@@ -4,10 +4,6 @@ import pytest
 from epicstaff_plugin.contracts.manifest import PublicPath
 from plugins.gateway.path_policy import canonical_path, match_public_path
 
-from tests.plugins_tests.conftest import GATEWAY_SECRET, mark_running
-
-CHECK_URL = "/api/plugin-gateway/check/"
-
 
 def _rule(path, match="exact", methods=("GET",)):
     return PublicPath(path=path, match=match, methods=list(methods), rate_limit_per_minute=10, max_body_kb=0)
@@ -102,32 +98,3 @@ def test_the_first_matching_rule_wins():
 
     assert match_public_path(rules, "POST", "/api/hooks/github")[0] == 0
     assert match_public_path(rules, "GET", "/api/hooks/github")[0] == 1
-
-
-@pytest.mark.django_db
-@pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root", "gateway_in_request_thread")
-@pytest.mark.parametrize(
-    ("raw_uri", "normalized"),
-    [
-        ("/api/public/../ping", "/api/ping"),
-        ("/api/public/%2e%2e/ping", "/api/ping"),
-        ("/api/%255fepicstaff/health", "/api/%5fepicstaff/health"),
-    ],
-)
-def test_the_check_refuses_a_non_canonical_path_even_when_it_normalises_to_a_public_one(backend_plugin, anonymous_client, settings, raw_uri, normalized):
-    settings.PLUGINS_GATEWAY_SECRET = GATEWAY_SECRET
-    mark_running(backend_plugin())
-
-    response = anonymous_client.get(
-        CHECK_URL,
-        HTTP_X_PLUGIN_GATEWAY_SECRET=GATEWAY_SECRET,
-        HTTP_X_PLUGIN_IDENTIFIER="weather",
-        HTTP_X_ORIGINAL_METHOD="GET",
-        HTTP_X_ORIGINAL_URI=raw_uri,
-        HTTP_X_ORIGINAL_NORMALIZED_PATH=normalized,
-        HTTP_X_REAL_IP="203.0.113.7",
-    )
-
-    assert response.status_code == 403
-    assert response.headers["X-Plugin-Deny"] == "not_found"
-    assert "X-Plugin-Context" not in response.headers

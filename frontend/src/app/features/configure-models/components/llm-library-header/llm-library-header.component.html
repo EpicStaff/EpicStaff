@@ -42,6 +42,7 @@
             <!-- At 0 selected a plain "Select" that toggles select mode; the menu comes with a selection. -->
             <app-bulk-select-dropdown
                 *appHasPermission="[ResourceCode.LlmConfigs, ActionCode.Delete]"
+                data-test="ai-models-select-control"
                 appearance="toolbar"
                 menu="select-clear"
                 [toggleWhenEmpty]="true"
@@ -60,6 +61,7 @@
         @if (hasSelection()) {
             <app-button
                 #actionControl
+                data-test="ai-models-delete-selected-button"
                 type="danger"
                 appearance="toolbar"
                 leftIcon="trash"

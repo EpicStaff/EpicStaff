@@ -8,13 +8,16 @@ from pydantic import Field
 
 class IndexInputSchema(BaseSchema):
     document_ids: frozenset[int]
-    embedding_api_key: str
+    embedding_api_key: str | None = None
     llm_api_key: str | None = None
     embedding_extra_headers: dict[str, str] = Field(default_factory=dict)
     llm_extra_headers: dict[str, str] = Field(default_factory=dict)
     embedding_connection: dict[str, str] = Field(default_factory=dict)
     embedding_parameters: dict[str, Any] = Field(default_factory=dict)
     llm_connection: dict[str, str] = Field(default_factory=dict)
+    # The LiteLLM argument each key is sent as (`oci_key` for OCI); not a secret.
+    embedding_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
     llm_parameters: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -32,13 +35,16 @@ class PrechunkOutputSchema(BaseSchema):
 class SearchInputSchema(BaseSchema):
     query: str
     search_config: SearchConfig
-    embedding_api_key: str
+    embedding_api_key: str | None = None
     llm_api_key: str | None = None
     embedding_extra_headers: dict[str, str] = Field(default_factory=dict)
     llm_extra_headers: dict[str, str] = Field(default_factory=dict)
     embedding_connection: dict[str, str] = Field(default_factory=dict)
     embedding_parameters: dict[str, Any] = Field(default_factory=dict)
     llm_connection: dict[str, str] = Field(default_factory=dict)
+    # The LiteLLM argument each key is sent as (`oci_key` for OCI); not a secret.
+    embedding_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
     llm_parameters: dict[str, Any] = Field(default_factory=dict)
 
 

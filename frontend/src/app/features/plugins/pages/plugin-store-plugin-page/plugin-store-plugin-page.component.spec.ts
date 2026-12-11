@@ -19,6 +19,7 @@ import { PluginStoreAddDialogData } from '../../components/plugin-store-add-dial
 import { PluginStoreBuildSource, PluginStoreOrganization, PluginStorePlugin } from '../../models/plugin-store.model';
 import { AvailablePluginsStorageService } from '../../services/available-plugins-storage.service';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
+import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildPackageReview } from '../../testing/plugin-fixtures';
 import {
     buildBetaStorePlugin,
@@ -891,10 +892,10 @@ describe('PluginStorePluginPageComponent', () => {
     describe('loading', () => {
         it('says the plugin is not in the Store when its source no longer lists it', async () => {
             await open();
-            http.expectOne(PLUGIN_URL).flush(
-                { code: 'market_listing_not_found', message: 'Not listed.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+            http.expectOne(PLUGIN_URL).flush(buildErrorBody('market_listing_not_found', 'Not listed.'), {
+                status: 404,
+                statusText: 'Not Found',
+            });
             detectChanges();
 
             expect(text(element().querySelector('.plugin-page__empty-title'))).toBe(

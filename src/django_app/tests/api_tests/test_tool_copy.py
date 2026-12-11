@@ -5,6 +5,7 @@ from tables.models.label_models import Label
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool
 from rbac.models import Organization, OrganizationUser, Role
+from tests.error_envelope import details_by_attr, error_codes
 
 
 # ---- fixtures ----
@@ -88,18 +89,6 @@ def test_copy_of_a_built_in_tool_is_an_ordinary_editable_tool_of_the_callers_org
     assert (copy.name, copy.description) == ("RenamedCopy", "new desc")
 
 
-# ---- existing built-in guardrails must remain intact ----
-
-
-@pytest.mark.django_db
-def test_built_in_tool_still_cannot_be_deleted(client_a, org_a, built_in_python_code_tool):
-    resp = client_a.delete(
-        f"/api/python-code-tool/{built_in_python_code_tool.id}/"
-    )
-    assert resp.status_code in (400, 403, 404)
-    assert PythonCodeTool.objects.filter(id=built_in_python_code_tool.id).exists()
-
-
 # ---- copy must carry over tool-scope labels ----
 
 
@@ -109,26 +98,22 @@ def _mcp_tool(org, name):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("url", "model", "make_tool", "labelled"),
+    ("url", "model", "make_tool"),
     [
-        ("/api/python-code-tool/", PythonCodeTool, lambda org: _make_tool(org=org, name="PyTool"), True),
-        ("/api/python-code-tool/", PythonCodeTool, lambda org: _make_tool(org=org, name="PyTool"), False),
-        ("/api/mcp-tools/", McpTool, lambda org: _mcp_tool(org, "McpTool"), True),
+        ("/api/python-code-tool/", PythonCodeTool, lambda org: _make_tool(org=org, name="PyTool")),
+        ("/api/mcp-tools/", McpTool, lambda org: _mcp_tool(org, "McpTool")),
     ],
-    ids=["python-labelled", "python-unlabelled", "mcp-labelled"],
+    ids=["python-labelled", "mcp-labelled"],
 )
-def test_copy_carries_over_the_tool_labels(client_a, org_a, url, model, make_tool, labelled):
+def test_copy_carries_over_the_tool_labels(client_a, org_a, url, model, make_tool):
     tool = make_tool(org_a)
-    labels = [Label.objects.create(name="prod", scope=Label.Scope.TOOL, org=org_a)] if labelled else []
+    labels = [Label.objects.create(name="prod", scope=Label.Scope.TOOL, org=org_a)]
     tool.labels.set(labels)
 
     resp = client_a.post(f"{url}{tool.id}/copy/", {}, format="json")
 
     assert resp.status_code == 201, resp.data
     assert list(model.objects.get(id=resp.data["id"]).labels.values_list("id", flat=True)) == [label.id for label in labels]
-
-
-# ---- copying a shared built-in tool must not carry another org's labels ----
 
 
 # ---- copy-name numbering must be org-scoped (and built-in-aware) ----
@@ -213,7 +198,10 @@ def test_python_code_tool_copy_race_on_name_returns_clean_400(
 
     resp = client_a.post(f"/api/python-code-tool/{source.id}/copy/", {}, format="json")
     assert resp.status_code == 400
-    assert "message" in resp.data
+    assert error_codes(resp.data) == ["copy_name_taken"]
+    assert details_by_attr(resp.data) == {
+        None: ["A copy with that name was just created; please retry."]
+    }
     # Must not leak raw DB internals (constraint/table/column names).
     assert "constraint" not in str(resp.data).lower()
     assert "duplicate key" not in str(resp.data).lower()

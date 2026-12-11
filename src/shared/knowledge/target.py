@@ -39,3 +39,6 @@ class KnowledgeSearchTarget(BaseModel):
     # The configs' settings the model catalog allows, as django_app sends them.
     embedder_parameters: dict[str, Any] | None = None
     llm_parameters: dict[str, Any] | None = None
+    # The LiteLLM argument each API key is sent as (`oci_key` for OCI).
+    embedder_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"

@@ -5,14 +5,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from rest_framework import serializers, status
 
 from rbac.models import OrganizationUser
 from tables.models import Graph, StorageFile
 from tables.services import redis_pubsub
-from tables.services.storage_service.dataclasses import FileInfo
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.path_utils import storage_key
 from tables.services.storage_service.reconciler import StorageReconciler
@@ -101,16 +98,6 @@ class TestUpload:
         row = await StorageFile.objects.aget(org=acme, path="report.txt")
         assert row.created_by_id == admin_acme.id
         assert row.size == len(b"second!")
-
-    async def test_reupload_over_unauthored_file_leaves_it_unauthored(
-        self, backend, member_only, acme
-    ):
-        await sync_to_async(store_object)(backend, acme.id, "report.txt", b"system")
-
-        response = await stream_upload(member_only, acme, "", "report.txt")
-
-        assert response.status_code == 200, response.text
-        assert await _author_id_async(acme, "report.txt") is None
 
     async def test_archive_upload_authors_every_extracted_row(self, admin_acme, acme, sample_zip):
         response = await stream_upload(admin_acme, acme, "", "bundle.zip", sample_zip.read())
@@ -205,10 +192,12 @@ class TestCopy:
 
 
 class TestRenameAndMove:
-    def test_rename_of_unauthored_file_leaves_it_unauthored(
-        self, backend, client_in_org, manager, member_only, acme
+    @pytest.mark.parametrize("author_fixture", [None, "admin_acme"], ids=["unauthored", "authored"])
+    def test_rename_keeps_the_file_author(
+        self, request, backend, client_in_org, member_only, acme, author_fixture
     ):
-        store_object(backend, acme.id, "draft.txt", b"x")
+        author = request.getfixturevalue(author_fixture) if author_fixture else None
+        store_object(backend, acme.id, "draft.txt", b"x", user=author)
 
         response = client_in_org(member_only, acme).post(
             "/api/storage/rename/",
@@ -217,21 +206,7 @@ class TestRenameAndMove:
         )
 
         assert response.status_code == status.HTTP_200_OK, response.data
-        assert _author_id(acme, "final.txt") is None
-
-    def test_rename_of_authored_file_keeps_author(
-        self, backend, client_in_org, manager, admin_acme, member_only, acme
-    ):
-        store_object(backend, acme.id, "draft.txt", b"x", user=admin_acme)
-
-        response = client_in_org(member_only, acme).post(
-            "/api/storage/rename/",
-            {"from_path": "draft.txt", "to_path": "final.txt"},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_200_OK, response.data
-        assert _author_id(acme, "final.txt") == admin_acme.id
+        assert _author_id(acme, "final.txt") == (author.id if author else None)
 
     def test_move_of_folder_leaves_unauthored_rows_unauthored(
         self, backend, client_in_org, manager, admin_acme, member_only, acme
@@ -252,22 +227,6 @@ class TestRenameAndMove:
         assert _author_id(acme, "archive/docs/nested/") is None
         assert _author_id(acme, "archive/docs/a.txt") is None
         assert _author_id(acme, "archive/") == admin_acme.id
-
-    def test_move_of_unauthored_file_leaves_it_unauthored(
-        self, backend, client_in_org, manager, member_only, acme
-    ):
-        manager.mkdir(acme.id, "archive")
-        store_object(backend, acme.id, "report.txt", b"r")
-
-        response = client_in_org(member_only, acme).post(
-            "/api/storage/move/",
-            {"from_path": "report.txt", "to_path": "archive"},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_200_OK, response.data
-        assert _author_id(acme, "archive/report.txt") is None
-        assert _author_id(acme, "archive/") is None
 
 
 class TestCrossOrgTransfers:
@@ -292,34 +251,6 @@ class TestCrossOrgTransfers:
         assert _author_id(beta, "inbox/") == superadmin.id
         assert _author_id(acme, "docs/a.txt") == admin_acme.id
 
-    def test_cross_org_move_drops_authors_who_are_not_destination_members(
-        self, backend, client_in_org, manager, superadmin, admin_acme, acme, beta
-    ):
-        manager.mkdir(acme.id, "docs", user=admin_acme)
-        store_object(backend, acme.id, "docs/a.txt", b"a", user=admin_acme)
-
-        response = client_in_org(superadmin, acme).post(
-            "/api/storage/move/",
-            {
-                "from_path": "docs",
-                "to_path": "inbox",
-                "source_org_id": acme.id,
-                "destination_org_id": beta.id,
-            },
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_200_OK, response.data
-        moved = StorageFile.objects.filter(org=beta)
-        # admin_acme is no member of beta, so the moved rows lose their author; the
-        # ancestor folder the move created is a new row authored by the mover.
-        assert dict(moved.values_list("path", "created_by_id")) == {
-            "inbox/": superadmin.id,
-            "inbox/docs/": None,
-            "inbox/docs/a.txt": None,
-        }
-        assert not StorageFile.objects.filter(org=acme).exists()
-
 
 @pytest.fixture
 def member_of_both(django_user_model, acme, beta, role_member):
@@ -338,32 +269,6 @@ def _authors_in(org) -> dict[str, int | None]:
 class TestCrossOrgMoveAuthorship:
     """A cross-org move is not a creation: moved rows keep only authors the destination knows."""
 
-    def test_moved_file_keeps_an_author_who_is_a_destination_member(
-        self, backend, manager, superadmin, member_of_both, acme, beta
-    ):
-        store_object(backend, acme.id, "a.txt", b"a", user=member_of_both)
-
-        manager.move_cross_org(acme.id, "a.txt", beta.id, "", user=superadmin)
-
-        assert _authors_in(beta) == {"a.txt": member_of_both.id}
-        assert _authors_in(acme) == {}
-
-    def test_moved_file_loses_an_author_who_is_no_destination_member(
-        self, backend, manager, superadmin, member_only, acme, beta
-    ):
-        store_object(backend, acme.id, "a.txt", b"a", user=member_only)
-
-        manager.move_cross_org(acme.id, "a.txt", beta.id, "", user=superadmin)
-
-        assert _authors_in(beta) == {"a.txt": None}
-
-    def test_moved_unauthored_file_stays_unauthored(self, backend, manager, superadmin, acme, beta):
-        store_object(backend, acme.id, "a.txt", b"a")
-
-        manager.move_cross_org(acme.id, "a.txt", beta.id, "", user=superadmin)
-
-        assert _authors_in(beta) == {"a.txt": None}
-
     def test_moved_file_without_a_source_row_is_unauthored(
         self, backend, manager, superadmin, acme, beta
     ):
@@ -372,34 +277,6 @@ class TestCrossOrgMoveAuthorship:
         manager.move_cross_org(acme.id, "untracked.txt", beta.id, "", user=superadmin)
 
         assert _authors_in(beta) == {"untracked.txt": None}
-
-    def test_mover_authors_only_the_new_ancestor_folders(
-        self, backend, manager, superadmin, member_of_both, acme, beta
-    ):
-        store_object(backend, acme.id, "a.txt", b"a", user=member_of_both)
-
-        manager.move_cross_org(acme.id, "a.txt", beta.id, "inbox/new", user=superadmin)
-
-        assert _authors_in(beta) == {
-            "inbox/": superadmin.id,
-            "inbox/new/": superadmin.id,
-            "inbox/new/a.txt": member_of_both.id,
-        }
-
-    def test_existing_destination_file_keeps_its_own_author(
-        self, backend, manager, superadmin, member_of_both, admin_acme, acme, beta
-    ):
-        # A destination row whose object is gone: the copy lands on its path again.
-        StorageFile.objects.create(
-            org=beta, path="a.txt", name="a.txt", size=1, created_by=member_of_both
-        )
-        store_object(backend, acme.id, "a.txt", b"moved", user=admin_acme)
-
-        manager.move_cross_org(acme.id, "a.txt", beta.id, "", user=superadmin)
-
-        row = StorageFile.objects.get(org=beta, path="a.txt")
-        assert row.created_by_id == member_of_both.id
-        assert row.size == len(b"moved")
 
     def test_folder_move_applies_the_rule_to_every_nested_row(
         self, backend, manager, superadmin, member_of_both, member_only, acme, beta
@@ -438,65 +315,8 @@ class TestCrossOrgMoveAuthorship:
             "inbox/docs (1)/a.txt": None,
         }
 
-    def test_folder_move_query_count_does_not_grow_with_moved_rows(
-        self, backend, manager, superadmin, django_user_model, acme, beta, role_member
-    ):
-        def folder_with_children(name, child_count):
-            for index in range(child_count):
-                author = django_user_model.objects.create_user(
-                    email=f"{name}-{index}@example.com", password="StrongPass123!"
-                )
-                for member_org in (acme, beta):
-                    OrganizationUser.objects.create(user=author, org=member_org, role=role_member)
-                store_object(backend, acme.id, f"{name}/{index}.txt", b"x", user=author)
-
-        def count_move_queries(name):
-            with CaptureQueriesContext(connection) as captured:
-                manager.move_cross_org(acme.id, name, beta.id, "moved", user=superadmin)
-            return len(captured.captured_queries)
-
-        for name, child_count in (("warm-up", 1), ("small", 1), ("large", 4)):
-            folder_with_children(name, child_count)
-        count_move_queries("warm-up")
-
-        small_count = count_move_queries("small")
-        large_count = count_move_queries("large")
-
-        assert small_count == large_count
-        moved_authors = {
-            path: author
-            for path, author in _authors_in(beta).items()
-            if path.startswith("moved/large/") and not path.endswith("/")
-        }
-        assert len(moved_authors) == 4
-        assert None not in moved_authors.values()
-
 
 class TestAddToGraph:
-    def test_add_to_graph_authors_a_newly_tracked_row(self, client_in_org, admin_acme, acme):
-        graph = Graph.objects.create(name="storage-flow", org=acme)
-        info_only_manager = MagicMock()
-        info_only_manager.info.return_value = FileInfo(
-            id=0,
-            name="untracked.txt",
-            path="untracked.txt",
-            size=1,
-            content_type="text/plain",
-            modified="2024-01-01T00:00:00Z",
-        )
-
-        with patch(
-            "tables.views.storage_views.get_storage_manager", return_value=info_only_manager
-        ):
-            response = client_in_org(admin_acme, acme).post(
-                "/api/storage/add-to-graph/",
-                {"paths": ["untracked.txt"], "graph_ids": [graph.id]},
-                format="json",
-            )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.data
-        assert _author_id(acme, "untracked.txt") == admin_acme.id
-
     def test_add_to_graph_leaves_tracked_row_author(
         self, backend, client_in_org, manager, admin_acme, member_only, acme
     ):

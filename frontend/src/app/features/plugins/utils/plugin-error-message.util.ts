@@ -1,6 +1,7 @@
 import { HttpErrorResponse, HttpStatusCode } from '@angular/common/http';
+import { extractApiErrors, extractErrorCode, extractServerMessage } from '@shared/utils';
 
-import { PluginErrorCode, PluginErrorItem, PluginErrorView } from '../models/plugin-error.model';
+import { PluginErrorCode, PluginErrorView } from '../models/plugin-error.model';
 
 /** What the UI says for each error code of the plugin endpoints. */
 export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = {
@@ -194,21 +195,21 @@ const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCo
     'market_internal_network_disabled',
 ]);
 
+/**
+ * Codes whose message only says that problems were found: each problem is an item, also one of the whole request,
+ * which names no `attr`. Any other error with no `attr` is one sentence, already said by the message or replaced by it.
+ */
+const PROBLEM_LIST_CODES: ReadonlySet<string> = new Set([
+    'invalid',
+    'invalid_plugin',
+    'plugin_upgrade_unavailable',
+    'invalid_plugin_settings',
+    'invalid_plugin_limits',
+    'invalid_plugin_role_permissions',
+]);
+
 function isPluginErrorCode(code: unknown): code is PluginErrorCode {
     return typeof code === 'string' && Object.hasOwn(PLUGIN_ERROR_MESSAGES, code);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function toErrorItems(errors: unknown): PluginErrorItem[] {
-    if (!Array.isArray(errors)) return [];
-    return errors.flatMap((item: unknown) =>
-        isRecord(item) && typeof item['loc'] === 'string' && typeof item['message'] === 'string'
-            ? [{ loc: item['loc'], message: item['message'] }]
-            : []
-    );
 }
 
 /**
@@ -227,25 +228,23 @@ export function pluginErrorMessage(code: unknown, serverMessage: string | null, 
  * when the answer has none.
  */
 export function pluginServerMessage(error: unknown): string | null {
-    if (!(error instanceof HttpErrorResponse) || !isRecord(error.error)) return null;
-    const message = error.error['message'];
-    return typeof message === 'string' && message !== '' ? message : null;
+    return extractServerMessage(error);
 }
 
 /**
- * Turns a failed plugin request into what the UI shows: the message of `pluginErrorMessage`, and the `errors[]` items
- * of a refused package, an invalid market or refused CA certificates. Any 413 is `package_too_large`, because nginx
- * may refuse an oversized upload before Django, with an HTML body.
+ * Turns a failed plugin request into what the UI shows: the message of `pluginErrorMessage`, and the problems the
+ * server listed: the located ones, and for a problem-list code (a refused package, an invalid market, refused CA
+ * certificates) also those of the whole request. Any 413 is `package_too_large`, because nginx may refuse an
+ * oversized upload before Django, with an HTML body.
  */
 export function toPluginErrorView(error: unknown, fallback: string): PluginErrorView {
     if (!(error instanceof HttpErrorResponse)) return { code: null, message: fallback, items: [] };
     if (error.status === HttpStatusCode.PayloadTooLarge) {
         return { code: 'package_too_large', message: PLUGIN_ERROR_MESSAGES.package_too_large, items: [] };
     }
-    const body: unknown = error.error;
-    if (!isRecord(body)) return { code: null, message: fallback, items: [] };
-    const items = toErrorItems(body['errors']);
-    const code = body['code'];
-    const message = pluginErrorMessage(code, pluginServerMessage(error), fallback);
+    const code = extractErrorCode(error);
+    const listsWholeRequestProblems = code !== null && PROBLEM_LIST_CODES.has(code);
+    const items = extractApiErrors(error).filter((item) => item.attr !== null || listsWholeRequestProblems);
+    const message = pluginErrorMessage(code, extractServerMessage(error), fallback);
     return { code: isPluginErrorCode(code) ? code : null, message, items };
 }

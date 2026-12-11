@@ -359,6 +359,7 @@ function toCdtComparable(node: ClassificationDecisionTableNodeModel, allNodes: N
                 input_map: cfg.input_map ?? {},
             })),
         default_llm_config: tableData?.default_llm_config ?? null,
+        use_default_llm_config: tableData?.use_default_llm_config ?? false,
         fallback_llm_config: tableData?.fallback_llm_config ?? null,
         default_next_node: tableData?.default_next_node || null,
         next_error_node: tableData?.next_error_node || null,

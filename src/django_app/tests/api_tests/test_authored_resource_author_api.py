@@ -142,9 +142,8 @@ def _author_id(model, pk: int) -> int | None:
     return model._base_manager.values_list("created_by_id", flat=True).get(pk=pk)
 
 
-def _spoofed_author(user, shape: str):
-    if shape == "id":
-        return user.id
+def _spoofed_author(user):
+    """The summary shape a client reads back from `created_by`."""
     return {"id": user.id, "display_name": "Spoofed", "avatar_url": None}
 
 
@@ -156,15 +155,11 @@ def _assert_response_author(data: dict, user) -> None:
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("shape", ["id", "summary"])
 @pytest.mark.parametrize("resource", RESOURCES, ids=RESOURCE_IDS)
 def test_create_stamps_acting_user_and_ignores_body_author(
-    resource, shape, acme_client, admin_acme, member_only
+    resource, acme_client, admin_acme, member_only
 ):
-    body = {
-        **resource.create_body("created-row"),
-        "created_by": _spoofed_author(member_only, shape),
-    }
+    body = {**resource.create_body("created-row"), "created_by": member_only.id}
 
     response = acme_client.post(_list_url(resource.basename), body, format="json")
 
@@ -202,7 +197,7 @@ def test_create_with_system_api_key_leaves_author_empty_without_stamping_seriali
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("shape", [None, "id", "summary"], ids=["no-body-author", "id", "summary"])
+@pytest.mark.parametrize("shape", [None, "summary"], ids=["no-body-author", "summary"])
 @pytest.mark.parametrize("resource", RESOURCES, ids=RESOURCE_IDS)
 def test_patch_of_unauthored_row_leaves_it_unauthored(
     resource, shape, acme_client, member_only, acme
@@ -210,7 +205,7 @@ def test_patch_of_unauthored_row_leaves_it_unauthored(
     row = resource.create_row(acme, "ownerless-row", None)
     body = resource.patch_body(row)
     if shape is not None:
-        body["created_by"] = _spoofed_author(member_only, shape)
+        body["created_by"] = _spoofed_author(member_only)
 
     response = acme_client.patch(_detail_url(resource.basename, row.pk), body, format="json")
 
@@ -220,13 +215,10 @@ def test_patch_of_unauthored_row_leaves_it_unauthored(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("shape", ["id", "summary"])
 @pytest.mark.parametrize("resource", RESOURCES, ids=RESOURCE_IDS)
-def test_patch_of_authored_row_keeps_author(
-    resource, shape, acme_client, admin_acme, member_only, acme
-):
+def test_patch_of_authored_row_keeps_author(resource, acme_client, admin_acme, member_only, acme):
     row = resource.create_row(acme, "authored-row", member_only)
-    body = {**resource.patch_body(row), "created_by": _spoofed_author(admin_acme, shape)}
+    body = {**resource.patch_body(row), "created_by": admin_acme.id}
 
     response = acme_client.patch(_detail_url(resource.basename, row.pk), body, format="json")
 
@@ -268,9 +260,6 @@ def test_flow_save_never_changes_the_graph_author(authored, acme_client, member_
     assert GraphNote.objects.filter(graph=graph).exists()
 
 
-NODE_WRITES = ["create", "update", "delete"]
-
-
 def _write_note(client, graph, write: str):
     if write == "create":
         return client.post(
@@ -287,11 +276,15 @@ def _write_note(client, graph, write: str):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("write", NODE_WRITES)
 @pytest.mark.parametrize(
-    ("client_fixture", "authored"),
-    [("acme_client", False), ("acme_client", True), ("system_key_client", False)],
-    ids=["unauthored", "authored", "system-key"],
+    ("client_fixture", "authored", "write"),
+    [
+        ("acme_client", False, "create"),
+        ("acme_client", False, "update"),
+        ("acme_client", True, "delete"),
+        ("system_key_client", False, "update"),
+    ],
+    ids=["unauthored-create", "unauthored-update", "authored-delete", "system-key-update"],
 )
 def test_node_write_never_changes_the_graph_author(
     request, write, client_fixture, authored, member_only, acme

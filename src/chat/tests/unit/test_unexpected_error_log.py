@@ -15,7 +15,11 @@ SERVER_TEXT = (
     'new row for relation "binding" violates check constraint "ck_binding_name"\n'
     f"DETAIL:  Failing row contains (7, Support, {SECRET})."
 )
-INTERNAL_ERROR = {"code": "internal_error", "message": "Internal error."}
+# The body foundation's catch-all answers too: the log changes, the answer does not.
+INTERNAL_ERROR = {
+    "type": "server_error",
+    "errors": [{"code": "unknown", "detail": "Internal server error.", "attr": None, "context": None}],
+}
 
 
 def _refused_write() -> DBAPIError:

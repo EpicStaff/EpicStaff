@@ -16,16 +16,13 @@ if TYPE_CHECKING:
 
 
 class _ProblemListError(CustomAPIExeption):
-    """An error whose `errors` lists every `{loc, message}` problem found."""
+    """An error with one item per problem found, its `attr` the problem's `loc`."""
 
     def __init__(self, problems: Iterable[Problem]):
-        self.errors = [problem.as_dict() for problem in problems]
-        summary = (
-            self.errors[0]["message"]
-            if len(self.errors) == 1
-            else f"{len(self.errors)} problems found."
-        )
-        super().__init__(detail=f"{self.default_detail} {summary}")
+        messages_by_loc: dict[str, list[str]] = {}
+        for problem in problems:
+            messages_by_loc.setdefault(problem.loc, []).append(problem.message)
+        super().__init__(detail=messages_by_loc)
 
 
 class InvalidPluginError(_ProblemListError):
@@ -68,7 +65,7 @@ class PluginVersionNotNewerError(CustomAPIExeption):
         else:
             detail = f"{version} is not newer than {latest_version}, the version being installed"
         super().__init__(detail=detail)
-        self.extra_response_data = {
+        self.context = {
             "installed_version": installed_version,
             "latest_version": latest_version,
         }
@@ -435,7 +432,7 @@ class PluginRequestTooSoonError(CustomAPIExeption):
 
     def __init__(self, detail: str, next_request_at: str, retry_after_seconds: int):
         super().__init__(detail=detail)
-        self.extra_response_data = {"next_request_at": next_request_at}
+        self.context = {"next_request_at": next_request_at}
         self.headers = {"Retry-After": str(max(retry_after_seconds, 1))}
 
 
@@ -497,7 +494,7 @@ class PluginSuspendedError(RunAdmissionRefusedError):
                 "in this organization."
             )
         )
-        self.extra_response_data = {
+        self.context = {
             "plugin": {"identifier": owner.plugin_identifier, "name": owner.plugin_name},
             "organization": {"id": organization_id},
         }
@@ -725,7 +722,7 @@ _MARKET_FAILURE_STATUS = {
     MarketFailureCode.INTERNAL_CA_REFUSED: 400,
     MarketFailureCode.INTERNAL_CA_INVALID: 400,
 }
-# The failures whose `problems` the API answers as `errors`, one `{loc, message}` each.
+# The failures whose `problems` the API answers as items, one per problem, `attr` its `loc`.
 _FAILURES_WITH_ERRORS = (
     MarketFailureCode.INVALID,
     MarketFailureCode.INTERNAL_CA_REFUSED,
@@ -739,9 +736,9 @@ class MarketError(CustomAPIExeption):
     """A market source request or sync that failed; `failure_code` says why.
 
     One type for every market failure, so a sync can record any of them under the same code
-    the API answers with. `market_invalid` carries `errors`, one `{loc, message}` per problem,
-    `loc` starting with the file's kind (`index.plugins[0].summary`); the internal CA failures
-    carry one, `loc` `internal_ca_certificates`.
+    the API answers with. `market_invalid` answers one item per problem, its `attr` the
+    problem's `loc`, starting with the file's kind (`index.plugins[0].summary`); the internal CA
+    failures answer one, `attr` `internal_ca_certificates`.
     """
 
     def __init__(
@@ -752,9 +749,17 @@ class MarketError(CustomAPIExeption):
         self.default_code = failure_code.value
         self.message = message
         self.problems = tuple(problems)
-        if failure_code in _FAILURES_WITH_ERRORS:
-            self.errors = [problem.as_dict() for problem in self.problems]
-        super().__init__(detail=message)
+        super().__init__(detail=self._detail())
+
+    def _detail(self) -> str | dict[str, list[str]]:
+        """One item per problem, its `attr` the problem's `loc`, for a failure that lists them;
+        else the message."""
+        if self.failure_code not in _FAILURES_WITH_ERRORS or not self.problems:
+            return self.message
+        messages_by_loc: dict[str, list[str]] = {}
+        for problem in self.problems:
+            messages_by_loc.setdefault(problem.loc, []).append(problem.message)
+        return messages_by_loc
 
     @classmethod
     def from_market_file_error(cls, error: MarketFileError) -> "MarketError":

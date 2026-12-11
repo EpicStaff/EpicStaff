@@ -21,16 +21,13 @@ const RUNTIME_FILE_NAME = 'weather-development-runtime.json';
 /** What the server says of a port equal to the development API port's (serializers/development.py). */
 const API_PORT_REFUSAL = 'is the development API port (PLUGINS_DEV_API_PORT); use another port';
 
-/** A save refused with the problems listed, as the server's InvalidDevelopmentPortsError answers it. */
-function refusedPorts(errors: { loc: string; message: string }[]): HttpErrorResponse {
-    const summary = errors.length === 1 ? errors[0].message : `${errors.length} problems found.`;
+/** A save refused with the problems listed, one item per port, as the server's InvalidDevelopmentPortsError answers it. */
+function refusedPorts(problems: { port: string; detail: string }[]): HttpErrorResponse {
     return new HttpErrorResponse({
         status: 400,
         error: {
-            status_code: 400,
-            code: 'invalid',
-            message: `The development ports are invalid. ${summary}`,
-            errors,
+            type: 'client_error',
+            errors: problems.map(({ port, detail }) => ({ code: 'invalid', detail, attr: port, context: null })),
         },
     });
 }
@@ -183,7 +180,7 @@ describe('PluginDevelopmentPanelComponent', () => {
 
     it("shows a refused save's error on the port it names, until that port is typed in again", async () => {
         storage.updateDevelopment.mockReturnValue(
-            throwError(() => refusedPorts([{ loc: 'backend_port', message: API_PORT_REFUSAL }]))
+            throwError(() => refusedPorts([{ port: 'backend_port', detail: API_PORT_REFUSAL }]))
         );
         await render();
 

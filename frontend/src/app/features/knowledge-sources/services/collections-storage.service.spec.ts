@@ -102,6 +102,7 @@ describe('CollectionsStorageService.getRagModelNames', () => {
         status: 'completed',
         processing_document_ids: [],
         indexing_usage: {},
+        indexed_at: null,
     };
 
     function storageWith(collection: CreateCollectionDtoResponse): CollectionsStorageService {

@@ -11,20 +11,19 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
 @pytest.mark.django_db
-def test_export_never_carries_the_secret(acme):
-    secret = secret_service.create(text="ts-key", org=acme, name="TS")
+def test_round_trip_never_carries_the_secret(acme):
+    secret = secret_service.create(text="oa-key", org=acme, name="OA")
     config = SystemOneConfig.objects.create(
-        custom_name="jev",
-        provider="typesafe",
-        model_name="jev-1.14.0",
-        api_key_secret=secret,
-        org=acme,
+        custom_name="luna", provider="openai", model_name="gpt-6-luna", api_key_secret=secret, org=acme
     )
 
     data = SystemOneConfigStrategy().export_entity(config)
 
     assert "api_key_secret" not in data and "api_key_secret_id" not in data
-    assert data["model_name"] == "jev-1.14.0"
+    data["custom_name"] = "luna-copy"
+    created = SystemOneConfigStrategy().create_entity(data, IDMapper(), org_id=acme.id)
+    assert (created.provider, created.model_name) == ("openai", "gpt-6-luna")
+    assert created.api_key_secret_id is None
 
 
 @pytest.mark.django_db
@@ -37,15 +36,6 @@ def test_llm_backed_config_depends_on_its_llm_config(acme):
     assert SystemOneConfigStrategy().extract_dependencies_from_instance(config) == {
         EntityType.LLM_CONFIG: [llm_config.id]
     }
-
-
-@pytest.mark.django_db
-def test_typesafe_config_has_no_dependencies(acme):
-    config = SystemOneConfig.objects.create(
-        custom_name="jev", provider="typesafe", model_name="jev-1.14.0", org=acme
-    )
-
-    assert SystemOneConfigStrategy().extract_dependencies_from_instance(config) == {}
 
 
 @pytest.mark.django_db
@@ -78,26 +68,40 @@ def test_import_drops_an_unmapped_llm_config(acme, beta):
 
 
 @pytest.mark.django_db
-def test_imported_typesafe_config_lands_without_a_key(acme):
-    created = SystemOneConfigStrategy().create_entity(
-        {"custom_name": "jev", "provider": "typesafe", "model_name": "jev-1.14.0", "llm_config": None},
-        IDMapper(),
-        org_id=acme.id,
-    )
+@pytest.mark.parametrize(
+    ("provider", "model_name", "maps_llm_config", "field"),
+    [
+        pytest.param("typesafe", "jev-9.9.9", False, "model_name", id="unknown-jev-version"),
+        pytest.param("llm", "jev-1.14.0", False, "model_name", id="jev-version-on-llm"),
+        pytest.param("openai", "jev-1.14.0", False, "model_name", id="jev-version-on-openai"),
+        pytest.param("typesafe", "jev-1.14.0", True, "llm_config", id="llm-config-on-typesafe"),
+    ],
+)
+def test_import_refuses_an_inconsistent_config(
+    acme, beta, provider, model_name, maps_llm_config, field
+):
+    id_mapper = IDMapper()
+    source_llm_id = None
+    if maps_llm_config:
+        source_llm_id = LLMConfig.objects.create(custom_name="llm", org=beta).id
+        target_llm = LLMConfig.objects.create(custom_name="llm", org=acme)
+        id_mapper.map(EntityType.LLM_CONFIG, source_llm_id, target_llm.id)
+    configs_before = SystemOneConfig.objects.count()
 
-    assert created.api_key_secret_id is None
-
-
-@pytest.mark.django_db
-def test_import_refuses_an_unknown_jev_version(acme):
     with pytest.raises(ValidationError) as error:
         SystemOneConfigStrategy().create_entity(
-            {"custom_name": "jev", "provider": "typesafe", "model_name": "jev-9.9.9", "llm_config": None},
-            IDMapper(),
+            {
+                "custom_name": "s1",
+                "provider": provider,
+                "model_name": model_name,
+                "llm_config": source_llm_id,
+            },
+            id_mapper,
             org_id=acme.id,
         )
 
-    assert "model_name" in error.value.detail
+    assert field in error.value.detail
+    assert SystemOneConfig.objects.count() == configs_before
 
 
 @pytest.mark.django_db
@@ -153,64 +157,3 @@ def test_find_existing_tells_llm_backed_configs_apart_by_their_mapped_llm_config
     id_mapper = IDMapper()
     id_mapper.map(EntityType.LLM_CONFIG, source_llm.id, llm_b.id)
     assert SystemOneConfigStrategy().find_existing(data, id_mapper, org_id=acme.id) == config_b
-
-
-@pytest.mark.django_db
-def test_import_refuses_a_jev_version_on_an_llm_backed_config(acme):
-    with pytest.raises(ValidationError) as error:
-        SystemOneConfigStrategy().create_entity(
-            {"custom_name": "s1", "provider": "llm", "model_name": "jev-1.14.0", "llm_config": None},
-            IDMapper(),
-            org_id=acme.id,
-        )
-
-    assert "model_name" in error.value.detail
-
-
-@pytest.mark.django_db
-def test_import_refuses_a_mapped_llm_config_on_a_typesafe_config(acme, beta):
-    source_llm = LLMConfig.objects.create(custom_name="llm", org=beta)
-    target_llm = LLMConfig.objects.create(custom_name="llm", org=acme)
-    id_mapper = IDMapper()
-    id_mapper.map(EntityType.LLM_CONFIG, source_llm.id, target_llm.id)
-
-    with pytest.raises(ValidationError) as error:
-        SystemOneConfigStrategy().create_entity(
-            {
-                "custom_name": "jev",
-                "provider": "typesafe",
-                "model_name": "jev-1.14.0",
-                "llm_config": source_llm.id,
-            },
-            id_mapper,
-            org_id=acme.id,
-        )
-
-    assert "llm_config" in error.value.detail
-
-
-@pytest.mark.django_db
-def test_exported_openai_config_imports_without_a_key(acme):
-    secret = secret_service.create(text="oa-key", org=acme, name="OA")
-    config = SystemOneConfig.objects.create(
-        custom_name="luna", provider="openai", model_name="gpt-6-luna", api_key_secret=secret, org=acme
-    )
-    data = SystemOneConfigStrategy().export_entity(config)
-    data["custom_name"] = "luna-copy"
-
-    created = SystemOneConfigStrategy().create_entity(data, IDMapper(), org_id=acme.id)
-
-    assert (created.provider, created.model_name) == ("openai", "gpt-6-luna")
-    assert created.api_key_secret_id is None
-
-
-@pytest.mark.django_db
-def test_import_refuses_a_jev_version_on_an_openai_config(acme):
-    with pytest.raises(ValidationError) as error:
-        SystemOneConfigStrategy().create_entity(
-            {"custom_name": "luna", "provider": "openai", "model_name": "jev-1.14.0", "llm_config": None},
-            IDMapper(),
-            org_id=acme.id,
-        )
-
-    assert "model_name" in error.value.detail

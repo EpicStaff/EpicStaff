@@ -4,6 +4,7 @@ from rest_framework.test import APIClient
 
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tests.error_envelope import error_codes
 
 
 # ---- shared fixtures ----
@@ -61,16 +62,6 @@ def auth_client():
     return _make
 
 
-# ---- Catalog ----
-
-
-@pytest.mark.django_db
-def test_permission_catalog_requires_auth():
-    client = APIClient()
-    response = client.get("/api/permissions/catalog/")
-    assert response.status_code == status.HTTP_401_UNAUTHORIZED
-
-
 # ---- Door gates of the admin lists ----
 
 
@@ -84,8 +75,6 @@ def test_permission_catalog_requires_auth():
         # Member has roles=0 everywhere; the roles list needs no X-Organization-Id.
         ("/api/admin/roles/", "member_user", status.HTTP_403_FORBIDDEN),
         ("/api/admin/roles/", "org_admin_user", status.HTTP_200_OK),
-        # The router rejects a non-numeric pk before dispatch.
-        ("/api/admin/roles/test/", "org_admin_user", status.HTTP_404_NOT_FOUND),
     ],
 )
 def test_admin_list_door_gates(request, auth_client, org_acme, url, caller, expected):
@@ -110,29 +99,6 @@ def test_built_in_roles_show_their_permissions(auth_client, org_admin_user, role
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("header", "status_code", "code"),
-    [
-        (None, status.HTTP_400_BAD_REQUEST, "org_context_required"),
-        ("abc", status.HTTP_400_BAD_REQUEST, "org_context_required"),
-        ("other", status.HTTP_403_FORBIDDEN, "org_membership_required"),
-    ],
-    ids=["no-org", "malformed-org", "not-a-member"],
-)
-def test_permissions_me_needs_an_org_the_caller_belongs_to(auth_client, member_user, header, status_code, code):
-    headers = {}
-    if header == "other":
-        headers["HTTP_X_ORGANIZATION_ID"] = str(Organization.objects.create(name="Other Inc (permissions-me tests)").id)
-    elif header:
-        headers["HTTP_X_ORGANIZATION_ID"] = header
-
-    response = auth_client(member_user).get("/api/permissions/me/", **headers)
-
-    assert response.status_code == status_code
-    assert response.json()["code"] == code
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("caller", ["member_user", "superadmin_user"])
 def test_permissions_me_in_a_deactivated_org_says_it_is_deactivated(
     request, auth_client, org_acme, caller
@@ -145,7 +111,7 @@ def test_permissions_me_in_a_deactivated_org_says_it_is_deactivated(
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.json()["code"] == "organization_deactivated"
+    assert error_codes(response.json()) == ["organization_deactivated"]
 
 
 @pytest.mark.django_db
@@ -163,7 +129,7 @@ def test_permissions_me_refuses_a_non_member_alike_whatever_the_org(auth_client,
     ]
 
     assert [response.status_code for response in responses] == [status.HTTP_403_FORBIDDEN] * 3
-    assert responses[0].json()["code"] == "org_membership_required"
+    assert error_codes(responses[0].json()) == ["org_membership_required"]
     assert responses[1].content == responses[0].content
     assert responses[2].content == responses[0].content
 

@@ -67,10 +67,6 @@ def test_create_session_data_carries_token_budget_only_from_the_typed_argument(
     assert session_data.initial_state == variables
 
 
-def test_run_session_no_longer_has_choose_variables():
-    assert not hasattr(SessionManagerService, "choose_variables")
-
-
 CHAT_RUN_VARIABLES = {
     "chat_history": [{"role": "user", "content": "Yes", "action": {"id": "yes"}}],
     "user_message": "",
