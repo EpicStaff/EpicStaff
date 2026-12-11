@@ -27,6 +27,11 @@ DATABASE_DNS = env.dns(
     "DB_NAME",
 )
 
+# The spend ledger: provider calls are checked against, and charged to, the organisation.
+REDIS_HOST = env.str("REDIS_HOST")
+REDIS_PORT = env.int("REDIS_PORT")
+REDIS_PASSWORD = env.str("REDIS_PASSWORD")
+
 STORAGE_ENDPOINT = (
     f"{'https' if env.bool('STORAGE_SSL') else 'http'}://"
     f"{env.str('STORAGE_HOST')}:{env.int('STORAGE_PORT')}"

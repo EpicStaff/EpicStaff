@@ -3,6 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, ElementRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { MatTooltip } from '@angular/material/tooltip';
 import { DEFAULT_STEP_SIZE, INPUT_TOKEN_PRICE_HINT, TOKEN_PRICE_HINT } from '@shared/constants';
 import { EnterSubmitDirective } from '@shared/directives';
 import { pricePairValidator } from '@shared/form-validators';
@@ -73,7 +74,15 @@ interface LoadedConfig {
     isVisible: boolean;
     inputCostPerToken: number | null;
     outputCostPerToken: number | null;
+    cacheReadCostPerToken: number | null;
+    cacheWriteCostPerToken: number | null;
 }
+
+type PriceControlName =
+    | 'input_price_per_million'
+    | 'output_price_per_million'
+    | 'cache_read_price_per_million'
+    | 'cache_write_price_per_million';
 
 const KIND_LABELS: Record<ModelConfigKind, string> = { llm: 'LLM', embedding: 'Embedding' };
 /** Select options shown by name instead of their raw value. */
@@ -123,6 +132,7 @@ function favoriteKey(provider: string, model: string): string {
         InputNumberComponent,
         IssuesPanelComponent,
         KeyValueListComponent,
+        MatTooltip,
         SchemaFormComponent,
         SelectComponent,
         ValidationErrorsComponent,
@@ -152,6 +162,15 @@ export class ModelConfigDialogComponent implements OnInit {
             {
                 input_price_per_million: new FormControl<number | null>(null, Validators.min(0)),
                 output_price_per_million: new FormControl<number | null>(null, Validators.min(0)),
+                // Enabled once both the input and the output price are set.
+                cache_read_price_per_million: new FormControl<number | null>(
+                    { value: null, disabled: true },
+                    Validators.min(0)
+                ),
+                cache_write_price_per_million: new FormControl<number | null>(
+                    { value: null, disabled: true },
+                    Validators.min(0)
+                ),
             },
             { validators: pricePairValidator('input_price_per_million', 'output_price_per_million') }
         ),
@@ -161,6 +180,8 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly isLoading = signal(this.isEditMode);
     protected readonly isSaving = signal(false);
     protected readonly isSchemaLoading = signal(false);
+    /** The cache prices wait for both the input and the output price; see `toggleCachePrices`. */
+    protected readonly areCachePricesDisabled = signal(true);
     protected readonly errorMessage = signal<string | null>(null);
     /** The server's refusal of the last save, per `parameters.*` / `connection.*` field the form shows. */
     protected readonly fieldErrors = signal<ConfigFieldError[]>([]);
@@ -297,6 +318,7 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly connectionPlaceholders = CONNECTION_PLACEHOLDERS;
     protected readonly TOKEN_PRICE_HINT = TOKEN_PRICE_HINT;
     protected readonly INPUT_TOKEN_PRICE_HINT = INPUT_TOKEN_PRICE_HINT;
+    protected readonly CACHE_PRICES_DISABLED_HINT = 'Set the input and output prices first.';
     protected readonly DEFAULT_STEP_SIZE = DEFAULT_STEP_SIZE;
 
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -359,6 +381,7 @@ export class ModelConfigDialogComponent implements OnInit {
                 takeUntilDestroyed()
             )
             .subscribe(({ schemas, initial }) => this.applySchemas(schemas, initial));
+        this.form.controls.pricing.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.toggleCachePrices());
     }
 
     ngOnInit(): void {
@@ -567,6 +590,10 @@ export class ModelConfigDialogComponent implements OnInit {
                         isVisible: config.is_visible,
                         inputCostPerToken: 'input_cost_per_token' in config ? config.input_cost_per_token : null,
                         outputCostPerToken: 'output_cost_per_token' in config ? config.output_cost_per_token : null,
+                        cacheReadCostPerToken:
+                            'cache_read_cost_per_token' in config ? (config.cache_read_cost_per_token ?? null) : null,
+                        cacheWriteCostPerToken:
+                            'cache_write_cost_per_token' in config ? (config.cache_write_cost_per_token ?? null) : null,
                     };
                     this.form.patchValue({
                         custom_name: config.custom_name,
@@ -578,6 +605,8 @@ export class ModelConfigDialogComponent implements OnInit {
                         pricing: {
                             input_price_per_million: perTokenToPerMillion(this.loaded.inputCostPerToken),
                             output_price_per_million: perTokenToPerMillion(this.loaded.outputCostPerToken),
+                            cache_read_price_per_million: perTokenToPerMillion(this.loaded.cacheReadCostPerToken),
+                            cache_write_price_per_million: perTokenToPerMillion(this.loaded.cacheWriteCostPerToken),
                         },
                     });
                     this.parameters.set(config.parameters);
@@ -714,7 +743,7 @@ export class ModelConfigDialogComponent implements OnInit {
     private saveRequest(
         fields: CreateEmbeddingConfigRequest,
         timeout: number | null,
-        pricing: { input_price_per_million: number | null; output_price_per_million: number | null }
+        pricing: Record<PriceControlName, number | null>
     ): Observable<unknown> {
         const id = this.configId;
         if (!this.isLlm) {
@@ -735,6 +764,16 @@ export class ModelConfigDialogComponent implements OnInit {
                 pricing.output_price_per_million,
                 this.loaded?.outputCostPerToken
             ),
+            cache_read_cost_per_token: this.priceToSave(
+                'cache_read_price_per_million',
+                pricing.cache_read_price_per_million,
+                this.loaded?.cacheReadCostPerToken
+            ),
+            cache_write_cost_per_token: this.priceToSave(
+                'cache_write_price_per_million',
+                pricing.cache_write_price_per_million,
+                this.loaded?.cacheWriteCostPerToken
+            ),
         };
         return id === undefined
             ? this.llmConfigStorage.createConfig(llmFields)
@@ -743,12 +782,37 @@ export class ModelConfigDialogComponent implements OnInit {
 
     /** An untouched stored price goes back as stored, not through the per-1M conversion. */
     private priceToSave(
-        controlName: 'input_price_per_million' | 'output_price_per_million',
+        controlName: PriceControlName,
         pricePerMillion: number | null,
         storedPricePerToken: number | null | undefined
     ): number | null {
-        if (this.loaded && !this.form.controls.pricing.controls[controlName].dirty) return storedPricePerToken ?? null;
+        const control = this.form.controls.pricing.controls[controlName];
+        // A disabled cache price has no base prices to go with: the server refuses one sent alone.
+        if (control.disabled) return null;
+        if (this.loaded && !control.dirty) return storedPricePerToken ?? null;
         return perMillionToPerToken(pricePerMillion);
+    }
+
+    /** The cache prices only refine a custom price, so they wait for both the input and the output price. */
+    private toggleCachePrices(): void {
+        const pricing = this.form.controls.pricing.controls;
+        const hasBasePrices =
+            pricing.input_price_per_million.value !== null && pricing.output_price_per_million.value !== null;
+        this.areCachePricesDisabled.set(!hasBasePrices);
+        for (const control of [pricing.cache_read_price_per_million, pricing.cache_write_price_per_million]) {
+            if (hasBasePrices === control.enabled) continue;
+            if (hasBasePrices) {
+                control.enable({ emitEvent: false });
+                continue;
+            }
+            // Cleared, so the field shows what a save sends (null); dirty, so a re-enabled empty field is not
+            // taken as the untouched stored price.
+            if (control.value !== null) {
+                control.setValue(null, { emitEvent: false });
+                control.markAsDirty();
+            }
+            control.disable({ emitEvent: false });
+        }
     }
 
     private onSaveError(error: HttpErrorResponse): void {
@@ -804,6 +868,8 @@ const CONTROL_LABELS: Record<string, string> = {
     extra_headers: 'Header Configuration',
     input_price_per_million: 'Input price',
     output_price_per_million: 'Output price',
+    cache_read_price_per_million: 'Cache read price',
+    cache_write_price_per_million: 'Cache write price',
     pricing: 'Pricing',
 };
 

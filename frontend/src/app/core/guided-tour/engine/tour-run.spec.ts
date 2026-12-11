@@ -50,6 +50,7 @@ const TOURS: TourDefinitionFactory[] = [
             content: content('Open it'),
             target: { anchor: 'opener', side: 'bottom' },
             advance: { kind: 'target-click', timing: 'after-target' },
+            buttons: { next: { label: 'Next', clicksTarget: true } },
         },
         { id: 'result', content: content('Result') },
     ]),
@@ -59,6 +60,7 @@ const TOURS: TourDefinitionFactory[] = [
             content: content('Open it'),
             target: { anchor: 'opener', side: 'bottom' },
             advance: { kind: 'target-click', timing: 'after-target' },
+            buttons: { next: { label: 'Next', clicksTarget: true } },
         },
         { id: 'result', content: content('Result') },
     ]),
@@ -128,13 +130,17 @@ describe('TourRun', () => {
         expect(shownTitle()).toBe('Result');
     });
 
-    it('on a target-click step whose target is not in the DOM when Next is pressed, falls back to a plain advance', async () => {
-        // The target anchor is never appended, so querySelector returns null — Next must not get stuck.
+    it('on a target-click step whose target is not in the DOM when Next is pressed, logs and stays on the step', async () => {
+        // The target anchor is never appended. `clicksTarget: true` means Next *is* the click; without a target
+        // there is nothing to click, so the engine warns and ignores Next rather than quietly advancing.
+        const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         await testbed.service.start('next-clicks-missing');
 
         testbed.renderer().press('next');
 
-        expect(shownTitle()).toBe('Result');
+        expect(shownTitle()).toBe('Open it');
+        expect(consoleWarn).toHaveBeenCalled();
+        consoleWarn.mockRestore();
     });
 
     it('ends the tour unsaved, and logs, when a step fails', async () => {
@@ -162,16 +168,19 @@ describe('TourRun', () => {
     });
 });
 
-describe('TourRun beforeAdvance with anchor-appears', () => {
-    const beforeAdvance = vi.fn();
+describe('TourRun Next onPress with anchor-appears', () => {
+    const onPress = vi.fn();
 
     const SHORT_CIRCUIT_TOURS: TourDefinitionFactory[] = [
-        tourOf('before-advance-short-circuit', [
+        tourOf('next-onpress-short-circuit', [
             {
                 id: 'open',
                 content: content('Open it'),
-                advance: { kind: 'anchor-appears', anchor: 'result', skipIfAlreadyPresent: true },
-                beforeAdvance,
+                // `requireTransition: true` means a pre-existing anchor does NOT auto-fire on arrival — the step
+                // waits on Next. Pressing Next runs the button's `onPress` side effect once and then falls through
+                // to a plain `moveOn`, since the anchor is already present.
+                advance: { kind: 'anchor-appears', anchor: 'result', requireTransition: true },
+                buttons: { next: { label: 'Next', onPress } },
             },
             { id: 'result', content: content('Result') },
         ]),
@@ -180,22 +189,20 @@ describe('TourRun beforeAdvance with anchor-appears', () => {
     let testbed: GuidedTourTestbed;
 
     beforeEach(() => {
-        beforeAdvance.mockReset();
+        onPress.mockReset();
         testbed = setUpGuidedTourTestbed({ tours: SHORT_CIRCUIT_TOURS });
     });
 
     afterEach(() => testbed.cleanUp());
 
-    it('runs beforeAdvance and advances via moveOn when the anchor is already present at step entry', async () => {
-        // `skipIfAlreadyPresent` keeps the pre-existing anchor from auto-firing on arrival, so the step waits on Next.
-        // Pressing Next must run beforeAdvance once and fall through to a plain moveOn — no later anchor event needed.
+    it('runs the Next onPress and advances via moveOn when the anchor is already present at step entry', async () => {
         testbed.appendAnchor('result');
-        await testbed.service.start('before-advance-short-circuit');
+        await testbed.service.start('next-onpress-short-circuit');
         expect(testbed.renderer().view?.content.title).toBe('Open it');
 
         testbed.renderer().press('next');
 
-        expect(beforeAdvance).toHaveBeenCalledTimes(1);
+        expect(onPress).toHaveBeenCalledTimes(1);
         expect(testbed.renderer().view?.content.title).toBe('Result');
     });
 });

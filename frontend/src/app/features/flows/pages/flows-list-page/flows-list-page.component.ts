@@ -83,9 +83,12 @@ import {
     TransferJobsService,
 } from '../../../../core/services/transfer-jobs.service';
 import { ConfigService } from '../../../../services/config';
+import { ListPreferencesService } from '../../../../services/list-preferences.service';
+import { ListSortMemoryService } from '../../../../services/list-sort-memory.service';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { isUsableCondition } from '../../../audit/models/audit-filter.models';
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../create-flow-tour/create-flow-tour-anchors';
 import { CreateFlowDialogComponent } from '../../components/create-flow-dialog/create-flow-dialog.component';
 import { ImportFlowOptionsPopoverComponent } from '../../components/import-flow-options-popover/import-flow-options-popover.component';
 import { ImportResultDialogComponent } from '../../components/import-result-dialog/import-result-dialog.component';
@@ -93,9 +96,11 @@ import { ImportReviewDialogComponent } from '../../components/import-review-dial
 import { EMPTY_FLOWS_FILTER, FlowsFilterState, FlowSortOrder } from '../../models/flow-filter.model';
 import { GraphDto } from '../../models/graph.model';
 import { FlowCopyImportFacadeService } from '../../services/flow-copy-import-facade.service';
+import { FlowFilterPresetsApiService } from '../../services/flow-filter-presets-api.service';
 import { FlowsStorageService } from '../../services/flows-storage.service';
 import { ImportFlowSettingsService } from '../../services/import-flow-settings.service';
 import { LabelsStorageService } from '../../services/labels-storage.service';
+import { restoreFlowPresetState } from '../../utils/flow-filter-preset-body.util';
 import { parseFilterFromParams, serializeFilterToParams } from '../../utils/flow-filter-url.utils';
 import { flowsBulkDeleteGroup } from '../../utils/flows-bulk-delete.util';
 import { FlowsFilterSidebarComponent } from './components/flows-filter-sidebar/flows-filter-sidebar.component';
@@ -159,6 +164,9 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     private bulkDeleteService = inject(BulkDeleteService);
     private configService = inject(ConfigService);
     private recycleBinSettings = inject(RecycleBinSettingsService);
+    private readonly listSortMemory = inject(ListSortMemoryService);
+    private readonly listPreferences = inject(ListPreferencesService);
+    private readonly flowFilterPresetsApi = inject(FlowFilterPresetsApiService);
 
     public importOptionsOpen = signal(false);
     /**
@@ -195,6 +203,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     private readonly injector = inject(Injector);
 
     private readonly sortDropdownOrders: readonly FlowSortOrder[] = FLOWS_SORT_MENU_ITEMS.map((i) => i.value);
+    private readonly rememberedSortOrders: readonly FlowSortOrder[] = ['default', ...this.sortDropdownOrders];
 
     public readonly activeSort = computed<FlowSortOrder>(() => {
         const order = this.filterState().sortOrder;
@@ -306,10 +315,16 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
                 const value = paramMap.get(key);
                 if (value !== null) params[key] = value;
             }
-            const initial = parseFilterFromParams(params);
+            const fromUrl = parseFilterFromParams(params);
+            // A sort in the URL (a shared link, a reload) wins over the one the user last chose. Either one stays when
+            // the default preset applies: the preset brings only its filter.
+            const rememberedSort =
+                params['sort'] === undefined ? this.listSortMemory.read('flows', this.rememberedSortOrders) : null;
+            const initial = rememberedSort === null ? fromUrl : { ...fromUrl, sortOrder: rememberedSort };
             this.searchTerm = initial.searchTerm;
             this.flowStorageService.setFilter(initial);
             this.cdr.markForCheck();
+            if (!this.hasFilter()) this.applyDefaultPreset();
 
             forkJoin({
                 flows: this.flowStorageService.getFlows(),
@@ -362,6 +377,36 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
         this.cdr.markForCheck();
     }
 
+    private hasFilter(): boolean {
+        const state = this.filterState();
+        return this.activeFilterCount() > 0 || state.searchTerm !== '' || Boolean(state.customFilter);
+    }
+
+    /**
+     * Applies the filter of the user's default preset as a pick in the presets panel does, but keeps the sort in effect
+     * when the response lands (from the URL, remembered, or picked meanwhile): the sort the user chose always wins. A
+     * preset that is gone (deleted) or a failed lookup changes nothing, and neither does a response that lands after the
+     * user set a filter.
+     */
+    private applyDefaultPreset(): void {
+        const presetId = this.listPreferences.defaultPresetId('flows');
+        if (presetId === null) return;
+        this.flowFilterPresetsApi
+            .getPresets()
+            .pipe(
+                catchError(() => of([])),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe((presets) => {
+                const preset = presets.find((candidate) => candidate.id === presetId);
+                if (preset === undefined || this.hasFilter()) return;
+                this.flowStorageService.patchFilter({
+                    ...restoreFlowPresetState(preset.filter_body),
+                    sortOrder: this.filterState().sortOrder,
+                });
+            });
+    }
+
     private syncFilterToUrl(state: FlowsFilterState): void {
         const queryParams = serializeFilterToParams(state);
         this.router.navigate([], {
@@ -403,6 +448,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     public onSortMenuAction(sort: FlowSortOrder): void {
         this.closeSortMenu();
         const next = this.filterState().sortOrder === sort ? 'default' : sort;
+        this.listSortMemory.write('flows', next);
         this.applyFilterPatch({ sortOrder: next });
     }
 
@@ -665,4 +711,5 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+    protected readonly tourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 }

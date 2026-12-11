@@ -1,19 +1,23 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
-import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { ConfirmationDialogService, LabelSidebarComponent, SearchComponent } from '@shared/components';
 import { EXPORT_WARNING_DURATION_MS } from '@shared/constants';
-import { ExportOptions, LabelTreeNode } from '@shared/models';
+import { ExportOptions, LabelTreeNode, ListPreferences } from '@shared/models';
 import { AppStorageService, ExportOptionsDialogService } from '@shared/services';
 import { EMPTY, Observable, of } from 'rxjs';
 
 import { EntityTypeResult, FlowImportResultItem, ImportResult } from '../../../../core/models/import-result.model';
 import { ImportReviewDialogData, ReviewItem } from '../../../../core/models/review-item.model';
 import { TransferJob } from '../../../../core/models/transfer-job.model';
+import { ActiveOrgService } from '../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ProfileService } from '../../../../services/auth/profile.service';
+import { memberOf, ORGANIZATION_A, PROFILE_URL } from '../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
@@ -23,6 +27,7 @@ import { ImportFlowOptionsPopoverComponent } from '../../components/import-flow-
 import { ImportResultDialogComponent } from '../../components/import-result-dialog/import-result-dialog.component';
 import { ImportReviewDialogComponent } from '../../components/import-review-dialog/import-review-dialog.component';
 import { EMPTY_FLOWS_FILTER } from '../../models/flow-filter.model';
+import { FlowFilterPreset } from '../../models/flow-filter-preset.model';
 import { FlowsStorageService } from '../../services/flows-storage.service';
 import { LabelsStorageService } from '../../services/labels-storage.service';
 import { FlowsListPageComponent } from './flows-list-page.component';
@@ -421,5 +426,177 @@ describe('FlowsListPageComponent label delete message', () => {
 
         expect(message).toContain('<strong>&lt;img src=https://example.com/x.gif&gt;</strong>');
         expect(message).not.toContain('<img');
+    });
+});
+
+describe('FlowsListPageComponent list preferences', () => {
+    const PRESETS_URL = '/api/flow-filter-presets/';
+    const DEFAULT_PRESET_ID = 9;
+    const labelPreset: FlowFilterPreset = {
+        id: DEFAULT_PRESET_ID,
+        name: 'Billing labels',
+        filter_body: { sortOrder: 'default', includedFlowIds: null, includedLabelIds: [3], customConditions: [] },
+        created_at: '2026-10-30T10:00:00Z',
+        updated_at: '2026-10-30T10:00:00Z',
+    };
+
+    @Component({ template: '' })
+    class ElsewhereComponent {}
+
+    let harness: RouterTestingHarness;
+
+    beforeEach(async () => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        localStorage.clear();
+        TestBed.configureTestingModule({
+            providers: [
+                provideRouter([
+                    { path: 'flows', component: FlowsListPageComponent },
+                    { path: 'elsewhere', component: ElsewhereComponent },
+                ]),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: ActiveOrgService, useValue: { activeOrgId: () => ORGANIZATION_A.id } },
+                {
+                    provide: PermissionsService,
+                    useValue: { can: () => true, canAny: () => true, setSuperadmin: vi.fn() },
+                },
+                { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
+                {
+                    provide: LabelsStorageService,
+                    useValue: {
+                        activeLabelFilter: signal('all'),
+                        labels: signal([]),
+                        setActiveLabelFilter: vi.fn(),
+                        loadLabels: () => EMPTY,
+                    },
+                },
+            ],
+        });
+        TestBed.overrideComponent(FlowsListPageComponent, {
+            remove: { imports: [LabelSidebarComponent, SearchComponent, ImportFlowOptionsPopoverComponent] },
+            add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+        });
+        httpMock = TestBed.inject(HttpTestingController);
+        harness = await RouterTestingHarness.create();
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        localStorage.clear();
+    });
+
+    function signInWithLists(lists: Partial<ListPreferences>): void {
+        const user = memberOf(ORGANIZATION_A);
+        TestBed.inject(ProfileService).getCurrentUser().subscribe();
+        httpMock
+            .expectOne(PROFILE_URL)
+            .flush({ ...user, preferences: { ...user.preferences, lists: { ...user.preferences.lists, ...lists } } });
+    }
+
+    function page(): HTMLElement {
+        return harness.routeNativeElement!;
+    }
+
+    function sortButtonLabel(): string {
+        return page().querySelector('button.menu-trigger[aria-haspopup="menu"]')!.textContent!.trim();
+    }
+
+    function filterCount(): string | null {
+        return page().querySelector('.filter-count')?.textContent?.trim() ?? null;
+    }
+
+    it('flows list applies my default preset when no filter is in the URL', async () => {
+        signInWithLists({ flow_preset_id: { [ORGANIZATION_A.id]: DEFAULT_PRESET_ID } });
+        await harness.navigateByUrl('/flows');
+
+        httpMock
+            .expectOne((request) => request.url === PRESETS_URL)
+            .flush({
+                count: 1,
+                next: null,
+                previous: null,
+                results: [labelPreset],
+            });
+        harness.detectChanges();
+
+        expect(filterCount()).toBe('(1)');
+    });
+
+    function flushPresets(presets: FlowFilterPreset[]): void {
+        httpMock
+            .expectOne((request) => request.url === PRESETS_URL)
+            .flush({ count: presets.length, next: null, previous: null, results: presets });
+        harness.detectChanges();
+    }
+
+    function pickSort(label: string): void {
+        page().querySelector<HTMLButtonElement>('button.menu-trigger[aria-haspopup="menu"]')!.click();
+        harness.detectChanges();
+        Array.from(document.querySelectorAll<HTMLButtonElement>('.sort-menu .menu-item'))
+            .find((item) => item.textContent!.trim() === label)!
+            .click();
+        harness.detectChanges();
+    }
+
+    // The preset was saved sorted Z to A; the sort the user chose wins, the preset brings only its filter.
+    const sortedLabelPreset: FlowFilterPreset = {
+        ...labelPreset,
+        filter_body: { ...labelPreset.filter_body, sortOrder: 'name_desc' },
+    };
+
+    it('my default preset keeps the sort in the URL', async () => {
+        signInWithLists({ flow_preset_id: { [ORGANIZATION_A.id]: DEFAULT_PRESET_ID } });
+        await harness.navigateByUrl('/flows?sort=name_asc');
+
+        flushPresets([sortedLabelPreset]);
+
+        expect(sortButtonLabel()).toBe('Name A to Z');
+        expect(filterCount()).toBe('(1)');
+    });
+
+    it('my default preset keeps my last sort', async () => {
+        signInWithLists({ flow_preset_id: { [ORGANIZATION_A.id]: DEFAULT_PRESET_ID } });
+        await harness.navigateByUrl('/flows');
+        flushPresets([sortedLabelPreset]);
+        pickSort('Last modified');
+        await harness.navigateByUrl('/elsewhere');
+
+        await harness.navigateByUrl('/flows');
+        flushPresets([sortedLabelPreset]);
+
+        expect(sortButtonLabel()).toBe('Last modified');
+        expect(filterCount()).toBe('(1)');
+    });
+
+    it('my default preset keeps a sort I pick while it loads', async () => {
+        signInWithLists({ flow_preset_id: { [ORGANIZATION_A.id]: DEFAULT_PRESET_ID } });
+        await harness.navigateByUrl('/flows');
+
+        pickSort('Name A to Z');
+        flushPresets([sortedLabelPreset]);
+
+        expect(sortButtonLabel()).toBe('Name A to Z');
+        expect(filterCount()).toBe('(1)');
+    });
+
+    it('my default preset does not replace a filter I set while it loads', async () => {
+        signInWithLists({ flow_preset_id: { [ORGANIZATION_A.id]: DEFAULT_PRESET_ID } });
+        await harness.navigateByUrl('/flows');
+
+        // What the filter panel does when the user applies a label filter.
+        TestBed.inject(FlowsStorageService).patchFilter({ includedLabelIds: [5] });
+        flushPresets([labelPreset]);
+
+        expect(TestBed.inject(FlowsStorageService).getCurrentFilter().includedLabelIds).toEqual([5]);
+    });
+
+    it('flows list does not apply my default preset when the URL has a filter', async () => {
+        signInWithLists({ flow_preset_id: { [ORGANIZATION_A.id]: DEFAULT_PRESET_ID } });
+        await harness.navigateByUrl('/flows?q=billing');
+
+        httpMock.expectNone((request) => request.url === PRESETS_URL);
+        expect(filterCount()).toBeNull();
     });
 });

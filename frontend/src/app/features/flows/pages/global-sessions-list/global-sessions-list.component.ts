@@ -21,6 +21,7 @@ import {
     SelectItem,
     StopButtonComponent,
 } from '@shared/components';
+import { SESSION_LIST_DEFAULT_PAGE_SIZE } from '@shared/constants';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, DateRangeFilter, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import { catchError, EMPTY, filter, finalize, interval, Subject, switchMap, takeUntil } from 'rxjs';
@@ -29,6 +30,7 @@ import { GraphMessagesComponent } from 'src/app/pages/running-graph/components/g
 import { ExportFormat } from '../../../../core/models/transfer-job.model';
 import { TransferExportService } from '../../../../core/services/transfer-export.service';
 import { TransferJobsService } from '../../../../core/services/transfer-jobs.service';
+import { ListPreferencesService } from '../../../../services/list-preferences.service';
 import { ToastService } from '../../../../services/notifications';
 import { FlowSessionsTableComponent } from '../../components/flow-sessions-dialog/flow-sessions-table.component';
 import { SessionRef } from '../../components/flow-sessions-dialog/trigger-display.constants';
@@ -43,6 +45,14 @@ import {
 } from '../../services/flows-sessions.service';
 import { SessionDeletionService } from '../../services/session-deletion.service';
 import { sessionExportRequest } from '../../utils/session-export-request.util';
+
+const PAGE_SIZE_CHOICES: readonly number[] = [10, 20, 50];
+
+// The preferred size is offered too, so the picker shows it even when it is not one of the usual choices.
+function pageSizeItems(preferredSize: number): SelectItem[] {
+    const sizes = [...new Set([...PAGE_SIZE_CHOICES, preferredSize])].sort((left, right) => left - right);
+    return sizes.map((size) => ({ name: String(size), value: size }));
+}
 
 @Component({
     selector: 'app-global-sessions-list',
@@ -68,12 +78,11 @@ export class GlobalSessionsListComponent {
     public sessions = signal<GraphSessionLight[]>([]);
     public isLoaded = signal<boolean>(false);
     public currentPage = signal(1);
-    public pageSize = signal(10);
-    public readonly pageSizeItems: SelectItem[] = [
-        { name: '10', value: 10 },
-        { name: '20', value: 20 },
-        { name: '50', value: 50 },
-    ];
+    // What the page opens with and falls back to after a failed load. The picker below changes the size for this
+    // visit only.
+    private readonly preferredPageSize = inject(ListPreferencesService).pageSize() ?? SESSION_LIST_DEFAULT_PAGE_SIZE;
+    public pageSize = signal(this.preferredPageSize);
+    public readonly pageSizeItems: SelectItem[] = pageSizeItems(this.preferredPageSize);
     public statusFilter = signal<string[]>(['all']);
     public sortOrder = signal<'asc' | 'desc'>('desc');
     public flowFilter = signal<string[]>([]);
@@ -387,7 +396,7 @@ export class GlobalSessionsListComponent {
                     this.totalCount.set(0);
                     this.sessions.set([]);
                     this.isLoaded.set(true);
-                    this.pageSize.set(10);
+                    this.pageSize.set(this.preferredPageSize);
                     this.currentPage.set(1);
                 },
             });

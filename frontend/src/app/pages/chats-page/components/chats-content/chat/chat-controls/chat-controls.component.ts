@@ -15,9 +15,12 @@ import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
 import { CollapseOnOverflowDirective, TooltipWhenCollapsedDirective } from '@shared/directives';
+import { chatSendKeyLabel, isChatSendKeydown } from '@shared/utils';
 import { from, Observable, of } from 'rxjs';
 import { finalize, map, switchMap } from 'rxjs/operators';
 
+import { PLATFORM_IS_MAC } from '../../../../../../core/services/platform-is-mac.token';
+import { UserPreferencesService } from '../../../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { ConnectionResult, ConsoleService } from '../../../../services/console.service';
 import { WavRecorderService } from '../../../../services/wav-recorder.service';
@@ -61,6 +64,9 @@ export class ChatControlsComponent implements OnInit {
     // An unmute waits for the permission prompt; a second one would open the microphone a second time.
     private readonly isUnmuting = signal<boolean>(false);
     private readonly pendingFocus = signal<ChatControlsFocusTarget | null>(null);
+    protected readonly sendTooltip = computed(
+        () => `Send message (${chatSendKeyLabel(this.userPreferences.chatSendKey(), this.isMac)})`
+    );
 
     protected readonly startSpeakingLabel = computed(() =>
         this.connectingVia() === 'speaking' ? 'Connecting...' : 'Start Speaking'
@@ -95,6 +101,8 @@ export class ChatControlsComponent implements OnInit {
     wavRecorderService = inject(WavRecorderService);
     private readonly toastService = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
+    private readonly userPreferences = inject(UserPreferencesService);
+    private readonly isMac = inject(PLATFORM_IS_MAC);
 
     ngOnInit(): void {
         this.updateMicrophoneState();
@@ -214,6 +222,13 @@ export class ChatControlsComponent implements OnInit {
                 this.unmuteMicrophone();
             }
         }
+    }
+
+    // Any other Enter is left to the field, which adds a line.
+    protected onMessageKeydown(event: KeyboardEvent): void {
+        if (!isChatSendKeydown(event, this.userPreferences.chatSendKey())) return;
+        event.preventDefault();
+        this.sendMessage();
     }
 
     /**

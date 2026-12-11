@@ -5,6 +5,6 @@ export const DASHBOARD_RAG_TYPES: Record<DashboardKnowledgeUsage['rag_type'], { 
     graph: { icon: 'ti-chart-dots-3', label: 'GraphRAG' },
 };
 
-export function knowledgeTokens(usage: DashboardKnowledgeUsage): number {
-    return usage.embedding_tokens + usage.llm_input_tokens + usage.llm_output_tokens;
+export function llmTokens(usage: DashboardKnowledgeUsage): number {
+    return usage.llm_input_tokens + usage.llm_output_tokens;
 }

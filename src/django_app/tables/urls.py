@@ -19,6 +19,8 @@ from tables.views.flow_assistant_views import (
     FlowAssistantSendMessageView,
     FlowAssistantStreamView,
 )
+from tables.views.flow_version_recycle_bin_views import FlowVersionRecycleBinViewSet
+from tables.views.graph_view_settings_views import GraphViewSettingsView
 from tables.views.key_value_runtime_views import KeyValueRuntimeAPIView
 from tables.views.knowledge_views.collection_management_views import (
     SourceCollectionViewSet,
@@ -85,6 +87,7 @@ from tables.views.model_view_sets import (
     WebhookTriggerNodeViewSet,
     WebhookTriggerViewSet,
 )
+from tables.views.organization_spend_views import OrganizationSpendViewSet
 from tables.views.recycle_bin_views import RecycleBinEmptyView, RecycleBinSettingsView
 from tables.views.sse_views import RunSessionSSEView
 from tables.views.storage_views import StorageAPIView
@@ -141,6 +144,7 @@ router.register(r"graph-session-messages", GraphSessionMessageReadOnlyViewSet)
 
 router.register(r"graph-light", GraphLightViewSet, basename="graphs-light")
 router.register(r"graph-versions", GraphVersionViewSet, basename="graph-versions")
+router.register(r"flow-versions-bin", FlowVersionRecycleBinViewSet, basename="flow-versions-bin")
 
 router.register(r"decision-table-node", DecisionTableNodeModelViewSet)
 router.register(r"classification-decision-table-node", ClassificationDecisionTableNodeModelViewSet)
@@ -178,6 +182,11 @@ urlpatterns = [
         name="document-bulk-delete",
     ),
     path("", include(router.urls)),
+    path(
+        "graphs/<int:graph_id>/my-view-settings/",
+        GraphViewSettingsView.as_view(),
+        name="graph-my-view-settings",
+    ),
     path("run-session/", RunSession.as_view(), name="run-session"),
     path("run-session/test/", SessionTestRunView.as_view(), name="run-session-test"),
     path(
@@ -216,6 +225,11 @@ urlpatterns = [
         "execution-timeout-limits/",
         ExecutionTimeoutLimitsAPIView.as_view(),
         name="execution_timeout_limits",
+    ),
+    path(
+        "organizations/spend/",
+        OrganizationSpendViewSet.as_view({"get": "retrieve", "patch": "partial_update"}),
+        name="organization-spend",
     ),
     path("quickstart/apply/", QuickstartApplyView.as_view(), name="quickstart_apply"),
     path("quickstart/", QuickstartView.as_view(), name="quickstart"),

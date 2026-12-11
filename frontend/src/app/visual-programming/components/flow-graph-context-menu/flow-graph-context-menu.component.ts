@@ -25,6 +25,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { IPoint } from '@foblex/2d';
 
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../features/create-flow-tour/create-flow-tour-anchors';
 import { GetGraphLightRequest } from '../../../features/flows/models/graph.model';
 import {
     CONTEXT_MENU_TAB,
@@ -57,6 +58,12 @@ export class FlowGraphContextMenuComponent implements AfterViewInit {
     public readonly position = input.required<IPoint>();
     public readonly currentFlowId = input<number | null>(null);
     public readonly availableFlows = input<GetGraphLightRequest[]>([]);
+    /**
+     * When true, the palette is shown but non-selectable — hover and clicks on its items do nothing. The Create Flow
+     * tour's `explore-node-palette` step turns this on so the menu stays on screen for orientation without letting a
+     * click create a node and skip the next step. Normal use leaves it false.
+     */
+    public readonly readOnly = input<boolean>(false);
     public readonly nodeSelected = output<CreateNodeRequest>();
     public readonly closed = output<void>();
 
@@ -75,6 +82,7 @@ export class FlowGraphContextMenuComponent implements AfterViewInit {
     public readonly menuTab = CONTEXT_MENU_TAB;
     public readonly viewportMargin = 16;
     public readonly overlayPositions = FLOW_GRAPH_CONTEXT_MENU_POSITIONS;
+    protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 
     private readonly overlay = inject(Overlay);
     private readonly viewportRuler = inject(ViewportRuler);
@@ -105,6 +113,7 @@ export class FlowGraphContextMenuComponent implements AfterViewInit {
     }
 
     public onNodeSelected(event: CreateNodeRequest): void {
+        if (this.readOnly()) return;
         this.nodeSelected.emit(event);
     }
 

@@ -70,7 +70,7 @@ from utils.logger import logger
 
 from plugins.models import PluginGrant, PluginOwnedResource
 from plugins.models.grant import MAX_PURGE_ERROR_LENGTH
-from plugins.ownership.ownership_recorder import ownable_models
+from plugins.ownership.ownership_recorder import NOT_OWNABLE_BIN_MODELS, ownable_models
 
 PURGE_ACTOR_TEMPLATE = "plugin {identifier} purge"
 FAILED_ROW_RETRY_SECONDS = 3600
@@ -115,13 +115,16 @@ _OPEN_SESSION_STATES = (
 @cache
 def owned_purge_order() -> tuple[type[Model], ...]:
     """Every ownable model, in the order the purger deletes them: the recycle bin's
-    `empty_order()`, with `EXTRA_PURGE_ORDER` just before key-value tables."""
+    `empty_order()` without `NOT_OWNABLE_BIN_MODELS`, with `EXTRA_PURGE_ORDER` just before
+    key-value tables."""
     resources = bin_resources()
     order: list[type[Model]] = []
     for source in empty_order():
         if source == RecycleBinSource.KEY_VALUE_TABLE:
             order.extend(apps.get_model(label) for label in EXTRA_PURGE_ORDER)
-        order.append(StorageFile if source == RecycleBinSource.STORAGE else resources[source].model)
+        model = StorageFile if source == RecycleBinSource.STORAGE else resources[source].model
+        if model._meta.label not in NOT_OWNABLE_BIN_MODELS:
+            order.append(model)
     return tuple(order)
 
 

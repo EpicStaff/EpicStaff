@@ -28,7 +28,7 @@ from infrastructure.graphrag.model_access import (
     completion_call_arguments,
 )
 from infrastructure.graphrag.storages import create_storage_config
-from infrastructure.graphrag.usage_metrics import track_usage
+from infrastructure.graphrag.usage_metrics import GraphSpend, track_usage
 from infrastructure.graphrag.vector_stores import (
     create_vector_store_config,
     match_vector_size_to_embedding_model,
@@ -67,6 +67,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
             # entity-extraction LLM call, so a small step must never reach build_index.
             check_graph_chunking_limits(config.chunking.size, config.chunking.overlap)
             text_documents = await self._read_texts(documents)
+            spend = await self._graph_spend_under_uow(rag.id)
             # What the build is made from: an edit cannot replace these files until it ends.
             self.state["indexed_content_hashes"] = {
                 document.id: document.content_hash for document in documents
@@ -102,7 +103,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
 
         input_documents = pandas.DataFrame(data=[asdict(d) for d in text_documents])
         input_documents["human_readable_id"] = input_documents.index
-        with track_usage(config) as usage:
+        with track_usage(config, spend) as usage:
             self.state["usage"] = usage
             await match_vector_size_to_embedding_model(config, embedding_model)
             results = await build_index(
@@ -110,6 +111,15 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
                 input_documents=input_documents,
                 is_update_run=is_update_run,
             )
+
+        # graphrag may swallow a refusal and finish the workflow with empty output, so
+        # the refusal is checked before an empty error list is taken as success. The RAG
+        # then names the limit rather than the workflows the limit failed.
+        if spend is not None and spend.refusal is not None:
+            await self._update_status_of_documents(
+                rag.id, command.document_ids, status=DocumentStatusEnum.FAILED
+            )
+            raise spend.refusal
 
         errors = {r.workflow: r.error for r in results if r.error is not None}
         if errors:
@@ -178,8 +188,11 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         raised: the index already succeeded or failed on its own terms.
         """
         tally = self.state.pop("usage", None)
+        spend: GraphSpend | None = self.state.pop("spend", None)
         if tally is None or tally.is_empty:
             return
+        if spend is not None:
+            await spend.record(tally)
         try:
             async with self.uow:
                 pricing = await self.uow.graph_rag_repo.get_pricing_config(rag_id=rag_id)
@@ -195,12 +208,34 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         except RepositoryError as error:
             logger.warning("Could not store indexing usage of RAG(id={}): {}", rag_id, error)
 
-    @staticmethod
-    def _cost_usd(tally: UsageTally, pricing: GraphPricingConfig | None) -> float | None:
-        """None when the RAG's pricing config is gone or a model has no price."""
-        if pricing is None:
+    async def _graph_spend_under_uow(self, rag_id: int) -> GraphSpend | None:
+        """Charge the run to the organisation as it goes; None for an unmetered run.
+
+        An unpriced model, or a pricing config that is gone, counts as $0.
+        """
+        if self.spend_meter is None:
             return None
-        return sum_costs(
+        pricing = await self.uow.graph_rag_repo.get_pricing_config(rag_id=rag_id)
+        spend = GraphSpend(
+            self.spend_meter,
+            lambda tally: sum(cost or 0.0 for cost in self._component_costs(tally, pricing)),
+        )
+        self.state["spend"] = spend
+        return spend
+
+    @classmethod
+    def _cost_usd(cls, tally: UsageTally, pricing: GraphPricingConfig | None) -> float | None:
+        """None when the RAG's pricing config is gone or a model has no price."""
+        return sum_costs(*cls._component_costs(tally, pricing))
+
+    @staticmethod
+    def _component_costs(
+        tally: UsageTally, pricing: GraphPricingConfig | None
+    ) -> tuple[float | None, float | None]:
+        """Return the embedding and the LLM cost of `tally`; each is None when unpriced."""
+        if pricing is None:
+            return None, None
+        return (
             embedding_cost(
                 qualified_model_name(pricing.embedding.provider, pricing.embedding.model),
                 tally.embedding_tokens,

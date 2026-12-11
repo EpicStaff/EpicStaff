@@ -24,6 +24,13 @@
         width: auto;
         max-width: none;
     }
+
+    &.tour-read-only {
+        .dialog-header,
+        > main {
+            pointer-events: none;
+        }
+    }
 }
 
 header {

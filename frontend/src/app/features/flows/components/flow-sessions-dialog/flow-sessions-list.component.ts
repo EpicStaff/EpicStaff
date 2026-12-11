@@ -24,6 +24,12 @@ import {
     PaginationControlsComponent,
     SearchComponent,
 } from '@shared/components';
+import {
+    MAX_TABLE_PAGE_SIZE,
+    MIN_TABLE_PAGE_SIZE,
+    SESSION_LIST_DEFAULT_PAGE_SIZE,
+    TABLE_PAGE_SIZE_STEP,
+} from '@shared/constants';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, DateRangeFilter, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import {
@@ -44,6 +50,7 @@ import {
 import { ExportFormat } from '../../../../core/models/transfer-job.model';
 import { TransferExportService } from '../../../../core/services/transfer-export.service';
 import { TransferJobsService } from '../../../../core/services/transfer-jobs.service';
+import { ListPreferencesService } from '../../../../services/list-preferences.service';
 import { ToastService } from '../../../../services/notifications';
 import { GraphDto } from '../../models/graph.model';
 import {
@@ -78,11 +85,14 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
     public sessions = signal<GraphSessionLight[]>([]);
     public isLoaded = signal<boolean>(false);
     public currentPage = signal(1);
-    public pageSize = signal(10);
+    // What the list opens with and falls back to after a failed load. The input below changes the size for this
+    // visit only.
+    private readonly preferredPageSize = inject(ListPreferencesService).pageSize() ?? SESSION_LIST_DEFAULT_PAGE_SIZE;
+    public pageSize = signal(this.preferredPageSize);
     // what the input shows; may hold a half-typed value until it is committed on blur or Enter
     public pageSizeDraft = linkedSignal<number | null>(() => this.pageSize());
-    public readonly pageSizeMin = 10;
-    public readonly pageSizeStep = 10;
+    public readonly pageSizeMin = MIN_TABLE_PAGE_SIZE;
+    public readonly pageSizeStep = TABLE_PAGE_SIZE_STEP;
     public statusFilter = signal<string[]>(['all']);
     // the committed (debounced) search term sent to the API; partial match on the session id
     public idSearch = signal<string>('');
@@ -107,7 +117,7 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
     private readonly transferExport = inject(TransferExportService);
     private readonly toastService = inject(ToastService);
     private readonly sessionDeletionService = inject(SessionDeletionService);
-    private readonly pageSizeLimit = 100;
+    private readonly pageSizeLimit = MAX_TABLE_PAGE_SIZE;
     // valid page sizes typed or stepped to; null cancels a pending one (an invalid value was typed after it)
     private readonly pageSizeInput$ = new Subject<number | null>();
     private readonly idSearchInput$ = new Subject<string>();
@@ -209,7 +219,7 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
                         this.totalCount.set(0);
                         this.sessions.set([]);
                         this.isLoaded.set(true);
-                        this.pageSize.set(10);
+                        this.pageSize.set(this.preferredPageSize);
                         this.currentPage.set(1);
                     },
                 });

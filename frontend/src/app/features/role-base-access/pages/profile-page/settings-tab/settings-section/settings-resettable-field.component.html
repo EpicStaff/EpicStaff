@@ -1,0 +1,19 @@
+<div class="settings-resettable-field__field">
+    <ng-content />
+</div>
+@if (followsDefault()) {
+    <span
+        class="visually-hidden"
+        [id]="defaultNoteId"
+        >Default</span
+    >
+}
+<!-- Disabled, not removed, while the default applies: the fields of every row keep one width. -->
+<!-- The same reset button as the AI Models settings form (schema-form). -->
+<app-activate-button
+    class="settings-resettable-field__reset"
+    icon="refresh"
+    [disabled]="followsDefault()"
+    [tooltip]="'Reset ' + label() + ' to default'"
+    (triggered)="reset.emit()"
+/>

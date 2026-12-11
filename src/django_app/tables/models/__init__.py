@@ -92,6 +92,7 @@ from .knowledge_models.collection_models import (
 from .label_models import Label
 from .llm_models import SystemOneConfig
 from .mcp_models import McpTool
+from .organization_spend_models import OrganizationSpend
 from .python_models import (
     PythonCode,
     PythonCodeResult,
@@ -117,6 +118,7 @@ from .tag_models import (
 from .tool_filter_preset_models import ToolFilterPreset
 from .transfer_job_models import TransferJob
 from .user import User, UserTourProgress
+from .user_graph_view_settings import UserGraphViewSettings
 from .webhook_models import (
     WebhookTrigger,
     WebhookTriggerAuth,
@@ -187,6 +189,7 @@ __all__ = [
     "MessageType",
     "MetadataMixin",
     "NextVal",
+    "OrganizationSpend",
     "Process",
     "PythonCode",
     "PythonCodeResult",
@@ -223,6 +226,7 @@ __all__ = [
     "ToolFilterPreset",
     "TransferJob",
     "User",
+    "UserGraphViewSettings",
     "UserSessionMessage",
     "UserTourProgress",
     "WebhookTrigger",

@@ -3,7 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { GetMeResponse, ShortcutParams, ShortcutSettings } from '@shared/models';
+import { DEFAULT_USER_PREFERENCES, GetMeResponse, ShortcutParams, ShortcutSettings } from '@shared/models';
 
 import { PLATFORM_IS_MAC } from '../../core/services/platform-is-mac.token';
 import { ProfileService } from '../../services/auth/profile.service';
@@ -28,6 +28,7 @@ const BASE_USER: GetMeResponse = {
     avatar_url: null,
     completed_tours: ['quick-start'],
     custom_shortcuts: { custom: [], overrides: {} },
+    preferences: DEFAULT_USER_PREFERENCES,
 };
 
 describe('KeymapService', () => {

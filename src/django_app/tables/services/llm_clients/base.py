@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
+from src.shared.models import TokenUsage
+
 
 class UnsupportedLLMProviderError(Exception):
     """Raised when no client implementation exists for the given provider name."""
@@ -103,6 +105,8 @@ class DoneEvent:
     reasoning_observed: bool = False
     # Provider finish reason of the turn (e.g. "stop", "length"); None when unknown.
     finish_reason: str | None = None
+    # The call's tokens and cost, for the spend ledger; None when the provider sent none.
+    usage: TokenUsage | None = None
     type: str = field(default="done", init=False)
 
 
