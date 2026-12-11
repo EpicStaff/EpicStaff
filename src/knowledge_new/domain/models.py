@@ -27,6 +27,7 @@ from src.shared.models.knowledge_new import (
     SearchResponse,
     SearchUsage,
 )
+from src.shared.spend import SpendLimitReached
 
 __all__ = [
     "CancelRequest",
@@ -72,6 +73,8 @@ class IndexingFailure(ValueObject):
         """
         if isinstance(error, KnowledgeError):
             return cls(code=error.code, fields=error.fields)
+        if isinstance(error, SpendLimitReached):
+            return cls(code=KnowledgeErrorCode.SPEND_LIMIT_REACHED)
         return cls(code=KnowledgeErrorCode.UNEXPECTED_ERROR)
 
 

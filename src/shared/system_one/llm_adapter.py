@@ -12,6 +12,7 @@ from src.shared.models.system_one import (
     SystemOneQuestion,
     SystemOneResult,
 )
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from src.shared.system_one.base import SystemOneError
 from src.shared.system_one.constants import LLM_PROVIDER
 from src.shared.system_one.json_llm import run_json_llm
@@ -108,6 +109,10 @@ class LlmSystemOneAdapter:
         config: SystemOneConfigData,
         state: dict[str, Any],
         questions: dict[str, SystemOneQuestion],
+        redis=None,
+        org_id: int | None = None,
+        session_id: int | None = None,
+        token_budget: int | None = None,
     ) -> tuple[SystemOneResult, TokenUsage]:
         if config.llm_data is None:
             raise SystemOneError("This System One config has no LLM config.")
@@ -118,7 +123,13 @@ class LlmSystemOneAdapter:
                 prompt=prompt,
                 llm=config.llm_data,
                 output_schema=_answer_schema(questions),
+                redis=redis,
+                org_id=org_id,
+                session_id=session_id,
+                token_budget=token_budget,
             )
+        except (SpendLimitReached, TokenBudgetReached):
+            raise
         except Exception as error:
             raise SystemOneError("The LLM call failed.") from error
 

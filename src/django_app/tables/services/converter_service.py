@@ -14,6 +14,7 @@ from ai_models.services.connection_arguments import (
     provider_main_secret_argument,
 )
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
+from ai_models.utils.litellm_model_info import realtime_model_prices
 from django.core.exceptions import ValidationError
 from django.db.models import Prefetch
 from loguru import logger
@@ -448,6 +449,7 @@ class ConverterService(metaclass=SingletonMeta):
             memory=False,
             tools=surface_resolution.tools,
             rt_model_name=rt_model_name,
+            rt_model_prices=realtime_model_prices(rt_provider, rt_model_name),
             rt_api_key_secret_id=rt_api_key_secret_id,
             rt_base_url=rt_base_url,
             transcript_model_name=transcript_model_name,
@@ -828,6 +830,8 @@ class ConverterService(metaclass=SingletonMeta):
             extra_headers=config.extra_headers,
             input_cost_per_token=config.input_cost_per_token,
             output_cost_per_token=config.output_cost_per_token,
+            cache_read_cost_per_token=config.cache_read_cost_per_token,
+            cache_write_cost_per_token=config.cache_write_cost_per_token,
         )
 
     def convert_embedding_config_to_pydantic(

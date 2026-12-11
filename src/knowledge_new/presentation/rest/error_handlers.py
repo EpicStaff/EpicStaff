@@ -20,8 +20,10 @@ from domain.errors import (
     RelationshipNotFoundError,
     UnsupportedError,
 )
+from foundation.schemas import ErrorResponseSchema
 from litestar import Request, Response, status_codes
 from loguru import logger
+from src.shared.spend import SpendLimitReached
 from user_messages import user_message
 
 __all__ = ["get_error_handlers"]
@@ -91,6 +93,7 @@ ErrorHandlerKey = type[Exception] | int
 def get_error_handlers() -> dict[ErrorHandlerKey, Callable[[Request, Exception], Response]]:
     return {
         **dict.fromkeys(CLIENT_ERROR_ANSWERS, handle_client_error),
+        SpendLimitReached: handle_spend_limit_reached,
         # Registered by status code too, Litestar's fallback for any exception that no
         # handler claims by type. Without it an unexpected error is answered with
         # Litestar's own body (a traceback while KNOWLEDGE_DEBUG is on) and, with debug
@@ -132,6 +135,20 @@ def handle_client_error(request: Request, error: KnowledgeError) -> Response:
             "detail": user_message(error.code, error.fields),
         },
         status_code=answer.status_code,
+    )
+
+
+def handle_spend_limit_reached(request: Request, error: SpendLimitReached) -> Response:
+    """Answer a spend-limit refusal in the shared envelope; callers stop their session on its code.
+
+    Not logged here: the orchestrator that ran into the limit already logged it.
+    """
+    status_code = status_codes.HTTP_429_TOO_MANY_REQUESTS
+    return Response(
+        content=ErrorResponseSchema.for_status(status_code, [error.error_detail()]).model_dump(
+            mode="json"
+        ),
+        status_code=status_code,
     )
 
 

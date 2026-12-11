@@ -1118,10 +1118,12 @@ services:
         condition: service_healthy
       django_app:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       storage:
         condition: service_healthy
     environment:
-      <<: [*docker-env, *database-env, *storage-env, *communication-env, *secrets-transport-env]
+      <<: [*docker-env, *database-env, *redis-env, *storage-env, *communication-env, *secrets-transport-env]
       KNOWLEDGE_HOST: ${KNOWLEDGE_HOST:?}
       KNOWLEDGE_PORT: ${KNOWLEDGE_PORT:?}
       KNOWLEDGE_DEBUG: ${KNOWLEDGE_DEBUG:?}

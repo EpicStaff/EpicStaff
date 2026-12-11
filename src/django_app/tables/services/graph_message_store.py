@@ -14,7 +14,6 @@ from tables.models.session_models import SessionPrincipal, SessionTrigger
 from tables.services.session_token_usage import (
     COST_FIELD,
     TOKEN_COUNT_FIELDS,
-    MessageTokenUsage,
     SessionTokenUsageCounter,
     empty_token_usage,
     sum_token_usage,
@@ -29,15 +28,6 @@ INSERT_BATCH_SIZE = 10
 
 # Root-session rows fetched per round trip while copying them into subgraph sessions.
 COPY_READ_CHUNK_SIZE = 10
-
-# Statuses after which nothing else updates a session's token total, so a late message
-# carrying token usage must update it here.
-FINISHED_SESSION_STATUSES = (
-    Session.SessionStatus.END,
-    Session.SessionStatus.ERROR,
-    Session.SessionStatus.STOP,
-    Session.SessionStatus.EXPIRED,
-)
 
 # Retrying after these can succeed, so they must reach the caller, which redelivers.
 TRANSIENT_DATABASE_ERRORS = (OperationalError, InterfaceError)
@@ -72,8 +62,8 @@ class GraphMessageStore:
     """Persists batches of graph session messages and announces them to SSE streams.
 
     Safe to call again with the same messages (the stream redelivers a batch that was
-    not acknowledged): a message already stored is neither stored nor counted twice,
-    and the ``graph_end`` follow-up only creates what does not exist yet.
+    not acknowledged): a message already stored is not stored twice, and the
+    ``graph_end`` follow-up only creates what does not exist yet.
     """
 
     def __init__(self, redis_client: redis.Redis):
@@ -87,10 +77,9 @@ class GraphMessageStore:
         retrying it can never succeed. So is a message the database rejects, without
         losing the other messages of its session or of the batch.
 
-        After the rows are committed, this adds the usage of every message not counted
-        yet to its session's total, finishes every session that sent ``graph_end``
-        (token total and subgraph sessions), refreshes the stored total of finished
-        sessions the batch carries usage for, and publishes each received string on its
+        After the rows are committed, this finishes every session that sent
+        ``graph_end`` (stores the token total the spend ledger kept in Redis, and
+        creates the subgraph sessions), and publishes each received string on its
         session's messages channel, unchanged unless it carries base64 file data, which
         is cut to a preview once here rather than by every SSE stream.
 
@@ -105,8 +94,7 @@ class GraphMessageStore:
         if rejected_uuids:
             messages = [message for message in messages if message.uuid not in rejected_uuids]
 
-        session_ids_with_usage = self._add_token_usage(messages)
-        self._finish_sessions(messages, session_ids_with_usage)
+        self._finish_sessions(messages)
         self._publish(messages)
 
     @staticmethod
@@ -208,36 +196,9 @@ class GraphMessageStore:
                 batch_size=INSERT_BATCH_SIZE,
             )
 
-    def _add_token_usage(self, messages: list[_ReceivedMessage]) -> set[int]:
-        """Count the usage of the stored messages not counted yet; return the sessions
-        the batch carries any usage for.
-
-        Every stored message of the batch is offered, not only the rows inserted now:
-        a redelivered batch's rows can be stored while their usage never reached Redis.
-        """
-        message_usages = []
-        for message in messages:
-            token_usage = sum_token_usage([message.data.message_data])
-            if any(token_usage.values()):
-                message_usages.append(
-                    MessageTokenUsage(
-                        session_id=message.session_id,
-                        message_uuid=message.uuid,
-                        token_usage=token_usage,
-                    )
-                )
-        self.token_usage_counter.add_once(message_usages)
-        return {usage.session_id for usage in message_usages}
-
-    def _finish_sessions(
-        self, messages: list[_ReceivedMessage], session_ids_with_usage: set[int]
-    ) -> None:
+    def _finish_sessions(self, messages: list[_ReceivedMessage]) -> None:
         graph_end_session_ids = {message.session_id for message in messages if message.is_graph_end}
-        # A message can arrive after its session's END/ERROR status was stored (the
-        # status travels on pub/sub and is not held back by this stream's backlog), so
-        # its usage must still reach that session's stored total. A redelivered batch
-        # refreshes it too: the earlier attempt may have counted without storing.
-        self._store_token_totals(graph_end_session_ids, session_ids_with_usage)
+        self._store_token_totals(graph_end_session_ids)
 
         for session_id in sorted(graph_end_session_ids):
             try:
@@ -249,11 +210,8 @@ class GraphMessageStore:
                 # tells the SSE clients the run is over, on every redelivery.
                 logger.exception("Could not create the subgraph sessions of session {}", session_id)
 
-    def _store_token_totals(
-        self, graph_end_session_ids: set[int], session_ids_with_usage: set[int]
-    ) -> None:
-        candidate_ids = graph_end_session_ids | session_ids_with_usage
-        if not candidate_ids:
+    def _store_token_totals(self, graph_end_session_ids: set[int]) -> None:
+        if not graph_end_session_ids:
             return
         # The row lock orders this against the status handler, which reads the hash
         # under the same lock: whichever of the two runs second stores the full total.
@@ -261,16 +219,11 @@ class GraphMessageStore:
         with transaction.atomic():
             sessions = (
                 Session.objects.select_for_update(no_key=True)
-                .filter(id__in=candidate_ids)
+                .filter(id__in=graph_end_session_ids)
                 .order_by("id")
-                .only("id", "status", "status_data")
+                .only("id", "status_data")
             )
             for session in sessions:
-                if (
-                    session.id not in graph_end_session_ids
-                    and session.status not in FINISHED_SESSION_STATUSES
-                ):
-                    continue
                 token_usage = self.token_usage_counter.read(session.id)
                 Session.objects.filter(id=session.id).update(
                     token_usage=token_usage,

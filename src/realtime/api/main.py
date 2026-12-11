@@ -36,6 +36,7 @@ from infrastructure.providers.elevenlabs.elevenlabs_agent_provisioner import (
 )
 from infrastructure.providers.factory import RealtimeAgentClientFactory
 from infrastructure.sandbox.sandbox_client import SandboxClient
+from infrastructure.spend.realtime_spend_meter import RealtimeSpendMeter
 from infrastructure.summarization.openai_summarization_client import (
     OpenaiSummarizationClient,
 )
@@ -89,6 +90,7 @@ factory = RealtimeAgentClientFactory(
     elevenlabs_agent_provisioner=elevenlabs_agent_provisioner,
     transport_cryptographer=transport_cryptographer,
 )
+spend_meter = RealtimeSpendMeter(redis_service=redis_service)
 transcription_client_factory = TranscriptionClientFactory(
     transport_cryptographer=transport_cryptographer
 )
@@ -395,6 +397,7 @@ async def root(
             django_api_base_url=config.DJANGO_API_BASE_URL,
             django_api_key=config.DJANGO_API_KEY,
         ),
+        spend_meter=spend_meter,
         render_client_error=client_error_event,
     )
 
@@ -688,6 +691,7 @@ async def _voice_stream_handler(
         initial_message=first_msg,
         max_call_duration_seconds=config.MAX_CALL_DURATION_SECONDS,
         max_recording_audio_bytes=config.MAX_RECORDING_AUDIO_BYTES,
+        spend_meter=spend_meter,
     )
     await service.execute()
 

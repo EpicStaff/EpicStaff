@@ -4,6 +4,8 @@ from loguru import logger
 from rbac.governance.delete_collector import ModelCount
 from rbac.governance.organization_deletion import OrganizationDeletionCounts, PostCommitCleanup
 from rbac.models import Organization
+from redis.exceptions import RedisError
+from src.shared.redis_keys import org_spend_limits_key
 from tables.exceptions import OrganizationStoragePurgeError
 from tables.models.base_models import DefaultBaseModel
 from tables.models.crew_models import Task, TemplateAgent
@@ -17,6 +19,7 @@ from tables.models.realtime_models import ConversationRecording, RealtimeAgentCh
 from tables.models.transfer_job_models import TransferJob
 from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.knowledge_services.graph_rag_service import GraphRagService
+from tables.services.redis_service import RedisService
 from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.manager import StorageManager
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
@@ -133,6 +136,9 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # own -- the configs it points at are counted as llm_configs,
         # embedding_configs and realtime_configs:
         "ai_models.DefaultModels",
+        # The organization's daily spend history, written by the spend job; a record of
+        # usage, not a resource anyone manages.
+        "tables.OrganizationSpend",
         # The organization's model allowlist settings row, not a resource of its own:
         "ai_models.OrganizationModelPolicy",
         "dashboard.DashboardReport",
@@ -361,7 +367,8 @@ class TablesOrganizationDeletion:
         """
         targets = self._sweep_querysets(organization)
         # Captured now: the Collector delete that follows clears organization.pk.
-        storage_prefix = StorageManager.organization_prefix(organization.pk)
+        organization_id = organization.pk
+        storage_prefix = StorageManager.organization_prefix(organization_id)
 
         recording_files = [
             name
@@ -422,6 +429,7 @@ class TablesOrganizationDeletion:
             DocumentContentStorage.delete(unreferenced_object_keys)
             self._clean_up_transfer_archives(transfer_job_ids)
             self._clean_up_graph_rag_indexes(graph_rag_ids)
+            self._clean_up_spend_limits(organization_id)
 
         return clean_up_after_commit
 
@@ -469,6 +477,19 @@ class TablesOrganizationDeletion:
                 "TablesOrganizationDeletion graph_rag_index_cleanup_failed "
                 "graph_rag_ids={graph_rag_ids} error={error}",
                 graph_rag_ids=graph_rag_ids,
+                error=exc,
+            )
+
+    @staticmethod
+    def _clean_up_spend_limits(organization_id: int) -> None:
+        """Delete the organization's spend limits copied to Redis, logging rather than raising."""
+        try:
+            RedisService().redis_client.delete(org_spend_limits_key(organization_id))
+        except RedisError as exc:
+            logger.error(
+                "TablesOrganizationDeletion spend_limits_cleanup_failed org_id={org_id} "
+                "error={error}",
+                org_id=organization_id,
                 error=exc,
             )
 

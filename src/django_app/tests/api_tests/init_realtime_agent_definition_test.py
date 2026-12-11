@@ -12,12 +12,16 @@ Covers:
 - Graph-rag tie-break: basic search config wins over local when both are set.
 - Refusals: another org's definition answers like an unknown id (400); an
   LLM config the model does not accept -> 400, nothing published; a storage tool in an
-  org without its storage credential -> 500 org_storage_credential_missing.
+  org without its storage credential -> 500 org_storage_credential_missing; the voice
+  agent's organisation at its spend limit -> 429, nothing published.
 """
 
 import json
 import re
+from datetime import UTC, datetime
+from unittest.mock import patch
 
+import fakeredis
 import pytest
 from django.urls import reverse
 from rest_framework import status
@@ -42,6 +46,7 @@ from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.models.python_models import PythonCode, PythonCodeTool
 from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentDefinition
+from tables.services.redis_service import RedisService
 from tests.error_envelope import error_codes, error_text
 from tests.fixtures import *  # noqa: F401,F403
 
@@ -393,3 +398,56 @@ def test_init_realtime_without_the_orgs_storage_credential_gets_the_missing_cred
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR, response.content
     assert error_codes(response.json()) == ["org_storage_credential_missing"]
     redis_client_mock.publish.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# 6. Spend limit
+# ---------------------------------------------------------------------------
+
+
+class _RecordingRedis(fakeredis.FakeRedis):
+    """RedisService's client over a fake server, keeping the channels it publishes to."""
+
+    def __init__(self):
+        super().__init__(server=fakeredis.FakeServer())
+        self.published = []
+
+    def publish(self, channel, message, *args, **kwargs):
+        self.published.append(channel)
+        return super().publish(channel, message, *args, **kwargs)
+
+
+@pytest.mark.django_db
+def test_init_realtime_is_refused_with_429_at_the_voice_agents_spend_limit(
+    rt_agent_definition, auth_client
+):
+    redis = _RecordingRedis()
+    org_id = rt_agent_definition.agent_definition.org_id
+    year = datetime.now(UTC).year
+    redis.hset(f"org:{org_id}:spend:limits", mapping={"year": "100.00"})
+    redis.set(f"org:{org_id}:spend:year:{year}", "150")
+
+    with patch.object(RedisService(), "_redis_client", redis):
+        response = auth_client.post(
+            reverse("init-realtime"),
+            data={"agent_definition_id": rt_agent_definition.pk},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.content
+    body = response.json()
+    assert body["type"] == "client_error"
+    [refusal] = body["errors"]
+    assert (refusal["code"], refusal["attr"], refusal["context"]) == (
+        "spend_limit_reached",
+        None,
+        {
+            "period": "year",
+            "limit_usd": "100.00",
+            "spent_usd": "150.000000",
+            "resets_at": f"{year + 1}-01-01T00:00:00Z",
+        },
+    )
+    assert refusal["detail"]
+    # No realtime session was handed to the realtime service.
+    assert redis.published == []

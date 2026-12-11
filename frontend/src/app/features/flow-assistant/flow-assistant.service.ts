@@ -1,6 +1,7 @@
 import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
+import { httpFailureReason, isSpendLimitRefusal } from '@shared/utils';
 
 import { ToastService } from '../../services/notifications';
 import { FlowsStorageService } from '../flows/services/flows-storage.service';
@@ -395,9 +396,16 @@ export class FlowAssistantService {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (response) => this.openEventStream(response.stream_url),
-                error: () => {
+                error: (error: unknown) => {
                     this.isStreaming.set(false);
-                    this.toastService.error('Failed to send message');
+                    this.toastService.error(
+                        `Couldn't send the message. ${httpFailureReason(error)}`,
+                        undefined,
+                        undefined,
+                        {
+                            fullText: isSpendLimitRefusal(error),
+                        }
+                    );
                 },
             });
     }

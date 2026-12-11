@@ -303,7 +303,11 @@ describe('CreateCollectionDialogComponent indexing confirmation', () => {
 
         clickButton('Index selected');
 
-        expect(TestBed.inject(ToastService).error).toHaveBeenCalledWith('document_ids: Unknown document.');
+        const toastError = vi.mocked(TestBed.inject(ToastService).error);
+        expect(toastError).toHaveBeenCalledOnce();
+        const [message, , , options] = toastError.mock.calls[0];
+        expect(message).toBe('document_ids: Unknown document.');
+        expect(options?.fullText ?? false).toBe(false);
     });
 });
 

@@ -2,6 +2,7 @@ import asyncio
 import json
 from unittest.mock import MagicMock
 
+import fakeredis
 import pytest
 from application.ports import AbstractUnitOfWork
 from application.results import SearchResult
@@ -56,6 +57,7 @@ def _app(monkeypatch, search) -> Litestar:
             "cryptographer": Provide(
                 lambda: MagicMock(spec=AbstractCryptographer), sync_to_thread=False
             ),
+            "redis": Provide(lambda: fakeredis.FakeAsyncRedis(), sync_to_thread=False),
         },
         exception_handlers=get_error_handlers(),
     )
@@ -150,6 +152,7 @@ def test_graph_search_that_cannot_run_answers_with_a_client_error_code(
         dependencies={
             "uow": Provide(lambda: _GraphRagUow(repo), sync_to_thread=False),
             "cryptographer": Provide(lambda: CRYPTOGRAPHER, sync_to_thread=False),
+            "redis": Provide(lambda: fakeredis.FakeAsyncRedis(), sync_to_thread=False),
         },
         exception_handlers=get_error_handlers(),
     )

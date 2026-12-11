@@ -491,6 +491,16 @@ export const routes: Routes = [
                                 data: { permission: [ResourceCode.ApiKeys, ActionCode.Read] },
                             },
                             {
+                                // The active organization's limits, so the active organization's permission, not any org's.
+                                path: 'spending-limits',
+                                loadComponent: () =>
+                                    import('./features/spending/spending-limits-tab/spending-limits-tab.component').then(
+                                        (m) => m.SpendingLimitsTabComponent
+                                    ),
+                                canActivate: [permissionGuard],
+                                data: { permission: [ResourceCode.Organizations, ActionCode.Update] },
+                            },
+                            {
                                 path: 'plugins',
                                 canActivate: [pluginsEnabledGuard, superAdminGuard],
                                 children: [

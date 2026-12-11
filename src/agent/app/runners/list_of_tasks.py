@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from loguru import logger
 
-from app.constants import FAILURE_STOP_REASONS
+from app.constants import FAILURE_STOP_REASONS, REFUSAL_STOP_REASONS
 from app.emitters.base import Emitter
 from app.enums import EmitterMode, RunType
 from app.exceptions import AgentServiceError, LoopFailedError
@@ -112,6 +112,9 @@ class ListOfTasksRunner(Runner):
                     attachments=resolved.attachments,
                     correlation_id=request.correlation_id,
                     is_cancelled=is_cancelled,
+                    org_id=request.org_id,
+                    session_id=request.session_id,
+                    token_budget=request.token_budget,
                 )
                 messages = self._prompt_builder.build(
                     agent,
@@ -164,6 +167,10 @@ class ListOfTasksRunner(Runner):
                     )
                 )
                 await emitter.on_task_finish(task.name, task_order, result)
+
+                # The spend ledger refuses every later task's LLM calls too.
+                if result.stop_reason in REFUSAL_STOP_REASONS:
+                    break
 
             assert last_result is not None  # _parse_tasks guarantees >=1 task
 

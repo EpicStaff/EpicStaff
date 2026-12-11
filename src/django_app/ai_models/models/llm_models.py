@@ -75,7 +75,7 @@ class LLMConfig(OrgScopedModel, LastEditTrackedModel):
         validators=[validate_finite_number, MinValueValidator(0.0)],
         help_text=(
             "USD per prompt token. Null uses litellm's price map. Set together with output_cost_per_token. "
-            "Cached prompt tokens are also counted at this price, so the session cost shown does not reflect prompt-cache discounts."
+            "Cached prompt tokens are charged at this price unless the cache read/write prices are set."
         ),
     )
     output_cost_per_token = models.FloatField(
@@ -83,6 +83,18 @@ class LLMConfig(OrgScopedModel, LastEditTrackedModel):
         blank=True,
         validators=[validate_finite_number, MinValueValidator(0.0)],
         help_text="USD per completion token. Null uses litellm's price map. Set together with input_cost_per_token.",
+    )
+    cache_read_cost_per_token = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[validate_finite_number, MinValueValidator(0.0)],
+        help_text="USD per cache-read prompt token. Null charges the input price. Needs both base prices.",
+    )
+    cache_write_cost_per_token = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[validate_finite_number, MinValueValidator(0.0)],
+        help_text="USD per cache-write prompt token. Null charges the input price. Needs both base prices.",
     )
     is_visible = models.BooleanField(default=True)
     tags = models.ManyToManyField(LLMConfigTag, blank=True, related_name="llm_configs")
@@ -105,5 +117,17 @@ class LLMConfig(OrgScopedModel, LastEditTrackedModel):
                     )
                 ),
                 name="llmconfig_token_prices_set_together",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        cache_read_cost_per_token__isnull=True,
+                        cache_write_cost_per_token__isnull=True,
+                    )
+                    | models.Q(
+                        input_cost_per_token__isnull=False, output_cost_per_token__isnull=False
+                    )
+                ),
+                name="llmconfig_cache_prices_need_token_prices",
             ),
         ]

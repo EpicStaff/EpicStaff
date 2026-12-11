@@ -40,6 +40,7 @@ from src.shared.models.storage_scope import StorageCredentials
 from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SYSTEM_ONE_QUESTIONS_ADAPTER
 from src.shared.sandbox_answers import sandbox_failure
 from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from src.shared.state_path import split_state_path_segments
 from src.shared.system_one.adapter import SystemOneError, evaluate
 from src.shared.system_one.json_llm import run_json_llm
@@ -173,6 +174,8 @@ class ClassificationDecisionTableNodeSubgraph:
         storage_credentials: StorageCredentials | None = None,
         storage_credentials_by_grant: dict[str, StorageCredentials] | None = None,
         graph_id: int | None = None,
+        org_id: int | None = None,
+        token_budget: int | None = None,
     ):
         self.node_data = node_data
         self._graph_builder = graph_builder
@@ -187,6 +190,23 @@ class ClassificationDecisionTableNodeSubgraph:
         self.storage_credentials = storage_credentials
         self.storage_credentials_by_grant = storage_credentials_by_grant or {}
         self.graph_id = graph_id
+        self.org_id = org_id
+        self.token_budget = token_budget
+
+    def _spend_scope(self) -> dict:
+        """The spend ledger arguments of this node's LLM calls.
+
+        Without an organisation only the session's token budget is checked; a node built
+        without a Redis service checks and records nothing.
+        """
+        if self.redis_service is None:
+            return {}
+        return {
+            "redis": self.redis_service.aioredis_client,
+            "org_id": self.org_id,
+            "session_id": self.session_id,
+            "token_budget": self.token_budget,
+        }
 
     async def _publish_message(self, graph_message: GraphMessage):
         """Add a GraphMessage directly to the graph message stream.
@@ -542,6 +562,8 @@ def main(**kwargs) -> dict:
 
         Every failure is raised as ClassificationDecisionTableNodeError with our own
         wording, so provider and validation text never reaches the session messages.
+        A spend-ledger refusal (TokenBudgetReached, SpendLimitReached) propagates unwrapped
+        and stops the session, as on the LLM prompt path.
         """
         config = prompt_config.system_one_config
         if config is None:
@@ -568,7 +590,9 @@ def main(**kwargs) -> dict:
             raise ClassificationDecisionTableNodeError(f'Prompt "{prompt_id}": {error}') from None
 
         try:
-            result, usage = await evaluate(decrypted_config, state_sent, questions)
+            result, usage = await evaluate(
+                decrypted_config, state_sent, questions, **self._spend_scope()
+            )
         except SystemOneError as error:
             logger.opt(exception=error).error(
                 "System One call failed for prompt '{}' in node '{}'", prompt_id, self.node_name
@@ -628,7 +652,11 @@ def main(**kwargs) -> dict:
                 prompt=rendered_prompt,
                 llm=decrypted_llm_data,
                 output_schema=prompt_config.output_schema,
+                **self._spend_scope(),
             )
+        except (TokenBudgetReached, SpendLimitReached):
+            # A refused call stops the session; it is not this node's error.
+            raise
         except FALLBACK_TRIGGERS as primary_error:
             result, usage = await self._run_prompt_on_fallback(
                 prompt_id, prompt_config, rendered_prompt, primary_error
@@ -730,7 +758,10 @@ def main(**kwargs) -> dict:
                 prompt=rendered_prompt,
                 llm=decrypted_fallback_llm,
                 output_schema=prompt_config.output_schema,
+                **self._spend_scope(),
             )
+        except (TokenBudgetReached, SpendLimitReached):
+            raise
         except Exception as fallback_error:
             failure = _prompt_llm_failure(prompt_id, fallback_error, fallback_llm.config.model)
             if failure is None:
@@ -1023,6 +1054,8 @@ def main(**kwargs) -> dict:
                     return await route_to_error_node(
                         state, writer, public_error=ErrorDetailSchema(code=e.code, detail=str(e))
                     )
+                except (TokenBudgetReached, SpendLimitReached):
+                    raise
                 # Raw text can name internal hosts or paths: it is logged, never streamed.
                 except Exception as e:
                     return await route_to_error_node(state, writer, public_error=None, error=e)

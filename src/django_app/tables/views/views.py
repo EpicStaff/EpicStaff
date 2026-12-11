@@ -1015,6 +1015,7 @@ class ProcessRagIndexingView(RagOrgLookupMixin, OrgScopedServiceViewSetMixin, AP
                 strategy=RAGStrategy(rag_type),
                 rag_id=rag_id,
                 document_ids=frozenset(document_config_ids),
+                org_id=org_id,
                 embedding_api_key=embedding_api_key,
                 llm_api_key=llm_api_key,
                 embedding_extra_headers=embedding_extra_headers,

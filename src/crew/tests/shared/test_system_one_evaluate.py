@@ -37,7 +37,7 @@ class FakeAdapter:
         self.error = error
         self.calls = []
 
-    async def evaluate(self, *, config, state, questions):
+    async def evaluate(self, *, config, state, questions, **_spend_scope):
         self.calls.append({"config": config, "state": state, "questions": questions})
         if self.error:
             raise self.error

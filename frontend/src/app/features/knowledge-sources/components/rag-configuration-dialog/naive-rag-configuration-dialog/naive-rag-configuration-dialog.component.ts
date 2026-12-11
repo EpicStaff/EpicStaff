@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ButtonComponent } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { extractHttpErrorMessage, isSpendLimitRefusal } from '@shared/utils';
 import { EMPTY, Observable, of } from 'rxjs';
 import { filter, finalize, switchMap } from 'rxjs/operators';
 
@@ -102,7 +102,10 @@ export class NaiveRagConfigurationDialog extends RagConfigurationDialogComponent
                 error: (error: unknown) => {
                     const fallback = 'Files re-indexing failed';
                     this.toast.error(
-                        error instanceof HttpErrorResponse ? extractHttpErrorMessage(error, fallback) : fallback
+                        error instanceof HttpErrorResponse ? extractHttpErrorMessage(error, fallback) : fallback,
+                        undefined,
+                        undefined,
+                        { fullText: isSpendLimitRefusal(error) }
                     );
                     // If bulkDeletePending() was the stage that failed, its documents are
                     // still optimistically hidden from the table with nothing left to

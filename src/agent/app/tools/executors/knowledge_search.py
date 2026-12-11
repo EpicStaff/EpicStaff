@@ -28,6 +28,7 @@ _KNOWLEDGE_BASE_NOT_INDEXED = (
 _SEARCH_REJECTED = (
     "Knowledge search failed: the knowledge service rejected the request. Retrying will not help"
 )
+from shared.spend import SpendLimitReached
 
 
 async def _notify_sink(
@@ -106,6 +107,10 @@ async def _execute_search(
     started_at = monotonic()
     try:
         outcome = await client.search_with_usage(target, query, timeout=timeout)
+
+    except SpendLimitReached:
+        # Not a tool failure for the model to work around: the loop ends the run.
+        raise
 
     except Exception as error:
         duration_ms = round((monotonic() - started_at) * 1000)

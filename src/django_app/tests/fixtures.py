@@ -265,6 +265,8 @@ def redis_client_mock() -> Generator[MagicMock, None, None]:
     redis_service = RedisService()
     mock_instance = MagicMock()
     mock_instance.publish.return_value = 2  # required_listeners == 2 in run_session
+    # Pipelines (the spend ledger's check) answer like an empty Redis: no limits, no spend.
+    mock_instance.pipeline.side_effect = fakeredis.FakeRedis(server=fakeredis.FakeServer()).pipeline
     with patch.object(redis_service, "_redis_client", mock_instance):
         yield mock_instance
 

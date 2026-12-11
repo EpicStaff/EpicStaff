@@ -54,6 +54,7 @@ class SessionGraphBuilder:
         agent_task_service: AgentTaskService | None = None,
         key_value_client: KeyValueClient | None = None,
         subflow_dispatch_client: SubflowDispatchClient | None = None,
+        token_budget: int | None = None,
     ):
         """
         Initializes the SessionGraphBuilder with the required services and session details.
@@ -70,6 +71,8 @@ class SessionGraphBuilder:
                 key-value table entries. Required if the graph schema contains Key-Value nodes.
             subflow_dispatch_client (SubflowDispatchClient | None): The client a Subflow node
                 uses to start its child flow as a separate session instead of waiting for it.
+            token_budget (int | None): The session's resolved token budget, checked before every
+                LLM call crew makes itself (Classification Decision Table prompts). None means no budget.
         """
 
         self.session_id = session_id
@@ -80,6 +83,7 @@ class SessionGraphBuilder:
         self.key_value_client = key_value_client
         self.subflow_dispatch_client = subflow_dispatch_client
         self.secrets_cryptographer = secrets_cryptographer
+        self.token_budget = token_budget
         self.remembered_outputs_store = RememberedOutputsStore(redis_service=redis_service)
 
         self._graph_builder = StateGraph(State)
@@ -136,6 +140,7 @@ class SessionGraphBuilder:
         storage_credentials: StorageCredentials | None = None,
         storage_credentials_by_grant: dict[str, StorageCredentials] | None = None,
         graph_id: int | None = None,
+        org_id: int | None = None,
     ) -> str:
         subgraph_builder = StateGraph(State)
         builder = ClassificationDecisionTableNodeSubgraph(
@@ -148,6 +153,8 @@ class SessionGraphBuilder:
             storage_credentials=storage_credentials,
             storage_credentials_by_grant=storage_credentials_by_grant or {},
             graph_id=graph_id,
+            org_id=org_id,
+            token_budget=self.token_budget,
         )
         subgraph: CompiledStateGraph = builder.build()
 
@@ -315,6 +322,7 @@ class SessionGraphBuilder:
                 embedder_main_secret_argument=knowledge_node_data.embedder_main_secret_argument,
                 llm_main_secret_argument=knowledge_node_data.llm_main_secret_argument,
                 continue_on_search_error=knowledge_node_data.continue_on_search_error,
+                org_id=session_data.org_id,
             )
             self.add_node(knowledge_node)
 
@@ -375,6 +383,7 @@ class SessionGraphBuilder:
                 storage_credentials=session_data.storage_credentials,
                 storage_credentials_by_grant=session_data.storage_credentials_by_grant,
                 graph_id=schema.graph_id,
+                org_id=session_data.org_id,
             )
 
         for subgraph_node_data in schema.subgraph_node_list:

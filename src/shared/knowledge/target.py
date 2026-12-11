@@ -42,3 +42,7 @@ class KnowledgeSearchTarget(BaseModel):
     # The LiteLLM argument each API key is sent as (`oci_key` for OCI).
     embedder_main_secret_argument: str = "api_key"
     llm_main_secret_argument: str = "api_key"
+    # The organisation the search's provider calls are charged to, and the session whose
+    # total counts them. Without an organisation, knowledge_new checks no spend limit.
+    org_id: int | None = None
+    session_id: int | None = None

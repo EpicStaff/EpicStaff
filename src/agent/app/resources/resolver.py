@@ -121,6 +121,8 @@ class AgentResolver:
             knowledge_sink,
             storage_credentials=request.storage_credentials,
             register_secret=register_secret,
+            org_id=request.org_id,
+            session_id=request.session_id,
         )
         names = [s.name for s in registry.tool_specs()]
         logger.debug("agent_id={} resolved {} tool(s): {}", agent.id, len(names), names)
@@ -141,6 +143,9 @@ class AgentResolver:
             attachments=attachments,
             correlation_id=request.correlation_id,
             is_cancelled=is_cancelled,
+            org_id=request.org_id,
+            session_id=request.session_id,
+            token_budget=request.token_budget,
         )
 
         return ResolvedAgent(
@@ -159,6 +164,8 @@ class AgentResolver:
         storage_credentials: StorageCredentials | None = None,
         *,
         register_secret: Callable[[str], None],
+        org_id: int | None,
+        session_id: int | None,
     ) -> ToolRegistry:
         # System tools go onto every agent unconditionally, by design — see
         # the contract on _system_registry in app/tools/system_registry.py.
@@ -167,6 +174,8 @@ class AgentResolver:
             self._mcp_gateway,
             self._knowledge_client,
             knowledge_sink,
+            org_id=org_id,
+            session_id=session_id,
         ).add_system_tools()
 
         for ref in agent.tool_refs:

@@ -77,7 +77,10 @@ describe('GraphRagConfigurationDialog indexing refused', () => {
 
         const { toastError } = runIndexing(configuration, refusal('document_ids', 'Unknown document.'));
 
-        expect(toastError).toHaveBeenCalledWith('document_ids: Unknown document.');
+        expect(toastError).toHaveBeenCalledOnce();
+        const [message, , , options] = toastError.mock.calls[0];
+        expect(message).toBe('document_ids: Unknown document.');
+        expect(options?.fullText ?? false).toBe(false);
         expect(configuration.shownInline).toEqual([]);
     });
 

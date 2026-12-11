@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+import fakeredis
 import pytest
 from application.ports import AbstractDocumentContentReader, AbstractUnitOfWork
 from application.ports.task_register import AbstractTaskRegister
@@ -66,6 +67,7 @@ def client(orchestrator):
             "content_reader": Provide(
                 lambda: MagicMock(spec=AbstractDocumentContentReader), sync_to_thread=False
             ),
+            "redis": Provide(lambda: fakeredis.FakeAsyncRedis(), sync_to_thread=False),
         },
         exception_handlers=get_error_handlers(),
     )
