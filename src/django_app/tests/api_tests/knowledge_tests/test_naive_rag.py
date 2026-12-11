@@ -88,6 +88,23 @@ def test_posting_an_embedder_creates_then_switches_the_collections_rag(
     assert NaiveRag.objects.filter(base_rag_type__source_collection=source_collection).count() == 1
 
 
+def test_creating_the_rag_gives_every_document_a_default_config(
+    auth_client, source_collection, multiple_documents, test_embedding_config
+):
+    url = reverse("naive-rag-collection", args=[source_collection.collection_id])
+
+    response = auth_client.post(url, {"embedder_id": test_embedding_config.pk}, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    configs = NaiveRagDocumentConfig.objects.filter(
+        naive_rag__base_rag_type__source_collection=source_collection
+    )
+    assert {
+        (config.document_id, config.chunk_strategy, config.chunk_size, config.chunk_overlap)
+        for config in configs
+    } == {(document.document_id, "token", 1000, 150) for document in multiple_documents}
+
+
 def test_the_rag_is_read_by_collection_and_by_id(auth_client, source_collection, empty_collection, naive_rag):
     by_collection = auth_client.get(reverse("naive-rag-collection", args=[source_collection.collection_id]))
     detail = auth_client.get(reverse("naive-rag-detail", args=[naive_rag.naive_rag_id]))

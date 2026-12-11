@@ -61,7 +61,7 @@ export function restorePresetState(body: Record<string, unknown>): ToolsFilterSt
         mapped.includedToolIds = body['includedToolIds'] as number[] | null;
     if ('includedLabelIds' in body && (Array.isArray(body['includedLabelIds']) || body['includedLabelIds'] === null))
         mapped.includedLabelIds = body['includedLabelIds'] as number[] | null;
-    if ('customConditions' in body && (Array.isArray(body['customConditions']) || body['customConditions'] === null))
+    if ('customConditions' in body && Array.isArray(body['customConditions']))
         mapped.customConditions = body['customConditions'] as ToolsFilterState['customConditions'];
 
     return { ...EMPTY_TOOLS_FILTER, ...mapped };

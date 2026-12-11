@@ -12,6 +12,8 @@
 
     cursor: pointer;
     padding: 0;
+    // The shortcut icon draws in currentColor.
+    color: var(--color-text-primary);
     transition: background-color 0.2s ease;
 }
 

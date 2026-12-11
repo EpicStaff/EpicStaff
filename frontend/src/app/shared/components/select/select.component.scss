@@ -231,6 +231,21 @@
         scrollbar-gutter: stable;
     }
 
+    // The `clearLabel` button, under the list on a strip of its own across the panel, at its right end.
+    &__footer {
+        display: flex;
+        flex-shrink: 0;
+        justify-content: flex-end;
+        padding: 10px 1rem;
+        border-top: 1px solid var(--color-divider-subtle);
+        background-color: var(--color-modals-background);
+    }
+
+    // The boxed panel's padding is taken back, so the strip reaches its edges.
+    &__dropdown--boxed &__footer {
+        margin: 0 -1rem -1rem;
+    }
+
     &__dropdown--boxed &__search {
         background-color: var(--color-ks-line);
     }

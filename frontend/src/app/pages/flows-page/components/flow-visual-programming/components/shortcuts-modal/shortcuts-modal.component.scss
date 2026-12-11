@@ -82,6 +82,8 @@
     width: 18px;
     height: 18px;
     flex: 0 0 18px;
+    // The shortcut icon draws in currentColor.
+    color: var(--color-text-primary);
 }
 
 .shortcuts__header-title {

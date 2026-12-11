@@ -1,4 +1,5 @@
-@use '../../../../../styles/settings-layout' as layout;
+@use '../../../../../styles/settings-layout' as settings;
+@use '../../../../../styles/validation-message';
 
 :host {
     display: flex;
@@ -68,32 +69,45 @@
 
 .shortcut-editor__clear {
     all: unset;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
     padding: 0 8px;
+    border: 1px solid;
     border-radius: 4px;
     cursor: pointer;
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
     line-height: var(--text-body-small-line-height);
-    color: var(--color-ks-transparent-text-60);
     transition:
-        background-color 0.2s ease,
-        color 0.2s ease;
+        background-color 0.15s ease,
+        border-color 0.15s ease,
+        color 0.15s ease;
+    // Drawn as a key cap, as the settings page's reset buttons.
+    @include settings.key-cap-button;
 
-    &:hover,
+    &:is(:hover, :focus-visible):not(:disabled) {
+        background: var(--transparent-white-8);
+    }
+
+    // `all: unset` takes the browser's focus ring away: the outline turns accent instead, as the recorder's beside it.
     &:focus-visible {
-        background: var(--color-ghost-btn-hover);
-        color: var(--color-text-primary);
+        border-color: var(--accent-color);
+    }
+
+    &:disabled {
+        cursor: not-allowed;
     }
 }
 
+// The system notes' bar: an error as the validation errors under a field, a warning in the warning colours.
 .shortcut-editor__feedback {
-    font-size: var(--text-body-small-size);
-    font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
-    color: var(--color-error);
+    @include validation-message.item;
 
     &--warning {
-        color: var(--color-ks-status-warning);
+        border-left-color: var(--color-warning);
+        background: var(--color-warning-background);
+        color: var(--color-warning);
     }
 }
 
@@ -115,23 +129,25 @@
     gap: 8px;
 }
 
-// On the settings page the fields read like the page's own controls: 14px text in 40px fields, the field names as
-// row labels.
+// In the settings page's dialog the fields read like a form dialog's (model-config-dialog with app-custom-input):
+// 14px secondary labels 8px above 40px fields, 16px between fields, and Cancel and Save as the dialog footer, 36px
+// below the last field as the dialog body's bottom padding plus the footer's top one.
 :host(.shortcut-editor--page) {
     gap: 16px;
-    padding: 16px;
-    margin: layout.$row-padding-block 0;
 
     .shortcut-editor__field {
         gap: 8px;
     }
 
     .shortcut-editor__label {
-        @include layout.row-label;
+        font-size: var(--text-body-size);
+        font-weight: var(--text-body-weight);
+        line-height: var(--text-body-line-height);
+        color: var(--color-text-secondary);
     }
 
     .shortcut-editor__recorder {
-        height: layout.$control-min-height;
+        height: 40px;
         padding: 0 12px;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
@@ -139,15 +155,15 @@
     }
 
     .shortcut-editor__clear {
-        padding: 0 12px;
+        height: 40px;
+        padding: 0 16px;
+        border-radius: var(--radius-lg);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
         line-height: var(--text-body-line-height);
     }
 
-    .shortcut-editor__feedback {
-        font-size: var(--text-body-size);
-        font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
+    .shortcut-editor__actions {
+        margin-top: 20px;
     }
 }

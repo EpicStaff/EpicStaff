@@ -1,0 +1,29 @@
+<!-- The dialog is named by its title (the opener sets `ariaLabelledBy` to its id). -->
+<div class="shortcut-editor-dialog">
+    <header class="shortcut-editor-dialog__header">
+        <h2
+            class="shortcut-editor-dialog__title"
+            [id]="titleId"
+        >
+            {{ data.title }}
+        </h2>
+        <app-icon-button
+            icon="x"
+            ariaLabel="Close dialog"
+            size="2rem"
+            tooltip="Close"
+            (onClick)="close()"
+        />
+    </header>
+
+    <div class="shortcut-editor-dialog__body">
+        <app-shortcut-editor
+            size="page"
+            [shortcut]="data.shortcut"
+            [keyAction]="data.keyAction"
+            [flows]="data.flows()"
+            [currentFlowId]="data.currentFlowId"
+            (closed)="close()"
+        />
+    </div>
+</div>

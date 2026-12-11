@@ -162,6 +162,8 @@ export class ShortcutEditorComponent implements OnInit {
 
     // On the page the buttons are as tall as the fields beside them.
     protected readonly buttonMod = computed(() => (this.size() === 'page' ? 'default' : 'small'));
+    // In the page's dialog Cancel is outlined, as in the app's form dialogs.
+    protected readonly cancelType = computed(() => (this.size() === 'page' ? 'outline-primary' : 'secondary'));
 
     protected readonly idPrefix = `shortcut-editor-${nextEditorId++}`;
 

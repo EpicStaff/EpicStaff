@@ -1,15 +1,16 @@
 <app-settings-section
     heading="Shortcuts"
-    description="Keys for the flow editor. Changes apply in every flow."
+    description="The key that sends chat messages, and keys for the flow editor. Flow editor keys apply in every flow."
 >
     <ng-container ngProjectAs="[settingsSectionActions]">
-        @if (editor.canResetToDefaults()) {
-            <app-button
-                type="outline-secondary"
-                (click)="editor.confirmReset()"
-                >Reset to defaults</app-button
-            >
-        }
+        <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
+        <app-button
+            type="outline-secondary"
+            leftIcon="refresh"
+            [style.visibility]="editor.canResetToDefaults() ? null : 'hidden'"
+            (click)="editor.confirmReset()"
+            >Reset to defaults</app-button
+        >
         <app-button
             #addButton
             type="primary"
@@ -18,6 +19,32 @@
             >Add shortcut</app-button
         >
     </ng-container>
+
+    <section
+        class="shortcuts-chat"
+        [attr.aria-labelledby]="chatTitleId"
+    >
+        <h3
+            class="shortcuts-chat__title"
+            [id]="chatTitleId"
+        >
+            Chat
+        </h3>
+        <!-- Rows of their own: the first one then draws no divider under the title. -->
+        <div>
+            <app-settings-row
+                label="Send message with"
+                [hint]="sendKeyHint"
+            >
+                <app-radio-button
+                    mod="segmented"
+                    [options]="sendKeyOptions"
+                    [value]="sendKey()"
+                    (valueChange)="saveSendKey($event)"
+                />
+            </app-settings-row>
+        </div>
+    </section>
 
     <app-shortcuts-editor
         #editor

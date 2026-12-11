@@ -32,7 +32,8 @@ interface ListPlacement {
     readonly maxHeight: number;
 }
 
-const LIST_MAX_HEIGHT_PX = 200;
+/** The settings page's dialog lets its lists out past its own edges, so they get more room there. */
+const LIST_MAX_HEIGHT_PX: Readonly<Record<ShortcutFieldSize, number>> = { popover: 200, page: 400 };
 const LIST_MIN_HEIGHT_PX = 96;
 const LIST_GAP_PX = 4;
 
@@ -71,7 +72,7 @@ export class ShortcutPickerComponent implements OnInit {
     protected readonly query = signal('');
     protected readonly isListOpen = signal(false);
     protected readonly activeIndex = signal(0);
-    protected readonly listPlacement = signal<ListPlacement>({ opensUp: false, maxHeight: LIST_MAX_HEIGHT_PX });
+    protected readonly listPlacement = signal<ListPlacement>({ opensUp: false, maxHeight: LIST_MAX_HEIGHT_PX.popover });
 
     protected readonly shownGroups = computed<readonly ShownGroup[]>(() => {
         const selected = this.selected();
@@ -192,19 +193,21 @@ export class ShortcutPickerComponent implements OnInit {
 
     private placeList(): void {
         const input = this.pickerInput().nativeElement;
-        const boundary = layoutBoundaryOf(input);
+        const maxHeight = LIST_MAX_HEIGHT_PX[this.size()];
+        // On the page the list may go past the dialog's edges, so only the window bounds it.
+        const boundary = this.size() === 'page' ? windowBoundaryOf(input) : layoutBoundaryOf(input);
         if (boundary === null) {
-            this.listPlacement.set({ opensUp: false, maxHeight: LIST_MAX_HEIGHT_PX });
+            this.listPlacement.set({ opensUp: false, maxHeight });
             return;
         }
         const inputRect = input.getBoundingClientRect();
         const roomBelow = boundary.bottom - inputRect.bottom - LIST_GAP_PX;
         const roomAbove = inputRect.top - boundary.top - LIST_GAP_PX;
-        const opensUp = roomBelow < LIST_MAX_HEIGHT_PX && roomAbove > roomBelow;
+        const opensUp = roomBelow < maxHeight && roomAbove > roomBelow;
         const room = opensUp ? roomAbove : roomBelow;
         this.listPlacement.set({
             opensUp,
-            maxHeight: Math.max(LIST_MIN_HEIGHT_PX, Math.min(LIST_MAX_HEIGHT_PX, room)),
+            maxHeight: Math.max(LIST_MIN_HEIGHT_PX, Math.min(maxHeight, room)),
         });
     }
 
@@ -248,4 +251,9 @@ function layoutBoundaryOf(element: HTMLElement): DOMRect | null {
         }
     }
     return null;
+}
+
+function windowBoundaryOf(element: HTMLElement): { top: number; bottom: number } | null {
+    const view = element.ownerDocument.defaultView;
+    return view ? { top: 0, bottom: view.innerHeight } : null;
 }

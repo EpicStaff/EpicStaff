@@ -1,0 +1,29 @@
+@use 'settings-layout' as layout;
+
+// The field, then the reset button. Top-aligned, as an error under the field makes it taller.
+:host {
+    display: flex;
+    align-items: flex-start;
+    gap: layout.$reset-button-gap;
+    width: 100%;
+}
+
+.settings-resettable-field__field {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.settings-resettable-field__reset {
+    display: flex;
+    flex: 0 0 auto;
+
+    // As tall as the field beside it, as the AI Models form sizes it beside a stepper; drawn as a shortcut key cap.
+    ::ng-deep .activate-btn {
+        width: layout.$reset-button-size;
+        height: layout.$reset-button-size;
+        border-radius: var(--radius-lg);
+        @include layout.key-cap-button;
+    }
+}

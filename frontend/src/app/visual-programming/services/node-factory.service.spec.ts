@@ -2,21 +2,28 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { GetMeResponse, NodeType } from '@shared/models';
+import { CustomPythonCode, GetMeResponse, NodeType } from '@shared/models';
 
 import { ProfileService } from '../../services/auth/profile.service';
 import { API_URL, memberOf, ORGANIZATION_A } from '../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../services/config';
 import { DEFAULT_NODE_DATA } from '../core/constants/default-node-data';
-import { NodeModel, ScheduleTriggerNodeModel } from '../core/models/node.model';
+import { NodeModel, PythonNodeModel, ScheduleTriggerNodeModel } from '../core/models/node.model';
 import { ScheduleTriggerNodeData } from '../core/models/schedule-trigger.model';
 import { FlowService } from './flow.service';
 import { FlowViewOverrideService } from './flow-view-override.service';
 import { NodeFactoryService } from './node-factory.service';
 
-/** Signs in a member; replaces the testing module before anything reads the profile. */
-function signIn(): void {
-    const signedIn: GetMeResponse = memberOf(ORGANIZATION_A);
+/**
+ * Signs in a member whose own code for new Python nodes is `pythonTemplate` (`null`: none); replaces the testing module
+ * before anything reads the profile.
+ */
+function signIn(pythonTemplate: string | null = null): void {
+    const user = memberOf(ORGANIZATION_A);
+    const signedIn: GetMeResponse = {
+        ...user,
+        preferences: { ...user.preferences, code: { ...user.preferences.code, python_template: pythonTemplate } },
+    };
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
         providers: [
@@ -135,5 +142,46 @@ describe('NodeFactoryService', () => {
         expect(created.data.startDateTime).toBe('2026-07-01T12:00:00');
         expect(created.data.runMode).toBe('repeat');
         expect(created.data.isActive).toBe(true);
+    });
+});
+
+describe('NodeFactoryService python code', () => {
+    function createPythonNode(overrides?: Partial<NodeModel>): PythonNodeModel {
+        return TestBed.inject(NodeFactoryService).createNode(NodeType.PYTHON, overrides) as PythonNodeModel;
+    }
+
+    it('starts a new python node with my template and an Input List row for each of its parameters', () => {
+        signIn('def main(payload, retries: int = 3, **kwargs):\n    return payload\n');
+
+        const created = createPythonNode();
+
+        expect(created.data.code).toBe('def main(payload, retries: int = 3, **kwargs):\n    return payload\n');
+        expect(created.data.entrypoint).toBe('main');
+        expect(created.input_map).toEqual({ payload: 'variables.', retries: 'variables.' });
+    });
+
+    it('starts a new python node with the app code and no inputs when I have no template', () => {
+        signIn(null);
+
+        const created = createPythonNode();
+
+        expect(created.data.code).toBe('def main():\n    return\n');
+        expect(created.input_map).toEqual({});
+    });
+
+    it('keeps the code and inputs of a node created from given data, whatever my template', () => {
+        signIn('def main(payload):\n    return payload\n');
+        const given: CustomPythonCode = {
+            name: 'Parse order',
+            code: 'def main(order):\n    return order\n',
+            entrypoint: 'main',
+        };
+
+        const withInputs = createPythonNode({ data: given, input_map: { order: 'variables.order' } });
+        const withoutInputs = createPythonNode({ data: given });
+
+        expect(withInputs.data.code).toBe('def main(order):\n    return order\n');
+        expect(withInputs.input_map).toEqual({ order: 'variables.order' });
+        expect(withoutInputs.input_map).toEqual({});
     });
 });

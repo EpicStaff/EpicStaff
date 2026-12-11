@@ -43,9 +43,12 @@ describe('UserDatePipe', () => {
         vi.restoreAllMocks();
     });
 
-    function signIn(general: GeneralPreferences): void {
+    function signIn(general: Omit<GeneralPreferences, 'chat_send_key'>): void {
         const user = memberOf(ORGANIZATION_A);
-        const signedIn: GetMeResponse = { ...user, preferences: { ...user.preferences, general } };
+        const signedIn: GetMeResponse = {
+            ...user,
+            preferences: { ...user.preferences, general: { ...user.preferences.general, ...general } },
+        };
         TestBed.inject(ProfileService).getCurrentUser().subscribe();
         httpMock.expectOne({ method: 'GET', url: PROFILE_URL }).flush(signedIn);
     }

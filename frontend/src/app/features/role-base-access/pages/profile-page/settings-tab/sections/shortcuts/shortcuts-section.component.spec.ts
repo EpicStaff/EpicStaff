@@ -16,11 +16,14 @@ import {
     ORGANIZATION_B,
     PROFILE_URL,
 } from '../../../../../../../services/auth/testing/current-user-fixtures';
+import { PREFERENCES_SAVE_DEBOUNCE_MS } from '../../../../../../../services/auth/user-preferences.service';
 import { ConfigService } from '../../../../../../../services/config';
 import { ResizeObserverStub } from '../../../../../../../visual-programming/components/shortcuts-editor/testing/shortcuts-editor.fixture';
 import { ShortcutsSectionComponent } from './shortcuts-section.component';
 
 const GRAPH_LIGHT_URL = '/api/graph-light/';
+const GENERAL_URL = '/api/profile/preferences/general/';
+const SEND_WITH = 'Send message with';
 
 const SAVED_SHORTCUTS: ShortcutSettings = {
     custom: [
@@ -58,6 +61,7 @@ describe('ShortcutsSectionComponent', () => {
 
     afterEach(() => {
         http.verify();
+        vi.useRealTimers();
         localStorage.clear();
         vi.unstubAllGlobals();
     });
@@ -100,6 +104,43 @@ describe('ShortcutsSectionComponent', () => {
             (button) => (button.textContent ?? '').trim() === name
         );
     }
+
+    function sendKeyOption(label: string): HTMLButtonElement {
+        const row = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('app-settings-row')).find(
+            (candidate) => candidate.querySelector('.settings-row__label')?.textContent?.trim() === SEND_WITH
+        )!;
+        return Array.from(row.querySelectorAll<HTMLButtonElement>('.segmented__option')).find(
+            (option) => option.textContent?.trim() === label
+        )!;
+    }
+
+    /** The section's own flow list settles first; the preference saves wait out their debounce. */
+    async function settleWithFakeSaveTimers(): Promise<void> {
+        await answerFlows(expectFlowsRequest(), []);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    }
+
+    it('picking Ctrl+Enter as the chat send key saves it in the general section', async () => {
+        await settleWithFakeSaveTimers();
+
+        sendKeyOption('Ctrl+Enter').click();
+        render();
+        vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
+
+        const save = http.expectOne({ method: 'PATCH', url: GENERAL_URL });
+        expect(save.request.body).toEqual({ chat_send_key: 'ctrl_enter' });
+        save.flush({ display_timezone: null, chat_send_key: 'ctrl_enter' });
+    });
+
+    it('picking the send key already in effect saves nothing', async () => {
+        await settleWithFakeSaveTimers();
+
+        sendKeyOption('Enter').click();
+        render();
+        vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
+
+        http.expectNone({ method: 'PATCH', url: GENERAL_URL });
+    });
 
     it('resets every key to its default from the header, after the confirmation', async () => {
         await answerFlows(expectFlowsRequest(), []);

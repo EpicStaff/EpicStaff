@@ -571,6 +571,13 @@ export const routes: Routes = [
                                                 (m) => m.ShortcutsSectionComponent
                                             ),
                                     },
+                                    {
+                                        path: 'code',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/code/code-section.component').then(
+                                                (m) => m.CodeSectionComponent
+                                            ),
+                                    },
                                 ],
                             },
                         ],

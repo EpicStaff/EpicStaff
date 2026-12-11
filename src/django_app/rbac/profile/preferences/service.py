@@ -9,9 +9,9 @@ from utils.logger import logger
 from rbac.exceptions import PreferenceSectionNotFoundError
 from rbac.models import Organization, OrganizationUser
 from rbac.profile.preferences.sections import (
-    PREFERENCE_SECTIONS,
     OrgKeyedIdField,
     PreferenceSectionSerializer,
+    preference_sections,
 )
 
 
@@ -35,7 +35,7 @@ class UserPreferencesService:
             section: self._effective_section(
                 serializer_class, user.preferences.get(section, {}), organization_ids
             )
-            for section, serializer_class in PREFERENCE_SECTIONS.items()
+            for section, serializer_class in preference_sections().items()
         }
 
     def patch_section(
@@ -71,7 +71,7 @@ class UserPreferencesService:
             OrganizationNotFoundError: the same change by a superadmin naming an
                 organization that does not exist.
         """
-        serializer_class = PREFERENCE_SECTIONS.get(section)
+        serializer_class = preference_sections().get(section)
         if serializer_class is None:
             raise PreferenceSectionNotFoundError()
         User = get_user_model()  # noqa: N806
@@ -84,6 +84,7 @@ class UserPreferencesService:
                 context={
                     "resolve_organization_id": resolve_organization_id,
                     "stored_section": stored_section,
+                    "user": user,
                 },
             )
             serializer.is_valid(raise_exception=True)

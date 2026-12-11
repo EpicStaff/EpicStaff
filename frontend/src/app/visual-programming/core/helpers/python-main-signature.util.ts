@@ -4,6 +4,9 @@
  * parameter of the same name: names are matched by name, never by position. Pure text functions, no Angular.
  */
 
+/** The variable path an Input List row starts with when it is added for a `main()` parameter: the whole `variables` root. */
+export const NEW_INPUT_ROW_PATH = 'variables.';
+
 /** The parameters of `main()` an Input List row can bind to. */
 export interface MainParameters {
     /** Named parameters in order; `*args`, `**kwargs`, bare `*` and `/` are not among them. */

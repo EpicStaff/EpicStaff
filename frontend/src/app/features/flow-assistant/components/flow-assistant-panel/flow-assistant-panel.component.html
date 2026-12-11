@@ -291,7 +291,7 @@
                                 type="button"
                                 class="input-area__send-btn"
                                 aria-label="Send"
-                                matTooltip="Send (Enter)"
+                                [matTooltip]="sendTooltip()"
                                 [disabled]="sendDisabled()"
                                 (click)="sendMessage()"
                             >

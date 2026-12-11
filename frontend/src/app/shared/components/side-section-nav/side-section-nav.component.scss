@@ -7,20 +7,17 @@
 .side-section-nav {
     display: flex;
     flex-direction: column;
-    gap: 2px;
 }
 
-// Same rows as the agents page explorer (tree-node .row), padded like a route tab so the icons line up with a tab
-// row above the menu.
+// Same rows as the flows page label sidebar (`label-sidebar` .tree-item): full width, square, no gap between them.
 .row {
     display: flex;
     align-items: center;
     gap: 8px;
     min-height: metrics.$row-height;
-    padding: 0 metrics.$row-padding-inline;
+    padding: metrics.$row-padding-block metrics.$row-padding-end metrics.$row-padding-block metrics.$row-padding-start;
     color: var(--color-text-primary);
     text-decoration: none;
-    border-radius: 4px;
     user-select: none;
 
     &:hover {
@@ -44,10 +41,9 @@
 
     &__icon {
         flex-shrink: 0;
+        display: flex;
+        justify-content: center;
         width: metrics.$icon-box-size;
-        text-align: center;
-        font-size: 1rem;
-        line-height: 1;
         color: var(--color-text-primary);
     }
 
@@ -59,7 +55,7 @@
         white-space: nowrap;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
+        line-height: metrics.$row-line-height;
         color: var(--color-text-primary);
     }
 }

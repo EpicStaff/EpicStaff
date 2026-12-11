@@ -71,9 +71,9 @@ export class FlowEditorSectionComponent {
     protected readonly toggles = FLOW_EDITOR_TOGGLES;
     protected readonly onOpenOptions: { value: FlowOnOpen; label: string }[] = [
         { value: 'fit', label: 'Fit the whole flow' },
-        { value: 'restore', label: 'Restore where I left it' },
+        { value: 'restore', label: 'Where I left it' },
     ];
-    protected readonly onOpenHint = 'Restore uses the last position and zoom on this device';
+    protected readonly onOpenHint = '"Where I left it" uses the last position and zoom on this device';
 
     constructor() {
         // Settings this browser kept before they moved to the account show here too.

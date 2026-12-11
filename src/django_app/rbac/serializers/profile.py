@@ -6,7 +6,7 @@ from tables.models.user import (
     SHORTCUTS_MAX_TEXT_LENGTH,
 )
 
-from rbac.profile.preferences.sections import PREFERENCE_SECTIONS
+from rbac.profile.preferences.sections import preference_sections
 from rbac.profile.preferences.service import UserPreferencesService
 from rbac.serializers.users import (
     MembershipNestedSerializer,
@@ -52,12 +52,18 @@ class CustomShortcutsSerializer(serializers.Serializer):
     )
 
 
-# Schema only: one object per registered section, so a new section documents itself.
-ProfilePreferencesSerializer = type(
-    "ProfilePreferencesSerializer",
-    (serializers.Serializer,),
-    {section: serializer_class() for section, serializer_class in PREFERENCE_SECTIONS.items()},
-)
+class ProfilePreferencesSerializer(serializers.Serializer):
+    """Schema only: one object per registered section, so a new section documents itself.
+
+    The fields are built when the schema is generated, not at import, because other
+    apps register their sections from `AppConfig.ready()`.
+    """
+
+    def get_fields(self):
+        return {
+            section: serializer_class()
+            for section, serializer_class in preference_sections().items()
+        }
 
 
 class ProfileResponseSerializer(UserResponseSerializer):

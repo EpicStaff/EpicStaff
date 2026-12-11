@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActionCode, GeneralPreferences, ResourceCode } from '@shared/models';
+import { ActionCode, GeneralPreferences, ListPreferences, ResourceCode } from '@shared/models';
 import { of } from 'rxjs';
 
 import { ActiveOrgService } from '../../services/auth/active-org.service';
@@ -10,6 +10,8 @@ import { ProfileService } from '../../services/auth/profile.service';
 import { memberOf, ORGANIZATION_A, PROFILE_URL } from '../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../services/config';
 import { AuditUserActionsBrowserComponent } from './audit-user-actions-browser.component';
+import { EMPTY_AUDIT_FILTER } from './models/audit-filter.models';
+import { AuditPreset } from './models/audit-preset.models';
 import { AuditUserAction } from './models/audit-user-action.models';
 import { AuditTokenService } from './services/audit-token.service';
 
@@ -40,7 +42,8 @@ const renamedFlow: AuditUserAction = {
     route: null,
 };
 
-function setup(canExport = true) {
+/** `lists`: the signed-in user's list preferences, loaded before the page opens; without it no one is signed in. */
+function setup(canExport = true, lists: Partial<ListPreferences> | null = null) {
     TestBed.configureTestingModule({
         providers: [
             provideHttpClient(),
@@ -58,6 +61,7 @@ function setup(canExport = true) {
             },
         ],
     });
+    if (lists !== null) signInWithLists(lists);
     const fixture = TestBed.createComponent(AuditUserActionsBrowserComponent);
     const http = TestBed.inject(HttpTestingController);
     fixture.detectChanges();
@@ -134,11 +138,22 @@ function browserZoneIs(timeZone: string): void {
 
 function signInWithDisplayTimezone(displayTimezone: string): void {
     const user = memberOf(ORGANIZATION_A);
-    const general: GeneralPreferences = { display_timezone: displayTimezone };
+    const general: GeneralPreferences = {
+        display_timezone: displayTimezone,
+        chat_send_key: 'enter',
+    };
     TestBed.inject(ProfileService).getCurrentUser().subscribe();
     TestBed.inject(HttpTestingController)
         .expectOne({ method: 'GET', url: PROFILE_URL })
         .flush({ ...user, preferences: { ...user.preferences, general } });
+}
+
+function signInWithLists(lists: Partial<ListPreferences>): void {
+    const user = memberOf(ORGANIZATION_A);
+    TestBed.inject(ProfileService).getCurrentUser().subscribe();
+    TestBed.inject(HttpTestingController)
+        .expectOne({ method: 'GET', url: PROFILE_URL })
+        .flush({ ...user, preferences: { ...user.preferences, lists: { ...user.preferences.lists, ...lists } } });
 }
 
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
@@ -294,5 +309,53 @@ describe('AuditUserActionsBrowserComponent', () => {
 
         const start = http.expectOne('/auditor/api/audit/user_actions/export');
         expect(start.request.body.time_zone).toBe('America/New_York');
+    });
+});
+
+describe('AuditUserActionsBrowserComponent list preferences', () => {
+    const DEFAULT_PRESET_ID = 6;
+    const billingPreset: AuditPreset = {
+        id: DEFAULT_PRESET_ID,
+        name: 'Billing',
+        filter_body: { ui_state: { version: 1, state: { ...EMPTY_AUDIT_FILTER, searchText: 'billing' } } },
+        is_owner: true,
+        is_shared: false,
+        created_by_name: 'Jane Doe',
+        created_at: '2026-10-30T10:00:00Z',
+        updated_at: '2026-10-30T10:00:00Z',
+    };
+
+    function flushPresets(http: HttpTestingController, presets: AuditPreset[]): void {
+        const list = http.expectOne((request) => request.url === PRESETS_URL);
+        expect(list.request.params.get('domain')).toBe('user_actions');
+        list.flush(page(presets));
+    }
+
+    it('opens with my page size', () => {
+        const { http } = setup(true, { page_size: 50 });
+
+        expect(flushSearch(http, [])['size']).toBe(50);
+    });
+
+    it('opens with my default preset', () => {
+        const { http } = setup(true, { audit_user_actions_preset_id: { 1: DEFAULT_PRESET_ID } });
+
+        http.expectNone(SEARCH_URL);
+        flushPresets(http, [billingPreset]);
+
+        expect(flushSearch(http, [])['filters']).toEqual({ field: '__text__', op: 'contains', value: 'billing' });
+    });
+
+    it('keeps a search I run while my default preset loads', async () => {
+        const { fixture, http, root } = setup(true, { audit_user_actions_preset_id: { 1: DEFAULT_PRESET_ID } });
+        await render(fixture);
+
+        const search = root.querySelector<HTMLInputElement>('input[aria-label="Search emails and names"]')!;
+        search.value = 'ann';
+        search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        expect(flushSearch(http, [])['filters']).toEqual({ field: '__text__', op: 'contains', value: 'ann' });
+        flushPresets(http, [billingPreset]);
+
+        http.expectNone(SEARCH_URL);
     });
 });

@@ -27,6 +27,16 @@ import { toVenvSelectItems } from '../../../../features/virtual-environments/uti
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
+import {
+    areValidParameterNames,
+    diffNames,
+    haveSameNames,
+    namedKeys,
+    NEW_INPUT_ROW_PATH,
+    parseMainParameters,
+    planInputListChanges,
+    rewriteMainParameters,
+} from '../../../core/helpers/python-main-signature.util';
 import { PythonNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { PythonNode } from '../../../core/models/python-node.model';
@@ -53,15 +63,6 @@ import {
     StoredCodeState,
 } from '../shared/python-code-test-run/stored-python-code';
 import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
-import {
-    areValidParameterNames,
-    diffNames,
-    haveSameNames,
-    namedKeys,
-    parseMainParameters,
-    planInputListChanges,
-    rewriteMainParameters,
-} from './python-main-signature.util';
 import { PythonTerminalComponent } from './python-terminal/python-terminal.component';
 
 @Component({
@@ -424,7 +425,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
             }
             for (const key of testKeys) {
                 if (!(key in inputMapValue)) {
-                    inputMapValue[key] = 'variables.';
+                    inputMapValue[key] = NEW_INPUT_ROW_PATH;
                 }
             }
         }

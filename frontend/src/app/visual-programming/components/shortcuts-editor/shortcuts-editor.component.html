@@ -9,17 +9,11 @@
         [class.shortcuts__flow--reflowing]="isReflowing() || isSettling()"
         [class.shortcuts__flow--four-columns]="isFourColumns()"
     >
-        @if (isPageLayout() && isAdding()) {
-            <app-shortcut-editor
-                [size]="fieldSize()"
-                [flows]="flows()"
-                [currentFlowId]="currentFlowId()"
-                (closed)="closeEditor()"
-            />
-        }
-
         @for (section of sections(); track section.title) {
-            <section class="shortcuts__card">
+            <section
+                class="shortcuts__card"
+                [class.shortcuts__card--no-row-actions]="!section.hasRowActions"
+            >
                 <div class="shortcuts__card-body">
                     @for (row of section.rows; track row.id; let i = $index, first = $first) {
                         <div class="shortcuts__card-item">
@@ -120,19 +114,16 @@
 
                                     @if (row.isKeyEditable) {
                                         <div class="shortcuts__row-actions">
-                                            @if (row.isOverridden) {
-                                                <button
-                                                    type="button"
+                                            <!-- On the page, disabled rather than left out while the key is the
+                                                 default, as the page's other reset buttons are. -->
+                                            @if (row.isOverridden || isPageLayout()) {
+                                                <app-activate-button
                                                     class="shortcuts__reset-key"
-                                                    matTooltip="Reset"
-                                                    [attr.aria-label]="'Reset ' + row.label + ' key'"
-                                                    (click)="resetKey(row.id)"
-                                                >
-                                                    <app-svg-icon
-                                                        icon="arrow-back-up"
-                                                        size="14px"
-                                                    />
-                                                </button>
+                                                    icon="refresh"
+                                                    [disabled]="!row.isOverridden"
+                                                    [tooltip]="'Reset ' + row.label + ' key'"
+                                                    (triggered)="resetKey(row.id)"
+                                                />
                                             }
                                             <app-edit-button
                                                 #keyEdit

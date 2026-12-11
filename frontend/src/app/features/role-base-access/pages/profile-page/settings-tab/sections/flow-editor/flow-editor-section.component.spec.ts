@@ -83,7 +83,7 @@ describe('FlowEditorSectionComponent', () => {
     it('saves what happens when a flow opens', () => {
         render();
 
-        onOpenOption('Restore where I left it').click();
+        onOpenOption('Where I left it').click();
 
         expect(savedChange()).toEqual({ on_open: 'restore' });
     });

@@ -1,19 +1,43 @@
 @use '../../../../../../styles/header-layout' as header;
 
-// The menu starts at the profile tab row's left edge, so its icons sit under the tab icons: the tab content is inset
-// further than the tab row, and this takes the difference back.
+// As wide as the label and filter sidebars of the flows page open by default (`SidebarWidthService`).
+$menu-width: 360px;
+// Room between the tab row and the first rows of the menu and the open section (the open section's header takes it,
+// so the header keeps it while it stays at the top).
+$content-inset-top: 16px;
+// A route tab's own padding before its icon (`route-tabs`).
+$tab-padding-start: 8px;
+// Room between the open section and the scrollbar at the page's right edge, and below the last row.
+$content-inset-right: 40px;
+$content-inset-bottom: 16px;
+
+// The menu starts at the page's left edge, as the flows label sidebar does, so a highlighted row reaches it; its rows
+// are inset so their icons start on the tab icons' left line. This takes back the tab content's left,
+// top, right and bottom insets, so the menu's divider runs from the tab row down to the bottom of the page and the
+// content scrolls up to the right edge. Only the content scrolls: the page header and the profile tabs above stay.
 :host {
+    // The menu's width from the page edge: the tab row's inset, then the menu itself.
+    --settings-menu-width: calc(#{header.$page-inset-left} + #{$menu-width});
+    // The menu adds 1rem before its icons; this makes the sum the tab row's inset plus the tab's own padding.
+    --side-section-nav-inset-start: calc(#{header.$page-inset-left} + #{$tab-padding-start} - 1rem);
+    --settings-content-inset-top: #{$content-inset-top};
+
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
-    margin-left: calc(#{header.$page-inset-left} - var(--tab-content-inset-left, 0px));
+    margin-left: calc(-1 * var(--tab-content-inset-left, 0px));
+    margin-top: calc(-1 * var(--tab-content-inset-top, 0px));
+    margin-right: calc(-1 * var(--tab-content-inset-right, 0px));
+    margin-bottom: calc(-1 * var(--tab-content-inset-bottom, 0px));
     overflow: hidden;
 }
 
 // The menu and the open section start on the same top line.
 .settings-nav {
-    flex: 0 0 220px;
-    padding-right: 12px;
+    flex: 0 0 var(--settings-menu-width);
+    min-width: 0;
+    padding-top: $content-inset-top;
     border-right: 1px solid var(--color-divider-subtle);
     overflow-y: auto;
 }
@@ -21,6 +45,110 @@
 .settings-content {
     flex: 1;
     min-width: 0;
-    padding: 0 0 16px 24px;
+    // No top inset: the open section's header takes it, so its rows scroll away under the header, not above it.
+    padding: 0 $content-inset-right $content-inset-bottom 24px;
     overflow-y: auto;
+    // A row brought into view by focus (Tab, Shift+Tab, focus coming back from a dialog) stops below the section
+    // header that stays at the top, not under it: room for the header with a two-line description.
+    scroll-padding-top: 128px;
+}
+
+// With the code editor expanded over the right part of the content, the content area stops scrolling: its scrollbar
+// would sit under the editor. The section on the left scrolls on its own instead (it takes the bottom inset too).
+.settings-content:has(> .code-section--expanded) {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 0;
+    overflow: hidden;
+}
+
+// Every control of the page takes the 8px radius: fields, pickers, the segmented choices and buttons. Deep, as each
+// is drawn by a shared component.
+.settings-content ::ng-deep {
+    :is(.selector__btn, .tz-selector__btn, .input__wrapper, .segmented, .btn, .edit-btn, .delete-btn) {
+        border-radius: var(--radius-lg);
+    }
+}
+
+// The panel of every picker on the page, keyed on the panel class the page gives them (`settings-select-panel`):
+// `app-select` (`variant="boxed"`) and the timezone picker are framed alike, so every dropdown of the page looks the
+// same. The panels render in an overlay outside this component, so the rules are global, keyed on a class only this
+// page sets.
+::ng-deep .cdk-overlay-pane.settings-select-panel {
+    .selector__dropdown,
+    .tz-selector__dropdown {
+        max-height: 400px;
+        overflow: hidden;
+        border-color: var(--color-divider-subtle);
+        border-radius: var(--radius-lg);
+        background-color: var(--color-sidenav-background);
+    }
+
+    // The timezone picker's panel takes the boxed picker's room, search box and option rows, radii included: the insides
+    // of a panel keep the shared picker's own look, only the controls on the page take the page's 8px.
+    .tz-selector__dropdown {
+        gap: 1rem;
+        padding: 1rem;
+    }
+
+    .tz-selector__search-wrap {
+        padding: 0;
+        border-bottom: none;
+    }
+
+    .tz-selector__search {
+        height: 40px;
+        padding: 0 0.75rem;
+        border: 1px solid var(--color-input-border);
+        border-radius: 4px;
+        background-color: var(--color-ks-line);
+
+        &:focus {
+            border-color: var(--accent-color);
+        }
+    }
+
+    .tz-selector__list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        scrollbar-gutter: stable;
+    }
+
+    .tz-selector__option {
+        flex-shrink: 0;
+        padding: 0.25rem 1rem;
+        border: 1px solid var(--color-divider-subtle);
+        border-radius: 4px;
+        background-color: var(--color-ks-line);
+
+        &:last-child {
+            border-bottom: 1px solid var(--color-divider-subtle);
+        }
+
+        &:hover,
+        &.tz-selector__option--active {
+            background-color: var(--color-ks-hover-row);
+        }
+    }
+
+    .tz-selector__option--selected {
+        border-color: var(--accent-color);
+    }
+
+    // The scrollbar sits at the panel's right edge, clear of the option rows, as in the multi-select panels (the
+    // custom tool's secrets): the list takes back the panel's right padding and keeps a small gap before the
+    // scrollbar. The search box reserves the same gutter, so it keeps the rows' right edge.
+    .selector__search-wrapper,
+    .selector__list,
+    .tz-selector__search-wrap,
+    .tz-selector__list {
+        margin-right: -1rem;
+        padding-right: 0.5rem;
+        scrollbar-gutter: stable;
+    }
+
+    .tz-selector__search-wrap {
+        overflow-y: hidden;
+    }
 }

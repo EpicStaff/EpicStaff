@@ -1,3 +1,4 @@
+import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import {
     afterNextRender,
@@ -20,6 +21,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
+    ActivateButtonComponent,
     AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
@@ -41,13 +43,18 @@ import { formatChord, formatKeyLabels, KeyChord } from '../../core/keymap/key-ch
 import { CustomShortcut, isOverridableActionId } from '../../core/keymap/shortcut-resolution';
 import { KeymapService } from '../../services/keymap.service';
 import { ShortcutEditorComponent } from './shortcut-editor/shortcut-editor.component';
+import {
+    ShortcutEditorDialogComponent,
+    ShortcutEditorDialogData,
+} from './shortcut-editor-dialog/shortcut-editor-dialog.component';
 import { shortcutLabel, takenByMessage } from './shortcut-label.util';
 import { ShortcutFieldSize } from './shortcut-picker/shortcut-picker.component';
 
 /**
  * `wide` and `compact` are the flow editor's popover at its two sizes: `wide` fits the rows into three or four
  * columns of a fixed-height panel, `compact` is one scrolling column. `page` is a section of the settings page: one
- * column of full-width rows in the page's own type scale, and the page scrolls.
+ * column of full-width rows in the page's own type scale, and the page scrolls; a shortcut is added and edited there
+ * in a dialog, so the list does not move while a key is recorded.
  */
 export type ShortcutsEditorLayout = 'wide' | 'compact' | 'page';
 
@@ -68,6 +75,8 @@ interface RowMessage {
 interface ShortcutSection {
     readonly title: EditorActionSection;
     readonly rows: readonly ShortcutRow[];
+    /** Whether any row can show buttons (its key is editable); a section without one keeps no room for them. */
+    readonly hasRowActions: boolean;
 }
 
 interface CustomShortcutRow {
@@ -118,6 +127,7 @@ const SECTION_ORDER: readonly EditorActionSection[] = [
         EditButtonComponent,
         DeleteButtonComponent,
         ShortcutEditorComponent,
+        ActivateButtonComponent,
     ],
     templateUrl: './shortcuts-editor.component.html',
     styleUrl: './shortcuts-editor.component.scss',
@@ -160,9 +170,8 @@ export class ShortcutsEditorComponent {
         const unboundIds = this.keymap.unboundIds();
         const overriddenIds = this.keymap.overriddenIds();
         const unavailableIds = this.keymap.unavailableActionIds();
-        return SECTION_ORDER.map((title) => ({
-            title,
-            rows: EDITOR_ACTIONS.filter(
+        return SECTION_ORDER.map((title) => {
+            const rows = EDITOR_ACTIONS.filter(
                 (action) => action.section === title && isListed(action) && !unavailableIds.has(action.id)
             ).map(
                 (action: EditorAction): ShortcutRow => ({
@@ -173,8 +182,9 @@ export class ShortcutsEditorComponent {
                     isKeyEditable: isOverridableActionId(action.id),
                     isOverridden: overriddenIds.has(action.id),
                 })
-            ),
-        }));
+            );
+            return { title, rows, hasRowActions: rows.some((row) => row.isKeyEditable) };
+        });
     });
 
     protected readonly customRows = computed<readonly CustomShortcutRow[]>(() => {
@@ -196,8 +206,8 @@ export class ShortcutsEditorComponent {
     });
 
     // The popover keeps its small keys and fields; the settings page sizes them like its own controls. On the page,
-    // "Reset to defaults" and "Add shortcut" belong to the host (next to the section title), and a new shortcut's
-    // editor opens above the list; the popover shows both after the list.
+    // "Reset to defaults" and "Add shortcut" belong to the host (next to the section title), and every editor opens in
+    // a dialog; the popover shows the buttons after the list, and its editors in the list.
     protected readonly isPageLayout = computed(() => this.layout() === 'page');
 
     protected readonly fieldSize = computed<ShortcutFieldSize>(() => (this.isPageLayout() ? 'page' : 'popover'));
@@ -232,14 +242,16 @@ export class ShortcutsEditorComponent {
     /** True while the new-shortcut editor is open. */
     readonly isAdding = computed(() => this.editorTarget()?.kind === 'add');
 
+    /** The row whose key is edited in its place in the list; on the page the editor is in a dialog instead. */
     protected readonly editedKeyActionId = computed(() => {
         const target = this.editorTarget();
-        return target?.kind === 'key' ? target.actionId : null;
+        return target?.kind === 'key' && !this.isPageLayout() ? target.actionId : null;
     });
 
+    /** The additional shortcut edited in its place in the list; on the page the editor is in a dialog instead. */
     protected readonly editedShortcutId = computed(() => {
         const target = this.editorTarget();
-        return target?.kind === 'edit' ? target.customShortcutId : null;
+        return target?.kind === 'edit' && !this.isPageLayout() ? target.customShortcutId : null;
     });
 
     private readonly settleOnCreate = effect((onCleanup) => {
@@ -283,6 +295,7 @@ export class ShortcutsEditorComponent {
         const target = this.editorTarget();
         if (target?.kind === 'edit' && !this.hasCustomShortcut(target.customShortcutId)) {
             this.editorTarget.set(null);
+            this.editorDialog?.close();
             this.focusTriggerAfterRender(null);
         }
     });
@@ -323,28 +336,34 @@ export class ShortcutsEditorComponent {
 
     private readonly keymap = inject(KeymapService);
     private readonly confirmationDialog = inject(ConfirmationDialogService);
+    private readonly dialog = inject(Dialog);
     private readonly breakpointObserver = inject(BreakpointObserver);
     private readonly destroyRef = inject(DestroyRef);
     private readonly injector = inject(Injector);
     private readonly ngZone = inject(NgZone);
     private reflowTimer: ReturnType<typeof setTimeout> | null = null;
     private previousLayout: ShortcutsEditorLayout | null = null;
+    /** The page layout's open editor dialog. */
+    private editorDialog: DialogRef<unknown, ShortcutEditorDialogComponent> | null = null;
 
     constructor() {
-        this.destroyRef.onDestroy(() => this.cancelReflow());
+        this.destroyRef.onDestroy(() => {
+            this.cancelReflow();
+            this.editorDialog?.close();
+        });
     }
 
     /** Opens the new-shortcut editor. */
     startAdding(): void {
-        this.editorTarget.set({ kind: 'add' });
+        this.openEditorFor({ kind: 'add' });
     }
 
     protected startEditing(customShortcutId: string): void {
-        this.editorTarget.set({ kind: 'edit', customShortcutId });
+        this.openEditorFor({ kind: 'edit', customShortcutId });
     }
 
     protected startEditingKey(actionId: EditorActionId): void {
-        this.editorTarget.set({ kind: 'key', actionId });
+        this.openEditorFor({ kind: 'key', actionId });
     }
 
     protected resetKey(actionId: EditorActionId): void {
@@ -368,9 +387,16 @@ export class ShortcutsEditorComponent {
         this.focusTriggerAfterRender(target);
     }
 
+    /**
+     * Focus moves to the next shortcut's edit button (the previous one for the last row), so it stays where the user is
+     * in the list; only with no shortcut left does it go to Add shortcut, which on the page sits at the top.
+     */
     protected deleteShortcut(customShortcutId: string): void {
+        const rows = this.customRows();
+        const index = rows.findIndex((row) => row.shortcut.id === customShortcutId);
+        const neighbour = rows[index + 1] ?? rows[index - 1];
         this.keymap.removeCustom(customShortcutId);
-        this.focusTriggerAfterRender(null);
+        this.focusTriggerAfterRender(neighbour ? { kind: 'edit', customShortcutId: neighbour.shortcut.id } : null);
     }
 
     /** Asks for confirmation, then resets every key to its default. */
@@ -396,6 +422,59 @@ export class ShortcutsEditorComponent {
                     this.keymap.resetToDefaults();
                 }
             });
+    }
+
+    private openEditorFor(target: EditorTarget): void {
+        this.editorTarget.set(target);
+        if (this.isPageLayout()) {
+            this.openEditorDialog(target);
+        }
+    }
+
+    /**
+     * The page's editor, in a dialog. Closing it (Save, Cancel, Escape, the close button) closes the editor and gives
+     * the focus back to the button that opened it, as closing an editor in the list does.
+     */
+    private openEditorDialog(target: EditorTarget): void {
+        this.editorDialog?.close();
+        const data = this.editorDialogData(target);
+        const dialogRef = this.dialog.open(ShortcutEditorDialogComponent, {
+            data,
+            width: '560px',
+            maxWidth: '95vw',
+            ariaLabelledBy: ShortcutEditorDialogComponent.titleId,
+            // The editor moves the focus to its first field itself, and the focus goes back here when it closes.
+            autoFocus: false,
+            restoreFocus: false,
+            injector: this.injector,
+        });
+        this.editorDialog = dialogRef;
+        dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+            if (this.editorDialog === dialogRef) {
+                this.editorDialog = null;
+            }
+            if (this.editorTarget() === target) {
+                this.closeEditor();
+            }
+        });
+    }
+
+    private editorDialogData(target: EditorTarget): ShortcutEditorDialogData {
+        const common = { flows: this.flows, currentFlowId: this.currentFlowId() };
+        switch (target.kind) {
+            case 'add':
+                return { ...common, title: 'Add shortcut', shortcut: null, keyAction: null };
+            case 'edit': {
+                const shortcut = this.keymap
+                    .customShortcuts()
+                    .find((candidate) => candidate.id === target.customShortcutId);
+                return { ...common, title: 'Edit shortcut', shortcut: shortcut ?? null, keyAction: null };
+            }
+            case 'key': {
+                const label = EDITOR_ACTIONS.find((action) => action.id === target.actionId)?.label ?? 'action';
+                return { ...common, title: `Edit ${label} key`, shortcut: null, keyAction: target.actionId };
+            }
+        }
     }
 
     private focusTriggerAfterRender(target: EditorTarget | null): void {

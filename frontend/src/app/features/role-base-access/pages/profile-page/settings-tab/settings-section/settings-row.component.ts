@@ -6,6 +6,7 @@ let nextRowId = 0;
 @Component({
     selector: 'app-settings-row',
     templateUrl: './settings-row.component.html',
+    host: { '[class.settings-row--stacked]': 'stacked()' },
     styleUrls: ['./settings-row.component.scss'],
 })
 export class SettingsRowComponent {
@@ -16,11 +17,14 @@ export class SettingsRowComponent {
      * carries the same name itself (a toggle with its own `ariaLabel`), so it is not read out twice.
      */
     readonly labelsControl = input(true);
+    /** The label and hint on top and the control box under them across the row, for several fields side by side. */
+    readonly stacked = input(false);
 
     protected readonly groupRole = computed(() => (this.labelsControl() ? 'group' : null));
     protected readonly groupLabelledBy = computed(() => (this.labelsControl() ? this.labelId : null));
     protected readonly groupDescribedBy = computed(() => (this.labelsControl() && this.hint() ? this.hintId : null));
 
     protected readonly labelId = `settings-row-label-${++nextRowId}`;
-    protected readonly hintId = `settings-row-hint-${nextRowId}`;
+    /** The hint's id, for a row whose controls name themselves (`labelsControl` off) and still want it read out. */
+    readonly hintId = `settings-row-hint-${nextRowId}`;
 }
