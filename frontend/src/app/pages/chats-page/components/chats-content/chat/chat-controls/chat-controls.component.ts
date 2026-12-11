@@ -232,7 +232,7 @@ export class ChatControlsComponent implements OnInit {
 
     private connect(connection: Observable<ConnectionResult>): void {
         this.isConnecting.set(true);
-        connection.subscribe({
+        connection.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
             next: (result) => {
                 this.isConnecting.set(false);
                 if (result.success) {

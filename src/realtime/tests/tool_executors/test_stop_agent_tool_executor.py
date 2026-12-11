@@ -1,24 +1,37 @@
 import pytest
 
 from domain.models.chat_mode import ChatMode
-from tool_executors.stop_agent_tool_executor import StopAgentToolExecutor
+from tool_executors.stop_agent_tool_executor import (
+    STOP_TOOL_NOT_STOPPED_RESULT,
+    STOP_TOOL_STOPPED_RESULT,
+    StopAgentToolExecutor,
+)
 
 
 class RecordingModeController:
-    def __init__(self):
+    def __init__(self, enters_mode: bool = True):
         self.modes: list[ChatMode] = []
+        self.enters_mode = enters_mode
 
-    async def set_chat_mode(self, mode: ChatMode) -> None:
+    async def set_chat_mode(self, mode: ChatMode) -> bool:
         self.modes.append(mode)
+        return self.enters_mode
 
 
 @pytest.mark.asyncio
-async def test_calling_the_tool_puts_the_agent_back_to_listening():
-    controller = RecordingModeController()
+@pytest.mark.parametrize(
+    ("enters_listen", "expected_result"),
+    [(True, STOP_TOOL_STOPPED_RESULT), (False, STOP_TOOL_NOT_STOPPED_RESULT)],
+    ids=["listen-entered", "listen-refused"],
+)
+async def test_calling_the_tool_asks_for_listen_and_tells_the_model_whether_it_stopped(
+    enters_listen, expected_result
+):
+    controller = RecordingModeController(enters_mode=enters_listen)
 
     result = await StopAgentToolExecutor(stop_prompt="stop", chat_mode_controller=controller).execute()
 
-    assert (controller.modes, result) == ([ChatMode.LISTEN], None)
+    assert (controller.modes, result) == ([ChatMode.LISTEN], expected_result)
 
 
 @pytest.mark.asyncio

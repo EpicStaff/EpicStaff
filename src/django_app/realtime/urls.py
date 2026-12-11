@@ -1,5 +1,5 @@
 from django.urls import include, path
-from rest_framework.routers import DefaultRouter
+from rest_framework.routers import SimpleRouter
 
 from realtime.views import (
     ConversationRecordingViewSet,
@@ -16,7 +16,7 @@ from realtime.views import (
     TwilioConfigureWebhookView,
 )
 
-router = DefaultRouter()
+router = SimpleRouter()
 router.register(r"realtime-session-items", RealtimeSessionItemViewSet)
 router.register(r"realtime-agent-definitions", RealtimeAgentDefinitionViewSet)
 router.register(r"realtime-agent-chats", RealtimeAgentChatViewSet)

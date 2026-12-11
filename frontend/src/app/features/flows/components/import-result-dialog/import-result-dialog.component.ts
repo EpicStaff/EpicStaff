@@ -118,6 +118,21 @@ export class ImportResultDialogComponent implements AfterViewInit {
         return this.entityTypes().filter((et) => this.getEntityTypeCount(et) > 0);
     });
 
+    /**
+     * What the server left out of the import because voice is off on it, as "<count> <entity type>" per type in
+     * file order; null when it left nothing out.
+     */
+    public skippedSummary = computed<string | null>(() => {
+        const countByType = new Map<string, number>();
+        for (const entry of this.importResult.skipped ?? []) {
+            countByType.set(entry.entity_type, (countByType.get(entry.entity_type) ?? 0) + 1);
+        }
+        if (countByType.size === 0) return null;
+        return [...countByType]
+            .map(([entityType, count]) => `${count} ${this.getEntityTypeLabel(entityType)}`)
+            .join(', ');
+    });
+
     constructor(
         public dialogRef: DialogRef<void>,
         @Inject(DIALOG_DATA) public data: ImportResultDialogData

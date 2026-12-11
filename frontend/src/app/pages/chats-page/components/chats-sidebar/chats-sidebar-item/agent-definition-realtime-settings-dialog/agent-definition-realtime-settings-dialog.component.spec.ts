@@ -110,10 +110,15 @@ describe('AgentDefinitionRealtimeSettingsDialogComponent voice picker', () => {
     afterEach(() => vi.unstubAllGlobals());
 
     let keydownEvents: Subject<KeyboardEvent>;
+    let voicesResponse: typeof VOICES_RESPONSE;
 
     // Only the voice catalog is answered; the provider config lists stay unanswered.
-    function openWithVoices(data: AgentDefinitionRealtimeSettingsDialogData = STORED): HTMLElement {
+    function openWithVoices(
+        data: AgentDefinitionRealtimeSettingsDialogData = STORED,
+        voices: typeof VOICES_RESPONSE = VOICES_RESPONSE
+    ): HTMLElement {
         keydownEvents = new Subject<KeyboardEvent>();
+        voicesResponse = voices;
         TestBed.configureTestingModule({
             imports: [AgentDefinitionRealtimeSettingsDialogComponent],
             providers: [
@@ -133,9 +138,7 @@ describe('AgentDefinitionRealtimeSettingsDialogComponent voice picker', () => {
 
     // The catalog may be fetched on open or on a provider switch: answer it whenever it is asked for.
     function answerVoices(): void {
-        http.match({ method: 'GET', url: '/api/realtime-voices/' }).forEach((request) =>
-            request.flush(VOICES_RESPONSE)
-        );
+        http.match({ method: 'GET', url: '/api/realtime-voices/' }).forEach((request) => request.flush(voicesResponse));
         fixture.detectChanges();
     }
 
@@ -201,17 +204,30 @@ describe('AgentDefinitionRealtimeSettingsDialogComponent voice picker', () => {
         return voice;
     }
 
-    it('saves the default voice after a switch to a provider that does not offer the stored one, and restores it on switching back', () => {
-        const host = openWithVoices();
+    it.each([
+        { given: 'Gemini, which does not offer it', switchTo: 'Gemini', voices: VOICES_RESPONSE, savedAfterSwitch: '' },
+        {
+            given: 'Gemini, which offers it too',
+            switchTo: 'Gemini',
+            voices: { ...VOICES_RESPONSE, gemini: [...VOICES_RESPONSE.gemini, { id: 'marin', name: 'Marin' }] },
+            savedAfterSwitch: 'marin',
+        },
+        // ElevenLabs takes free-form ids and has no catalog to check one against.
+        { given: 'ElevenLabs', switchTo: 'ElevenLabs', voices: VOICES_RESPONSE, savedAfterSwitch: '' },
+    ])(
+        'saves the voice a switch to $given leaves, and the stored voice on switching back',
+        ({ switchTo, voices, savedAfterSwitch }) => {
+            const host = openWithVoices(STORED, voices);
 
-        clickButton(host, 'Gemini');
-        clickButton(host, 'Save');
-        expect(savedVoice()).toBe('');
+            clickButton(host, switchTo);
+            clickButton(host, 'Save');
+            expect(savedVoice()).toBe(savedAfterSwitch);
 
-        clickButton(host, 'OpenAI');
-        clickButton(host, 'Save');
-        expect(savedVoice()).toBe('marin');
-    });
+            clickButton(host, 'OpenAI');
+            clickButton(host, 'Save');
+            expect(savedVoice()).toBe('marin');
+        }
+    );
 
     it('blocks saving a stored voice the provider does not offer until another voice is picked', () => {
         const host = openWithVoices({

@@ -94,17 +94,18 @@ class ConversationService(IChatModeController):
     # IChatModeController
     # ------------------------------------------------------------------
 
-    async def set_chat_mode(self, mode: ChatMode) -> None:
+    async def set_chat_mode(self, mode: ChatMode) -> bool:
         if mode == self._current_chat_mode:
-            return
+            return True
         if mode == ChatMode.LISTEN and not self._can_listen:
             logger.warning("Staying in conversation mode: no transcription client to listen with")
-            return
+            return False
         if mode == ChatMode.LISTEN:
             self._buffer.flush()
             self._previous_words = []
         self._current_chat_mode = mode
         await self._send_chat_mode()
+        return True
 
     # ------------------------------------------------------------------
     # Main entry point
@@ -320,8 +321,15 @@ class ConversationService(IChatModeController):
             return asyncio.create_task(rt_transcription_client.handle_messages())
         except Exception as e:
             logger.error(f"Transcription reconnect failed: {e}")
-            await self.set_chat_mode(ChatMode.CONVERSATION)
+            # The wake word is no longer effective, so the mode event carries null for it.
+            self._wake_word = None
+            self._wake_words = []
             self._can_listen = False
+            if self._current_chat_mode == ChatMode.CONVERSATION:
+                # No mode change, but the browser must still learn the wake word is gone.
+                await self._send_chat_mode()
+            else:
+                await self.set_chat_mode(ChatMode.CONVERSATION)
             return None
 
     def _initialize_buffer(

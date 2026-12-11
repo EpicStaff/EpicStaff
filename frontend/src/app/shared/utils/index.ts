@@ -41,4 +41,3 @@ export * from './storage-grants.util';
 export * from './telegram-registration-warning.util';
 export * from './token-price.util';
 export * from './unique-name.util';
-export * from './unoffered-voice.util';

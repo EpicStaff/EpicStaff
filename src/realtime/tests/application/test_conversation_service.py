@@ -17,6 +17,7 @@ from application.tool_manager_service import ToolManagerService
 from infrastructure.providers.factory import RealtimeAgentClientFactory
 from infrastructure.providers.gemini.gemini_realtime_agent_client import GeminiRealtimeAgentClient
 from infrastructure.transcription.transcription_client_factory import TranscriptionClientFactory
+from tool_executors.stop_agent_tool_executor import STOP_TOOL_NOT_STOPPED_RESULT, STOP_TOOL_STOPPED_RESULT
 from tests.conftest import SECRET_SENTINEL, TRANSPORT_CRYPTOGRAPHER, seal
 from tests.infrastructure.providers.gemini_live_fakes import (
     SESSION_RECORD_PATCH,
@@ -845,12 +846,15 @@ async def test_the_stop_tool_puts_the_session_back_to_listen_and_tells_the_brows
         yield {"type": "input_audio_buffer.append", "audio": ""}
         await _let_tasks_run()
         # The model calls the stop tool the way every provider client does.
-        await session.tool_manager.execute("test_key", "stop_agent_tool", {})
+        stop_results.append(await session.tool_manager.execute("test_key", "stop_agent_tool", {}))
         await _let_tasks_run()
         raise WebSocketDisconnect()
 
+    stop_results: list[str] = []
     await _run(session, browser)
 
+    # The model learns the agent really went back to waiting for the wake word.
+    assert stop_results == [STOP_TOOL_STOPPED_RESULT]
     chat_mode_events = _chat_mode_events(session)
     assert [event["mode"] for event in chat_mode_events] == ["listen", "conversation", "listen"]
     # The browser keeps the phrase while it is awake too, to show it after the next stop.
@@ -862,13 +866,38 @@ async def test_the_stop_tool_puts_the_session_back_to_listen_and_tells_the_brows
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("wakes_first", "expected_chat_mode_events"),
+    [
+        (
+            False,
+            [{"mode": "listen", "wake_word": "Jarvis"}, {"mode": "conversation", "wake_word": None}],
+        ),
+        (
+            True,
+            [
+                {"mode": "listen", "wake_word": "Jarvis"},
+                {"mode": "conversation", "wake_word": "Jarvis"},
+                # Already in conversation: no mode change, but the wake word is gone.
+                {"mode": "conversation", "wake_word": None},
+            ],
+        ),
+    ],
+    ids=["lost_in_listen", "lost_in_conversation"],
+)
 async def test_a_lost_transcription_session_that_cannot_reopen_leaves_the_chat_in_conversation(
-    make_voice_session,
+    make_voice_session, wakes_first, expected_chat_mode_events
 ):
     session = make_voice_session(wake_word="Jarvis")
 
     async def browser():
         await _let_tasks_run()
+        if wakes_first:
+            session.transcription_socket.say("Jarvis, what time is it?")
+            await _let_tasks_run()
+            # The next loop turn hands the transcript to the agent: the session is in conversation.
+            yield {"type": "input_audio_buffer.append", "audio": ""}
+            await _let_tasks_run()
         session.transcription_socket.refuses_new_sessions = True
         session.transcription_socket.end()
         await _let_tasks_run()
@@ -876,14 +905,21 @@ async def test_a_lost_transcription_session_that_cannot_reopen_leaves_the_chat_i
         yield {"type": "input_audio_buffer.append", "audio": ""}
         await _let_tasks_run()
         # Nothing could hear the wake word any more, so stopping must not put the agent to sleep.
-        await session.tool_manager.execute("test_key", "stop_agent_tool", {})
+        stop_results.append(await session.tool_manager.execute("test_key", "stop_agent_tool", {}))
         await _let_tasks_run()
         raise WebSocketDisconnect()
 
+    stop_results: list[str] = []
     await _run(session, browser)
 
-    assert [event["mode"] for event in _chat_mode_events(session)] == ["listen", "conversation"]
+    # The browser drops the wake word: the session can no longer wait for it, and the
+    # refused stop sends no further chat-mode event.
+    assert [
+        {"mode": event["mode"], "wake_word": event["wake_word"]} for event in _chat_mode_events(session)
+    ] == expected_chat_mode_events
     assert session.service.current_chat_mode == ChatMode.CONVERSATION
+    # The model is told it did not stop, so it does not claim to the user that it did.
+    assert stop_results == [STOP_TOOL_NOT_STOPPED_RESULT]
 
 
 @pytest.mark.asyncio

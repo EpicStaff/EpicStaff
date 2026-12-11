@@ -2,10 +2,14 @@ import { computed, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, EMPTY, Observable, Subject, switchMap } from 'rxjs';
 
+import {
+    activeRealtimeConfig,
+    RealtimeProvider,
+} from '../../../features/agent-definitions/utils/realtime-provider.util';
 import { ElevenLabsRealtimeConfigStorageService } from '../../../features/configure-models/services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../../features/configure-models/services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../../features/configure-models/services/llms/openai-realtime-config-storage.service';
-import { ChatAgent, chatAgentRealtimeConfigId, chatAgentTitle, ChatAgentVM } from '../models/chat-agent.model';
+import { ChatAgent, chatAgentTitle, ChatAgentVM } from '../models/chat-agent.model';
 
 const NO_REALTIME_MODEL_CAPTION = 'Realtime Model not specified';
 
@@ -35,7 +39,6 @@ export class ChatsService {
         return {
             id: selected.agent.id,
             title: chatAgentTitle(selected),
-            realtimeConfigId: chatAgentRealtimeConfigId(selected),
             caption: this.captionFor(selected),
         };
     });
@@ -82,12 +85,16 @@ export class ChatsService {
     }
 
     private activeConfigReference(agent: ChatAgent): ActiveConfigReference | null {
-        const { realtime } = agent;
-        if (realtime.openai_config != null) return { storage: this.openaiStorage, configId: realtime.openai_config };
-        if (realtime.elevenlabs_config != null) {
-            return { storage: this.elevenLabsStorage, configId: realtime.elevenlabs_config };
-        }
-        if (realtime.gemini_config != null) return { storage: this.geminiStorage, configId: realtime.gemini_config };
-        return null;
+        const active = activeRealtimeConfig(agent.realtime);
+        return active ? { storage: this.storageFor(active.provider), configId: active.configId } : null;
+    }
+
+    private storageFor(provider: RealtimeProvider): RealtimeConfigStorage {
+        const storages: Record<RealtimeProvider, RealtimeConfigStorage> = {
+            openai: this.openaiStorage,
+            elevenlabs: this.elevenLabsStorage,
+            gemini: this.geminiStorage,
+        };
+        return storages[provider];
     }
 }

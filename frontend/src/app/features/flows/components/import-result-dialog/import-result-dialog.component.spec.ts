@@ -43,36 +43,68 @@ function text(host: HTMLElement, selector: string): string | undefined {
     return host.querySelector(selector)?.textContent?.trim();
 }
 
+const ELEVENLABS_CONFIG_LEFT_OUT: SkippedImportEntry = {
+    entity_type: 'ElevenLabsRealtimeConfig',
+    entity_id: 9,
+    name: 'Phone line',
+};
+
 describe('ImportResultDialogComponent', () => {
     it.each([
-        { skippedEntries: 'none', skipped: [] },
-        { skippedEntries: 'a voice config', skipped: [VOICE_CONFIG_LEFT_OUT] },
-    ])('counts and lists only the imported entities when the server reports $skippedEntries skipped', ({ skipped }) => {
-        const host = render({
-            Flow: {
-                total: 2,
-                created: { count: 1, items: [{ id: 1, name: 'Billing' }] },
-                reused: { count: 1, items: [{ id: 2, name: 'Support' }] },
-            },
-            Agent: {
-                total: 3,
-                created: {
-                    count: 3,
-                    items: [
-                        { id: 3, name: 'Writer' },
-                        { id: 4, name: 'Editor' },
-                        { id: 5, name: 'Reviewer' },
-                    ],
+        { skippedEntries: 'none', skipped: undefined, skippedCounts: null },
+        { skippedEntries: 'an empty list', skipped: [], skippedCounts: null },
+        {
+            skippedEntries: 'a voice config',
+            skipped: [VOICE_CONFIG_LEFT_OUT],
+            skippedCounts: ['1 OpenAI Realtime Model Configuration'],
+        },
+        {
+            skippedEntries: 'voice configs of two types',
+            skipped: [
+                ELEVENLABS_CONFIG_LEFT_OUT,
+                VOICE_CONFIG_LEFT_OUT,
+                { ...ELEVENLABS_CONFIG_LEFT_OUT, entity_id: 10, name: 'Front desk' },
+            ],
+            skippedCounts: ['2 ElevenLabs Realtime Model Configuration', '1 OpenAI Realtime Model Configuration'],
+        },
+    ])(
+        'counts and lists only the imported entities when the server reports $skippedEntries skipped',
+        ({ skipped, skippedCounts }) => {
+            const host = render({
+                Flow: {
+                    total: 2,
+                    created: { count: 1, items: [{ id: 1, name: 'Billing' }] },
+                    reused: { count: 1, items: [{ id: 2, name: 'Support' }] },
                 },
-                reused: { count: 0, items: [] },
-            },
-            skipped,
-        });
+                Agent: {
+                    total: 3,
+                    created: {
+                        count: 3,
+                        items: [
+                            { id: 3, name: 'Writer' },
+                            { id: 4, name: 'Editor' },
+                            { id: 5, name: 'Reviewer' },
+                        ],
+                    },
+                    reused: { count: 0, items: [] },
+                },
+                skipped,
+            });
 
-        expect(text(host, '.summary-title .summary-count')).toBe('5');
-        expect(text(host, '.created-count')).toBe('4');
-        expect(text(host, '.reused-count')).toBe('1');
-        expect(host.querySelectorAll('.summary-list .summary-item')).toHaveLength(2);
-        expect(host.querySelectorAll('.entity-group')).toHaveLength(2);
-    });
+            expect(text(host, '.summary-title .summary-count')).toBe('5');
+            expect(text(host, '.created-count')).toBe('4');
+            expect(text(host, '.reused-count')).toBe('1');
+            expect(host.querySelectorAll('.summary-list .summary-item')).toHaveLength(2);
+            expect(host.querySelectorAll('.entity-group')).toHaveLength(2);
+            // What was left out is counted per entity type, in the order the file lists them.
+            const skippedNote = text(host, '[data-test="import-result-skipped"]');
+            if (skippedCounts === null) {
+                expect(skippedNote).toBeUndefined();
+            } else {
+                const positions = skippedCounts.map((count) => skippedNote!.indexOf(count));
+                expect(positions.every((position) => position >= 0)).toBe(true);
+                expect(positions).toEqual([...positions].sort((left, right) => left - right));
+            }
+        }
+    );
 });

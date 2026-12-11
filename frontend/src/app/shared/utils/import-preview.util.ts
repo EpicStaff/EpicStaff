@@ -43,7 +43,7 @@ const ENTITY_FILE_FIELDS: Record<string, string[]> = {
 const SKIPPED_KEYS = new Set(['main_entity', 'version']);
 
 /** The voice config entity types. A server with voice off leaves them out of an import. */
-export const REALTIME_CONFIG_ENTITY_TYPES: ReadonlySet<string> = new Set([
+const REALTIME_CONFIG_ENTITY_TYPES: ReadonlySet<string> = new Set([
     'ElevenLabsRealtimeConfig',
     'GeminiRealtimeConfig',
     'OpenAIRealtimeConfig',

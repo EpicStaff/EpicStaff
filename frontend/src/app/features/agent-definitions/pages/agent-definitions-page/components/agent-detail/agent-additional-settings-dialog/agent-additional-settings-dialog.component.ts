@@ -5,21 +5,18 @@ import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angula
 import { ButtonComponent, IconButtonComponent, SelectItem, TabButtonComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { RealtimeVoicesMap, RealtimeVoicesService } from '@shared/services';
-import { unofferedVoiceError } from '@shared/utils';
 
 import { ConfigService } from '../../../../../../../services/config';
 import { ElevenLabsRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/openai-realtime-config-storage.service';
 import {
-    AdvancedTabComponent,
-    ExecutionTabComponent,
-    REALTIME_PROVIDERS,
+    activeRealtimeProvider,
     RealtimeProvider,
-    Tab,
-    TabId,
-    VoiceTabComponent,
-} from './tabs';
+    unofferedVoiceError,
+    voiceAfterProviderSwitch,
+} from '../../../../../utils/realtime-provider.util';
+import { AdvancedTabComponent, ExecutionTabComponent, Tab, TabId, VoiceTabComponent } from './tabs';
 
 export interface AgentAdditionalSettingsData {
     openai_config: number | null;
@@ -145,12 +142,9 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
      * Why the voice cannot be saved: a stored voice the selected provider does not offer (e.g. a Gemini agent
      * still holding an OpenAI voice), which the server rejects. Save stays disabled while it is set.
      */
-    readonly unofferedVoiceMessage = computed<string | null>(() => {
-        const provider = this.activeProvider();
-        if (!provider || provider === 'elevenlabs') return null;
-        const providerName = REALTIME_PROVIDERS.find((item) => item.value === provider)?.name ?? provider;
-        return unofferedVoiceError(this.selectedVoice(), providerName, this.voicesMap()?.[provider]);
-    });
+    readonly unofferedVoiceMessage = computed<string | null>(() =>
+        unofferedVoiceError(this.activeProvider(), this.selectedVoice(), this.voicesMap())
+    );
 
     ngOnInit(): void {
         if (!this.isRealtimeEnabled) return;
@@ -170,16 +164,14 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
 
     onProviderSelect(provider: RealtimeProvider): void {
         this.activeProvider.set(provider);
-        // Back on the provider the agent was saved with: its stored voice returns.
-        if (provider === this.initialProvider()) {
-            this.form.patchValue({ voice: this.data.voice ?? '' });
-            return;
-        }
-        // A voice id belongs to one provider: keep it only if the new provider offers it, else use its
-        // default (""). ElevenLabs has no catalog, so its free-form id always starts empty.
-        const voices = provider === 'elevenlabs' ? [] : (this.voicesMap()?.[provider] ?? []);
-        const voice: string = this.form.get('voice')?.value ?? '';
-        if (!voices.some((candidate) => candidate.id === voice)) this.form.patchValue({ voice: '' });
+        const currentVoice: string = this.form.get('voice')?.value ?? '';
+        const voice = voiceAfterProviderSwitch(provider, {
+            currentVoice,
+            storedProvider: this.initialProvider(),
+            storedVoice: this.data.voice ?? '',
+            voicesMap: this.voicesMap(),
+        });
+        if (voice !== currentVoice) this.form.patchValue({ voice });
     }
 
     save(): void {
@@ -203,10 +195,9 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
         return minutes === Math.round(storedSeconds / 60) ? storedSeconds : minutes * 60;
     }
 
+    /** The provider the agent was saved with: the one whose config is set, else OpenAI. */
     private initialProvider(): RealtimeProvider {
-        if (this.data.gemini_config != null) return 'gemini';
-        if (this.data.elevenlabs_config != null) return 'elevenlabs';
-        return 'openai';
+        return activeRealtimeProvider(this.data) ?? 'openai';
     }
 
     protected readonly TabId = TabId;

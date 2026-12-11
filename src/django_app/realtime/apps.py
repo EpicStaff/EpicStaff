@@ -16,11 +16,12 @@ class RealtimeAppConfig(AppConfig):
     label = "realtime"
 
     def ready(self):
-        # ruff: noqa: F401
         from src.shared.realtime_voices import load_realtime_voices
 
+        # Imported for their side effects: they connect signal receivers. Both bind the
+        # name `realtime`, which only the last one leaves unused.
         import realtime.services.channel_invalidation
-        import realtime.signals
+        import realtime.signals  # noqa: F401
 
         # Read the voice catalog now, so an image missing it fails at start rather
         # than on the first voice request.

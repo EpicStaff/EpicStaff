@@ -3,8 +3,9 @@ import { flowUrl } from '@shared/utils';
 
 import type { PermissionsService } from '../../../services/auth/permissions.service';
 import { RECYCLE_BIN_TABS } from '../../recycle-bin/constants/recycle-bin-tabs.constants';
-import { RecycleBinSourceKey } from '../../recycle-bin/models/recycle-bin.model';
+import { CanFunction, RecycleBinSourceKey } from '../../recycle-bin/models/recycle-bin.model';
 import { hasKindSwitch } from '../../recycle-bin/utils/recycle-bin-query.util';
+import { isRecycleBinTabVisible } from '../../recycle-bin/utils/visible-recycle-bin-tabs.util';
 import { AuditUserAction } from '../models/audit-user-action.models';
 
 // The flow nodes as the backend records them, limited to those the flow page opens a panel for by `?nodeId=`: a start
@@ -290,12 +291,8 @@ export function userActionTargetUrl(event: AuditUserAction, access: PageAccess):
 function recycleBinUrl({ target_type, target_name }: AuditUserAction, access: PageAccess): string | null {
     const source = RECYCLE_BIN_SOURCE_BY_TYPE.get(target_type ?? '');
     const tab = RECYCLE_BIN_TABS.find((candidate) => source !== undefined && candidate.sources.includes(source));
-    if (
-        source === undefined ||
-        tab === undefined ||
-        (tab.requiresRealtime && !access.isRealtimeEnabled) ||
-        !access.permissions.can(tab.resource, ActionCode.Read)
-    ) {
+    const can: CanFunction = (resource, action) => access.permissions.can(resource, action);
+    if (source === undefined || tab === undefined || !isRecycleBinTabVisible(tab, can, access.isRealtimeEnabled)) {
         return null;
     }
     // The bin searches a stored file or folder by its own name, not its path; a folder's path ends with `/`.

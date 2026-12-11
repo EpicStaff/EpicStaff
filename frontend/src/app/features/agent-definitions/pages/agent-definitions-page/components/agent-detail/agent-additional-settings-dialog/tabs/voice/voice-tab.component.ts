@@ -10,14 +10,7 @@ import {
 } from '@shared/components';
 import { RealtimeVoice, RealtimeVoicesMap } from '@shared/services';
 
-export type RealtimeProvider = 'openai' | 'elevenlabs' | 'gemini';
-
-/** The voice providers, in the order the picker shows them. */
-export const REALTIME_PROVIDERS: SelectItem<RealtimeProvider>[] = [
-    { value: 'openai', name: 'OpenAI' },
-    { value: 'elevenlabs', name: 'ElevenLabs' },
-    { value: 'gemini', name: 'Gemini' },
-];
+import { catalogVoices, REALTIME_PROVIDERS, RealtimeProvider } from '../../../../../../../utils/realtime-provider.util';
 
 @Component({
     selector: 'app-voice-tab',
@@ -50,11 +43,7 @@ export class VoiceTabComponent {
 
     readonly providers = REALTIME_PROVIDERS;
 
-    availableVoices = computed<RealtimeVoice[]>(() => {
-        const provider = this.activeProvider();
-        if (!provider || provider === 'elevenlabs') return [];
-        return this.voicesMap()?.[provider] ?? [];
-    });
+    availableVoices = computed<RealtimeVoice[]>(() => catalogVoices(this.activeProvider(), this.voicesMap()));
 
     onProviderSelect(provider: unknown): void {
         this.providerChange.emit(provider as RealtimeProvider);

@@ -115,8 +115,10 @@ class GeminiRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
 
 
 # ---------------------------------------------------------------------------
-# RealtimeAgentChat  (session snapshot)
+# RealtimeAgentDefinition
 # ---------------------------------------------------------------------------
+
+
 class RealtimeAgentDefinition(SoftDeleteFields):
     class Meta:
         default_manager_name = "objects"
@@ -206,6 +208,11 @@ class RealtimeAgentDefinition(SoftDeleteFields):
         if self.gemini_config_id is not None:
             return "gemini"
         return None
+
+
+# ---------------------------------------------------------------------------
+# RealtimeAgentChat  (session snapshot)
+# ---------------------------------------------------------------------------
 
 
 class RealtimeAgentChat(models.Model):

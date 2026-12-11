@@ -14,7 +14,7 @@ import {
 import { AVAILABLE_LANGUAGES } from '@shared/constants';
 import { EnterSubmitDirective } from '@shared/directives';
 import { RealtimeVoice, RealtimeVoicesMap, RealtimeVoicesService } from '@shared/services';
-import { extractHttpErrorMessage, unofferedVoiceError } from '@shared/utils';
+import { extractHttpErrorMessage } from '@shared/utils';
 import { finalize } from 'rxjs';
 
 import {
@@ -22,13 +22,19 @@ import {
     RealtimeAgentDefinition,
 } from '../../../../../../features/agent-definitions/models/realtime-agent-definition.model';
 import { RealtimeAgentDefinitionsApiService } from '../../../../../../features/agent-definitions/services/realtime-agent-definitions-api.service';
+import {
+    activeRealtimeProvider,
+    catalogVoices,
+    REALTIME_PROVIDERS,
+    RealtimeProvider,
+    unofferedVoiceError,
+    voiceAfterProviderSwitch,
+} from '../../../../../../features/agent-definitions/utils/realtime-provider.util';
 import { ElevenLabsRealtimeConfigStorageService } from '../../../../../../features/configure-models/services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../../../../../features/configure-models/services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../../../../../features/configure-models/services/llms/openai-realtime-config-storage.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { LanguageSelectorComponent } from '../realtime-selectors/language-selector/language-selector.component';
-
-export type RealtimeProvider = 'openai' | 'elevenlabs' | 'gemini';
 
 export interface AgentDefinitionRealtimeSettingsDialogData {
     definitionId: number;
@@ -77,20 +83,14 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
     /** The form's voice, as a signal for the checks below. */
     private readonly selectedVoice = signal('');
     /** The selected provider's voices from the server catalog; ElevenLabs has none (free-form voice id). */
-    readonly availableVoices = computed<RealtimeVoice[]>(() => {
-        const provider = this.activeProvider();
-        return provider ? (this.voicesMap()?.[provider] ?? []) : [];
-    });
+    readonly availableVoices = computed<RealtimeVoice[]>(() => catalogVoices(this.activeProvider(), this.voicesMap()));
     /**
      * Why the voice cannot be saved: a stored voice the selected provider does not offer (e.g. a Gemini agent
      * still holding an OpenAI voice), which the server rejects. Save stays disabled while it is set.
      */
-    readonly unofferedVoiceMessage = computed<string | null>(() => {
-        const provider = this.activeProvider();
-        if (!provider || provider === 'elevenlabs') return null;
-        const providerName = this.providers.find((item) => item.value === provider)?.name ?? provider;
-        return unofferedVoiceError(this.selectedVoice(), providerName, this.voicesMap()?.[provider]);
-    });
+    readonly unofferedVoiceMessage = computed<string | null>(() =>
+        unofferedVoiceError(this.activeProvider(), this.selectedVoice(), this.voicesMap())
+    );
 
     readonly openaiConfigItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
@@ -111,11 +111,7 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
 
     languages = AVAILABLE_LANGUAGES;
 
-    readonly providers: SelectItem<RealtimeProvider>[] = [
-        { value: 'openai', name: 'OpenAI' },
-        { value: 'elevenlabs', name: 'ElevenLabs' },
-        { value: 'gemini', name: 'Gemini' },
-    ];
+    readonly providers = REALTIME_PROVIDERS;
 
     ngOnInit(): void {
         const rt = this.data.realtime;
@@ -160,17 +156,16 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
     }
 
     onProviderSelect(provider: unknown): void {
-        this.activeProvider.set(provider as RealtimeProvider);
-        // Back on the provider the definition was saved with: its stored voice returns.
-        if (provider === this.storedProvider()) {
-            this.settingsForm()?.patchValue({ voice: this.data.realtime.voice });
-            return;
-        }
-        // A voice id belongs to one provider: keep it only if the new provider offers it, else use its default ("").
-        const voice: string = this.settingsForm()?.get('voice')?.value ?? '';
-        if (!this.availableVoices().some((candidate) => candidate.id === voice)) {
-            this.settingsForm()?.patchValue({ voice: '' });
-        }
+        const selected = provider as RealtimeProvider;
+        this.activeProvider.set(selected);
+        const currentVoice: string = this.settingsForm()?.get('voice')?.value ?? '';
+        const voice = voiceAfterProviderSwitch(selected, {
+            currentVoice,
+            storedProvider: this.storedProvider(),
+            storedVoice: this.data.realtime.voice,
+            voicesMap: this.voicesMap(),
+        });
+        if (voice !== currentVoice) this.settingsForm()?.patchValue({ voice });
     }
 
     onLanguageChange(langId: string | null): void {
@@ -230,10 +225,6 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
 
     /** The provider the definition was saved with: the one whose config is set, else OpenAI. */
     private storedProvider(): RealtimeProvider {
-        const { realtime } = this.data;
-        if (realtime.openai_config != null) return 'openai';
-        if (realtime.elevenlabs_config != null) return 'elevenlabs';
-        if (realtime.gemini_config != null) return 'gemini';
-        return 'openai';
+        return activeRealtimeProvider(this.data.realtime) ?? 'openai';
     }
 }
