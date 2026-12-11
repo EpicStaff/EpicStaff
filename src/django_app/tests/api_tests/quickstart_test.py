@@ -3,6 +3,7 @@ import time
 
 import pytest
 from django.db import connection, transaction
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -15,7 +16,7 @@ from ai_models.models import (
     LLMModel,
     Provider,
 )
-from realtime.models import OpenAIRealtimeConfig
+from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
 from ai_models.services.config_validation import ConfigValidationService
@@ -160,6 +161,24 @@ def test_post_quickstart_stores_valid_configs_on_the_built_in_catalog_models(
     _assert_stored_as_catalog_defaults(
         embedding_config, ModelKind.EMBEDDING, provider_name, **embedding_overrides
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider_name", ["openai", "gemini"])
+def test_post_quickstart_with_realtime_off_creates_no_voice_config(
+    auth_client, quickstart_url, provider_name
+):
+    seed_builtin_models()
+
+    with override_settings(REALTIME_ENABLED=False):
+        response = auth_client.post(
+            quickstart_url, {"provider": provider_name, "api_key": "sk-test"}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert LLMConfig.objects.filter(custom_name=f"quickstart_{provider_name}").exists()
+    assert not OpenAIRealtimeConfig.objects.exists()
+    assert not GeminiRealtimeConfig.objects.exists()
 
 
 @pytest.mark.django_db

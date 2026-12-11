@@ -4,6 +4,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 
+import { ConfigService } from '../../../../../../../services/config';
 import {
     AgentAdditionalSettingsData,
     AgentAdditionalSettingsDialogComponent,
@@ -42,7 +43,7 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
     afterEach(() => vi.unstubAllGlobals());
 
     // The settings lists load over HTTP and stay unanswered: only the form is under test.
-    function open(data: AgentAdditionalSettingsData): HTMLElement {
+    function open(data: AgentAdditionalSettingsData, isRealtimeEnabled = true): HTMLElement {
         closedWith = [];
         TestBed.configureTestingModule({
             imports: [AgentAdditionalSettingsDialogComponent],
@@ -57,6 +58,7 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
                     },
                 },
                 { provide: DIALOG_DATA, useValue: data },
+                { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled } },
             ],
         });
         fixture = TestBed.createComponent(AgentAdditionalSettingsDialogComponent);
@@ -103,5 +105,30 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
         clickSave(host);
 
         expect(closedWith[0]!.prompt_caching_enabled).toBe(true);
+    });
+
+    /** The dialog's buttons by name, and the names of those shown pressed (the open tab). */
+    function buttons(host: HTMLElement): { names: string[]; pressed: string[] } {
+        const all = Array.from(host.querySelectorAll<HTMLButtonElement>('button'));
+        const name = (button: HTMLButtonElement): string =>
+            button.getAttribute('aria-label') ?? button.textContent!.trim();
+        return {
+            names: all.map(name),
+            pressed: all.filter((button) => button.getAttribute('aria-pressed') === 'true').map(name),
+        };
+    }
+
+    it('opens on the Voice tab while voice is on', () => {
+        const { names, pressed } = buttons(open(STORED, true));
+
+        expect(names).toContain('Voice');
+        expect(pressed).toContain('Voice');
+    });
+
+    it('has no Voice tab and opens on Execution while voice is off', () => {
+        const { names, pressed } = buttons(open(STORED, false));
+
+        expect(names).not.toContain('Voice');
+        expect(pressed).toContain('Execution');
     });
 });

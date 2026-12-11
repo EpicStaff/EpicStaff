@@ -134,7 +134,7 @@ export class PermissionsService implements StorageService {
     canOpenConfigureModelsDialog(): boolean {
         return (
             this.can(ResourceCode.LlmConfigs, ActionCode.Read) ||
-            this.can(ResourceCode.Voice, ActionCode.Read) ||
+            this.canSeeVoiceSettings() ||
             this.can(ResourceCode.Webhooks, ActionCode.Read) ||
             this.canAny(ResourceCode.Secrets, [ActionCode.Read, ActionCode.Create]) ||
             this.canSeePluginActivity()
@@ -144,6 +144,11 @@ export class PermissionsService implements StorageService {
     /** Plugin activity is audit data: whoever may read the org's audit trail sees what plugins do in it. */
     canSeePluginActivity(): boolean {
         return this.configService.isPluginsEnabled && this.can(ResourceCode.Audit, ActionCode.Read);
+    }
+
+    /** The Voice / Twilio settings exist only while voice is on (`REALTIME_ENABLED`); then they need Read on Voice. */
+    canSeeVoiceSettings(): boolean {
+        return this.configService.isRealtimeEnabled && this.can(ResourceCode.Voice, ActionCode.Read);
     }
 
     /** Quickstart creates LLM configs and then updates the defaults, so it needs both. */

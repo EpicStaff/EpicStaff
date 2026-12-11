@@ -32,7 +32,11 @@ class RealtimeAppConfig(AppConfig):
         the voice models here too, and the realtime service singleton is created.
 
         Unconditional: `ready()` runs once per process, so a feature switch cannot be
-        honoured here; whatever must depend on one is gated where it is called.
+        honoured here; whatever must depend on one is gated where it is called. With
+        REALTIME_ENABLED off (`realtime_enabled`), the voice-channel bin is not served
+        by the bin API, an import and its review leave the voice configs out and
+        quickstart creates none; organization deletion, secret usage, retention and
+        plugin purges still see the voice rows.
         """
         from rbac.governance.organization_deletion import register_participant
         from tables.import_export.enums import EntityType
@@ -48,6 +52,7 @@ class RealtimeAppConfig(AppConfig):
             register_value_change_listener,
         )
 
+        from realtime.feature import realtime_enabled
         from realtime.import_export import (
             ElevenLabsRealtimeConfigStrategy,
             GeminiRealtimeConfigStrategy,
@@ -79,12 +84,11 @@ class RealtimeAppConfig(AppConfig):
             REALTIME_CHANNEL_BIN_RESOURCE,
             REALTIME_CHANNEL_BIN_PRESENTATION,
             empties_after=REALTIME_CHANNEL_BIN_EMPTIES_AFTER,
+            is_enabled=realtime_enabled,
         )
-        entity_registry.register(OpenAIRealtimeConfigStrategy())
-        entity_registry.register(ElevenLabsRealtimeConfigStrategy())
-        entity_registry.register(GeminiRealtimeConfigStrategy())
-        register_review_projector(
-            EntityType.OPENAI_REALTIME_CONFIG, review_openai_realtime_configs
-        )
+        entity_registry.register(OpenAIRealtimeConfigStrategy(), is_enabled=realtime_enabled)
+        entity_registry.register(ElevenLabsRealtimeConfigStrategy(), is_enabled=realtime_enabled)
+        entity_registry.register(GeminiRealtimeConfigStrategy(), is_enabled=realtime_enabled)
+        register_review_projector(EntityType.OPENAI_REALTIME_CONFIG, review_openai_realtime_configs)
         register_quickstart_bundle_extension(RealtimeQuickstartConfigs())
         RealtimeService(redis_service=RedisService(), converter_service=ConverterService())

@@ -9,9 +9,11 @@ from unittest import mock
 
 import pytest
 from realtime.models import RealtimeChannel, TwilioChannel
+from tables.models import Graph
 from tables.services.secrets import secret_service
 from tests.error_envelope import error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.realtime_flag import realtime_switched
 
 pytestmark = pytest.mark.django_db
 
@@ -249,3 +251,57 @@ def test_a_channel_name_is_never_renamed(acme_admin_client, acme):
 
     assert restored["renamed_from"] is None
     assert restored["name"] == "Support line"
+
+
+def test_with_realtime_off_a_binned_channel_is_neither_listed_restored_nor_purged(
+    acme_admin_client, superadmin_in_acme, acme
+):
+    channel = _channel(acme)
+    acme_admin_client.delete(f"{CHANNELS_URL}{channel.pk}/")
+
+    # Twilio is never reached when the bin refuses; if it were, the restore would answer 503.
+    with realtime_switched(False), _twilio(urllib.error.URLError("must not be called")):
+        answers = [
+            acme_admin_client.get(f"{CHANNELS_URL}recycle-bin/"),
+            _restore(acme_admin_client, channel),
+            acme_admin_client.post(
+                f"{CHANNELS_URL}recycle-bin/restore/", {"ids": [channel.pk]}, format="json"
+            ),
+            superadmin_in_acme.delete(f"{CHANNELS_URL}{channel.pk}/purge/"),
+            superadmin_in_acme.post(
+                f"{CHANNELS_URL}recycle-bin/purge/", {"ids": [channel.pk]}, format="json"
+            ),
+        ]
+
+    assert [answer.status_code for answer in answers] == [404, 404, 404, 404, 404]
+    binned = TwilioChannel.all_objects.get(pk=channel.pk)
+    assert (binned.active, binned.phone_number) == (False, NUMBER)
+    assert RealtimeChannel.deleted_objects.filter(pk=channel.pk).exists()
+
+
+@pytest.mark.parametrize(
+    "realtime_enabled, answer, channel_left_in_bin",
+    [
+        (False, {"purged_count": 1, "failed": [], "remaining": 0}, True),
+        (True, {"purged_count": 2, "failed": [], "remaining": 0}, False),
+    ],
+    ids=["off", "on"],
+)
+def test_emptying_the_bin_reaches_voice_channels_only_with_realtime_on(
+    acme_admin_client, superadmin_in_acme, acme, realtime_enabled, answer, channel_left_in_bin
+):
+    """With voice off, emptying the bin must not destroy a channel and its number the bin hides."""
+    channel = _channel(acme)
+    acme_admin_client.delete(f"{CHANNELS_URL}{channel.pk}/")
+    flow = Graph.objects.create(org=acme, name="Orders")
+    flow.delete()
+
+    with realtime_switched(realtime_enabled):
+        response = superadmin_in_acme.post("/api/recycle-bin/empty/")
+
+    assert response.status_code == 200, response.content
+    assert response.json() == answer
+    assert not Graph.all_objects.filter(pk=flow.pk).exists()
+    assert RealtimeChannel.deleted_objects.filter(pk=channel.pk).exists() is channel_left_in_bin
+    binned_number = TwilioChannel.all_objects.filter(pk=channel.pk).values_list("phone_number", flat=True)
+    assert list(binned_number) == ([NUMBER] if channel_left_in_bin else [])

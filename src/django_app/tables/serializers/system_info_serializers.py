@@ -5,6 +5,7 @@ class SystemInfoFeaturesSerializer(serializers.Serializer):
     chats = serializers.BooleanField()
     dashboard = serializers.BooleanField()
     plugins = serializers.BooleanField()
+    realtime = serializers.BooleanField()
     session_audit = serializers.BooleanField()
     user_audit = serializers.BooleanField()
 

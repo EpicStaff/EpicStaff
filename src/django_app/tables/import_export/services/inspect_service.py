@@ -4,6 +4,8 @@ from functools import partial
 from tables.import_export.constants import MAIN_ENTITY_KEY
 from tables.import_export.default_model_choices import unused_carried_llm_config_ids
 from tables.import_export.enums import EntityType
+from tables.import_export.preparation import leave_out_disabled_entities
+from tables.import_export.registry import entity_registry
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 
 _CODE_KEYS = ("python_code", "pre_python_code", "post_python_code")
@@ -236,9 +238,12 @@ class InspectService:
         """List what the importer must review before importing `data` into `org_id`.
 
         Reviews the file as the import into `org_id` would read it: a carried default
-        config the import drops is not listed (see `resolve_default_model_choices`).
+        config the import drops is not listed (see `resolve_default_model_choices`),
+        nor is an entry of a type whose feature is switched off (see
+        `leave_out_disabled_entities`).
         """
         data = _without_dropped_llm_configs(data, org_id)
+        data, _ = leave_out_disabled_entities(data, entity_registry)
         review_items = []
         for key, entities in data.items():
             if key in _META_KEYS or not isinstance(entities, list):

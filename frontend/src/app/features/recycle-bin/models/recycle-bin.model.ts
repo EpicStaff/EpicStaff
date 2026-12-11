@@ -61,6 +61,8 @@ export interface RecycleBinTabDefinition {
     pluralNoun: string;
     /** A column with each row's `contentsTotal` (a flow's nodes, an agent's own surfaces). */
     countColumn?: { label: string };
+    /** The bin exists only while voice is on (`REALTIME_ENABLED`); the backend hides its source otherwise. */
+    requiresRealtime?: boolean;
 }
 
 export type CanFunction = (resource: ResourceCode, action: ActionCode) => boolean;

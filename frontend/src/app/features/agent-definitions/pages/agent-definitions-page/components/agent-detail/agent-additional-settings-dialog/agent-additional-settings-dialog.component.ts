@@ -6,6 +6,7 @@ import { ButtonComponent, IconButtonComponent, SelectItem, TabButtonComponent } 
 import { EnterSubmitDirective } from '@shared/directives';
 import { RealtimeVoice, RealtimeVoicesService } from '@shared/services';
 
+import { ConfigService } from '../../../../../../../services/config';
 import { ElevenLabsRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/openai-realtime-config-storage.service';
@@ -69,15 +70,17 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     private readonly geminiStorage = inject(GeminiRealtimeConfigStorageService);
     private readonly voicesService = inject(RealtimeVoicesService);
     private readonly data = inject<AgentAdditionalSettingsData>(DIALOG_DATA);
+    /** Voice is on (`REALTIME_ENABLED`): otherwise there is no Voice tab and nothing voice-related is loaded. */
+    protected readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
 
     readonly dialogRef = inject<DialogRef<AgentAdditionalSettingsResult | undefined>>(DialogRef);
 
-    readonly activeTab = signal<TabId>(TabId.VOICE);
+    readonly activeTab = signal<TabId>(this.isRealtimeEnabled ? TabId.VOICE : TabId.EXECUTION);
     readonly voicesMap = signal<Record<string, RealtimeVoice[]>>({});
     protected readonly promptCachingAvailable = this.data.promptCachingAvailable;
 
     readonly tabs: Tab[] = [
-        { id: TabId.VOICE, label: 'Voice' },
+        ...(this.isRealtimeEnabled ? [{ id: TabId.VOICE, label: 'Voice' }] : []),
         { id: TabId.EXECUTION, label: 'Execution' },
         // Prompt caching is the tab's only setting.
         ...(this.promptCachingAvailable ? [{ id: TabId.ADVANCED, label: 'Advanced' }] : []),
@@ -124,6 +127,8 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     });
 
     ngOnInit(): void {
+        if (!this.isRealtimeEnabled) return;
+
         this.voicesService
             .getVoices()
             .pipe(takeUntilDestroyed(this.destroyRef))

@@ -115,20 +115,37 @@ class RegisteredBin:
     Attributes:
         empties_after: The key of the bin emptied, and purged for a plugin, just before
             this one (`empty_service.empty_order`).
+        is_enabled: Whether "Empty bin" reaches this bin right now (`bin_is_enabled`).
+            Asked on every empty, so it can follow a feature switch. A switched-off bin
+            keeps its rows, and the retention purge, organization deletion and plugin
+            purges still reach them.
     """
 
     resource: BinResource
     presentation: BinPresentation
     empties_after: str
+    is_enabled: Callable[[], bool]
 
 
 _registered_bins: dict[str, RegisteredBin] = {}
 
 
+def _always_enabled() -> bool:
+    return True
+
+
 def register_bin(
-    key: str, resource: BinResource, presentation: BinPresentation, *, empties_after: str
+    key: str,
+    resource: BinResource,
+    presentation: BinPresentation,
+    *,
+    empties_after: str,
+    is_enabled: Callable[[], bool] = _always_enabled,
 ) -> None:
     """Give another app's model a recycle bin under `key`, called from the app's `ready()`.
+
+    `is_enabled` decides whether "Empty bin" reaches it (see `RegisteredBin`); by default
+    it always does.
 
     Raises:
         ValueError: `key` is a `RecycleBinSource`, or `empties_after` names no bin.
@@ -140,7 +157,7 @@ def register_bin(
         raise ValueError(f"{key} is a bin of tables")
     if empties_after not in tables_keys and empties_after not in _registered_bins:
         raise ValueError(f"{empties_after} names no recycle bin")
-    _registered_bins[key] = RegisteredBin(resource, presentation, empties_after)
+    _registered_bins[key] = RegisteredBin(resource, presentation, empties_after, is_enabled)
     bin_resources.cache_clear()
     bin_presentations.cache_clear()
 
@@ -148,6 +165,12 @@ def register_bin(
 def registered_bins() -> Mapping[str, RegisteredBin]:
     """The bins other apps registered, in registration order."""
     return MappingProxyType(_registered_bins)
+
+
+def bin_is_enabled(key: str) -> bool:
+    """Whether "Empty bin" reaches the bin under `key`. The bins of `tables` always are."""
+    registered = _registered_bins.get(key)
+    return registered is None or registered.is_enabled()
 
 
 @cache

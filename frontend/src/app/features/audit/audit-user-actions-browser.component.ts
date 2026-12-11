@@ -150,6 +150,7 @@ export class AuditUserActionsBrowserComponent implements OnInit {
         const access: PageAccess = {
             permissions: this.permissionsService,
             isChatEnabled: this.configService.isChatEnabled,
+            isRealtimeEnabled: this.configService.isRealtimeEnabled,
         };
         return this.events().map((event) => ({
             event,

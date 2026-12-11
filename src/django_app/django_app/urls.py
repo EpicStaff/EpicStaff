@@ -36,7 +36,6 @@ urlpatterns = [
     path("api/", include("tables.urls")),
     path("api/ai-models/", include("ai_models.urls")),
     path("api/", include("agents.urls")),
-    path("api/", include("realtime.urls")),
     path("api/", include("proxies.urls")),
     path("ht/", include("health_check.urls")),
 ]
@@ -47,6 +46,10 @@ if settings.PLUGINS_ENABLED:
 
 if settings.DASHBOARD_ENABLED:
     urlpatterns.append(path("api/dashboard/", include("dashboard.urls")))
+
+# With voice off, every voice route is a plain 404; the realtime app and its data stay.
+if settings.REALTIME_ENABLED:
+    urlpatterns.append(path("api/", include("realtime.urls")))
 
 urlpatterns += doc_urls
 

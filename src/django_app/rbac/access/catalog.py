@@ -445,14 +445,17 @@ def build_catalog() -> dict:
 
     Composes recommendations into fresh per-resource dicts; RESOURCE_TYPE_METADATA
     is module-level state read elsewhere and must not be mutated. The `chats` row is
-    left out while CHAT_ENABLED is false, and the `dashboard` row while DASHBOARD_ENABLED
-    is false, so the matrix shows nothing of a turned-off feature; the seeder still
-    validates built-in grants against the full metadata."""
+    left out while CHAT_ENABLED is false, the `dashboard` row while DASHBOARD_ENABLED
+    is false and the `voice` row while REALTIME_ENABLED is false, so the matrix shows
+    nothing of a turned-off feature; the seeder still validates built-in grants against
+    the full metadata."""
     hidden = set()
     if not settings.CHAT_ENABLED:
         hidden.add(ResourceType.CHATS.value)
     if not settings.DASHBOARD_ENABLED:
         hidden.add(ResourceType.DASHBOARD.value)
+    if not settings.REALTIME_ENABLED:
+        hidden.add(ResourceType.VOICE.value)
     return {
         "actions": ACTION_METADATA,
         "resource_types": [

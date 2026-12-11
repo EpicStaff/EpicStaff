@@ -26,6 +26,7 @@ import { catchError, map, switchMap, tap } from 'rxjs/operators';
 
 import { AI_MODELS_DEFAULTS_FRAGMENT, SETTINGS_AI_MODELS_URL } from '../../../../core/guards/settings.guard';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { QUICK_START_TOUR_ANCHORS, QuickStartResultStatus } from '../../../quick-start-tour/quick-start-tour-anchors';
 import { CreateQuickstartRequest } from '../../models/quickstart.model';
@@ -63,6 +64,7 @@ export class QuickstartSectionComponent implements OnInit {
     private readonly toast = inject(ToastService);
     private readonly permissionService = inject(PermissionsService);
     private readonly router = inject(Router);
+    private readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
 
     public readonly quickStartForm = this.fb.group({
         apiKey: ['', [Validators.required]],
@@ -223,18 +225,21 @@ export class QuickstartSectionComponent implements OnInit {
                         .getAllConfigs(true)
                         .pipe(takeUntilDestroyed(this.destroyRef))
                         .subscribe();
-                    this.openaiRealtimeStorage
-                        .getAllConfigs(true)
-                        .pipe(takeUntilDestroyed(this.destroyRef))
-                        .subscribe();
-                    this.geminiRealtimeStorage
-                        .getAllConfigs(true)
-                        .pipe(takeUntilDestroyed(this.destroyRef))
-                        .subscribe();
-                    this.elevenLabsRealtimeStorage
-                        .getAllConfigs(true)
-                        .pipe(takeUntilDestroyed(this.destroyRef))
-                        .subscribe();
+                    // Without voice the server has no realtime endpoints to read the voice configs from.
+                    if (this.isRealtimeEnabled) {
+                        this.openaiRealtimeStorage
+                            .getAllConfigs(true)
+                            .pipe(takeUntilDestroyed(this.destroyRef))
+                            .subscribe();
+                        this.geminiRealtimeStorage
+                            .getAllConfigs(true)
+                            .pipe(takeUntilDestroyed(this.destroyRef))
+                            .subscribe();
+                        this.elevenLabsRealtimeStorage
+                            .getAllConfigs(true)
+                            .pipe(takeUntilDestroyed(this.destroyRef))
+                            .subscribe();
+                    }
                     this.isSaving.set(false);
                 }),
                 takeUntilDestroyed(this.destroyRef)

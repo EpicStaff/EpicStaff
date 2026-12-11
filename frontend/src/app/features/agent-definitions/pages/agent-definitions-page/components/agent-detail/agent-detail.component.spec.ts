@@ -9,7 +9,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
-import { GetDefaultModelsResponse } from '@shared/models';
+import { ActionCode, GetDefaultModelsResponse, ResourceCode } from '@shared/models';
 import { DefaultModelsStorageService, FullLLMConfig, FullLLMConfigService } from '@shared/services';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
@@ -104,7 +104,8 @@ function render(
             { provide: PermissionsService, useValue: { active: signal(null), can: () => true, canAny: () => true } },
             { provide: ToastService, useValue: {} },
             { provide: RealtimeAgentDefinitionsApiService, useValue: {} },
-            { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+            // Voice on, as these specs leave the voice settings alone either way.
+            { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled: true } },
             // The editor reads GuidedTourService.activeTour() to suppress instruction side effects during the tour;
             // these specs never run a tour, so a signal(null) covers every read without pulling in the engine.
             { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
@@ -535,7 +536,7 @@ class LlmModelSelectorStubComponent implements ControlValueAccessor {
     }
 }
 
-describe('AgentDetailComponent prompt caching settings', () => {
+describe('AgentDetailComponent additional settings', () => {
     /** Configs 1 and 2 run Claude, config 3 does not. */
     const PROMPT_CACHE_CONFIGS = [
         { id: 1, needs_prompt_cache_markers: true },
@@ -573,11 +574,24 @@ describe('AgentDetailComponent prompt caching settings', () => {
         schema_max_retries: AGENT.schema_max_retries,
     };
 
-    /** Shows the agent; the configs load only when Additional Settings asks for them, as with Basics collapsed. */
+    /**
+     * Shows the agent; the configs load only when Additional Settings asks for them, as with Basics collapsed.
+     * Voice is on unless `isRealtimeEnabled` says otherwise; `realtimeApi: 'http'` keeps the real voice API, so its
+     * requests reach `HttpTestingController`.
+     */
     function renderAgent(
         agent: AgentDefinition,
         configs: Observable<FullLLMConfig[]> = of(PROMPT_CACHE_CONFIGS),
-        realtimeApi: Partial<RealtimeAgentDefinitionsApiService> = { getByAgentId: () => of(NO_VOICE) }
+        realtimeApi: Partial<RealtimeAgentDefinitionsApiService> | 'http' = { getByAgentId: () => of(NO_VOICE) },
+        {
+            isRealtimeEnabled = true,
+            dialogResult = DIALOG_RESULT,
+            can = (): boolean => true,
+        }: {
+            isRealtimeEnabled?: boolean;
+            dialogResult?: AgentAdditionalSettingsResult;
+            can?: (resource: ResourceCode, action: ActionCode) => boolean;
+        } = {}
     ): {
         fixture: ComponentFixture<AgentDetailComponent>;
         opened: AgentAdditionalSettingsData[];
@@ -588,20 +602,22 @@ describe('AgentDetailComponent prompt caching settings', () => {
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled } },
                 {
                     provide: FullLLMConfigService,
                     useValue: { fullLLMConfigs: signal([]), getFullLLMConfigs: () => configs },
                 },
-                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
-                { provide: ToastService, useValue: {} },
-                { provide: RealtimeAgentDefinitionsApiService, useValue: realtimeApi },
+                { provide: PermissionsService, useValue: { can, canAny: () => true } },
+                { provide: ToastService, useValue: { error: () => {} } },
+                ...(realtimeApi === 'http'
+                    ? []
+                    : [{ provide: RealtimeAgentDefinitionsApiService, useValue: realtimeApi }]),
                 {
                     provide: Dialog,
                     useValue: {
                         open: (_component: unknown, config: { data: AgentAdditionalSettingsData }) => {
                             opened.push(config.data);
-                            return { closed: of(DIALOG_RESULT) };
+                            return { closed: of(dialogResult) };
                         },
                     },
                 },
@@ -782,5 +798,64 @@ describe('AgentDetailComponent prompt caching settings', () => {
 
         expect(opened).toHaveLength(1);
         expect(opened[0].promptCachingAvailable).toBe(true);
+    });
+
+    describe('voice settings and REALTIME_ENABLED', () => {
+        const VOICE_API = '/api/realtime-agent-definitions/';
+
+        function voiceRequests(): string[] {
+            return TestBed.inject(HttpTestingController)
+                .match((request) => request.url.startsWith(VOICE_API))
+                .map((request) => `${request.request.method} ${request.request.url}`);
+        }
+
+        it('reads and writes the agent voice settings with voice on', () => {
+            const { fixture, saved } = renderAgent(AGENT, of(PROMPT_CACHE_CONFIGS), 'http', {
+                dialogResult: { ...DIALOG_RESULT, openai_config: 7 },
+            });
+            answerAgentDefault(null);
+
+            clickAdditionalSettings(fixture);
+            const controller = TestBed.inject(HttpTestingController);
+            controller.expectOne(`${VOICE_API}${AGENT.id}/`).flush(null, { status: 404, statusText: 'Not Found' });
+            const create = controller.expectOne({ method: 'POST', url: VOICE_API });
+            expect(create.request.body).toMatchObject({ agent_definition: AGENT.id, openai_config: 7 });
+            create.flush({ ...NO_VOICE, openai_config: 7 });
+
+            expect(saved).toHaveLength(1);
+        });
+
+        it('neither reads nor writes the agent voice settings with voice off, and still saves the agent', () => {
+            const { fixture, opened, saved } = renderAgent(AGENT, of(PROMPT_CACHE_CONFIGS), 'http', {
+                isRealtimeEnabled: false,
+                dialogResult: { ...DIALOG_RESULT, openai_config: 7 },
+            });
+            answerAgentDefault(null);
+
+            clickAdditionalSettings(fixture);
+
+            expect(voiceRequests()).toEqual([]);
+            expect(opened).toHaveLength(1);
+            expect(saved).toHaveLength(1);
+            expect(saved[0]).toMatchObject({ id: AGENT.id, prompt_caching_enabled: false });
+        });
+
+        it.each([
+            { isRealtimeEnabled: true, shown: false },
+            { isRealtimeEnabled: false, shown: true },
+        ])(
+            'shows Additional Settings without Voice read: $shown, when voice on is $isRealtimeEnabled',
+            ({ isRealtimeEnabled, shown }) => {
+                const { fixture } = renderAgent(AGENT, of(PROMPT_CACHE_CONFIGS), undefined, {
+                    isRealtimeEnabled,
+                    can: (resource) => resource !== ResourceCode.Voice,
+                });
+
+                const button = (fixture.nativeElement as HTMLElement).querySelector(
+                    '[aria-label="Additional Settings"]'
+                );
+                expect(button !== null).toBe(shown);
+            }
+        );
     });
 });

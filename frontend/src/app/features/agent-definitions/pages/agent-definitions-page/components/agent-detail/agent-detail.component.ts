@@ -39,6 +39,7 @@ import { catchError, EMPTY, forkJoin, of } from 'rxjs';
 
 import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../../../services/config';
 import { ToastService } from '../../../../../../services/notifications';
 import { CREATE_AGENT_TOUR_KEY } from '../../../../../create-agent-tour/create-agent-tour.definition';
 import { CreateAgentTourActions } from '../../../../../create-agent-tour/create-agent-tour-actions.service';
@@ -140,6 +141,8 @@ export class AgentDetailComponent implements OnInit {
     private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
     private readonly permissionService = inject(PermissionsService);
     private readonly realtimeApi = inject(RealtimeAgentDefinitionsApiService);
+    /** Voice is on (`REALTIME_ENABLED`): otherwise the agent's voice settings are neither read nor written. */
+    private readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly llmConfigService = inject(FullLLMConfigService);
     private readonly createAgentTourActions = inject(CreateAgentTourActions);
@@ -189,7 +192,7 @@ export class AgentDetailComponent implements OnInit {
     readonly canOpenSettings = computed<boolean>(() => {
         return (
             this.permissionService.can(ResourceCode.LlmConfigs, ActionCode.Read) &&
-            this.permissionService.can(ResourceCode.Voice, ActionCode.Read) &&
+            (!this.isRealtimeEnabled || this.permissionService.can(ResourceCode.Voice, ActionCode.Read)) &&
             this.permissionService.can(ResourceCode.Agents, ActionCode.Update)
         );
     });
@@ -565,6 +568,10 @@ export class AgentDetailComponent implements OnInit {
     openAdditionalSettings(): void {
         const a = this.agent();
         if (!a || this.saving()) return;
+        if (!this.isRealtimeEnabled) {
+            this.openSettingsDialog(a, null);
+            return;
+        }
 
         this.realtimeApi
             .getByAgentId(a.id)
@@ -629,6 +636,10 @@ export class AgentDetailComponent implements OnInit {
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (!result) return;
+                if (!this.isRealtimeEnabled) {
+                    this.emitAgentSave(a, result);
+                    return;
+                }
                 this.persistRealtimeConfig(
                     a,
                     realtime,

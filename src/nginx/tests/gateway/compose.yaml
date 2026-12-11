@@ -55,6 +55,7 @@ services:
       FRONTEND_PORT: "80"
       REALTIME_HOST: realtime
       REALTIME_PORT: "8050"
+      REALTIME_ENABLED: "false"
       WEBHOOK_HOST: webhook
       WEBHOOK_PORT: "8009"
       AUDITOR_HOST: auditor
@@ -83,6 +84,12 @@ services:
       - type: bind
         source: ../../docker-entrypoint.d/15-normalize-chat-enabled.envsh
         target: /docker-entrypoint.d/15-normalize-chat-enabled.envsh
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../../docker-entrypoint.d/15-normalize-realtime-enabled.envsh
+        target: /docker-entrypoint.d/15-normalize-realtime-enabled.envsh
         read_only: true
         bind:
           create_host_path: false

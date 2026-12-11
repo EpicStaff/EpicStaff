@@ -6,7 +6,11 @@ from dataclasses import dataclass, field
 from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.bulk_results import BulkFailure, BulkPurgeResult
 from tables.services.recycle_bin.bulk_service import RecycleBinBulkService
-from tables.services.recycle_bin.registry import bin_resources, registered_bins
+from tables.services.recycle_bin.registry import (
+    bin_is_enabled,
+    bin_resources,
+    registered_bins,
+)
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.storage_service import get_storage_manager
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
@@ -38,6 +42,11 @@ def empty_order() -> tuple[str, ...]:
     return tuple(order)
 
 
+def _served_order() -> tuple[str, ...]:
+    """`empty_order()` without the switched-off bins: emptying the bin leaves their items alone."""
+    return tuple(source for source in empty_order() if bin_is_enabled(source))
+
+
 @dataclass(frozen=True)
 class SourcedFailure:
     """An item the purge skipped, and which bin it was in."""
@@ -61,14 +70,15 @@ class RecycleBinEmptyService:
     def empty(cls, *, org_id: int, actor: str) -> EmptyBinResult:
         """Delete for good the items of every bin of the org, in `empty_order()`, for up to the budget.
 
-        Stops once EMPTY_TIME_BUDGET_SECONDS have passed, after at least one item, and
-        reports how many remain; calling again goes on from there. Checks no permission:
+        A switched-off bin (`bin_is_enabled`) is neither emptied nor counted. Stops once
+        EMPTY_TIME_BUDGET_SECONDS have passed, after at least one item, and reports how
+        many remain; calling again goes on from there. Checks no permission:
         the caller has authorized the purge and resolved `org_id` from the active org.
         """
         result = EmptyBinResult()
         resources = bin_resources()
         until = time.monotonic() + EMPTY_TIME_BUDGET_SECONDS
-        for source in empty_order():
+        for source in _served_order():
             done_something = result.purged_count or result.failed
             if done_something and time.monotonic() >= until:
                 break
@@ -96,5 +106,5 @@ class RecycleBinEmptyService:
             StorageRecycleBinService.top_level(org_id).count()
             if source == RecycleBinSource.STORAGE
             else RecycleBinService.binned(resources[source], org_id).count()
-            for source in empty_order()
+            for source in _served_order()
         )

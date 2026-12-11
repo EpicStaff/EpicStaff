@@ -42,7 +42,7 @@ export const settingsIndexGuard: CanActivateFn = () => {
     if (permissionsService.can(ResourceCode.Webhooks, ActionCode.Read)) {
         return router.parseUrl('/settings/webhook-triggers');
     }
-    if (permissionsService.can(ResourceCode.Voice, ActionCode.Read)) {
+    if (permissionsService.canSeeVoiceSettings()) {
         return router.parseUrl('/settings/voice');
     }
     if (permissionsService.canAny(ResourceCode.Secrets, [ActionCode.Read, ActionCode.Create])) {

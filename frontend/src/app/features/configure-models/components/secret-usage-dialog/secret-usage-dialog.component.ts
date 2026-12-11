@@ -39,6 +39,7 @@ import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { McpToolDialogComponent } from '../../../../features/tools/components/mcp-tool-dialog/mcp-tool-dialog.component';
 import { CustomToolsService } from '../../../../features/tools/services/custom-tools/custom-tools.service';
 import { McpToolsService } from '../../../../features/tools/services/mcp-tools/mcp-tools.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { CreateCustomToolDialogComponent } from '../../../../user-settings-page/tools/custom-tool-editor/create-custom-tool-dialog/create-custom-tool-dialog.component';
 import {
@@ -107,6 +108,7 @@ export class SecretUsageDialogComponent implements OnInit {
     private readonly mcpToolsService = inject(McpToolsService);
     private readonly customToolsService = inject(CustomToolsService);
     private readonly realtimeChannelService = inject(RealtimeChannelService);
+    private readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
 
     public readonly secretName = this.data.secretName;
     public readonly nodeTypeLabels = NODE_TYPE_LABELS;
@@ -154,6 +156,11 @@ export class SecretUsageDialogComponent implements OnInit {
 
     public configTypeLabel(type: SecretUsageResourceType): string {
         return CONFIG_TYPE_LABELS.get(type) ?? '';
+    }
+
+    /** A Twilio channel opens from the voice channels, which the server has only while voice is on. */
+    protected canOpen(item: SecretUsageResourceItem): boolean {
+        return item.type !== 'twilio_channel' || this.isRealtimeEnabled;
     }
 
     public scrollToCategory(key: string): void {

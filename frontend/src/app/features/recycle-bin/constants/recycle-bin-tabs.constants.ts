@@ -73,6 +73,7 @@ export const RECYCLE_BIN_TAB_BY_KEY: Record<RecycleBinTabKey, RecycleBinTabDefin
         resource: ResourceCode.Voice,
         sources: ['realtime_channel'],
         pluralNoun: 'voice channels',
+        requiresRealtime: true,
     },
     'webhook-triggers': {
         key: 'webhook-triggers',

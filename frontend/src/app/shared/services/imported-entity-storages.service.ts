@@ -1,6 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 
-import { ImportResult } from '../../core/models/import-result.model';
+import { importEntityResult, ImportResult } from '../../core/models/import-result.model';
 import { AppStorageService } from './app-storage.service';
 import { EmbeddingConfigStorageService } from './embeddings/embedding-config-storage.service';
 import { EmbeddingModelsStorageService } from './embeddings/embedding-models-storage.service';
@@ -25,7 +25,7 @@ export class ImportedEntityStoragesService {
 
     invalidateImported(result: ImportResult): void {
         const storages = Object.entries(this.storagesByEntityType)
-            .filter(([entityType]) => (result[entityType]?.total ?? 0) > 0)
+            .filter(([entityType]) => (importEntityResult(result, entityType)?.total ?? 0) > 0)
             .flatMap(([, entityStorages]) => entityStorages);
         this.appStorage.invalidate(storages);
     }

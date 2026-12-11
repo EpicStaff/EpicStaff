@@ -63,25 +63,40 @@ describe('QuickstartSectionComponent activation', () => {
         backend.verify();
     });
 
-    /** Renders the section against the real quickstart API and default models cache; answers its status request. */
-    function render(status: GetQuickstartResponse): ComponentFixture<QuickstartSectionComponent> {
+    /**
+     * Renders the section against the real quickstart API and default models cache; answers its status request.
+     * With `isRealtimeEnabled` set, the voice config caches are the real ones too, so their reads reach the backend.
+     */
+    function render(
+        status: GetQuickstartResponse,
+        isRealtimeEnabled?: boolean
+    ): ComponentFixture<QuickstartSectionComponent> {
         toast = { success: vi.fn(), error: vi.fn() };
         const configStorage = { getAllConfigs: () => of([]) };
+        const voiceConfigStorages =
+            isRealtimeEnabled === undefined
+                ? [
+                      { provide: OpenAIRealtimeConfigStorageService, useValue: configStorage },
+                      { provide: GeminiRealtimeConfigStorageService, useValue: configStorage },
+                      { provide: ElevenLabsRealtimeConfigStorageService, useValue: configStorage },
+                  ]
+                : [];
         TestBed.configureTestingModule({
             providers: [
                 provideRouter([]),
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                {
+                    provide: ConfigService,
+                    useValue: { apiUrl: '/api/', isRealtimeEnabled: isRealtimeEnabled ?? false },
+                },
                 {
                     provide: LlmProvidersStorageService,
                     useValue: { getProvidersByType: () => of([{ id: 1, name: 'openai' }]) },
                 },
                 { provide: LlmConfigStorageService, useValue: configStorage },
                 { provide: EmbeddingConfigStorageService, useValue: configStorage },
-                { provide: OpenAIRealtimeConfigStorageService, useValue: configStorage },
-                { provide: GeminiRealtimeConfigStorageService, useValue: configStorage },
-                { provide: ElevenLabsRealtimeConfigStorageService, useValue: configStorage },
+                ...voiceConfigStorages,
                 { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
                 { provide: PermissionsService, useValue: { canApplyQuickstart: () => true } },
                 { provide: ToastService, useValue: toast },
@@ -252,4 +267,31 @@ describe('QuickstartSectionComponent activation', () => {
         expect(apply.request.body).toEqual({ overwrite: true });
         apply.flush({});
     });
+
+    it.each([
+        { voice: 'off', isRealtimeEnabled: false, voiceConfigReads: [] },
+        {
+            voice: 'on',
+            isRealtimeEnabled: true,
+            voiceConfigReads: [
+                '/api/elevenlabs-realtime-configs/',
+                '/api/gemini-realtime-configs/',
+                '/api/openai-realtime-configs/',
+            ],
+        },
+    ])(
+        'after an activation reads the voice configs again only with voice $voice',
+        ({ isRealtimeEnabled, voiceConfigReads }) => {
+            const fixture = render(NO_QUICKSTART, isRealtimeEnabled);
+
+            activate(fixture);
+            backend.expectOne({ method: 'POST', url: '/api/quickstart/' }).flush({});
+            backend.expectOne({ method: 'POST', url: '/api/quickstart/apply/' }).flush(APPLIED_DEFAULTS);
+            backend.expectOne({ method: 'GET', url: '/api/quickstart/' }).flush(SYNCED_QUICKSTART);
+
+            const voiceReads = backend.match((request) => request.url.includes('realtime-configs'));
+            expect(voiceReads.map((request) => request.request.url).sort()).toEqual(voiceConfigReads);
+            voiceReads.forEach((request) => request.flush({ results: [] }));
+        }
+    );
 });

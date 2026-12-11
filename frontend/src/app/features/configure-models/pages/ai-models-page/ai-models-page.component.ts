@@ -61,6 +61,7 @@ import { catchError, finalize, tap } from 'rxjs/operators';
 import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { AI_MODELS_DEFAULTS_FRAGMENT } from '../../../../core/guards/settings.guard';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { DefaultLlmsSectionComponent } from '../../components/default-llms-section/default-llms-section.component';
 import {
@@ -408,6 +409,8 @@ export class AiModelsPageComponent implements OnInit {
     });
 
     protected readonly cardGap = LLM_LIBRARY_CARD_GAP;
+    /** Voice is on (`REALTIME_ENABLED`): otherwise the page has no Voice section and loads no voice configs. */
+    protected readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
 
@@ -447,7 +450,8 @@ export class AiModelsPageComponent implements OnInit {
     private loadAll(): void {
         this.status.set(LoadingState.LOADING);
 
-        const keys: LibraryLoadKey[] = ['llm', 'embedding', ...this.voiceProviders.map((p) => p.key), 'system_one'];
+        const voiceKeys = this.isRealtimeEnabled ? this.voiceProviders.map((p) => p.key) : [];
+        const keys: LibraryLoadKey[] = ['llm', 'embedding', ...voiceKeys, 'system_one'];
         const errors = noLoadErrors();
 
         const tracked = keys.map((key) =>
@@ -763,23 +767,25 @@ export class AiModelsPageComponent implements OnInit {
             return this.buildSection(key, title, [], groups, cardsPerRow);
         });
 
-        const voice = this.searchedVoiceProviders(query);
-        sections.push(
-            this.buildSection(
-                'voice',
-                AI_MODELS_SECTION_TITLES.voice,
-                voice
-                    .filter(({ hasError }) => hasError)
-                    .map(({ provider }) => ({
-                        key: provider.key,
-                        title: `Failed to load ${provider.name} realtime configurations`,
-                    })),
-                voice
-                    .filter(({ hasError, configs }) => !hasError && configs.length > 0)
-                    .map(({ provider, configs }) => this.toVoiceGroup(provider, configs)),
-                cardsPerRow
-            )
-        );
+        if (this.isRealtimeEnabled) {
+            const voice = this.searchedVoiceProviders(query);
+            sections.push(
+                this.buildSection(
+                    'voice',
+                    AI_MODELS_SECTION_TITLES.voice,
+                    voice
+                        .filter(({ hasError }) => hasError)
+                        .map(({ provider }) => ({
+                            key: provider.key,
+                            title: `Failed to load ${provider.name} realtime configurations`,
+                        })),
+                    voice
+                        .filter(({ hasError, configs }) => !hasError && configs.length > 0)
+                        .map(({ provider, configs }) => this.toVoiceGroup(provider, configs)),
+                    cardsPerRow
+                )
+            );
+        }
 
         const systemOneHasError = errors.system_one;
         sections.push(

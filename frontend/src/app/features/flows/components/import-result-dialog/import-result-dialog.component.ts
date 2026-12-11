@@ -22,6 +22,8 @@ import { DEFAULT_ENTITY_ICON, ENTITY_ICONS, ENTITY_TYPE_LABELS } from '@shared/c
 
 import {
     EntityTypeResult,
+    importEntityResult,
+    importEntityResults,
     ImportResult,
     ImportResultDialogData,
     ImportResultItem,
@@ -73,24 +75,24 @@ export class ImportResultDialogComponent implements AfterViewInit {
     // Computed signals for dynamic UI
     public totalItemsCount = computed(() => {
         let total = 0;
-        Object.entries(this.importResult).forEach(([key, result]) => {
-            if (result && !this.HIDDEN_ENTITY_TYPES.has(key)) total += result.total;
+        importEntityResults(this.importResult).forEach(([key, result]) => {
+            if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.total;
         });
         return total;
     });
 
     public totalCreatedCount = computed(() => {
         let total = 0;
-        Object.entries(this.importResult).forEach(([key, result]) => {
-            if (result && !this.HIDDEN_ENTITY_TYPES.has(key)) total += result.created.count;
+        importEntityResults(this.importResult).forEach(([key, result]) => {
+            if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.created.count;
         });
         return total;
     });
 
     public totalReusedCount = computed(() => {
         let total = 0;
-        Object.entries(this.importResult).forEach(([key, result]) => {
-            if (result && !this.HIDDEN_ENTITY_TYPES.has(key)) total += result.reused.count;
+        importEntityResults(this.importResult).forEach(([key, result]) => {
+            if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.reused.count;
         });
         return total;
     });
@@ -99,7 +101,9 @@ export class ImportResultDialogComponent implements AfterViewInit {
     public allReused = computed(() => this.totalCreatedCount() === 0 && this.totalReusedCount() > 0);
 
     public entityTypes = computed(() => {
-        const keys = Object.keys(this.importResult).filter((k) => !this.HIDDEN_ENTITY_TYPES.has(k));
+        const keys = importEntityResults(this.importResult)
+            .map(([key]) => key)
+            .filter((k) => !this.HIDDEN_ENTITY_TYPES.has(k));
         return keys.sort((a, b) => {
             const ai = this.ENTITY_TYPE_ORDER.indexOf(a);
             const bi = this.ENTITY_TYPE_ORDER.indexOf(b);
@@ -156,14 +160,14 @@ export class ImportResultDialogComponent implements AfterViewInit {
      * Get total count for entity type
      */
     public getEntityTypeCount(entityType: string): number {
-        return this.importResult[entityType]?.total || 0;
+        return importEntityResult(this.importResult, entityType)?.total || 0;
     }
 
     /**
      * Get entity type result
      */
     public getEntityTypeResult(entityType: string): EntityTypeResult | undefined {
-        return this.importResult[entityType];
+        return importEntityResult(this.importResult, entityType);
     }
 
     /**

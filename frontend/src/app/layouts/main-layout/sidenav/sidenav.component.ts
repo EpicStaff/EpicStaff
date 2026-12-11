@@ -355,7 +355,7 @@ export class LeftSidebarComponent {
                 routeLink: 'chats',
                 activePaths: ['/chats'],
                 icon: 'chats',
-                isPermitted: () => true,
+                isPermitted: () => this.configService.isRealtimeEnabled,
                 label: 'Agent Chats',
             },
             {
@@ -399,7 +399,10 @@ export class LeftSidebarComponent {
             activePaths: ['/recycle-bin'],
             label: 'Recycle Bin',
             isPermitted: () =>
-                visibleRecycleBinTabs((resource, action) => this.permissionService.can(resource, action)).length > 0,
+                visibleRecycleBinTabs(
+                    (resource, action) => this.permissionService.can(resource, action),
+                    this.configService.isRealtimeEnabled
+                ).length > 0,
         };
     }
 

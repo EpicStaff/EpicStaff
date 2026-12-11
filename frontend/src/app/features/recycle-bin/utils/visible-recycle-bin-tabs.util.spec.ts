@@ -8,8 +8,8 @@ function canFrom(grants: [ResourceCode, ActionCode][]): CanFunction {
         grants.some(([grantedResource, grantedAction]) => grantedResource === resource && grantedAction === action);
 }
 
-function visibleKeys(can: CanFunction): string[] {
-    return visibleRecycleBinTabs(can).map((tab) => tab.key);
+function visibleKeys(can: CanFunction, isRealtimeEnabled = true): string[] {
+    return visibleRecycleBinTabs(can, isRealtimeEnabled).map((tab) => tab.key);
 }
 
 describe('visibleRecycleBinTabs', () => {
@@ -34,5 +34,15 @@ describe('visibleRecycleBinTabs', () => {
                 ])
             )
         ).toEqual([]);
+    });
+
+    it('hides Voice channels while voice is off, whatever the access to voice', () => {
+        const can = canFrom([
+            [ResourceCode.Voice, ActionCode.Read],
+            [ResourceCode.Webhooks, ActionCode.Read],
+        ]);
+
+        expect(visibleKeys(can, true)).toEqual(['voice-channels', 'webhook-triggers']);
+        expect(visibleKeys(can, false)).toEqual(['webhook-triggers']);
     });
 });

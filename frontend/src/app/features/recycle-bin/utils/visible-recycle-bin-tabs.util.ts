@@ -3,9 +3,11 @@ import { ActionCode } from '@shared/models';
 import { RECYCLE_BIN_TABS } from '../constants/recycle-bin-tabs.constants';
 import { CanFunction, RecycleBinTabDefinition } from '../models/recycle-bin.model';
 
-/** Tabs the caller may see, in page order. A tab needs READ on its resource. */
-export function visibleRecycleBinTabs(can: CanFunction): RecycleBinTabDefinition[] {
-    return RECYCLE_BIN_TABS.filter((tab) => can(tab.resource, ActionCode.Read));
+/** Tabs the caller may see, in page order. A tab needs READ on its resource, and a voice tab needs voice on. */
+export function visibleRecycleBinTabs(can: CanFunction, isRealtimeEnabled: boolean): RecycleBinTabDefinition[] {
+    return RECYCLE_BIN_TABS.filter(
+        (tab) => (isRealtimeEnabled || !tab.requiresRealtime) && can(tab.resource, ActionCode.Read)
+    );
 }
 
 /**

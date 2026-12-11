@@ -1,4 +1,5 @@
 import { Dialog } from '@angular/cdk/dialog';
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { Component, DebugElement, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -31,6 +32,7 @@ import {
 import { EMPTY, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { DefaultLlmsSectionComponent } from '../../components/default-llms-section/default-llms-section.component';
 import { LlmLibraryCardComponent } from '../../components/llm-library-card/llm-library-card.component';
@@ -207,7 +209,7 @@ beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
 function realtimeStorageStub(configs: VoiceConfig[] = []): object {
-    return { configs: signal(configs), getAllConfigs: () => of(configs) };
+    return { configs: signal(configs), getAllConfigs: vi.fn(() => of(configs)) };
 }
 
 function render(
@@ -218,12 +220,14 @@ function render(
         voiceConfigs = [],
         systemOneConfigs = [TYPESAFE_CONFIG],
         defaults = NO_DEFAULTS,
+        isRealtimeEnabled = true,
     }: {
         grantedActions?: ActionCode[];
         queryParams?: Record<string, string>;
         voiceConfigs?: VoiceConfig[];
         systemOneConfigs?: SystemOneConfig[];
         defaults?: GetDefaultModelsResponse;
+        isRealtimeEnabled?: boolean;
     } = {}
 ): {
     fixture: ComponentFixture<AiModelsPageComponent>;
@@ -276,6 +280,7 @@ function render(
                 },
             },
             { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
+            { provide: ConfigService, useValue: { isRealtimeEnabled } },
             { provide: Dialog, useValue: { open: openDialog } },
             {
                 provide: PermissionsService,
@@ -487,4 +492,49 @@ describe('AiModelsPageComponent', () => {
 
         expect(systemOneStorage.getAllConfigs).toHaveBeenCalledExactlyOnceWith(true);
     });
+
+    it.each([
+        { voice: true, shown: true },
+        { voice: false, shown: false },
+    ])(
+        'shows the Voice section, filter and Create model kind, and loads voice configs, only while voice is on (voice on: $voice)',
+        ({ voice, shown }) => {
+            const { fixture } = render([libraryModel(ModelTypes.LLM, SHARED_ID)], {
+                voiceConfigs: VOICE_CONFIGS,
+                isRealtimeEnabled: voice,
+                grantedActions: [ActionCode.Create],
+            });
+            const page = fixture.nativeElement as HTMLElement;
+            const text = (element: Element): string => element.textContent!.replace(/\s+/g, ' ').trim();
+            const voiceStorages = [
+                OpenAIRealtimeConfigStorageService,
+                ElevenLabsRealtimeConfigStorageService,
+                GeminiRealtimeConfigStorageService,
+            ].map((storage) => TestBed.inject<unknown>(storage) as { getAllConfigs: ReturnType<typeof vi.fn> });
+
+            const sectionHeadings = Array.from(page.querySelectorAll('h1, h2, h3, h4, h5, h6')).map(text);
+            click(
+                fixture,
+                Array.from(page.querySelectorAll('button')).find((button) => text(button) === 'All capabilities')!
+            );
+            const filterOptions = Array.from(
+                TestBed.inject(OverlayContainer).getContainerElement().querySelectorAll('button')
+            ).map(text);
+            click(fixture, page.querySelector<HTMLButtonElement>('.add-button')!);
+            const createKinds = Array.from(
+                TestBed.inject(OverlayContainer)
+                    .getContainerElement()
+                    .querySelectorAll('[data-test^="ai-models-create-menu-item-"]'),
+                (item) => item.getAttribute('data-test')!.replace('ai-models-create-menu-item-', '')
+            );
+
+            expect(sectionHeadings.some((heading) => heading.startsWith('Voice'))).toBe(shown);
+            expect(createKinds).toContain('llm');
+            expect(createKinds.includes('voice')).toBe(shown);
+            expect(filterOptions).toContain('LLM');
+            expect(filterOptions.includes('Voice')).toBe(shown);
+            expect(voiceStorages.every((storage) => storage.getAllConfigs.mock.calls.length > 0)).toBe(shown);
+            expect(voiceStorages.some((storage) => storage.getAllConfigs.mock.calls.length > 0)).toBe(shown);
+        }
+    );
 });
