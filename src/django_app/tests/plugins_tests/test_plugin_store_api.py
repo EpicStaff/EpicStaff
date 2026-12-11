@@ -418,7 +418,7 @@ def test_naming_an_organization_the_caller_is_not_in_is_refused_with_no_data(
     response = client.get(_page_url(weather_granted_to_beta) if url == "page" else url)
 
     assert response.status_code == 403
-    assert set(response.json()) == {"status_code", "code", "message"}
+    assert set(response.json()) == {"type", "errors"}
 
 
 def test_an_unknown_organization_is_not_found_for_a_superadmin(client_as, superadmin, weather_granted_to_beta):

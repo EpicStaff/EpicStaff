@@ -266,7 +266,7 @@ def test_an_update_must_be_newer_than_the_open_upgrade_s_target(
     assert _offered(superadmin_client) is None
     response = _install(superadmin_client, source_id, "0.2.0")
     assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_version_not_newer")
-    assert response.json()["latest_version"] == "0.3.0"
+    assert response.json()["errors"][0]["context"]["latest_version"] == "0.3.0"
 
     market.publish(manifest=backend_manifest(version="0.4.0"))
     _sync(superadmin_client, source_id)

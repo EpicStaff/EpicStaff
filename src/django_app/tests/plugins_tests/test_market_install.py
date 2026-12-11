@@ -669,20 +669,20 @@ def test_an_unknown_source_is_not_found_and_nothing_is_fetched(superadmin_client
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
+    ("field", "value", "code"),
     [
-        ("version", "latest"),
-        ("version", "1.0"),
-        ("version", "v0.1.0"),
-        ("plugin_identifier", "Weather"),
-        ("plugin_identifier", "admin"),
-        ("plugin_identifier", "../weather"),
-        ("source_id", 0),
-        ("source_id", None),
+        ("version", "latest", "invalid"),
+        ("version", "1.0", "invalid"),
+        ("version", "v0.1.0", "invalid"),
+        ("plugin_identifier", "Weather", "invalid"),
+        ("plugin_identifier", "admin", "invalid"),
+        ("plugin_identifier", "../weather", "invalid"),
+        ("source_id", 0, "min_value"),
+        ("source_id", None, "null"),
     ],
 )
 def test_a_request_that_is_not_a_source_an_identifier_and_a_version_is_a_validation_error(
-    superadmin_client, weather_listed, market_server, field, value
+    superadmin_client, weather_listed, market_server, field, value, code
 ):
     body = {"source_id": weather_listed, "plugin_identifier": "weather", "version": "0.1.0", field: value}
     requests_before = len(market_server.requests)
@@ -690,7 +690,7 @@ def test_a_request_that_is_not_a_source_an_identifier_and_a_version_is_a_validat
     response = superadmin_client.post(INSTALL_URL, body, format="json")
 
     assert response.status_code == 400
-    assert response.json()["errors"][0]["code"] == "invalid"
+    assert [(error["attr"], error["code"]) for error in response.json()["errors"]] == [(field, code)]
     assert len(market_server.requests) == requests_before
     assert not PluginPackage.objects.exists()
 

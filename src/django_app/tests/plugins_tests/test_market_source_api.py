@@ -84,15 +84,15 @@ def test_a_preview_shows_the_market_and_the_key_that_signed_it_and_saves_nothing
 def test_the_preview_fingerprint_is_the_one_the_cli_printed(superadmin_client, tmp_path_factory, capsys, monkeypatch):
     directory = tmp_path_factory.mktemp("cli-market")
     prefix = directory / "market-key"
-    assert plugin_cli(["keygen", "--out", str(prefix)]) == 0
-    [printed] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("fingerprint: ")]
+    assert plugin_cli(["keygen", "--out", str(prefix), "--json"]) == 0
+    printed = json.loads(capsys.readouterr().out)["data"]["fingerprint"]
     cli_key = SecretKey.from_file_text(prefix.with_name("market-key.key").read_text())
     server = MarketServer(MarketFolder(directory / "market", cli_key))
     monkeypatch.setattr("plugins.market.market_fetcher.market_transport", server.transport)
 
     preview = _preview(superadmin_client).json()
 
-    assert f"fingerprint: {preview['signing_key']['fingerprint']}" == printed
+    assert preview["signing_key"]["fingerprint"] == printed
 
 
 def test_a_market_json_signed_by_a_key_it_does_not_list_is_refused(superadmin_client, market_server, market):

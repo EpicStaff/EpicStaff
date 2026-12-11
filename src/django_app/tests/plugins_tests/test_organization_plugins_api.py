@@ -283,7 +283,7 @@ def test_the_removal_preview_names_only_what_the_caller_may_read(
     own(flow(acme, "Weather forecast"), grant)
     owned_config = llm_config(acme, "Weather summaries")
     own(owned_config, grant)
-    DefaultModels.objects.create(org=acme, agent_fcm_llm_config=owned_config)
+    DefaultModels.objects.create(org=acme, agent_llm_config=owned_config)
     blind_admin = custom_role_user(
         acme, "blind-admin-xorg@example.com", {ResourceType.ORGANIZATIONS: Permission.READ | Permission.UPDATE}
     )
