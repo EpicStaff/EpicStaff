@@ -40,6 +40,16 @@
                     View details
                 </button>
                 <button
+                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Export]"
+                    cdkMenuItem
+                    type="button"
+                    class="basics-menu__item"
+                    [cdkMenuItemDisabled]="exporting()"
+                    (cdkMenuItemTriggered)="exportRequested.emit()"
+                >
+                    {{ exporting() ? 'Exporting…' : 'Export' }}
+                </button>
+                <button
                     *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
                     cdkMenuItem
                     type="button"

@@ -4,9 +4,12 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
 import { By } from '@angular/platform-browser';
 import { JsonEditorComponent } from '@shared/components';
+import { ChatSendKey } from '@shared/models';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import { of, Subject, throwError } from 'rxjs';
 
+import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token';
+import { ProfileService } from '../../../../services/auth/profile.service';
 import { ToastService } from '../../../../services/notifications';
 import { ChatConversation, ChatOperatorMessage, ChatSendResult } from '../../models/chat.model';
 import { ChatApiService } from '../../services/chat-api.service';
@@ -56,6 +59,11 @@ describe('ChatThreadComposerComponent', () => {
     const readyEpoch = signal(0);
     const chatApi = { sendAsVisitor: vi.fn(), reply: vi.fn() };
     const conversationActions = { refresh: vi.fn() };
+    // The signed-in user; `chat_send_key` is the one preference the composer reads.
+    const currentUser = signal<{ id: number; preferences: { general: { chat_send_key?: ChatSendKey } } }>({
+        id: 3,
+        preferences: { general: {} },
+    });
 
     const host = (): HTMLElement => fixture.nativeElement;
     const input = (): HTMLTextAreaElement => host().querySelector('textarea') as HTMLTextAreaElement;
@@ -92,15 +100,21 @@ describe('ChatThreadComposerComponent', () => {
     }
 
     function pressEnter(): void {
-        host()
-            .querySelector('textarea')
-            ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        press({ key: 'Enter' });
+    }
+
+    /** A keydown in the message field; returns whether the composer kept the field from handling it. */
+    function press(init: KeyboardEventInit): boolean {
+        const event = new KeyboardEvent('keydown', { ...init, cancelable: true });
+        input().dispatchEvent(event);
         fixture.detectChanges();
+        return event.defaultPrevented;
     }
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         vi.clearAllMocks();
+        currentUser.set({ id: 3, preferences: { general: {} } });
         TestBed.configureTestingModule({
             imports: [ChatThreadComposerComponent],
             providers: [
@@ -108,6 +122,8 @@ describe('ChatThreadComposerComponent', () => {
                 { provide: ChatInboxStreamService, useValue: { readyEpoch } },
                 { provide: ToastService, useValue: { error: vi.fn() } },
                 { provide: ChatConversationActionsService, useValue: conversationActions },
+                { provide: ProfileService, useValue: { currentUserSignal: currentUser } },
+                { provide: PLATFORM_IS_MAC, useValue: false },
             ],
         });
         // Monaco does not run in jsdom: as in the editor's own spec, its host renders as an unknown element.
@@ -136,6 +152,19 @@ describe('ChatThreadComposerComponent', () => {
             chat_extra_data: { plan: 'pro' },
         });
         expect(chatApi.reply).not.toHaveBeenCalled();
+    });
+
+    it('with Ctrl+Enter as my send key, Enter adds a line and Ctrl+Enter sends', () => {
+        chatApi.sendAsVisitor.mockReturnValue(of({ message_id: 'm-1', state: 'processing' }));
+        currentUser.set({ id: 3, preferences: { general: { chat_send_key: 'ctrl_enter' } } });
+        setInputs({ conversation: row(), visitorToken: 'vt-1' });
+        type('hello');
+
+        expect(press({ key: 'Enter' })).toBe(false);
+        expect(chatApi.sendAsVisitor).not.toHaveBeenCalled();
+
+        expect(press({ key: 'Enter', ctrlKey: true })).toBe(true);
+        expect(chatApi.sendAsVisitor).toHaveBeenCalledWith('c-1', 'vt-1', 'hello', {});
     });
 
     it('refuses extra data that is not a JSON object and sends nothing', () => {

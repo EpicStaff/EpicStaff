@@ -388,8 +388,11 @@ describe('CreateCollectionDialogComponent the Embedder on "Select RAG"', () => {
         await vi.runAllTimersAsync();
         fixture.detectChanges();
 
-        const embedder = host().querySelector('[data-test="create-collection-embedder-select"] button');
-        expect(embedder?.textContent?.replace(/\s+/g, ' ').trim()).toBe('text-embedding-3-large (Large embedder)');
+        const embedder = host().querySelector('[data-test="create-collection-embedder-select"] button')!;
+        const shownNames = Array.from(embedder.querySelectorAll('.model-name, .custom-name'), (name) =>
+            name.textContent!.trim()
+        );
+        expect(shownNames).toEqual(['text-embedding-3-large', 'Large embedder']);
     });
 });
 

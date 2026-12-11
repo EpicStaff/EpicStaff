@@ -1,19 +1,34 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { NodeType } from '@shared/models';
 
+import { ProfileService } from '../../../services/auth/profile.service';
+import { memberOf, ORGANIZATION_A } from '../../../services/auth/testing/current-user-fixtures';
 import { FlowModel } from '../../core/models/flow.model';
-import { FlowSettingsService } from '../../services/flow-settings.service';
 import { NodeFactoryService } from '../../services/node-factory.service';
 import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from './diff';
 import { buildBulkSavePayload } from './payload';
 
 describe('saving a schedule trigger node just dropped on the canvas', () => {
-    afterEach(() => vi.useRealTimers());
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
 
     it('sends an inactive one-time schedule starting at its proposed time', () => {
-        vi.useFakeTimers();
+        // Only the clock is faked: faking Intl too would hide the browser-zone stub below from the code.
+        vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date(2026, 9, 23, 12, 41, 7));
-        TestBed.inject(FlowSettingsService).timezone.set('Europe/Kyiv');
+        // A browser in Kyiv, and a flow with no zone of its own: the new schedule runs in the browser's zone.
+        const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
+        vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+            this: Intl.DateTimeFormat
+        ) {
+            return { ...resolvedOptions.call(this), timeZone: 'Europe/Kyiv' };
+        });
+        TestBed.configureTestingModule({
+            providers: [{ provide: ProfileService, useValue: { currentUserSignal: signal(memberOf(ORGANIZATION_A)) } }],
+        });
         const node = TestBed.inject(NodeFactoryService).createNode(NodeType.SCHEDULE_TRIGGER);
         const previous: FlowModel = { nodes: [], connections: [] };
         const current: FlowModel = { nodes: [node], connections: [] };

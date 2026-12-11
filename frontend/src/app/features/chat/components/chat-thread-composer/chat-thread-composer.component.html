@@ -86,7 +86,7 @@
                 placeholder="Type a message…"
                 [attr.aria-label]="isVisitor() ? 'Message as the visitor' : 'Reply as operator'"
                 [formControl]="message"
-                (keydown.enter)="onEnter($event)"
+                (keydown)="onKeydown($event)"
             ></textarea>
             <!-- The wrapper carries the tooltip: a disabled button gets no mouse events. -->
             <span
@@ -124,7 +124,13 @@
                 </button>
             }
             <p class="composer__shortcut">
-                <kbd class="composer__key">Shift</kbd> + <kbd class="composer__key">Enter</kbd> — new line
+                @for (key of shortcutHint().keys; track $index) {
+                    @if (!$first) {
+                        +
+                    }
+                    <kbd class="composer__key">{{ key }}</kbd>
+                }
+                — {{ shortcutHint().action }}
             </p>
         </div>
         @if (isVisitor()) {

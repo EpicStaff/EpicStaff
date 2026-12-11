@@ -1,0 +1,182 @@
+<div
+    class="dialog"
+    (appEnterSubmit)="onSave()"
+    [appEnterSubmitDisabled]="isSaving() || !kinds()"
+>
+    <div class="header">
+        <div
+            class="title"
+            [id]="titleId"
+        >
+            <span class="text-h3">{{ title }}</span>
+            <span class="title__organization text-body">{{ data.organizationName }}</span>
+        </div>
+
+        <div class="actions">
+            <app-button
+                type="outline-primary"
+                (click)="onCancel()"
+            >
+                Cancel
+            </app-button>
+
+            <app-button
+                type="primary"
+                (click)="onSave()"
+                [disabled]="!kinds()"
+                [ariaDisabled]="isSaving()"
+            >
+                Save
+            </app-button>
+        </div>
+    </div>
+
+    @if (kinds()) {
+        <div class="tabs">
+            @for (tab of tabs(); track tab.kind) {
+                <app-tab-button
+                    [active]="tab.kind === activeKind()"
+                    (action)="activeKind.set(tab.kind)"
+                >
+                    {{ tab.label }}
+                    <span class="tabs__count text-body-small">
+                        @if (tab.restricted) {
+                            {{ tab.selected | number }} of {{ tab.total | number }}
+                        } @else {
+                            All
+                        }
+                    </span>
+                </app-tab-button>
+            }
+        </div>
+
+        @if (activeTab(); as tab) {
+            <div class="body">
+                <div class="restrict">
+                    <app-toggle-switch
+                        ariaLabel="Restrict to selected models"
+                        [checked]="tab.restricted"
+                        (checkedChange)="setRestricted($event)"
+                    />
+                    <div class="restrict__text">
+                        <span class="text-body-medium">Restrict to selected models</span>
+                        <span class="restrict__hint text-body-small">{{ restrictHint() }}</span>
+                    </div>
+                </div>
+
+                @if (noneSelectedWarning(); as warning) {
+                    <app-warning-note>{{ warning }}</app-warning-note>
+                }
+
+                <!-- Without restriction every model is allowed: the list is shown, but cannot be used. -->
+                <div
+                    class="picker"
+                    [class.picker--inert]="!tab.restricted"
+                    [attr.inert]="tab.restricted ? null : ''"
+                >
+                    <div class="toolbar">
+                        <div class="toolbar__summary">
+                            <span class="text-h4">Providers</span>
+                            <span class="toolbar__provider-count text-h4">{{ activeProviderCount() | number }}</span>
+                            <span class="toolbar__selected text-body-small">
+                                {{ tab.selected | number }} of {{ tab.total | number }} models selected
+                            </span>
+                        </div>
+                        <label class="toolbar__selected-only text-body">
+                            <app-checkbox
+                                [checked]="hidesUnselectedProviders()"
+                                (changed)="setHidesUnselectedProviders($event)"
+                            />
+                            Hide providers with no selected models
+                        </label>
+                        <!-- Enter in the search field does not save the editor. -->
+                        <app-search
+                            width="280px"
+                            placeholder="Search models or providers…"
+                            ariaLabel="Search models or providers"
+                            [(searchTerm)]="searchTerm"
+                            (keydown.enter)="$event.preventDefault()"
+                        />
+                    </div>
+
+                    <div class="groups">
+                        @for (group of groups(); track group.provider) {
+                            <div class="group">
+                                <div class="group__header">
+                                    <app-checkbox
+                                        [checked]="group.state === 'all'"
+                                        [indeterminate]="group.state === 'some'"
+                                        [ariaLabel]="group.selectAllLabel"
+                                        (changed)="toggleProvider(group.provider)"
+                                    />
+                                    <button
+                                        type="button"
+                                        class="group__toggle"
+                                        [attr.aria-expanded]="group.expanded"
+                                        [attr.aria-controls]="group.expanded ? group.listId : null"
+                                        (click)="toggleExpanded(group.provider)"
+                                    >
+                                        <app-svg-icon
+                                            class="group__chevron"
+                                            [icon]="group.expanded ? 'chevron-down' : 'chevron-right'"
+                                            size="14px"
+                                        />
+                                        <app-svg-icon
+                                            class="group__icon"
+                                            [class.group__icon--tinted]="group.isTinted"
+                                            [icon]="group.icon"
+                                            size="14px"
+                                        />
+                                        <span class="group__label">{{ group.label }}</span>
+                                        @if (group.matchLabel) {
+                                            <span class="group__matches">{{ group.matchLabel }}</span>
+                                        }
+                                        <span class="group__count">
+                                            <span class="group__count-value">{{ group.selected | number }}</span>
+                                            of {{ group.total | number }}
+                                        </span>
+                                    </button>
+                                </div>
+
+                                @if (group.expanded) {
+                                    <div
+                                        class="group__models"
+                                        [id]="group.listId"
+                                    >
+                                        @for (model of group.models; track model.name) {
+                                            <label
+                                                class="model text-body-small-large"
+                                                [class.model--selected]="model.selected"
+                                            >
+                                                <app-checkbox
+                                                    [checked]="model.selected"
+                                                    (changed)="toggleModel(group.provider, model.name)"
+                                                />
+                                                <span class="model__name">{{ model.name }}</span>
+                                            </label>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        } @empty {
+                            <div class="groups__empty text-body-small">
+                                @if (activeProviderCount() === 0) {
+                                    <span>No models to choose from.</span>
+                                } @else {
+                                    <span>No models match.</span>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    } @else if (isLoading()) {
+        <app-loading-spinner
+            class="status"
+            size="sm"
+        />
+    } @else {
+        <span class="status status--failed text-body-small">Allowed models could not be loaded.</span>
+    }
+</div>

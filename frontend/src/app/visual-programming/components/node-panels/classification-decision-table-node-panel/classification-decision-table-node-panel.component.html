@@ -103,20 +103,25 @@
                             </div>
                         </app-diff-field-mark>
 
+                        <!-- A group, like the Default LLM: the model select draws no diff border of its own. -->
                         <app-diff-field-mark
                             [diffField]="'fallback_llm_config'"
                             [diffFormat]="llmFormat"
+                            [diffGroup]="true"
                         >
-                            <app-select
-                                label="Fallback LLM (all prompts)"
-                                tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by System One entries, or by prompts whose own LLM is this one."
-                                placeholder="None"
-                                readonlyEmptyPlaceholder="None"
-                                formControlName="fallback_llm_config"
-                                [items]="fallbackLlmItems()"
-                                [readonly]="isReadOnly()"
-                                [transparent]="true"
-                            />
+                            <div class="fallback-llm-field">
+                                <app-tooltip
+                                    label="Fallback LLM (all prompts)"
+                                    tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by System One entries, or by prompts whose own LLM is this one."
+                                    [labelId]="fallbackLlmLabelId"
+                                />
+                                <app-llm-model-selector
+                                    formControlName="fallback_llm_config"
+                                    [placeholder]="fallbackLlmPlaceholder()"
+                                    [ariaLabelledby]="fallbackLlmLabelId"
+                                    [readonly]="isReadOnly()"
+                                />
+                            </div>
                         </app-diff-field-mark>
                     </div>
 

@@ -67,8 +67,9 @@ def test_collection_is_created_uploaded_and_indexed(
     # journeys change; the quickstart embedder is chosen explicitly. Options open in an overlay.
     embedder_select = dialog.get_by_test_id("create-collection-embedder-select")
     embedder_select.get_by_role("button", name="Embedder").click()
-    page.get_by_test_id("llm-model-selector-option").filter(has_text=f"({embedder_name})").click()
-    expect(embedder_select).to_contain_text(f"({embedder_name})")
+    page.get_by_test_id("llm-model-selector-search-input").fill(embedder_name)
+    page.get_by_test_id("llm-model-selector-option").filter(has_text=embedder_name).click()
+    expect(embedder_select).to_contain_text(embedder_name)
     next_button.click()
 
     # "Select all files" selects only the rows already loaded.

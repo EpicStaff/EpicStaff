@@ -133,6 +133,8 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # own -- the configs it points at are counted as llm_configs,
         # embedding_configs and realtime_configs:
         "ai_models.DefaultModels",
+        # The organization's model allowlist settings row, not a resource of its own:
+        "ai_models.OrganizationModelPolicy",
         "dashboard.DashboardReport",
         "dashboard.DashboardActiveTrigger",
         "dashboard.DashboardKnowledgeUsage",
@@ -221,6 +223,8 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # shortcuts on the user row -- part of the deleted user, not a resource
         # to report:
         "tables.UserTourProgress",
+        # A user's own view settings for a flow, implied by "flow":
+        "tables.UserGraphViewSettings",
     }
 )
 

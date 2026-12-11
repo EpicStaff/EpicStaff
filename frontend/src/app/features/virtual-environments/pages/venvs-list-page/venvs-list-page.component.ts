@@ -42,6 +42,7 @@ import {
 } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ListSortMemoryService } from '../../../../services/list-sort-memory.service';
 import { ToastService } from '../../../../services/notifications';
 import { VenvCardComponent } from '../../components/venv-card/venv-card.component';
 import { VenvDialogComponent, VenvDialogData } from '../../components/venv-dialog/venv-dialog.component';
@@ -91,7 +92,13 @@ export class VenvsListPageComponent implements OnInit {
     // until it ends, so a double click cannot open two dialogs or send two deletes.
     readonly deletePending = signal(false);
 
-    readonly sortOrder = signal<VenvSortOrder>('default');
+    // Opens with the sort the user last chose here.
+    readonly sortOrder = signal<VenvSortOrder>(
+        inject(ListSortMemoryService).read(
+            'venvs',
+            VENVS_SORT_MENU_ITEMS.map((item) => item.value)
+        ) ?? 'default'
+    );
     // The custom libraries tab narrows and orders its own list; the controls live here because
     // the header belongs to the page, not to the tab under it.
     readonly librarySearchTerm = signal('');
@@ -139,6 +146,7 @@ export class VenvsListPageComponent implements OnInit {
     private readonly customLibrariesPage = viewChild(CustomLibrariesListPageComponent);
 
     private readonly venvsApi = inject(VenvsApiService);
+    private readonly listSortMemory = inject(ListSortMemoryService);
     private readonly permissions = inject(PermissionsService);
     private readonly dialog = inject(Dialog);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
@@ -221,6 +229,7 @@ export class VenvsListPageComponent implements OnInit {
 
     onSortSelected(sortOrder: VenvSortOrder): void {
         this.sortOrder.set(sortOrder);
+        this.listSortMemory.write('venvs', sortOrder);
         this.closeSortMenu();
         this.loadVenvs();
     }

@@ -44,6 +44,24 @@ const TOURS: TourDefinitionFactory[] = [
         },
         { id: 'result', content: content('Result') },
     ]),
+    tourOf('next-clicks', [
+        {
+            id: 'open',
+            content: content('Open it'),
+            target: { anchor: 'opener', side: 'bottom' },
+            advance: { kind: 'target-click', timing: 'after-target' },
+        },
+        { id: 'result', content: content('Result') },
+    ]),
+    tourOf('next-clicks-missing', [
+        {
+            id: 'open',
+            content: content('Open it'),
+            target: { anchor: 'opener', side: 'bottom' },
+            advance: { kind: 'target-click', timing: 'after-target' },
+        },
+        { id: 'result', content: content('Result') },
+    ]),
     tourOf('failing-later', [
         { id: 'fine', content: content('Fine') },
         { id: 'broken', content: failingContent },
@@ -98,6 +116,27 @@ describe('TourRun', () => {
         expect(shownTitle()).toBe('Result');
     });
 
+    it('on a target-click step with Next shown, pressing Next synthesizes a click on the target and moves on', async () => {
+        const opener = testbed.appendAnchor('opener');
+        const nativeClicks: Event[] = [];
+        opener.addEventListener('click', (event) => nativeClicks.push(event));
+        await testbed.service.start('next-clicks');
+
+        testbed.renderer().press('next');
+
+        expect(nativeClicks).toHaveLength(1);
+        expect(shownTitle()).toBe('Result');
+    });
+
+    it('on a target-click step whose target is not in the DOM when Next is pressed, falls back to a plain advance', async () => {
+        // The target anchor is never appended, so querySelector returns null — Next must not get stuck.
+        await testbed.service.start('next-clicks-missing');
+
+        testbed.renderer().press('next');
+
+        expect(shownTitle()).toBe('Result');
+    });
+
     it('ends the tour unsaved, and logs, when a step fails', async () => {
         const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         await testbed.service.start('failing-later');
@@ -120,5 +159,43 @@ describe('TourRun', () => {
 
         expect(testbed.renderer().isDisposed).toBe(true);
         expect(testbed.progressStore.savedTourKeys).toEqual(['waiting']);
+    });
+});
+
+describe('TourRun beforeAdvance with anchor-appears', () => {
+    const beforeAdvance = vi.fn();
+
+    const SHORT_CIRCUIT_TOURS: TourDefinitionFactory[] = [
+        tourOf('before-advance-short-circuit', [
+            {
+                id: 'open',
+                content: content('Open it'),
+                advance: { kind: 'anchor-appears', anchor: 'result', skipIfAlreadyPresent: true },
+                beforeAdvance,
+            },
+            { id: 'result', content: content('Result') },
+        ]),
+    ];
+
+    let testbed: GuidedTourTestbed;
+
+    beforeEach(() => {
+        beforeAdvance.mockReset();
+        testbed = setUpGuidedTourTestbed({ tours: SHORT_CIRCUIT_TOURS });
+    });
+
+    afterEach(() => testbed.cleanUp());
+
+    it('runs beforeAdvance and advances via moveOn when the anchor is already present at step entry', async () => {
+        // `skipIfAlreadyPresent` keeps the pre-existing anchor from auto-firing on arrival, so the step waits on Next.
+        // Pressing Next must run beforeAdvance once and fall through to a plain moveOn — no later anchor event needed.
+        testbed.appendAnchor('result');
+        await testbed.service.start('before-advance-short-circuit');
+        expect(testbed.renderer().view?.content.title).toBe('Open it');
+
+        testbed.renderer().press('next');
+
+        expect(beforeAdvance).toHaveBeenCalledTimes(1);
+        expect(testbed.renderer().view?.content.title).toBe('Result');
     });
 });

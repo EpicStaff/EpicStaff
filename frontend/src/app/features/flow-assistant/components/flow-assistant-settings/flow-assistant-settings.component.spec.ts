@@ -73,7 +73,7 @@ describe('FlowAssistantSettingsComponent default model option', () => {
         const fixture = render(5, 4);
 
         const option = modelSelect(fixture).options[0];
-        expect(option.textContent?.trim()).toBe('Use Default · claude-sonnet-4 (Claude assistant)');
+        expect(option.textContent?.trim()).toBe('Use Default · claude-sonnet-4 · Claude assistant');
         expect(option.disabled).toBe(false);
         expect(fixture.nativeElement.textContent).not.toContain(NO_DEFAULT_HINT);
     });

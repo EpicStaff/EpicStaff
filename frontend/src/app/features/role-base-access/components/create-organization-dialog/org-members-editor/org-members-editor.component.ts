@@ -95,6 +95,22 @@ export class OrgMembersEditorComponent implements OnInit, OnDestroy {
     selectedUsers = signal<TableRow[]>([]);
     bulkRoleId = signal<number | null>(null);
     readonly roleItems = signal<SelectItem[]>([]);
+    /**
+     * Row options: the assignable roles plus, disabled, any role a member already holds that the
+     * caller may not grant — so the row and chip show its name instead of the placeholder or id.
+     */
+    readonly memberRoleItems = computed<SelectItem[]>(() => {
+        const items = [...this.roleItems()];
+        const knownRoleIds = new Set(items.map((item) => item.value));
+        for (const row of this.usersTableData()) {
+            const roleId = row['role'] as number | null;
+            const roleName = row['roleName'] as string | null;
+            if (roleId == null || roleName == null || knownRoleIds.has(roleId)) continue;
+            knownRoleIds.add(roleId);
+            items.push({ name: roleName, value: roleId, disabled: true });
+        }
+        return items;
+    });
     private readonly originalMembershipByUserId = signal<Map<number, MembershipSnapshot>>(new Map());
 
     /**
@@ -134,7 +150,7 @@ export class OrgMembersEditorComponent implements OnInit, OnDestroy {
             if (existing) {
                 existing.userCount++;
             } else {
-                const roleName = this.roleItems().find((item) => item.value === roleId)?.name ?? String(roleId);
+                const roleName = this.memberRoleItems().find((item) => item.value === roleId)?.name ?? String(roleId);
                 countByRole.set(roleId, { roleId, roleName, userCount: 1 });
             }
         }
