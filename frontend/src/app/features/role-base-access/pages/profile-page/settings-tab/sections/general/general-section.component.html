@@ -1,0 +1,14 @@
+<app-settings-section
+    heading="General"
+    description="The timezone for the dates you see."
+>
+    <app-settings-row
+        label="Display timezone"
+        hint="Dates and times across the app are shown in it"
+    >
+        <app-timezone-selector
+            [formControl]="form.controls.display_timezone"
+            [offerBrowserZone]="true"
+        />
+    </app-settings-row>
+</app-settings-section>
