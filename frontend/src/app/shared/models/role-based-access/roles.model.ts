@@ -28,6 +28,24 @@ export interface RemoveActionsEverywhere {
     actions: ActionCode[];
 }
 
+/** What the top state of a kind is computed from; returned by the row list endpoints. */
+export interface OwnRuleSummary {
+    /** Items of the kind, viewable by the caller, whose actions differ from the Default Actions. */
+    rules: number;
+    /** How many of those items hold each action. An action no differing item holds may be absent. */
+    rules_with_action: Partial<Record<ActionCode, number>>;
+    /** How many of those items can hold each action and do not (a file cannot hold `create`, so it is in neither map). */
+    rules_without_action: Partial<Record<ActionCode, number>>;
+    /** Whether any item of the kind (files: any top-level item) has no rule. */
+    has_items_without_rule: boolean;
+}
+
+/** Gives actions to every item of one kind, items the saver can't see included. */
+export interface GiveActionsEverywhere {
+    entity_kind: EntityKind;
+    actions: ActionCode[];
+}
+
 export interface GetRoleResponse {
     id: number;
     name: string;
@@ -56,6 +74,10 @@ export interface CreateRoleRequest {
     description?: string | null;
     permissions: RolePermission[];
     entity_permission_changes?: EntityPermissionChange[];
+    give_actions_everywhere?: GiveActionsEverywhere[];
+    remove_actions_everywhere?: RemoveActionsEverywhere[];
+    /** Required when `permissions` removes an action: true keeps it on existing items, false removes it from them too. */
+    keep_existing_item_actions?: boolean;
 }
 
 export interface UpdateRoleRequest {
@@ -64,7 +86,11 @@ export interface UpdateRoleRequest {
     permissions?: RolePermission[];
     entity_permission_changes?: EntityPermissionChange[];
     /** An item named in `entity_permission_changes` keeps that change. */
+    give_actions_everywhere?: GiveActionsEverywhere[];
+    /** An item named in `entity_permission_changes` keeps that change. */
     remove_actions_everywhere?: RemoveActionsEverywhere[];
+    /** Required when `permissions` removes an action: true keeps it on existing items, false removes it from them too. */
+    keep_existing_item_actions?: boolean;
 }
 
 /** Response of `PATCH /api/admin/roles/{id}/?dry_run=true`: what the save would change, one line each. */

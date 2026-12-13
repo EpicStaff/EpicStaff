@@ -1,8 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { ActionCode, RoleFileEntityPermissionRow } from '@shared/models';
-import { firstValueFrom } from 'rxjs';
+import { ActionCode, OwnRuleSummary, RoleFileEntityPermissionRow } from '@shared/models';
+import { firstValueFrom, Observable } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
 import { RoleEntityPermissionsApiService } from './role-entity-permissions-api.service';
@@ -22,6 +22,28 @@ const FOLDER_ROW: RoleFileEntityPermissionRow = {
     own_rules_inside: 2,
 };
 
+const FILES_SUMMARY: OwnRuleSummary = {
+    rules: 1,
+    rules_with_action: { [ActionCode.Read]: 1 },
+    rules_without_action: { [ActionCode.Create]: 1, [ActionCode.Update]: 1 },
+    has_items_without_rule: true,
+};
+
+interface FileRowsBody {
+    results: RoleFileEntityPermissionRow[];
+    own_rule_summary: OwnRuleSummary;
+    more_matches: boolean;
+}
+
+/** `listFiles` takes a folder or a search, never both. */
+interface FilesApi {
+    listFiles(
+        roleId: number,
+        query: { parentPath: string } | { search: string },
+        orgId?: number
+    ): Observable<FileRowsBody>;
+}
+
 describe('RoleEntityPermissionsApiService', () => {
     let service: RoleEntityPermissionsApiService;
     let httpMock: HttpTestingController;
@@ -39,6 +61,9 @@ describe('RoleEntityPermissionsApiService', () => {
     });
 
     afterEach(() => httpMock.verify());
+
+    // Through the interface above, the spec compiles whichever signature `listFiles` has.
+    const filesApi = (): FilesApi => service as unknown as FilesApi;
 
     it('lists a kind with only the kind when no option is given', () => {
         service.listEntities(5, 'flow').subscribe();
@@ -65,23 +90,36 @@ describe('RoleEntityPermissionsApiService', () => {
         request.flush({ count: 0, next: null, previous: null, results: [] });
     });
 
-    it('lists the root folder of the file tree and answers its rows', async () => {
-        const rows = firstValueFrom(service.listFiles(5, ''));
+    it('lists the root folder of the file tree and answers its rows with the summary of all files', async () => {
+        const answer = firstValueFrom(filesApi().listFiles(5, { parentPath: '' }));
 
         const request = httpMock.expectOne((candidate) => candidate.url === `${LIST_URL}files/`);
         expect(request.request.method).toBe('GET');
+        expect(request.request.params.keys()).toEqual(['parent_path']);
         expect(request.request.params.get('parent_path')).toBe('');
-        expect(request.request.params.has('org_id')).toBe(false);
-        request.flush({ results: [FOLDER_ROW] });
-        expect(await rows).toEqual([FOLDER_ROW]);
+        const body = { results: [FOLDER_ROW], own_rule_summary: FILES_SUMMARY, more_matches: false };
+        request.flush(body);
+        expect(await answer).toEqual(body);
     });
 
     it('lists a folder of a built-in role in the given organization', () => {
-        service.listFiles(5, 'hr/', 9).subscribe();
+        filesApi().listFiles(5, { parentPath: 'hr/' }, 9).subscribe();
 
         const request = httpMock.expectOne((candidate) => candidate.url === `${LIST_URL}files/`);
         expect(request.request.params.get('parent_path')).toBe('hr/');
         expect(request.request.params.get('org_id')).toBe('9');
         request.flush({ results: [] });
+    });
+
+    it('searches every file and folder without a parent path, and answers the matches with more_matches', async () => {
+        const answer = firstValueFrom(filesApi().listFiles(5, { search: 'plan' }));
+
+        const request = httpMock.expectOne((candidate) => candidate.url === `${LIST_URL}files/`);
+        expect(request.request.method).toBe('GET');
+        expect(request.request.params.keys()).toEqual(['search']);
+        expect(request.request.params.get('search')).toBe('plan');
+        const body = { results: [FOLDER_ROW], own_rule_summary: FILES_SUMMARY, more_matches: true };
+        request.flush(body);
+        expect(await answer).toEqual(body);
     });
 });

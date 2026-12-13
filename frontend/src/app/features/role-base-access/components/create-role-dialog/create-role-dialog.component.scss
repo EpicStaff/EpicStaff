@@ -1,6 +1,7 @@
 @use '../permissions-table/permission-notice' as permission-notice;
 
 @include permission-notice.permission-notice;
+@include permission-notice.rule-hint;
 
 .dialog {
     height: 100%;
@@ -74,13 +75,4 @@
         gap: 12px;
         padding: 20px 40px;
     }
-}
-
-.rule-hint {
-    flex-shrink: 0;
-    margin: 0;
-    color: var(--color-ks-transparent-text-60);
-    font-size: var(--text-body-small-size);
-    font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
 }

@@ -21,3 +21,15 @@
         }
     }
 }
+
+// The status line shown in place of the matrix while the role's first items load.
+@mixin rule-hint {
+    .rule-hint {
+        flex-shrink: 0;
+        margin: 0;
+        color: var(--color-ks-transparent-text-60);
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+    }
+}

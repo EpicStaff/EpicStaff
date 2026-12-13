@@ -1,0 +1,69 @@
+// Fixed heights and a name cell that never wraps: nothing moves when a box, a tag or the reset icon changes.
+:host {
+    display: grid;
+    grid-template-columns: var(--perm-row-grid);
+    min-width: max-content;
+    align-items: center;
+    padding: 0 8px;
+    height: 36px;
+    border-bottom: 1px solid var(--color-divider-subtle);
+    background: var(--color-ks-transparent-black-60);
+}
+
+:host([data-kind='resource']) {
+    height: 40px;
+    background: var(--color-ks-transparent-black-28);
+}
+
+:host([data-kind='default']) {
+    height: 28px;
+    background: var(--color-ks-background);
+}
+
+.row-select {
+    display: flex;
+    align-items: center;
+}
+
+.row-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.action-cell,
+.reset-cell {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-left: 1px solid var(--color-divider-subtle);
+}
+
+.recommended ::ng-deep input[type='checkbox'] {
+    border: 1px solid var(--yellow);
+}
+
+.empty-cell {
+    font-size: 0.875rem;
+    color: var(--text-secondary-60);
+    opacity: 0.5;
+}
+
+.reset-button {
+    display: inline-flex;
+    align-items: center;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-ks-transparent-text-60);
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color);
+    }
+}

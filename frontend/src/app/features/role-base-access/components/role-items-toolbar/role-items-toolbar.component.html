@@ -1,0 +1,22 @@
+<div class="toolbar">
+    <app-search
+        mod="small"
+        width="280px"
+        [placeholder]="searchPlaceholder()"
+        [ariaLabel]="searchAriaLabel()"
+        [(searchTerm)]="searchTerm"
+    />
+    @if (!readonly()) {
+        <app-button
+            type="ghost"
+            mod="small"
+            leftIcon="refresh"
+            [disabled]="resetDisabled()"
+            (click)="resetAll.emit()"
+            >Reset all to default</app-button
+        >
+    }
+</div>
+@for (note of notes(); track note) {
+    <p class="status">{{ note }}</p>
+}

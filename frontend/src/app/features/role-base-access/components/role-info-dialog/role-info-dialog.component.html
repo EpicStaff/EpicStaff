@@ -49,41 +49,21 @@
                 {{ notice }}
             </p>
         }
-        @if (catalog(); as cat) {
+        @if (entityRowsLoading()) {
+            <p
+                class="rule-hint"
+                role="status"
+            >
+                Loading items…
+            </p>
+        } @else if (catalog(); as cat) {
             <app-permissions-table
                 [catalog]="cat"
                 [extensionGroups]="extensionRows.groups()"
                 [selectedPermissions]="matrixSelection()"
                 [readonly]="true"
-                [resourceActionStates]="resourceActionStates()"
-                [autoGrantNewEntities]="autoGrantNewEntities"
-                [rowExpansion]="showsItems ? ruleExpansion : undefined"
+                [expandableRows]="showsItems"
             />
         }
     </div>
 </div>
-
-<!-- What an expanded row shows: the role's rules on single items of its type, read-only. -->
-<ng-template
-    #ruleExpansion
-    let-row
->
-    @if (row.code === filesResource) {
-        <app-role-file-entity-permissions-tree
-            [roleId]="role.id"
-            [orgId]="entityOrgId"
-            [readonly]="true"
-            [actions]="entityColumns().get(row.code)!"
-            [defaultActions]="defaultActions().get(row.code)!"
-        />
-    } @else if (flatEntityKinds.get(row.code); as kinds) {
-        <app-role-entity-permissions-list
-            [roleId]="role.id"
-            [orgId]="entityOrgId"
-            [readonly]="true"
-            [entityKinds]="kinds"
-            [actions]="entityColumns().get(row.code)!"
-            [defaultActions]="defaultActions().get(row.code)!"
-        />
-    }
-</ng-template>

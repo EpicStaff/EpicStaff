@@ -5,27 +5,20 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, UserAvatarComponent } from '@shared/components';
 import {
     ActionCode,
-    CatalogAction,
     CatalogResponse,
     DuplicateRoleResponse,
     GetRoleResponse,
     ResourceCode,
+    RolePermission,
 } from '@shared/models';
-import { rolePermissionsToSet } from '@shared/utils';
+import { finalize } from 'rxjs';
 
 import { ActiveOrgService } from '../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { RoleDisplayNamePipe } from '../../../../shared/pipes/role-display-name.pipe';
-import { RoleEntityPermissionsApiService } from '../../services/admin/role-entity-permissions-api.service';
-import {
-    autoGrantOf,
-    defaultActionsByResource,
-    entityActionColumns,
-    entityActionStates,
-    FLAT_ENTITY_KINDS_OF_RESOURCE,
-    loadRoleEntityRows,
-    RoleEntityRows,
-} from '../../utils/role-entity-action-states.util';
+import { RoleAccessDraft } from '../../services/role-access-draft';
+import { RoleAccessRowsLoader } from '../../services/role-access-rows-loader';
+import { defaultActionKeys, roleAccessResources } from '../../utils/role-access.util';
 import { CopyRoleDialogComponent, CopyRoleDialogData } from '../copy-role-dialog/copy-role-dialog.component';
 import {
     CreateRoleDialogComponent,
@@ -33,10 +26,7 @@ import {
     CreateRoleDialogResult,
 } from '../create-role-dialog/create-role-dialog.component';
 import { PermissionExtensionRowsService } from '../permissions-table/permission-extension-rows.service';
-import { ResourceActionState } from '../permissions-table/permission-matrix.model';
 import { PermissionsTableComponent } from '../permissions-table/permissions-table.component';
-import { RoleEntityPermissionsListComponent } from '../role-entity-permissions-list/role-entity-permissions-list.component';
-import { RoleFileEntityPermissionsTreeComponent } from '../role-file-entity-permissions-tree/role-file-entity-permissions-tree.component';
 
 @Component({
     selector: 'app-role-info-dialog',
@@ -47,25 +37,30 @@ import { RoleFileEntityPermissionsTreeComponent } from '../role-file-entity-perm
         AppSvgIconComponent,
         ButtonComponent,
         PermissionsTableComponent,
-        RoleEntityPermissionsListComponent,
-        RoleFileEntityPermissionsTreeComponent,
         UserAvatarComponent,
         MatTooltip,
         RoleDisplayNamePipe,
     ],
-    providers: [PermissionExtensionRowsService],
+    providers: [PermissionExtensionRowsService, RoleAccessDraft, RoleAccessRowsLoader],
 })
 export class RoleInfoDialogComponent implements OnInit {
     private dialogRef = inject(DialogRef);
     private dialog = inject(Dialog);
     private destroyRef = inject(DestroyRef);
     private permissionsService = inject(PermissionsService);
-    private readonly entityPermissionsApi = inject(RoleEntityPermissionsApiService);
     /** Rows extensions (e.g. plugins) add; a built-in role shows the defaults each extension gives it. */
     protected readonly extensionRows = inject(PermissionExtensionRowsService);
+    /** What the role holds, as the editor computes it; read-only here. */
+    private readonly draft = inject(RoleAccessDraft);
+    /** Loads the role's items into the draft. */
+    private readonly rowsLoader = inject(RoleAccessRowsLoader);
 
     readonly role = inject<GetRoleResponse>(DIALOG_DATA);
     readonly catalog = computed<CatalogResponse | null>(() => this.permissionsService.catalog());
+
+    /** Whether the first rows and summaries of the role's items are loading; until they land the top cells are not
+     *  known, so the table waits. */
+    readonly entityRowsLoading = signal(false);
 
     /** A built-in role belongs to no organization: its items are those of the active one. */
     protected readonly entityOrgId: number | null = this.role.is_built_in
@@ -79,48 +74,11 @@ export class RoleInfoDialogComponent implements OnInit {
      *  the catalog comes from the account. Its extension rows show what the role holds, like any built-in role's. */
     private readonly isSuperadminRole = this.role.is_built_in && this.role.name === 'Superadmin';
 
-    readonly selectedPermissions = computed<Set<string>>(() => {
-        const catalog = this.permissionsService.catalog();
-        if (catalog && this.isSuperadminRole) {
-            const all = new Set<string>();
-            for (const rt of catalog.resource_types) {
-                for (const action of rt.applicable_actions) {
-                    all.add(`${rt.code}:${action}`);
-                }
-            }
-            return all;
-        }
-        return rolePermissionsToSet(this.role.permissions);
-    });
-
-    /** What the table shows as ticked: catalog permissions and extension cells together. */
-    readonly matrixSelection = computed<ReadonlySet<string>>(
-        () => new Set([...this.selectedPermissions(), ...this.extensionRows.selected()])
-    );
-
-    /** What the role holds on the items, loaded once. */
-    private readonly entityRows = signal<RoleEntityRows>(new Map());
-
-    /** By cell key: whether all, some or none of the items of a type hold the action. */
-    readonly resourceActionStates = computed<ReadonlyMap<string, ResourceActionState>>(() => {
+    /** What the table shows as ticked: the Default Actions and the extension cells together. */
+    readonly matrixSelection = computed<ReadonlySet<string>>(() => {
         const catalog = this.catalog();
-        return catalog ? entityActionStates(catalog, this.entityRows(), [], this.selectedPermissions()) : new Map();
+        return new Set([...(catalog ? defaultActionKeys(catalog, this.draft) : []), ...this.extensionRows.selected()]);
     });
-
-    /** "Apply Default Actions to new {items}" of a custom role; a built-in role has none (the column hides). */
-    readonly autoGrantNewEntities: ReadonlyMap<string, boolean> | null = this.role.is_built_in
-        ? null
-        : autoGrantOf(this.role);
-
-    protected readonly entityColumns = computed<ReadonlyMap<string, CatalogAction[]>>(() => {
-        const catalog = this.catalog();
-        return catalog ? entityActionColumns(catalog) : new Map();
-    });
-
-    protected readonly defaultActions = computed(() => defaultActionsByResource(this.selectedPermissions()));
-
-    protected readonly flatEntityKinds = FLAT_ENTITY_KINDS_OF_RESOURCE;
-    protected readonly filesResource: string = ResourceCode.Files;
 
     /** Extension rows that could not be loaded. */
     readonly extensionNotice = computed<string | null>(() => {
@@ -129,14 +87,12 @@ export class RoleInfoDialogComponent implements OnInit {
     });
 
     ngOnInit() {
-        this.permissionsService.loadCatalog().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        this.permissionsService
+            .loadCatalog()
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((catalog) => this.showRole(catalog));
         // No organization: a built-in role then shows its rows in every organization the actor can read.
         this.extensionRows.loadForRole(this.role.id);
-        if (this.showsItems) {
-            loadRoleEntityRows(this.entityPermissionsApi, this.role.id, this.entityOrgId ?? undefined)
-                .pipe(takeUntilDestroyed(this.destroyRef))
-                .subscribe((rows) => this.entityRows.set(rows));
-        }
     }
 
     /** Actor may duplicate this role if they can create roles in at least one org. */
@@ -171,5 +127,30 @@ export class RoleInfoDialogComponent implements OnInit {
 
     onClose(): void {
         this.dialogRef.close();
+    }
+
+    /** The draft holds the role as saved; the first rows and summaries of its items are loaded into it. A role shown
+     *  without items (a built-in role outside any organization) has no rule on one there: its top cells are its
+     *  Default Actions. */
+    private showRole(catalog: CatalogResponse): void {
+        this.draft.load(roleAccessResources(catalog), this.savedPermissions(catalog));
+        this.entityRowsLoading.set(true);
+        this.rowsLoader
+            .openRole(this.showsItems ? { roleId: this.role.id, orgId: this.entityOrgId } : null)
+            .pipe(
+                finalize(() => this.entityRowsLoading.set(false)),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe();
+    }
+
+    /** The role's Default Actions; the Superadmin role is shown with every catalog permission, since a superadmin's
+     *  authority over the catalog comes from the account. */
+    private savedPermissions(catalog: CatalogResponse): RolePermission[] {
+        if (!this.isSuperadminRole) return this.role.permissions;
+        return catalog.resource_types.map((resourceType) => ({
+            resource_type: resourceType.code,
+            actions: [...resourceType.applicable_actions],
+        }));
     }
 }

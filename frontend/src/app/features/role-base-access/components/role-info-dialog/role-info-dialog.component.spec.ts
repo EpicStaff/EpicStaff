@@ -1,6 +1,6 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActionCode, CatalogResourceType, CatalogResponse, GetRoleResponse, ResourceCode } from '@shared/models';
@@ -146,6 +146,43 @@ describe('RoleInfoDialogComponent with extension rows', () => {
         expect(element.querySelector('[data-resource-code="flows"]')).toBeNull();
         // Read-only: no bulk controls.
         expect(element.querySelector('[data-group-key="plugins"] .resource-row.bulk')).toBeNull();
+    });
+
+    it("shows a custom role's table only once the first loads of its items have answered", () => {
+        render({
+            ...MEMBER,
+            id: 9,
+            name: 'Forecasters',
+            is_built_in: false,
+            scope: 'org',
+            org_id: 1,
+            org: { id: 1, name: 'Org A' },
+        });
+        const loadingLine = (): Element | null => element.querySelector('[role="status"]');
+        expect(loadingLine()?.textContent).toContain('Loading items');
+        expect(element.querySelector('app-permissions-table')).toBeNull();
+
+        const http = TestBed.inject(HttpTestingController);
+        for (const request of http.match((candidate) => candidate.url.includes('/entity-permissions/'))) {
+            request.flush({
+                count: 0,
+                next: null,
+                previous: null,
+                results: [],
+                own_rule_summary: {
+                    rules: 0,
+                    rules_with_action: {},
+                    rules_without_action: {},
+                    has_items_without_rule: true,
+                },
+                more_matches: false,
+            });
+        }
+        fixture.detectChanges();
+
+        expect(loadingLine()).toBeNull();
+        expect(element.querySelector('app-permissions-table')).not.toBeNull();
+        http.verify();
     });
 
     it('shows the built-in Superadmin role with every catalog permission, but only the extension actions it holds', () => {

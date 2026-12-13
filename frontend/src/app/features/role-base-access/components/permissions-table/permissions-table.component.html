@@ -1,15 +1,33 @@
 <!-- Toolbar -->
 <div class="perm-toolbar">
-    <span class="perm-count">
-        Assigned Permissions:
-        <span class="count">({{ totalSelected() }})</span>
-    </span>
+    <div class="perm-summary">
+        <span class="perm-count">
+            Assigned Permissions:
+            <span class="count">({{ totalSelected() }})</span>
+        </span>
+        @if (!readonly() && globalPendingCount() > 0) {
+            <span class="related-pending">
+                <app-svg-icon
+                    icon="warning"
+                    size="12px"
+                />
+                Related permissions needed — {{ globalPendingCount() }} pending
+                <app-button
+                    type="secondary"
+                    mod="small"
+                    rightIcon="arrow-right"
+                    (click)="onShowNextPending()"
+                    >Show Next</app-button
+                >
+            </span>
+        }
+    </div>
     <div class="perm-actions">
         @if (!readonly()) {
             <button
                 class="action-item"
                 type="button"
-                (click)="selectAllClick.emit()"
+                (click)="selectAll()"
             >
                 <app-svg-icon
                     icon="checkbox-checked"
@@ -20,7 +38,7 @@
             <button
                 class="action-item"
                 type="button"
-                (click)="clearAllClick.emit()"
+                (click)="clearAll()"
             >
                 <app-svg-icon
                     icon="x"
@@ -56,29 +74,9 @@
                     {{ actionLabel(action) }}
                 </div>
             }
-            @if (autoGrantNewEntities() !== null) {
-                <div class="action-col">New items</div>
-            }
+            <!-- The reset column of every row below. -->
+            <div class="action-col"></div>
         </div>
-
-        @if (!readonly()) {
-            <!-- Out of the Tab order while it is folded away. -->
-            <div
-                class="related-banner top"
-                [class.is-open]="globalPendingCount() > 0"
-                [attr.inert]="globalPendingCount() === 0 ? '' : null"
-            >
-                <span class="text"> Related permissions needed — {{ globalPendingCount() }} pending </span>
-
-                <app-button
-                    type="secondary"
-                    mod="small"
-                    rightIcon="arrow-right"
-                    (click)="onShowNextPending()"
-                    >Show Next</app-button
-                >
-            </div>
-        }
 
         <!-- Groups -->
         <div class="scrollable">
@@ -128,67 +126,49 @@
                     >
                         <div class="group-content-inner">
                             @if (!readonly() && group.rows.length > 0) {
-                                <div class="resource-row bulk">
+                                <app-role-access-row
+                                    kind="default"
+                                    [cells]="groupBulkCells().get(group.key)!"
+                                    (cellToggle)="onGroupActionToggleClick(group, $event.action, $event.on)"
+                                >
                                     <app-checkbox
                                         #groupBox
+                                        rowSelect
                                         color="secondary"
                                         [ariaLabel]="'All ' + group.label + ' permissions'"
-                                        [checked]="groupCheckboxChecked(group)"
-                                        [indeterminate]="groupCheckboxIndeterminate(group)"
+                                        [checked]="groupSelectStates().get(group.key) === 'all'"
+                                        [indeterminate]="groupSelectStates().get(group.key) === 'some'"
                                         (changed)="onGroupBulkToggle(group, groupBox)"
                                     />
-                                    <div class="resource-info">
-                                        <span class="resource-name bulk">BULK SELECT</span>
-                                    </div>
-                                    @for (action of catalog().actions; track action.code) {
-                                        <div class="action-cell">
-                                            @if (hasGroupApplicableAction(group, action.code)) {
-                                                <app-checkbox
-                                                    #groupActionBox
-                                                    color="secondary"
-                                                    [ariaLabel]="actionLabel(action) + ' for all ' + group.label"
-                                                    [checked]="groupActionCheckboxChecked(group, action.code)"
-                                                    [indeterminate]="
-                                                        groupActionCheckboxIndeterminate(group, action.code)
-                                                    "
-                                                    (changed)="
-                                                        onGroupActionToggleClick(group, action.code, groupActionBox)
-                                                    "
-                                                />
-                                            } @else {
-                                                <span class="empty-cell">—</span>
-                                            }
-                                        </div>
-                                    }
-                                    @if (autoGrantNewEntities() !== null) {
-                                        <div class="action-cell"></div>
-                                    }
-                                </div>
+                                    <span class="resource-name bulk">BULK SELECT</span>
+                                </app-role-access-row>
                             }
 
                             @for (resource of group.rows; track resource.code) {
-                                <!-- Not a Tab stop: it takes the focus when its banner's Enable or Dismiss removes the banner. -->
-                                <div
+                                <!-- Not a Tab stop: it takes the focus when its warning's Enable or Dismiss removes the warning. -->
+                                <app-role-access-row
                                     #resourceRow
-                                    class="resource-row"
+                                    kind="resource"
                                     tabindex="-1"
                                     [attr.data-resource-code]="resource.code"
+                                    [cells]="resourceCells().get(resource.code)!"
+                                    [readonly]="readonly()"
+                                    (cellToggle)="onPermissionCellToggle(resource, $event.action, $event.on)"
                                 >
-                                    <div class="row-select">
-                                        @if (!readonly()) {
-                                            <app-checkbox
-                                                #resourceBox
-                                                color="secondary"
-                                                [ariaLabel]="'All ' + resource.label + ' permissions'"
-                                                [checked]="resourceCheckboxChecked(resource)"
-                                                [indeterminate]="resourceCheckboxIndeterminate(resource)"
-                                                (changed)="onResourceRowToggle(resource, resourceBox)"
-                                            />
-                                        }
-                                    </div>
+                                    @if (!readonly()) {
+                                        <app-checkbox
+                                            #resourceBox
+                                            rowSelect
+                                            color="secondary"
+                                            [ariaLabel]="'All ' + resource.label + ' permissions'"
+                                            [checked]="resourceSelectStates().get(resource.code) === 'all'"
+                                            [indeterminate]="resourceSelectStates().get(resource.code) === 'some'"
+                                            (changed)="onResourceRowToggle(resource, resourceBox)"
+                                        />
+                                    }
                                     <div class="resource-info">
                                         <span class="resource-name">
-                                            @if (resource.expandable && rowExpansion()) {
+                                            @if (resource.expandable && expandableRows()) {
                                                 <button
                                                     type="button"
                                                     class="expand-button"
@@ -216,83 +196,44 @@
                                             }
                                             {{ resource.label }}
                                         </span>
-                                        @if (resource.description) {
+                                        @if (recommendationFor(resource.code); as recommendation) {
+                                            @let warning = relatedWarningText(recommendation.missingKeys);
+                                            @let warningId = relatedWarningId(resource.code);
+                                            <span class="related-warning">
+                                                <app-svg-icon
+                                                    icon="warning"
+                                                    size="12px"
+                                                    class="icon"
+                                                />
+                                                <span
+                                                    class="related-warning-text"
+                                                    appTooltipOnOverflow
+                                                    [id]="warningId"
+                                                    [matTooltip]="warning"
+                                                    >{{ warning }}</span
+                                                >
+                                                <button
+                                                    type="button"
+                                                    class="text-button"
+                                                    [attr.aria-describedby]="warningId"
+                                                    (click)="onEnableResourceRecommended(resource.code)"
+                                                >
+                                                    Enable
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    class="text-button"
+                                                    [attr.aria-describedby]="warningId"
+                                                    (click)="onDismissResourceRecommended(resource.code)"
+                                                >
+                                                    Dismiss
+                                                </button>
+                                            </span>
+                                        } @else if (resource.description) {
                                             <span class="resource-desc">{{ resource.description }}</span>
                                         }
                                     </div>
-                                    @for (action of catalog().actions; track action.code) {
-                                        <!-- The description also shows while the cell's checkbox has the keyboard focus. -->
-                                        <div
-                                            #cellTooltipRef="matTooltip"
-                                            class="action-cell"
-                                            [matTooltip]="cellTooltip(resource, action.code)"
-                                            matTooltipPosition="above"
-                                            (focusin)="cellTooltipRef.show()"
-                                            (focusout)="cellTooltipRef.hide()"
-                                        >
-                                            @if (isApplicable(resource, action)) {
-                                                @if (!readonly() || isCellOn(resource.code, action.code)) {
-                                                    <app-checkbox
-                                                        #cellBox
-                                                        [class.recommended]="isRecommended(resource.code, action.code)"
-                                                        [attr.data-test]="
-                                                            'role-permission-' + resource.code + '-' + action.code
-                                                        "
-                                                        color="secondary"
-                                                        [ariaLabel]="cellAriaLabel(resource, action.code)"
-                                                        [checked]="isCellTicked(resource.code, action.code)"
-                                                        [indeterminate]="
-                                                            isCellIndeterminate(resource.code, action.code)
-                                                        "
-                                                        [disabled]="isCellDisabled(resource.code, action.code)"
-                                                        (changed)="
-                                                            onPermissionCellToggle(resource, action.code, cellBox)
-                                                        "
-                                                    />
-                                                }
-                                            } @else {
-                                                <span class="empty-cell">—</span>
-                                            }
-                                        </div>
-                                    }
-                                    @if (autoGrantNewEntities() !== null) {
-                                        <div class="action-cell auto-grant-cell">
-                                            @if (resource.supportsAutoGrant) {
-                                                @if (readonly()) {
-                                                    <!-- A Tab stop: the tooltip, which explains the setting, describes it. -->
-                                                    <span
-                                                        class="auto-grant-state"
-                                                        tabindex="0"
-                                                        [attr.aria-label]="
-                                                            autoGrantLabel(resource) +
-                                                            (isAutoGrantOn(resource.code) ? ': on' : ': off')
-                                                        "
-                                                        [matTooltip]="autoGrantExplanation(resource)"
-                                                        >{{ isAutoGrantOn(resource.code) ? 'On' : 'Off' }}</span
-                                                    >
-                                                } @else {
-                                                    <!-- The explanation also shows while the checkbox has the keyboard focus. -->
-                                                    <div
-                                                        #autoGrantTooltip="matTooltip"
-                                                        class="auto-grant-control"
-                                                        [matTooltip]="autoGrantExplanation(resource)"
-                                                        matTooltipPosition="above"
-                                                        (focusin)="autoGrantTooltip.show()"
-                                                        (focusout)="autoGrantTooltip.hide()"
-                                                    >
-                                                        <app-checkbox
-                                                            color="secondary"
-                                                            [ariaLabel]="autoGrantLabel(resource)"
-                                                            [checked]="isAutoGrantOn(resource.code)"
-                                                            [disabled]="autoGrantNewEntitiesDisabled()"
-                                                            (changed)="onAutoGrantToggle(resource, $event)"
-                                                        />
-                                                    </div>
-                                                }
-                                            }
-                                        </div>
-                                    }
-                                </div>
+                                </app-role-access-row>
 
                                 @if (rowErrors().get(resource.code); as error) {
                                     <p
@@ -303,52 +244,32 @@
                                     </p>
                                 }
 
-                                @if (!readonly()) {
-                                    @let rec = recommendationFor(resource.code);
-                                    <div
-                                        class="related-banner"
-                                        [class.is-open]="!!rec"
-                                    >
-                                        @if (rec) {
-                                            <app-svg-icon
-                                                icon="warning"
-                                                size="12px"
-                                                class="icon"
-                                            />
-                                            <span class="text">
-                                                This also needs
-                                                @for (k of rec.missingKeys; track k; let last = $last) {
-                                                    <span class="missing-permission">{{ keyLabel(k) }}</span>
-                                                    @if (!last) {
-                                                        ,
-                                                    }
-                                                }
-                                                to work correctly.
-                                            </span>
-
-                                            <app-button
-                                                type="secondary"
-                                                mod="small"
-                                                (click)="onEnableResourceRecommended(resource.code)"
-                                                >Enable</app-button
-                                            >
-
-                                            <app-button
-                                                type="secondary"
-                                                mod="small"
-                                                (click)="onDismissResourceRecommended(resource.code)"
-                                                >Dismiss</app-button
-                                            >
-                                        }
-                                    </div>
-                                }
-
-                                @if (isExpanded(resource.code) && rowExpansion(); as expansion) {
+                                <!-- A type's expansion: its toolbar, its Default Actions, then its items (a list, or the
+                                     tree of files). -->
+                                @if (isExpanded(resource.code) && expandableRows()) {
                                     <div class="row-expansion">
-                                        <ng-container
-                                            [ngTemplateOutlet]="expansion"
-                                            [ngTemplateOutletContext]="{ $implicit: resource }"
-                                        />
+                                        @if (flatEntityKinds.get(resource.code); as kinds) {
+                                            <app-role-entity-permissions-list
+                                                [entityKinds]="kinds"
+                                                [actions]="resource.entityActions"
+                                                [readonly]="readonly()"
+                                            >
+                                                <ng-container
+                                                    [ngTemplateOutlet]="defaultActionsRow"
+                                                    [ngTemplateOutletContext]="{ $implicit: resource }"
+                                                />
+                                            </app-role-entity-permissions-list>
+                                        } @else if (resource.code === filesResource) {
+                                            <app-role-file-entity-permissions-tree
+                                                [actions]="resource.entityActions"
+                                                [readonly]="readonly()"
+                                            >
+                                                <ng-container
+                                                    [ngTemplateOutlet]="defaultActionsRow"
+                                                    [ngTemplateOutletContext]="{ $implicit: resource }"
+                                                />
+                                            </app-role-file-entity-permissions-tree>
+                                        }
                                     </div>
                                 }
                             }
@@ -359,3 +280,45 @@
         </div>
     </div>
 </div>
+
+<!-- What a new item of the type gets: the first row of the type's expansion, under its toolbar (projected into the
+     list or the tree). -->
+<ng-template
+    #defaultActionsRow
+    let-resource
+>
+    <app-role-access-row
+        class="default-actions-row"
+        kind="default"
+        [cells]="defaultActionsCells().get(resource.code)!"
+        [readonly]="readonly()"
+        (cellToggle)="onDefaultActionToggle(resource, $event.action, $event.on)"
+    >
+        <span class="resource-name bulk">Default Actions</span>
+        <app-help-tooltip
+            size="14px"
+            ariaLabel="Default Actions help"
+            [text]="defaultActionsHelp(resource)"
+        />
+        @if (resource.supportsAutoGrant) {
+            <span class="apply-to-new-items">
+                <!-- The switch's visible label: a click on it toggles the switch, as a label's would. The switch is
+                     named by the same words, so its name matches what is seen. -->
+                <span
+                    class="resource-name bulk switch-label"
+                    [class.switch-label--disabled]="readonly() || autoGrantNewEntitiesDisabled()"
+                    (click)="applyToNewItemsSwitch.onToggle()"
+                    >{{ applyToNewItemsLabel(resource) }}</span
+                >
+                <app-toggle-switch
+                    #applyToNewItemsSwitch
+                    [ariaLabel]="applyToNewItemsLabel(resource)"
+                    [tooltip]="applyToNewItemsHover(resource)"
+                    [checked]="draft.applyToNewItems(resource.code)"
+                    [disabled]="readonly() || autoGrantNewEntitiesDisabled()"
+                    (checkedChange)="draft.setApplyToNewItems(resource.code, $event)"
+                />
+            </span>
+        }
+    </app-role-access-row>
+</ng-template>

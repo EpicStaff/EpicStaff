@@ -9,9 +9,9 @@ import {
     CatalogResponse,
     EntityKind,
     GetRoleResponse,
+    OwnRuleSummary,
     ResourceCode,
     RoleEntityPermissionRow,
-    RoleFileEntityPermissionRow,
 } from '@shared/models';
 import {
     ROLE_PERMISSION_EXTENSIONS,
@@ -339,8 +339,8 @@ describe('CreateRoleDialogComponent with extension rows', () => {
 
         clickPrimary();
 
-        // An update of the role already created, not a second POST.
-        expect(flushRoleSave('PATCH')).toEqual({ name: 'Forecasters', description: null, permissions: [] });
+        // An update of the role already created, not a second POST; its access did not change, so none is sent.
+        expect(flushRoleSave('PATCH')).toEqual({ name: 'Forecasters', description: null });
         expect(extension.saveRole).toHaveBeenCalledTimes(2);
         expect(extension.saveRole).toHaveBeenLastCalledWith(7, [
             { code: WEATHER_ROW.code, actions: [ActionCode.Read] },
@@ -445,7 +445,12 @@ describe('CreateRoleDialogComponent with extension rows', () => {
 const ITEMS_URL = `${ROLES_URL}7/entity-permissions/`;
 const FLAT_KINDS: EntityKind[] = ['flow', 'agent', 'python_tool', 'mcp_tool', 'knowledge_source', 'secret'];
 
-function catalogType(code: ResourceCode, label: string, actions: ActionCode[]): CatalogResourceType {
+function catalogType(
+    code: ResourceCode,
+    label: string,
+    actions: ActionCode[],
+    recommendedWith: Partial<CatalogResourceType['recommended_with']> = {}
+): CatalogResourceType {
     return {
         code,
         label,
@@ -462,11 +467,13 @@ function catalogType(code: ResourceCode, label: string, actions: ActionCode[]): 
             [ActionCode.Export]: [],
             [ActionCode.Use]: [],
             [ActionCode.List]: [],
+            ...recommendedWith,
         },
     };
 }
 
-/** Columns View, Edit, Export; flows and files have rules on single items. */
+/** Columns View, Edit, Export, Create; flows and files have rules on single items. Exporting flows needs View on
+ *  files, so ticking Export on flows raises a related-permission warning. */
 const RULES_CATALOG: CatalogResponse = {
     actions: [
         { code: ActionCode.Read, label: 'View', bit: 1 },
@@ -475,10 +482,15 @@ const RULES_CATALOG: CatalogResponse = {
         { code: ActionCode.Create, label: 'Create', bit: 2 },
     ],
     resource_types: [
-        catalogType(ResourceCode.Flows, 'Flows', [ActionCode.Read, ActionCode.Update, ActionCode.Export]),
+        catalogType(ResourceCode.Flows, 'Flows', [ActionCode.Read, ActionCode.Update, ActionCode.Export], {
+            [ActionCode.Export]: [{ resource_type: ResourceCode.Files, action: ActionCode.Read }],
+        }),
         catalogType(ResourceCode.Files, 'Files', [ActionCode.Read, ActionCode.Update, ActionCode.Create]),
     ],
 };
+
+/** The group of both types, as its header boxes name it. */
+const GROUP_LABEL = 'Organization Resources';
 
 function flowRow(
     entityId: number,
@@ -495,24 +507,33 @@ function flowRow(
     };
 }
 
-/** Billing holds Edit by its own rule, Payroll follows the Default Actions (View), Reports holds View by its own. */
+/** Billing holds Edit by its own rule; Payroll follows the Default Actions (View). */
 const FLOWS: RoleEntityPermissionRow[] = [
     flowRow(1, 'Billing', 'own', [ActionCode.Read, ActionCode.Update]),
     flowRow(2, 'Payroll', 'default_actions', [ActionCode.Read]),
-    flowRow(3, 'Reports', 'own', [ActionCode.Read]),
 ];
 
-const HR_FOLDER: RoleFileEntityPermissionRow = {
-    entity_id: 50,
-    name: 'hr',
-    source: 'default_actions',
-    actions: [],
-    editable_actions: [ActionCode.Read, ActionCode.Update],
-    path: 'hr/',
-    item_type: 'folder',
-    inherited_from: null,
-    items_inside_differ: true,
-    own_rules_inside: 1,
+/** Billing is the one own rule of the flows. */
+const FLOWS_SUMMARY: OwnRuleSummary = {
+    rules: 1,
+    rules_with_action: { [ActionCode.Read]: 1, [ActionCode.Update]: 1 },
+    rules_without_action: { [ActionCode.Export]: 1 },
+    has_items_without_rule: true,
+};
+
+/** One own rule of files, deep inside a folder that is not loaded: View only. */
+const FILES_SUMMARY: OwnRuleSummary = {
+    rules: 1,
+    rules_with_action: { [ActionCode.Read]: 1 },
+    rules_without_action: { [ActionCode.Update]: 1, [ActionCode.Create]: 1 },
+    has_items_without_rule: true,
+};
+
+const NO_RULES: OwnRuleSummary = {
+    rules: 0,
+    rules_with_action: {},
+    rules_without_action: {},
+    has_items_without_rule: true,
 };
 
 describe('CreateRoleDialogComponent rules on single items', () => {
@@ -561,29 +582,71 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         fixture.detectChanges();
     }
 
-    /** Answers the one load of the role's items: every flat kind (flows given), and the files root. */
-    function answerItemLoad(flows: RoleEntityPermissionRow[] = FLOWS, files: RoleFileEntityPermissionRow[] = []): void {
+    /** Answers the one load of the role's items: the first page of every flat kind (flows given), and the files root,
+     *  each with the summary of the whole kind. `failedKind` answers with a server error instead. */
+    function answerItemLoad(failedKind: EntityKind | null = null): void {
         for (const kind of FLAT_KINDS) {
-            const request = http.expectOne(
-                (candidate) => candidate.url === ITEMS_URL && candidate.params.get('entity_kind') === kind
-            );
-            expect(request.request.params.get('page_size')).toBe('200');
-            request.flush({ count: 0, next: null, previous: null, results: kind === 'flow' ? flows : [] });
+            const request = expectFirstPage(kind);
+            if (kind === failedKind) {
+                request.flush('Server error', { status: 500, statusText: 'Server Error' });
+                continue;
+            }
+            request.flush({
+                count: kind === 'flow' ? FLOWS.length : 0,
+                next: null,
+                previous: null,
+                results: kind === 'flow' ? FLOWS : [],
+                own_rule_summary: kind === 'flow' ? FLOWS_SUMMARY : NO_RULES,
+            });
         }
-        http.expectOne((candidate) => candidate.url === `${ITEMS_URL}files/`).flush({ results: files });
+        http.expectOne((candidate) => candidate.url === `${ITEMS_URL}files/`).flush({
+            results: [],
+            own_rule_summary: FILES_SUMMARY,
+            more_matches: false,
+        });
         settle();
     }
 
-    function renderEditing(files: RoleFileEntityPermissionRow[] = []): void {
-        render({ role: EDITED_ROLE });
-        answerItemLoad(FLOWS, files);
+    /** The first page of a kind: the one request the dialog's opening load and the type's list share. */
+    function expectFirstPage(kind: EntityKind): TestRequest {
+        const request = http.expectOne(
+            (candidate) => candidate.url === ITEMS_URL && candidate.params.get('entity_kind') === kind
+        );
+        const params = Object.fromEntries(
+            request.request.params.keys().map((key) => [key, request.request.params.get(key)])
+        );
+        expect(params).toEqual({ entity_kind: kind, page: '1', page_size: '50' });
+        return request;
     }
 
-    /** View, Edit, Export of a row. */
+    function renderEditing(data: CreateRoleDialogData = { role: EDITED_ROLE }): void {
+        render(data);
+        answerItemLoad();
+    }
+
+    /** View, Edit, Export, Create of a type's row. */
     function cellBox(code: string, column: number): HTMLInputElement {
         return element
             .querySelectorAll<HTMLElement>(`[data-resource-code="${code}"] .action-cell`)
             [column].querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    }
+
+    function labelledBox(label: string): HTMLInputElement {
+        return element.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    }
+
+    function tableButton(text: string): HTMLButtonElement {
+        return Array.from(element.querySelectorAll<HTMLButtonElement>('app-permissions-table button')).find(
+            (button) => button.textContent?.trim() === text
+        )!;
+    }
+
+    /** Opens the flows' rules on single items; their first page is the one the dialog loaded, so none is asked. */
+    function openFlowItems(): void {
+        element
+            .querySelector<HTMLButtonElement>(`[data-resource-code="${ResourceCode.Flows}"] .expand-button`)!
+            .click();
+        settle();
     }
 
     function primaryButton(): HTMLButtonElement {
@@ -627,8 +690,8 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         vi.unstubAllGlobals();
     });
 
-    it('shows per type whether all, some or none of the items hold an action, files by the folders inside', () => {
-        renderEditing([HR_FOLDER]);
+    it('shows per type whether all, some or none of the items hold an action, from the loaded rows and the summary of the rest', () => {
+        renderEditing();
 
         const flowCells = [0, 1, 2].map((column) => cellBox(ResourceCode.Flows, column));
         expect(flowCells.map((box) => [box.checked, box.indeterminate])).toEqual([
@@ -636,96 +699,161 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             [false, true],
             [false, false],
         ]);
-        expect(cellBox(ResourceCode.Files, 0).indeterminate).toBe(true);
+        const filesView = cellBox(ResourceCode.Files, 0);
+        expect([filesView.checked, filesView.indeterminate]).toEqual([false, true]);
     });
 
     const EVERY_FLOW_ACTION = { entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Update, ActionCode.Export] };
-    const EVERY_FILE_ACTION = {
-        entity_kind: 'file',
-        actions: [ActionCode.Read, ActionCode.Update, ActionCode.Create],
-    };
+    // A folder keeps Create when View is taken off it (a drop box).
+    const EVERY_FILE_ACTION_BUT_CREATE = { entity_kind: 'file', actions: [ActionCode.Read, ActionCode.Update] };
 
     it.each([
-        { unticked: 'the Edit cell', box: 1, removed: [{ entity_kind: 'flow', actions: [ActionCode.Update] }] },
         {
-            unticked: 'the View cell',
-            box: 0,
-            removed: [{ entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Update] }],
+            click: 'the View cell (every flow holds it)',
+            box: () => cellBox(ResourceCode.Flows, 0),
+            give: undefined,
+            remove: [EVERY_FLOW_ACTION],
         },
-        { unticked: 'the Flows row', box: 'All Flows permissions', removed: [EVERY_FLOW_ACTION] },
         {
-            unticked: 'the group',
-            box: 'All Organization Resources permissions',
-            removed: [EVERY_FLOW_ACTION, EVERY_FILE_ACTION],
+            click: 'the Edit cell (some flows hold it)',
+            box: () => cellBox(ResourceCode.Flows, 1),
+            give: [{ entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Update] }],
+            remove: undefined,
         },
-        { unticked: 'Clear all', box: null, removed: [EVERY_FLOW_ACTION, EVERY_FILE_ACTION] },
+        {
+            click: 'the Export cell (no flow holds it)',
+            box: () => cellBox(ResourceCode.Flows, 2),
+            give: [{ entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Export] }],
+            remove: undefined,
+        },
+        {
+            click: 'the Flows row box',
+            box: () => labelledBox('All Flows permissions'),
+            give: undefined,
+            remove: [EVERY_FLOW_ACTION],
+        },
+        {
+            click: 'the group box',
+            box: () => labelledBox(`All ${GROUP_LABEL} permissions`),
+            give: undefined,
+            remove: [EVERY_FLOW_ACTION, EVERY_FILE_ACTION_BUT_CREATE],
+        },
+        {
+            click: 'the group BULK SELECT box of Edit',
+            box: () => labelledBox(`Edit for all ${GROUP_LABEL}`),
+            give: [
+                { entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Update] },
+                { entity_kind: 'file', actions: [ActionCode.Read, ActionCode.Update] },
+            ],
+            remove: undefined,
+        },
+        {
+            click: 'Clear all',
+            box: () => tableButton('Clear all'),
+            give: undefined,
+            remove: [EVERY_FLOW_ACTION, EVERY_FILE_ACTION_BUT_CREATE],
+        },
+        {
+            click: 'Select all',
+            box: () => tableButton('Select all'),
+            give: [
+                { entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Update, ActionCode.Export] },
+                { entity_kind: 'file', actions: [ActionCode.Create, ActionCode.Read, ActionCode.Update] },
+            ],
+            remove: undefined,
+        },
     ])(
-        'unticking $unticked takes the actions off every item: off the loaded ones at once, off all on save',
-        ({ box, removed }) => {
+        'saves a click on $click as a top click: on every item of the type, not item by item',
+        ({ box, give, remove }) => {
             renderEditing();
 
-            if (typeof box === 'number') cellBox(ResourceCode.Flows, box).click();
-            else if (box) element.querySelector<HTMLInputElement>(`input[aria-label="${box}"]`)!.click();
-            else
-                Array.from(element.querySelectorAll<HTMLButtonElement>('app-permissions-table button'))
-                    .find((button) => button.textContent?.trim() === 'Clear all')!
-                    .click();
+            box().click();
             settle();
-
-            // Billing's own Edit is gone from the list: no flow holds Edit any more.
-            const edit = cellBox(ResourceCode.Flows, 1);
-            expect([edit.checked, edit.indeterminate]).toEqual([false, false]);
             clickPrimary();
+
             const body = expectDryRun().request.body;
-            expect(body.remove_actions_everywhere).toEqual(removed);
-            // The loaded items' rules lose only what the removal takes, so they are not named one by one.
-            expect(body.entity_permission_changes).toBeUndefined();
+            expect({
+                give: body.give_actions_everywhere,
+                remove: body.remove_actions_everywhere,
+                items: body.entity_permission_changes,
+            }).toEqual({ give, remove, items: undefined });
         }
     );
 
-    it('ticking an action again after unticking it everywhere calls the removal off and only adds it to the Default Actions', () => {
+    it('lets the last top click on an action win: View off everywhere, then on again, gives View back and keeps the rest off', () => {
         renderEditing();
 
-        cellBox(ResourceCode.Flows, 1).click();
+        cellBox(ResourceCode.Flows, 0).click();
         settle();
-        cellBox(ResourceCode.Flows, 1).click();
+        cellBox(ResourceCode.Flows, 0).click();
         settle();
-
-        // Billing holds Edit again; Reports keeps its own rule without it.
-        expect(cellBox(ResourceCode.Flows, 1).indeterminate).toBe(true);
         clickPrimary();
+
         expect(expectDryRun().request.body).toEqual({
             name: 'Forecasters',
             description: null,
-            permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read, ActionCode.Update] }],
+            give_actions_everywhere: [{ entity_kind: 'flow', actions: [ActionCode.Read] }],
+            remove_actions_everywhere: [{ entity_kind: 'flow', actions: [ActionCode.Update, ActionCode.Export] }],
         });
     });
 
-    it('unticking View on files keeps Create, which a folder holds without View (a drop box)', () => {
-        const filesDefaults = [ActionCode.Read, ActionCode.Update, ActionCode.Create];
-        render({
+    it('takes every action but Create off every file when View is unticked on files, and empties their Default Actions', () => {
+        renderEditing({
             role: role({
                 permissions: [
                     { resource_type: ResourceCode.Flows, actions: [ActionCode.Read] },
-                    { resource_type: ResourceCode.Files, actions: filesDefaults },
+                    {
+                        resource_type: ResourceCode.Files,
+                        actions: [ActionCode.Read, ActionCode.Update, ActionCode.Create],
+                    },
                 ],
             }),
         });
-        answerItemLoad();
 
         cellBox(ResourceCode.Files, 0).click();
         settle();
         clickPrimary();
 
         const body = expectDryRun().request.body;
-        expect(body.remove_actions_everywhere).toEqual([
-            { entity_kind: 'file', actions: [ActionCode.Read, ActionCode.Update] },
-        ]);
-        expect(body.permissions).toContainEqual({ resource_type: ResourceCode.Files, actions: [ActionCode.Create] });
+        expect(body.remove_actions_everywhere).toEqual([EVERY_FILE_ACTION_BUT_CREATE]);
+        expect(body.permissions).toContainEqual({ resource_type: ResourceCode.Files, actions: [] });
+    });
+
+    it('inserts no element between the rows when a box is ticked, also when the tick raises a related-permission warning', () => {
+        renderEditing();
+        openFlowItems();
+        /** Every element at the level of the rows, and what sits around the table. */
+        const rowLevel = (): Element[] => {
+            const containers = new Set<Element>([element.querySelector('.content')!]);
+            element.querySelectorAll('app-role-access-row').forEach((row) => containers.add(row.parentElement!));
+            return [...containers].flatMap((container) => Array.from(container.children));
+        };
+        const flowsRowText = (): string =>
+            (element.querySelector(`[data-resource-code="${ResourceCode.Flows}"]`)?.textContent ?? '').replace(
+                /\s+/g,
+                ' '
+            );
+        const before = rowLevel();
+        expect(before.some((found) => found.matches('app-role-access-row.default-actions-row'))).toBe(true);
+        expect(flowsRowText()).not.toContain('Also needs');
+
+        // Export on flows needs View on files: the first tick raises the warning, the rest keep it.
+        for (const label of ['Flows: Export', 'Flows Default Actions: Edit', 'Payroll: Export']) {
+            labelledBox(label).click();
+            settle();
+
+            const after = rowLevel();
+            expect({
+                label,
+                count: after.length,
+                same: after.every((found, index) => found === before[index]),
+                warningInFlowsRow: flowsRowText().includes('Also needs Files: View'),
+            }).toEqual({ label, count: before.length, same: true, warningInFlowsRow: true });
+        }
     });
 
     describe('saving', () => {
-        /** Ticks Export for every flow (Default Actions), then saves. */
+        /** Ticks Export for every flow (Default Actions and every item), then saves. */
         function changeAndSave(): void {
             renderEditing();
             cellBox(ResourceCode.Flows, 2).click();
@@ -733,9 +861,26 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             clickPrimary();
         }
 
-        it('shows the dry run summary and saves after the confirm', () => {
+        const EXPORT_EVERYWHERE = {
+            name: 'Forecasters',
+            description: null,
+            permissions: [
+                {
+                    resource_type: ResourceCode.Flows,
+                    actions: [ActionCode.Read, ActionCode.Export],
+                    auto_grant_new_entities: true,
+                },
+            ],
+            give_actions_everywhere: [{ entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Export] }],
+            // The Default Actions changed: existing items keep their actions (the row is for new items only).
+            keep_existing_item_actions: true,
+        };
+
+        it("sends the draft's changes once: the dry run shows its summary, the confirmed save sends the same body", () => {
             changeAndSave();
-            expectDryRun().flush({ changed: true, summary: ['Export will be given to 3 flows'] });
+            const dryRun = expectDryRun();
+            expect(dryRun.request.body).toEqual(EXPORT_EVERYWHERE);
+            dryRun.flush({ changed: true, summary: ['Export will be given to 3 flows'] });
             settle();
 
             expect(document.querySelector('app-role-permissions-save-summary-dialog li')?.textContent?.trim()).toBe(
@@ -744,9 +889,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             summaryButton('Save')!.click();
             settle();
             const save = expectSave();
-            expect(save.request.body.permissions).toEqual([
-                { resource_type: ResourceCode.Flows, actions: [ActionCode.Read, ActionCode.Export] },
-            ]);
+            expect(save.request.body).toEqual(EXPORT_EVERYWHERE);
             save.flush(EDITED_ROLE);
             settle();
 
@@ -836,21 +979,45 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         });
     });
 
-    it("sends the change made in a type's list of items", () => {
-        renderEditing();
-        element
-            .querySelector<HTMLButtonElement>(`[data-resource-code="${ResourceCode.Flows}"] .expand-button`)!
-            .click();
+    it('shows a type whose items failed to load as "some" everywhere, and its list says so with Retry, which loads them', () => {
+        render({ role: EDITED_ROLE });
+        answerItemLoad('flow');
+
+        const flowCells = [0, 1, 2].map((column) => cellBox(ResourceCode.Flows, column));
+        expect(flowCells.map((box) => [box.checked, box.indeterminate])).toEqual([
+            [false, true],
+            [false, true],
+            [false, true],
+        ]);
+
+        openFlowItems();
+        expectFirstPage('flow').flush('Server error', { status: 500, statusText: 'Server Error' });
         settle();
-        http.expectOne(
-            (candidate) =>
-                candidate.url === ITEMS_URL &&
-                candidate.params.get('entity_kind') === 'flow' &&
-                candidate.params.get('page') === '1'
-        ).flush({ count: 3, next: null, previous: null, results: FLOWS });
+        const retry = Array.from(element.querySelectorAll<HTMLButtonElement>('[role="alert"] button')).find(
+            (button) => button.textContent?.trim() === 'Retry'
+        );
+        expect(retry).toBeDefined();
+
+        retry!.click();
+        settle();
+        expectFirstPage('flow').flush({
+            count: FLOWS.length,
+            next: null,
+            previous: null,
+            results: FLOWS,
+            own_rule_summary: FLOWS_SUMMARY,
+        });
         settle();
 
-        element.querySelector<HTMLInputElement>('input[aria-label="Payroll: Edit"]')!.click();
+        expect(labelledBox('Payroll: View')).not.toBeNull();
+        expect(element.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it("sends the change made in a type's list of items", () => {
+        renderEditing();
+        openFlowItems();
+
+        labelledBox('Payroll: Edit').click();
         settle();
         clickPrimary();
 
@@ -862,7 +1029,12 @@ describe('CreateRoleDialogComponent rules on single items', () => {
     it('creates the role with its new-items setting in one request, then edits it with its items loaded', () => {
         render({ preselectedOrgId: ORG_A.id });
         fixture.componentInstance.form.controls.name.setValue('Forecasters');
-        element.querySelector<HTMLInputElement>('input[aria-label="Apply Default Actions to new flows"]')!.click();
+        // The Default Actions row, with its switch, is there before the role is saved.
+        element
+            .querySelector<HTMLButtonElement>(`[data-resource-code="${ResourceCode.Flows}"] .expand-button`)!
+            .click();
+        settle();
+        labelledBox('Apply to new flows').click();
         settle();
 
         clickPrimary();
@@ -872,6 +1044,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             name: 'Forecasters',
             description: null,
             permissions: [{ resource_type: ResourceCode.Flows, actions: [], auto_grant_new_entities: false }],
+            keep_existing_item_actions: true,
         });
         create.flush(role({ permissions: [] }));
         settle();
