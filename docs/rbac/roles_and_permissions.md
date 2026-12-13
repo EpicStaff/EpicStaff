@@ -503,8 +503,11 @@ Every action needs `read` next to it: `["update"]` alone is refused
 with a field error on `permissions`.
 
 An entry may also carry `auto_grant_new_entities` (boolean) and the
-body may carry `entity_permission_changes`; both are described under
-`PATCH` below.
+body may carry `entity_permission_changes`, `give_actions_everywhere`
+and `remove_actions_everywhere`; all are described under `PATCH` below.
+`permissions` are the new role's Default Actions: by themselves they
+give the role nothing on the items that already exist. Send
+`give_actions_everywhere` with them to cover the existing items.
 
 **Response 201:** the created role, same shape as a list element.
 
@@ -515,12 +518,35 @@ body may carry `entity_permission_changes`; both are described under
 
 ## `PATCH /api/admin/roles/{id}/`
 
-Edit a custom role's `name`, `description`, `permissions` and/or
-`entity_permission_changes` — any subset; omitted fields are left
+Edit a custom role's `name`, `description`, `permissions`,
+`entity_permission_changes`, `give_actions_everywhere` and/or
+`remove_actions_everywhere` — any subset; omitted fields are left
 untouched. Sending `permissions` is a **full replacement** of the
 role's Default Actions, not a merge: a resource type left out keeps
-no actions. The role's own rules on single items are not touched by
-`permissions`.
+no actions.
+
+**`permissions` changes no existing item.** The Default Actions are
+what a new item gets. An item that had no rule of its own keeps the
+actions it had, through a rule the save writes; a rule is stored only
+where an item's actions differ from the Default Actions. A caller
+that wants every existing item changed sends
+`give_actions_everywhere` or `remove_actions_everywhere` as well.
+
+**Removing a Default Action needs `keep_existing_item_actions`.** When
+`permissions` removes an action from `flows`, `agents`, `tools`,
+`knowledge_sources`, `secrets` or `files`, the body must say what
+happens to the existing items: `"keep_existing_item_actions": true`
+keeps the action on them (each gets a rule of its own), `false` removes
+it from them too. Without the key the save answers `400` on
+`permissions`: "Removing a Default Action needs
+keep_existing_item_actions: true keeps the action on existing items,
+false removes it from them too." The key is not needed when the same
+body removes those actions with `remove_actions_everywhere` for every
+kind of the type, when `permissions` only adds actions, or on `POST`.
+In earlier releases a `permissions` change reached every item: a script
+that removes an action must now add the key (`false` for the old
+result). See
+[adr/0015-default-actions-changes-keep-existing-items.md](adr/0015-default-actions-changes-keep-existing-items.md).
 
 ```json
 {
@@ -531,7 +557,9 @@ no actions. The role's own rules on single items are not touched by
     { "entity_kind": "flow", "entity_id": 12, "actions": ["read", "update"] },
     { "entity_kind": "flow", "entity_id": 15, "actions": [] },
     { "entity_kind": "flow", "entity_id": 18, "actions": null }
-  ]
+  ],
+  "give_actions_everywhere": [{ "entity_kind": "agent", "actions": ["read", "export"] }],
+  "remove_actions_everywhere": [{ "entity_kind": "flow", "actions": ["export"] }]
 }
 ```
 
@@ -552,23 +580,46 @@ no actions. The role's own rules on single items are not touched by
   an item is read only then; the rule stays when the creator leaves or
   changes role, and setting the value back to `true` removes no rule.
 - `entity_permission_changes` — sets or removes the role's own rule on
-  single items, and touches only the items it lists. `actions` is the
+  single items. It decides only the items it lists and what sits inside
+  a listed folder (a rule inside that now equals the folder is removed).
+  `actions` is the
   whole rule: `[]` is a rule with no actions (the item is hidden from
-  the role), `null` removes the rule so the item follows the Default
-  Actions again. Every action needs `read` next to it, except `create`
-  alone on a folder. `create` can be held by a rule on a folder only.
-  An item is listed at most once.
+  the role), `null` resets the item to the Default Actions as they are
+  after the save (a file or folder: to what it inherits). Every action
+  needs `read` next to it, except `create` alone on a folder. `create`
+  can be held by a rule on a folder only. An item is listed at most
+  once. A rule whose actions equal the Default Actions is not stored.
+  On a folder, `include_inside: true` also resets every rule inside it,
+  hidden ones included, with `actions: null` or with an action list (the
+  folder then gets those actions and everything stored inside follows
+  it, items in the recycle bin that would be restored into the folder
+  included).
+- `give_actions_everywhere` — per `entity_kind`, the actions to give to
+  every stored item of the kind, items hidden from the caller and items
+  in the recycle bin included. An action an item cannot hold is skipped
+  for that item (`create` reaches folders only). The list itself must
+  hold `read` whenever it holds another action (for files, `create`
+  alone is allowed); this is checked on the request, never against the
+  items. Refused for a built-in role. The ceiling applies per item.
+- `remove_actions_everywhere` — per `entity_kind`, the actions to take
+  from every stored item of the kind, hidden ones and items in the
+  recycle bin included. Removing `read` removes every action; a folder
+  keeps `create`. An item that
+  `entity_permission_changes` lists keeps its own change, for both
+  keys.
 
 A refused change answers `400` with one field error per resource type
-or item — `field` is `permissions`, `auto_grant_new_entities` or
-`entity_permission_changes`, `value` names the resource type or the
-item — and nothing is saved, the name and description included. An
+or item — `field` is `permissions`, `auto_grant_new_entities`,
+`entity_permission_changes`, `give_actions_everywhere` or
+`remove_actions_everywhere`, `value` names the resource type, the kind
+or the item — and nothing is saved, the name and description included. An
 item that does not exist, is in the recycle bin, belongs to another
 organization or is hidden from the caller is refused alike, as
 `"Not found."`.
 
 **Auth:** UPDATE on ROLES in the role's own org, plus the ceiling rule
-when `permissions` is included. Built-in roles always reject with
+for everything the save gives: `permissions`, rule changes and
+`give_actions_everywhere`. Built-in roles always reject with
 `403 built_in_role_immutable` before any other check runs.
 **Header:** none.
 
@@ -589,14 +640,18 @@ answers `200`:
   "changed": true,
   "summary": [
     "Default Actions for flows: − Export",
-    "Export will be removed from 12 flows and 4 items you can't see."
+    "Existing flows keep their actions."
   ]
 }
 ```
 
-`summary` has one line per change, then how many items gain or lose
-each action. Items the caller cannot view are only counted, never
-named. `changed` is also `true` for a new name or description alone,
+`summary` has one line per change. A change of the Default Actions
+alone adds "Existing flows keep their actions."; the two "everywhere"
+keys add one counted line per kind, for example "Removed Export from
+12 flows and from some you can't see."; then come how many items gain or lose
+each action. Items the caller cannot view are never named and never
+counted: a number covers only the items the caller can view, and the
+rest is told as "some you can't see". `changed` is also `true` for a new name or description alone,
 which add no line.
 
 ---
@@ -616,14 +671,29 @@ name), `page`, `page_size`, and for a built-in role `org_id`.
       "source": "default_actions", "editable_actions": ["read", "update"] },
     { "entity_id": 15, "name": "Refund bot", "actions": ["read", "update"],
       "source": "own", "editable_actions": ["read", "update", "delete"] }
-  ]
+  ],
+  "own_rule_summary": {
+    "rules": 1,
+    "rules_with_action": { "read": 1, "update": 1 },
+    "rules_without_action": { "delete": 1, "export": 1, "use": 1 },
+    "has_items_without_rule": true
+  }
 }
 ```
 
 - Which rows are listed is the caller's: only items the caller can
   view; never items in the recycle bin or shared built-in items.
-- `actions` and `source` are the role's: its own rule (`own`) or its
-  Default Actions (`default_actions`). A built-in role has no rules.
+- `actions` and `source` are the role's. `source` is `own` only when
+  the item's actions differ from the Default Actions, compared by
+  value within the actions the item can hold; otherwise
+  `default_actions`. A built-in role has no rules.
+- `own_rule_summary` describes the whole kind, whatever the search. It
+  is computed for the first page only and is `null` on later pages: `rules` is how many items the caller can view differ
+  from the Default Actions, `rules_with_action` how many of them hold
+  each action, `rules_without_action` how many can hold it and do not
+  (a zero may be left out), and `has_items_without_rule` whether any
+  viewable item does not differ. The role editor computes the state
+  of its top row from it.
 - `editable_actions` — the actions the caller may turn on in an own
   rule of the item: their own actions on it, within what a rule there
   may hold. Empty for a built-in role.
@@ -637,12 +707,23 @@ One folder of the file tree: the files and folders directly in
 `parent_path` (as storage holds it: no leading `/`, a folder ends with
 `/`; empty or left out for the root), folders first. Not paginated; a folder that does not exist and one the
 caller cannot view both answer `200` with no rows.
+
+With `search` instead of `parent_path` it searches the whole tree of
+the organization: a case-insensitive match on the name, only items
+the caller can view, the first 50 matches by path. `results` then
+holds each match and every folder above it that the caller can view,
+each once, as full rows; `more_matches` is `true` when more than 50
+matched (always `false` without `search`). `search` together with a
+non-empty `parent_path` is a `400` on `search`. The response also
+carries `own_rule_summary` as above; for files
+`has_items_without_rule` is about top-level items.
 Each row has the fields above plus `path`, `item_type` (`file` /
 `folder`), `inherited_from` and `items_inside_differ`:
 
-- `source` `inherited` — the item has no own rule and takes the rule of
-  the nearest folder above it that has one; `inherited_from` is that
-  folder's path (else `null`).
+- `source` `own` — the item's actions differ from what it inherits.
+  `inherited` — it takes the actions of the nearest folder above it
+  that has a rule; `inherited_from` is that folder's path (else
+  `null`). `default_actions` — it has the role's Default Actions.
 - `items_inside_differ` — a folder holds at least one item the caller
   can view whose own rule gives other actions than the folder has.
   Rules on items hidden from the caller never set it.
@@ -776,10 +857,13 @@ within the caller's own permissions in that organization**. Equality is allowed
 
 On the six resource types with item rules the comparison is **per item**. A role
 save checks only what it adds: every action the role gains on an item must be
-held by the caller on that item, and widening Default Actions needs the action in
-the caller's own Default Actions and on every item it reaches (items hidden from
-the caller counted). Removing is always allowed. An assignment compares the whole
-role per item, the "Apply Default Actions to new …" setting included. See
+held by the caller on that item. Widening Default Actions reaches no existing
+item, so it needs the action in the caller's own Default Actions and, when the
+edited role has "Apply to new …" on, the caller's own setting on as well. For
+files it also needs the action at every file rule of the caller. `give_actions_everywhere` needs the action on
+every item it reaches, items hidden from the caller included (they are checked, and never named or counted in the answer). Removing is always
+allowed. An assignment compares the whole
+role per item, the "Apply to new …" setting included. See
 [adr/0007-escalation-ceiling-per-item.md](adr/0007-escalation-ceiling-per-item.md).
 
 The rule **never looks at whether the role is built-in**. Promoting someone to
@@ -1267,7 +1351,8 @@ items the old action was used on. For example, a role that could only delete flo
 now edit every flow. A role that could edit flows can now run every flow,
 because a flow used as a subflow needs Run. A role that could only delete voice chats
 can now edit every agent. Administrators who want a role narrower can remove the actions
-afterwards. The migration never removes an action and does not change own rules on
+afterwards: with the top row of the role editor (`remove_actions_everywhere`)
+for existing items, and in the Default Actions for new ones. The migration never removes an action and does not change own rules on
 single items. Every widened role is logged as a warning (`Access kept on upgrade:
 added=…`) with its role and organization, so it can be reviewed. Built-in roles are not
 touched by the migration; the built-in role seeder keeps them current.

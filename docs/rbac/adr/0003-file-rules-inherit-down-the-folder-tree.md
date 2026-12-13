@@ -34,6 +34,8 @@ Chosen: **option 2**, rules attached to the **`StorageFile` row id**.
 final actions = item rule ?? rule of the nearest folder above that has one ?? Default Actions for files
 ```
 
+- A rule is stored only where a file or folder differs from what it inherits; a rule that stops differing is deleted by the save that makes it equal (ADR-0015).
+- A folder rule covers everything inside the folder, existing and new. Changing the Default Actions for files changes no existing item: a top-level item without a rule gets one holding the actions it had, and what is inside a folder follows that folder (ADR-0015).
 - A rule travels with its item on rename and move. A copy gets no rule; it inherits at the destination.
 - After a move, item rules travel; everything else inherits from the new place.
 - Rare drift (the reconciler re-creates a row with a new id) loses that row's rule. Accepted.

@@ -46,8 +46,8 @@ files:       final actions = item rule ?? nearest folder rule above ?? Default A
 
 - An item rule replaces the Default Actions for that item. It is never merged. It may hold more ("Selected") or fewer actions than the default.
 - A rule with no actions (`[]`) hides the item from the role.
-- A rule stays a rule even when its actions equal the default. The role editor marks it "Own". Only a reset (`actions: null`) deletes it and returns the item to the Default Actions.
-- Changing the Default Actions writes one row and reaches every item without a rule, old and new.
+- A rule is stored only where an item's actions differ from the Default Actions; the role editor marks such an item "Own". A rule that stops differing is deleted by the save that makes it equal, and a reset (`actions: null`) sets the item to the Default Actions (ADR-0015).
+- Changing the Default Actions changes what new items get and no existing item: an item that had no rule gets one holding the actions it had. Changing every item at once is a separate, explicit change (ADR-0015).
 
 ### Who rules attach to
 
@@ -88,18 +88,18 @@ Backend validation refuses (400) any action without View on every write of role 
 
 ### Editing rules
 
-- Rules travel as a delta in `entity_permission_changes` on `POST` / `PATCH /api/admin/roles/{id}/`: `{entity_kind, entity_id, actions}` where `actions: []` hides, `actions: null` resets. A folder reset may carry `include_inside: true` to reset every rule inside it, hidden ones included.
-- `remove_actions_everywhere` (`[{entity_kind, actions}]`, each kind at most once) removes actions from every item rule of a kind, hidden and unloaded ones included. Removing View on files keeps Create on folder rules (drop boxes stay).
+- Rules travel as a delta in `entity_permission_changes` on `POST` / `PATCH /api/admin/roles/{id}/`: `{entity_kind, entity_id, actions}` where `actions: []` hides, `actions: null` resets. A folder change may carry `include_inside: true` to reset every rule inside it, hidden ones included; with an action list the folder then gets those actions.
+- `remove_actions_everywhere` and `give_actions_everywhere` (`[{entity_kind, actions}]`, each kind at most once) remove actions from, or give them to, every stored item of a kind, with or without a rule, hidden and unloaded ones included (ADR-0015). Removing View on files keeps Create on folders (drop boxes stay). A given set must hold View next to any other action.
 - At most 5000 changes in one save (`ENTITY_PERMISSION_CHANGES_MAX`); more is a 400: "List at most 5000 changes in one save." There is no limit on the number of rules a role holds.
 - An item that does not exist, is in the recycle bin, belongs to another organization or is hidden from the saver is refused as `"Not found."`. An item listed twice: "Listed more than once; list each item at most once."
-- `?dry_run=true` runs the whole save and rolls it back. It answers the impact summary ("Export will be removed from 12 flows and 4 items you can't see.").
-- The User Actions Audit records each change as plain lines (Default Actions ±, setting on/off, rule added / changed / removed). A bulk action writes one line.
+- `?dry_run=true` runs the whole save and rolls it back. It answers the summary lines and how many items gain or lose each action.
+- The User Actions Audit records each change as plain lines (Default Actions ±, setting on/off, an item's actions added / removed / reset). An action on every item writes one counted line per kind ("Removed Edit from 5 flows and from some you can't see.", "Added Edit to 7 flows."; a number covers only the items the saver can view), and a change of the Default Actions alone writes "Existing flows keep their actions."
 
 ### Lifecycle
 
 | Event | Item rules |
 |---|---|
-| Item moved to the recycle bin | rows stay; ignored by every access check; hidden in the role editor |
+| Item moved to the recycle bin | rows stay; ignored by the access check on items; hidden in the role editor; kept and reached by role saves (ADR-0015) and counted by the escalation ceiling (ADR-0007) |
 | Item restored | the same rows apply again; no rule → current Default Actions |
 | Item purged | rows deleted (CASCADE) |
 | Role deleted | its rows deleted (CASCADE) |
@@ -119,7 +119,7 @@ Backend validation refuses (400) any action without View on every write of role 
 - Good, because real foreign keys give CASCADE on purge and role delete, and indexed lookups per kind.
 - Bad, because seven rule tables must be kept in step; the registry and one abstract base keep the code in one place.
 - Bad, because rules with no actions accumulate in the role editor for roles that switch new items off (ADR-0002).
-- Neutral: a rule equal to the default is kept. Deleting it automatically could widen access later, when the default grows.
+- Neutral: a rule equal to the Default Actions is not stored. That is safe because a later change of the Default Actions keeps every existing item as it was (ADR-0015).
 
 ## Pros and Cons of the Options
 

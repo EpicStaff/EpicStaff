@@ -32,10 +32,10 @@ Chosen: **option 1** for saves; the whole role per item for assignment.
 Saving a role (`POST` / `PATCH /api/admin/roles/`, `?dry_run=true` included):
 
 - Every (item, action) the role gains must be held by the saver on that item. Removing is always allowed.
-- Widening Default Actions needs the action in the saver's own Default Actions **and** on every existing item the change reaches, hidden items counted.
-- What the role gains on future items (ADR-0002) needs the saver's own "Apply Default Actions to new …" on for that type (or a built-in role, or superadmin) and the gained actions in the saver's Default Actions. Turning the setting on does not check existing items.
+- Widening Default Actions reaches no existing item, in the recycle bin or not (ADR-0015): each keeps the actions it had, so the comparison finds no gain there, and the change is judged as a gain on future items (next point). Files are judged more strictly: a file or folder can later be moved, or restored from the recycle bin, to a place where it follows the Default Actions, so a wider Default for files also needs the gained actions at every file rule of the saver. A saver whose own rule on `reports/q4.csv` lacks Delete cannot add Delete to another role's Default Actions for files. Giving an action to every item (`give_actions_everywhere`, the top row of the role editor) needs the action on every existing item it reaches, hidden items counted.
+- What the role gains on future items (ADR-0002) needs the saver's own "Apply to new …" setting on for that type (or a built-in role, or superadmin) and the gained actions in the saver's Default Actions. Turning the setting on does not check existing items.
 - Rule points of items in the recycle bin count on both sides, so "bin, widen, restore" cannot give an action the saver lacks.
-- A rule change naming an item hidden from the saver answers "Not found." Hidden items are still reached through Default Actions changes and resets.
+- A rule change naming an item hidden from the saver answers "Not found." Hidden items are still reached through `give_actions_everywhere`, `remove_actions_everywhere` and resets.
 
 Assigning a role (memberships): the whole role must be within the assigner, compared per item, the new-items setting included.
 
@@ -47,7 +47,7 @@ Duplicating a role (`POST /api/admin/roles/{id}/duplicate/`): runs in the backen
 - Another organization: Default Actions and settings only; the dialog says "Per-item rules are not copied to another organization."
 - Plugin role permissions are copied too.
 - The ceiling judges the copy as a whole (a new role gains everything). A name clash answers `400 role_name_conflict`.
-- The audit records "Copied from role "<name>"" and "Copied N own rules (M hidden from the saver)".
+- The audit records "Copied from role "<name>"" and "Copied N own rules and some on items you can't see." (N counts only the rules on items the copier can view).
 
 The comparison runs only at the rule points of both sides plus the defaults: one query per type. Superadmin bypasses. A refusal is `403 permission_escalation_denied` and always carries `denied_entities`, `hidden_denied_count` and `more_denied_count` (empty when it is about no single item). Like every refusal it names at most 20 items the caller can view and counts the rest in `more_denied_count` (ADR-0005).
 

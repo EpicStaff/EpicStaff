@@ -31,8 +31,8 @@ For the API, see [roles_and_permissions.md](roles_and_permissions.md). For the d
 |---|---|---|
 | **Item** | One flow, agent, tool, knowledge source, secret, file or folder. | the flow Refund bot |
 | **Resource type** | All items of one kind, as one row in the role editor. | Flows |
-| **Default Actions** | What a role may do with **every** item of a resource type. | the role Support: Flows — View |
-| **Item rule** (shown as **Own**) | What a role may do with **one** item. It replaces the Default Actions for that item. | the role Support: the flow Refund bot — View, Edit |
+| **Default Actions** | What a role gets on a **new** item of a resource type. Existing items that are not marked Own show the same actions. Changing the Default Actions changes new items only. | the role Support: Flows — View |
+| **Item rule** (shown as **Own**) | What a role may do with **one** item, when that differs from the Default Actions. | the role Support: the flow Refund bot — View, Edit |
 | **Hidden item** | An item your role cannot View. For you it does not exist. | the role Support cannot View the flow Payroll |
 | **Run** | Start and stop a flow. **In the role editor, Run is the column "Use" on the Flows row.** | the role Support may run Refund bot: tick Use on Refund bot |
 | **Use** (secrets) | Start using a secret in a flow, tool or setting. | put the secret Telegram bot key into a Telegram trigger |
@@ -47,9 +47,9 @@ For the API, see [roles_and_permissions.md](roles_and_permissions.md). For the d
 
 ## 1. What an item rule is
 
-A role has one row of actions per resource type, for example "Flows: View, Edit". These are the role's **Default Actions**. They apply to every item of that type.
+A role has one row of actions per resource type, for example "Flows: View, Edit". These are the role's **Default Actions**. A new item of that type gets them, and every existing item that is not marked Own has the same actions.
 
-An **item rule** is a set of actions for **one** item. The role editor marks such an item **Own**.
+An **item rule** is a set of actions for **one** item that differs from the Default Actions. The role editor marks such an item **Own**.
 
 Use an item rule when one item must differ from the rest:
 
@@ -76,8 +76,10 @@ Item rules exist for six kinds of items: flows, agents, tools (Python and MCP), 
 
 - A rule may give **more** than the Default Actions (Edit on Refund bot) or **less** (nothing on Payroll).
 - A rule with **no actions** hides the item from the role.
-- A rule stays even when its actions equal the Default Actions. Then later changes to the Default Actions **do not reach** that item. Example: Support has Default Actions View and an Own rule View on Refund bot. You add Export to the Default Actions: every flow gets Export, except Refund bot. To make an item follow the Default Actions again, use **Reset to default** on it.
-- Changing the Default Actions changes every item that has no rule, old and new.
+- An item is **Own** only while its actions differ from the Default Actions. Tick it back to the same actions and the Own mark goes away; no rule is kept. **Reset to default** does the same in one click.
+- **Changing the Default Actions never changes an existing item.** It changes what new items get. Example: Support has Default Actions View and 50 flows. You untick View in the Default Actions row: the 50 flows keep View and are now marked Own, and a new flow gets nothing. Tick View again and the marks go away.
+- To change **every** item at once, use the top row of the resource type ([section 13](#13-editing-a-role)).
+- An item in the recycle bin is kept too: restored later to where it was, it has the actions it had. The one exception is a built-in tool that every organization shares: it cannot have actions of its own and always follows the Default Actions.
 - **Every action needs View.** Ticking any action also ticks View. Unticking View clears the row. The one exception is a folder with only Create (a drop box, see [section 4](#4-files-and-folders)).
 
 ## 3. The actions, kind by kind
@@ -134,18 +136,18 @@ What each file operation needs:
 
 ## 5. New items
 
-For flows, agents, tools, knowledge sources and secrets, each custom role has a setting **"Apply Default Actions to new {flows | agents | tools | knowledge sources | secrets}"**. It is on by default.
+For flows, agents, tools, knowledge sources and secrets, each custom role has a switch **"Apply to new {flows | agents | tools | knowledge sources | secrets}"** on the Default Actions row of the type. It is on by default. Its hover says: "On: every new flow gets the Default Actions. Off: only flows that members of this role create get them."
 
 - **On**: a new item gets the role's Default Actions.
 - **Off**: a new item created by someone from **another** role is hidden from this role. The role editor lists it with no actions. An admin can give the role access later.
 - An item created by a **member of the role** always gets the role's Default Actions, whatever the setting says.
 
-Example: the role Support has "Apply Default Actions to new flows" off and Default Actions View, Create.
+Example: the role Support has "Apply to new flows" off and Default Actions View, Create.
 
 - An admin creates the flow Payroll. Support does not see it.
 - A Support member creates the flow Refund bot. Every Support member sees it.
 
-Turning the setting on later does not open items that were created while it was off.
+Turning the switch on later does not open items that were created while it was off. A later change of the Default Actions does not reach existing items either ([section 2](#2-default-actions-or-item-rule-which-wins)).
 
 Built-in roles always behave as if the setting is on. Files and folders have no setting: they follow their folder.
 
@@ -316,7 +318,7 @@ Example: the secret Telegram bot key is used by the trigger of the flow Refund b
 | Delete a version | Edit on the flow |
 | Export | Export on each chosen item |
 
-- A copy is a **new item**. The original's item rules are not copied. The "Apply Default Actions to new …" setting applies.
+- A copy is a **new item**. The original's item rules are not copied. The "Apply to new …" setting applies.
 - If the copy would use an agent, tool, knowledge source, secret or subflow that you cannot use, the copy is refused: `Can't copy: this flow uses the agent "Accountant", which you can't access.`
 - File access you do not hold is **dropped from the copy**, with a warning, for example `Dropped view on 'reports/q1.csv' in 'Python node' — you do not hold it`.
 - Restoring a version is refused if it would give a machine file access you do not hold. File access to files that no longer exist is dropped, with a warning.
@@ -334,19 +336,29 @@ Example: the secret Telegram bot key is used by the trigger of the flow Refund b
 
 ## 13. Editing a role
 
-- Expand a resource type to see its items, one row each. Items in the recycle bin are not listed.
-- The top row shows ☑ when every item has the action, ⊟ when some lack it, ☐ when none has it.
-- Unticking a top cell removes the action from every item, including items you cannot see.
-- **Reset to default** (or **Reset to inherited** for files) removes one item rule.
-- **Reset all to default / inherited** resets only the items **loaded** in the list. When a type has more items than are loaded, the editor says "Loaded N of M items. "Reset all to default" resets the loaded ones only." Scroll to load the rest first, or untick the action in the top row to remove it everywhere.
-- A folder reset can also reset every rule inside it, including rules you cannot see.
-- When you save, a summary shows what changes, for example "Export will be removed from 12 flows and 4 items you can't see."
+A resource type with items has three kinds of rows. Each does one job:
+
+| Row | What it shows | What a click changes |
+|---|---|---|
+| **The top row** (Flows) | ☑ when the Default Actions and every item have the action, ⊟ when some lack it, ☐ when none has it. | **Every item, existing and new.** A click on ☐ or ⊟ gives the action to the Default Actions and to every item; a click on ☑ removes it from both. Items you cannot see are included. |
+| **Default Actions** (first row after you expand the type) | What a new item gets. | **New items only.** No existing item changes. |
+| **An item row** (Refund bot) | What the role may do with that item. | That item only. |
+
+- Expand a resource type to see its rows. Items in the recycle bin are not listed.
+- Every row has the same columns as the top row. A dash means the row cannot hold that action: Create on a single flow, Use on an agent, Create on a file.
+- Ticking any action also ticks View, on every row. On the top row that gives View to every item too.
+- The switch "Apply to new …" sits on the Default Actions row ([section 5](#5-new-items)).
+- **Reset to default** on an item gives it the Default Actions again (a file or folder: what its folder gives). For a folder with rules inside, the icon opens a small menu: "Reset this folder" or "Reset folder and N rules inside"; the second also resets rules you cannot see, and the rules of items in the recycle bin that would come back into that folder.
+- **Reset all to default** resets every item of the type that you can see. For files it resets each top-level folder with the rules inside it; rules of top-level items you cannot see stay.
+- The search box filters the items; the Default Actions row always stays. For files it searches the whole tree by name and shows the matches with the folders above them. A matched folder opens to everything inside it. Only the first 50 matches are shown.
+- Nothing is saved until you press Save. A summary then shows what changes, for example "Removed Export from 12 flows and from some you can't see.", or "Existing flows keep their actions." when only the Default Actions changed. Items you cannot see are never counted.
 
 **You cannot give more than you have.**
 
 - You can give an action on an item only if you have it on that item.
-- To add a Default Action, you need it in your own Default Actions and on every item it reaches, including items you cannot see.
-- If your own (custom) role has "Apply Default Actions to new …" **off** for a type, you cannot give another role Default Actions on new items of that type. That means you cannot turn the setting on, create a role with it on, or add Default Actions to a role that has it on. You also need the added actions in your own Default Actions. Example: your role Team leads has "Apply Default Actions to new flows" off. You cannot turn it on for the role Support. Ask an admin whose role has it on, or who has a built-in role.
+- To give an action to every item with the top row, you need it on every item, including items you cannot see. If you lack it on one, the save is refused and names the items you can see.
+- To add a Default Action, you need it in your own Default Actions. It reaches new items only: existing items keep what they had. For files you also need the action on every file and folder where you have ticks of your own, because a file can later be moved to a place where it follows the Default Actions.
+- If your own (custom) role has "Apply to new …" **off** for a type, you cannot give another role Default Actions on new items of that type. That means you cannot turn the switch on, create a role with it on, or add Default Actions to a role that has it on. Example: your role Team leads has "Apply to new flows" off. You cannot turn it on for the role Support. Ask an admin whose role has it on, or who has a built-in role.
 - Removing actions is always allowed.
 - To assign a role to a member, the whole role must be within what you have.
 
@@ -370,7 +382,7 @@ If an agent node combines several lists that are each fine but too long together
 
 **No role lost access.** After the upgrade everything works as before, until an admin adds an item rule.
 
-- Every role has "Apply Default Actions to new …" on, and no item rules.
+- Every role has "Apply to new …" on, and no item rules.
 - Every action now needs View. Roles that had an action without View got View.
 - Some actions moved: changing the content of an item (versions, documents, tool configurations, the realtime part of an agent) needs **Edit** on it, not Create or Delete. Adding a reference needs View on the item. To keep every **custom** role working, the upgrade added actions to custom roles (built-in roles were not changed by this step). For example:
   - A role that could edit or create flows can now run every flow, and view every agent, tool, knowledge source and file.

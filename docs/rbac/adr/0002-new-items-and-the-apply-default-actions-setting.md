@@ -4,7 +4,7 @@ date: 2026-12-07
 decision-makers: Artur Drohomeretskyi
 ---
 
-# New items: the "Apply Default Actions to new …" setting and rules written at create
+# New items: the "Apply to new …" setting and rules written at create
 
 ## Context and Problem Statement
 
@@ -37,12 +37,13 @@ How the rows get written:
 
 Chosen: **option 4**, written **automatically (B)**.
 
-- Each custom role has, per flat resource type (flows, agents, tools, knowledge sources, secrets), the setting **"Apply Default Actions to new {flows | agents | tools | knowledge sources | secrets}"** (`RolePermission.auto_grant_new_entities`, default true).
-- Tooltip: "When off, this role doesn't see {flows} created by other roles. {Flows} created by members of this role always get its Default Actions."
+- Each custom role has, per flat resource type (flows, agents, tools, knowledge sources, secrets), the setting **"Apply to new {flows | agents | tools | knowledge sources | secrets}"** (`RolePermission.auto_grant_new_entities`, default true). In the role editor it is a switch on the "Default Actions" row of the type.
+- Tooltip: "On: every new {flow} gets the Default Actions. Off: only {flows} that members of this role create get them."
 - **On**: a new item gets no rule for this role; its Default Actions apply.
 - **Off**: when an item is created by a member of another role, or by a principal without a role, an item rule with no actions is written for this role. The role does not see the item until an admin edits that rule.
 - **Own creations**: an item created by a member of the role gets no rule for that role, whatever the setting says. The role is the creator's single membership in the item's organization (`OrganizationUser.role`) at the moment of creation. Afterwards nothing reads `created_by`: the result belongs to the whole role and survives the creator leaving or changing role. A creator who is no member of the organization exempts no role.
 - Turning the setting on later does not open items created while it was off (intended). Removing a rule is an explicit edit.
+- A later change of the Default Actions reaches no existing item either, whoever created it (ADR-0015): an item hidden at create stays hidden, and an item a member created keeps the actions it had.
 - Built-in roles behave as on. Files have no setting: a new file or folder inherits from the folder it lands in (ADR-0003). On any other resource type the key is refused: "This resource type has no such setting."
 - `NewEntityPermissionWriter` runs in the transaction of the create: from `post_save` (created) wired in `rbac.apps`, and from the item models' `bulk_create`. It costs one SELECT, plus one bulk INSERT when a role must be kept out, whatever the number of items. Copy, import, quickstart and subflow creation are creates and are covered. A recycle-bin restore is not a create. The writer records nothing in the user audit trail; the rows are part of the create.
 
