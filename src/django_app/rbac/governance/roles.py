@@ -42,6 +42,7 @@ _ACCESS_CHANGE_KEYS = frozenset(
         "permissions",
         "auto_grant_new_entities",
         "entity_permission_changes",
+        "give_actions_everywhere",
         "remove_actions_everywhere",
     }
 )
@@ -98,14 +99,22 @@ class RoleManagementService(CrossOrgResourceService):
         permissions,
         auto_grant_new_entities=None,
         entity_permission_changes=(),
+        give_actions_everywhere=(),
         remove_actions_everywhere=(),
+        keep_existing_item_actions=None,
     ) -> Role:
         """Create an org-scoped custom role. `permissions` is a list of
-        {resource_type, bitmask}; `auto_grant_new_entities` and
-        `entity_permission_changes` and `remove_actions_everywhere` are as
-        `RoleValidationService` cleans
-        them. Enforces per-org CREATE; the escalation ceiling is held by the
+        {resource_type, bitmask}; `auto_grant_new_entities`,
+        `entity_permission_changes`, `give_actions_everywhere`,
+        `remove_actions_everywhere` and `keep_existing_item_actions` are as
+        `RoleValidationService` cleans them; the last changes nothing on a new
+        role, which has no Default Actions to remove. Enforces per-org CREATE; the escalation ceiling is held by the
         editor, after its validation. Atomic.
+
+        `permissions` are the new role's Default Actions: what it gets on new
+        items. Like any save, they change no existing item, on which the new
+        role held nothing, so it gets nothing there unless
+        `give_actions_everywhere` gives it.
 
         Raises:
             FormValidationError: The role may not hold the access asked for
@@ -121,7 +130,9 @@ class RoleManagementService(CrossOrgResourceService):
                     permissions,
                     auto_grant_new_entities,
                     entity_permission_changes,
+                    give_actions_everywhere,
                     remove_actions_everywhere,
+                    keep_existing_item_actions,
                 ),
                 actor=effective,
             )
@@ -223,8 +234,9 @@ class RoleManagementService(CrossOrgResourceService):
         auto_grant_new_entities / entity_permission_changes, as
         `RoleValidationService` cleans them). `permissions`, if present, is the
         whole of the Default Actions: a resource type it leaves out keeps its row
-        with no actions. Own rules change only where `entity_permission_changes`
-        names an item. Atomic + row-locked: a refused access change
+        with no actions. What it removes from a type with per-item rules is kept
+        on, or removed from, the existing items as `keep_existing_item_actions`
+        says (see `RoleAccessChanges`). Atomic + row-locked: a refused access change
         (FormValidationError, or PermissionEscalationError for access beyond the
         actor's own; see `RolePermissionEditor.apply`) leaves the name and
         description as they were too.
@@ -246,8 +258,8 @@ class RoleManagementService(CrossOrgResourceService):
 
         Checks, validates and refuses exactly like `update_role`, with the same
         errors. Stores nothing and records no user action. The summary also counts
-        the items that would gain or lose each action; items the actor cannot view
-        are only counted.
+        the items that would gain or lose each action; a number counts only the items
+        the actor can view, the others are told as "some you can't see".
 
         Returns:
             The lines of `RolePermissionEditor.apply`; `changed` is also true for a
@@ -781,7 +793,9 @@ class RoleManagementService(CrossOrgResourceService):
                 changes.get("permissions"),
                 changes.get("auto_grant_new_entities"),
                 changes.get("entity_permission_changes"),
+                changes.get("give_actions_everywhere"),
                 changes.get("remove_actions_everywhere"),
+                changes.get("keep_existing_item_actions"),
             ),
             actor=actor,
             dry_run=dry_run,
@@ -789,7 +803,12 @@ class RoleManagementService(CrossOrgResourceService):
 
     @staticmethod
     def _access_changes(
-        permissions, auto_grant_new_entities, entity_permission_changes, remove_actions_everywhere
+        permissions,
+        auto_grant_new_entities,
+        entity_permission_changes,
+        give_actions_everywhere,
+        remove_actions_everywhere,
+        keep_existing_item_actions,
     ) -> RoleAccessChanges:
         """Adapt the validator's cleaned shapes onto the editor's input. Collapsing
         `permissions` into a mapping cannot lose an entry -- RoleValidationService
@@ -811,8 +830,13 @@ class RoleManagementService(CrossOrgResourceService):
                 )
                 for change in entity_permission_changes or ()
             ],
+            give_actions_everywhere={
+                kind_for(giving["entity_kind"]): giving["bitmask"]
+                for giving in give_actions_everywhere or ()
+            },
             remove_actions_everywhere={
                 kind_for(removal["entity_kind"]): removal["bitmask"]
                 for removal in remove_actions_everywhere or ()
             },
+            keep_existing_item_actions=keep_existing_item_actions,
         )

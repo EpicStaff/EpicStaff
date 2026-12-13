@@ -27,35 +27,57 @@ class _EntityPermissionChangeInputSerializer(serializers.Serializer):
         allow_empty=True,
         allow_null=True,
         help_text=(
-            "The actions the rule holds; an empty list is a rule with no actions, which "
-            "hides the item. null removes the rule, so the item follows the Default "
-            "Actions again."
+            "The actions the item holds; an empty list is no actions, which hides the "
+            "item. null resets the item to the Default Actions after the save (a file or "
+            "folder: to what it inherits). A rule is stored only where the actions differ "
+            "from that."
         ),
     )
     include_inside = serializers.BooleanField(
         required=False,
         default=False,
         help_text=(
-            "Only on a folder with `actions` null: also remove every own rule of the role "
-            "on the items inside the folder, those the caller cannot view included. An "
-            "item listed on its own keeps its own change."
+            "Only on a folder: also remove every own rule of the role on the items inside "
+            "the folder, those the caller cannot view included, and those in the recycle "
+            "bin that a restore puts inside it. Everything inside then follows the folder, "
+            "which gets `actions` (null: what it inherits). An item listed on its own keeps "
+            "its own change."
         ),
     )
 
 
-class _RemoveActionsEverywhereInputSerializer(serializers.Serializer):
-    """Actions to take out of every own rule of the role on one kind of item."""
+class _GiveActionsEverywhereInputSerializer(serializers.Serializer):
+    """Actions to give every stored item of one kind."""
 
     entity_kind = serializers.ChoiceField(choices=list(ENTITY_PERMISSION_KINDS))
     actions = serializers.ListField(
         child=serializers.CharField(),
         allow_empty=False,
         help_text=(
-            "At least one. Taken out of every own rule of the role on the kind's items, "
-            "those the caller cannot view included; items in the recycle bin keep their "
-            "rules. Taking out `read` takes out every action except `create` on a folder "
-            "rule (a drop box): the rules stay, with no actions if need be. An item listed "
-            "in `entity_permission_changes` keeps its own change."
+            "At least one. Given to every stored item of the kind, those the caller "
+            "cannot view or in the recycle bin included. An action an item cannot hold is "
+            "left out for that item (on files `create` reaches folders only). Must hold "
+            "`read` whenever it holds another action, else 400, judged on this list alone; "
+            "on files `create` alone is allowed (a drop box). Refused for a built-in role. "
+            "An item listed in `entity_permission_changes`, and every stored item inside a "
+            "folder listed there with `include_inside`, keeps its own change."
+        ),
+    )
+
+
+class _RemoveActionsEverywhereInputSerializer(serializers.Serializer):
+    """Actions to take out of every stored item of one kind."""
+
+    entity_kind = serializers.ChoiceField(choices=list(ENTITY_PERMISSION_KINDS))
+    actions = serializers.ListField(
+        child=serializers.CharField(),
+        allow_empty=False,
+        help_text=(
+            "At least one. Taken out of every stored item of the kind, with a rule or "
+            "not, those the caller cannot view or in the recycle bin included. Taking out "
+            "`read` takes out every action except `create` on a folder (a drop box). An "
+            "item listed in `entity_permission_changes`, and every stored item inside a "
+            "folder listed there with `include_inside`, keeps its own change."
         ),
     )
 
@@ -72,7 +94,22 @@ class RoleWriteSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     permissions = RolePermissionInputSerializer(many=True, required=False)
     entity_permission_changes = _EntityPermissionChangeInputSerializer(many=True, required=False)
+    give_actions_everywhere = _GiveActionsEverywhereInputSerializer(many=True, required=False)
     remove_actions_everywhere = _RemoveActionsEverywhereInputSerializer(many=True, required=False)
+    keep_existing_item_actions = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "What the existing items do with an action `permissions` removes from a "
+            "resource type with per-item rules (flows, agents, tools, knowledge sources, "
+            "secrets, files). true: they keep it (an item without a rule gets one holding "
+            "the actions it had). false: it is removed from every existing item of the "
+            "type, those the caller cannot view or in the recycle bin included, as "
+            "`remove_actions_everywhere` does. Left out while `permissions` removes such an "
+            "action: 400 on `permissions`, unless `remove_actions_everywhere` removes those "
+            "actions from every kind of the type in the same request. Never needed to add "
+            "actions, nor on create."
+        ),
+    )
 
 
 class RoleDuplicateSerializer(serializers.Serializer):

@@ -13,11 +13,13 @@ from rbac.access.entity_permissions.editor import (
     RoleAccessChanges,
     RolePermissionEditor,
 )
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.exceptions import FormValidationError, PermissionEscalationError
 from rbac.models import Role, RolePermission
 from rbac.models.enums import Permission
-from tables.models import Graph, Secret
+from tables.models import Graph, Secret, StorageFile
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
+from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.storage_service.db_sync import StorageFileSync
 from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -26,6 +28,7 @@ FLOW = kind_for("flow")
 PYTHON_TOOL = kind_for("python_tool")
 SECRET = kind_for("secret")
 FILE = kind_for("file")
+MCP_TOOL = kind_for("mcp_tool")
 
 READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
     int(Permission.READ),
@@ -78,7 +81,9 @@ def acting_with(role):
     return EffectivePermissions.from_role(Role.objects.get(pk=role.pk))
 
 
-def access(default_actions=None, auto_grant_new_entities=None, entity_rules=()):
+def access(default_actions=None, auto_grant_new_entities=None, entity_rules=(), **everywhere):
+    """`everywhere` takes `give_actions_everywhere` and `remove_actions_everywhere`, by kind,
+    and `keep_existing_item_actions`."""
     return RoleAccessChanges(
         default_actions=default_actions,
         auto_grant_new_entities=auto_grant_new_entities or {},
@@ -86,7 +91,14 @@ def access(default_actions=None, auto_grant_new_entities=None, entity_rules=()):
             EntityRuleChange(kind=kind, entity_id=item.pk, mask=mask)
             for kind, item, mask in entity_rules
         ],
+        **everywhere,
     )
+
+
+def actions_on(role, kind, item):
+    """The actions the role holds on the item, whatever holds them."""
+    resolver = EntityPermissionResolver(EffectivePermissions.from_role(role), role.org_id)
+    return resolver.mask_of(kind, item)
 
 
 def default_actions_of(role):
@@ -158,7 +170,7 @@ def test_own_rule_that_adds_nothing_to_what_the_role_already_holds_is_allowed(
         actor=acting_with(saver),
     )
 
-    assert rule_masks(FLOW, support) == {refund_bot.pk: READ | UPDATE}
+    assert actions_on(support, FLOW, refund_bot) == READ | UPDATE
 
 
 @pytest.mark.django_db
@@ -199,7 +211,7 @@ def test_removing_an_own_rule_is_allowed_when_the_default_is_not_wider(editor, a
     assert rule_masks(FLOW, support) == {}
 
 
-# ---- Default Actions: the saver must hold what is added, by default and on every item reached ----
+# ---- Default Actions reach new items only; giving an action everywhere reaches every item ----
 
 
 @pytest.mark.django_db
@@ -237,25 +249,65 @@ def test_default_actions_the_role_already_holds_are_not_held_against_the_saver(e
 
 
 @pytest.mark.django_db
-def test_cannot_widen_default_when_one_reached_flow_is_beyond_the_saver(
+def test_cannot_give_an_action_everywhere_when_one_flow_is_beyond_the_saver(
     editor, acme, refund_bot, payroll
 ):
+    """The saver edits flows by default, but only views the flow "Payroll"."""
     saver = custom_role(
-        acme, "Role manager", {"flows": READ | UPDATE}, rules=[(FLOW, refund_bot, READ)]
+        acme, "Role manager", {"flows": READ | UPDATE}, rules=[(FLOW, payroll, READ)]
     )
     support = custom_role(acme, "Support", {"flows": READ})
 
     with pytest.raises(PermissionEscalationError) as raised:
         editor.apply(
-            role=support, changes=access({"flows": READ | UPDATE}), actor=acting_with(saver)
+            role=support,
+            changes=access(give_actions_everywhere={FLOW: READ | UPDATE}),
+            actor=acting_with(saver),
         )
 
-    assert refused_items(raised) == ([("Refund bot", "update")], 0)
-    assert default_actions_of(support) == {"flows": READ}
+    assert refused_items(raised) == ([("Payroll", "update")], 0)
+    assert [actions_on(support, FLOW, flow) for flow in (refund_bot, payroll)] == [READ, READ]
 
 
 @pytest.mark.django_db
-def test_widening_default_over_twenty_five_flows_beyond_the_saver_names_twenty(editor, acme):
+@pytest.mark.parametrize("saver_setting_on", [True, False], ids=["saver-on", "saver-off"])
+def test_widening_default_actions_alone_reaches_no_flow_and_needs_the_savers_new_items_setting(
+    editor, acme, refund_bot, payroll, saver_setting_on
+):
+    """The same saver as above: Edit by default, only View on the flow "Payroll". Edit in
+    the Default Actions reaches new flows only, so "Payroll" does not hold the saver back;
+    what new flows get needs the saver's own Default Actions to reach new flows too."""
+    saver = custom_role(
+        acme,
+        "Role manager",
+        {"flows": READ | UPDATE},
+        rules=[(FLOW, payroll, READ)],
+        new_items_setting_off=() if saver_setting_on else ("flows",),
+    )
+    support = custom_role(acme, "Support", {"flows": READ})
+    wider = access({"flows": READ | UPDATE})
+
+    if saver_setting_on:
+        dry_run = editor.apply(role=support, changes=wider, actor=acting_with(saver), dry_run=True)
+        editor.apply(role=support, changes=wider, actor=acting_with(saver))
+        assert dry_run.lines == [
+            "Default Actions for flows: + Edit",
+            "Existing flows keep their actions.",
+        ]
+    else:
+        with pytest.raises(PermissionEscalationError) as raised:
+            editor.apply(role=support, changes=wider, actor=acting_with(saver))
+        assert refused_items(raised) == ([], 0)
+
+    expected = READ | UPDATE if saver_setting_on else READ
+    assert default_actions_of(support) == {"flows": expected}
+    assert [actions_on(support, FLOW, flow) for flow in (refund_bot, payroll)] == [READ, READ]
+
+
+@pytest.mark.django_db
+def test_giving_an_action_everywhere_over_twenty_five_flows_beyond_the_saver_names_twenty(
+    editor, acme
+):
     flows = [Graph.objects.create(name=f"Flow {number:02}", org=acme) for number in range(25)]
     saver = custom_role(
         acme,
@@ -267,7 +319,9 @@ def test_widening_default_over_twenty_five_flows_beyond_the_saver_names_twenty(e
 
     with pytest.raises(PermissionEscalationError) as raised:
         editor.apply(
-            role=support, changes=access({"flows": READ | UPDATE}), actor=acting_with(saver)
+            role=support,
+            changes=access(give_actions_everywhere={FLOW: READ | UPDATE}),
+            actor=acting_with(saver),
         )
 
     body = raised.value.extra_response_data
@@ -275,11 +329,11 @@ def test_widening_default_over_twenty_five_flows_beyond_the_saver_names_twenty(e
     assert {entity["action"] for entity in body["denied_entities"]} == {"update"}
     assert (body["more_denied_count"], body["hidden_denied_count"]) == (5, 0)
     assert str(raised.value.detail).endswith("… and 5 more.")
-    assert default_actions_of(support) == {"flows": READ}
+    assert rule_masks(FLOW, support) == {}
 
 
 @pytest.mark.django_db
-def test_widening_default_is_refused_for_a_reached_flow_the_saver_cannot_see(
+def test_giving_an_action_everywhere_is_refused_for_a_flow_the_saver_cannot_see(
     editor, acme, refund_bot, payroll
 ):
     saver = custom_role(
@@ -289,7 +343,9 @@ def test_widening_default_is_refused_for_a_reached_flow_the_saver_cannot_see(
 
     with pytest.raises(PermissionEscalationError) as raised:
         editor.apply(
-            role=support, changes=access({"flows": READ | UPDATE}), actor=acting_with(saver)
+            role=support,
+            changes=access(give_actions_everywhere={FLOW: READ | UPDATE}),
+            actor=acting_with(saver),
         )
 
     assert refused_items(raised) == ([], 1)
@@ -331,24 +387,22 @@ def test_widening_default_counts_a_flow_whose_own_rule_the_same_save_removes(
 
 
 @pytest.mark.django_db
-def test_widening_default_counts_a_flow_in_the_recycle_bin_and_never_names_it(
+def test_widening_default_is_allowed_over_a_flow_in_the_recycle_bin_the_saver_only_views(
     editor, acme, refund_bot
 ):
-    """Restored, the flow "Refund bot" would be edited by the role and only viewed by the saver."""
+    """The saver only views the binned flow "Refund bot". Edit in the Default Actions does not
+    reach it: restored, the flow keeps the View the role had, so the role gains nothing there."""
     saver = custom_role(
         acme, "Role manager", {"flows": READ | UPDATE}, rules=[(FLOW, refund_bot, READ)]
     )
     support = custom_role(acme, "Support", {"flows": READ})
     move_to_recycle_bin(refund_bot, None)
 
-    with pytest.raises(PermissionEscalationError) as raised:
-        editor.apply(
-            role=support, changes=access({"flows": READ | UPDATE}), actor=acting_with(saver)
-        )
+    editor.apply(role=support, changes=access({"flows": READ | UPDATE}), actor=acting_with(saver))
+    RestoreService.restore(Graph.all_objects.get(pk=refund_bot.pk))
 
-    assert refused_items(raised) == ([], 1)
-    assert "Refund bot" not in str(raised.value.detail)
-    assert default_actions_of(support) == {"flows": READ}
+    assert default_actions_of(support) == {"flows": READ | UPDATE}
+    assert actions_on(support, FLOW, refund_bot) == READ
 
 
 @pytest.mark.django_db
@@ -362,8 +416,33 @@ def test_widening_default_ignores_a_flow_in_the_recycle_bin_the_edited_role_has_
     move_to_recycle_bin(refund_bot, None)
 
     editor.apply(role=support, changes=access({"flows": READ | UPDATE}), actor=acting_with(saver))
+    RestoreService.restore(Graph.all_objects.get(pk=refund_bot.pk))
 
     assert default_actions_of(support) == {"flows": READ | UPDATE}
+    assert actions_on(support, FLOW, refund_bot) == READ
+
+
+@pytest.mark.django_db
+def test_giving_an_action_everywhere_is_refused_over_a_flow_in_the_recycle_bin_beyond_the_saver(
+    editor, acme, refund_bot
+):
+    """Restored, the binned flow "Refund bot" would be edited by the role and only viewed by the saver."""
+    saver = custom_role(
+        acme, "Role manager", {"flows": READ | UPDATE}, rules=[(FLOW, refund_bot, READ)]
+    )
+    support = custom_role(acme, "Support", {"flows": READ})
+    move_to_recycle_bin(refund_bot, None)
+
+    with pytest.raises(PermissionEscalationError) as raised:
+        editor.apply(
+            role=support,
+            changes=access(give_actions_everywhere={FLOW: READ | UPDATE}),
+            actor=acting_with(saver),
+        )
+
+    assert refused_items(raised) == ([], 1)
+    assert "Refund bot" not in str(raised.value.detail)
+    assert rule_masks(FLOW, support) == {}
 
 
 @pytest.mark.django_db
@@ -381,19 +460,26 @@ def test_widening_default_ignores_another_organizations_flow(editor, acme, beta)
 
 
 @pytest.mark.django_db
-def test_widening_default_of_a_type_with_two_kinds_checks_the_items_of_both(editor, acme):
-    tool = make_python_tool("Invoice parser", org=acme)
+def test_widening_default_of_a_type_with_two_kinds_keeps_the_items_of_both(editor, acme):
+    """The saver only views the python tool and the MCP tool; Edit in the Default Actions
+    of tools reaches neither of them."""
+    python_tool = make_python_tool("Invoice parser", org=acme)
+    mcp_tool = ITEM_FACTORIES["mcp_tool"](acme, "Mail sender")
     saver = custom_role(
-        acme, "Role manager", {"tools": READ | UPDATE}, rules=[(PYTHON_TOOL, tool, READ)]
+        acme,
+        "Role manager",
+        {"tools": READ | UPDATE},
+        rules=[(PYTHON_TOOL, python_tool, READ), (MCP_TOOL, mcp_tool, READ)],
     )
     support = custom_role(acme, "Support", {"tools": READ})
 
-    with pytest.raises(PermissionEscalationError) as raised:
-        editor.apply(
-            role=support, changes=access({"tools": READ | UPDATE}), actor=acting_with(saver)
-        )
+    editor.apply(role=support, changes=access({"tools": READ | UPDATE}), actor=acting_with(saver))
 
-    assert refused_items(raised) == ([("Invoice parser", "update")], 0)
+    assert default_actions_of(support) == {"tools": READ | UPDATE}
+    assert [
+        actions_on(support, PYTHON_TOOL, python_tool),
+        actions_on(support, MCP_TOOL, mcp_tool),
+    ] == [READ, READ]
 
 
 # ---- the other kinds: the same rules, each with its own actions ----
@@ -432,9 +518,11 @@ def test_an_action_the_saver_lacks_on_one_item_is_beyond_them_for_every_kind(
             changes=access(entity_rules=[(kind, item, READ | action)]),
             actor=acting_with(saver),
         )
-    with pytest.raises(PermissionEscalationError) as by_the_default:
+    with pytest.raises(PermissionEscalationError) as by_giving_everywhere:
         editor.apply(
-            role=support, changes=access({resource_type: READ | action}), actor=acting_with(saver)
+            role=support,
+            changes=access(give_actions_everywhere={kind: READ | action}),
+            actor=acting_with(saver),
         )
     with pytest.raises(PermissionEscalationError) as by_assigning:
         ceiling.assert_role_within(
@@ -442,22 +530,28 @@ def test_an_action_the_saver_lacks_on_one_item_is_beyond_them_for_every_kind(
         )
 
     assert refused_items(by_an_own_rule) == refusal
-    assert refused_items(by_the_default) == refusal
+    assert refused_items(by_giving_everywhere) == refusal
     assert refused_items(by_assigning) == refusal
-    assert rule_masks(kind, support) == {}
-    assert default_actions_of(support) == {resource_type: READ}
+    assert actions_on(support, kind, item) == READ
 
     # Once the saver holds the action on the item, all three are within them.
     kind.rule_model.objects.filter(role=saver).update(permissions=READ | action)
     ceiling.assert_role_within(actor=acting_with(saver), org_id=acme.id, role=holds_it_on_the_item)
+    given_everywhere = custom_role(acme, "Day shift", {resource_type: READ})
     editor.apply(
         role=support,
-        changes=access({resource_type: READ | action}, entity_rules=[(kind, item, READ | action)]),
+        changes=access(entity_rules=[(kind, item, READ | action)]),
+        actor=acting_with(saver),
+    )
+    editor.apply(
+        role=given_everywhere,
+        changes=access(give_actions_everywhere={kind: READ | action}),
         actor=acting_with(saver),
     )
 
-    assert rule_masks(kind, support) == {item.pk: READ | action}
-    assert default_actions_of(support) == {resource_type: READ | action}
+    assert actions_on(support, kind, item) == READ | action
+    assert actions_on(given_everywhere, kind, item) == READ | action
+    assert default_actions_of(given_everywhere) == {resource_type: READ}
 
 
 @pytest.mark.django_db
@@ -494,14 +588,19 @@ def test_removing_an_action_on_a_hidden_flow_is_allowed_and_names_nothing(
         {"flows": READ | UPDATE | DELETE},
         rules=[(FLOW, refund_bot, READ | UPDATE | DELETE)],
     )
-    narrower = access({"flows": READ}, entity_rules=[(FLOW, refund_bot, READ)])
+    narrower = access(
+        {"flows": READ},
+        entity_rules=[(FLOW, refund_bot, READ)],
+        remove_actions_everywhere={FLOW: UPDATE | DELETE},
+    )
 
     summary = editor.apply(role=support, changes=narrower, actor=acting_with(saver), dry_run=True)
     editor.apply(role=support, changes=narrower, actor=acting_with(saver))
 
     assert default_actions_of(support) == {"flows": READ}
-    assert rule_masks(FLOW, support) == {refund_bot.pk: READ}
-    assert "Edit will be removed from 1 flow and 1 item you can't see." in summary.lines
+    assert [actions_on(support, FLOW, flow) for flow in (refund_bot, payroll)] == [READ, READ]
+    # The hidden flow is told without a number.
+    assert "Edit will be removed from 1 flow and from some items you can't see." in summary.lines
     assert "Payroll" not in " ".join(summary.lines)
 
 
@@ -694,7 +793,11 @@ def test_built_in_member_is_still_bound_by_its_own_default_actions(
     assert not member.can_by_default("roles", Permission.UPDATE)
 
     with pytest.raises(PermissionEscalationError):
-        editor.apply(role=support, changes=access({"roles": READ | UPDATE}), actor=member)
+        editor.apply(
+            role=support,
+            changes=access({"roles": READ | UPDATE}, keep_existing_item_actions=True),
+            actor=member,
+        )
     with pytest.raises(PermissionEscalationError):
         ceiling.assert_role_within(actor=member, org_id=acme.id, role=role_org_admin)
 
@@ -720,7 +823,10 @@ def test_saver_may_save_their_own_role_when_it_gains_nothing(editor, acme, refun
         actor=acting_with(own_role),
     )
 
-    assert rule_masks(FLOW, own_role) == {payroll.pk: READ | UPDATE, refund_bot.pk: READ | UPDATE}
+    assert [actions_on(own_role, FLOW, flow) for flow in (payroll, refund_bot)] == [
+        READ | UPDATE,
+        READ | UPDATE,
+    ]
 
 
 @pytest.mark.django_db
@@ -1000,34 +1106,70 @@ def test_an_item_a_save_names_that_cannot_be_read_is_refused_and_not_named(ceili
 
 
 @pytest.mark.django_db
-def test_cannot_widen_files_default_into_a_folder_where_the_saver_holds_less(editor, acme):
-    finance, _report = store(acme, "finance/", "finance/report.csv")
+def test_files_where_the_saver_holds_less_refuse_giving_everywhere_and_widening_default(
+    editor, acme
+):
+    """Inside the folder "finance" the saver only views. Giving Edit to every file reaches
+    it. Edit in the Default Actions reaches no existing file, but a file moved or restored
+    out of "finance" would follow them: for files the gain is judged at the saver's rules too."""
+    finance, report = store(acme, "finance/", "finance/report.csv")
     saver = custom_role(
         acme, "Role manager", {"files": READ | UPDATE}, rules=[(FILE, finance, READ)]
     )
     support = custom_role(acme, "Support", {"files": READ})
 
-    with pytest.raises(PermissionEscalationError) as raised:
+    with pytest.raises(PermissionEscalationError) as by_giving_everywhere:
+        editor.apply(
+            role=support,
+            changes=access(give_actions_everywhere={FILE: READ | UPDATE}),
+            actor=acting_with(saver),
+        )
+    with pytest.raises(PermissionEscalationError) as by_widening_default:
         editor.apply(
             role=support, changes=access({"files": READ | UPDATE}), actor=acting_with(saver)
         )
 
-    assert refused_items(raised) == ([("finance", "update")], 0)
+    assert refused_items(by_giving_everywhere) == ([("finance", "update")], 0)
+    assert refused_items(by_widening_default) == ([("finance", "update")], 0)
     assert default_actions_of(support) == {"files": READ}
+    assert [actions_on(support, FILE, item) for item in (finance, report)] == [READ, READ]
 
 
 @pytest.mark.django_db
-def test_widening_files_default_ignores_a_folder_the_edited_role_rules_from_above(editor, acme):
-    """The role's rule on "finance/" decides for "finance/payroll/" too, so the default never gets there."""
-    finance, payroll_folder = store(acme, "finance/", "finance/payroll/")
-    saver = custom_role(
-        acme, "Role manager", {"files": READ | UPDATE}, rules=[(FILE, payroll_folder, READ)]
-    )
-    support = custom_role(acme, "Support", {"files": READ}, rules=[(FILE, finance, READ)])
+@pytest.mark.parametrize(
+    ("saver_rule_on_the_file", "refused"),
+    [
+        (READ | UPDATE, True),
+        # Create cannot be held on a file: the gained actions the file can hold are enough.
+        (READ | UPDATE | DELETE, False),
+        (None, False),
+    ],
+    ids=["saver-lacks-delete-there", "saver-holds-the-gain-there", "saver-has-no-file-rule"],
+)
+def test_widening_files_default_is_judged_at_the_savers_file_rules(
+    editor, acme, saver_rule_on_the_file, refused
+):
+    """The saver holds every files action by default; an owner took Delete away from them on
+    "reports/q4.csv". "Night shift" holds nothing on files. Widened, its Default Actions reach
+    no existing file ("reports/" keeps nothing), yet once q4.csv is moved to the root, or
+    restored after "reports/" was binned apart, it follows them: Night shift would delete a
+    file the saver cannot. So the widening itself is refused, naming the file."""
+    every_files_action = READ | CREATE | UPDATE | DELETE
+    _reports, q4 = store(acme, "reports/", "reports/q4.csv")
+    rules = [] if saver_rule_on_the_file is None else [(FILE, q4, saver_rule_on_the_file)]
+    saver = custom_role(acme, "Role manager", {"files": every_files_action}, rules=rules)
+    night_shift = custom_role(acme, "Night shift", {"files": 0})
+    widening = access({"files": every_files_action})
 
-    editor.apply(role=support, changes=access({"files": READ | UPDATE}), actor=acting_with(saver))
+    if not refused:
+        editor.apply(role=night_shift, changes=widening, actor=acting_with(saver))
+        assert default_actions_of(night_shift) == {"files": every_files_action}
+        return
+    with pytest.raises(PermissionEscalationError) as raised:
+        editor.apply(role=night_shift, changes=widening, actor=acting_with(saver))
 
-    assert default_actions_of(support) == {"files": READ | UPDATE}
+    assert refused_items(raised) == ([("q4.csv", "delete")], 0)
+    assert default_actions_of(night_shift) == {"files": 0}
 
 
 @pytest.mark.django_db
@@ -1111,10 +1253,44 @@ def test_assigning_a_role_compares_files_along_the_folder_tree(ceiling, acme):
     assert "payroll" not in str(raised.value.detail)
 
 
+def restore_storage_batch(row):
+    """Bring the row's batch back out of the recycle bin, as the storage restore does to the rows."""
+    batch = StorageFile.all_objects.get(pk=row.pk).soft_delete_batch
+    StorageFile.all_objects.filter(soft_delete_batch=batch).update(
+        active=True, soft_deleted_at=None, soft_delete_batch=None
+    )
+
+
+@pytest.mark.django_db
+def test_widening_files_default_over_a_binned_folder(editor, acme):
+    """The folder "finance" is in the recycle bin with its file, and the saver only views it.
+    The saver's rule there still counts, so the saver cannot widen the Default Actions with
+    Edit, and the binned folder is counted, never named. A superadmin can: Edit does not reach
+    the binned items, and restored, both keep the View the role had."""
+    finance, report = store(acme, "finance/", "finance/report.csv")
+    saver = custom_role(
+        acme, "Role manager", {"files": READ | UPDATE}, rules=[(FILE, finance, READ)]
+    )
+    support = custom_role(acme, "Support", {"files": READ})
+    StorageFileSync.on_soft_delete(acme.id, "finance/", user=None)
+    wider = access({"files": READ | UPDATE})
+
+    with pytest.raises(PermissionEscalationError) as raised:
+        editor.apply(role=support, changes=wider, actor=acting_with(saver))
+    assert refused_items(raised) == ([], 1)
+    assert "finance" not in str(raised.value.detail)
+
+    editor.apply(role=support, changes=wider, actor=SUPERADMIN)
+    restore_storage_batch(finance)
+
+    assert default_actions_of(support) == {"files": READ | UPDATE}
+    assert [actions_on(support, FILE, item) for item in (finance, report)] == [READ, READ]
+
+
 @pytest.mark.django_db
 def test_rule_on_a_folder_in_the_recycle_bin_is_counted_and_never_named(editor, ceiling, acme):
     """Restored, the folder "finance" brings the saver's rule back: inside it the saver only
-    views, so widening the default to edit, or handing out a role that edits there, is refused.
+    views, so giving every file Edit, or handing out a role that edits there, is refused.
     A new stored "finance" folder takes the path but not the binned folder's rule."""
     (finance,) = store(acme, "finance/", "finance/report.csv")[:1]
     saver = custom_role(
@@ -1127,14 +1303,16 @@ def test_rule_on_a_folder_in_the_recycle_bin_is_counted_and_never_named(editor, 
 
     with pytest.raises(PermissionEscalationError) as raised:
         editor.apply(
-            role=support, changes=access({"files": READ | UPDATE}), actor=acting_with(saver)
+            role=support,
+            changes=access(give_actions_everywhere={FILE: READ | UPDATE}),
+            actor=acting_with(saver),
         )
     with pytest.raises(PermissionEscalationError):
         ceiling.assert_role_within(actor=acting_with(saver), org_id=acme.id, role=edits_files)
 
     assert refused_items(raised) == ([], 1)
     assert "finance" not in str(raised.value.detail)
-    assert default_actions_of(support) == {"files": READ}
+    assert rule_masks(FILE, support) == {}
 
 
 @pytest.mark.django_db
@@ -1231,8 +1409,8 @@ def test_a_binned_file_below_stored_folders_is_held_to_the_actor(
 @pytest.mark.django_db
 def test_rows_of_a_batch_binned_at_a_binned_folders_path_are_counted_once(editor, acme):
     """"finance" was binned whole twice, each time holding a file and the saver's rule
-    letting it only view. Widening the default to edit is refused on each binned folder;
-    each file is decided by its own folder, so it is not counted again under the other."""
+    letting it only view. Giving every file Edit is refused on each binned folder; each
+    file is decided by its own folder, so it is not counted again under the other."""
     first_finance, _ = store(acme, "finance/", "finance/a.csv")
     StorageFileSync.on_soft_delete(acme.id, "finance/", user=None)
     second_finance, _ = store(acme, "finance/", "finance/b.csv")
@@ -1247,10 +1425,13 @@ def test_rows_of_a_batch_binned_at_a_binned_folders_path_are_counted_once(editor
 
     with pytest.raises(PermissionEscalationError) as raised:
         editor.apply(
-            role=support, changes=access({"files": READ | UPDATE}), actor=acting_with(saver)
+            role=support,
+            changes=access(give_actions_everywhere={FILE: READ | UPDATE}),
+            actor=acting_with(saver),
         )
 
     assert refused_items(raised) == ([], 2)
+    assert "finance" not in str(raised.value.detail)
 
 
 @pytest.mark.django_db

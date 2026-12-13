@@ -23,6 +23,7 @@ from django.db.models.expressions import Expression
 from django.db.models.functions import Coalesce, Length
 from django.db.models.lookups import Exact, GreaterThan, StartsWith
 
+from rbac.access.entity_permissions._inheritance import _differs_from_inherited
 from rbac.models import Role
 from rbac.models.enums import Permission
 
@@ -73,6 +74,11 @@ class _StoredPath:
     def is_folder(self) -> bool:
         return not self.text or self.text.endswith("/")
 
+    @property
+    def is_top_level(self) -> bool:
+        """Whether the item lies directly in the root, inside no folder."""
+        return next(self.folders_above(), None) is None
+
     def folders_above(self) -> Iterator[str]:
         """Yield the paths of the folders this path lies in, nearest first."""
         names = self.text.rstrip("/").split("/")[:-1]
@@ -94,6 +100,23 @@ class _StoredPath:
     def holds(self, path: str) -> bool:
         """Return whether the stored item at `path` lies inside this folder, as `holds_q` decides."""
         return path.startswith(self.text) and path != self.text
+
+
+def _passes_rule_inside(item_type: str, path: str) -> bool:
+    """Return whether a rule on the item also decides for what lies inside it.
+
+    The one definition, for the access check and for a role save alike: a folder whose
+    stored path ends with "/", the only form that starts the paths of what it holds. A
+    folder row stored without it passes nothing inside. `_passes_rule_inside_q` says the
+    same in a query.
+    """
+    return item_type == _FOLDER and _StoredPath(path).is_folder
+
+
+def _passes_rule_inside_q(prefix: str = "") -> Q:
+    """Return `_passes_rule_inside` as a filter on the item at `prefix`: empty, or a
+    relation ending in "__"."""
+    return Q(**{f"{prefix}item_type": _FOLDER, f"{prefix}path__endswith": "/"})
 
 
 # The annotation `_RoleFileRules` reads, on a binned row, the path of the top-level item
@@ -151,6 +174,15 @@ class _BinnedRow(NamedTuple):
     batch: uuid.UUID
     root_path: str | None
 
+    def takes_stored_rules_at(self, path: str) -> bool:
+        """Return whether, once restored, the row takes the stored items' rule at `path`.
+
+        It does at a folder above its top-level item: a restore brings the row back
+        under the folders stored then. At or below its top-level item, only its own
+        batch's rules decide.
+        """
+        return self.root_path is not None and len(path) < len(self.root_path)
+
 
 class _OwnRule(NamedTuple):
     """One rule of the role on an item, narrowed to the actions the item can hold."""
@@ -158,7 +190,9 @@ class _OwnRule(NamedTuple):
     org_id: int
     path: str
     mask: int
-    # A folder: the rule also decides for what lies inside, down to the next rule.
+    # The actions a rule on this item may hold: a folder's may hold Create.
+    holdable: int
+    # The rule also decides for what lies inside, down to the next rule (`_passes_rule_inside`).
     reaches_inside: bool
     # The batch of an item in the recycle bin; None for a stored item.
     batch: uuid.UUID | None = None
@@ -260,7 +294,7 @@ class _RoleFileRules:
         onto_folder = _StoredPath(path).is_folder
         narrowing = _ALL_ACTIONS
         for folder_path in _StoredPath(path).folders_above():
-            if len(folder_path) >= len(root_path):
+            if not binned_row.takes_stored_rules_at(folder_path):
                 continue
             for rule in self._binned_folder_rules.get((org_id, folder_path), ()):
                 # A folder of the row's own batch lies at or below its top-level item.
@@ -287,10 +321,7 @@ class _RoleFileRules:
         above it, the stored items' rules. A binned row of no batch (binned before
         batches existed) reads no rule at its own place.
         """
-        if binned_row is None:
-            return self._rules.get((org_id, path, None))
-        root_path = binned_row.root_path
-        if root_path is not None and len(path) < len(root_path):
+        if binned_row is None or binned_row.takes_stored_rules_at(path):
             return self._rules.get((org_id, path, None))
         if binned_row.batch is None:
             return None
@@ -314,6 +345,20 @@ class _RoleFileRules:
                 return folder_rule
         return None
 
+    def inherited_mask(self, org_id: int, path: str, *, default_mask: int) -> int:
+        """Return what the stored item at `path` gets without a rule of its own.
+
+        What the nearest folder rule above it passes on, else `default_mask`.
+        """
+        folder_rule = self.nearest_folder_rule_above(org_id, path)
+        if folder_rule is None:
+            return default_mask
+        return self._mask_inside(folder_rule, onto_folder=_StoredPath(path).is_folder)
+
+    def rules_of(self, org_id: int) -> list[_OwnRule]:
+        """Return the role's rules on the stored items of the organization."""
+        return list(self._rules_inside(org_id, _StoredPath("")))
+
     def rule_paths_inside(self, org_id: int, folder_path: str) -> list[str]:
         """Return the paths of the items below the folder that hold a rule of the role."""
         folder = _StoredPath.of_folder(folder_path)
@@ -330,19 +375,23 @@ class _RoleFileRules:
         folder = _StoredPath.of_folder(folder_path)
         folder_mask = self.mask_for_path(org_id, folder.text, default_mask=default_mask)
         return any(
-            rule.mask != self._mask_inside_from(folder_mask, onto_folder=rule.reaches_inside)
+            _differs_from_inherited(rule.mask, folder_mask, holdable=rule.holdable)
             for rule in self._rules_inside(org_id, folder)
             if rule.path in counted_paths
         )
 
-    def _rules_inside(self, org_id: int, folder: _StoredPath) -> Iterator[_OwnRule]:
-        return (
-            rule
-            for rule in self._stored_item_rules()
-            if rule.org_id == org_id
-            and rule.path.startswith(folder.text)
-            and rule.path != folder.text
-        )
+    def _rules_inside(self, org_id: int, folder: _StoredPath) -> list[_OwnRule]:
+        return self._stored_rules_by_folder_above.get((org_id, folder.text), [])
+
+    @cached_property
+    def _stored_rules_by_folder_above(self) -> dict[tuple[int, str], list[_OwnRule]]:
+        """The rules of stored items, by organization and by each folder path above the
+        item, the root "" included: a folder row asks for its own list, never walks every rule."""
+        by_folder: dict[tuple[int, str], list[_OwnRule]] = defaultdict(list)
+        for rule in self._stored_item_rules():
+            for folder_path in ("", *_StoredPath(rule.path).folders_above()):
+                by_folder[rule.org_id, folder_path].append(rule)
+        return by_folder
 
     def _stored_item_rules(self) -> Iterator[_OwnRule]:
         """The rules of items outside the recycle bin: what the folder tree as stored holds."""
@@ -393,14 +442,13 @@ class _RoleFileRules:
         for org_id, path, item_type, active, batch, permissions in self._rule_rows():
             if not active and batch is None:
                 continue
-            is_folder = item_type == _FOLDER
-            holdable = self._folder_actions if is_folder else self._file_actions
+            holdable = self._folder_actions if item_type == _FOLDER else self._file_actions
             rule = _OwnRule(
                 org_id=org_id,
                 path=path,
                 mask=permissions & holdable,
-                # Only a path ending with "/" starts the paths of what the folder holds.
-                reaches_inside=is_folder and path.endswith("/"),
+                holdable=holdable,
+                reaches_inside=_passes_rule_inside(item_type, path),
                 batch=None if active else batch,
             )
             rules[org_id, path, rule.batch] = rule
@@ -434,11 +482,8 @@ class _RoleFileRules:
         return rules.filter(**{f"{item}__active": True})
 
     def _mask_inside(self, folder_rule: _OwnRule, *, onto_folder: bool) -> int:
-        return self._mask_inside_from(folder_rule.mask, onto_folder=onto_folder)
-
-    def _mask_inside_from(self, folder_mask: int, *, onto_folder: bool) -> int:
         holdable = self._folder_actions if onto_folder else self._file_actions
-        return folder_mask & holdable
+        return folder_rule.mask & holdable
 
     def _mask_of_the_listed_rules(self, default_mask: int) -> Expression:
         # The first branch that matches decides, so the longest path, which is the
@@ -531,10 +576,8 @@ class _RoleFileRules:
         rule_is_on_a_folder = Q(**{f"{item}__item_type": _FOLDER})
         row_is_a_folder = Q(Exact(OuterRef("item_type"), Value(_FOLDER)))
         own_rule = Q(**{f"{item}__path": OuterRef("path")})
-        rule_of_a_folder_above = (
-            rule_is_on_a_folder
-            & Q(**{f"{item}__path__endswith": "/"})
-            & Q(StartsWith(OuterRef("path"), F(f"{item}__path")))
+        rule_of_a_folder_above = _passes_rule_inside_q(f"{item}__") & Q(
+            StartsWith(OuterRef("path"), F(f"{item}__path"))
         )
         return (
             self._rules_read()

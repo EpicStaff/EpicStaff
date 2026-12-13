@@ -4,7 +4,11 @@ from typing import NamedTuple
 
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._editor_diff import _AutoGrantChange, _DefaultActionsChange
-from rbac.access.entity_permissions._editor_lines import _ChangeLines, _plural
+from rbac.access.entity_permissions._editor_lines import (
+    _ChangeLines,
+    _plural,
+    _told_without_hidden_number,
+)
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
@@ -42,7 +46,8 @@ class _RoleAccessCopy:
 
         Returns the audit lines, worded as a role's creation words them: each Default
         Actions and new-items setting that differs from a new role's, then one counted
-        line for all the own rules, those the copier cannot view counted, never named.
+        line for all the own rules: a number counts the rules on items the copier can
+        view, the others are told without one and never named.
 
         One query to read the source's rows and one to insert them; then, within one
         organization, one read and one insert per rule table, whatever the number of rules.
@@ -86,10 +91,17 @@ class _RoleAccessCopy:
 
     @staticmethod
     def _rules_line(copied: int, hidden: int) -> list[str]:
+        """Return "Copied 3 own rules and some on items you can't see.", or no line for no rule."""
         if not copied:
             return []
-        counted = f"Copied {copied} own {_plural('rule', copied)}"
-        return [f"{counted} ({hidden} hidden from the saver)" if hidden else counted]
+        rules = _told_without_hidden_number(
+            copied - hidden,
+            any_hidden=bool(hidden),
+            counted=lambda count: f"{count} own {_plural('rule', count)}",
+            hidden_too="some on items you can't see",
+            hidden_only="own rules on items you can't see",
+        )
+        return [f"Copied {rules}."]
 
     def _copy_rules(self, kind: EntityPermissionKind) -> tuple[int, int]:
         """Copy the rules of one kind; return how many, and how many are on hidden items.

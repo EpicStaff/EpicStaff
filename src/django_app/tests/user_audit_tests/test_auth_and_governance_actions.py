@@ -413,7 +413,7 @@ def test_role_duplicate_refused_by_the_ceiling_records_nothing(
             [("updated", "Auditor", None)],
         ),
         (
-            {"name": "Reviewer", "permissions": []},
+            {"name": "Reviewer", "permissions": [], "keep_existing_item_actions": True},
             [("renamed", "Reviewer", "Auditor"), ("updated", "Reviewer", None)],
         ),
         (

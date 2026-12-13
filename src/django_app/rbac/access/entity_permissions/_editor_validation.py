@@ -2,18 +2,21 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
+from functools import reduce
+from operator import or_
 from typing import TYPE_CHECKING
 
 from django.db.models import Model
 
-from rbac.access.bitmask import actions_to_bitmask
+from rbac.access.bitmask import actions_to_bitmask, bitmask_to_actions
+from rbac.access.catalog import applicable_actions_for
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._editor_lines import _listed
 from rbac.access.entity_permissions.dependencies import ActionDependencies
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import _has_auto_grant, kinds_of
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
-from rbac.models import Role
+from rbac.models import Role, RolePermission
 from rbac.validation.base import BaseRBACValidator, FieldError
 
 if TYPE_CHECKING:
@@ -23,6 +26,7 @@ if TYPE_CHECKING:
 _DEFAULT_ACTIONS_FIELD = "permissions"
 _AUTO_GRANT_FIELD = "auto_grant_new_entities"
 _RULES_FIELD = "entity_permission_changes"
+_GIVEN_EVERYWHERE_FIELD = "give_actions_everywhere"
 _REMOVED_EVERYWHERE_FIELD = "remove_actions_everywhere"
 
 _NOT_FOUND = "Not found."
@@ -31,6 +35,10 @@ _LISTED_TWICE = "Listed more than once; list each item at most once."
 _BUILT_IN_ROLE = "A built-in role cannot have this."
 _NO_AUTO_GRANT = "This resource type has no such setting."
 _NOTHING_INSIDE = "Only a folder has rules inside it to reset."
+_EXISTING_ITEMS_UNDECIDED = (
+    "Removing a Default Action needs keep_existing_item_actions: true keeps the action on "
+    "existing items, false removes it from them too."
+)
 
 
 class _RuleTargets:
@@ -83,7 +91,7 @@ class _AccessChangeValidator(BaseRBACValidator):
 
         Raises:
             FormValidationError: A change is refused; carries one field error per
-                resource type or item, with the reason.
+                resource type, kind given everywhere or item, with the reason.
         """
         # A built-in role belongs to no organization, so there are no items to read for it.
         self._raise_if_any(self._built_in_role_errors(changes))
@@ -91,7 +99,9 @@ class _AccessChangeValidator(BaseRBACValidator):
         self._raise_if_any(
             [
                 *self._default_action_errors(changes.default_actions or {}),
+                *self._existing_items_undecided_errors(changes),
                 *self._auto_grant_errors(changes.auto_grant_new_entities),
+                *self._given_everywhere_errors(changes.give_actions_everywhere),
                 *self._rule_errors(changes.entity_rules, targets),
             ]
         )
@@ -103,6 +113,7 @@ class _AccessChangeValidator(BaseRBACValidator):
         refused = {
             _AUTO_GRANT_FIELD: changes.auto_grant_new_entities,
             _RULES_FIELD: changes.entity_rules,
+            _GIVEN_EVERYWHERE_FIELD: changes.give_actions_everywhere,
             _REMOVED_EVERYWHERE_FIELD: changes.remove_actions_everywhere,
         }
         return [
@@ -120,6 +131,43 @@ class _AccessChangeValidator(BaseRBACValidator):
                     errors.append(FieldError(_DEFAULT_ACTIONS_FIELD, value, reason))
         return errors
 
+    def _existing_items_undecided_errors(self, changes: "RoleAccessChanges") -> list[FieldError]:
+        """Refuse removing a Default Action without saying what the existing items do with it.
+
+        A removal counts only for the actions an item of the type can hold: on a type
+        without per-item rules, or of an action no item holds (Create on flows), no
+        existing item is concerned. `keep_existing_item_actions` decides it, or the same
+        save removing those actions everywhere from every kind of the type. A role being
+        created has no Default Actions to remove; a built-in role holds no rules, so its
+        items always follow its Default Actions.
+        """
+        if (
+            changes.default_actions is None
+            or changes.keep_existing_item_actions is not None
+            or self._role.is_built_in
+        ):
+            return []
+        stored = RolePermission.objects.filter(role=self._role).values_list(
+            "resource_type", "permissions"
+        )
+        errors = []
+        for resource_type, before in stored:
+            lost = before & ~changes.default_actions.get(resource_type, 0)
+            removed_from_items = {
+                kind: lost & int(kind._actions_a_rule_may_hold) for kind in kinds_of(resource_type)
+            }
+            if any(
+                removed & ~changes.remove_actions_everywhere.get(kind, 0)
+                for kind, removed in removed_from_items.items()
+            ):
+                removed = reduce(or_, removed_from_items.values())
+                actions = bitmask_to_actions(
+                    removed, applicable=applicable_actions_for(resource_type)
+                )
+                value = {"resource_type": resource_type, "actions": actions}
+                errors.append(FieldError(_DEFAULT_ACTIONS_FIELD, value, _EXISTING_ITEMS_UNDECIDED))
+        return errors
+
     @staticmethod
     def _dependencies_of(resource_type: str) -> list[ActionDependencies]:
         # The kinds of one type are drawn as one row, so the row answers to each of
@@ -134,6 +182,24 @@ class _AccessChangeValidator(BaseRBACValidator):
             for resource_type in auto_grant
             if not _has_auto_grant(resource_type)
         ]
+
+    @staticmethod
+    def _given_everywhere_errors(given: Mapping[EntityPermissionKind, int]) -> list[FieldError]:
+        """Refuse a set given everywhere that holds an action without View.
+
+        The set alone decides, whatever the items hold: a refusal never tells what an item,
+        perhaps one the actor cannot view, holds. It is judged as on a folder, so on files
+        Create alone is allowed, which reaches folders only (a drop box); a kind without
+        folders exempts nothing there either.
+        """
+        errors = []
+        for kind, mask in given.items():
+            lacking = kind.dependencies.violations(mask, is_folder_rule=True)
+            if lacking:
+                value = {"entity_kind": kind.code, "actions": lacking}
+                reason = _requires(kind.dependencies, lacking)
+                errors.append(FieldError(_GIVEN_EVERYWHERE_FIELD, value, reason))
+        return errors
 
     def _rule_errors(
         self, rules: Sequence["EntityRuleChange"], targets: Mapping[tuple[str, int], Model]

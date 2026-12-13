@@ -79,6 +79,7 @@ def test_role_update_records_one_line_per_change(
                 own_rule(billing_bot, ["read", "delete"]),
                 own_rule(old_bot, None),
             ],
+            "keep_existing_item_actions": True,
         },
         django_capture_on_commit_callbacks,
     )
@@ -95,7 +96,7 @@ def test_role_update_records_one_line_per_change(
     ]
 
 
-def test_folder_reset_with_the_rules_inside_is_one_line_counting_hidden_items(
+def test_folder_reset_with_the_rules_inside_is_one_line_telling_no_number_of_hidden_rules(
     django_user_model, acme, sent_events, django_capture_on_commit_callbacks
 ):
     edited = make_role(acme, "Files support", files=READ)
@@ -110,8 +111,8 @@ def test_folder_reset_with_the_rules_inside_is_one_line_counting_hidden_items(
 
     patch_role(client_of(saver, acme), edited, {"entity_permission_changes": [reset]}, django_capture_on_commit_callbacks)
 
-    # Others read the record: the saver's hidden items are not "you can't see" to them.
-    assert sent_events[0].details == ['File "hr": reset to default, and 2 rules inside it (1 hidden from the saver)']
+    # Only the rule the saver can view is counted; the hidden one is told without a number.
+    assert sent_events[0].details == ['File "hr": reset to default, and 1 rule inside it and some you can\'t see']
 
 
 def test_update_of_per_item_rules_alone_is_recorded_as_updated(
@@ -170,6 +171,7 @@ def test_dry_run_of_an_access_change_records_nothing(
             {
                 "permissions": [{"resource_type": "flows", "actions": ["read"]}],
                 "entity_permission_changes": [own_rule(refund_bot, ["read", "update"])],
+                "keep_existing_item_actions": True,
             },
             format="json",
         )
@@ -246,7 +248,7 @@ def test_more_than_200_changes_are_capped(
     assert event.details[-1] == expected_tail
 
 
-def test_removing_an_action_everywhere_is_one_line_counting_hidden_items(
+def test_removing_an_action_everywhere_is_one_line_telling_no_number_of_hidden_items(
     django_user_model, acme, sent_events, django_capture_on_commit_callbacks
 ):
     edited = make_role(acme, "Files support", files=READ)
@@ -261,7 +263,31 @@ def test_removing_an_action_everywhere_is_one_line_counting_hidden_items(
 
     patch_role(client_of(saver, acme), edited, body, django_capture_on_commit_callbacks)
 
-    assert sent_events[0].details == ["Removed Edit from 2 own rules on files (1 hidden from the saver)"]
+    assert [(event.action, event.details) for event in sent_events] == [
+        ("updated", ["Removed Edit from 1 file and from some you can't see."])
+    ]
+
+
+def test_default_actions_change_alone_is_one_record_that_names_no_flow(
+    admin_client, support, acme, sent_events, django_capture_on_commit_callbacks
+):
+    """The save writes a rule for each flow so that it keeps View and Export."""
+    for name in ("Refund bot", "Billing bot", "Old bot"):
+        Graph.objects.create(name=name, org=acme)
+
+    patch_role(
+        admin_client,
+        support,
+        {
+            "permissions": [{"resource_type": "flows", "actions": ["read"]}],
+            "keep_existing_item_actions": True,
+        },
+        django_capture_on_commit_callbacks,
+    )
+
+    assert [(event.action, event.details) for event in sent_events] == [
+        ("updated", ["Default Actions for flows: − Export", "Existing flows keep their actions."])
+    ]
 
 
 def test_role_duplicate_records_its_source_and_counts_the_copied_rules(
@@ -291,7 +317,8 @@ def test_role_duplicate_records_its_source_and_counts_the_copied_rules(
                 "Default Actions for flows: + View, + Export",
                 "Default Actions for secrets: + View",
                 "Apply Default Actions to new secrets: off",
-                "Copied 2 own rules (1 hidden from the saver)",
+                # The rule on "Payroll bot", hidden from the copier, is told without a number.
+                "Copied 1 own rule and some on items you can't see.",
             ],
         )
     ]
@@ -299,7 +326,7 @@ def test_role_duplicate_records_its_source_and_counts_the_copied_rules(
 
 @pytest.mark.parametrize(
     ("saver_flow_actions", "expected_line"),
-    [(READ, "Copied 1 own rule"), (0, "Copied 1 own rule (1 hidden from the saver)")],
+    [(READ, "Copied 1 own rule."), (0, "Copied own rules on items you can't see.")],
 )
 def test_role_duplicate_counts_a_rule_on_a_binned_item_by_what_the_saver_could_view(
     django_user_model,

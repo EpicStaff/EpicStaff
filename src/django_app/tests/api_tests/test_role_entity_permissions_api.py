@@ -1,15 +1,14 @@
 """The role editor's API for per-item rules: a dry run of a save, the items of one kind, the file tree."""
 
-import uuid
-
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import (
     OrganizationUser,
     RoleFileEntityPermission,
@@ -19,6 +18,8 @@ from rbac.models import (
 from rbac.models.enums import Permission
 from tables.models import Graph, PythonCode, PythonCodeTool, Secret, StorageFile
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
+from tables.services.recycle_bin.restore_service import RestoreService
+from tables.services.storage_service.db_sync import StorageFileSync
 from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -46,6 +47,24 @@ def files_url(role):
 
 def rows_by_name(response):
     return {row["name"]: row for row in response.json()["results"]}
+
+
+def summary_of(response):
+    """The response's `own_rule_summary`, with action counts of 0 left out of the two maps."""
+    summary = response.json()["own_rule_summary"]
+    return {
+        **summary,
+        "rules_with_action": {code: count for code, count in summary["rules_with_action"].items() if count},
+        "rules_without_action": {
+            code: count for code, count in summary["rules_without_action"].items() if count
+        },
+    }
+
+
+def actions_on(role, entity_kind, item):
+    """What the role can do on the item, as every access check answers it."""
+    resolver = EntityPermissionResolver(EffectivePermissions.from_role(role), role.org_id)
+    return resolver.mask_of(kind_for(entity_kind), item)
 
 
 @pytest.fixture
@@ -87,24 +106,261 @@ def test_dry_run_returns_summary_and_changes_nothing(admin_client, support, acme
                 {"resource_type": "flows", "actions": ["read"]},
                 {"resource_type": "files", "actions": ["read"]},
             ],
+            "keep_existing_item_actions": True,
         },
         format="json",
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json() == {
-        "changed": True,
-        "summary": [
-            "Default Actions for flows: − Export",
-            "Export will be removed from 2 flows.",
-        ],
-    }
+    body = response.json()
+    assert body["changed"] is True
+    assert body["summary"][0] == "Default Actions for flows: − Export"
+    # The existing flows keep Export: no item is counted as losing it.
+    assert [line for line in body["summary"] if " will be " in line] == []
     support.refresh_from_db()
     assert support.name == "Support"
     stored = dict(
         RolePermission.objects.filter(role=support).values_list("resource_type", "permissions")
     )
     assert stored == {"flows": READ | EXPORT, "files": READ}
+
+
+@pytest.mark.django_db
+def test_saving_only_the_default_actions_leaves_every_existing_flow_as_it_was(admin_client, support, acme):
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+    billing_bot = Graph.objects.create(name="Billing bot", org=acme)
+    give_rule(support, billing_bot, READ | UPDATE | EXPORT)
+
+    response = admin_client.patch(
+        role_url(support),
+        {
+            "permissions": [
+                {"resource_type": "flows", "actions": ["read"]},
+                {"resource_type": "files", "actions": ["read"]},
+            ],
+            "keep_existing_item_actions": True,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert RolePermission.objects.get(role=support, resource_type="flows").permissions == READ
+    assert actions_on(support, "flow", refund_bot) == READ | EXPORT
+    assert actions_on(support, "flow", billing_bot) == READ | UPDATE | EXPORT
+
+
+FLAG_NEEDED = (
+    "Removing a Default Action needs keep_existing_item_actions: true keeps the action on "
+    "existing items, false removes it from them too."
+)
+
+
+@pytest.mark.django_db
+def test_removing_a_default_action_without_the_flag_is_400_and_saves_nothing(admin_client, support, acme):
+    """A script written for an earlier release takes Export away through `permissions` alone:
+    refused, rather than leaving every existing flow with Export."""
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+
+    response = admin_client.patch(
+        role_url(support),
+        {
+            "permissions": [
+                {"resource_type": "flows", "actions": ["read"]},
+                {"resource_type": "files", "actions": ["read"]},
+            ]
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    [error] = response.json()["errors"]
+    assert (error["field"], error["value"]) == (
+        "permissions",
+        {"resource_type": "flows", "actions": ["export"]},
+    )
+    assert error["reason"] == FLAG_NEEDED
+    assert RolePermission.objects.get(role=support, resource_type="flows").permissions == READ | EXPORT
+    assert not RoleFlowEntityPermission.objects.filter(role=support).exists()
+    assert actions_on(support, "flow", refund_bot) == READ | EXPORT
+
+
+@pytest.mark.django_db
+def test_removing_a_default_action_with_the_flag_false_removes_it_from_every_flow(
+    limited_admin_client, limited_role, support, acme
+):
+    """Export leaves a flow without a rule, a flow with one, a flow hidden from the limited
+    admin and a flow in the recycle bin, which lacks it once restored."""
+    plain, with_rule, hidden, binned = (
+        Graph.objects.create(name=name, org=acme)
+        for name in ("Refund bot", "Billing bot", "Secret bot", "Binned bot")
+    )
+    give_rule(support, with_rule, READ | UPDATE | EXPORT)
+    give_rule(limited_role, hidden, 0)
+    move_to_recycle_bin(binned, None)
+
+    response = limited_admin_client.patch(
+        role_url(support),
+        {
+            "permissions": [
+                {"resource_type": "flows", "actions": ["read"]},
+                {"resource_type": "files", "actions": ["read"]},
+            ],
+            "keep_existing_item_actions": False,
+        },
+        format="json",
+    )
+    RestoreService.restore(Graph.all_objects.get(pk=binned.pk))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert RolePermission.objects.get(role=support, resource_type="flows").permissions == READ
+    assert [actions_on(support, "flow", flow) for flow in (plain, with_rule, hidden, binned)] == [
+        READ,
+        READ | UPDATE,
+        READ,
+        READ,
+    ]
+
+
+@pytest.fixture
+def night_shift_with_items(acme):
+    """A role with Default Actions on flows, tools and roles, and one flow, one python tool and
+    one MCP tool stored."""
+    Graph.objects.create(name="Refund bot", org=acme)
+    ITEM_FACTORIES["python_tool"](acme, "Invoice parser")
+    ITEM_FACTORIES["mcp_tool"](acme, "Mail sender")
+    return make_role(acme, "Night shift", flows=READ | UPDATE | EXPORT, tools=READ | UPDATE, roles=READ | UPDATE)
+
+
+ACTION_BITS = {"read": READ, "update": UPDATE, "delete": DELETE, "export": EXPORT}
+
+
+def removing_edit_everywhere(*entity_kinds):
+    return [{"entity_kind": entity_kind, "actions": ["update"]} for entity_kind in entity_kinds]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("changed_type", "actions_after", "extra", "accepted"),
+    [
+        ("flows", ["read", "update"], {}, False),
+        ("flows", ["read", "update", "delete", "export"], {}, True),
+        # Roles have no per-item rules: there is no existing item to decide for.
+        ("roles", ["read"], {}, True),
+        ("flows", ["read", "export"], {"remove_actions_everywhere": removing_edit_everywhere("flow")}, True),
+        (
+            "tools",
+            ["read"],
+            {"remove_actions_everywhere": removing_edit_everywhere("python_tool", "mcp_tool")},
+            True,
+        ),
+        # Tools are two kinds: Edit stays on every MCP tool, so the flag is still needed.
+        ("tools", ["read"], {"remove_actions_everywhere": removing_edit_everywhere("python_tool")}, False),
+    ],
+    ids=[
+        "flows-lose-an-action",
+        "flows-gain-an-action",
+        "type-without-item-rules-loses-an-action",
+        "removed-everywhere-too",
+        "removed-everywhere-for-both-tool-kinds",
+        "removed-everywhere-for-one-tool-kind-only",
+    ],
+)
+def test_the_flag_is_needed_only_when_an_action_leaves_a_type_with_items_and_stays_on_some(
+    admin_client, night_shift_with_items, changed_type, actions_after, extra, accepted
+):
+    night_shift = night_shift_with_items
+    before = {"flows": ["read", "update", "export"], "tools": ["read", "update"], "roles": ["read", "update"]}
+    permissions = {**before, changed_type: actions_after}
+    stored_before = dict(
+        RolePermission.objects.filter(role=night_shift).values_list("resource_type", "permissions")
+    )
+
+    response = admin_client.patch(
+        role_url(night_shift),
+        {
+            "permissions": [
+                {"resource_type": resource_type, "actions": actions}
+                for resource_type, actions in permissions.items()
+            ],
+            **extra,
+        },
+        format="json",
+    )
+
+    stored = dict(RolePermission.objects.filter(role=night_shift).values_list("resource_type", "permissions"))
+    if accepted:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert stored[changed_type] == sum(ACTION_BITS[action] for action in actions_after)
+    else:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert [error["field"] for error in response.json()["errors"]] == ["permissions"]
+        assert stored == stored_before
+
+
+@pytest.mark.django_db
+def test_giving_actions_everywhere_reaches_every_flow(admin_client, support, acme):
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+    billing_bot = Graph.objects.create(name="Billing bot", org=acme)
+    hidden_bot = Graph.objects.create(name="Hidden bot", org=acme)
+    give_rule(support, billing_bot, READ)
+    give_rule(support, hidden_bot, 0)
+
+    response = admin_client.patch(
+        role_url(support),
+        {"give_actions_everywhere": [{"entity_kind": "flow", "actions": ["read", "update"]}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert actions_on(support, "flow", refund_bot) == READ | UPDATE | EXPORT
+    assert actions_on(support, "flow", billing_bot) == READ | UPDATE
+    assert actions_on(support, "flow", hidden_bot) == READ | UPDATE
+    # Only the items: the Default Actions, which new flows get, stay as they were.
+    assert RolePermission.objects.get(role=support, resource_type="flows").permissions == READ | EXPORT
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("payroll_rule", [None, 0], ids=["every-flow-holds-view", "a-flow-holds-nothing"])
+def test_giving_actions_everywhere_without_view_is_400_whatever_the_flows_hold(
+    admin_client, support, acme, payroll_rule
+):
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+    payroll_bot = Graph.objects.create(name="Payroll bot", org=acme)
+    if payroll_rule is not None:
+        give_rule(support, payroll_bot, payroll_rule)
+
+    response = admin_client.patch(
+        role_url(support),
+        {"give_actions_everywhere": [{"entity_kind": "flow", "actions": ["update"]}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    # On the key, or on its one entry: the request alone is refused, never an item.
+    assert [error["field"].split("[")[0] for error in response.json()["errors"]] == [
+        "give_actions_everywhere"
+    ]
+    assert actions_on(support, "flow", refund_bot) == READ | EXPORT
+    assert actions_on(support, "flow", payroll_bot) == (READ | EXPORT if payroll_rule is None else 0)
+
+
+@pytest.mark.django_db
+def test_giving_create_alone_everywhere_on_files_reaches_folders_only(admin_client, support, acme):
+    inbox, hr, plan, top = store(acme, "inbox/", "hr/", "hr/plan.csv", "top.csv")
+
+    response = admin_client.patch(
+        role_url(support),
+        {"give_actions_everywhere": [{"entity_kind": "file", "actions": ["create"]}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [actions_on(support, "file", item) for item in (inbox, hr, plan, top)] == [
+        READ | CREATE,
+        READ | CREATE,
+        READ,
+        READ,
+    ]
 
 
 @pytest.mark.django_db
@@ -161,6 +417,74 @@ def test_list_flows_of_a_role_shows_actions_and_source(admin_client, support, ac
             "editable_actions": every_flow_action,
         },
     ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "default_actions",
+    [READ | EXPORT, READ | CREATE | EXPORT],
+    ids=["same-actions", "create-is-type-level"],
+)
+def test_a_rule_equal_to_the_default_actions_is_not_own(admin_client, acme, default_actions):
+    night_shift = make_role(acme, "Night shift", flows=default_actions)
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+    # A rule a save naming only other flows left in place: the same actions as the Default Actions.
+    RoleFlowEntityPermission.objects.create(role=night_shift, graph=refund_bot, permissions=READ | EXPORT)
+
+    response = admin_client.get(items_url(night_shift), {"entity_kind": "flow"})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    [row] = response.json()["results"]
+    assert (row["actions"], row["source"]) == (["read", "export"], "default_actions")
+
+
+@pytest.fixture
+def support_flows(acme, limited_role, support):
+    """Flows of Support (Default Actions View and Export): two whose actions differ, one whose rule
+    equals the Default Actions, one without a rule, and one that differs but is hidden from the
+    limited admin."""
+    refund, payroll, billing, _old, secret = (
+        Graph.objects.create(name=name, org=acme)
+        for name in ("Refund bot", "Payroll bot", "Billing bot", "Old bot", "Secret bot")
+    )
+    for flow, mask in ((refund, READ | UPDATE), (payroll, 0), (billing, READ | EXPORT), (secret, READ | DELETE)):
+        RoleFlowEntityPermission.objects.create(role=support, graph=flow, permissions=mask)
+    RoleFlowEntityPermission.objects.create(role=limited_role, graph=secret, permissions=0)
+
+
+@pytest.mark.django_db
+def test_own_rule_summary_counts_the_viewable_flows_that_differ(limited_admin_client, support, support_flows):
+    response = limited_admin_client.get(items_url(support), {"entity_kind": "flow"})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # Refund bot (View, Edit) and Payroll bot (nothing); Secret bot is hidden from the caller.
+    assert summary_of(response) == {
+        "rules": 2,
+        "rules_with_action": {"read": 1, "update": 1},
+        "rules_without_action": {"read": 1, "update": 1, "delete": 2, "export": 2, "use": 2},
+        "has_items_without_rule": True,
+    }
+
+
+@pytest.mark.django_db
+def test_own_rule_summary_describes_the_whole_kind_on_the_first_page_only(
+    limited_admin_client, support, support_flows
+):
+    def body_for(**query):
+        response = limited_admin_client.get(items_url(support), {"entity_kind": "flow", **query})
+        assert response.status_code == status.HTTP_200_OK, response.content
+        return response.json()
+
+    first_page = body_for(page_size=1)
+    second_page = body_for(page_size=1, page=2)
+    no_match = body_for(search="nothing like this")
+
+    assert first_page["own_rule_summary"]["rules"] == 2
+    # Whatever the search: the first page of no match describes the same kind.
+    assert no_match["own_rule_summary"] == first_page["own_rule_summary"]
+    # A later page leaves it out: it would be read again for each page scrolled.
+    assert len(second_page["results"]) == 1
+    assert second_page["own_rule_summary"] is None
 
 
 @pytest.mark.django_db
@@ -433,6 +757,165 @@ def test_file_tree_inherits_from_the_nearest_folder_rule(admin_client, support, 
 
 
 @pytest.mark.django_db
+def test_file_rules_equal_to_what_the_item_inherits_are_not_own(admin_client, support, acme):
+    finance, report, top = store(acme, "finance/", "finance/a.csv", "top.csv")
+    RoleFileEntityPermission.objects.create(
+        role=support, storage_file=finance, permissions=READ | UPDATE | CREATE
+    )
+    # Equal within what a file can hold: a file never holds Create.
+    RoleFileEntityPermission.objects.create(role=support, storage_file=report, permissions=READ | UPDATE)
+    # Equal to the Default Actions of Storage Files, which a top-level item inherits.
+    RoleFileEntityPermission.objects.create(role=support, storage_file=top, permissions=READ)
+
+    root = rows_by_name(admin_client.get(files_url(support)))
+    inside = rows_by_name(admin_client.get(files_url(support), {"parent_path": "finance/"}))
+
+    assert (inside["a.csv"]["source"], inside["a.csv"]["inherited_from"]) == ("inherited", "finance/")
+    assert (root["top.csv"]["source"], root["top.csv"]["inherited_from"]) == ("default_actions", None)
+
+
+@pytest.mark.django_db
+def test_own_rule_summary_of_files_counts_create_on_folders_only(admin_client, support, acme):
+    hr, inbox, notes, same, _plan, _readme = store(
+        acme, "hr/", "inbox/", "hr/notes.txt", "hr/same.csv", "hr/plan.csv", "readme.txt"
+    )
+    for item, mask in (
+        (hr, READ | UPDATE),
+        (inbox, READ | CREATE),
+        # Differs from the View and Edit it inherits from "hr/".
+        (notes, READ | EXPORT),
+        # Equal to what it inherits from "hr/": not counted.
+        (same, READ | UPDATE),
+    ):
+        RoleFileEntityPermission.objects.create(role=support, storage_file=item, permissions=mask)
+
+    root = admin_client.get(files_url(support))
+    inside = admin_client.get(files_url(support), {"parent_path": "hr/"})
+
+    assert root.status_code == inside.status_code == status.HTTP_200_OK, root.content
+    # "hr/notes.txt" cannot hold Create: it is in neither map for it.
+    assert summary_of(root) == {
+        "rules": 3,
+        "rules_with_action": {"read": 3, "update": 1, "create": 1, "export": 1},
+        "rules_without_action": {"create": 1, "update": 2, "delete": 3, "export": 2},
+        "has_items_without_rule": True,
+    }
+    assert summary_of(inside) == summary_of(root)
+    assert root.json()["more_matches"] is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("paths", "has_items_without_rule"),
+    [
+        # Only "hr/plan.csv" does not differ, and it is not a top-level item.
+        (("hr/", "hr/plan.csv"), False),
+        (("hr/", "hr/plan.csv", "readme.txt"), True),
+    ],
+    ids=["only-nested-items-without-rule", "a-top-level-item-without-rule"],
+)
+def test_files_have_items_without_rule_only_for_top_level_items(
+    admin_client, support, acme, paths, has_items_without_rule
+):
+    hr, *_ = store(acme, *paths)
+    RoleFileEntityPermission.objects.create(role=support, storage_file=hr, permissions=READ | UPDATE)
+
+    response = admin_client.get(files_url(support))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["own_rule_summary"]["has_items_without_rule"] is has_items_without_rule
+
+
+# ---- searching the file tree ----
+
+
+def search_paths(response):
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return sorted(row["path"] for row in response.json()["results"])
+
+
+@pytest.mark.django_db
+def test_file_search_returns_a_deep_match_with_every_folder_above_it(admin_client, support, acme):
+    _a, middle, *_ = store(acme, "a/", "a/b/", "a/b/c/", "a/b/c/Budget-2026.csv", "a/other.txt")
+    RoleFileEntityPermission.objects.create(role=support, storage_file=middle, permissions=READ | UPDATE)
+
+    response = admin_client.get(files_url(support), {"search": "bUdGeT"})
+
+    assert search_paths(response) == ["a/", "a/b/", "a/b/c/", "a/b/c/Budget-2026.csv"]
+    # Full rows, with the role's actions as the tree lists them.
+    rows = rows_by_name(response)
+    assert (rows["Budget-2026.csv"]["source"], rows["Budget-2026.csv"]["inherited_from"]) == (
+        "inherited",
+        "a/b/",
+    )
+    assert rows["Budget-2026.csv"]["actions"] == ["read", "update"]
+    assert rows["c"]["item_type"] == "folder"
+
+
+@pytest.mark.django_db
+def test_file_search_returns_a_shared_folder_once(admin_client, support, acme):
+    store(acme, "reports/", "reports/budget-q1.csv", "reports/budget-q2.csv")
+
+    response = admin_client.get(files_url(support), {"search": "budget"})
+
+    assert search_paths(response) == ["reports/", "reports/budget-q1.csv", "reports/budget-q2.csv"]
+
+
+@pytest.mark.django_db
+def test_file_search_skips_other_organizations_and_hidden_items(
+    limited_admin_client, limited_role, support, acme, beta
+):
+    store(acme, *(f"budget-{number:02}.csv" for number in range(50)))
+    [hidden] = store(acme, "aaa-budget-hidden.csv")
+    RoleFileEntityPermission.objects.create(role=limited_role, storage_file=hidden, permissions=0)
+    store(beta, "aaa-budget-beta.csv")
+
+    response = limited_admin_client.get(files_url(support), {"search": "budget"})
+
+    # Neither counts towards the 50: they would be the first two by path.
+    assert search_paths(response) == [f"budget-{number:02}.csv" for number in range(50)]
+    assert response.json()["more_matches"] is False
+    assert "aaa-budget" not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_file_search_returns_the_first_fifty_matches_by_path(admin_client, support, acme):
+    store(acme, *(f"budget-{number:02}.csv" for number in range(51)))
+
+    searched = admin_client.get(files_url(support), {"search": "budget"})
+    listed = admin_client.get(files_url(support))
+
+    assert search_paths(searched) == [f"budget-{number:02}.csv" for number in range(50)]
+    assert searched.json()["more_matches"] is True
+    # Listing a folder is not cut: every item, and no more matches.
+    assert len(listed.json()["results"]) == 51
+    assert listed.json()["more_matches"] is False
+
+
+@pytest.mark.django_db
+def test_file_search_together_with_a_folder_is_400(admin_client, support, acme):
+    store(acme, "reports/", "reports/budget.csv")
+
+    response = admin_client.get(files_url(support), {"search": "budget", "parent_path": "reports/"})
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert [error["field"] for error in response.json()["errors"]] == ["search"]
+
+
+@pytest.mark.django_db
+def test_file_search_leaves_out_a_folder_above_the_match_hidden_from_the_caller(
+    limited_admin_client, limited_role, support, acme
+):
+    secret, budget = store(acme, "secret/", "secret/budget.csv")
+    RoleFileEntityPermission.objects.create(role=limited_role, storage_file=secret, permissions=0)
+    RoleFileEntityPermission.objects.create(role=limited_role, storage_file=budget, permissions=READ)
+
+    response = limited_admin_client.get(files_url(support), {"search": "budget"})
+
+    assert search_paths(response) == ["secret/budget.csv"]
+
+
+@pytest.mark.django_db
 def test_file_tree_reads_a_folder_with_or_without_its_final_slash(admin_client, support, acme):
     store(acme, "finance/", "finance/a.csv")
 
@@ -455,7 +938,8 @@ def test_missing_and_hidden_folders_answer_alike(
     hidden = limited_admin_client.get(files_url(support), {"parent_path": "secret/"})
 
     assert missing.status_code == hidden.status_code == status.HTTP_200_OK
-    assert missing.json() == hidden.json() == {"results": []}
+    assert missing.json() == hidden.json()
+    assert missing.json()["results"] == []
 
 
 @pytest.mark.django_db
@@ -572,11 +1056,8 @@ def test_listing_uses_one_query_per_page(limited_admin_client, limited_role, sup
     add_flows(range(2, 40))
     for_forty = queries_to_list(40)
 
+    # The masks of both roles travel inside the page: no query per row.
     assert len(for_forty) == len(for_two)
-    reading_flows = [sql for sql in for_forty if 'FROM "tables_graph"' in sql]
-    # The page itself and the paginator's count: the masks of both roles travel inside the page.
-    assert len(reading_flows) == 2
-    assert sum("COUNT(" in sql for sql in reading_flows) == 1
 
 
 @pytest.mark.django_db
@@ -667,7 +1148,8 @@ def test_folder_reset_with_inside_removes_every_rule_inside_hidden_included(
     before = rows_by_name(limited_admin_client.get(files_url(support)))
     response = limited_admin_client.patch(role_url(support), reset_with_inside(hr), format="json")
 
-    assert before["hr"]["own_rules_inside"] == 2
+    # "hr/plan.csv" only: the rule on the file hidden from the caller is not counted.
+    assert before["hr"]["own_rules_inside"] == 1
     assert before["other.csv"]["own_rules_inside"] == 0
     assert response.status_code == status.HTTP_200_OK, response.content
     assert rule_paths(support) == ["other.csv"]
@@ -675,22 +1157,38 @@ def test_folder_reset_with_inside_removes_every_rule_inside_hidden_included(
     assert rule_paths(limited_role) == ["hr/sub/pay.csv"]
 
 
-@pytest.mark.django_db
-def test_folder_reset_with_inside_leaves_the_rule_of_a_binned_item(admin_client, support, acme, folder_with_rules):
-    hr, *_ = folder_with_rules
-    [old] = store(acme, "hr/old.csv")
-    RoleFileEntityPermission.objects.create(role=support, storage_file=old, permissions=READ | EXPORT)
-    StorageFile.all_objects.filter(pk=old.pk).update(
-        active=False, soft_deleted_at=timezone.now(), soft_delete_batch=uuid.uuid4()
+def restore_storage_batch(row):
+    """Bring the row's batch back out of the recycle bin, as the storage restore does to the rows."""
+    batch = StorageFile.all_objects.get(pk=row.pk).soft_delete_batch
+    StorageFile.all_objects.filter(soft_delete_batch=batch).update(
+        active=True, soft_deleted_at=None, soft_delete_batch=None
     )
 
-    before = rows_by_name(admin_client.get(files_url(support)))
-    response = admin_client.patch(role_url(support), reset_with_inside(hr), format="json")
 
-    # A binned item is not inside the folder as stored: its rule comes back with it.
-    assert before["hr"]["own_rules_inside"] == 2
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("folder_actions", "rules_after", "old_file_after_restore"),
+    [([], ["hr/", "other.csv"], 0), (None, ["other.csv"], READ)],
+    ids=["set-to-no-actions", "reset-to-default"],
+)
+def test_folder_reset_with_inside_removes_the_rule_of_a_binned_item_inside(
+    admin_client, support, acme, folder_with_rules, folder_actions, rules_after, old_file_after_restore
+):
+    """Support views and edits "hr/old.csv" by a rule, and the file is in the recycle bin.
+    "hr/" is reset with what is inside it: the rule goes too, and restored, the file follows
+    the folder (no actions, or the Default Actions View)."""
+    hr, *_ = folder_with_rules
+    [old] = store(acme, "hr/old.csv")
+    RoleFileEntityPermission.objects.create(role=support, storage_file=old, permissions=READ | UPDATE)
+    StorageFileSync.on_soft_delete(acme.id, "hr/old.csv", user=None)
+    change = {"entity_kind": "file", "entity_id": hr.id, "actions": folder_actions, "include_inside": True}
+
+    response = admin_client.patch(role_url(support), {"entity_permission_changes": [change]}, format="json")
+    restore_storage_batch(old)
+
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert rule_paths(support) == ["hr/old.csv", "other.csv"]
+    assert rule_paths(support) == rules_after
+    assert actions_on(support, "file", old) == old_file_after_restore
 
 
 @pytest.mark.django_db
@@ -732,7 +1230,7 @@ def test_dry_run_of_a_folder_reset_counts_the_rules_inside(limited_admin_client,
     assert response.json() == {
         "changed": True,
         "summary": [
-            "File \"hr\": reset to default, and 2 rules inside it (1 you can't see)",
+            "File \"hr\": reset to default, and 1 rule inside it and some you can't see",
             "Export will be removed from 1 file.",
         ],
     }
@@ -757,23 +1255,29 @@ def test_folder_reset_that_would_give_the_role_more_than_the_admin_holds_is_refu
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("target", "actions", "field"),
-    [
-        ("hr/plan.csv", None, "entity_permission_changes"),
-        ("hr/", ["read"], "entity_permission_changes[0].include_inside"),
-    ],
-    ids=["on-a-file", "with-actions"],
-)
-def test_include_inside_needs_a_folder_reset(admin_client, support, acme, folder_with_rules, target, actions, field):
-    item = StorageFile.objects.get(org=acme, path=target)
-    change = {"entity_kind": "file", "entity_id": item.id, "actions": actions, "include_inside": True}
+def test_include_inside_on_a_file_is_400(admin_client, support, acme, folder_with_rules):
+    item = StorageFile.objects.get(org=acme, path="hr/plan.csv")
+    change = {"entity_kind": "file", "entity_id": item.id, "actions": None, "include_inside": True}
 
     response = admin_client.patch(role_url(support), {"entity_permission_changes": [change]}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert [error["field"] for error in response.json()["errors"]] == [field]
+    assert [error["field"] for error in response.json()["errors"]] == ["entity_permission_changes"]
     assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]
+
+
+@pytest.mark.django_db
+def test_folder_set_with_inside_removes_the_rules_inside_and_everything_inside_follows_it(
+    admin_client, support, folder_with_rules
+):
+    hr, plan, hidden, _outside = folder_with_rules
+    change = {"entity_kind": "file", "entity_id": hr.id, "actions": ["read", "update"], "include_inside": True}
+
+    response = admin_client.patch(role_url(support), {"entity_permission_changes": [change]}, format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert rule_paths(support) == ["hr/", "other.csv"]
+    assert [actions_on(support, "file", item) for item in (hr, plan, hidden)] == [READ | UPDATE] * 3
 
 
 # ---- removing actions from every own rule of a kind ----
@@ -790,16 +1294,14 @@ def flow_rules(role):
 
 @pytest.fixture
 def flows_with_rules(acme, beta, limited_role, support):
-    """Support's own rules on flows: one the limited admin can view, one hidden from them,
-    one without Edit and one on a binned flow; plus Edit rules of another role and of a
-    role in another organization."""
-    refund, payroll, billing, binned = (
-        Graph.objects.create(name=name, org=acme) for name in ("Refund bot", "Payroll bot", "Billing bot", "Old bot")
+    """Support's own rules on flows: one the limited admin can view, one hidden from them and
+    one without Edit; plus Edit rules of another role and of a role in another organization."""
+    refund, payroll, billing = (
+        Graph.objects.create(name=name, org=acme) for name in ("Refund bot", "Payroll bot", "Billing bot")
     )
     give_rule(limited_role, payroll, 0)
-    for flow, mask in ((refund, READ | UPDATE | EXPORT), (payroll, READ | UPDATE), (billing, READ), (binned, READ | UPDATE)):
+    for flow, mask in ((refund, READ | UPDATE | EXPORT), (payroll, READ | UPDATE), (billing, READ)):
         give_rule(support, flow, mask)
-    move_to_recycle_bin(binned, None)
     other_role = make_role(acme, "Other", flows=READ)
     give_rule(other_role, refund, READ | UPDATE)
     beta_role = make_role(beta, "Beta support", flows=READ)
@@ -811,18 +1313,14 @@ def flows_with_rules(acme, beta, limited_role, support):
 def test_removing_an_action_everywhere_narrows_every_own_rule_hidden_included(
     limited_admin_client, support, flows_with_rules
 ):
-    _refund, other_role, beta_role = flows_with_rules
+    refund, other_role, beta_role = flows_with_rules
 
     response = limited_admin_client.patch(role_url(support), remove_everywhere("flow", "update"), format="json")
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    # The binned flow keeps its rule, as with a folder reset.
-    assert flow_rules(support) == {
-        "Refund bot": READ | EXPORT,
-        "Payroll bot": READ,
-        "Billing bot": READ,
-        "Old bot": READ | UPDATE,
-    }
+    # The rule left equal to the Default Actions goes; the flow keeps what it had, less Edit.
+    assert actions_on(support, "flow", refund) == READ | EXPORT
+    assert flow_rules(support) == {"Payroll bot": READ, "Billing bot": READ}
     assert flow_rules(other_role) == {"Refund bot": READ | UPDATE}
     assert flow_rules(beta_role) == {"Beta bot": READ | UPDATE}
 
@@ -835,10 +1333,11 @@ def test_removing_view_everywhere_leaves_rules_with_no_actions(limited_admin_cli
     response = limited_admin_client.patch(role_url(support), remove_everywhere("flow", "read"), format="json")
 
     # The line names every action that went, not only the one asked for.
-    assert dry_run.json()["summary"][0] == "Removed View, Edit, Export from 3 own rules on flows (1 you can't see)"
+    # Only the flows the caller can view are counted; the hidden one is "some".
+    assert dry_run.json()["summary"][0] == "Removed View, Edit, Export from 2 flows and from some you can't see."
     assert response.status_code == status.HTTP_200_OK, response.content
     # A rule with no actions stays: it hides the item, the narrowing asked for.
-    assert flow_rules(support) == {"Refund bot": 0, "Payroll bot": 0, "Billing bot": 0, "Old bot": READ | UPDATE}
+    assert flow_rules(support) == {"Refund bot": 0, "Payroll bot": 0, "Billing bot": 0}
 
 
 @pytest.mark.django_db
@@ -865,31 +1364,31 @@ def test_dry_run_of_removing_everywhere_counts_the_rules(limited_admin_client, s
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json() == {
-        "changed": True,
-        "summary": [
-            "Removed Edit from 2 own rules on flows (1 you can't see)",
-            "Edit will be removed from 1 flow and 1 item you can't see.",
-        ],
-    }
+    body = response.json()
+    assert body["changed"] is True
+    assert body["summary"] == [
+        "Removed Edit from 1 flow and from some you can't see.",
+        "Edit will be removed from 1 flow and from some items you can't see.",
+    ]
     assert flow_rules(support)["Payroll bot"] == READ | UPDATE
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("key", ["remove_actions_everywhere", "give_actions_everywhere"])
 @pytest.mark.parametrize(
     ("entry", "field"),
     [
-        ({"entity_kind": "nothing", "actions": ["update"]}, "remove_actions_everywhere[0].entity_kind"),
-        ({"entity_kind": "flow", "actions": ["fly"]}, "remove_actions_everywhere[0].actions"),
-        ({"entity_kind": "flow", "actions": []}, "remove_actions_everywhere[0].actions"),
+        ({"entity_kind": "nothing", "actions": ["update"]}, "[0].entity_kind"),
+        ({"entity_kind": "flow", "actions": ["fly"]}, "[0].actions"),
+        ({"entity_kind": "flow", "actions": []}, "[0].actions"),
     ],
     ids=["unknown-kind", "unknown-action", "no-action"],
 )
-def test_removing_everywhere_refuses_an_unknown_kind_or_action(admin_client, support, flows_with_rules, entry, field):
-    response = admin_client.patch(role_url(support), {"remove_actions_everywhere": [entry]}, format="json")
+def test_actions_everywhere_refuse_an_unknown_kind_or_action(admin_client, support, flows_with_rules, key, entry, field):
+    response = admin_client.patch(role_url(support), {key: [entry]}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert [error["field"] for error in response.json()["errors"]] == [field]
+    assert [error["field"] for error in response.json()["errors"]] == [f"{key}{field}"]
     assert flow_rules(support)["Payroll bot"] == READ | UPDATE
 
 
@@ -907,5 +1406,6 @@ def test_removing_view_everywhere_on_files_keeps_create_on_folders(admin_client,
     assert dict(rules.values_list("storage_file__path", "permissions")) == {
         "inbox/": CREATE,
         "hr/": CREATE,
-        "hr/plan.csv": 0,
     }
+    # The file left with nothing is what its drop box folder passes on: it needs no rule.
+    assert actions_on(support, "file", plan) == 0

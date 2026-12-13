@@ -25,6 +25,9 @@ _MAX_NAME = 255
 _MAX_DESCRIPTION = 1000
 # Most own-rule changes one save may list: each costs work on the save and its dry run.
 ENTITY_PERMISSION_CHANGES_MAX = 5000
+# The keys that give or remove actions on every item of a kind; both take the same shape.
+_EVERYWHERE_FIELDS = ("give_actions_everywhere", "remove_actions_everywhere")
+_KEEP_EXISTING_FIELD = "keep_existing_item_actions"
 # A tuple, not a set: a submitted action that is not text must compare, not fail to hash.
 _ACTION_CODES = tuple(entry["code"] for entry in ACTION_METADATA)
 
@@ -48,10 +51,14 @@ class RoleValidationService(BaseRBACValidator):
             data.get("entity_permission_changes")
         )
         errors.extend(rule_errors)
-        removals, removal_errors = self._validate_remove_actions_everywhere(
-            data.get("remove_actions_everywhere")
-        )
-        errors.extend(removal_errors)
+        everywhere = {}
+        for field in _EVERYWHERE_FIELDS:
+            everywhere[field], everywhere_errors = self._validate_actions_everywhere(
+                field, data.get(field)
+            )
+            errors.extend(everywhere_errors)
+        keep_existing = data.get(_KEEP_EXISTING_FIELD)
+        errors.extend(self._keep_existing_item_actions_errors(keep_existing))
         self._raise_if_any(errors)
         return {
             "org_id": int(data["org_id"]),
@@ -60,7 +67,8 @@ class RoleValidationService(BaseRBACValidator):
             "permissions": permissions,
             "auto_grant_new_entities": auto_grant,
             "entity_permission_changes": rule_changes,
-            "remove_actions_everywhere": removals,
+            **everywhere,
+            _KEEP_EXISTING_FIELD: keep_existing,
         }
 
     def validate_duplicate(self, data: dict) -> dict:
@@ -106,13 +114,20 @@ class RoleValidationService(BaseRBACValidator):
             errors.extend(rule_errors)
             if not rule_errors:
                 cleaned["entity_permission_changes"] = rule_changes
-        if "remove_actions_everywhere" in data:
-            removals, removal_errors = self._validate_remove_actions_everywhere(
-                data.get("remove_actions_everywhere")
-            )
-            errors.extend(removal_errors)
-            if not removal_errors:
-                cleaned["remove_actions_everywhere"] = removals
+        for field in _EVERYWHERE_FIELDS:
+            if field in data:
+                actions_everywhere, everywhere_errors = self._validate_actions_everywhere(
+                    field, data.get(field)
+                )
+                errors.extend(everywhere_errors)
+                if not everywhere_errors:
+                    cleaned[field] = actions_everywhere
+        if _KEEP_EXISTING_FIELD in data:
+            keep_existing = data[_KEEP_EXISTING_FIELD]
+            keep_existing_errors = self._keep_existing_item_actions_errors(keep_existing)
+            errors.extend(keep_existing_errors)
+            if not keep_existing_errors:
+                cleaned[_KEEP_EXISTING_FIELD] = keep_existing
         self._raise_if_any(errors)
         return cleaned
 
@@ -243,9 +258,9 @@ class RoleValidationService(BaseRBACValidator):
         """Return the cleaned changes of own rules on items, and the errors.
 
         Each change is cleaned to `{entity_kind, entity_id, bitmask, include_inside}`; a
-        `bitmask` of None removes the rule, and `include_inside` (a removal only) the
-        rules inside a folder with it. Whether the item exists, is a folder and may hold
-        the actions is not decided here.
+        `bitmask` of None removes the rule, and `include_inside` on a folder also removes
+        the rules inside it, whatever the folder gets. Whether the item exists, is a
+        folder and may hold the actions is not decided here.
         """
         if value is None:
             return [], []
@@ -282,14 +297,15 @@ class RoleValidationService(BaseRBACValidator):
                 )
         return cleaned, errors
 
-    def _validate_remove_actions_everywhere(
-        self, value: Any
+    def _validate_actions_everywhere(
+        self, field: str, value: Any
     ) -> tuple[list[dict], list[FieldError]]:
-        """Return the cleaned removals of actions from every own rule of a kind, and the errors.
+        """Return the cleaned actions given or removed on every item of a kind, and the errors.
 
-        Each removal is cleaned to `{entity_kind, bitmask}`; a kind is listed once at most.
+        Each entry is cleaned to `{entity_kind, bitmask}`; a kind is listed once at most.
+        That a set given everywhere holds View next to any other action is checked by
+        `RolePermissionEditor`, with the other "every action needs View" rules.
         """
-        field = "remove_actions_everywhere"
         if value is None:
             return [], []
         if not isinstance(value, list):
@@ -304,25 +320,23 @@ class RoleValidationService(BaseRBACValidator):
             entity_kind = entry.get("entity_kind")
             entry_errors = [
                 *self._entity_kind_errors(entry_field, entity_kind),
-                *self._removed_actions_errors(entry_field, entry.get("actions")),
+                *self._everywhere_actions_errors(entry_field, entry.get("actions")),
             ]
-            if not entry_errors and any(
-                removal["entity_kind"] == entity_kind for removal in cleaned
-            ):
+            if not entry_errors and any(listed["entity_kind"] == entity_kind for listed in cleaned):
                 reason = "Listed more than once; list each kind at most once."
                 entry_errors.append(FieldError(f"{entry_field}.entity_kind", entity_kind, reason))
             errors.extend(entry_errors)
             if not entry_errors:
-                cleaned.append(
-                    {"entity_kind": entity_kind, "bitmask": actions_to_bitmask(entry["actions"])}
-                )
+                bitmask = actions_to_bitmask(entry["actions"])
+                cleaned.append({"entity_kind": entity_kind, "bitmask": bitmask})
         return cleaned, errors
 
     @staticmethod
-    def _removed_actions_errors(field: str, actions: Any) -> list[FieldError]:
+    def _everywhere_actions_errors(field: str, actions: Any) -> list[FieldError]:
         if not isinstance(actions, list):
             return [FieldError(f"{field}.actions", actions, "Must be a list.")]
-        # An empty list would still drop actions a stored rule holds without View.
+        # An empty list asks for nothing, and an empty removal would still drop the
+        # actions an item holds without View.
         if not actions:
             return [FieldError(f"{field}.actions", actions, "Name at least one action.")]
         unknown = [action for action in actions if action not in _ACTION_CODES]
@@ -345,13 +359,17 @@ class RoleValidationService(BaseRBACValidator):
         return [FieldError(f"{field}.entity_id", entity_id, "Must be an integer.")]
 
     @staticmethod
+    def _keep_existing_item_actions_errors(value: Any) -> list[FieldError]:
+        # None is "not given": whether the save needs it is decided by RolePermissionEditor.
+        if value is None or isinstance(value, bool):
+            return []
+        return [FieldError(_KEEP_EXISTING_FIELD, value, "Must be true or false.")]
+
+    @staticmethod
     def _include_inside_errors(field: str, entry: dict) -> list[FieldError]:
         include_inside = entry.get("include_inside", False)
         if not isinstance(include_inside, bool):
             return [FieldError(f"{field}.include_inside", include_inside, "Must be true or false.")]
-        if include_inside and entry.get("actions") is not None:
-            reason = "Only a reset (actions null) can take the rules inside along."
-            return [FieldError(f"{field}.include_inside", include_inside, reason)]
         return []
 
     @staticmethod

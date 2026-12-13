@@ -667,7 +667,9 @@ def test_search_filters_built_in_roles_too(auth_client, admin_acme, acme):
     assert body["results"] == []
     builtin_names = {r["name"] for r in body["built_in_roles"]}
     assert "Org Admin" in builtin_names
-    assert "Member" not in builtin_names
+    # Search reads descriptions too: Member's says "no organization administration", so
+    # Viewer is the built-in role that says nothing of "admin".
+    assert "Viewer" not in builtin_names
 
     body_none = auth_client(admin_acme).get(f"{ROLES_URL}?search=nonexistent").json()
     assert body_none["results"] == []
@@ -815,7 +817,11 @@ def test_type_with_no_actions_is_still_listed_while_its_checkbox_is_off(
         format="json",
     )
 
-    resp = client.patch(f"{ROLES_URL}{role.id}/", {"permissions": []}, format="json")
+    resp = client.patch(
+        f"{ROLES_URL}{role.id}/",
+        {"permissions": [], "keep_existing_item_actions": True},
+        format="json",
+    )
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["permissions"] == [

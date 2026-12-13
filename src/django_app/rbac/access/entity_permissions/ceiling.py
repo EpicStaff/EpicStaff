@@ -34,9 +34,12 @@ class RoleAccessSnapshot:
             left out has none.
         auto_grant_new_entities: Whether the Default Actions apply to items other roles
             create, per resource type that has this setting.
-        entity_rules: The role's own rules on the items the save names, by kind and
-            item id; None is "no own rule". On every other item the role's rules are
-            the stored ones.
+        entity_rules: The role's own rules on the items whose rule the save writes or
+            removes, by kind and item id; None is "no own rule". Those are the items it
+            names and those it changes without naming them: a rule kept on a Default
+            Actions change, taken along by a folder's reset, or reached by giving or
+            removing actions everywhere. On every other item the role's rules are the
+            stored ones.
     """
 
     default_actions: Mapping[str, int]
@@ -227,7 +230,10 @@ class _ItemActionsRule:
 
     Serves an own rule that gains actions, Default Actions that reach items the role
     has no rule on, and a whole role being handed to a person alike: each is a gain
-    on items, compared with the actor at the rule points.
+    on items, compared with the actor at the rule points. On files a gain of the
+    Default Actions is also compared at every own rule of the actor, whatever the role
+    holds there: a file or folder moved or restored elsewhere follows the Default
+    Actions (`kind._default_actions_gain_at_rule`).
     """
 
     def __init__(self, actor: EffectivePermissions, org_id: int, role: Role):
@@ -243,7 +249,12 @@ class _ItemActionsRule:
         # Items no rule point speaks for (binned rows narrowed by a binned folder above
         # them); in the recycle bin, so never named: only counted.
         below = kind._rows_narrowed_below(points, self._org_id)
+        gained_default_actions = gain.default_actions().get(kind.resource_type, 0)
         for point, gained in gain.on_items(kind, points, below):
+            if getattr(point, _ACTOR_RULE, None) is not None:
+                # A gain the role holds back from the item by a rule may still reach it
+                # where items move (the kind decides): judged at the actor's own rule.
+                gained |= kind._default_actions_gain_at_rule(point, gained_default_actions)
             # Only what a rule on the item may hold is an action on it; Create on a
             # flow, say, is held for the whole type and compared with the defaults.
             beyond = gained & ~held_by_actor(point) & int(kind._rule_actions_on(point))

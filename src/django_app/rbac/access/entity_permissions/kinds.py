@@ -1,3 +1,4 @@
+import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ from rbac.access.entity_permissions._file_rules import (
     _FOLDER,
     _batch_root_expression,
     _BinnedRow,
+    _passes_rule_inside,
     _RoleFileRules,
     _StoredPath,
 )
@@ -136,6 +138,15 @@ class EntityPermissionKind(ABC):
         """The actions an own rule may hold on some item of the kind: every `_rule_actions_on`."""
         return self.entity_actions
 
+    def _default_actions_gain_at_rule(self, item: Model, gained_default_actions: int) -> int:
+        """Return the gained Default Actions the escalation ceiling also holds against an own
+        rule of the saver on `item`.
+
+        None on a flat kind: an item stays where it is, so a gain of the Default Actions
+        that a save keeps away from it (a rule keeping the actions it had) never reaches it.
+        """
+        return 0
+
     def _rows_narrowed_below(self, points: Sequence[Model], org_id: int) -> list[Model]:
         """Return the items of `org_id`, besides the rule `points`, that the ceiling must
         compare too.
@@ -147,18 +158,18 @@ class EntityPermissionKind(ABC):
         """
         return []
 
-    def _inside_q(self, item: Model) -> Q:
-        """Return the filter, on `model`, for the stored items that lie inside `item`, the
-        item itself left out: none for a flat kind, whose items hold nothing."""
-        return Q(pk__in=[])
-
     def _first_folder_holding(self, folders: Sequence[Model]) -> Callable[[Model], Model | None]:
-        """Return a lookup of the first of `folders` a stored item lies inside, as
-        `_inside_q` decides, or None: a flat kind's items lie inside nothing."""
+        """Return a lookup of the first of `folders` whose rule would decide for an item
+        without one, where the item lies stored or once restored; None when no such folder
+        holds it. A flat kind's items lie inside nothing.
+
+        The item and the folders are rows of `_rule_point_rows`.
+        """
         return lambda item: None
 
     def _rule_point_rows(self) -> QuerySet:
-        """Return the rows whose own rules the escalation ceiling compares, of every organization.
+        """Return the rows whose own rules the escalation ceiling compares, and a role save
+        decides, of every organization.
 
         The rows in the recycle bin are among them: a rule stays with its item there
         and applies again once the item is restored. For files and folders that includes
@@ -233,7 +244,12 @@ class StorageEntityPermissionKind(EntityPermissionKind):
     """Files and folders: an item's own rule, else the rule of the nearest ancestor folder
     that has one, else the role's default actions."""
 
-    _rule_item_fields: ClassVar[tuple[str, ...]] = ("item_type", "path", "soft_delete_batch")
+    _rule_item_fields: ClassVar[tuple[str, ...]] = (
+        "item_type",
+        "path",
+        "active",
+        "soft_delete_batch",
+    )
 
     def _is_folder(self, item: Model) -> bool:
         return item.item_type == _FOLDER
@@ -256,25 +272,46 @@ class StorageEntityPermissionKind(EntityPermissionKind):
     def _actions_a_rule_may_hold(self) -> Permission:
         return self._rule_actions(on_folder=True)
 
-    def _inside_q(self, item: Model) -> Q:
-        if not self._is_folder(item):
-            return super()._inside_q(item)
-        return _StoredPath.of_folder(item.path).holds_q()
+    def _default_actions_gain_at_rule(self, item: Model, gained_default_actions: int) -> int:
+        # A file or folder moves, or comes back from the recycle bin, out from under the
+        # folder rule a save kept it with, and then follows the Default Actions: so every
+        # gained action it can hold is held against the saver's rule on it.
+        return gained_default_actions & int(self._rule_actions_on(item))
 
     def _first_folder_holding(self, folders: Sequence[Model]) -> Callable[[Model], Model | None]:
-        # Indexed by path, so a lookup walks the item's own folders, not all of `folders`.
-        by_path: dict[str, tuple[int, Model]] = {}
+        # The places a rule decides from, as `_RoleFileRules` reads them: a stored folder
+        # (batch None) for a stored item and for a binned one above its top-level item;
+        # a folder of the item's own batch at or below it. Indexed by place, so a lookup
+        # walks the item's own folders, not all of `folders`.
+        by_place: dict[tuple[str, uuid.UUID | None], tuple[int, Model]] = {}
         for index, folder in enumerate(folders):
-            if self._is_folder(folder):
-                by_path.setdefault(_StoredPath.of_folder(folder.path).text, (index, folder))
+            if _passes_rule_inside(folder.item_type, folder.path):
+                batch = None if folder.active else folder.soft_delete_batch
+                by_place.setdefault((folder.path, batch), (index, folder))
 
         def first_holding(item: Model) -> Model | None:
-            holding = [
-                by_path[path] for path in _StoredPath(item.path).folders_above() if path in by_path
-            ]
+            binned_row = self._binned_row_of(item)
+
+            def place_of(folder_path: str) -> tuple[str, uuid.UUID | None]:
+                stored = binned_row is None or binned_row.takes_stored_rules_at(folder_path)
+                return folder_path, None if stored else binned_row.batch
+
+            places = map(place_of, _StoredPath(item.path).folders_above())
+            holding = [by_place[place] for place in places if place in by_place]
             return min(holding, key=lambda entry: entry[0])[1] if holding else None
 
         return first_holding
+
+    @staticmethod
+    def _binned_row_of(item: Model) -> _BinnedRow | None:
+        """Where a row of `_rule_point_rows` comes back once restored; None for a stored row.
+
+        A row binned before batches existed has no batch to find a top-level item in: it
+        is its own, and so takes no stored rule at its own path.
+        """
+        if item.active:
+            return None
+        return _BinnedRow(item.soft_delete_batch, getattr(item, _BATCH_ROOT, None) or item.path)
 
     def _rule_point_rows(self) -> QuerySet:
         # A binned point is judged within its batch (see `_RoleFileRules`).
@@ -288,7 +325,7 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         binned_folders = [
             point
             for point in points
-            if not point.active and self._is_folder(point) and point.path.endswith("/")
+            if not point.active and _passes_rule_inside(point.item_type, point.path)
         ]
         if not binned_folders:
             return []
@@ -347,17 +384,11 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         )
 
         def actions_on(item: Model) -> int:
-            # A row binned before batches existed has no batch to find a top-level item
-            # in: it is its own, and so takes no stored rule at its own path.
-            binned_row = (
-                None
-                if item.active
-                else _BinnedRow(
-                    item.soft_delete_batch, getattr(item, _BATCH_ROOT, None) or item.path
-                )
-            )
             return file_rules.mask_for_path(
-                item.org_id, item.path, default_mask=default_mask, binned_row=binned_row
+                item.org_id,
+                item.path,
+                default_mask=default_mask,
+                binned_row=self._binned_row_of(item),
             )
 
         return actions_on

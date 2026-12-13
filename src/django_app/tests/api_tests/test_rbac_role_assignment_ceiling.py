@@ -5,6 +5,9 @@ nor by saving a role."""
 import pytest
 from rest_framework import status
 
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import OrganizationUser, Role, RoleFlowEntityPermission, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph
@@ -348,22 +351,51 @@ def test_saving_a_rule_within_the_callers_own_actions_on_the_item_is_saved(
     assert RoleFlowEntityPermission.objects.get(role=support).permissions == int(Permission.READ)
 
 
-@pytest.mark.django_db
-def test_creating_a_role_with_default_actions_reaching_a_flow_beyond_the_caller_is_403(
-    client_as, role_manager, acme, refund_bot
-):
-    response = client_as(role_manager).post(
+def create_editors(client, organization, **extra):
+    """Create the role "Editors" with View and Edit as its Default Actions on flows."""
+    return client.post(
         ROLES_URL,
         {
-            "org_id": acme.id,
+            "org_id": organization.id,
             "name": "Editors",
             "permissions": [{"resource_type": "flows", "actions": ["read", "update"]}],
+            **extra,
         },
         format="json",
     )
 
+
+@pytest.mark.django_db
+def test_creating_a_role_with_default_actions_alone_gives_nothing_on_a_flow_beyond_the_caller(
+    client_as, role_manager, acme, refund_bot
+):
+    """The caller only views the flow "Refund bot"; the Default Actions of a new role
+    reach the flows created from now on, not "Refund bot"."""
+    response = create_editors(client_as(role_manager), acme)
+
+    assert response.status_code == status.HTTP_201_CREATED, response.json()
+    editors = Role.objects.get(name="Editors", org=acme)
+    resolver = EntityPermissionResolver(EffectivePermissions.from_role(editors), acme.id)
+    assert resolver.mask_of(kind_for("flow"), refund_bot) == 0
+
+
+@pytest.mark.django_db
+def test_creating_a_role_that_gives_actions_on_every_flow_beyond_the_caller_is_403(
+    client_as, role_manager, acme, refund_bot
+):
+    response = create_editors(
+        client_as(role_manager),
+        acme,
+        give_actions_everywhere=[{"entity_kind": "flow", "actions": ["read", "update"]}],
+    )
+
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.json()["code"] == "permission_escalation_denied"
+    body = response.json()
+    assert body["code"] == "permission_escalation_denied"
+    assert body["denied_entities"] == [
+        {"entity_type": "flow", "id": refund_bot.id, "name": "Refund bot", "action": "update"}
+    ]
+    assert body["hidden_denied_count"] == 0
     assert not Role.objects.filter(name="Editors").exists()
 
 

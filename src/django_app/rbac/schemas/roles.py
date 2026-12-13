@@ -150,7 +150,10 @@ ROLES_CREATE_POST = {
         "Creates an org-scoped custom role (org_id in the body). Requires "
         "ROLES create in that org; the caller can only grant permissions "
         "they themselves hold (ceiling rule). An empty `permissions` list "
-        "is a valid 'no access' role."
+        "is a valid 'no access' role. `permissions` are the Default Actions, what "
+        "the role gets on new items: on the items that exist already the new role "
+        "gets nothing from them. Send `give_actions_everywhere` too to give it "
+        "actions on every existing item of a kind."
     ),
     "request": RoleWriteSerializer,
     "responses": {
@@ -173,6 +176,16 @@ ROLES_CREATE_POST = {
         OpenApiExample(
             "No-access role",
             value={"org_id": 10, "name": "No Access", "permissions": []},
+            request_only=True,
+        ),
+        OpenApiExample(
+            "View on new flows and on every existing flow",
+            value={
+                "org_id": 10,
+                "name": "Flow viewers",
+                "permissions": [{"resource_type": "flows", "actions": ["read"]}],
+                "give_actions_everywhere": [{"entity_kind": "flow", "actions": ["read"]}],
+            },
             request_only=True,
         ),
     ],
@@ -222,14 +235,26 @@ ROLES_UPDATE_PATCH = {
     "summary": "Edit a custom role (name / description / permissions / own rules on items)",
     "description": (
         "Partial update. If `permissions` is sent it fully replaces the "
-        "role's Default Actions; every action needs `read` next to it. "
-        "`entity_permission_changes` sets or removes the role's own rules on "
-        "single items and touches only the items it lists; a folder's removal "
-        "with `include_inside` also removes the role's rules on every item "
-        "inside it, those the caller cannot view included. "
-        "`remove_actions_everywhere` takes actions out of every own rule of the "
-        "role on a kind of item, hidden ones included; an item "
-        "`entity_permission_changes` lists keeps its own change. An item that is "
+        "role's Default Actions, what the role gets on new items; every action "
+        "needs `read` next to it. Adding actions changes no existing item. Removing "
+        "an action from a type with per-item rules needs `keep_existing_item_actions`: "
+        "true keeps it on every existing item (through a rule the save writes where "
+        "needed), false removes it from every existing item of the type, as "
+        "`remove_actions_everywhere` does; without it the save is refused with 400 on "
+        "`permissions`, unless `remove_actions_everywhere` already removes those actions "
+        "from every kind of the type. "
+        "`entity_permission_changes` sets or resets the role's actions on "
+        "single items; a folder with `include_inside` also has the role's rules "
+        "on every item inside it removed, those the caller cannot view included "
+        "and those in the recycle bin that a restore puts inside it, so everything "
+        "inside follows the folder. "
+        "`give_actions_everywhere` and `remove_actions_everywhere` give or take "
+        "actions on every stored item of a kind, hidden ones and those in the "
+        "recycle bin included; an item `entity_permission_changes` lists, and "
+        "every stored item inside a folder it lists with `include_inside`, keeps its own "
+        "change. After every save "
+        "a rule is stored only where an item's actions differ from the Default "
+        "Actions (a file or folder: from what it inherits). An item that is "
         "missing, in the recycle bin, in another organization or hidden from "
         "the caller is refused as 'Not found.' (400). Built-in roles are "
         "immutable; the ceiling rule applies to added bits. Changes take "
@@ -245,8 +270,9 @@ ROLES_UPDATE_PATCH = {
             required=False,
             description=(
                 "If true, store nothing and return `changed` and `summary`: one line "
-                "per change, then how many items gain or lose each action (items the "
-                "caller cannot view only counted)."
+                "per change, then how many items gain or lose each action. A number "
+                "counts only the items the caller can view; the others are told as "
+                '"some you can\'t see".'
             ),
         ),
     ],
@@ -268,6 +294,7 @@ ROLES_UPDATE_PATCH = {
             value={
                 "name": "Billing L2",
                 "permissions": [{"resource_type": "secrets", "actions": ["read"]}],
+                "keep_existing_item_actions": True,
             },
             request_only=True,
         ),
@@ -277,7 +304,8 @@ ROLES_UPDATE_PATCH = {
                 "changed": True,
                 "summary": [
                     "Default Actions for flows: \N{MINUS SIGN} Export",
-                    "Export will be removed from 12 flows and 4 items you can't see.",
+                    "Removed Export from 16 flows and from some you can't see.",
+                    "Export will be removed from 12 flows and from some items you can't see.",
                 ],
             },
             response_only=True,
@@ -294,8 +322,24 @@ ROLES_UPDATE_PATCH = {
             request_only=True,
         ),
         OpenApiExample(
-            "Take Edit out of every own rule on files",
+            "Take Export out of the Default Actions and out of every existing flow",
+            value={
+                "permissions": [{"resource_type": "flows", "actions": ["read"]}],
+                "keep_existing_item_actions": False,
+            },
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Take Edit out of every file and folder",
             value={"remove_actions_everywhere": [{"entity_kind": "file", "actions": ["update"]}]},
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Give Edit on every flow, existing and new",
+            value={
+                "permissions": [{"resource_type": "flows", "actions": ["read", "update"]}],
+                "give_actions_everywhere": [{"entity_kind": "flow", "actions": ["read", "update"]}],
+            },
             request_only=True,
         ),
         OpenApiExample(

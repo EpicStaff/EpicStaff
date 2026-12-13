@@ -27,9 +27,13 @@ _ORG_ID = OpenApiParameter(
 
 _ROWS_DESCRIPTION = (
     "Only items the caller can view are listed, never items in the recycle bin or shared "
-    "built-in items. `actions` and `source` describe the role in the URL; "
+    "built-in items. `actions` and `source` describe the role in the URL; `source` is own "
+    "only when the item's actions differ, by value, from what it inherits. "
     "`editable_actions` are the actions the caller may turn on in an own rule of the item "
-    "(their own actions on it; empty for a built-in role)."
+    "(their own actions on it; empty for a built-in role). `own_rule_summary` counts the "
+    "items that differ over every item of the kind the caller can view, whatever the "
+    "search; a list of flat items carries it on its first page only (null on later pages), "
+    "the file tree always."
 )
 
 _FORBIDDEN_403 = admin_read_forbidden_403("Caller holds ROLES read in no organization.")
@@ -106,6 +110,12 @@ ROLE_ENTITY_PERMISSIONS_LIST_GET = {
                         "editable_actions": ["read", "update", "delete"],
                     },
                 ],
+                "own_rule_summary": {
+                    "rules": 1,
+                    "rules_with_action": {"read": 1, "update": 1},
+                    "rules_without_action": {"delete": 1, "export": 1, "use": 1},
+                    "has_items_without_rule": True,
+                },
             },
             response_only=True,
         )
@@ -113,12 +123,16 @@ ROLE_ENTITY_PERMISSIONS_LIST_GET = {
 }
 
 ROLE_FILE_ENTITY_PERMISSIONS_GET = {
-    "summary": "One folder of the file tree with a role's actions on each item",
+    "summary": "One folder of the file tree, or a search of it, with a role's actions",
     "description": (
-        "The files and folders directly in ?parent_path=, folders first. A file or folder "
-        "without an own rule takes the rule of the nearest folder above it that has one "
-        f"(`source` inherited, `inherited_from` that folder). {_ROWS_DESCRIPTION} "
-        "Create is held by folders only."
+        "The files and folders directly in ?parent_path=, folders first. With ?search=, the "
+        "first 50 items by path whose name holds the text, ignoring case, anywhere in the "
+        "organization's tree, each with every folder above it the caller can view, once; "
+        "`more_matches` tells that more matched. A file or folder whose actions do not "
+        "differ from what it inherits takes the rule of the nearest folder above it that has "
+        f"one (`source` inherited, `inherited_from` that folder). {_ROWS_DESCRIPTION} "
+        "For files `own_rule_summary.has_items_without_rule` speaks of top-level items; an "
+        "item inside a folder follows that folder. Create is held by folders only."
     ),
     "parameters": [
         OpenApiParameter(
@@ -129,13 +143,21 @@ ROLE_FILE_ENTITY_PERMISSIONS_GET = {
             description='The folder, as storage holds it: no leading "/", e.g. `finance/`; '
             "empty or left out for the root.",
         ),
+        OpenApiParameter(
+            name="search",
+            location=OpenApiParameter.QUERY,
+            type=OpenApiTypes.STR,
+            required=False,
+            description="Case-insensitive part of the name of a file or folder, anywhere in "
+            "the tree. Not together with parent_path.",
+        ),
         _ORG_ID,
     ],
     "responses": {
         200: RoleFileEntityPermissionListSerializer,
         400: OpenApiResponse(
-            description='parent_path starting with "/", or a built-in role without org_id '
-            "(invalid, with `errors`)."
+            description='parent_path starting with "/", search together with parent_path '
+            "(field `search`), or a built-in role without org_id (invalid, with `errors`)."
         ),
         401: UNAUTHORIZED_401_RESPONSE,
         403: _FORBIDDEN_403,
@@ -170,7 +192,14 @@ ROLE_FILE_ENTITY_PERMISSIONS_GET = {
                         "own_rules_inside": 0,
                         "editable_actions": ["read", "update"],
                     },
-                ]
+                ],
+                "own_rule_summary": {
+                    "rules": 1,
+                    "rules_with_action": {"read": 1},
+                    "rules_without_action": {"create": 1, "update": 1, "delete": 1, "export": 1},
+                    "has_items_without_rule": True,
+                },
+                "more_matches": False,
             },
             response_only=True,
         )
