@@ -1482,6 +1482,9 @@ services:
       SANDBOX_MAX_ACCEPTED_EXECUTIONS: ${SANDBOX_MAX_ACCEPTED_EXECUTIONS:?}
       SANDBOX_MAX_HELD_EXECUTIONS: ${SANDBOX_MAX_HELD_EXECUTIONS:?}
       SANDBOX_HOLD_TIMEOUT: ${SANDBOX_HOLD_TIMEOUT:?}
+      SANDBOX_VENV_UPDATE_CHECK_ENABLED: ${SANDBOX_VENV_UPDATE_CHECK_ENABLED:?}
+      SANDBOX_VENV_UPDATE_CHECK_EVERY_DAYS: ${SANDBOX_VENV_UPDATE_CHECK_EVERY_DAYS:?}
+      SANDBOX_VENV_UPDATE_CHECK_TIME: ${SANDBOX_VENV_UPDATE_CHECK_TIME:?}
     volumes:
       # Long syntax: the short one splits on the colon inside ${...:?}, which an
       # uninterpolated `docker compose config` (older Compose) then refuses.
