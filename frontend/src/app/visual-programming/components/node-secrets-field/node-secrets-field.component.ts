@@ -8,6 +8,7 @@ import {
     inject,
     input,
     model,
+    signal,
     untracked,
     viewChild,
 } from '@angular/core';
@@ -59,14 +60,17 @@ export class NodeSecretsFieldComponent {
     );
     public readonly readonly = input<boolean>(false);
     public readonly names = input<string[]>([]);
-    /** Dropdown width — narrow panels (e.g. CDT's 350px sidebar) need a smaller value than
-     *  the 390px default so the panel doesn't overflow past the field's own column. */
-    public readonly panelWidth = input<string>('390px');
     /** The diff field these secrets are, for the note on the Changes tab of a version preview about deleted ones. */
     public readonly diffField = input<SecretsDiffField | null>(null);
 
     private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('trigger');
     public readonly multiSelectRef = viewChild<MultiSelectComponent>('multiSelect');
+
+    /** The dropdown width the template binds — the caller's explicit `panelWidth` when set,
+     *  otherwise the trigger's own width measured on the last open. Keeps the dropdown panel
+     *  matching the "Secrets" field even when the user resizes the side panel. */
+    private readonly measuredWidth = signal<string | null>(null);
+    public readonly effectivePanelWidth = computed(() => this.measuredWidth() ?? '390px');
 
     /** The live secrets, plus a picked one in the recycle bin: it stays checked, so saving keeps it. */
     public readonly secretItems = computed<SelectItem[]>(() => this.secretsStorageService.selectItems(this.value()));
@@ -103,6 +107,10 @@ export class NodeSecretsFieldComponent {
     public openDropdown(): void {
         const el = this.trigger()?.nativeElement;
         if (!el) return;
+
+        const width = el.getBoundingClientRect().width;
+        if (width > 0) this.measuredWidth.set(`${width}px`);
+
         this.multiSelectRef()?.openAt(el, this.readonly() ? this.names() : this.value());
     }
 
