@@ -10,19 +10,19 @@ signing](../explanation/trust-and-signing.md).
 > Plugins are meant to be open code, and EpicStaff does not check that they are. Anyone who can reach a deployment can download a plugin's frontend files. Every administrator of every deployment that installs a plugin can read the whole package, including its backend code. EpicStaff is not responsible for that exposure.
 
 Do not put anything in a package that you would not publish: no secrets, no private keys, no
-credentials in configuration files. `epicstaff-plugin pack` prints this notice every time.
+credentials in configuration files. `epicstaff-store pack` prints this notice every time.
 
 ## Get the command-line tool
 
-`epicstaff-plugin` is part of the Python SDK in the EpicStaff repository, `src/plugin_sdk`
-(Python 3.12 or 3.13). From an EpicStaff checkout, run it through
+`epicstaff-store` is its own package in the EpicStaff repository, `src/store_cli`, built on the
+Python SDK (Python 3.12 or 3.13). From an EpicStaff checkout, run it through
 [uv](https://docs.astral.sh/uv/) without installing anything:
 
 ```bash
-uv run --frozen --project src/plugin_sdk epicstaff-plugin --help
+uv run --frozen --project src/store_cli epicstaff-store --help
 ```
 
-or install it as a tool once: `uv tool install ./src/plugin_sdk`, then call `epicstaff-plugin`
+or install it as a tool once: `uv tool install ./src/store_cli`, then call `epicstaff-store`
 directly. The examples below use the short form. Use the EpicStaff version your deployment runs:
 [Get the tools](../README.md#get-the-tools) has the details.
 
@@ -56,12 +56,12 @@ backend](#a-plugin-with-a-backend). A plugin with a database keeps its migration
 Check the source and the built app while you work:
 
 ```bash
-epicstaff-plugin validate weather --spa-dir weather/spa/dist
+epicstaff-store validate weather --spa-dir weather/spa/dist
 ```
 
 ```
 ✓ weather 0.7.0 is valid (source)
-Next: epicstaff-plugin pack weather --spa-dir weather/spa/dist --out weather-0.7.0.esplugin --key <secret key>
+Next: epicstaff-store pack weather --spa-dir weather/spa/dist --out weather-0.7.0.esplugin --key <secret key>
 ```
 
 Without `--spa-dir` the app is not checked. For a backend, `validate` checks the lock too, and
@@ -86,7 +86,7 @@ only by EpicStaff, at upload.
 Once per publisher, not per plugin:
 
 ```bash
-epicstaff-plugin keygen --out ~/keys/acme-plugins
+epicstaff-store keygen --out ~/keys/acme-plugins
 ```
 
 ```
@@ -99,7 +99,7 @@ epicstaff-plugin keygen --out ~/keys/acme-plugins
 ```
 
 The secret key is written readable by you only, and `keygen` never overwrites a key. The files
-are minisign keys, so `minisign -G` works as well. `epicstaff-plugin` reads only unencrypted
+are minisign keys, so `minisign -G` works as well. `epicstaff-store` reads only unencrypted
 secret keys; to keep yours password-protected, create it with `minisign -G` and sign with
 `minisign` (step 4).
 
@@ -110,7 +110,7 @@ The name before the colon is only a label; they may choose their own.
 ## 3. Pack
 
 ```bash
-epicstaff-plugin pack weather --spa-dir weather/spa/dist \
+epicstaff-store pack weather --spa-dir weather/spa/dist \
   --key ~/keys/acme-plugins.key --out weather-0.7.0.esplugin
 ```
 
@@ -142,7 +142,7 @@ what you would publish:
 - **Keep runtime files out of the source altogether**, the development runtime file a SuperAdmin
   downloads for [local development](local-development.md#develop-the-backend-on-your-machine)
   included: it holds keys that act for your plugin in every organization it is granted to, and
-  its secret settings. `epicstaff-plugin dev` refuses one inside the source.
+  its secret settings. `epicstaff-store dev` refuses one inside the source.
 - **Ignore both in version control.** The Weather sample's `plugin-samples/weather/.gitignore`
   ignores `.venv/` and `*-development-runtime.json`.
 
@@ -207,14 +207,14 @@ This writes `dist/epicstaff_plugin-<version>-py3-none-any.whl`.
 ### Pack with wheels
 
 ```bash
-epicstaff-plugin pack weather --spa-dir weather/spa/dist \
+epicstaff-store pack weather --spa-dir weather/spa/dist \
   --download-wheels --local-wheel dist/epicstaff_plugin-0.1.0-py3-none-any.whl \
   --key ~/keys/acme-plugins.key --out weather-0.7.0.esplugin
 ```
 
 | Option | What it does |
 |---|---|
-| `--download-wheels` | Downloads a binary wheel of every lock entry that applies to each target platform into the package's `backend/wheels/`. It runs `pip download` with the lock's hashes, so a file that does not match the lock is refused. Needs `pip` in the Python that runs `epicstaff-plugin` |
+| `--download-wheels` | Downloads a binary wheel of every lock entry that applies to each target platform into the package's `backend/wheels/`. It runs `pip download` with the lock's hashes, so a file that does not match the lock is refused. Needs `pip` in the Python that runs `epicstaff-store` |
 | `--platform <tag>` | A target platform; repeat for more. Default: `manylinux_2_28_x86_64` and `manylinux_2_28_aarch64`, the platforms EpicStaff's plugin node runs on. Older manylinux wheels (such as `manylinux2014`) are taken too, as the node runs them |
 | `--local-wheel <path>` | Adds a wheel no index has, such as the SDK wheel, and appends `<name>==<version> --hash=sha256:<digest>` for it to the **packaged** lock. Repeat for more. Refused when the lock already pins that name, or does not pin something the wheel requires |
 
@@ -245,7 +245,7 @@ lines, which name the package.
 A backend package is refused with `invalid_plugin` when the lock has an entry that is not an
 exact, hashed pin, when it does not pin `uvicorn` and `epicstaff-plugin`, when a wheel in
 `backend/wheels/` is not pinned by the lock, or when `limits` or a public path asks for more than
-the deployment allows. `epicstaff-plugin validate <package>` reports all but the last before you
+the deployment allows. `epicstaff-store validate <package>` reports all but the last before you
 upload. A wheel for the wrong platform passes upload, but the node refuses to install it and
 names the wheel and the platform on the plugin's Runtime tab.
 
@@ -254,7 +254,7 @@ names the wheel and the platform on the plugin's Runtime tab.
 To sign a package you packed without `--key`, or to replace its signature:
 
 ```bash
-epicstaff-plugin sign weather-0.7.0.esplugin --key ~/keys/acme-plugins.key
+epicstaff-store sign weather-0.7.0.esplugin --key ~/keys/acme-plugins.key
 ```
 
 With a password-protected minisign key, sign `CONTENTS.json` with minisign itself, using the
@@ -273,7 +273,7 @@ Adding the file with `zip` keeps the package valid, though no longer byte-for-by
 ## 5. Check what EpicStaff will say
 
 ```bash
-epicstaff-plugin verify weather-0.7.0.esplugin \
+epicstaff-store verify weather-0.7.0.esplugin \
   --trusted-key acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
 ```
 
@@ -310,5 +310,5 @@ describes what the process can rely on.
 manifest model, run from the repository root:
 
 ```bash
-uv run --frozen --project src/plugin_sdk epicstaff-plugin schema --out docs/plugins/reference/manifest.schema.json
+uv run --frozen --project src/store_cli epicstaff-store schema --out docs/plugins/reference/manifest.schema.json
 ```

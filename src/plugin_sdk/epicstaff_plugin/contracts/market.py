@@ -8,7 +8,7 @@ A market is a folder of static files served over HTTPS, a bucket or a copied bun
     packages/<plugin id>/<version>.esplugin        the packages, signed with the market's key
 
 These models are the one definition of the three JSON files. EpicStaff reads a market with them
-(through `epicstaff_plugin.market_signing`), `epicstaff-plugin market` writes and checks a market
+(through `epicstaff_plugin.market_signing`), `epicstaff-store market` writes and checks a market
 folder with them, and `docs/plugins/reference/market/*.schema.json` are generated from them.
 
 Every top-level and entry model ignores fields it does not know, so an older EpicStaff keeps
@@ -109,7 +109,7 @@ MAX_TAG_NAME_LENGTH = 255
 # problem rather than a million. The parts copied from a manifest take the manifest's caps where
 # it has them: `outbound_hosts` its own, `user_permissions` one per action. The manifest does not
 # cap `access` (one declaration per resource type); this cap is far above EpicStaff's catalog,
-# and `epicstaff-plugin market add` refuses a manifest above it.
+# and `epicstaff-store market add` refuses a manifest above it.
 MAX_ACCESS_DECLARATIONS = 100
 MAX_USER_PERMISSIONS = len(ACTIONS)
 MAX_REVOCATIONS = 10_000

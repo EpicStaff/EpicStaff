@@ -37,14 +37,14 @@ What the market does with your upload:
 - **A terminal.** Your password and two-factor codes are asked at the terminal, never taken from
   an option, an environment variable or standard input
   ([Human-only actions](../reference/cli.md#human-only-actions-and-confirmations)).
-- Get `epicstaff-plugin` ([Get the command-line tool](sign-and-package.md#get-the-command-line-tool)).
+- Get `epicstaff-store` ([Get the command-line tool](sign-and-package.md#get-the-command-line-tool)).
 
 ## 1. Set up your account and sign in
 
 Set your password from the setup link (or open the link in a browser):
 
 ```bash
-epicstaff-plugin market account setup
+epicstaff-store market account setup
 ```
 
 It asks for the link (`https://market.example.com/setup#...`), names the account it is for, asks
@@ -52,7 +52,7 @@ for the new password twice, and sets it. The link may be given as the argument i
 for, it stays out of your shell history. Then sign in:
 
 ```bash
-epicstaff-plugin market login --market https://market.example.com --email alice@example.com
+epicstaff-store market login --market https://market.example.com --email alice@example.com
 ```
 
 `login` asks for your password and, when two-factor sign-in is on, a code from your
@@ -66,7 +66,7 @@ If the market requires two-factor sign-in, only your account's commands work unt
 up. It shows the secret and the recovery codes on the terminal only:
 
 ```bash
-epicstaff-plugin market account two-factor enable
+epicstaff-store market account two-factor enable
 ```
 
 `market account sessions list` shows your CLI sessions; `market account sessions end --all` ends
@@ -75,7 +75,7 @@ them, and `market logout` ends the one on this machine.
 ## 2. Register the plugin id
 
 ```bash
-epicstaff-plugin market dev plugin-ids register weather
+epicstaff-store market dev plugin-ids register weather
 ```
 
 Use the `id` from your plugin's `manifest.json`. Ids are first come, first served: once
@@ -86,10 +86,10 @@ registered, the id is yours, and nobody else can upload a plugin with it. You ca
 ## 3. Create a signing key
 
 ```bash
-epicstaff-plugin keygen --out ~/keys/acme-plugins
+epicstaff-store keygen --out ~/keys/acme-plugins
 ```
 
-`keygen` writes an unencrypted key, which `epicstaff-plugin` signs with. A password-protected key
+`keygen` writes an unencrypted key, which `epicstaff-store` signs with. A password-protected key
 is safer on a shared machine: create it with `minisign -G -p ~/keys/acme-plugins.pub -s
 ~/keys/acme-plugins.key` and sign with minisign itself, as the steps below show. Keep the secret
 key to yourself; the market only ever sees the public key.
@@ -97,7 +97,7 @@ key to yourself; the market only ever sees the public key.
 ## 4. Register your signing key as a production key
 
 ```bash
-epicstaff-plugin market dev keys register --key ~/keys/acme-plugins.key --purpose production --label laptop
+epicstaff-store market dev keys register --key ~/keys/acme-plugins.key --purpose production --label laptop
 ```
 
 It asks the market for a key-proof challenge, checks that the challenge names this market, signs
@@ -122,7 +122,7 @@ It is valid for 10 minutes and once. Save it, exactly as shown, as `key-proof.ch
 sign it:
 
 ```bash
-epicstaff-plugin market dev keys proof --key ~/keys/acme-plugins.key --challenge-file key-proof.challenge
+epicstaff-store market dev keys proof --key ~/keys/acme-plugins.key --challenge-file key-proof.challenge
 ```
 
 The proof is printed on standard output; standard error names the market, the developer id and
@@ -145,7 +145,7 @@ Pack and validate the plugin as for any package ([Sign and package a
 plugin](sign-and-package.md)), signing it with your production key:
 
 ```bash
-epicstaff-plugin pack weather --spa-dir weather/spa/dist --key ~/keys/acme-plugins.key --out weather-0.7.0.esplugin
+epicstaff-store pack weather --spa-dir weather/spa/dist --key ~/keys/acme-plugins.key --out weather-0.7.0.esplugin
 ```
 
 **The app's lock.** A package with a single-page app holds the built app, not its dependencies,
@@ -162,7 +162,7 @@ With a password-protected key, pack without `--key` and sign with minisign
 ## 6. Upload
 
 ```bash
-epicstaff-plugin market dev upload weather-0.7.0.esplugin --wait
+epicstaff-store market dev upload weather-0.7.0.esplugin --wait
 ```
 
 Before sending anything, the command checks the package with EpicStaff's upload rules, refuses an
@@ -199,7 +199,7 @@ state: ready
 checks: pass
 ✓ Ready for a version · checks passed under check policy v2
   Findings: 0 blocking · 23 reported  (static analysis 17 · licences 6)
-  Next: epicstaff-plugin market dev versions create weather 0.7.0 --build 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
+  Next: epicstaff-store market dev versions create weather 0.7.0 --build 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
   Details: https://market.example.com/plugins/weather/builds/0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f?tab=checks
 ```
 
@@ -208,7 +208,7 @@ so a script reading standard output gets what it always did (`(1)` after the ver
 build's number, from a market that numbers builds); `--json` prints only its JSON
 document there, and no verdict.
 
-A refusal is printed as `epicstaff-plugin: <code>: <message>`, exit `1`. The common ones:
+A refusal is printed as `epicstaff-store: <code>: <message>`, exit `1`. The common ones:
 
 | Code | What to do |
 |---|---|
@@ -245,9 +245,9 @@ reads, for example:
 `--wait`, or later:
 
 ```bash
-epicstaff-plugin market dev builds status 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
-epicstaff-plugin market dev builds findings 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f --blocking
-epicstaff-plugin market dev builds log 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
+epicstaff-store market dev builds status 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
+epicstaff-store market dev builds findings 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f --blocking
+epicstaff-store market dev builds log 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
 ```
 
 | State | Meaning |
@@ -269,8 +269,8 @@ findings of each check.
 Make the version with the ready build, and say what is new for its users:
 
 ```bash
-epicstaff-plugin market dev versions create weather 0.7.0 --build 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f --whats-new "Hourly forecasts."
-epicstaff-plugin market dev versions submit weather 0.7.0
+epicstaff-store market dev versions create weather 0.7.0 --build 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f --whats-new "Hourly forecasts."
+epicstaff-store market dev versions submit weather 0.7.0
 ```
 
 A version's name is a version number without `+build`, newer than every version approved or
@@ -288,14 +288,29 @@ published already. A draft version can change until you submit it:
 `--revision` to refuse the change when the version changed since you looked
 (`revision_conflict`).
 
+A plugin has one unreleased version at a time: a draft, a version in review, an approved one
+being published, or a rejected one. Creating another is `unreleased_version_exists`, and the
+message names the version there is: submit it, or delete it, first. A version revoked before it
+was published, or one that can never be published (`cannot_be_published`: the key that signed
+its build was revoked since), is final and does not count.
+
+**The Store page goes with the version.** Edit your plugin's Store page and save it as a draft
+(`market dev listing draft weather --file page.json`, or the console's **Store page** tab):
+`versions submit` sends the draft to review with the version, and the reviewer decides both
+together. A version may go with no page change; a page draft with no version waits for the next
+one, and a change to a released plugin's page needs a new version. `listing submit` no longer
+sends a page on its own (`page_goes_with_version`). `versions submit` and `versions show` say in
+a `Store page:` note which page change goes, or went, with the version.
+
 What happens to a submitted version:
 
 - One version per plugin can be in review at a time. `versions withdraw weather 0.7.0` takes it
   out of review before a decision: it is a draft again.
-- **Approved** versions are published automatically; released versions can no longer change,
-  except for their [deprecation](../reference/cli.md#epicstaff-plugin-market-dev-versions-deprecate).
-- **Rejected** versions show the reviewer's reason and are drafts again: upload a fixed build,
-  choose it, and submit the same version again.
+- **Approved** versions are published automatically, with their Store page change; released
+  versions can no longer change, except for their
+  [deprecation](../reference/cli.md#epicstaff-store-market-dev-versions-deprecate).
+- **Rejected** versions show the reviewer's reason and are drafts again, and so is their Store
+  page change: fix the build or the page, choose the build, and submit the same version again.
 
 Your CLI session does all this, and so does a token with `builds:write` and `plugins:read`
 (the commands read the version's revision, and `versions list` the versions, with
@@ -313,8 +328,8 @@ Create a token for CI with only what it needs, keep it as a secret, and pass it 
 `EPICSTAFF_MARKET_TOKEN`: it is used instead of a kept credential and never written to disk.
 
 ```bash
-epicstaff-plugin market dev tokens create --label ci --days 90 --scope builds:write --scope plugins:read --plugin weather
-EPICSTAFF_MARKET_TOKEN="$MARKET_TOKEN" epicstaff-plugin market dev upload weather-0.7.0.esplugin --market https://market.example.com --wait --json
+epicstaff-store market dev tokens create --label ci --days 90 --scope builds:write --scope plugins:read --plugin weather
+EPICSTAFF_MARKET_TOKEN="$MARKET_TOKEN" epicstaff-store market dev upload weather-0.7.0.esplugin --market https://market.example.com --wait --json
 ```
 
 `tokens create` asks for your password and code, and prints the token once. With
@@ -327,14 +342,16 @@ CI](drive-a-market-from-an-agent.md) for scopes, `--json` and exit codes.
 ## Remove a plugin
 
 ```bash
-epicstaff-plugin market dev plugins remove weather
+epicstaff-store market dev plugins remove weather
 ```
 
-You type the plugin's id again, then your password and code; a token can never remove a
-plugin. The plugin leaves the Store at once, as a blocked plugin does: EpicStaff deployments that
+You type the plugin's id again, then your password and a two-factor code: removing a plugin
+from the CLI needs two-factor sign-in on (`market account two-factor enable`), and a token can
+never remove a plugin, nor ask for it. The plugin leaves the Store at once, as a blocked plugin does: EpicStaff deployments that
 installed it keep the version they have, get no more updates of it, and still get its
 revocations. You no longer see it, and the market takes no more uploads to its id, which stays
-yours. The market keeps everything; only a market administrator can restore the plugin.
+yours and still counts toward your limit of plugin ids (`market dev plugin-ids list` says how
+many you hold). The market keeps everything; only a market administrator can restore the plugin.
 
 The market refuses while a version is in review (`version_in_review`: withdraw it first) or a
 change of the Store page is (`page_in_review`: wait for the review). An unsent Store page draft

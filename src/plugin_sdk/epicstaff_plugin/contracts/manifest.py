@@ -1,7 +1,7 @@
 """Manifest version 1: the `manifest.json` at the root of every EpicStaff plugin package.
 
 This model is the one definition of the manifest. EpicStaff validates every upload with it,
-`epicstaff-plugin validate` and `pack` validate sources with it, and
+`epicstaff-store validate` and `pack` validate sources with it, and
 `docs/plugins/reference/manifest.schema.json` is generated from it.
 
 Which `access` resource types and actions exist depends on the EpicStaff a plugin is

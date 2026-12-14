@@ -12,7 +12,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from conftest import REPO_ROOT
+from plugin_fixtures import REPO_ROOT
 
 DOCS = REPO_ROOT / "docs" / "plugins"
 README = DOCS / "README.md"

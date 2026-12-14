@@ -24,7 +24,7 @@ class Problem:
     `package.<path inside the archive>`.
 
     `code` is a stable, machine-readable kind of problem (`PROBLEM_INVALID` unless a more
-    specific one applies), shown by `epicstaff-plugin ... --json`. It classifies the message, so
+    specific one applies), shown by `epicstaff-store ... --json`. It classifies the message, so
     it takes no part in equality, and `as_dict` leaves it out: EpicStaff's upload answers keep
     `{loc, message}`.
     """

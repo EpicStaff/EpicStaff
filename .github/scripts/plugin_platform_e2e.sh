@@ -387,10 +387,13 @@ plugin_host=${PLUGINS_HOST_TEMPLATE/\{id\}/$plugin}
 plugin_url="${epicstaff_url%%://*}://$plugin_host"
 
 # The run's signing key, the only one the stack trusts.
-(cd "$repository" && uv run --frozen --project src/plugin_sdk epicstaff-plugin keygen --out "$work/e2e-signing") \
-  > "$work/keygen.out"
-PLUGINS_TRUSTED_SIGNING_KEYS=$(sed -n 's/^PLUGINS_TRUSTED_SIGNING_KEYS entry: //p' "$work/keygen.out")
-[ -n "$PLUGINS_TRUSTED_SIGNING_KEYS" ] || fail_run "epicstaff-plugin keygen printed no trusted key entry"
+# --json: the command's one machine-readable document; its readable output is for people.
+(cd "$repository" && uv run --frozen --project src/store_cli epicstaff-store keygen --json --out "$work/e2e-signing") \
+  > "$work/keygen.json"
+PLUGINS_TRUSTED_SIGNING_KEYS=$(python3 -c '
+import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8")).get("data", {}).get("trusted_keys_entry", ""))' "$work/keygen.json")
+[ -n "$PLUGINS_TRUSTED_SIGNING_KEYS" ] || fail_run "epicstaff-store keygen printed no trusted key entry"
 export PLUGINS_TRUSTED_SIGNING_KEYS
 
 # The run's project must be new: its teardown runs `down -v`, which would remove the volumes of a
@@ -494,7 +497,7 @@ case "$(docker info --format '{{.Architecture}}')" in
   aarch64 | arm64) architecture=aarch64 ;;
   *) fail_run "the Docker host's architecture $(docker info --format '{{.Architecture}}') has no plugin wheels" ;;
 esac
-(cd "$repository" && uv run --frozen --project src/plugin_sdk epicstaff-plugin pack "$sample" \
+(cd "$repository" && uv run --frozen --project src/store_cli epicstaff-store pack "$sample" \
   --spa-dir "$sample/spa/dist" --download-wheels --platform "manylinux_2_28_$architecture" \
   --local-wheel "$sdk_wheel" --key "$work/e2e-signing.key" --out "$work/$plugin.esplugin")
 

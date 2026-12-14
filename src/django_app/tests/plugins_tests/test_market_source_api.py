@@ -8,7 +8,7 @@ import httpx
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from epicstaff_plugin.cli.main import main as plugin_cli
+from epicstaff_store.cli.main import main as plugin_cli
 from epicstaff_plugin.signing import SecretKey, generate_secret_key, sign
 from django.utils import timezone
 from epicstaff_plugin.market_signing import index_trusted_comment, market_trusted_comment
@@ -84,7 +84,7 @@ def test_a_preview_shows_the_market_and_the_key_that_signed_it_and_saves_nothing
 def test_the_preview_fingerprint_is_the_one_the_cli_printed(superadmin_client, tmp_path_factory, capsys, monkeypatch):
     directory = tmp_path_factory.mktemp("cli-market")
     prefix = directory / "market-key"
-    assert plugin_cli(["keygen", "--out", str(prefix), "--json"]) == 0
+    assert plugin_cli(["keygen", "--json", "--out", str(prefix)]) == 0
     printed = json.loads(capsys.readouterr().out)["data"]["fingerprint"]
     cli_key = SecretKey.from_file_text(prefix.with_name("market-key.key").read_text())
     server = MarketServer(MarketFolder(directory / "market", cli_key))

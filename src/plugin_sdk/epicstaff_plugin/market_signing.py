@@ -17,7 +17,7 @@ as `retiring`, still signing, and the new one as `active`; once the rotation fin
 signs and the old one leaves `market.json`. So a reader that trusts a key and reads a
 `market.json` signed with it always ends up trusting a key that file lists.
 
-`read_market_file` is the only check of these signatures; EpicStaff and `epicstaff-plugin market`
+`read_market_file` is the only check of these signatures; EpicStaff and `epicstaff-store market`
 both use it. It verifies before it parses: the signature and its trusted comment are checked
 against the raw bytes first, and only bytes signed by a trusted key are decoded as JSON. Rules that
 need what was accepted before (a sequence that must not go down, pinned keys) are the caller's.

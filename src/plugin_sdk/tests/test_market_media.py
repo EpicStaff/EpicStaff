@@ -6,7 +6,7 @@ import hashlib
 
 import pytest
 
-from conftest import ICON_SVG
+from plugin_fixtures import ICON_SVG
 from epicstaff_plugin.contracts.market import MediaReference
 from epicstaff_plugin.market_media import media_problem, media_type_of
 

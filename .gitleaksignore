@@ -4,3 +4,6 @@ src/django_app/tests/api_tests/test_api_keys.py:generic-api-key:176
 
 # False positive: the organization name "e2e-quota-bystander", passed after the superadmin's token, is not a secret.
 tests/e2e/test_storage_quota.py:generic-api-key:49
+
+# False positive: the minisign public key in the `verify` example is a public key, not a secret.
+docs/plugins/reference/cli.md:generic-api-key:592

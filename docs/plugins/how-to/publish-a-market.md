@@ -1,7 +1,7 @@
 # Publish a market
 
 A market lists plugins for EpicStaff deployments to find and install. It is a folder of signed
-static files: you build it on your machine with `epicstaff-plugin market`, copy it to any HTTPS
+static files: you build it on your machine with `epicstaff-store market`, copy it to any HTTPS
 host that serves files as they are, and give operators its address and your key's fingerprint.
 This guide builds one; the format is in the [market protocol](../reference/market-protocol.md).
 
@@ -15,7 +15,7 @@ A market has a signing key of its own. Keep it apart from the keys plugin author
 packages with:
 
 ```bash
-epicstaff-plugin keygen --out ~/keys/acme-market
+epicstaff-store keygen --out ~/keys/acme-market
 ```
 
 ```
@@ -35,7 +35,7 @@ do not control ([Keys](../explanation/trust-and-signing.md#keys)).
 ## 2. Create the market folder
 
 ```bash
-epicstaff-plugin market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --homepage https://plugins.acme.example --contact plugins@acme.example
+epicstaff-store market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --homepage https://plugins.acme.example --contact plugins@acme.example
 ```
 
 ```
@@ -55,7 +55,7 @@ plugin](sign-and-package.md)); signing it yourself is optional, since the market
 Then add it:
 
 ```bash
-epicstaff-plugin market add acme-market weather-0.7.0.esplugin --key ~/keys/acme-market.key --summary "Forecasts for the places your organization cares about." --changelog CHANGELOG-0.7.0.md --repository https://github.com/acme/weather --commit 3f2a9c1d0b8e7f6a5c4d3e2f1a0b9c8d7e6f5a4b --tag v0.7.0
+epicstaff-store market add acme-market weather-0.7.0.esplugin --key ~/keys/acme-market.key --summary "Forecasts for the places your organization cares about." --changelog CHANGELOG-0.7.0.md --repository https://github.com/acme/weather --commit 3f2a9c1d0b8e7f6a5c4d3e2f1a0b9c8d7e6f5a4b --tag v0.7.0
 ```
 
 ```
@@ -72,7 +72,7 @@ names the sequence of the folder's `revocations.json`, and it is valid for 30 mo
 (`--valid-for-days` changes that). When the repository is private, add
 `--source-visibility private`, so EpicStaff tells whoever installs the plugin that the source link
 can't be checked; `--source-visibility public` says it can. Every option is in the
-[command-line reference](../reference/cli.md#epicstaff-plugin-market-add).
+[command-line reference](../reference/cli.md#epicstaff-store-market-add).
 
 To say who built the package, add `--built-by market` when you built it from `--commit`, or
 `--built-by developer` when its developer built it and handed it to you. A package the developer
@@ -97,7 +97,7 @@ The Store shows more than the manifest says: a Markdown description, links, cate
 and screenshots. Set them with `market listing`, once a version of the plugin is listed:
 
 ```bash
-epicstaff-plugin market listing acme-market weather --key ~/keys/acme-market.key --description DESCRIPTION.md --data-disclosure DATA.md --category productivity --tag forecast --homepage https://weather.acme.example --support-url https://weather.acme.example/help --privacy-policy-url https://weather.acme.example/privacy --icon icon.svg --screenshot forecast.png "The week ahead for every place you follow" --screenshot radar.webp "Rain radar"
+epicstaff-store market listing acme-market weather --key ~/keys/acme-market.key --description DESCRIPTION.md --data-disclosure DATA.md --category productivity --tag forecast --homepage https://weather.acme.example --support-url https://weather.acme.example/help --privacy-policy-url https://weather.acme.example/privacy --icon icon.svg --screenshot forecast.png "The week ahead for every place you follow" --screenshot radar.webp "Rain radar"
 ```
 
 ```
@@ -128,12 +128,12 @@ Run it again whenever the listing changes. A field you leave out keeps what the 
 removes one, such as `--clear screenshots`. Every run publishes a new index, like `market add`.
 Images the listing no longer names stay in the folder, since a deployment still syncing the
 previous index may download them; delete them once you no longer serve that index. Every option
-is in the [command-line reference](../reference/cli.md#epicstaff-plugin-market-listing).
+is in the [command-line reference](../reference/cli.md#epicstaff-store-market-listing).
 
 ## 5. Check the folder
 
 ```bash
-epicstaff-plugin market check acme-market
+epicstaff-store market check acme-market
 ```
 
 ```
@@ -204,8 +204,8 @@ data, it breaks people's work, or its package should never have been signed. Pub
 version first, so that you can name it as the replacement:
 
 ```bash
-epicstaff-plugin market add acme-market weather-0.7.1.esplugin --key ~/keys/acme-market.key
-epicstaff-plugin market revoke acme-market weather --key ~/keys/acme-market.key --version 0.7.0 --reason "Sends the API key in its query string. Fixed in 0.7.1." --replacement 0.7.1
+epicstaff-store market add acme-market weather-0.7.1.esplugin --key ~/keys/acme-market.key
+epicstaff-store market revoke acme-market weather --key ~/keys/acme-market.key --version 0.7.0 --reason "Sends the API key in its query string. Fixed in 0.7.1." --replacement 0.7.1
 ```
 
 ```
@@ -220,8 +220,8 @@ version of a plugin you no longer vouch for. The reason is plain text of at most
 and every SuperAdmin who runs the version reads it: say what is wrong and what to do. Nothing is
 removed from the index or the folder. You may revoke a plugin or a version the index no longer
 lists, since deployments may still run it; the command prints a `note:` line for each. Every
-option is in the [command-line reference](../reference/cli.md#epicstaff-plugin-market-revoke).
-`epicstaff-plugin` has no command to take a revocation back: think before you publish one.
+option is in the [command-line reference](../reference/cli.md#epicstaff-store-market-revoke).
+`epicstaff-store` has no command to take a revocation back: think before you publish one.
 
 Copy the folder as for any publication ([Publish again](#publish-again)): `revocations.json`
 before the index that names it. A deployment that syncs the new pair:
@@ -267,8 +267,8 @@ your market throughout.
 **1. Announce the new key.** Create it, and keep its secret key offline until step 3:
 
 ```bash
-epicstaff-plugin keygen --out ~/keys/acme-market-2
-epicstaff-plugin market rotate-key acme-market --key ~/keys/acme-market.key --new-public-key RWQ26xzBvuYCs6QyA7tMXo/Ic2/YPSu3Cp7HWalI3hDYeyD1QQT6ej1R
+epicstaff-store keygen --out ~/keys/acme-market-2
+epicstaff-store market rotate-key acme-market --key ~/keys/acme-market.key --new-public-key RWQ26xzBvuYCs6QyA7tMXo/Ic2/YPSu3Cp7HWalI3hDYeyD1QQT6ej1R
 ```
 
 ```
@@ -277,7 +277,7 @@ retiring key id: 41B1052724E3F245
 retiring fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
 new key id: B302E6BEC11CEB36
 new fingerprint: SHA256:WkoD7olIEbAqU+KgM9rPtPd/cn2NeWjlL/ML0jsS2Vw
-Give the new key id and fingerprint to the Superadmin of every EpicStaff that added this market, through a channel other than the market. Keep publishing with the retiring key; when they have confirmed it, run `epicstaff-plugin market finish-rotation acme-market --key <new secret key>`.
+Give the new key id and fingerprint to the Superadmin of every EpicStaff that added this market, through a channel other than the market. Keep publishing with the retiring key; when they have confirmed it, run `epicstaff-store market finish-rotation acme-market --key <new secret key>`.
 ```
 
 `--new-public-key` is the last line of the new key's `.pub` file. `market.json` now lists your
@@ -302,7 +302,7 @@ that has not confirmed it when you finish stops accepting your market's files
 **3. Finish the rotation** with the new key:
 
 ```bash
-epicstaff-plugin market finish-rotation acme-market --key ~/keys/acme-market-2.key
+epicstaff-store market finish-rotation acme-market --key ~/keys/acme-market-2.key
 ```
 
 ```
@@ -317,7 +317,7 @@ signs `revocations.json` again unchanged, and writes `market.json` listing only 
 signed with it. It refuses a package the old key signed that is not the file the index lists, so
 the new key never vouches for bytes your deployments were not offered. If it stops part-way, run
 it again with the new key before copying anything ([`market
-finish-rotation`](../reference/cli.md#epicstaff-plugin-market-finish-rotation)). Copy the folder in
+finish-rotation`](../reference/cli.md#epicstaff-store-market-finish-rotation)). Copy the folder in
 this order:
 
 1. the packages;
@@ -347,8 +347,8 @@ never to another address.
 **Say so in `market.json`**, when you create the market or later:
 
 ```bash
-epicstaff-plugin market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --access token
-epicstaff-plugin market set-access acme-market --key ~/keys/acme-market.key --access token
+epicstaff-store market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --access token
+epicstaff-store market set-access acme-market --key ~/keys/acme-market.key --access token
 ```
 
 `"access": "token"` only tells EpicStaff and operators what to expect; your host is what asks for

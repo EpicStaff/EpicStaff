@@ -1,68 +1,69 @@
-# Command-line tool (`epicstaff-plugin`)
+# Command-line tool (`epicstaff-store`)
 
-`epicstaff-plugin` checks, packs and signs plugins, runs a plugin's backend on your machine
+`epicstaff-store` checks, packs and signs plugins, runs a plugin's backend on your machine
 against a local EpicStaff, builds a plugin market, and works with a market service as a developer
-or an administrator. It is part of the [Python SDK](python-sdk.md), in the EpicStaff
-repository at `src/plugin_sdk` (Python 3.12 or 3.13), and is not on an index yet:
+or an administrator. It is its own package, `epicstaff-store`, built on the
+[Python SDK](python-sdk.md), in the EpicStaff repository at `src/store_cli` (Python 3.12 or 3.13),
+and is not on an index yet:
 [Get the tools](../README.md#get-the-tools) says how to get it.
 
 From an EpicStaff checkout, run it through [uv](https://docs.astral.sh/uv/) without installing
 anything:
 
 ```bash
-uv run --frozen --project src/plugin_sdk epicstaff-plugin --help
+uv run --frozen --project src/store_cli epicstaff-store --help
 ```
 
-or install it once with `uv tool install ./src/plugin_sdk` and call `epicstaff-plugin` directly.
-`epicstaff-plugin dev` is the exception: it imports your backend, so it runs from your plugin's
+or install it once with `uv tool install ./src/store_cli` and call `epicstaff-store` directly.
+`epicstaff-store dev` is the exception: it imports your backend, so it runs from your plugin's
 own virtual environment, where your backend's lock is installed
 ([Develop the backend on your machine](../how-to/local-development.md#develop-the-backend-on-your-machine)).
 
 | Command | What it does |
 |---|---|
-| [`validate`](#epicstaff-plugin-validate) | Checks a source directory or a built package against the rules EpicStaff applies at upload |
-| [`pack`](#epicstaff-plugin-pack) | Builds a deterministic `.esplugin` package, with the backend's wheels, signed or not |
-| [`keygen`](#epicstaff-plugin-keygen) | Creates a signing key pair |
-| [`sign`](#epicstaff-plugin-sign) | Adds or replaces a package's signature |
-| [`verify`](#epicstaff-plugin-verify) | Says whether a package installs as Trusted or Untrusted |
-| [`schema`](#epicstaff-plugin-schema) | Writes the manifest's JSON Schema |
-| [`market init`](#epicstaff-plugin-market-init) | Creates a market folder signed with your key |
-| [`market add`](#epicstaff-plugin-market-add) | Publishes a package in a market, re-signed with the market's key |
-| [`market listing`](#epicstaff-plugin-market-listing) | Sets what the Store shows about a listed plugin: description, links, icon and screenshots |
-| [`market revoke`](#epicstaff-plugin-market-revoke) | Pulls back versions of a plugin: EpicStaff refuses to install them and warns where they are installed |
-| [`market set-access`](#epicstaff-plugin-market-set-access) | Says in `market.json` whether the market's host asks for a read token |
-| [`market rotate-key`](#epicstaff-plugin-market-rotate-key) | Announces a new signing key, endorsed by the current one |
-| [`market finish-rotation`](#epicstaff-plugin-market-finish-rotation) | Switches to the announced key: re-signs packages and files with it and drops the old key |
-| [`market check`](#epicstaff-plugin-market-check) | Checks a market folder as EpicStaff would, packages and images included |
-| [`market schema`](#epicstaff-plugin-market-schema) | Writes the JSON Schemas of the market files |
-| [`market login`](#epicstaff-plugin-market-login) | Signs in to a market service with your password and code (a CLI session), or keeps an API token for it |
-| [`market logout`](#epicstaff-plugin-market-logout) | Ends the CLI session on the market and forgets it, or forgets a token |
-| [`market whoami`](#epicstaff-plugin-market-whoami) | Asks the market who the credential belongs to and what it may do |
-| [`market profiles`](#epicstaff-plugin-market-profiles) | Lists the markets and profiles kept on this machine |
+| [`validate`](#epicstaff-store-validate) | Checks a source directory or a built package against the rules EpicStaff applies at upload |
+| [`pack`](#epicstaff-store-pack) | Builds a deterministic `.esplugin` package, with the backend's wheels, signed or not |
+| [`keygen`](#epicstaff-store-keygen) | Creates a signing key pair |
+| [`sign`](#epicstaff-store-sign) | Adds or replaces a package's signature |
+| [`verify`](#epicstaff-store-verify) | Says whether a package installs as Trusted or Untrusted |
+| [`schema`](#epicstaff-store-schema) | Writes the manifest's JSON Schema |
+| [`market init`](#epicstaff-store-market-init) | Creates a market folder signed with your key |
+| [`market add`](#epicstaff-store-market-add) | Publishes a package in a market, re-signed with the market's key |
+| [`market listing`](#epicstaff-store-market-listing) | Sets what the Store shows about a listed plugin: description, links, icon and screenshots |
+| [`market revoke`](#epicstaff-store-market-revoke) | Pulls back versions of a plugin: EpicStaff refuses to install them and warns where they are installed |
+| [`market set-access`](#epicstaff-store-market-set-access) | Says in `market.json` whether the market's host asks for a read token |
+| [`market rotate-key`](#epicstaff-store-market-rotate-key) | Announces a new signing key, endorsed by the current one |
+| [`market finish-rotation`](#epicstaff-store-market-finish-rotation) | Switches to the announced key: re-signs packages and files with it and drops the old key |
+| [`market check`](#epicstaff-store-market-check) | Checks a market folder as EpicStaff would, packages and images included |
+| [`market schema`](#epicstaff-store-market-schema) | Writes the JSON Schemas of the market files |
+| [`market login`](#epicstaff-store-market-login) | Signs in to a market service with your password and code (a CLI session), or keeps an API token for it |
+| [`market logout`](#epicstaff-store-market-logout) | Ends the CLI session on the market and forgets it, or forgets a token |
+| [`market whoami`](#epicstaff-store-market-whoami) | Asks the market who the credential belongs to and what it may do |
+| [`market profiles`](#epicstaff-store-market-profiles) | Lists the markets and profiles kept on this machine |
 | [`market account ...`](#market-service-commands) | Your own account on a market service: setup, password, display name, two-factor sign-in, CLI sessions, pending actions |
 | [`market dev ...`](#market-service-commands) | A developer's plugins, uploads and builds, signing keys, tokens and Store pages on a market service |
 | [`market admin ...`](#market-service-commands) | An administrator's reviews, moderation, developers, administrators, Store pages, policy, market access and tokens |
-| [`dev`](#epicstaff-plugin-dev) | Runs your plugin's backend on your machine, for an EpicStaff in development mode |
-| [`describe`](#epicstaff-plugin-describe) | Describes every command for an agent, or prints the guide for agents |
+| [`dev`](#epicstaff-store-dev) | Runs your plugin's backend on your machine, for an EpicStaff in development mode |
+| [`describe`](#epicstaff-store-describe) | Describes every command for an agent, or prints the guide for agents |
 
-Run with no command at a terminal, `epicstaff-plugin` opens a [terminal UI](#the-terminal-ui)
+Run with no command at a terminal, `epicstaff-store` opens a [terminal UI](#the-terminal-ui)
 that walks you through these commands.
 
 ## The terminal UI
 
-Running `epicstaff-plugin` with nothing after it opens a terminal UI. It needs the `tui` extra,
+Running `epicstaff-store` with nothing after it opens a terminal UI. It needs the `tui` extra,
 which adds [Textual](https://textual.textualize.io/). The plain install does not include it, and
 neither does a plugin backend:
 
 ```bash
-uv tool install './src/plugin_sdk[tui]'
+uv tool install './src/store_cli[tui]'
 ```
 
 The UI opens only when a person is at a terminal: standard input, output and error are all
-terminals, `TERM` is not `dumb`, and none of `--json`, `--no-input`, `EPICSTAFF_PLUGIN_OUTPUT=json`
+terminals, `TERM` is not `dumb`, and none of `--json`, `--no-input`, `EPICSTAFF_STORE_OUTPUT=json`
 or `CI` is set. Otherwise the bare command prints its usage and exits as before, so a script or an
 agent never waits on a screen. Without the extra, the bare command prints its usage and one line
-on installing `epicstaff-plugin[tui]`. Every command with arguments behaves exactly as this page
+on installing `epicstaff-store[tui]`. Every command with arguments behaves exactly as this page
 describes, with or without the extra.
 
 ### Start and sign-in
@@ -130,9 +131,11 @@ as typed.
 ```
 
 - **Header.** One line with the market, your e-mail, role and profile, and the plugin folder you
-  work on: `epicstaff-plugin │ <market> · <email> (<role>) · <profile> │ <plugin id> <version>
+  work on: `epicstaff-store │ <market> · <email> (<role>) · <profile> │ <plugin id> <version>
   <folder>`. On the
-  right, a spinner with the command that is running, or the number of builds being watched.
+  right, a spinner while any request to the market is in flight, with the command that is
+  running or the number of builds being watched, and `market: wait <n>s` while the market has
+  asked to be left alone ([What it finds and remembers](#what-it-finds-and-remembers)).
 - **Panes.** The menu on the left and the work pane on the right. The focused pane's border is
   the accent colour. The work pane's title is its path, for example
   `[2] Plugins › weather › Builds`. The selected row is a full-width accent bar.
@@ -173,53 +176,62 @@ as typed.
 | | `enter` | Open the selected row, or drill into it |
 | | `esc` | Go back up a level, close help or command output; in a popup, go back a step or cancel |
 | | `/` | Filter the focused list |
-| | `ctrl+r` | Refresh: read again from the market what the view shows (`r` too, in Folder and Plugins) |
+| | `ctrl+r` | Refresh: read again from the market what the view shows (`r` too, in Folder and Plugins). A second press within 2 seconds of the last reload that read the market reads nothing and says "just reloaded"; Folder reads nothing from a market and always refreshes |
 | | `?` | Show this key map in the work pane |
 | | `:` | Command line: run any command; `tab` completes its words |
 | | `L` | Show or hide the log of the last commands |
 | | `S` | Your kept sign-ins: switch account or market, or sign in to another ([Accounts](#accounts)) |
-| | `[` `]` | On the menu: turn the tabs of the item it is on (Plugins with a plugin open, Account, a release in Review) |
+| | `←` `→`, `[` `]` | Previous or next tab, from the work pane or the menu (Plugins with a plugin open, Account, a release in Review). Only a text field keeps `←` `→`, to move its cursor |
+| | `shift+←` `shift+→` | Scroll a pane wider than the screen sideways |
 | | `q`, `ctrl+c` | Quit |
 | Folder | `enter` | Work on the selected folder |
 | | `o` | Open another folder by its path |
 | | `n` | Make a new plugin: a copy of the weather sample with your plugin id, version 0.1.0 |
-| | `v` | [`validate`](#epicstaff-plugin-validate) the folder |
-| | `p` | Ask for the secret key (filled with the one this folder used last; `tab` completes the path), [`pack`](#epicstaff-plugin-pack), then [`verify`](#epicstaff-plugin-verify) the package. A package that fails verification counts as a failed pack and is not kept |
+| | `v` | [`validate`](#epicstaff-store-validate) the folder |
+| | `p` | Ask for the secret key (filled with the one this folder used last; `tab` completes the path), [`pack`](#epicstaff-store-pack), then [`verify`](#epicstaff-store-verify) the package. A package that fails verification counts as a failed pack and is not kept |
 | | `u` | Upload the last package, then open its build in Plugins and watch it |
+| | `a` | Choose the built app (a folder holding `index.html`) and its `package-lock.json`; remembered for this folder. Without them, `v` and `p` ask for them first |
+| | `w` | Choose the SDK wheel to add while the backend's lock does not pin the SDK; remembered for this folder |
+| | `c` | Forget a path remembered for the selected folder: the built app, its lock, the SDK wheel, the signing key (no longer offered in any folder) or the last package. Pick it, then confirm |
+| | `x` | Forget the selected folder: it leaves the list with everything remembered for it. Asks first |
+| | | Forgetting changes only `terminal-ui.json`: no folder or file is touched |
+| | | A validate or pack that fails, or passes with warnings, lists every problem or warning in the work pane; `esc` closes it |
 | Plugins | `enter` | Open a plugin; on a build, its details: Findings, Permissions, Diff, Files, Log |
-| | `[` `]` | Previous or next tab: Builds, Listing, Versions, or a build's tabs |
+| | `←` `→`, `[` `]` | Previous or next tab: Builds, Listing, Versions, or a build's tabs |
 | Plugins › Builds | | Each upload of a version, with its `NUMBER` and the version that chose it (`USED BY`); submitting is on Versions |
 | Plugins › Listing | `e` | Edit the Store page draft in `$VISUAL` or `$EDITOR`. An unchanged draft is not saved |
 | | `m` / `x` | Add an image / delete the selected image |
-| | `s` / `d` | Submit the draft / discard it |
-| Plugins › Versions | `n` | New version: pick a ready build no other version chose (or none yet), its name (filled with the build's version), and What's new |
+| | `d` | Discard the draft |
+| | | A saved draft goes to review with your next version's submit (`s` on Versions); the pane says where it is. Only on a market older than that does `s` submit the draft on its own |
+| Plugins › Versions | `n` | New version: pick a ready build no other version chose (or none yet), its name (filled with the build's version), and What's new. Offered only when the plugin has no unreleased version: every version is released, revoked or `cannot_be_published` |
 | | `b` | Choose the selected draft's build among the ready builds of its version, or clear it |
 | | `e` | Edit the selected draft's What's new in `$VISUAL` or `$EDITOR`. An unchanged text is not saved |
 | | `c` | Rename the selected draft. A build of the old name is no build of the new one, so its choice is cleared |
-| | `s` / `w` | Submit the selected draft for review / withdraw it from review (asks `y`/`n`) |
+| | `s` / `w` | Submit the selected draft for review, with the Store page draft (the question says whether one goes) / withdraw it from review (asks `y`/`n`) |
 | | `x` | Delete the selected draft version; its builds stay |
 | | `D` / `U` | Deprecate the selected version with a message / undeprecate it |
-| | | A key shows only when the market lets you do it to the selected version now (its `can`). From a market older than versions, Versions lists the published versions and only `D` / `U` work |
-| Keys | `n` | Create a signing key ([`keygen`](#epicstaff-plugin-keygen)) |
+| | | A key shows only when the market lets you do it to the selected version now (its `can`). `STORE PAGE` names the page revision that went to review with a version. `revoked` and `cannot_be_published` versions are final and marked `✗`; a state the tool does not know is shown as the market sends it. Opening the tab says what needs you now (the plugin's `attention`). From a market older than versions, Versions lists the published versions and only `D` / `U` work |
+| Keys | `n` | Create a signing key ([`keygen`](#epicstaff-store-keygen)) |
 | | `r` | Register the selected key with the market |
 | | `x` | Revoke the selected key on the market. It leaves the list at once |
 | | `R` | Show the revoked keys too, or hide them again. They are hidden by default, and hidden again when you leave Keys; the key bar says how many are hidden |
 | | `enter` | The uploads signed with the selected key |
-| Account | `[` `]` | Profile, Two-factor, Sessions, Pending, Tokens |
+| Account | `←` `→`, `[` `]` | Profile, Two-factor, Sessions, Pending, Tokens |
 | Account › Profile | `e` / `P` | Change the display name / the password |
 | Account › Two-factor | `e` / `d` | Turn two-factor sign-in on / off |
 | Account › Sessions | `x` | End the selected session |
 | Account › Pending | `a` / `r` / `c` | Approve / reject / cancel the selected pending action |
-| Account › Tokens | `n` | Create a CI token: its label, the scopes it gets (ticked in a list) and the days it lasts, then your password and a code. It is shown once and not kept. To keep a token as a profile here, or restrict it to some plugins, use [`market dev tokens create`](#epicstaff-plugin-market-dev-tokens-create) with `--save-as` or `--plugin` |
+| Account › Tokens | `n` | Create a CI token: its label, the scopes it gets (ticked in a list) and the days it lasts, then your password and a code. It is shown once and not kept. To keep a token as a profile here, or restrict it to some plugins, use [`market dev tokens create`](#epicstaff-store-market-dev-tokens-create) with `--save-as` or `--plugin` |
 | | `x` | Revoke the selected token. It leaves the list at once |
 | | `R` | Show the revoked and expired tokens too, or hide them again. They are hidden by default, and hidden again when you leave the tab; the key bar says how many are hidden |
 | Account | `O` | Sign out of the current account; other kept accounts stay |
-| Review (administrators only) | `enter` | A release's details: Findings, Permissions, Diff, Files, Log |
+| Review (administrators only) | `enter` | A release's details: What ships, Findings, Permissions, Diff, Files, Log (`←` `→`, `[` `]`) |
 | | `a` | Approve (asks `y`/`n`) |
 | | `r` | Reject with a reason |
+| | | Approve and reject, from a release's details only, name the submission those details were read with (`--submission`); a queue that showed another, or a build submitted again since (`submission_changed`), decides nothing and the queue is read again |
 | | `d` | Download the package to a path you give |
 
-Every Store page change (draft, submit, discard, deprecate, undeprecate) names the page revision you saw. When the page changed since, the market refuses it with `revision_conflict`: refresh with `r` and try again.
+Every Store page change (draft, submit, discard, deprecate, undeprecate) names the page revision you saw. When the page changed since, the market refuses it with `revision_conflict` and sends the page as it is now, which the pane shows at once: try again. An edit you made in your editor (the draft, a version's What's new) is not lost: it stays in its file, and the TUI offers to open it again on top of what is there now, sent with the new revision.
 
 The command line (`:`) runs every command except `dev`. It refuses the options that wait or read
 standard input (`--wait`, `--wait-timeout`, `--follow`, `--token-stdin`). Its output appears in
@@ -243,15 +255,28 @@ the work pane, and `esc` closes it.
   When you reopen the UI and the build you uploaded from this folder is still being checked, it
   is watched again. Once that build is ready, failed, rejected or submitted, it is not. Quitting
   stops every watch at once.
-- **Read once, then kept.** What the market lists (plugins, builds, versions, keys, tokens,
-  sessions, the review queue) is read when a view or tab first shows it, and kept for 60
-  seconds: switching views and tabs within them reads nothing again. After `ctrl+r`, a change
-  you make (create, revoke, submit, approve, and the refusals that say the list changed), a
-  build that finishes its market check, or another account, every view reads again when it is
-  next shown. A list is never asked for twice at the same time. When the
-  market refuses with `too_many_requests`, the key bar says how long it asks to wait, and the
-  list is read once more after that wait, not again. A change you make is never repeated by
-  itself: you try it again after the wait.
+- **One read per screen.** Each pane, and a plugin's or a release's details, is drawn from one
+  [view](#epicstaff-store-market-view) of the market, every tab of it from the same copy. The
+  copy is kept for 15 seconds, for the account and market it was read as: opening a pane or a
+  tab within them draws it at once and reads nothing; after them it is read again when shown.
+  A screen asked for again while it is being read waits for that read. A build's or a release's
+  findings, permissions, diff, files and log are read when their tab is first shown, and kept as
+  long. `ctrl+r` reads the screen again, at most once every 2 seconds. Signing in or out
+  (`S`, `: market login`, `: market logout`) forgets what was read for that profile. A plugin's
+  view lists the first page of its builds; when it has more, `b` reads them all before asking.
+- **One request per change.** A change asks everything in its popup first (your password and
+  code too), then sends one request that asks the market to answer with the screen's view; the
+  pane is drawn from that answer, with no read of its own. When the market refuses with a
+  conflict (`revision_conflict`, `submission_changed`, ...), its answer carries the screen as
+  it is now, and the pane shows it. Only turning two-factor sign-in on (the market sends the
+  secret before you type a code) and registering a key (the market sends a challenge to sign)
+  take two requests. A market older than views does not answer with them: the screen is read
+  once more after the change, from that market's own lists. Such a market is asked again at
+  most once a minute whether it serves views, so an upgrade is noticed without restarting.
+- **Reads and the market's limit.** A market answers too many requests with
+  `too_many_requests` and how long to wait (`Retry-After`). Until then the header counts down,
+  and no read of that market is sent or retried: a pane shows the refusal, and `ctrl+r` reads
+  it once the wait is over. A change you make is never repeated by itself.
 - **A person, not exit `6`.** A command that needs a person asks you in a popup, so it does not
   end with exit `6`.
 
@@ -264,7 +289,7 @@ Every command exits with:
 | `0` | It succeeded. `verify` also exits `0` for an Untrusted package; `dev` when you stop it |
 | `1` | The source or package breaks a rule, or `dev` could not start |
 | `2` | It was called wrongly: a missing file, a bad option, an output that already exists |
-| `3` | The outcome is not known: a `--wait` ended before a decision ([`market dev upload`](#epicstaff-plugin-market-dev-upload), a [pending action](#pending-actions)), or Ctrl-C (or Ctrl-D at a question) stopped it |
+| `3` | The outcome is not known: a `--wait` ended before a decision ([`market dev upload`](#epicstaff-store-market-dev-upload), a [pending action](#pending-actions)), or Ctrl-C (or Ctrl-D at a question) stopped it |
 | `4`–`7` | The market service commands only: sign in, not permitted, a person must confirm, try later ([Exit codes of the market service commands](#exit-codes-of-the-market-service-commands)) |
 
 The rules a source or package breaks are printed on standard output, grouped by the file they
@@ -281,7 +306,7 @@ spa/passwd
 With `--json` each problem keeps the `loc` EpicStaff's upload answers with, such as
 `manifest.id` or `package.spa/passwd` ([Manifest and package format](manifest.md#errors)): read
 that, not the text. A wrong call is printed on standard error as
-`epicstaff-plugin: error: <message>`. Every command takes `--help`.
+`epicstaff-store: error: <message>`. Every command takes `--help`.
 
 ### Asking for a value left out
 
@@ -304,7 +329,7 @@ Package file to write [weather-0.7.0.esplugin]:
   itself (`/dev/tty`, or the console on Windows) and is not shown as you type.
 - Ctrl-C, or Ctrl-D at a question, stops it: `interrupted`, exit `3`.
 
-Nothing is ever asked with `--no-input`, `--json` or `EPICSTAFF_PLUGIN_OUTPUT=json`, when the
+Nothing is ever asked with `--no-input`, `--json` or `EPICSTAFF_STORE_OUTPUT=json`, when the
 `CI` variable is set to anything but empty, or when standard input is not a terminal (a pipe, a
 file, `< /dev/null`). A value left out is then a usage error, exit `2`, at once, and nothing waits
 for input. A password or a code, which only a person gives, is
@@ -321,7 +346,7 @@ Without `--json`, output is written for a person and its wording may change; a s
   A result's details follow as an aligned block (`pack`, `keygen`, `sign`, `verify`). Where the
   terminal's encoding cannot write them, they are `+`, `x` and `!`.
 - After a success, `Next:` on standard error names the command you most likely run next, such as
-  `Next: epicstaff-plugin market dev upload weather-0.7.0.esplugin --wait`. It never appears with
+  `Next: epicstaff-store market dev upload weather-0.7.0.esplugin --wait`. It never appears with
   `--json`.
 - Colour is used only when the output is a terminal and `NO_COLOR` is unset or empty; `TERM=dumb`
   turns it off, and `FORCE_COLOR` (anything but `0`) turns it on for a pipe. A table is cut to the
@@ -332,7 +357,7 @@ Without `--json`, output is written for a person and its wording may change; a s
 ### JSON output
 
 Every command takes `--json`: it then prints exactly one JSON document on standard output, and
-nothing else, whatever happens. Setting `EPICSTAFF_PLUGIN_OUTPUT=json` in the environment does the
+nothing else, whatever happens. Setting `EPICSTAFF_STORE_OUTPUT=json` in the environment does the
 same for every command, for an agent or a CI job that always wants it. The format never switches
 by itself: piping the output or writing it to a file still prints for a person.
 
@@ -374,7 +399,7 @@ The codes of the commands that work on this machine:
 | `signature_invalid` | `1` | `verify`: the signature does not belong to the package | `key_id` |
 | `market_invalid` | `1` | A market folder breaks a rule (`market check`), or a value for a market file does (`market init`, `add`, `listing`, `revoke`, `set-access`, `rotate-key`, `finish-rotation`) | `problems`; `reason` (`invalid`, `signature_invalid`, `unknown_key`, `unsupported_protocol`) and `key_id` from a market file |
 | `start_failed` | `1` | `dev` could not start | `problems` for the source; `not_installed` for the lock |
-| `interrupted` | `3` | Stopped with Ctrl-C before it finished: check what it may have written. A person reads `epicstaff-plugin: interrupted: stopped` | — |
+| `interrupted` | `3` | Stopped with Ctrl-C before it finished: check what it may have written. A person reads `epicstaff-store: interrupted: stopped` | — |
 | `internal_error` | `1` | A fault in this tool, not in your input; `message` is the exception's type and message. Without `--json` a person reads the traceback; please report it | — |
 
 The market service commands add their own and the market's codes:
@@ -391,8 +416,8 @@ The market service commands add their own and the market's codes:
 | `docker_bridge_host` | `dev` | On Linux: listen on the Docker bridge address with `--host` |
 
 ```bash
-epicstaff-plugin validate plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --json
-EPICSTAFF_PLUGIN_OUTPUT=json epicstaff-plugin verify weather-0.7.0.esplugin
+epicstaff-store validate plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --json
+EPICSTAFF_STORE_OUTPUT=json epicstaff-store verify weather-0.7.0.esplugin
 ```
 
 ### Progress events
@@ -401,7 +426,7 @@ With `--json`, a long command reports its progress on standard error, one JSON o
 each with an `event` field, while standard output stays the one result document. Without
 `--json` the same progress is printed for a person. Lines that are not such objects come from
 other programs (`pip`, uvicorn, your backend): skip them. Event names and fields are stable; new
-ones may be added. [`describe --json`](#epicstaff-plugin-describe) lists them.
+ones may be added. [`describe --json`](#epicstaff-store-describe) lists them.
 
 | `event` | Fields | Command | When |
 |---|---|---|---|
@@ -427,9 +452,9 @@ ones may be added. [`describe --json`](#epicstaff-plugin-describe) lists them.
 {"event":"phase_finished","phase":"write_package","files":26}
 ```
 
-## `epicstaff-plugin validate`
+## `epicstaff-store validate`
 
-Usage: `epicstaff-plugin validate <target> [--spa-dir <directory>] [--json] [--no-input]`
+Usage: `epicstaff-store validate <target> [--spa-dir <directory>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -439,8 +464,8 @@ Usage: `epicstaff-plugin validate <target> [--spa-dir <directory>] [--json] [--n
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin validate plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist
-epicstaff-plugin validate weather-0.7.0.esplugin
+epicstaff-store validate plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist
+epicstaff-store validate weather-0.7.0.esplugin
 ```
 
 It checks every rule of [Manifest and package format](manifest.md) that does not depend on a
@@ -456,9 +481,9 @@ runtime file is refused ([Keep secrets out of a package](../how-to/sign-and-pack
 | `! backend/requirements.lock does not pin epicstaff-plugin; pack with --local-wheel <epicstaff-plugin wheel> to add it` | A source whose lock does not pin the SDK yet. A package must pin it |
 | `✗ <target> — <n> problems`, then the problems by file | It breaks a rule, exit `1` |
 
-## `epicstaff-plugin pack`
+## `epicstaff-store pack`
 
-Usage: `epicstaff-plugin pack <source> --out <file> [--spa-dir <directory>] [--spa-lock <file>] [--key <secret key>] [--download-wheels] [--platform <tag>]... [--local-wheel <wheel>]... [--json] [--no-input]`
+Usage: `epicstaff-store pack <source> --out <file> [--spa-dir <directory>] [--spa-lock <file>] [--key <secret key>] [--download-wheels] [--platform <tag>]... [--local-wheel <wheel>]... [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -467,14 +492,14 @@ Usage: `epicstaff-plugin pack <source> --out <file> [--spa-dir <directory>] [--s
 | `--spa-dir <directory>` | The built single-page app; required when the manifest has `spa`. Its files become `spa/` in the package |
 | `--spa-lock <file>` | The single-page app's `package-lock.json`, packed as `locks/spa/package-lock.json` so the signature covers it; a market checks the app's dependencies against it. Only with an `spa` manifest section. Default: `<source>/spa/package-lock.json`, then `package-lock.json` in the folder above `--spa-dir`, the first that is a regular file. None found is a `warning:` line, not an error, but a market blocks an app without its lock. At most 32 MiB |
 | `--key <secret key>` | An unencrypted minisign secret key to sign with. Without it the package is unsigned |
-| `--download-wheels` | Downloads a binary wheel of every `backend/requirements.lock` entry for each target platform into the package's `backend/wheels/`, with `pip download` and the lock's hashes. Needs `pip` in the Python that runs `epicstaff-plugin`. Refused (exit `2`) when the source keeps its own `backend/wheels/` |
+| `--download-wheels` | Downloads a binary wheel of every `backend/requirements.lock` entry for each target platform into the package's `backend/wheels/`, with `pip download` and the lock's hashes. Needs `pip` in the Python that runs `epicstaff-store`. Refused (exit `2`) when the source keeps its own `backend/wheels/` |
 | `--platform <tag>` | A Linux wheel platform to download for; repeat for more. Only with `--download-wheels`. Default: `manylinux_2_28_x86_64` and `manylinux_2_28_aarch64`, the platforms EpicStaff's plugin node runs on |
 | `--local-wheel <wheel>` | A wheel no index has, such as the SDK wheel, added to `backend/wheels/` and pinned in the **packaged** lock. Repeat for more |
 | `--json` | Print one [JSON document](#json-output); `data`: `path`, `id`, `version`, `files`, `size` (bytes), `sha256` (of the package file), `signed`, `key_id` (`null` unsigned), `spa_lock` (the lock file packed, or `null`), `notice` (the open-code notice), `warnings` |
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin pack plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_plugin-0.1.0-py3-none-any.whl --key ~/keys/acme-plugins.key --out weather-0.7.0.esplugin
+epicstaff-store pack plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_plugin-0.1.0-py3-none-any.whl --key ~/keys/acme-plugins.key --out weather-0.7.0.esplugin
 ```
 
 It prints the [open-code notice](../README.md#before-you-start) first, then validates the source,
@@ -491,7 +516,7 @@ it prints:
   sha256    840b5f5c4bd9…66e5
   signed    key 20C86926A572DBAD
   spa lock  plugin-samples/weather/spa/package-lock.json
-Next: epicstaff-plugin market dev upload weather-0.7.0.esplugin --wait
+Next: epicstaff-store market dev upload weather-0.7.0.esplugin --wait
 ```
 
 `signed` is `no` for an unsigned package. A problem at any step is printed grouped by file
@@ -501,9 +526,9 @@ The package is deterministic, it copies `backend/` and `database/` as it finds t
 `__pycache__`, `.DS_Store` and `backend/requirements.in`, and it never writes into the source:
 [Sign and package a plugin](../how-to/sign-and-package.md) has the details.
 
-## `epicstaff-plugin keygen`
+## `epicstaff-store keygen`
 
-Usage: `epicstaff-plugin keygen --out <prefix> [--json] [--no-input]`
+Usage: `epicstaff-store keygen --out <prefix> [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -512,7 +537,7 @@ Usage: `epicstaff-plugin keygen --out <prefix> [--json] [--no-input]`
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin keygen --out ~/keys/acme-plugins
+epicstaff-store keygen --out ~/keys/acme-plugins
 ```
 
 ```
@@ -532,9 +557,9 @@ The fingerprint is `SHA256:` and the unpadded base64 of the SHA-256 of the publi
 is chosen at random, so only the fingerprint identifies the key: when someone has to recognize
 your key, give them both ([Keys](../explanation/trust-and-signing.md#keys)).
 
-## `epicstaff-plugin sign`
+## `epicstaff-store sign`
 
-Usage: `epicstaff-plugin sign <package> --key <secret key> [--json] [--no-input]`
+Usage: `epicstaff-store sign <package> --key <secret key> [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -544,7 +569,7 @@ Usage: `epicstaff-plugin sign <package> --key <secret key> [--json] [--no-input]
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin sign weather-0.7.0.esplugin --key ~/keys/acme-plugins.key
+epicstaff-store sign weather-0.7.0.esplugin --key ~/keys/acme-plugins.key
 ```
 
 It replaces the package's signature, if it has one, in place, and prints
@@ -552,9 +577,9 @@ It replaces the package's signature, if it has one, in place, and prints
 old signature aside, is refused with its problems grouped by file, exit `1`. To sign with a password-protected key, use
 minisign itself: [Sign or re-sign](../how-to/sign-and-package.md#4-sign-or-re-sign).
 
-## `epicstaff-plugin verify`
+## `epicstaff-store verify`
 
-Usage: `epicstaff-plugin verify <package> [--trusted-key <name>:<public key>]... [--json] [--no-input]`
+Usage: `epicstaff-store verify <package> [--trusted-key <name>:<public key>]... [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -564,7 +589,7 @@ Usage: `epicstaff-plugin verify <package> [--trusted-key <name>:<public key>]...
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin verify weather-0.7.0.esplugin --trusted-key acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
+epicstaff-store verify weather-0.7.0.esplugin --trusted-key acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
 ```
 
 | Output | Exit | Meaning |
@@ -577,9 +602,9 @@ epicstaff-plugin verify weather-0.7.0.esplugin --trusted-key acme-plugins:RWRF8u
 
 [Trust and signing](../explanation/trust-and-signing.md) explains each result.
 
-## `epicstaff-plugin schema`
+## `epicstaff-store schema`
 
-Usage: `epicstaff-plugin schema --out <file> [--json] [--no-input]`
+Usage: `epicstaff-store schema --out <file> [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -588,14 +613,14 @@ Usage: `epicstaff-plugin schema --out <file> [--json] [--no-input]`
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-uv run --frozen --project src/plugin_sdk epicstaff-plugin schema --out docs/plugins/reference/manifest.schema.json
+uv run --frozen --project src/store_cli epicstaff-store schema --out docs/plugins/reference/manifest.schema.json
 ```
 
 It prints `wrote <file>`. [`manifest.schema.json`](manifest.schema.json) is generated this way.
 
-## `epicstaff-plugin market init`
+## `epicstaff-store market init`
 
-Usage: `epicstaff-plugin market init <directory> --key <secret key> --name <name> [--description <text>] [--homepage <url>] [--contact <address>] [--access public|token] [--json] [--no-input]`
+Usage: `epicstaff-store market init <directory> --key <secret key> --name <name> [--description <text>] [--homepage <url>] [--contact <address>] [--access public|token] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -605,12 +630,12 @@ Usage: `epicstaff-plugin market init <directory> --key <secret key> --name <name
 | `--description <text>` | One paragraph about the market, 1–500 characters |
 | `--homepage <url>` | The market's web page, an `https://` URL |
 | `--contact <address>` | An e-mail address or URL to reach the market's operator |
-| `--access public` or `--access token` | Whether the market's host asks for a read token (`market.json`'s `access`). Default `public`. The host enforces it, not the files: see [Make the market private](../how-to/publish-a-market.md#make-the-market-private). Change it later with [`market set-access`](#epicstaff-plugin-market-set-access) |
+| `--access public` or `--access token` | Whether the market's host asks for a read token (`market.json`'s `access`). Default `public`. The host enforces it, not the files: see [Make the market private](../how-to/publish-a-market.md#make-the-market-private). Change it later with [`market set-access`](#epicstaff-store-market-set-access) |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `name`, `access`, `key` (`{"key_id", "fingerprint"}`) |
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --contact plugins@acme.example
+epicstaff-store market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --contact plugins@acme.example
 ```
 
 It writes `market.json`, an empty `revocations.json` (sequence 1) and an empty `index.json`
@@ -619,15 +644,15 @@ It writes `market.json`, an empty `revocations.json` (sequence 1) and an empty `
 `fingerprint: <fingerprint>`. A value the [market protocol](market-protocol.md#marketjson)
 refuses is printed as `loc: message` lines, exit `1`, and nothing is written.
 
-## `epicstaff-plugin market add`
+## `epicstaff-store market add`
 
-Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--summary <text>] [--channel stable|beta] [--changelog <file>] [--repository <url>] [--commit <commit>] [--tag <tag>] [--source-visibility public|private] [--built-by market|developer] [--declared-repository <url> --declared-commit <commit>] [--valid-for-days <days>] [--json] [--no-input]`
+Usage: `epicstaff-store market add <directory> <package> --key <secret key> [--summary <text>] [--channel stable|beta] [--changelog <file>] [--repository <url>] [--commit <commit>] [--tag <tag>] [--source-visibility public|private] [--built-by market|developer] [--declared-repository <url> --declared-commit <commit>] [--valid-for-days <days>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `<directory>` | The market folder. Exit `2` when it is not a market |
 | `<package>` | The `.esplugin` file to publish. A signature it carries is replaced |
-| `--key <secret key>` | Required. A key that may publish in the market: an active signing key, or, while the market [rotates its key](#epicstaff-plugin-market-rotate-key), only the retiring key (exit `2` otherwise) |
+| `--key <secret key>` | Required. A key that may publish in the market: an active signing key, or, while the market [rotates its key](#epicstaff-store-market-rotate-key), only the retiring key (exit `2` otherwise) |
 | `--summary <text>` | One line for the store, 1–160 characters. Default: the summary already listed, else the manifest's description shortened to 160 characters |
 | `--channel stable` or `--channel beta` | The release channel. Default `stable` |
 | `--changelog <file>` | A UTF-8 Markdown file with this version's changes |
@@ -642,7 +667,7 @@ Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin market add acme-market weather-0.7.0.esplugin --key ~/keys/acme-market.key --channel beta --valid-for-days 14
+epicstaff-store market add acme-market weather-0.7.0.esplugin --key ~/keys/acme-market.key --channel beta --valid-for-days 14
 ```
 
 It reads the package with the rules EpicStaff applies at upload, writes it to
@@ -652,7 +677,7 @@ index's sequence by one, sets its `revocations_sequence` to the sequence of the 
 `revocations.json`, and sets a new `generated_at` and `expires_at`. The plugin's name and
 publisher are taken from the manifest when this is its newest version, and so is its
 description, unless the listed description differs from the previous newest version's manifest:
-a Markdown description set with [`market listing`](#epicstaff-plugin-market-listing) stays. It
+a Markdown description set with [`market listing`](#epicstaff-store-market-listing) stays. It
 prints
 `added <id> <version> as <path> (index sequence <n>)`, `key id: <key id>` and
 `fingerprint: <fingerprint>`.
@@ -662,15 +687,15 @@ file already there, or an index that names a newer `revocations.json` than the f
 exit `2`; a package that breaks a rule or declares more than 100 `access`
 resource types, or options the index refuses, are `loc: message` lines, exit `1`.
 
-## `epicstaff-plugin market listing`
+## `epicstaff-store market listing`
 
-Usage: `epicstaff-plugin market listing <directory> <plugin> --key <secret key> [--summary <text>] [--description <file>] [--data-disclosure <file>] [--category <slug>]... [--tag <slug>]... [--homepage <url>] [--support-url <url>] [--privacy-policy-url <url>] [--repository <url>] [--icon <file>] [--screenshot <file> [<caption>]]... [--clear <field>]... [--valid-for-days <days>] [--json] [--no-input]`
+Usage: `epicstaff-store market listing <directory> <plugin> --key <secret key> [--summary <text>] [--description <file>] [--data-disclosure <file>] [--category <slug>]... [--tag <slug>]... [--homepage <url>] [--support-url <url>] [--privacy-policy-url <url>] [--repository <url>] [--icon <file>] [--screenshot <file> [<caption>]]... [--clear <field>]... [--valid-for-days <days>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `<directory>` | The market folder. Exit `2` when it is not a market |
-| `<plugin>` | The id of a plugin the market lists. Exit `2` when it lists no version of it yet: publish one with [`market add`](#epicstaff-plugin-market-add) first |
-| `--key <secret key>` | Required. A key that may publish in the market: an active signing key, or, while the market [rotates its key](#epicstaff-plugin-market-rotate-key), only the retiring key (exit `2` otherwise) |
+| `<plugin>` | The id of a plugin the market lists. Exit `2` when it lists no version of it yet: publish one with [`market add`](#epicstaff-store-market-add) first |
+| `--key <secret key>` | Required. A key that may publish in the market: an active signing key, or, while the market [rotates its key](#epicstaff-store-market-rotate-key), only the retiring key (exit `2` otherwise) |
 | `--summary <text>` | One line for the Store, 1–160 characters |
 | `--description <file>` | A UTF-8 Markdown file describing the plugin, at most 20000 characters |
 | `--data-disclosure <file>` | A UTF-8 Markdown file saying what data the plugin sends where, at most 5000 characters |
@@ -685,7 +710,7 @@ Usage: `epicstaff-plugin market listing <directory> <plugin> --key <secret key> 
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin market listing acme-market weather --key ~/keys/acme-market.key --description DESCRIPTION.md --category productivity --icon icon.svg --screenshot forecast.png "The week ahead" --screenshot radar.webp
+epicstaff-store market listing acme-market weather --key ~/keys/acme-market.key --description DESCRIPTION.md --category productivity --icon icon.svg --screenshot forecast.png "The week ahead" --screenshot radar.webp
 ```
 
 A field you do not give keeps what the listing holds. Each image is checked as EpicStaff checks
@@ -705,15 +730,15 @@ an index that names a newer `revocations.json` than the folder holds is exit `2`
 index refuses (a category that is not a slug, an `http://` URL, a caption on two lines) is
 printed as `loc: message` lines, exit `1`.
 
-## `epicstaff-plugin market revoke`
+## `epicstaff-store market revoke`
 
-Usage: `epicstaff-plugin market revoke <directory> <plugin> --key <secret key> (--version <version>... | --all-versions) --reason <text> [--replacement <version>] [--valid-for-days <days>] [--json] [--no-input]`
+Usage: `epicstaff-store market revoke <directory> <plugin> --key <secret key> (--version <version>... | --all-versions) --reason <text> [--replacement <version>] [--valid-for-days <days>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `<directory>` | The market folder. Exit `2` when it is not a market |
 | `<plugin>` | The id of the plugin. It may be one the index no longer lists |
-| `--key <secret key>` | Required. A key that may publish in the market: an active signing key, or, while the market [rotates its key](#epicstaff-plugin-market-rotate-key), only the retiring key (exit `2` otherwise) |
+| `--key <secret key>` | Required. A key that may publish in the market: an active signing key, or, while the market [rotates its key](#epicstaff-store-market-rotate-key), only the retiring key (exit `2` otherwise) |
 | `--version <version>` | A version to revoke, repeated for each. Versions compare as SemVer, build metadata aside. Give `--version` or `--all-versions`, not both (exit `2` otherwise) |
 | `--all-versions` | Revoke every version of the plugin, published or not (`"versions": "*"`) |
 | `--reason <text>` | Required. Why, in plain text of 1–200 characters with no control character. It is shown to the SuperAdmins of every EpicStaff that runs a revoked version |
@@ -723,7 +748,7 @@ Usage: `epicstaff-plugin market revoke <directory> <plugin> --key <secret key> (
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin market revoke acme-market weather --key ~/keys/acme-market.key --version 0.7.0 --reason "Sends the API key in its query string. Fixed in 0.7.1." --replacement 0.7.1
+epicstaff-store market revoke acme-market weather --key ~/keys/acme-market.key --version 0.7.0 --reason "Sends the API key in its query string. Fixed in 0.7.1." --replacement 0.7.1
 ```
 
 It adds an entry to `revocations.json` with the plugin, the versions (or `"*"`), the reason,
@@ -747,20 +772,20 @@ every version when some are already revoked is allowed: the earlier entries keep
 A version that is not SemVer, or a reason that breaks the rules, is printed as `loc: message`
 lines, exit `1`.
 
-## `epicstaff-plugin market set-access`
+## `epicstaff-store market set-access`
 
-Usage: `epicstaff-plugin market set-access <directory> --key <secret key> --access public|token [--json] [--no-input]`
+Usage: `epicstaff-store market set-access <directory> --key <secret key> --access public|token [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `<directory>` | The market folder. Exit `2` when it is not a market |
-| `--key <secret key>` | Required. A key that may publish in the market, as for [`market add`](#epicstaff-plugin-market-add) (exit `2` otherwise) |
+| `--key <secret key>` | Required. A key that may publish in the market, as for [`market add`](#epicstaff-store-market-add) (exit `2` otherwise) |
 | `--access public` or `--access token` | Required. `token` says that the market's host asks for a read token on every request but images; `public` that it does not |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `name`, `access`, `key` |
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin market set-access acme-market --key ~/keys/acme-market.key --access token
+epicstaff-store market set-access acme-market --key ~/keys/acme-market.key --access token
 ```
 
 It sets `access` in `market.json` and signs it again; nothing else changes. It prints
@@ -768,20 +793,20 @@ It sets `access` in `market.json` and signs it again; nothing else changes. It p
 `access` only tells EpicStaff and people what to expect: the host's own configuration is what
 asks for the token ([Make the market private](../how-to/publish-a-market.md#make-the-market-private)).
 
-## `epicstaff-plugin market rotate-key`
+## `epicstaff-store market rotate-key`
 
-Usage: `epicstaff-plugin market rotate-key <directory> --key <secret key> --new-public-key <public key> [--json] [--no-input]`
+Usage: `epicstaff-store market rotate-key <directory> --key <secret key> --new-public-key <public key> [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `<directory>` | The market folder. Exit `2` when it is not a market |
 | `--key <secret key>` | Required. The key the market signs with now: an active signing key (exit `2` otherwise) |
-| `--new-public-key <public key>` | Required. The new key's public key in its one-line form (`RW…`, the last line of its `.pub` file). Its secret key is not needed until [`market finish-rotation`](#epicstaff-plugin-market-finish-rotation). A malformed key is exit `2` |
+| `--new-public-key <public key>` | Required. The new key's public key in its one-line form (`RW…`, the last line of its `.pub` file). Its secret key is not needed until [`market finish-rotation`](#epicstaff-store-market-finish-rotation). A malformed key is exit `2` |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `retiring` and `new` (each `{"key_id", "fingerprint"}`), `next_command` (the `finish-rotation` to run once confirmed) |
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin market rotate-key acme-market --key ~/keys/acme-market.key --new-public-key RWQ26xzBvuYCs6QyA7tMXo/Ic2/YPSu3Cp7HWalI3hDYeyD1QQT6ej1R
+epicstaff-store market rotate-key acme-market --key ~/keys/acme-market.key --new-public-key RWQ26xzBvuYCs6QyA7tMXo/Ic2/YPSu3Cp7HWalI3hDYeyD1QQT6ej1R
 ```
 
 It writes `market.json` listing the current key as `retiring` and the new key as `active`,
@@ -799,9 +824,9 @@ not an active key, the new key is already listed, or `market.json` already lists
 [Rotate the market's key](../how-to/publish-a-market.md#rotate-the-markets-key) walks through a
 rotation.
 
-## `epicstaff-plugin market finish-rotation`
+## `epicstaff-store market finish-rotation`
 
-Usage: `epicstaff-plugin market finish-rotation <directory> --key <secret key> [--valid-for-days <days>] [--json] [--no-input]`
+Usage: `epicstaff-store market finish-rotation <directory> --key <secret key> [--valid-for-days <days>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -812,7 +837,7 @@ Usage: `epicstaff-plugin market finish-rotation <directory> --key <secret key> [
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin market finish-rotation acme-market --key ~/keys/acme-market-2.key
+epicstaff-store market finish-rotation acme-market --key ~/keys/acme-market-2.key
 ```
 
 It re-signs with the new key every listed package the retiring key signed, publishes the index
@@ -843,9 +868,9 @@ If it stops part-way (a full disk, or the process killed), run it again with the
 
 Copy the folder to the host only after a run that ended with exit `0`.
 
-## `epicstaff-plugin market check`
+## `epicstaff-store market check`
 
-Usage: `epicstaff-plugin market check <directory> [--public-key <public key>] [--json] [--no-input]`
+Usage: `epicstaff-store market check <directory> [--public-key <public key>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -855,7 +880,7 @@ Usage: `epicstaff-plugin market check <directory> [--public-key <public key>] [-
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-plugin market check acme-market --public-key RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
+epicstaff-store market check acme-market --public-key RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
 ```
 
 It checks the three files and their signatures as EpicStaff does on a sync
@@ -874,9 +899,9 @@ than the folder's `revocations.json`: it was signed before the current revocatio
 | `✓ valid: market '<name>', index sequence <n> (<p> plugins, <v> versions), revocations sequence <m>`, `key id: <key id>`, `fingerprint: <fingerprint>` | `0` | Every check passed; the key is the one that signed `market.json`. While the market rotates its key, a line `rotating: retiring key <key id> (<fingerprint>), new key <key id> (<fingerprint>)` follows, and a `note: <text>` line for an index or `revocations.json` signed with a key other than the retiring one: valid, but an EpicStaff that has not confirmed that key refuses the market until it does |
 | `invalid`, then `loc: message` lines | `1` | A check failed. `loc` is a file (`index.json.minisig` for its signature), a rule in a file (`index.plugins[0].summary`), or a package's or an image's path |
 
-## `epicstaff-plugin market schema`
+## `epicstaff-store market schema`
 
-Usage: `epicstaff-plugin market schema --out-dir <directory> [--json] [--no-input]`
+Usage: `epicstaff-store market schema --out-dir <directory> [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -885,15 +910,15 @@ Usage: `epicstaff-plugin market schema --out-dir <directory> [--json] [--no-inpu
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-uv run --frozen --project src/plugin_sdk epicstaff-plugin market schema --out-dir docs/plugins/reference/market
+uv run --frozen --project src/store_cli epicstaff-store market schema --out-dir docs/plugins/reference/market
 ```
 
 It prints `wrote <file>` for each. The [published schemas](market-protocol.md) are generated this
 way.
 
-## `epicstaff-plugin describe`
+## `epicstaff-store describe`
 
-Usage: `epicstaff-plugin describe [--guide] [--json] [--no-input]`
+Usage: `epicstaff-store describe [--guide] [--json] [--no-input]`
 
 Describes every command for an agent, from the version you run: its arguments are read from the
 parser itself; what it prints in `data`, whether it uses the network or may need a person, and
@@ -931,29 +956,29 @@ it asks for a password, a code or a secret at the terminal); `events` the events
 the question asked when it is left out, or `null`.
 
 ```bash
-epicstaff-plugin describe --json
-epicstaff-plugin describe --guide
+epicstaff-store describe --json
+epicstaff-store describe --guide
 ```
 
 ## Market service commands
 
 A market service (es-marketplace) has a console for its developers and administrators.
-`epicstaff-plugin market login|logout|whoami|profiles|account|dev|admin` does everything that
+`epicstaff-store market login|logout|whoami|profiles|account|dev|admin` does everything that
 console does, from a terminal, for a person or for an agent such as Claude Code. Every command
 calls the market's CLI API, `/api/cli/*`, which serves the console's own routes: the market
 decides what each credential may do, never this tool.
 
 | Group | What it covers |
 |---|---|
-| [`market login`](#epicstaff-plugin-market-login), [`logout`](#epicstaff-plugin-market-logout), [`whoami`](#epicstaff-plugin-market-whoami), [`profiles`](#epicstaff-plugin-market-profiles) | The credentials this machine keeps |
-| `market account ...` | Your own account, as a developer or an administrator: [setup](#epicstaff-plugin-market-account-setup), [password](#epicstaff-plugin-market-account-password), [display name](#epicstaff-plugin-market-account-name-set), [two-factor sign-in](#epicstaff-plugin-market-account-two-factor-enable), [CLI sessions](#epicstaff-plugin-market-account-sessions-list), [pending actions](#epicstaff-plugin-market-account-pending-list) |
-| `market dev ...` | A developer's [plugins](#epicstaff-plugin-market-dev-plugins-list), [plugin ids](#epicstaff-plugin-market-dev-plugin-ids-register), [uploads](#epicstaff-plugin-market-dev-upload) and [builds](#epicstaff-plugin-market-dev-builds-submit), [signing keys](#epicstaff-plugin-market-dev-keys-register), [tokens](#epicstaff-plugin-market-dev-tokens-create), [Store pages](#epicstaff-plugin-market-dev-listing-draft) and [deprecations](#epicstaff-plugin-market-dev-versions-deprecate). Not [`epicstaff-plugin dev`](#epicstaff-plugin-dev), which runs a backend on your machine |
-| `market admin ...` | An administrator's [releases](#epicstaff-plugin-market-admin-releases-approve), [developers](#epicstaff-plugin-market-admin-developers-invite), [moderation](#epicstaff-plugin-market-admin-moderation-log), [plugins](#epicstaff-plugin-market-admin-plugins-block), [administrators](#epicstaff-plugin-market-admin-admins-add), [Store pages](#epicstaff-plugin-market-admin-pages-approve), [check exceptions](#epicstaff-plugin-market-admin-check-exceptions-add), [review policy](#epicstaff-plugin-market-admin-review-policy-set), [market access and read tokens](#epicstaff-plugin-market-admin-market-access) and [admin tokens](#epicstaff-plugin-market-admin-tokens-create) |
+| [`market login`](#epicstaff-store-market-login), [`logout`](#epicstaff-store-market-logout), [`whoami`](#epicstaff-store-market-whoami), [`profiles`](#epicstaff-store-market-profiles) | The credentials this machine keeps |
+| `market account ...` | Your own account, as a developer or an administrator: [setup](#epicstaff-store-market-account-setup), [password](#epicstaff-store-market-account-password), [display name](#epicstaff-store-market-account-name-set), [two-factor sign-in](#epicstaff-store-market-account-two-factor-enable), [CLI sessions](#epicstaff-store-market-account-sessions-list), [pending actions](#epicstaff-store-market-account-pending-list) |
+| `market dev ...` | A developer's [plugins](#epicstaff-store-market-dev-plugins-list), [plugin ids](#epicstaff-store-market-dev-plugin-ids-register), [uploads](#epicstaff-store-market-dev-upload) and [builds](#epicstaff-store-market-dev-builds-submit), [signing keys](#epicstaff-store-market-dev-keys-register), [tokens](#epicstaff-store-market-dev-tokens-create), [Store pages](#epicstaff-store-market-dev-listing-draft) and [deprecations](#epicstaff-store-market-dev-versions-deprecate). Not [`epicstaff-store dev`](#epicstaff-store-dev), which runs a backend on your machine |
+| `market admin ...` | An administrator's [releases](#epicstaff-store-market-admin-releases-approve), [developers](#epicstaff-store-market-admin-developers-invite), [moderation](#epicstaff-store-market-admin-moderation-log), [plugins](#epicstaff-store-market-admin-plugins-block), [administrators](#epicstaff-store-market-admin-admins-add), [Store pages](#epicstaff-store-market-admin-pages-approve), [check exceptions](#epicstaff-store-market-admin-check-exceptions-add), [review policy](#epicstaff-store-market-admin-review-policy-set), [market access and read tokens](#epicstaff-store-market-admin-market-access) and [admin tokens](#epicstaff-store-market-admin-tokens-create) |
 
-**Moved, with no alias:** `market upload` is [`market dev upload`](#epicstaff-plugin-market-dev-upload),
-`market upload-status` is [`market dev builds status`](#epicstaff-plugin-market-dev-builds-status),
-and `market key-proof` is [`market dev keys proof`](#epicstaff-plugin-market-dev-keys-proof);
-[`market dev keys register`](#epicstaff-plugin-market-dev-keys-register) does the challenge, the
+**Moved, with no alias:** `market upload` is [`market dev upload`](#epicstaff-store-market-dev-upload),
+`market upload-status` is [`market dev builds status`](#epicstaff-store-market-dev-builds-status),
+and `market key-proof` is [`market dev keys proof`](#epicstaff-store-market-dev-keys-proof);
+[`market dev keys register`](#epicstaff-store-market-dev-keys-register) does the challenge, the
 proof and the registration in one step. `market login` signs in with a password now; keep a token
 with `--token-stdin`.
 
@@ -967,13 +992,35 @@ Every market service command but `profiles` and `dev keys proof` takes:
 | Option | Meaning |
 |---|---|
 | `--market <url>` | The market's address, its origin alone, such as `https://market.example.com`. Default: `EPICSTAFF_MARKET_URL`, then the default market `login` kept. `https://`, or `http://` for a market on this machine (`localhost`, `127.0.0.1`, `[::1]`); `http://` to any other host (a LAN address, `host.docker.internal`, `*.local`) is refused. Without a scheme, `localhost:8090` is `http://localhost:8090` and `market.example.com` is `https://market.example.com` |
+| `--insecure` | Skip TLS certificate checks for this run, for a market you run behind a private certificate authority. `EPICSTAFF_STORE_INSECURE=1` (`true`, `yes`) does the same. Never kept. See [Certificate checks off](#certificate-checks-off) |
 | `--profile <name>` | The kept credential to use. Default: `EPICSTAFF_MARKET_PROFILE`, then the market's default profile |
-| `--json` | Print exactly one JSON document on standard output ([Output](#output-and---json)); `EPICSTAFF_PLUGIN_OUTPUT=json` does the same |
+| `--json` | Print exactly one JSON document on standard output ([Output](#output-and---json)); `EPICSTAFF_STORE_OUTPUT=json` does the same |
 | `--no-input` | Never ask at the terminal: a value left out is a usage error (exit `2`), a password or code a person must give exits `6`, at once. Also implied by `--json`, a non-empty `CI` and a standard input that is not a terminal ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 A command that lists takes `--page <n>` or `--all` (every page, as one `{"count", "results"}`).
 A command that may become a [pending action](#pending-actions) takes `--wait` and
 `--wait-timeout <minutes>` (1–1440, default `30`).
+
+### Certificate checks off
+
+A market behind a private certificate authority, such as a development server, fails every
+connection with `CERTIFICATE_VERIFY_FAILED`. For one run, `--insecure` (or the environment
+variable `EPICSTAFF_STORE_INSECURE=1`, `true` or `yes`) turns the checks off for every connection
+to the market, downloads and uploads included. It may also come before the command
+(`epicstaff-store --insecure market whoami`); it changes nothing for a command that does not
+connect to a market. `epicstaff-store --insecure` alone opens the terminal UI with the checks
+off, as the variable does, and the UI's header says `TLS CHECKS OFF` while they are off.
+
+Anyone between you and the market can then read and change the traffic, your credential
+included. Use it only against a market you run. It is never kept in a profile or the UI's
+state: every run opts in again, and every run that connects says so once, on standard error:
+
+```text
+warning: TLS certificate checks are off (--insecure / EPICSTAFF_STORE_INSECURE); anyone between you and https://market.example.com can read and change this traffic
+```
+
+With `--json` it is a `note` event, and standard output stays the one JSON document. The rule
+for `http://` is unchanged.
 
 ### Credentials and profiles
 
@@ -981,9 +1028,9 @@ A market gives three kinds of bearer credential:
 
 | Kind | Prefix | Who | How you get it | What it reaches |
 |---|---|---|---|---|
-| CLI session | `esm_cs_` | You, in person | [`market login`](#epicstaff-plugin-market-login): e-mail, password and, when two-factor sign-in is on, a code | Everything the console lets your account do. Lasts the hours the market sets (12 by default, at most 24) and is never refreshed: sign in again. At most 10 per account; an 11th ends the oldest. Listed in [`market account sessions list`](#epicstaff-plugin-market-account-sessions-list) |
-| Developer API token | `esm_dt_` | CI, an agent | [`market dev tokens create`](#epicstaff-plugin-market-dev-tokens-create) or the console | What its scopes name, optionally only for named plugins. 1–365 days |
-| Admin API token | `esm_at_` | An agent, a dashboard | [`market admin tokens create`](#epicstaff-plugin-market-admin-tokens-create) or the console | What its scopes name. 1–90 days |
+| CLI session | `esm_cs_` | You, in person | [`market login`](#epicstaff-store-market-login): e-mail, password and, when two-factor sign-in is on, a code | Everything the console lets your account do. Lasts the hours the market sets (12 by default, at most 24) and is never refreshed: sign in again. At most 10 per account; an 11th ends the oldest. Listed in [`market account sessions list`](#epicstaff-store-market-account-sessions-list) |
+| Developer API token | `esm_dt_` | CI, an agent | [`market dev tokens create`](#epicstaff-store-market-dev-tokens-create) or the console | What its scopes name, optionally only for named plugins. 1–365 days |
+| Admin API token | `esm_at_` | An agent, a dashboard | [`market admin tokens create`](#epicstaff-store-market-admin-tokens-create) or the console | What its scopes name. 1–90 days |
 
 A scope is `area:level`. `read` looks; `write` acts directly; `request` turns a human-only action
 into a [pending action](#pending-actions) for the token's owner to approve. `write` and `request`
@@ -1001,8 +1048,8 @@ sign-in or CLI sessions.
 | `governance` (administrators, review policy, check exceptions, market access, read tokens) | — | `read`, `request` |
 
 **Where they are kept.** `market login` keeps a credential per market origin and profile name, in
-`$XDG_CONFIG_HOME/epicstaff-plugin/market-credentials.json` (`~/.config/...` when
-`XDG_CONFIG_HOME` is not set), or `%APPDATA%\epicstaff-plugin\market-credentials.json` on
+`$XDG_CONFIG_HOME/epicstaff-store/market-credentials.json` (`~/.config/...` when
+`XDG_CONFIG_HOME` is not set), or `%APPDATA%\epicstaff-store\market-credentials.json` on
 Windows:
 
 ```json
@@ -1010,7 +1057,7 @@ Windows:
  "markets": {"https://market.example.com": {"default_profile": "dev",
    "profiles": {"dev": {"kind": "cli_session", "secret": "esm_cs_...",
                         "account": {"id": "...", "email": "alice@example.com", "role": "developer"},
-                        "label": "epicstaff-plugin on laptop", "expires_at": "...", "saved_at": "..."}}}}}
+                        "label": "epicstaff-store on laptop", "expires_at": "...", "saved_at": "..."}}}}}
 ```
 
 The directory is made `0700` and the file is written `0600`, all at once, never through a
@@ -1019,7 +1066,7 @@ is refused, as ssh does: revoke its tokens and end its sessions if someone else 
 them, then `chmod 600` it or log in again. The origin is lower-cased and a default port dropped,
 so `https://Market.Example.com:443/` and `https://market.example.com` are the same market. A CLI
 session past its expiry is dropped when the file is read. A file from an earlier
-`epicstaff-plugin` (one token per market) is refused with exit `4`: `market login` replaces it.
+`epicstaff-store` (one token per market) is refused with exit `4`: `market login` replaces it.
 There is no OS keyring.
 
 A person with an administrator account and a developer account keeps two profiles, for example
@@ -1074,8 +1121,8 @@ outside ASCII escaped):
 `pending_action_rejected` (`_failed`, `_cancelled`, `_expired`, and `_approved` when it
 was approved but its run answered other than 2xx, exit `1`), `build_failed`,
 `build_rejected`, `package_invalid`, `signature_invalid`. A wrong option is the `usage` document,
-exit `2` ([JSON output](#json-output)). `EPICSTAFF_PLUGIN_OUTPUT=json` stands for `--json`.
-[`describe --json`](#epicstaff-plugin-describe) lists this tool's codes as `market_error_codes`,
+exit `2` ([JSON output](#json-output)). `EPICSTAFF_STORE_OUTPUT=json` stands for `--json`.
+[`describe --json`](#epicstaff-store-describe) lists this tool's codes as `market_error_codes`,
 with their exit codes; the market may answer with others. Upload, `--wait` and pending actions
 report [progress events](#progress-events) on standard error.
 
@@ -1130,38 +1177,38 @@ successfully, `1` when it was rejected, cancelled, expired or failed when it ran
 still pending at `--wait-timeout`.
 
 Only the token's owner decides, in the console's **Pending actions** page or with
-[`market account pending approve`](#epicstaff-plugin-market-account-pending-approve) (password
-and code at the terminal) or [`reject`](#epicstaff-plugin-market-account-pending-reject). The
+[`market account pending approve`](#epicstaff-store-market-account-pending-approve) (password
+and code at the terminal) or [`reject`](#epicstaff-store-market-account-pending-reject). The
 approved request runs as the owner, through the same route. An action expires after 24 hours; an
 account has at most 20 pending. The token that asked can read
-([`pending show`](#epicstaff-plugin-market-account-pending-show)) and
-[`cancel`](#epicstaff-plugin-market-account-pending-cancel) its own.
+([`pending show`](#epicstaff-store-market-account-pending-show)) and
+[`cancel`](#epicstaff-store-market-account-pending-cancel) its own.
 
 A token without the area's `request` scope gets `human_decision_required`, exit `6`.
 
-## `epicstaff-plugin market login`
+## `epicstaff-store market login`
 
-Usage: `epicstaff-plugin market login [--email <email>] [--label <label>] [--default] [--token-stdin] [--token] [common options]`
+Usage: `epicstaff-store market login [--email <email>] [--label <label>] [--default] [--token-stdin] [--token] [common options]`
 
 Sign in to a market service with your e-mail, password and code (a CLI session for hours), or keep an API token for it.
 
 | Argument | Meaning |
 |---|---|
 | `--email <email>` | Your account's e-mail address (default: asked at the terminal) |
-| `--label <label>` | The CLI session's name in your account's session list (default: epicstaff-plugin on `<this computer's name>`) |
+| `--label <label>` | The CLI session's name in your account's session list (default: epicstaff-store on `<this computer's name>`) |
 | `--default` | Make this market and profile the ones commands use when none is named |
 | `--token-stdin` | Keep an API token (esm_dt_ or esm_at_) read from standard input, instead of signing in |
 | `--token` | Keep an API token, asked at the terminal without echoing it |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** No credential. **Calls:** `POST /api/cli/session`, `POST /api/cli/session/two-factor`, `GET /api/cli/whoami`.
 
 Without `--token-stdin` or `--token` it asks at the terminal for your e-mail (unless `--email`), your password and, when two-factor sign-in is on, a code, and keeps the CLI session it gets ([Credentials and profiles](#credentials-and-profiles)). A session lasts the hours the market sets (12 by default), is never refreshed, and is listed in `market account sessions list`. With `--token-stdin` or `--token` it checks the token with `GET /api/cli/whoami` and keeps it. Run without a terminal and without `--token-stdin`, it exits `6`. The secret is never printed.
 
-## `epicstaff-plugin market logout`
+## `epicstaff-store market logout`
 
-Usage: `epicstaff-plugin market logout [--all] [common options]`
+Usage: `epicstaff-store market logout [--all] [common options]`
 
 End the CLI session on the market and forget it here; a token is only forgotten.
 
@@ -1169,7 +1216,7 @@ End the CLI session on the market and forget it here; a token is only forgotten.
 |---|---|
 | `--all` | Every profile kept for the market |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Any credential: a CLI session or a token. **Calls:** `DELETE /api/cli/session`.
 
@@ -1177,21 +1224,55 @@ A CLI session is ended on the market (`DELETE /api/cli/session`), then forgotten
 
 It works on what this machine keeps (the profile `--profile` names, else the market's default), even when `EPICSTAFF_MARKET_TOKEN` is set: that variable is never kept, so there is nothing to forget, and a note says it is still used.
 
-## `epicstaff-plugin market whoami`
+## `epicstaff-store market whoami`
 
-Usage: `epicstaff-plugin market whoami [common options]`
+Usage: `epicstaff-store market whoami [common options]`
 
 Ask the market who the credential belongs to and what it may do.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Any credential: a CLI session or a token. **Calls:** `GET /api/cli/whoami`.
 
 Prints the account, the credential (kind, label, scopes, plugin restriction, expiry), the capabilities it holds, two-factor state and the market. An agent reads `capabilities` to know what it may do; a name starting with `human_only:` or `decision:` is a [pending action](#pending-actions) for a token.
 
-## `epicstaff-plugin market profiles`
+## `epicstaff-store market view`
 
-Usage: `epicstaff-plugin market profiles [--json] [--no-input]`
+Usage: `epicstaff-store market view <NAME> [<ID>] [common options]`
+
+Read one screen of the market in one request: what the [terminal UI](#the-terminal-ui) shows in a
+pane or a tab.
+
+| Argument | Meaning |
+|---|---|
+| `NAME` | `account`, `keys`, `plugins` or `review` |
+| `ID` | With `plugins`: one plugin's id. With `review`: one release's id. The others take none |
+
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
+
+**Who:** Any credential; each part needs what its own command needs. **Calls:** `GET /api/cli/views/<NAME>[/<ID>]`.
+
+Prints `{"view", "generated_at", ...parts}`. Each part is exactly what its own command prints as
+JSON for the same credential:
+
+| View | Parts |
+|---|---|
+| `account` | `profile` ([`market whoami`](#epicstaff-store-market-whoami)), `two_factor`, `sessions`, `pending_actions`, `tokens` (the developer's, or an administrator's own) |
+| `keys` | `keys` |
+| `plugins` | `plugins`, `plugin_ids` |
+| `plugins <ID>` | `plugin` (with its `versions` and `attention`), `builds` (their first page), `listing` |
+| `review` | `releases` awaiting review (their first page), `page_reviews` |
+| `review <ID>` | `release` |
+
+A part the credential may not read (a token without that scope) is left out. The first part is
+the view's subject: when it is refused, so is the view, with its code (`market view plugins
+<unknown>` is `not_found`, `market view review` for a developer is `forbidden`). A market older
+than views answers `/views/account` with `404 not_found`; the command then reads each part from its
+own endpoint and prints the same document.
+
+## `epicstaff-store market profiles`
+
+Usage: `epicstaff-store market profiles [--json] [--no-input]`
 
 List the markets and profiles kept on this machine, without their secrets (no network).
 
@@ -1201,9 +1282,9 @@ Also takes `--json` ([Output](#output-and---json)) and `--no-input`.
 
 Lists the markets and profiles kept, which is each market's default, and each profile's kind, account, label and expiry. Never a secret.
 
-## `epicstaff-plugin market account setup`
+## `epicstaff-store market account setup`
 
-Usage: `epicstaff-plugin market account setup [<LINK>] [common options]`
+Usage: `epicstaff-store market account setup [<LINK>] [common options]`
 
 Set up a new account from its one-time setup link, choosing its password.
 
@@ -1211,27 +1292,27 @@ Set up a new account from its one-time setup link, choosing its password.
 |---|---|
 | `<LINK>` | The setup link (`https://<market>/setup#<token>`) or its token; asked at the terminal when left out, which keeps it out of your shell history |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** No credential. **Calls:** `POST /api/cli/account-setup/inspect`, `POST /api/cli/account-setup`.
 
 Opens a one-time setup link as the console's setup page does: it names the account the link is for, asks for the new password twice at the terminal, and sets it. The market's address comes from the link; `--market` must agree with it when given. Then sign in with `market login`.
 
-## `epicstaff-plugin market account password`
+## `epicstaff-store market account password`
 
-Usage: `epicstaff-plugin market account password [common options]`
+Usage: `epicstaff-store market account password [common options]`
 
 Change your password (asked at the terminal).
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `PUT /api/cli/account/password`.
 
 Asks for the current password and the new one twice, at the terminal. Every other session of the account ends.
 
-## `epicstaff-plugin market account name set`
+## `epicstaff-store market account name set`
 
-Usage: `epicstaff-plugin market account name set <NAME> [common options]`
+Usage: `epicstaff-store market account name set <NAME> [common options]`
 
 Change your display name (developers).
 
@@ -1239,59 +1320,59 @@ Change your display name (developers).
 |---|---|
 | `<NAME>` | The new display name |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `PUT /api/cli/account/display-name`.
 
 Prints the name the market kept. It is 1 to 64 characters with no control characters, trimmed by the market: `invalid_display_name` (exit `1`) otherwise. An administrator account has no display name: the market refuses it with `403`.
 
-## `epicstaff-plugin market account two-factor status`
+## `epicstaff-store market account two-factor status`
 
-Usage: `epicstaff-plugin market account two-factor status [common options]`
+Usage: `epicstaff-store market account two-factor status [common options]`
 
 Whether two-factor sign-in is on.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `GET /api/cli/account/two-factor`.
 
-## `epicstaff-plugin market account two-factor enable`
+## `epicstaff-store market account two-factor enable`
 
-Usage: `epicstaff-plugin market account two-factor enable [common options]`
+Usage: `epicstaff-store market account two-factor enable [common options]`
 
 Turn two-factor sign-in on: shows the secret and recovery codes on the terminal only.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `POST /api/cli/account/two-factor`, `POST /api/cli/account/two-factor/confirm`.
 
 Needs a terminal: the secret and the `otpauth://` address, then the ten recovery codes, are written to the terminal only, never to standard output or the `--json` document, which says `{"enabled": true}`. It asks for a code from your app and your password. Every other session of the account ends.
 
-## `epicstaff-plugin market account two-factor disable`
+## `epicstaff-store market account two-factor disable`
 
-Usage: `epicstaff-plugin market account two-factor disable [common options]`
+Usage: `epicstaff-store market account two-factor disable [common options]`
 
 Turn two-factor sign-in off.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `DELETE /api/cli/account/two-factor`.
 
 Asks for your password and a code at the terminal.
 
-## `epicstaff-plugin market account sessions list`
+## `epicstaff-store market account sessions list`
 
-Usage: `epicstaff-plugin market account sessions list [common options]`
+Usage: `epicstaff-store market account sessions list [common options]`
 
 List your active CLI sessions.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `GET /api/cli/account/cli-sessions`.
 
-## `epicstaff-plugin market account sessions end`
+## `epicstaff-store market account sessions end`
 
-Usage: `epicstaff-plugin market account sessions end [<ID>] [--all] [common options]`
+Usage: `epicstaff-store market account sessions end [<ID>] [--all] [common options]`
 
 End one CLI session, or all of them.
 
@@ -1300,15 +1381,15 @@ End one CLI session, or all of them.
 | `<ID>` | The session to end |
 | `--all` | Every CLI session, this one too |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `DELETE /api/cli/account/cli-sessions/{id}`, `DELETE /api/cli/account/cli-sessions`.
 
 Ends one CLI session by its id (from `sessions list`), or with `--all` every one, the one you use included.
 
-## `epicstaff-plugin market account pending list`
+## `epicstaff-store market account pending list`
 
-Usage: `epicstaff-plugin market account pending list [--status <pending|all>] [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market account pending list [--status <pending|all>] [common options] [--page <n> | --all]`
 
 List your pending actions.
 
@@ -1316,15 +1397,15 @@ List your pending actions.
 |---|---|
 | `--status <pending|all>` | Pending only (default), or every action of the last days |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. Not while two-factor enrolment is required. **Calls:** `GET /api/cli/account/pending-actions`.
 
 With `--status all`, decided actions too.
 
-## `epicstaff-plugin market account pending show`
+## `epicstaff-store market account pending show`
 
-Usage: `epicstaff-plugin market account pending show <ID> [common options]`
+Usage: `epicstaff-store market account pending show <ID> [common options]`
 
 Show a pending action; its request body to its owner only.
 
@@ -1332,13 +1413,13 @@ Show a pending action; its request body to its owner only.
 |---|---|
 | `<ID>` | The pending action's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Its owner's CLI session, or the token that asked for it; anyone else gets `not_found`. The stored request body is shown to the owner only. **Calls:** `GET /api/cli/pending-actions/{id}`.
 
-## `epicstaff-plugin market account pending approve`
+## `epicstaff-store market account pending approve`
 
-Usage: `epicstaff-plugin market account pending approve <ID> [common options]`
+Usage: `epicstaff-store market account pending approve <ID> [common options]`
 
 Approve a pending action: it runs as you (needs your password and a code).
 
@@ -1346,15 +1427,15 @@ Approve a pending action: it runs as you (needs your password and a code).
 |---|---|
 | `<ID>` | The pending action's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. Asks for your password and a two-factor code at the terminal (two-factor sign-in must be on). The action then runs as you, through the same route it asked for. **Calls:** `POST /api/cli/pending-actions/{id}/approve`.
 
 Prints the action with its `result`: the status and body the route answered when it ran as you. An action that ran but failed is exit `1`.
 
-## `epicstaff-plugin market account pending reject`
+## `epicstaff-store market account pending reject`
 
-Usage: `epicstaff-plugin market account pending reject <ID> [common options]`
+Usage: `epicstaff-store market account pending reject <ID> [common options]`
 
 Reject a pending action: nothing runs.
 
@@ -1362,13 +1443,13 @@ Reject a pending action: nothing runs.
 |---|---|
 | `<ID>` | The pending action's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. No confirmation: nothing runs. **Calls:** `POST /api/cli/pending-actions/{id}/reject`.
 
-## `epicstaff-plugin market account pending cancel`
+## `epicstaff-store market account pending cancel`
 
-Usage: `epicstaff-plugin market account pending cancel <ID> [common options]`
+Usage: `epicstaff-store market account pending cancel <ID> [common options]`
 
 Cancel a pending action (its owner, or the token that asked).
 
@@ -1376,23 +1457,23 @@ Cancel a pending action (its owner, or the token that asked).
 |---|---|
 | `<ID>` | The pending action's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Its owner's CLI session, or the token that asked for it. **Calls:** `POST /api/cli/pending-actions/{id}/cancel`.
 
-## `epicstaff-plugin market dev plugins list`
+## `epicstaff-store market dev plugins list`
 
-Usage: `epicstaff-plugin market dev plugins list [common options]`
+Usage: `epicstaff-store market dev plugins list [common options]`
 
 List your plugins.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins`.
 
-## `epicstaff-plugin market dev plugins show`
+## `epicstaff-store market dev plugins show`
 
-Usage: `epicstaff-plugin market dev plugins show <PLUGIN> [common options]`
+Usage: `epicstaff-store market dev plugins show <PLUGIN> [common options]`
 
 Show a plugin's App page: versions, builds.
 
@@ -1400,43 +1481,45 @@ Show a plugin's App page: versions, builds.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}`.
 
-A market that keeps versions adds `versions` (as [`versions list`](#epicstaff-plugin-market-dev-versions-list) lists them) and `attention`: the one thing that needs you now, or null.
+A market that keeps versions adds `versions` (as [`versions list`](#epicstaff-store-market-dev-versions-list) lists them) and `attention`: the one thing that needs you now, or null. Its `kind` is one of `blocked`, `build_failed`, `version_rejected`, `version_cannot_be_published`, `page_changes_requested`, `draft_without_build` and `version_in_review`, and a newer market may add kinds: read its `message`.
 
-## `epicstaff-plugin market dev plugins remove`
+## `epicstaff-store market dev plugins remove`
 
-Usage: `epicstaff-plugin market dev plugins remove <PLUGIN> [common options]`
+Usage: `epicstaff-store market dev plugins remove <PLUGIN> [common options]`
 
-Remove a plugin from the market: you type its id again, then your password and code; installed copies keep working, the id stays yours.
+Remove a plugin from the market: you type its id again, then your password and two-factor code; never with a token. Installed copies keep working; the id stays yours and counts toward your limit of plugin ids.
 
 | Argument | Meaning |
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
-**Who:** Your personal sign-in only, never a token (`personal_sign_in_required`, exit `5`). Asks at the terminal for the plugin id typed again, then your password and, when two-factor sign-in is on, a code; with no terminal, `--json` or `--no-input` it exits `6`. **Calls:** `POST /api/cli/developer/plugins/{id}/removal` with `plugin_id` and `confirm`. **Data:** `id`, `removed_at`.
+**Who:** Your personal sign-in only. A token can never remove a plugin, nor ask for it as a pending action: `personal_sign_in_required`, exit `5`, before anything is asked or sent, with `details.command` for a person to run. Asks at the terminal for the plugin id typed again, then your password and a two-factor code: the market takes this decision from the CLI only with two-factor sign-in on (`two_factor_required_for_cli_decisions`, exit `5`: turn it on with [`market account two-factor enable`](#epicstaff-store-market-account-two-factor-enable), or remove the plugin in the console). With no terminal, `--json` or `--no-input` it exits `6`. **Calls:** `POST /api/cli/developer/plugins/{id}/removal` with `plugin_id` and `confirm`. **Data:** `id`, `removed_at`.
 
-An id typed otherwise is refused here, before your password is asked or anything is sent: `plugin_id_mismatch`, exit `1`. The plugin leaves the market's index as a blocked plugin does: EpicStaff deployments that installed it keep their version, get no update offers, and still get its revocations. It is gone from the Store and from your plugins, every read of it answers `404`, and the market refuses uploads to its id, which stays yours; only a market administrator restores it. An unsent Store page draft is discarded.
+An id typed otherwise is refused here, before your password is asked or anything is sent: `plugin_id_mismatch`, exit `1`. The plugin leaves the market's index as a blocked plugin does: EpicStaff deployments that installed it keep their version, get no update offers, and still get its revocations. It is gone from the Store and from your plugins, every read of it answers `404`, and the market refuses uploads to its id, which stays yours and still counts toward your [limit of plugin ids](#epicstaff-store-market-dev-plugin-ids-list); only a market administrator restores it, or frees the id of a plugin that was never published. An unsent Store page draft is discarded.
 
-The market's refusals (`409`, exit `1`), each printed with what to do: `version_in_review` (a version is in review: withdraw it first), `page_in_review` (a Store page change is in review), `already_removed`.
+The market's refusals, each printed with what to do: `version_in_review` (`409`: a version is in review, withdraw it first), `page_in_review` (`409`: a Store page change is in review), `already_removed` (`409`), `confirmation_failed` (`403`, exit `1`: the password or the code was not accepted), `two_factor_required_for_cli_decisions` (above).
 
-## `epicstaff-plugin market dev plugin-ids list`
+## `epicstaff-store market dev plugin-ids list`
 
-Usage: `epicstaff-plugin market dev plugin-ids list [common options]`
+Usage: `epicstaff-store market dev plugin-ids list [common options]`
 
-List the plugin ids registered to you.
+List the plugin ids registered to you, and how many of the market's limit you hold (removed ids count).
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
-**Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugin-ids`.
+**Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugin-ids`. **Data:** `results` (`id`, `registered_at`, `current_version`), `held` and `limit`.
 
-## `epicstaff-plugin market dev plugin-ids register`
+A market caps how many plugin ids a developer holds (`limit`, 25 by default). `held` counts every id you hold, those of plugins you removed too, which `results` does not list; a note says `you hold 3 of 25 plugin ids (removed ones count)`. A market older than counting removed ids sends no `held`: the note then counts the ids listed.
 
-Usage: `epicstaff-plugin market dev plugin-ids register <ID> [common options]`
+## `epicstaff-store market dev plugin-ids register`
+
+Usage: `epicstaff-store market dev plugin-ids register <ID> [common options]`
 
 Register a plugin id to you.
 
@@ -1444,13 +1527,15 @@ Register a plugin id to you.
 |---|---|
 | `<ID>` | The manifest's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `plugins:write` (or a higher level of that area). A token restricted to named plugins may not register an id (`plugin_not_in_token`). **Calls:** `POST /api/cli/developer/plugin-ids`.
 
-## `epicstaff-plugin market dev releases list`
+At the limit the market answers `too_many_plugin_ids` (`409`, exit `1`); the message adds that removed ids count, and [`plugin-ids list`](#epicstaff-store-market-dev-plugin-ids-list) shows them.
 
-Usage: `epicstaff-plugin market dev releases list [--state <verifying|checking|ready|in_review|approved|published|failed|rejected>] [common options] [--page <n> | --all]`
+## `epicstaff-store market dev releases list`
+
+Usage: `epicstaff-store market dev releases list [--state <verifying|checking|ready|in_review|approved|published|failed|rejected>] [common options] [--page <n> | --all]`
 
 List your releases.
 
@@ -1458,13 +1543,13 @@ List your releases.
 |---|---|
 | `--state <verifying|checking|ready|in_review|approved|published|failed|rejected>` | Only this state |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases`.
 
-## `epicstaff-plugin market dev upload`
+## `epicstaff-store market dev upload`
 
-Usage: `epicstaff-plugin market dev upload <PACKAGE> [--repository <url>] [--commit <sha>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market dev upload <PACKAGE> [--repository <url>] [--commit <sha>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Upload a package you built and signed as a build.
 
@@ -1474,7 +1559,7 @@ Upload a package you built and signed as a build.
 | `--repository <url>` | Https:// repository you built from, published as declared (needs --commit) |
 | `--commit <sha>` | The commit of --repository you built from |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). A token restricted to named plugins uploads only those (`plugin_not_in_token`). **Calls:** `POST /api/cli/uploads`, `GET /api/cli/uploads/{id}`, and with `--wait` once at the end `GET /api/cli/developer/releases/{id}`.
 
@@ -1488,9 +1573,9 @@ When standard error is an interactive terminal, without `--json` or `--no-input`
 
 The market's refusals: `signature_missing`, `signature_invalid`, `signature_comment_mismatch`, `package_invalid`, `invalid_declared_source` (400); `key_not_registered`, `key_not_yours`, `key_revoked`, `key_not_for_release`, `plugin_id_not_registered`, `uploads_not_allowed`, `plugin_not_in_token` (403); `package_already_uploaded`, `version_already_published`, `version_spent`, `origin_not_allowed_for_plugin`, `plugin_claimed_for_uploads` (409); `upload_too_large` (413); `too_many_uploads` (429, exit `7`); `session_expired` (401: the CLI session ended while the package was sent).
 
-## `epicstaff-plugin market dev builds list`
+## `epicstaff-store market dev builds list`
 
-Usage: `epicstaff-plugin market dev builds list <PLUGIN> [--state <verifying|checking|ready|in_review|approved|published|failed|rejected>] [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market dev builds list <PLUGIN> [--state <verifying|checking|ready|in_review|approved|published|failed|rejected>] [common options] [--page <n> | --all]`
 
 List a plugin's builds.
 
@@ -1499,15 +1584,15 @@ List a plugin's builds.
 | `<PLUGIN>` | The plugin id |
 | `--state <verifying|checking|ready|in_review|approved|published|failed|rejected>` | Only this state |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}/builds`.
 
 The columns are `VERSION`, `NUMBER` (the build's number among its version's builds: `2.1.0 (3)` is build 3 of 2.1.0), `STATE`, `UPLOADED`, `CHECKS`, `USED BY` (the version that chose it, and that version's state) and `RELEASE ID`. A market that does not number builds leaves `NUMBER` and `USED BY` as `-`.
 
-## `epicstaff-plugin market dev builds show`
+## `epicstaff-store market dev builds show`
 
-Usage: `epicstaff-plugin market dev builds show <ID> [common options]`
+Usage: `epicstaff-store market dev builds show <ID> [common options]`
 
 Show a build: state, checks, review.
 
@@ -1515,13 +1600,13 @@ Show a build: state, checks, review.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}`.
 
-## `epicstaff-plugin market dev builds log`
+## `epicstaff-store market dev builds log`
 
-Usage: `epicstaff-plugin market dev builds log <ID> [--follow] [common options]`
+Usage: `epicstaff-store market dev builds log <ID> [--follow] [common options]`
 
 Print a build's build log.
 
@@ -1530,15 +1615,15 @@ Print a build's build log.
 | `<ID>` | The build's release id |
 | `--follow` | Keep reading until the build log is finished |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/build-log`.
 
 With `--follow` it reads every 3 seconds until the log is finished. With `--json` it prints the lines once, at the end.
 
-## `epicstaff-plugin market dev builds findings`
+## `epicstaff-store market dev builds findings`
 
-Usage: `epicstaff-plugin market dev builds findings <ID> [--kind <secrets|static_analysis|vulnerable_dependencies|licences|hidden_code|lockfiles>] [--blocking] [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market dev builds findings <ID> [--kind <secrets|static_analysis|vulnerable_dependencies|licences|hidden_code|lockfiles>] [--blocking] [common options] [--page <n> | --all]`
 
 List the findings of a build's checks.
 
@@ -1548,13 +1633,13 @@ List the findings of a build's checks.
 | `--kind <secrets|static_analysis|vulnerable_dependencies|licences|hidden_code|lockfiles>` | One check's findings |
 | `--blocking` | Only the findings that block the release |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/findings`.
 
-## `epicstaff-plugin market dev builds permissions`
+## `epicstaff-store market dev builds permissions`
 
-Usage: `epicstaff-plugin market dev builds permissions <ID> [common options]`
+Usage: `epicstaff-store market dev builds permissions <ID> [common options]`
 
 Show what a build asks for, against the published version.
 
@@ -1562,13 +1647,13 @@ Show what a build asks for, against the published version.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/permission-diff`.
 
-## `epicstaff-plugin market dev builds files`
+## `epicstaff-store market dev builds files`
 
-Usage: `epicstaff-plugin market dev builds files <ID> [common options]`
+Usage: `epicstaff-store market dev builds files <ID> [common options]`
 
 List the files of a build's package.
 
@@ -1576,13 +1661,13 @@ List the files of a build's package.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/package/files`.
 
-## `epicstaff-plugin market dev builds file`
+## `epicstaff-store market dev builds file`
 
-Usage: `epicstaff-plugin market dev builds file <ID> <PATH> [--out <file>] [--force] [common options]`
+Usage: `epicstaff-store market dev builds file <ID> <PATH> [--out <file>] [--force] [common options]`
 
 Print one text file of a build's package, or save it.
 
@@ -1593,15 +1678,15 @@ Print one text file of a build's package, or save it.
 | `--out <file>` | The file to write; never the market's file name |
 | `--force` | Replace --out if it exists |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/package/file?path=`.
 
 Without `--out` the file's text is printed with its control characters replaced (line breaks and tabs kept). With `--out` the text is written to that file only; it never replaces an existing file without `--force`.
 
-## `epicstaff-plugin market dev builds diff`
+## `epicstaff-store market dev builds diff`
 
-Usage: `epicstaff-plugin market dev builds diff <ID> [common options]`
+Usage: `epicstaff-store market dev builds diff <ID> [common options]`
 
 Show what changed in a build's package since the baseline.
 
@@ -1609,13 +1694,13 @@ Show what changed in a build's package since the baseline.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/package/diff`.
 
-## `epicstaff-plugin market dev builds status`
+## `epicstaff-store market dev builds status`
 
-Usage: `epicstaff-plugin market dev builds status <ID> [common options]`
+Usage: `epicstaff-store market dev builds status <ID> [common options]`
 
 Show an upload's state, as `upload --wait` does.
 
@@ -1623,53 +1708,53 @@ Show an upload's state, as `upload --wait` does.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/uploads/{id}`.
 
 Prints `release:`, `plugin:` (with the build's number in brackets when the market sends `number`), `state:` and, when the market reports them, `failure:`, `checks:`, `review:` and `published at:`. The states are `verifying`, `checking`, `ready`, `in_review`, `approved`, `published`, `failed` and `rejected`.
 
-## `epicstaff-plugin market dev builds submit`
+## `epicstaff-store market dev builds submit`
 
-Usage: `epicstaff-plugin market dev builds submit <ID> [common options]`
+Usage: `epicstaff-store market dev builds submit <ID> [common options]`
 
-Deprecated, use [`versions submit`](#epicstaff-plugin-market-dev-versions-submit): submit a ready build for review. It still works, and prints a note saying so: the market makes or uses the draft version of the build's version, chooses the build and submits the version.
+Deprecated, use [`versions submit`](#epicstaff-store-market-dev-versions-submit): submit a ready build for review. It still works, and prints a note saying so: the market makes or uses the draft version of the build's version, chooses the build and submits the version.
 
 | Argument | Meaning |
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/releases/{id}/submit`.
 
-## `epicstaff-plugin market dev builds withdraw`
+## `epicstaff-store market dev builds withdraw`
 
-Usage: `epicstaff-plugin market dev builds withdraw <ID> [common options]`
+Usage: `epicstaff-store market dev builds withdraw <ID> [common options]`
 
-Deprecated, use [`versions withdraw`](#epicstaff-plugin-market-dev-versions-withdraw): take a build out of review; its version is a draft again. It still works, and prints a note saying so.
+Deprecated, use [`versions withdraw`](#epicstaff-store-market-dev-versions-withdraw): take a build out of review; its version is a draft again. It still works, and prints a note saying so.
 
 | Argument | Meaning |
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/releases/{id}/withdraw`.
 
-## `epicstaff-plugin market dev keys list`
+## `epicstaff-store market dev keys list`
 
-Usage: `epicstaff-plugin market dev keys list [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market dev keys list [common options] [--page <n> | --all]`
 
 List your signing keys.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `GET /api/cli/developer/keys`.
 
-## `epicstaff-plugin market dev keys uploads`
+## `epicstaff-store market dev keys uploads`
 
-Usage: `epicstaff-plugin market dev keys uploads <ID> [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market dev keys uploads <ID> [common options] [--page <n> | --all]`
 
 List the uploads a key signed.
 
@@ -1677,13 +1762,13 @@ List the uploads a key signed.
 |---|---|
 | `<ID>` | The key's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `GET /api/cli/developer/keys/{id}/uploads`.
 
-## `epicstaff-plugin market dev keys register`
+## `epicstaff-store market dev keys register`
 
-Usage: `epicstaff-plugin market dev keys register --key <key> --purpose <production|development> --label <label> [common options]`
+Usage: `epicstaff-store market dev keys register --key <key> --purpose <production|development> --label <label> [common options]`
 
 Register a public key: asks the market for a challenge, signs it with your secret key and confirms with your password and code.
 
@@ -1693,15 +1778,15 @@ Register a public key: asks the market for a challenge, signs it with your secre
 | `--purpose <production|development>` | Required. Production keys sign builds you submit; development keys are refused for uploads |
 | `--label <label>` | Required. The key's name in your key list |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in only, confirmed with your password and, when two-factor sign-in is on, a code, both asked at the terminal. **Calls:** `POST /api/cli/developer/keys/challenge`, `POST /api/cli/developer/keys`.
 
-Asks the market for a key-proof challenge, checks that it names this market, signs it with the secret key, and registers the public key with the proof, asking for your password and code at the terminal. Nothing needs pasting. For a password-protected key, use [`market dev keys proof`](#epicstaff-plugin-market-dev-keys-proof)'s alternative with minisign and the console.
+Asks the market for a key-proof challenge, checks that it names this market, signs it with the secret key, and registers the public key with the proof, asking for your password and code at the terminal. Nothing needs pasting. For a password-protected key, use [`market dev keys proof`](#epicstaff-store-market-dev-keys-proof)'s alternative with minisign and the console.
 
-## `epicstaff-plugin market dev keys proof`
+## `epicstaff-store market dev keys proof`
 
-Usage: `epicstaff-plugin market dev keys proof --key <key> [--challenge-file <file>] [--challenge <text>] [--json] [--no-input]`
+Usage: `epicstaff-store market dev keys proof --key <key> [--challenge-file <file>] [--challenge <text>] [--json] [--no-input]`
 
 Sign a market's key-proof challenge offline, to paste into the console.
 
@@ -1717,9 +1802,9 @@ Sign a market's key-proof challenge offline, to paste into the console.
 
 Replaces `market key-proof`. A challenge is one line, `market-key-proof origin=<market origin> developer=<your developer id> nonce=<hex>`. The proof, printed on standard output, is a minisign signature of that line and a line feed, with the line as its trusted comment, so it is good for that market, that account and that challenge only. Standard error names the market, the developer id and the key: check they are yours before you paste, since a proof for another developer id registers your key to their account. Text that is not a challenge is exit `2`.
 
-## `epicstaff-plugin market dev keys revoke`
+## `epicstaff-store market dev keys revoke`
 
-Usage: `epicstaff-plugin market dev keys revoke <ID> [--reason <reason>] [common options]`
+Usage: `epicstaff-store market dev keys revoke <ID> [--reason <reason>] [common options]`
 
 Revoke one of your signing keys.
 
@@ -1728,23 +1813,23 @@ Revoke one of your signing keys.
 | `<ID>` | The key's id |
 | `--reason <reason>` | Why, kept with the revocation |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `POST /api/cli/developer/keys/{id}/revoke`.
 
-## `epicstaff-plugin market dev tokens list`
+## `epicstaff-store market dev tokens list`
 
-Usage: `epicstaff-plugin market dev tokens list [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market dev tokens list [common options] [--page <n> | --all]`
 
 List your tokens (never their secrets).
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `GET /api/cli/developer/tokens`.
 
-## `epicstaff-plugin market dev tokens create`
+## `epicstaff-store market dev tokens create`
 
-Usage: `epicstaff-plugin market dev tokens create --label <label> [--days <n>] --scope <area:level> [--save-as <profile>] [--plugin <id>] [common options]`
+Usage: `epicstaff-store market dev tokens create --label <label> [--days <n>] --scope <area:level> [--save-as <profile>] [--plugin <id>] [common options]`
 
 Create a developer API token, confirmed with your password and code; shown once.
 
@@ -1756,15 +1841,15 @@ Create a developer API token, confirmed with your password and code; shown once.
 | `--save-as <profile>` | Keep the token here as this profile instead of printing it |
 | `--plugin <id>` | Restrict the token to this plugin id; repeat for more (at most 25; default: every plugin of yours) (repeat for more) |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in only, confirmed with your password and, when two-factor sign-in is on, a code, both asked at the terminal. **Calls:** `POST /api/cli/developer/tokens`.
 
 Each `--scope` is `area:level`: `plugins`, `builds` and `listing`, at `read` or `write`, and `listing:request` (the listed switch and deprecations become [pending actions](#pending-actions)). `write` includes `read`. `--plugin` restricts the token to those plugin ids: it sees and acts on them only, and cannot register a new id. The token is printed once, or with `--save-as` kept here as that profile and not printed. No token can manage keys, tokens, the password or two-factor sign-in.
 
-## `epicstaff-plugin market dev tokens revoke`
+## `epicstaff-store market dev tokens revoke`
 
-Usage: `epicstaff-plugin market dev tokens revoke <ID> [--reason <reason>] [common options]`
+Usage: `epicstaff-store market dev tokens revoke <ID> [--reason <reason>] [common options]`
 
 Revoke one of your tokens.
 
@@ -1773,13 +1858,13 @@ Revoke one of your tokens.
 | `<ID>` | The token's id |
 | `--reason <reason>` | Why, kept with the revocation |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `POST /api/cli/developer/tokens/{id}/revoke`.
 
-## `epicstaff-plugin market dev listing show`
+## `epicstaff-store market dev listing show`
 
-Usage: `epicstaff-plugin market dev listing show <PLUGIN> [common options]`
+Usage: `epicstaff-store market dev listing show <PLUGIN> [common options]`
 
 Show the Store page: published, draft, in review.
 
@@ -1787,13 +1872,13 @@ Show the Store page: published, draft, in review.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}/listing`.
 
-## `epicstaff-plugin market dev listing history`
+## `epicstaff-store market dev listing history`
 
-Usage: `epicstaff-plugin market dev listing history <PLUGIN> [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market dev listing history <PLUGIN> [common options] [--page <n> | --all]`
 
 List the page's revisions.
 
@@ -1801,13 +1886,13 @@ List the page's revisions.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}/listing/history`.
 
-## `epicstaff-plugin market dev listing draft`
+## `epicstaff-store market dev listing draft`
 
-Usage: `epicstaff-plugin market dev listing draft <PLUGIN> [--revision <n>] --file <file> [common options]`
+Usage: `epicstaff-store market dev listing draft <PLUGIN> [--revision <n>] --file <file> [common options]`
 
 Save the page's draft from a JSON file.
 
@@ -1817,15 +1902,17 @@ Save the page's draft from a JSON file.
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 | `--file <file>` | Required. JSON file holding the draft's content, as `show` prints it under draft |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `PUT /api/cli/developer/plugins/{id}/listing/draft`.
 
 The file holds the draft's `content` as JSON, as `listing show` prints it. Every listing write sends the listing's `revision`, read first unless `--revision`; a page changed meanwhile is `revision_conflict`, exit `1`.
 
-## `epicstaff-plugin market dev listing discard`
+The draft waits for the plugin's next version: [`versions submit`](#epicstaff-store-market-dev-versions-submit) sends it to review with the version, and the reviewer decides both together. The `Next:` line names that command.
 
-Usage: `epicstaff-plugin market dev listing discard <PLUGIN> [--revision <n>] [common options]`
+## `epicstaff-store market dev listing discard`
+
+Usage: `epicstaff-store market dev listing discard <PLUGIN> [--revision <n>] [common options]`
 
 Discard the page's draft.
 
@@ -1834,28 +1921,30 @@ Discard the page's draft.
 | `<PLUGIN>` | The plugin id |
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `DELETE /api/cli/developer/plugins/{id}/listing/draft`.
 
-## `epicstaff-plugin market dev listing submit`
+## `epicstaff-store market dev listing submit`
 
-Usage: `epicstaff-plugin market dev listing submit <PLUGIN> [--revision <n>] [common options]`
+Usage: `epicstaff-store market dev listing submit <PLUGIN> [--revision <n>] [common options]`
 
-Submit the draft for review.
+Submit the draft for review on its own; a plugin you registered sends its page with `versions submit` instead.
 
 | Argument | Meaning |
 |---|---|
 | `<PLUGIN>` | The plugin id |
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/plugins/{id}/listing/draft/submit`.
 
-## `epicstaff-plugin market dev listing listed`
+A plugin id you registered has its Store page reviewed with its next version, never on its own: the market answers `page_goes_with_version` (`409`, exit `1`), and the message says what to do instead: keep the draft ([`listing draft`](#epicstaff-store-market-dev-listing-draft)) and submit a version ([`versions submit`](#epicstaff-store-market-dev-versions-submit)), which sends it too. A market older than that still takes the page on its own here.
 
-Usage: `epicstaff-plugin market dev listing listed <PLUGIN> [--revision <n>] [--on] [--off] [common options] [--wait [--wait-timeout <minutes>]]`
+## `epicstaff-store market dev listing listed`
+
+Usage: `epicstaff-store market dev listing listed <PLUGIN> [--revision <n>] [--on] [--off] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Show the plugin in the Store, or hide it.
 
@@ -1866,13 +1955,13 @@ Show the plugin in the Store, or hide it.
 | `--on` | Show it in the Store |
 | `--off` | Hide it from the Store |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** Your CLI session does it at once, with no confirmation. A token with `listing:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/developer/plugins/{id}/listing/listed`.
 
-## `epicstaff-plugin market dev listing media add`
+## `epicstaff-store market dev listing media add`
 
-Usage: `epicstaff-plugin market dev listing media add <PLUGIN> <FILE> --kind <icon|screenshot> [common options]`
+Usage: `epicstaff-store market dev listing media add <PLUGIN> <FILE> --kind <icon|screenshot> [common options]`
 
 Upload an icon or a screenshot.
 
@@ -1882,15 +1971,15 @@ Upload an icon or a screenshot.
 | `<FILE>` | PNG, JPEG, WebP or SVG image |
 | `--kind <icon|screenshot>` | Required. What the image is |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/plugins/{id}/media?kind=`.
 
 The image's type comes from its extension: `.png`, `.jpg`/`.jpeg`, `.webp`, `.svg`. The market checks the size and the content.
 
-## `epicstaff-plugin market dev listing media get`
+## `epicstaff-store market dev listing media get`
 
-Usage: `epicstaff-plugin market dev listing media get <PLUGIN> <SHA256> --out <file> [--force] [common options]`
+Usage: `epicstaff-store market dev listing media get <PLUGIN> <SHA256> --out <file> [--force] [common options]`
 
 Save an image of the page.
 
@@ -1901,15 +1990,15 @@ Save an image of the page.
 | `--out <file>` | Required. The file to write; never the market's file name |
 | `--force` | Replace --out if it exists |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}/media/{sha256}`.
 
 Writes the image to `--out` only; never over an existing file without `--force`, never under the market's file name.
 
-## `epicstaff-plugin market dev listing media delete`
+## `epicstaff-store market dev listing media delete`
 
-Usage: `epicstaff-plugin market dev listing media delete <PLUGIN> <SHA256> [common options]`
+Usage: `epicstaff-store market dev listing media delete <PLUGIN> <SHA256> [common options]`
 
 Delete an image of the page.
 
@@ -1918,13 +2007,13 @@ Delete an image of the page.
 | `<PLUGIN>` | The plugin id |
 | `<SHA256>` | The image's SHA-256 |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `DELETE /api/cli/developer/plugins/{id}/media/{sha256}`.
 
-## `epicstaff-plugin market dev versions list`
+## `epicstaff-store market dev versions list`
 
-Usage: `epicstaff-plugin market dev versions list <PLUGIN> [common options]`
+Usage: `epicstaff-store market dev versions list <PLUGIN> [common options]`
 
 List a plugin's versions: those in progress first, then the released ones, newest first.
 
@@ -1932,15 +2021,15 @@ List a plugin's versions: those in progress first, then the released ones, newes
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}`. **Data:** `count` and `results`, the versions.
 
-A **version**, such as `2.1.0`, is what EpicStaff users see in the Store and install; a **build** is one upload of its package, numbered by the market per version. The columns are `VERSION`, `STATE`, `BUILD` (the build it chose, by number, and that build's state), `CHANNEL`, `PUBLISHED` and `NOTE` (a rejection's reason, a revocation's or a deprecation's message). The states are `draft`, `in_review`, `approved` (being published), `released` and `rejected` (a draft again). A market that keeps no versions answers without them, and its router answers the version routes `404 not_found` or `405`: `versions_unsupported`, exit `1`, for this command and every one below, with or without `--revision`; [`builds submit`](#epicstaff-plugin-market-dev-builds-submit) still submits there.
+A **version**, such as `2.1.0`, is what EpicStaff users see in the Store and install; a **build** is one upload of its package, numbered by the market per version. The columns are `VERSION`, `STATE`, `BUILD` (the build it chose, by number, and that build's state), `CHANNEL`, `PUBLISHED`, `STORE PAGE` (the Store page revision that went to review with it, `#3 in_review`) and `NOTE` (a rejection's reason, a revocation's or a deprecation's message). The states are `draft`, `in_review`, `approved` (being published), `released`, `rejected` (a draft again), `revoked` (approved, then revoked before it was published) and `cannot_be_published` (approved, but the key that signed its build was revoked since). The last two are final: such a version is never released and no longer the plugin's unreleased version. A newer market may add states: a state this tool does not know is shown as it comes. A market that keeps no versions answers without them, and its router answers the version routes `404 not_found` or `405`: `versions_unsupported`, exit `1`, for this command and every one below, with or without `--revision`; [`builds submit`](#epicstaff-store-market-dev-builds-submit) still submits there.
 
-## `epicstaff-plugin market dev versions show`
+## `epicstaff-store market dev versions show`
 
-Usage: `epicstaff-plugin market dev versions show <PLUGIN> <VERSION> [common options]`
+Usage: `epicstaff-store market dev versions show <PLUGIN> <VERSION> [common options]`
 
 Show a version: its state, build and What's new.
 
@@ -1949,17 +2038,17 @@ Show a version: its state, build and What's new.
 | `<PLUGIN>` | The plugin id |
 | `<VERSION>` | The version's name, such as 2.1.0 |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
-**Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}`. **Data:** the version: `id`, `name`, `state`, `channel`, `whats_new`, `revision`, `build` (`release_id`, `number`, `state`, or null), `created_at`, `submitted_at`, `approved_at`, `published_at`, `rejection`, `deprecated`, `revoked`, `permissions`, and `can` (`submit`, `rename`, `delete`, `withdraw`, `deprecate`, `undeprecate`: what the market lets you do now).
+**Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}`. **Data:** the version: `id`, `name`, `state`, `channel`, `whats_new`, `revision`, `build` (`release_id`, `number`, `state`, or null), `created_at`, `submitted_at`, `page` (the Store page revision that went to review with it: `number`, `state`, or null), `approved_at`, `published_at`, `rejection`, `deprecated`, `revoked`, `permissions`, and `can` (`submit`, `rename`, `delete`, `withdraw`, `deprecate`, `undeprecate`: what the market lets you do now).
 
-A version the plugin does not have is `version_not_found`, exit `1`.
+A version the plugin does not have is `version_not_found`, exit `1`. A `Store page:` note says which Store page change goes, or went, to review with the version. For a draft or rejected version that needs a read of the Store page (`GET /api/cli/developer/plugins/{id}/listing`, `listing:read`); without that scope the note is left out. A market older than pages going with versions sends no `page`, and no note is printed.
 
-## `epicstaff-plugin market dev versions create`
+## `epicstaff-store market dev versions create`
 
-Usage: `epicstaff-plugin market dev versions create <PLUGIN> <VERSION> [--build <id>] [--whats-new <text> | --whats-new-file <file>] [common options]`
+Usage: `epicstaff-store market dev versions create <PLUGIN> <VERSION> [--build <id>] [--whats-new <text> | --whats-new-file <file>] [common options]`
 
-Create a draft version, newer than every approved or released one; optionally with its build and What's new.
+Create a draft version, newer than every approved or released one; optionally with its build and What's new. A plugin has one unreleased version at a time.
 
 | Argument | Meaning |
 |---|---|
@@ -1969,17 +2058,17 @@ Create a draft version, newer than every approved or released one; optionally wi
 | `--whats-new <text>` | What changed in this version, shown to users in the Store (Markdown) |
 | `--whats-new-file <file>` | A UTF-8 file holding What's new |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
-**Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/plugins/{id}/versions`. **Data:** the version, as [`versions show`](#epicstaff-plugin-market-dev-versions-show) prints it.
+**Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/plugins/{id}/versions`. **Data:** the version, as [`versions show`](#epicstaff-store-market-dev-versions-show) prints it.
 
 With `--build`, a version that exists already is `version_exists`, and the message adds the command that chooses the build for it instead: ``it exists already: `market dev versions set <plugin> <version> --build <id>` ``.
 
-The build must be the plugin's, `ready`, a build of this version (`2.1.0+linux` is a build of `2.1.0`), and not chosen by another version in progress. What's new is at most 20000 characters (a usage error, exit `2`, before anything is sent); it ships in the Store as the version's changelog, as it was when the version was submitted. The market's refusals (`409`, exit `1`): `version_exists`, `version_not_newer`, `build_not_matching`, `build_not_ready`, `build_in_use`.
+The build must be the plugin's, `ready`, a build of this version (`2.1.0+linux` is a build of `2.1.0`), and not chosen by another version in progress. What's new is at most 20000 characters (a usage error, exit `2`, before anything is sent); it ships in the Store as the version's changelog, as it was when the version was submitted. The market's refusals (`409`, exit `1`): `version_exists`, `version_not_newer`, `build_not_matching`, `build_not_ready`, `build_in_use`, and `unreleased_version_exists`: the plugin has a version that is not released yet (a draft, in review, approved or rejected), and a plugin has one at a time. Its `details.version` names it, and the message names the commands to see, submit or delete it. A revoked version, or one that cannot be published, does not count.
 
-## `epicstaff-plugin market dev versions set`
+## `epicstaff-store market dev versions set`
 
-Usage: `epicstaff-plugin market dev versions set <PLUGIN> <VERSION> [--revision <n>] [--build <id> | --no-build] [--whats-new <text> | --whats-new-file <file>] [common options]`
+Usage: `epicstaff-store market dev versions set <PLUGIN> <VERSION> [--revision <n>] [--build <id> | --no-build] [--whats-new <text> | --whats-new-file <file>] [common options]`
 
 Change a draft version: choose its build, or edit its What's new.
 
@@ -1993,15 +2082,15 @@ Change a draft version: choose its build, or edit its What's new.
 | `--whats-new <text>` | What changed in this version, shown to users in the Store (Markdown) |
 | `--whats-new-file <file>` | A UTF-8 file holding What's new |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area), and `plugins:read` unless `--revision` is given. **Calls:** `GET /api/cli/developer/plugins/{id}` for the revision unless `--revision` is given, then `PUT /api/cli/developer/plugins/{id}/versions/{version}`. **Data:** the version.
 
-Give at least one change; none is a usage error, exit `2`. A version in review, approved or released is locked: `version_locked` (`409`, exit `1`), and the build refusals of [`versions create`](#epicstaff-plugin-market-dev-versions-create).
+Give at least one change; none is a usage error, exit `2`. A version in review, approved or released is locked: `version_locked` (`409`, exit `1`), and the build refusals of [`versions create`](#epicstaff-store-market-dev-versions-create).
 
-## `epicstaff-plugin market dev versions rename`
+## `epicstaff-store market dev versions rename`
 
-Usage: `epicstaff-plugin market dev versions rename <PLUGIN> <VERSION> [--revision <n>] <NEW_NAME> [common options]`
+Usage: `epicstaff-store market dev versions rename <PLUGIN> <VERSION> [--revision <n>] <NEW_NAME> [common options]`
 
 Rename a draft version; its build is cleared when it is not a build of the new name.
 
@@ -2012,13 +2101,13 @@ Rename a draft version; its build is cleared when it is not a build of the new n
 | `--revision <n>` | The version's revision you saw (default: read it from the market first); a version changed since is `revision_conflict` |
 | `<NEW_NAME>` | The version's new name |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area), and `plugins:read` unless `--revision` is given. **Calls:** `GET /api/cli/developer/plugins/{id}` for the revision unless `--revision` is given, then `POST /api/cli/developer/plugins/{id}/versions/{version}/rename`. **Data:** the version, and `build_cleared` true when its build was cleared, which a `note:` line says too.
 
-## `epicstaff-plugin market dev versions delete`
+## `epicstaff-store market dev versions delete`
 
-Usage: `epicstaff-plugin market dev versions delete <PLUGIN> <VERSION> [--revision <n>] [common options]`
+Usage: `epicstaff-store market dev versions delete <PLUGIN> <VERSION> [--revision <n>] [common options]`
 
 Delete a draft version; its builds stay.
 
@@ -2028,17 +2117,17 @@ Delete a draft version; its builds stay.
 | `<VERSION>` | The version's name, such as 2.1.0 |
 | `--revision <n>` | The version's revision you saw (default: read it from the market first); a version changed since is `revision_conflict` |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area), and `plugins:read` unless `--revision` is given. **Calls:** `GET /api/cli/developer/plugins/{id}` for the revision unless `--revision` is given, then `DELETE /api/cli/developer/plugins/{id}/versions/{version}?revision={n}`.
 
-A version in review, approved or released is `version_locked` (`409`, exit `1`).
+It prints `deleted version <version> of <plugin>; its builds stay` and the `Next:` command that creates a version; with `--json`, `data` is `null`. A version in review, approved or released is `version_locked` (`409`, exit `1`).
 
-## `epicstaff-plugin market dev versions submit`
+## `epicstaff-store market dev versions submit`
 
-Usage: `epicstaff-plugin market dev versions submit <PLUGIN> <VERSION> [--revision <n>] [common options]`
+Usage: `epicstaff-store market dev versions submit <PLUGIN> <VERSION> [--revision <n>] [common options]`
 
-Submit a draft version, with its chosen build, for review.
+Submit a draft version, with its chosen build and the Store page's unsent draft, for review.
 
 | Argument | Meaning |
 |---|---|
@@ -2046,15 +2135,15 @@ Submit a draft version, with its chosen build, for review.
 | `<VERSION>` | The version's name, such as 2.1.0 |
 | `--revision <n>` | The version's revision you saw (default: read it from the market first); a version changed since is `revision_conflict` |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area), and `plugins:read` unless `--revision` is given. **Calls:** `GET /api/cli/developer/plugins/{id}` for the revision unless `--revision` is given, then `POST /api/cli/developer/plugins/{id}/versions/{version}/submit` with `revision`. **Data:** the version.
 
-A version without a build is `no_build` (`409`, exit `1`); the market refuses a submission for the same reasons as before versions, such as another version of the plugin in review. A person at the market reviews the build with its What's new; an approved version is published. A rejected one shows the reviewer's reason and is a draft again: choose a fixed build and submit it again.
+A version without a build is `no_build` (`409`, exit `1`); the market refuses a submission for the same reasons as before versions, such as another version of the plugin in review. A person at the market reviews the build with its What's new, and the Store page's unsent draft, if there is one, with them: the version's `page` names it, and a `Store page:` note says whether a page change went. An approved version is published, and its page change with it. A rejected one shows the reviewer's reason and is a draft again, and so is its page change: fix them and submit the version again. [Withdrawing](#epicstaff-store-market-dev-versions-withdraw) puts the page change back to a draft too.
 
-## `epicstaff-plugin market dev versions withdraw`
+## `epicstaff-store market dev versions withdraw`
 
-Usage: `epicstaff-plugin market dev versions withdraw <PLUGIN> <VERSION> [--revision <n>] [common options]`
+Usage: `epicstaff-store market dev versions withdraw <PLUGIN> <VERSION> [--revision <n>] [common options]`
 
 Take a version out of review: it is a draft again.
 
@@ -2064,15 +2153,15 @@ Take a version out of review: it is a draft again.
 | `<VERSION>` | The version's name, such as 2.1.0 |
 | `--revision <n>` | The version's revision you saw (default: read it from the market first); a version changed since is `revision_conflict` |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area), and `plugins:read` unless `--revision` is given. **Calls:** `GET /api/cli/developer/plugins/{id}` for the revision unless `--revision` is given, then `POST /api/cli/developer/plugins/{id}/versions/{version}/withdraw` with `revision`. **Data:** the version.
 
 A version not in review is `not_in_review` (`409`, exit `1`).
 
-## `epicstaff-plugin market dev versions deprecate`
+## `epicstaff-store market dev versions deprecate`
 
-Usage: `epicstaff-plugin market dev versions deprecate <PLUGIN> [--revision <n>] <VERSION> --message <message> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market dev versions deprecate <PLUGIN> [--revision <n>] <VERSION> --message <message> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Deprecate a published version, with a message for its users.
 
@@ -2083,15 +2172,15 @@ Deprecate a published version, with a message for its users.
 | `<VERSION>` | The version |
 | `--message <message>` | Required. Why, shown in the Store |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** Your CLI session does it at once, with no confirmation. A token with `listing:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/developer/plugins/{id}/versions/{version}/deprecation`.
 
-Unlike the other `versions` commands, its `--revision` is the Store page's revision, as [`listing show`](#epicstaff-plugin-market-dev-listing-show) prints it: a deprecation changes the Store page.
+Unlike the other `versions` commands, its `--revision` is the Store page's revision, as [`listing show`](#epicstaff-store-market-dev-listing-show) prints it: a deprecation changes the Store page.
 
-## `epicstaff-plugin market dev versions undeprecate`
+## `epicstaff-store market dev versions undeprecate`
 
-Usage: `epicstaff-plugin market dev versions undeprecate <PLUGIN> [--revision <n>] <VERSION> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market dev versions undeprecate <PLUGIN> [--revision <n>] <VERSION> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Withdraw a version's deprecation.
 
@@ -2101,13 +2190,13 @@ Withdraw a version's deprecation.
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 | `<VERSION>` | The version |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** Your CLI session does it at once, with no confirmation. A token with `listing:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `DELETE /api/cli/developer/plugins/{id}/versions/{version}/deprecation`.
 
-## `epicstaff-plugin market admin releases list`
+## `epicstaff-store market admin releases list`
 
-Usage: `epicstaff-plugin market admin releases list [--state <state>] [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin releases list [--state <state>] [common options] [--page <n> | --all]`
 
 List releases, the review queue first.
 
@@ -2115,13 +2204,13 @@ List releases, the review queue first.
 |---|---|
 | `--state <state>` | Only this state, such as in_review |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases`.
 
-## `epicstaff-plugin market admin releases show`
+## `epicstaff-store market admin releases show`
 
-Usage: `epicstaff-plugin market admin releases show <ID> [common options]`
+Usage: `epicstaff-store market admin releases show <ID> [common options]`
 
 Show a release: state, checks, review.
 
@@ -2129,13 +2218,15 @@ Show a release: state, checks, review.
 |---|---|
 | `<ID>` | The release's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}`.
 
-## `epicstaff-plugin market admin releases log`
+A release in review ends with the command that decides it, its submission number included: `Next: epicstaff-store market admin releases approve <id> --submission <n>` for a person, a `note` event `next: …` with `--json`. Without a number (a release from a repository) the command has no `--submission`; a withdrawn submission has no command.
 
-Usage: `epicstaff-plugin market admin releases log <ID> [--follow] [common options]`
+## `epicstaff-store market admin releases log`
+
+Usage: `epicstaff-store market admin releases log <ID> [--follow] [common options]`
 
 Print a release's build log.
 
@@ -2144,13 +2235,13 @@ Print a release's build log.
 | `<ID>` | The release's release id |
 | `--follow` | Keep reading until the build log is finished |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/build-log`.
 
-## `epicstaff-plugin market admin releases findings`
+## `epicstaff-store market admin releases findings`
 
-Usage: `epicstaff-plugin market admin releases findings <ID> [--kind <secrets|static_analysis|vulnerable_dependencies|licences|hidden_code|lockfiles>] [--blocking] [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin releases findings <ID> [--kind <secrets|static_analysis|vulnerable_dependencies|licences|hidden_code|lockfiles>] [--blocking] [common options] [--page <n> | --all]`
 
 List the findings of a release's checks.
 
@@ -2160,13 +2251,13 @@ List the findings of a release's checks.
 | `--kind <secrets|static_analysis|vulnerable_dependencies|licences|hidden_code|lockfiles>` | One check's findings |
 | `--blocking` | Only the findings that block the release |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/findings`.
 
-## `epicstaff-plugin market admin releases permissions`
+## `epicstaff-store market admin releases permissions`
 
-Usage: `epicstaff-plugin market admin releases permissions <ID> [common options]`
+Usage: `epicstaff-store market admin releases permissions <ID> [common options]`
 
 Show what a release asks for, against the published version.
 
@@ -2174,13 +2265,13 @@ Show what a release asks for, against the published version.
 |---|---|
 | `<ID>` | The release's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/permission-diff`.
 
-## `epicstaff-plugin market admin releases files`
+## `epicstaff-store market admin releases files`
 
-Usage: `epicstaff-plugin market admin releases files <ID> [common options]`
+Usage: `epicstaff-store market admin releases files <ID> [common options]`
 
 List the files of a release's package.
 
@@ -2188,13 +2279,13 @@ List the files of a release's package.
 |---|---|
 | `<ID>` | The release's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/package/files`.
 
-## `epicstaff-plugin market admin releases file`
+## `epicstaff-store market admin releases file`
 
-Usage: `epicstaff-plugin market admin releases file <ID> <PATH> [--out <file>] [--force] [common options]`
+Usage: `epicstaff-store market admin releases file <ID> <PATH> [--out <file>] [--force] [common options]`
 
 Print one text file of a release's package, or save it.
 
@@ -2205,15 +2296,15 @@ Print one text file of a release's package, or save it.
 | `--out <file>` | The file to write; never the market's file name |
 | `--force` | Replace --out if it exists |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/package/file?path=`.
 
-As [`market dev builds file`](#epicstaff-plugin-market-dev-builds-file).
+As [`market dev builds file`](#epicstaff-store-market-dev-builds-file).
 
-## `epicstaff-plugin market admin releases diff`
+## `epicstaff-store market admin releases diff`
 
-Usage: `epicstaff-plugin market admin releases diff <ID> [common options]`
+Usage: `epicstaff-store market admin releases diff <ID> [common options]`
 
 Show what changed in a release's package since the baseline.
 
@@ -2221,13 +2312,13 @@ Show what changed in a release's package since the baseline.
 |---|---|
 | `<ID>` | The release's release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/package/diff`.
 
-## `epicstaff-plugin market admin releases download`
+## `epicstaff-store market admin releases download`
 
-Usage: `epicstaff-plugin market admin releases download <ID> --out <file> [--force] [common options]`
+Usage: `epicstaff-store market admin releases download <ID> --out <file> [--force] [common options]`
 
 Save a release's unsigned package to a file: never unpacked, never run.
 
@@ -2237,15 +2328,15 @@ Save a release's unsigned package to a file: never unpacked, never run.
 | `--out <file>` | Required. The file to write; never the market's file name |
 | `--force` | Replace --out if it exists |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/package`.
 
 Writes the unsigned package to `--out` and nowhere else: never under the file name the market sends, never over an existing file without `--force`, through a temporary file renamed at the end. It is never unpacked or run; review it as data. At most 512 MiB.
 
-## `epicstaff-plugin market admin releases approve`
+## `epicstaff-store market admin releases approve`
 
-Usage: `epicstaff-plugin market admin releases approve <ID> [--allow-similar <name>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin releases approve <ID> [--allow-similar <name>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Approve a release: it is published.
 
@@ -2253,14 +2344,17 @@ Approve a release: it is published.
 |---|---|
 | `<ID>` | The release id |
 | `--allow-similar <name>` | A look-alike plugin id the checks flagged that you allow; repeat for more (repeat for more) |
+| `--submission <n>` | The number of the uploaded build's submission you read and decide, as [`releases show`](#epicstaff-store-market-admin-releases-show) prints it; required for an upload, none for a release from a repository |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/releases/{id}/approve`.
 
-## `epicstaff-plugin market admin releases reject`
+An uploaded build's decision names the submission you read: `--submission <n>`, the release's `submission.number`, which [`releases show`](#epicstaff-store-market-admin-releases-show) prints in its `Next:` command. It is never read at decision time, which would decide a build submitted since, unseen. Without it the market refuses an upload: `submission_required`, exit `2`, naming `releases show`. One its developer withdrew and submitted again since is `submission_changed` (`409`, exit `1`): read the release again before deciding. A release with no submission (from a repository), or a market older than numbered submissions, takes none. The Store page change that went to review with the build's version is decided with it.
 
-Usage: `epicstaff-plugin market admin releases reject <ID> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
+## `epicstaff-store market admin releases reject`
+
+Usage: `epicstaff-store market admin releases reject <ID> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Reject a release; final.
 
@@ -2268,14 +2362,17 @@ Reject a release; final.
 |---|---|
 | `<ID>` | The release id |
 | `--reason <reason>` | Required. Why, shown to the developer |
+| `--submission <n>` | The number of the uploaded build's submission you read and decide, as [`releases show`](#epicstaff-store-market-admin-releases-show) prints it; required for an upload, none for a release from a repository |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/releases/{id}/reject`.
 
-## `epicstaff-plugin market admin releases retry-checks`
+The submission is bound as for [`releases approve`](#epicstaff-store-market-admin-releases-approve).
 
-Usage: `epicstaff-plugin market admin releases retry-checks <ID> [common options]`
+## `epicstaff-store market admin releases retry-checks`
+
+Usage: `epicstaff-store market admin releases retry-checks <ID> [common options]`
 
 Run a release's checks again.
 
@@ -2283,13 +2380,13 @@ Run a release's checks again.
 |---|---|
 | `<ID>` | The release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `POST /api/cli/releases/{id}/checks/retry`.
 
-## `epicstaff-plugin market admin releases requeue`
+## `epicstaff-store market admin releases requeue`
 
-Usage: `epicstaff-plugin market admin releases requeue <ID> [common options]`
+Usage: `epicstaff-store market admin releases requeue <ID> [common options]`
 
 Put a release back in the build queue.
 
@@ -2297,13 +2394,13 @@ Put a release back in the build queue.
 |---|---|
 | `<ID>` | The release id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `POST /api/cli/releases/{id}/requeue`.
 
-## `epicstaff-plugin market admin releases revoke`
+## `epicstaff-store market admin releases revoke`
 
-Usage: `epicstaff-plugin market admin releases revoke <ID> --category <security|malicious|broken|policy|legal|other> --reason <reason> [--replacement <version>] [--confirm-version <version>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin releases revoke <ID> --category <security|malicious|broken|policy|legal|other> --reason <reason> [--replacement <version>] [--confirm-version <version>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Revoke a published release: EpicStaff refuses to install it.
 
@@ -2315,15 +2412,15 @@ Revoke a published release: EpicStaff refuses to install it.
 | `--replacement <version>` | A version to update to instead |
 | `--confirm-version <version>` | The release's version, as a check you name the right one (default: read from the market) |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/releases/{id}/revoke`.
 
 The body names the release's version as a check; it is read from the market unless `--confirm-version`.
 
-## `epicstaff-plugin market admin developers list`
+## `epicstaff-store market admin developers list`
 
-Usage: `epicstaff-plugin market admin developers list [--status <status>] [--query <text>] [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin developers list [--status <status>] [--query <text>] [common options] [--page <n> | --all]`
 
 List developers.
 
@@ -2332,13 +2429,13 @@ List developers.
 | `--status <status>` | Only this status, such as active or blocked |
 | `--query <text>` | E-mail or name containing this |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `developers:read` (or a higher level of that area). **Calls:** `GET /api/cli/developers`.
 
-## `epicstaff-plugin market admin developers show`
+## `epicstaff-store market admin developers show`
 
-Usage: `epicstaff-plugin market admin developers show <ID> [common options]`
+Usage: `epicstaff-store market admin developers show <ID> [common options]`
 
 Show a developer.
 
@@ -2346,13 +2443,13 @@ Show a developer.
 |---|---|
 | `<ID>` | The developer id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `developers:read` (or a higher level of that area). **Calls:** `GET /api/cli/developers/{id}`.
 
-## `epicstaff-plugin market admin developers history`
+## `epicstaff-store market admin developers history`
 
-Usage: `epicstaff-plugin market admin developers history <ID> [common options]`
+Usage: `epicstaff-store market admin developers history <ID> [common options]`
 
 List a developer's account events.
 
@@ -2360,13 +2457,13 @@ List a developer's account events.
 |---|---|
 | `<ID>` | The developer id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `developers:read` (or a higher level of that area). **Calls:** `GET /api/cli/developers/{id}/history`.
 
-## `epicstaff-plugin market admin developers key-uploads`
+## `epicstaff-store market admin developers key-uploads`
 
-Usage: `epicstaff-plugin market admin developers key-uploads <DEVELOPER> <KEY> [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin developers key-uploads <DEVELOPER> <KEY> [common options] [--page <n> | --all]`
 
 List the uploads a developer's key signed.
 
@@ -2375,13 +2472,13 @@ List the uploads a developer's key signed.
 | `<DEVELOPER>` | The developer id |
 | `<KEY>` | The key id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `developers:read` (or a higher level of that area). **Calls:** `GET /api/cli/developers/{id}/keys/{key}/uploads`.
 
-## `epicstaff-plugin market admin developers invite`
+## `epicstaff-store market admin developers invite`
 
-Usage: `epicstaff-plugin market admin developers invite --email <email> --name <name> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers invite --email <email> --name <name> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Invite a developer: prints their one-time setup link.
 
@@ -2390,15 +2487,15 @@ Invite a developer: prints their one-time setup link.
 | `--email <email>` | Required. Their e-mail address |
 | `--name <name>` | Required. Their display name |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers`.
 
 Prints the one-time setup link the market made, for you to send to the person. A token's prepared request never makes one: the link is made when you approve.
 
-## `epicstaff-plugin market admin developers rename`
+## `epicstaff-store market admin developers rename`
 
-Usage: `epicstaff-plugin market admin developers rename <ID> --name <name> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers rename <ID> --name <name> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Change a developer's display name.
 
@@ -2407,15 +2504,15 @@ Change a developer's display name.
 | `<ID>` | The developer id |
 | `--name <name>` | Required. Their new display name |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/developers/{id}/display-name`.
 
-Prints the developer, as [`developers show`](#epicstaff-plugin-market-admin-developers-show) does. The name is 1 to 64 characters with no control characters, trimmed by the market: `invalid_display_name` (exit `1`) otherwise; an unknown id is `developer_not_found` (exit `1`).
+Prints the developer, as [`developers show`](#epicstaff-store-market-admin-developers-show) does. The name is 1 to 64 characters with no control characters, trimmed by the market: `invalid_display_name` (exit `1`) otherwise; an unknown id is `developer_not_found` (exit `1`).
 
-## `epicstaff-plugin market admin developers setup-link`
+## `epicstaff-store market admin developers setup-link`
 
-Usage: `epicstaff-plugin market admin developers setup-link <ID> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers setup-link <ID> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Issue a new one-time setup link for a developer who has not set up yet.
 
@@ -2423,13 +2520,13 @@ Issue a new one-time setup link for a developer who has not set up yet.
 |---|---|
 | `<ID>` | The developer id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/setup-link`.
 
-## `epicstaff-plugin market admin developers reset`
+## `epicstaff-store market admin developers reset`
 
-Usage: `epicstaff-plugin market admin developers reset <ID> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers reset <ID> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Reset a developer's password and two-factor sign-in: prints a setup link.
 
@@ -2437,13 +2534,13 @@ Reset a developer's password and two-factor sign-in: prints a setup link.
 |---|---|
 | `<ID>` | The developer id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/reset`.
 
-## `epicstaff-plugin market admin developers block`
+## `epicstaff-store market admin developers block`
 
-Usage: `epicstaff-plugin market admin developers block <ID> [--reason <reason>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers block <ID> [--reason <reason>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Block a developer.
 
@@ -2452,13 +2549,13 @@ Block a developer.
 | `<ID>` | The developer id |
 | `--reason <reason>` | Why |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/block`.
 
-## `epicstaff-plugin market admin developers unblock`
+## `epicstaff-store market admin developers unblock`
 
-Usage: `epicstaff-plugin market admin developers unblock <ID> [--reason <reason>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers unblock <ID> [--reason <reason>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Lift a developer's block.
 
@@ -2467,13 +2564,13 @@ Lift a developer's block.
 | `<ID>` | The developer id |
 | `--reason <reason>` | Why |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/unblock`.
 
-## `epicstaff-plugin market admin developers ban`
+## `epicstaff-store market admin developers ban`
 
-Usage: `epicstaff-plugin market admin developers ban <ID> --reason <reason> [--revoke-category <security|malicious|broken|policy|legal|other>] [--revoke-reason <revoke_reason>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers ban <ID> --reason <reason> [--revoke-category <security|malicious|broken|policy|legal|other>] [--revoke-reason <revoke_reason>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Ban a developer.
 
@@ -2484,15 +2581,15 @@ Ban a developer.
 | `--revoke-category <security|malicious|broken|policy|legal|other>` | Also revoke what is published, in this category (needs --revoke-reason) |
 | `--revoke-reason <revoke_reason>` | Why the published versions are revoked |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/ban`.
 
 With `--revoke-category` and `--revoke-reason`, the developer's published releases are revoked too.
 
-## `epicstaff-plugin market admin developers unban`
+## `epicstaff-store market admin developers unban`
 
-Usage: `epicstaff-plugin market admin developers unban <ID> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers unban <ID> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Lift a developer's ban.
 
@@ -2501,13 +2598,13 @@ Lift a developer's ban.
 | `<ID>` | The developer id |
 | `--reason <reason>` | Required. Why |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/unban`.
 
-## `epicstaff-plugin market admin developers revoke-key`
+## `epicstaff-store market admin developers revoke-key`
 
-Usage: `epicstaff-plugin market admin developers revoke-key <DEVELOPER> <KEY> [--reason <reason>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers revoke-key <DEVELOPER> <KEY> [--reason <reason>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Revoke a developer's signing key.
 
@@ -2517,13 +2614,13 @@ Revoke a developer's signing key.
 | `<KEY>` | Its id |
 | `--reason <reason>` | Why |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/keys/{key}/revoke`.
 
-## `epicstaff-plugin market admin developers revoke-token`
+## `epicstaff-store market admin developers revoke-token`
 
-Usage: `epicstaff-plugin market admin developers revoke-token <DEVELOPER> <TOKEN> [--reason <reason>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers revoke-token <DEVELOPER> <TOKEN> [--reason <reason>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Revoke a developer's API token.
 
@@ -2533,13 +2630,13 @@ Revoke a developer's API token.
 | `<TOKEN>` | Its id |
 | `--reason <reason>` | Why |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/tokens/{token}/revoke`.
 
-## `epicstaff-plugin market admin developers revoke-key-releases`
+## `epicstaff-store market admin developers revoke-key-releases`
 
-Usage: `epicstaff-plugin market admin developers revoke-key-releases <DEVELOPER> <KEY> --category <security|malicious|broken|policy|legal|other> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin developers revoke-key-releases <DEVELOPER> <KEY> --category <security|malicious|broken|policy|legal|other> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Revoke every published release a developer's key signed.
 
@@ -2550,13 +2647,13 @@ Revoke every published release a developer's key signed.
 | `--category <security|malicious|broken|policy|legal|other>` | Required. What kind of problem |
 | `--reason <reason>` | Required. Why, shown to every SuperAdmin affected |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/keys/{key}/revoke-releases`.
 
-## `epicstaff-plugin market admin moderation log`
+## `epicstaff-store market admin moderation log`
 
-Usage: `epicstaff-plugin market admin moderation log [--kind <kind>] [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin moderation log [--kind <kind>] [common options] [--page <n> | --all]`
 
 List moderation decisions, newest first.
 
@@ -2564,33 +2661,33 @@ List moderation decisions, newest first.
 |---|---|
 | `--kind <kind>` | Only this kind of decision |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `moderation:read` (or a higher level of that area). **Calls:** `GET /api/cli/moderation-log`.
 
-## `epicstaff-plugin market admin moderation revocations`
+## `epicstaff-store market admin moderation revocations`
 
-Usage: `epicstaff-plugin market admin moderation revocations [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin moderation revocations [common options] [--page <n> | --all]`
 
 List revoked releases.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `moderation:read` (or a higher level of that area). **Calls:** `GET /api/cli/revocations`.
 
-## `epicstaff-plugin market admin plugins list`
+## `epicstaff-store market admin plugins list`
 
-Usage: `epicstaff-plugin market admin plugins list [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin plugins list [common options] [--page <n> | --all]`
 
 List the registered plugin ids.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/plugins`.
 
-## `epicstaff-plugin market admin plugins standing`
+## `epicstaff-store market admin plugins standing`
 
-Usage: `epicstaff-plugin market admin plugins standing <PLUGIN> [common options]`
+Usage: `epicstaff-store market admin plugins standing <PLUGIN> [common options]`
 
 Show a plugin's blocks and revocations.
 
@@ -2598,13 +2695,13 @@ Show a plugin's blocks and revocations.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `moderation:read` (or a higher level of that area). **Calls:** `GET /api/cli/plugins/{id}/standing`.
 
-## `epicstaff-plugin market admin plugins block`
+## `epicstaff-store market admin plugins block`
 
-Usage: `epicstaff-plugin market admin plugins block <PLUGIN> --reason <reason> [--revoke-category <security|malicious|broken|policy|legal|other>] [--revoke-reason <revoke_reason>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin plugins block <PLUGIN> --reason <reason> [--revoke-category <security|malicious|broken|policy|legal|other>] [--revoke-reason <revoke_reason>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Block a plugin: no new release is accepted.
 
@@ -2615,15 +2712,15 @@ Block a plugin: no new release is accepted.
 | `--revoke-category <security|malicious|broken|policy|legal|other>` | Also revoke what is published, in this category (needs --revoke-reason) |
 | `--revoke-reason <revoke_reason>` | Why the published versions are revoked |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/block`.
 
 With `--revoke-category` and `--revoke-reason`, the plugin's published versions are revoked too.
 
-## `epicstaff-plugin market admin plugins unblock`
+## `epicstaff-store market admin plugins unblock`
 
-Usage: `epicstaff-plugin market admin plugins unblock <PLUGIN> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin plugins unblock <PLUGIN> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Lift a plugin's block.
 
@@ -2632,13 +2729,13 @@ Lift a plugin's block.
 | `<PLUGIN>` | The plugin id |
 | `--reason <reason>` | Required. Why |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/unblock`.
 
-## `epicstaff-plugin market admin plugins revoke`
+## `epicstaff-store market admin plugins revoke`
 
-Usage: `epicstaff-plugin market admin plugins revoke <PLUGIN> --category <security|malicious|broken|policy|legal|other> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin plugins revoke <PLUGIN> --category <security|malicious|broken|policy|legal|other> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Revoke every published version of a plugin.
 
@@ -2648,23 +2745,23 @@ Revoke every published version of a plugin.
 | `--category <security|malicious|broken|policy|legal|other>` | Required. What kind of problem |
 | `--reason <reason>` | Required. Why, shown to every SuperAdmin affected |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/revoke`.
 
-## `epicstaff-plugin market admin admins list`
+## `epicstaff-store market admin admins list`
 
-Usage: `epicstaff-plugin market admin admins list [common options]`
+Usage: `epicstaff-store market admin admins list [common options]`
 
 List administrators.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/admins`.
 
-## `epicstaff-plugin market admin admins history`
+## `epicstaff-store market admin admins history`
 
-Usage: `epicstaff-plugin market admin admins history <ID> [common options]`
+Usage: `epicstaff-store market admin admins history <ID> [common options]`
 
 List an administrator's account events.
 
@@ -2672,13 +2769,13 @@ List an administrator's account events.
 |---|---|
 | `<ID>` | The administrator's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/admins/{id}/history`.
 
-## `epicstaff-plugin market admin admins add`
+## `epicstaff-store market admin admins add`
 
-Usage: `epicstaff-plugin market admin admins add --email <email> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin admins add --email <email> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Add an administrator: prints their one-time setup link.
 
@@ -2686,13 +2783,13 @@ Add an administrator: prints their one-time setup link.
 |---|---|
 | `--email <email>` | Required. Their e-mail address |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/admins`.
 
-## `epicstaff-plugin market admin admins remove`
+## `epicstaff-store market admin admins remove`
 
-Usage: `epicstaff-plugin market admin admins remove <ID> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin admins remove <ID> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Remove an administrator; their tokens are revoked.
 
@@ -2700,13 +2797,13 @@ Remove an administrator; their tokens are revoked.
 |---|---|
 | `<ID>` | The administrator's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `DELETE /api/cli/admins/{id}`.
 
-## `epicstaff-plugin market admin admins restore`
+## `epicstaff-store market admin admins restore`
 
-Usage: `epicstaff-plugin market admin admins restore <ID> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin admins restore <ID> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Restore a removed administrator.
 
@@ -2714,13 +2811,13 @@ Restore a removed administrator.
 |---|---|
 | `<ID>` | The administrator's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/admins/{id}/restore`.
 
-## `epicstaff-plugin market admin admins setup-link`
+## `epicstaff-store market admin admins setup-link`
 
-Usage: `epicstaff-plugin market admin admins setup-link <ID> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin admins setup-link <ID> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Issue a new one-time setup link for an administrator.
 
@@ -2728,23 +2825,23 @@ Issue a new one-time setup link for an administrator.
 |---|---|
 | `<ID>` | The administrator's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/admins/{id}/setup-link`.
 
-## `epicstaff-plugin market admin pages queue`
+## `epicstaff-store market admin pages queue`
 
-Usage: `epicstaff-plugin market admin pages queue [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin pages queue [common options] [--page <n> | --all]`
 
 List the pages waiting for review.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/page-reviews`.
 
-## `epicstaff-plugin market admin pages show`
+## `epicstaff-store market admin pages show`
 
-Usage: `epicstaff-plugin market admin pages show <PLUGIN> [common options]`
+Usage: `epicstaff-store market admin pages show <PLUGIN> [common options]`
 
 Show a plugin's Store page.
 
@@ -2752,13 +2849,13 @@ Show a plugin's Store page.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/plugins/{id}/listing`.
 
-## `epicstaff-plugin market admin pages history`
+## `epicstaff-store market admin pages history`
 
-Usage: `epicstaff-plugin market admin pages history <PLUGIN> [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin pages history <PLUGIN> [common options] [--page <n> | --all]`
 
 List a page's revisions.
 
@@ -2766,13 +2863,13 @@ List a page's revisions.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/plugins/{id}/listing/history`.
 
-## `epicstaff-plugin market admin pages approve`
+## `epicstaff-store market admin pages approve`
 
-Usage: `epicstaff-plugin market admin pages approve <PLUGIN> <N> [--revision <n>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin pages approve <PLUGIN> <N> [--revision <n>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Approve a page revision: it is published in the Store.
 
@@ -2782,15 +2879,15 @@ Approve a page revision: it is published in the Store.
 | `<N>` | The revision number |
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/listing/revisions/{number}/approve`.
 
-`<N>` is the revision number the queue shows; the body carries the listing's `revision`, read first unless `--revision`.
+`<N>` is the revision number the queue shows; the body carries the listing's `revision`, read first unless `--revision`. A page revision that went to review with a version is decided with that version's release ([`releases approve`](#epicstaff-store-market-admin-releases-approve) or `reject`), not here: `page_goes_with_version` (`409`, exit `1`). The queue no longer lists such revisions.
 
-## `epicstaff-plugin market admin pages reject`
+## `epicstaff-store market admin pages reject`
 
-Usage: `epicstaff-plugin market admin pages reject <PLUGIN> <N> [--revision <n>] [--reason <reason>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin pages reject <PLUGIN> <N> [--revision <n>] [--reason <reason>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Reject a page revision.
 
@@ -2801,13 +2898,15 @@ Reject a page revision.
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 | `--reason <reason>` | Why, shown to the developer |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/listing/revisions/{number}/reject`.
 
-## `epicstaff-plugin market admin pages draft`
+A page revision that went to review with a version is rejected with that version's release, as for [`pages approve`](#epicstaff-store-market-admin-pages-approve): `page_goes_with_version`.
 
-Usage: `epicstaff-plugin market admin pages draft <PLUGIN> [--revision <n>] --file <file> [common options]`
+## `epicstaff-store market admin pages draft`
+
+Usage: `epicstaff-store market admin pages draft <PLUGIN> [--revision <n>] --file <file> [common options]`
 
 Save the page's draft from a JSON file.
 
@@ -2817,13 +2916,13 @@ Save the page's draft from a JSON file.
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 | `--file <file>` | Required. JSON file holding the draft's content, as `show` prints it under draft |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `PUT /api/cli/plugins/{id}/listing/draft`.
 
-## `epicstaff-plugin market admin pages discard`
+## `epicstaff-store market admin pages discard`
 
-Usage: `epicstaff-plugin market admin pages discard <PLUGIN> [--revision <n>] [common options]`
+Usage: `epicstaff-store market admin pages discard <PLUGIN> [--revision <n>] [common options]`
 
 Discard the page's draft.
 
@@ -2832,13 +2931,13 @@ Discard the page's draft.
 | `<PLUGIN>` | The plugin id |
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `DELETE /api/cli/plugins/{id}/listing/draft`.
 
-## `epicstaff-plugin market admin pages submit`
+## `epicstaff-store market admin pages submit`
 
-Usage: `epicstaff-plugin market admin pages submit <PLUGIN> [--revision <n>] [common options]`
+Usage: `epicstaff-store market admin pages submit <PLUGIN> [--revision <n>] [common options]`
 
 Submit the draft for review.
 
@@ -2847,13 +2946,13 @@ Submit the draft for review.
 | `<PLUGIN>` | The plugin id |
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `POST /api/cli/plugins/{id}/listing/draft/submit`.
 
-## `epicstaff-plugin market admin pages listed`
+## `epicstaff-store market admin pages listed`
 
-Usage: `epicstaff-plugin market admin pages listed <PLUGIN> [--revision <n>] [--on] [--off] [common options]`
+Usage: `epicstaff-store market admin pages listed <PLUGIN> [--revision <n>] [--on] [--off] [common options]`
 
 Show the plugin in the Store, or hide it.
 
@@ -2864,13 +2963,13 @@ Show the plugin in the Store, or hide it.
 | `--on` | Show it in the Store |
 | `--off` | Hide it from the Store |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `PUT /api/cli/plugins/{id}/listing/listed`.
 
-## `epicstaff-plugin market admin pages media add`
+## `epicstaff-store market admin pages media add`
 
-Usage: `epicstaff-plugin market admin pages media add <PLUGIN> <FILE> --kind <icon|screenshot> [common options]`
+Usage: `epicstaff-store market admin pages media add <PLUGIN> <FILE> --kind <icon|screenshot> [common options]`
 
 Upload an icon or a screenshot.
 
@@ -2880,13 +2979,13 @@ Upload an icon or a screenshot.
 | `<FILE>` | PNG, JPEG, WebP or SVG image |
 | `--kind <icon|screenshot>` | Required. What the image is |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `POST /api/cli/plugins/{id}/media?kind=`.
 
-## `epicstaff-plugin market admin pages media get`
+## `epicstaff-store market admin pages media get`
 
-Usage: `epicstaff-plugin market admin pages media get <PLUGIN> <SHA256> --out <file> [--force] [common options]`
+Usage: `epicstaff-store market admin pages media get <PLUGIN> <SHA256> --out <file> [--force] [common options]`
 
 Save an image of the page.
 
@@ -2897,13 +2996,13 @@ Save an image of the page.
 | `--out <file>` | Required. The file to write; never the market's file name |
 | `--force` | Replace --out if it exists |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/plugins/{id}/media/{sha256}`.
 
-## `epicstaff-plugin market admin pages media delete`
+## `epicstaff-store market admin pages media delete`
 
-Usage: `epicstaff-plugin market admin pages media delete <PLUGIN> <SHA256> [common options]`
+Usage: `epicstaff-store market admin pages media delete <PLUGIN> <SHA256> [common options]`
 
 Delete an image of the page.
 
@@ -2912,13 +3011,13 @@ Delete an image of the page.
 | `<PLUGIN>` | The plugin id |
 | `<SHA256>` | The image's SHA-256 |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `DELETE /api/cli/plugins/{id}/media/{sha256}`.
 
-## `epicstaff-plugin market admin versions deprecate`
+## `epicstaff-store market admin versions deprecate`
 
-Usage: `epicstaff-plugin market admin versions deprecate <PLUGIN> [--revision <n>] <VERSION> --message <message> [common options]`
+Usage: `epicstaff-store market admin versions deprecate <PLUGIN> [--revision <n>] <VERSION> --message <message> [common options]`
 
 Deprecate a published version, with a message for its users.
 
@@ -2929,13 +3028,13 @@ Deprecate a published version, with a message for its users.
 | `<VERSION>` | The version |
 | `--message <message>` | Required. Why, shown in the Store |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `PUT /api/cli/plugins/{id}/versions/{version}/deprecation`.
 
-## `epicstaff-plugin market admin versions undeprecate`
+## `epicstaff-store market admin versions undeprecate`
 
-Usage: `epicstaff-plugin market admin versions undeprecate <PLUGIN> [--revision <n>] <VERSION> [common options]`
+Usage: `epicstaff-store market admin versions undeprecate <PLUGIN> [--revision <n>] <VERSION> [common options]`
 
 Withdraw a version's deprecation.
 
@@ -2945,23 +3044,23 @@ Withdraw a version's deprecation.
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 | `<VERSION>` | The version |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `DELETE /api/cli/plugins/{id}/versions/{version}/deprecation`.
 
-## `epicstaff-plugin market admin check-exceptions list`
+## `epicstaff-store market admin check-exceptions list`
 
-Usage: `epicstaff-plugin market admin check-exceptions list [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin check-exceptions list [common options] [--page <n> | --all]`
 
 List check exceptions.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/check-exceptions`.
 
-## `epicstaff-plugin market admin check-exceptions add`
+## `epicstaff-store market admin check-exceptions add`
 
-Usage: `epicstaff-plugin market admin check-exceptions add --release <id> --finding <n> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin check-exceptions add --release <id> --finding <n> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Allow one finding of a release's checks.
 
@@ -2971,13 +3070,13 @@ Allow one finding of a release's checks.
 | `--finding <n>` | Required. The finding's number |
 | `--reason <reason>` | Required. Why |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/check-exceptions`.
 
-## `epicstaff-plugin market admin check-exceptions revoke`
+## `epicstaff-store market admin check-exceptions revoke`
 
-Usage: `epicstaff-plugin market admin check-exceptions revoke <ID> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin check-exceptions revoke <ID> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Revoke a check exception.
 
@@ -2985,33 +3084,33 @@ Revoke a check exception.
 |---|---|
 | `<ID>` | The exception's id |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `DELETE /api/cli/check-exceptions/{id}`.
 
-## `epicstaff-plugin market admin review-policy show`
+## `epicstaff-store market admin review-policy show`
 
-Usage: `epicstaff-plugin market admin review-policy show [common options]`
+Usage: `epicstaff-store market admin review-policy show [common options]`
 
 Show the review policy.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/review-policy`.
 
-## `epicstaff-plugin market admin review-policy history`
+## `epicstaff-store market admin review-policy history`
 
-Usage: `epicstaff-plugin market admin review-policy history [common options] [--page <n> | --all]`
+Usage: `epicstaff-store market admin review-policy history [common options] [--page <n> | --all]`
 
 List the policy's versions.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/review-policy/history`.
 
-## `epicstaff-plugin market admin review-policy set`
+## `epicstaff-store market admin review-policy set`
 
-Usage: `epicstaff-plugin market admin review-policy set --file <file> --reason <reason> [--expected-version <n>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin review-policy set --file <file> --reason <reason> [--expected-version <n>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Change the review policy from a JSON file.
 
@@ -3021,25 +3120,25 @@ Change the review policy from a JSON file.
 | `--reason <reason>` | Required. Why, kept with the new version |
 | `--expected-version <n>` | The version you changed (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/review-policy`.
 
 The file holds `{"rules": {...}, "blocked_licences": [...]}` as `review-policy show` prints them. The version you change is read first unless `--expected-version`; a policy changed meanwhile is a conflict, exit `1`.
 
-## `epicstaff-plugin market admin market show`
+## `epicstaff-store market admin market show`
 
-Usage: `epicstaff-plugin market admin market show [common options]`
+Usage: `epicstaff-store market admin market show [common options]`
 
 Show the market's overview.
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/market`.
 
-## `epicstaff-plugin market admin market access`
+## `epicstaff-store market admin market access`
 
-Usage: `epicstaff-plugin market admin market access <mode> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin market access <mode> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Switch who may read the market.
 
@@ -3047,23 +3146,23 @@ Switch who may read the market.
 |---|---|
 | `<mode>` | Public: anyone; token: a read token One of `public`, `token`. |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/market/access`.
 
-## `epicstaff-plugin market admin read-tokens list`
+## `epicstaff-store market admin read-tokens list`
 
-Usage: `epicstaff-plugin market admin read-tokens list [common options]`
+Usage: `epicstaff-store market admin read-tokens list [common options]`
 
 List read tokens (labels and tails only).
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/market/read-tokens`.
 
-## `epicstaff-plugin market admin read-tokens create`
+## `epicstaff-store market admin read-tokens create`
 
-Usage: `epicstaff-plugin market admin read-tokens create --label <label> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin read-tokens create --label <label> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Create a read token; shown once.
 
@@ -3071,15 +3170,15 @@ Create a read token; shown once.
 |---|---|
 | `--label <label>` | Required. The token's name |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/market/read-tokens`.
 
 Prints the read token once.
 
-## `epicstaff-plugin market admin read-tokens rename`
+## `epicstaff-store market admin read-tokens rename`
 
-Usage: `epicstaff-plugin market admin read-tokens rename <ID> --label <label> [common options]`
+Usage: `epicstaff-store market admin read-tokens rename <ID> --label <label> [common options]`
 
 Rename a read token.
 
@@ -3088,13 +3187,13 @@ Rename a read token.
 | `<ID>` | The read token's id |
 | `--label <label>` | Required. The new name |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `PATCH /api/cli/market/read-tokens/{id}`.
 
-## `epicstaff-plugin market admin read-tokens revoke`
+## `epicstaff-store market admin read-tokens revoke`
 
-Usage: `epicstaff-plugin market admin read-tokens revoke <ID> [--note <note>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin read-tokens revoke <ID> [--note <note>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Revoke a read token.
 
@@ -3103,23 +3202,23 @@ Revoke a read token.
 | `<ID>` | The read token's id |
 | `--note <note>` | Why, kept with the revocation |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/market/read-tokens/{id}/revoke`.
 
-## `epicstaff-plugin market admin tokens list`
+## `epicstaff-store market admin tokens list`
 
-Usage: `epicstaff-plugin market admin tokens list [common options]`
+Usage: `epicstaff-store market admin tokens list [common options]`
 
 List your admin tokens (never their secrets).
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `GET /api/cli/admin-tokens`.
 
-## `epicstaff-plugin market admin tokens create`
+## `epicstaff-store market admin tokens create`
 
-Usage: `epicstaff-plugin market admin tokens create --label <label> [--days <n>] --scope <area:level> [--save-as <profile>] [common options]`
+Usage: `epicstaff-store market admin tokens create --label <label> [--days <n>] --scope <area:level> [--save-as <profile>] [common options]`
 
 Create an admin API token, confirmed with your password and code; shown once.
 
@@ -3130,15 +3229,15 @@ Create an admin API token, confirmed with your password and code; shown once.
 | `--scope <area:level>` | Required. What the token may do; repeat for more: plugins:read, builds:read, listing:read, reviews:read, reviews:request, moderation:read, moderation:request, developers:read, developers:request, governance:read, governance:request. One of `plugins:read`, `builds:read`, `listing:read`, `reviews:read`, `reviews:request`, `moderation:read`, `moderation:request`, `developers:read`, `developers:request`, `governance:read`, `governance:request` (repeat for more) |
 | `--save-as <profile>` | Keep the token here as this profile instead of printing it |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in only, confirmed with your password and, when two-factor sign-in is on, a code, both asked at the terminal. **Calls:** `POST /api/cli/admin-tokens`.
 
 Each `--scope` is `area:level`: `plugins`, `builds` and `listing` at `read`; `reviews`, `moderation`, `developers` and `governance` at `read` or `request` (`request` includes `read`, and turns that area's decisions into [pending actions](#pending-actions) for you to approve). The token lasts 1–90 days (30 by default); an administrator holds at most 5. It is printed once, or with `--save-as` kept as that profile. Removing an administrator revokes their tokens.
 
-## `epicstaff-plugin market admin tokens revoke`
+## `epicstaff-store market admin tokens revoke`
 
-Usage: `epicstaff-plugin market admin tokens revoke <ID> [--reason <reason>] [common options]`
+Usage: `epicstaff-store market admin tokens revoke <ID> [--reason <reason>] [common options]`
 
 Revoke one of your admin tokens.
 
@@ -3147,13 +3246,13 @@ Revoke one of your admin tokens.
 | `<ID>` | The token's id |
 | `--reason <reason>` | Why, kept with the revocation |
 
-Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `POST /api/cli/admin-tokens/{id}/revoke`.
 
-## `epicstaff-plugin dev`
+## `epicstaff-store dev`
 
-Usage: `epicstaff-plugin dev <source> --runtime-file <file> [--port <port>] [--host <address>] [--no-reload] [--database-url <url>] [--apply-migrations] [--json] [--no-input]`
+Usage: `epicstaff-store dev <source> --runtime-file <file> [--port <port>] [--host <address>] [--no-reload] [--database-url <url>] [--apply-migrations] [--json] [--no-input]`
 
 Runs your plugin's backend from its source, on your machine, for an EpicStaff whose plugin
 development mode is on. A SuperAdmin then points the installed plugin at it, and EpicStaff sends
@@ -3162,8 +3261,8 @@ the plugin's backend requests there instead of to the plugin node.
 through it.
 
 ```bash
-epicstaff-plugin dev plugin-samples/weather --runtime-file ~/weather-dev/weather-development-runtime.json --port 8001
-epicstaff-plugin dev plugin-samples/weather --runtime-file ~/weather-dev/weather-development-runtime.json --database-url postgresql://weather_app:<password>@127.0.0.1:5433/weather_development --apply-migrations
+epicstaff-store dev plugin-samples/weather --runtime-file ~/weather-dev/weather-development-runtime.json --port 8001
+epicstaff-store dev plugin-samples/weather --runtime-file ~/weather-dev/weather-development-runtime.json --database-url postgresql://weather_app:<password>@127.0.0.1:5433/weather_development --apply-migrations
 ```
 
 | Argument | Meaning |

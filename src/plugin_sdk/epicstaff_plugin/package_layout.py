@@ -1,6 +1,6 @@
 """The `.esplugin` package format: fixed paths, caps, `CONTENTS.json`, and the archive reader.
 
-One implementation of every package rule. `epicstaff-plugin validate` and `pack` use it, and
+One implementation of every package rule. `epicstaff-store validate` and `pack` use it, and
 EpicStaff reads every upload through `read_package` (passing its own extraction guard).
 
 A package is a zip holding `manifest.json`, `CONTENTS.json`, an optional

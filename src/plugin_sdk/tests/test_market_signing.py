@@ -10,7 +10,7 @@ import unicodedata
 
 import pytest
 
-from conftest import MINISIGN_FIXTURES
+from plugin_fixtures import MINISIGN_FIXTURES
 from epicstaff_plugin.contracts.market import (
     MAX_INDEX_FILE_BYTES,
     MarketDocument,

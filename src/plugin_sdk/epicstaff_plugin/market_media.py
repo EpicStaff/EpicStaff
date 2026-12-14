@@ -1,5 +1,5 @@
 """The images of a market listing: the rules their bytes must follow, one implementation for the
-market tools (`epicstaff-plugin market listing` and `market check`) and for EpicStaff's sync.
+market tools (`epicstaff-store market listing` and `market check`) and for EpicStaff's sync.
 
 An index names each image with a `MediaReference` (path, `sha256`, `size`), and the index models
 already hold its path and size to the rules of its kind (`MEDIA_KINDS`). `media_problem` checks

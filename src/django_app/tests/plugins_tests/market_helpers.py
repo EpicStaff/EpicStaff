@@ -1,6 +1,6 @@
 """A really signed market folder, built with the SDK's `market_folder`, served by `httpx.MockTransport`.
 
-The folder is what `epicstaff-plugin market init` and `market add` write, so a sync that accepts
+The folder is what `epicstaff-store market init` and `market add` write, so a sync that accepts
 it accepts what a market operator publishes. Only `sign_index_by_hand` (and
 `republish_unreadable_index`, which uses it) signs by hand: the SDK refuses to sign an index this
 EpicStaff cannot read, as a market's own tools must.

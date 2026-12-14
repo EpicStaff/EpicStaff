@@ -1,4 +1,4 @@
-"""A market replacing its signing key, as `epicstaff-plugin market rotate-key` and `market
+"""A market replacing its signing key, as `epicstaff-store market rotate-key` and `market
 finish-rotation` do it: the new key is only proposed until a Superadmin confirms it, never
 trusted by itself; a confirmed key takes over and retires the old one; a replayed older
 market.json can neither strip a confirmed key nor make one trusted."""

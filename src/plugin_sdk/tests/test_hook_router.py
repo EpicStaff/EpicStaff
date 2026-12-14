@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from asgi_client import request
-from conftest import ISSUER
+from plugin_fixtures import ISSUER
 from epicstaff_plugin.client import EpicStaffClient
 from epicstaff_plugin.contracts.gateway_context import CONTEXT_HEADER
 from epicstaff_plugin.contracts.hook_api import (

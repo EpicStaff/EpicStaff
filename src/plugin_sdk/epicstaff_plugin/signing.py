@@ -1,7 +1,7 @@
 """Package signatures: minisign-compatible Ed25519 over `CONTENTS.json`.
 
 The formats are minisign's, so the reference `minisign` tool can create keys and signatures
-EpicStaff accepts, and verify signatures `epicstaff-plugin sign` makes:
+EpicStaff accepts, and verify signatures `epicstaff-store sign` makes:
 
 - public key: base64 of `"Ed" | key id (8 bytes) | Ed25519 public key (32 bytes)`;
 - secret key: base64 of minisign's 158-byte secret key structure; only unencrypted keys are

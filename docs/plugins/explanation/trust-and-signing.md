@@ -65,7 +65,7 @@ BLAKE2b-512 hash of the file, with a signed trusted comment.
   online log or certificate authority could not offer that.
 - **Keys are small text.** A public key is one line (`RW…`), easy to publish next to a plugin's
   sources and to paste into `PLUGINS_TRUSTED_SIGNING_KEYS`.
-- **Two tools work.** `epicstaff-plugin keygen`, `sign` and `verify` write and read the same
+- **Two tools work.** `epicstaff-store keygen`, `sign` and `verify` write and read the same
   files as the reference `minisign` tool, so a publisher can keep a password-protected key and
   sign with `minisign`, and anyone can check a signature without EpicStaff's tools.
 
@@ -82,7 +82,7 @@ Only pre-hashed signatures (the default of minisign 0.10 and later) are accepted
 - **A key id is not a fingerprint.** minisign picks the key id at random when it makes a key; it
   is not derived from the key, so anyone can make another key with the same id. What identifies a
   key is its **fingerprint**: `SHA256:` and the unpadded base64 of the SHA-256 of the whole public
-  key (`SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0`). EpicStaff and `epicstaff-plugin`
+  key (`SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0`). EpicStaff and `epicstaff-store`
   always show the two side by side; when someone has to recognize your key, give them both and
   ask them to compare the fingerprint.
 - **Rotating a key:** create a new one, ask operators to add it next to the old one, sign new

@@ -48,7 +48,7 @@ In plugin development mode a SuperAdmin can download a development runtime file 
 with a backend (Plugins → the plugin → Development). It is the plugin node's runtime file, with
 two differences: `service_accounts` holds development keys, and `epicstaff_api_url` is the
 development API listener on the machine's loopback, `http://127.0.0.1:<PLUGINS_DEV_API_PORT>/api/`.
-`epicstaff-plugin dev` runs your backend with it ([local development](../how-to/local-development.md)).
+`epicstaff-store dev` runs your backend with it ([local development](../how-to/local-development.md)).
 
 - A development key looks like any other key and acts for the plugin in one organization, with
   the same declared access, on-behalf-of rules and activity.

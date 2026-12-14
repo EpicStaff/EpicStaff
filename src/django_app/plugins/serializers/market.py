@@ -2,7 +2,7 @@
 them.
 
 A key's fingerprint is always computed from the key through the SDK, never stored, so the
-fingerprint EpicStaff shows is the one `epicstaff-plugin` prints.
+fingerprint EpicStaff shows is the one `epicstaff-store` prints.
 """
 
 from django.utils import timezone

@@ -8,7 +8,7 @@ import jsonschema
 import pytest
 from pydantic import ValidationError
 
-from conftest import REPO_ROOT
+from plugin_fixtures import REPO_ROOT
 from epicstaff_plugin.contracts.market import (
     IndexPlugin,
     MarketDocument,
@@ -72,7 +72,7 @@ def _refused(model, document):
 
 @pytest.mark.parametrize("name", ["market.schema.json", "index.schema.json", "revocations.schema.json"])
 def test_the_published_schema_is_the_one_generated_from_the_models(name):
-    # Regenerate with: uv run --frozen --project src/plugin_sdk epicstaff-plugin market schema
+    # Regenerate with: uv run --frozen --project src/store_cli epicstaff-store market schema
     #   --out-dir docs/plugins/reference/market
     assert (SCHEMA_DIRECTORY / name).read_text(encoding="utf-8") == render_market_json_schemas()[name]
 

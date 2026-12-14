@@ -1,12 +1,9 @@
-import json
-
 import pytest
 
-from epicstaff_plugin.cli.main import main
 from epicstaff_plugin.package_layout import read_package_file
 from epicstaff_plugin.problems import PackageProblemsError
 from epicstaff_plugin.requirements_lock import backend_lock_problems, lock_line, parse_requirements_lock
-from package_helpers import sample_files, write_archive, problem_text
+from package_helpers import sample_files, write_archive
 
 HASH_A = "a" * 64
 HASH_B = "b" * 64
@@ -223,30 +220,3 @@ def test_a_backend_package_whose_lock_misses_the_sdk_is_refused(tmp_path, manife
 
     with pytest.raises(PackageProblemsError, match="does not pin epicstaff-plugin"):
         read_package_file(_backend_package(tmp_path, manifest_document, lock))
-
-
-def _backend_source(plugin_source, lock):
-    source, spa = plugin_source
-    manifest = json.loads((source / "manifest.json").read_text())
-    (source / "manifest.json").write_text(json.dumps({**manifest, **BACKEND_MANIFEST_CHANGES}))
-    (source / "backend" / "src" / "weather_plugin").mkdir(parents=True)
-    (source / "backend" / "src" / "weather_plugin" / "app.py").write_text("app = None\n")
-    (source / "backend" / "requirements.lock").write_bytes(lock)
-    return source, spa
-
-
-def test_validating_a_source_without_the_sdk_pin_passes_with_a_note(plugin_source, capsys):
-    source, spa = _backend_source(plugin_source, f"uvicorn==0.52.3 --hash=sha256:{HASH_A}\n".encode())
-
-    assert main(["validate", str(source), "--spa-dir", str(spa)]) == 0
-    assert (
-        "! backend/requirements.lock does not pin epicstaff-plugin; pack with --local-wheel"
-        in capsys.readouterr().out
-    )
-
-
-def test_validating_a_source_with_a_bad_lock_fails(plugin_source, capsys):
-    source, spa = _backend_source(plugin_source, b"uvicorn>=0.52\n")
-
-    assert main(["validate", str(source), "--spa-dir", str(spa), "--json"]) == 1
-    assert "package.backend/requirements.lock: line 1: uvicorn must be pinned" in problem_text(capsys)

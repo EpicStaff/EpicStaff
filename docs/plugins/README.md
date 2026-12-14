@@ -47,12 +47,14 @@ EpicStaff refuses to start with it anywhere else ([Local development](how-to/loc
 The plugin tools are not on PyPI or npm yet. Take them from an EpicStaff checkout at the version
 your deployment runs:
 
-- **The Python SDK and the `epicstaff-plugin` command**, in `src/plugin_sdk`: run the command with
-  `uv run --frozen --project src/plugin_sdk epicstaff-plugin`, or install it with
-  `uv tool install ./src/plugin_sdk` ([Command-line tool](reference/cli.md)). Your backend gets the
-  SDK as a wheel you build with `uv build --project src/plugin_sdk --wheel -o dist`, which
-  `pack --local-wheel` adds to the package
-  ([A plugin with a backend](how-to/sign-and-package.md#a-plugin-with-a-backend)).
+- **The `epicstaff-store` command**, in `src/store_cli`: run it with
+  `uv run --frozen --project src/store_cli epicstaff-store`, or install it with
+  `uv tool install ./src/store_cli` ([Command-line tool](reference/cli.md)).
+- **The Python SDK**, `epicstaff-plugin` (module `epicstaff_plugin`), in `src/plugin_sdk`: your
+  backend gets it as a wheel you build with `uv build --project src/plugin_sdk --wheel -o dist`,
+  which `pack --local-wheel` adds to the package
+  ([A plugin with a backend](how-to/sign-and-package.md#a-plugin-with-a-backend)). It holds no
+  command-line code: the tool is a separate install, and your package ships only the library.
 - **The JS SDK**, `@epicstaff/plugin-sdk`, in `plugin-sdk/`: build it with
   `npm --prefix plugin-sdk ci && npm --prefix plugin-sdk run build`, then either depend on the
   directory (`"@epicstaff/plugin-sdk": "file:<checkout>/plugin-sdk"`, as the Weather sample does)
@@ -74,8 +76,8 @@ You need Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 
 | [Token exchange](reference/token-exchange.md) | How a person logs in to a plugin: authorize, the code exchange, the plugin login token, the organization chooser |
 | [External callbacks](how-to/external-callbacks.md) | Connecting an outside service (OAuth in a popup) and getting its answer back to the page |
 | [Local development](how-to/local-development.md) | Running EpicStaff on your machine in plugin development mode, your backend and your page's development server against it, a local database, the browser tests and the stack run |
-| [Sign and package a plugin](how-to/sign-and-package.md) | `epicstaff-plugin validate`, `keygen`, `pack` (with wheels for a backend), `sign`, `verify`, keeping secrets out of a package, shipping a new version |
-| [Command-line tool](reference/cli.md) | Every `epicstaff-plugin` command, option, exit code and output, `dev` and `market` included |
+| [Sign and package a plugin](how-to/sign-and-package.md) | `epicstaff-store validate`, `keygen`, `pack` (with wheels for a backend), `sign`, `verify`, keeping secrets out of a package, shipping a new version |
+| [Command-line tool](reference/cli.md) | Every `epicstaff-store` command, option, exit code and output, `dev` and `market` included |
 | [Trust and signing](explanation/trust-and-signing.md) | What Trusted and Untrusted mean, how signatures are checked, key ids and fingerprints, market keys |
 | [Give people permissions](how-to/user-permissions.md) | `user_permissions`, built-in role defaults, custom roles in the Roles matrix and their ceiling |
 | [Python SDK](reference/python-sdk.md) | `epicstaff-plugin` for backends: serving, the context check, the runtime configuration, testing |
@@ -105,11 +107,11 @@ You need Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 
 
 | Page | What it covers |
 |---|---|
-| [Publish a market](how-to/publish-a-market.md) | A market's key, `epicstaff-plugin market init`, `add`, `listing` and `check`, a plugin's description and images for the Store, hosting the folder, publishing again |
-| [Upload a plugin to a market](how-to/upload-to-a-market.md) | A market service that takes uploads, from the command line end to end: setting up an invited account, `epicstaff-plugin market login`, registering your plugin id and a production signing key (`market dev keys register`), `market dev upload`, following and submitting builds, uploading from CI with a scoped token, leaked keys, tokens and sessions |
-| [Publish from the terminal UI](how-to/use-the-terminal-ui.md) | The `tui` extra and `epicstaff-plugin` with no command: signing in, finding your way with the keyboard, a signing key, validate, pack, upload, the watched market check and submit, the Store page, your account, what it remembers, when it does not open |
+| [Publish a market](how-to/publish-a-market.md) | A market's key, `epicstaff-store market init`, `add`, `listing` and `check`, a plugin's description and images for the Store, hosting the folder, publishing again |
+| [Upload a plugin to a market](how-to/upload-to-a-market.md) | A market service that takes uploads, from the command line end to end: setting up an invited account, `epicstaff-store market login`, registering your plugin id and a production signing key (`market dev keys register`), `market dev upload`, following and submitting builds, uploading from CI with a scoped token, leaked keys, tokens and sessions |
+| [Publish from the terminal UI](how-to/use-the-terminal-ui.md) | The `tui` extra and `epicstaff-store` with no command: signing in, finding your way with the keyboard, a signing key, validate, pack, upload, the watched market check and submit, the Store page, your account, what it remembers, when it does not open |
 | [Drive a market from an agent or CI](how-to/drive-a-market-from-an-agent.md) | Scoped API tokens and plugin restriction, `--json` and the exit codes an agent acts on, pending actions a person approves, exit 6 and handing a command to a person, never piping a password, narrow Claude Code permissions |
-| [Market service commands](reference/cli.md#market-service-commands) | `epicstaff-plugin market login`, `logout`, `whoami`, `profiles`, `account`, `dev`, `admin`: every command, credentials and profiles, scopes, the `--json` envelope, exit codes 0–7, environment variables |
+| [Market service commands](reference/cli.md#market-service-commands) | `epicstaff-store market login`, `logout`, `whoami`, `profiles`, `account`, `dev`, `admin`: every command, credentials and profiles, scopes, the `--json` envelope, exit codes 0–7, environment variables |
 | [Market protocol](reference/market-protocol.md) | The market's files, every field and rule, images, what the Store shows, signatures and trusted comments, fingerprints, what EpicStaff checks and how it fetches, updates from a plugin's source |
 | [`market.schema.json`](reference/market/market.schema.json), [`index.schema.json`](reference/market/index.schema.json), [`revocations.schema.json`](reference/market/revocations.schema.json) | The market files as JSON Schema |
 
