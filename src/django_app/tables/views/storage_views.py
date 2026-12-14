@@ -77,6 +77,7 @@ from tables.swagger_schemas.storage_schema import (
     STORAGE_UPLOAD_LIMITS_SWAGGER,
     STORAGE_USAGE_SWAGGER,
 )
+from tables.utils.streaming import async_chunks
 from tables.views.recycle_bin_mixins import (
     PURGE_ACTIONS,
     RECYCLE_BIN_ACTION_MAP,
@@ -250,7 +251,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
 
         filename = path.rstrip("/").split("/")[-1] if path else "file"
         response = StreamingHttpResponse(
-            stream.chunks,
+            async_chunks(stream.chunks),
             content_type="application/octet-stream",
             status=status.HTTP_206_PARTIAL_CONTENT if stream.content_range else status.HTTP_200_OK,
         )
@@ -285,7 +286,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         except (FileNotFoundError, ValueError) as e:
             raise ValidationError({"paths": str(e)}) from e
 
-        response = StreamingHttpResponse(zip_chunks, content_type="application/zip")
+        response = StreamingHttpResponse(async_chunks(zip_chunks), content_type="application/zip")
         response["Content-Disposition"] = f'attachment; filename="{zip_filename}"'
         return response
 

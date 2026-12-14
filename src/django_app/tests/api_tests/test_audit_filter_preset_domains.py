@@ -19,7 +19,7 @@ from tables.models import TransferJob
 from tables.models.audit_filter_preset_models import AuditFilterPreset
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.views import transfer_job_views
-from tests.helpers import data_to_json_file
+from tests.helpers import data_to_json_file, streamed_body
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
 from tests.transfer_job_helpers import FinishedExport, export_via_job, run_job
@@ -394,7 +394,7 @@ class TestExportJobPerDomain:
 
         assert refused.status_code == 403
         assert download.status_code == 200, download.content
-        assert b"".join(download.streaming_content) == exported.archive
+        assert streamed_body(download) == exported.archive
 
     def test_the_runner_checks_the_jobs_domain_right_not_audit(
         self, client_as, custom_role_user, acme
@@ -453,6 +453,6 @@ class TestExportJobPerDomain:
         refused_ticket = client.post(f"/api/transfer-jobs/{job.id}/download-ticket/")
 
         assert allowed.status_code == 200
-        assert b"".join(allowed.streaming_content) == b"zip"
+        assert streamed_body(allowed) == b"zip"
         assert refused.status_code == 403
         assert refused_ticket.status_code == 403

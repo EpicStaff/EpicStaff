@@ -81,7 +81,7 @@ StorageAPIView (REST endpoints)
 - `put_bytes(path, data)` -- store bytes in one request
 - `download(path)` -- the whole file as bytes, for server-side readers
 - `iter_object(path, chunk_size)` -- yield a file in chunks, never whole in memory
-- `open_object(path, first, last)` -- open a file, or a byte range of it, as an `ObjectStream` (chunks, `content_length`, `content_range`); raises `FileNotFoundError` / `RangeNotSatisfiable` when called, not while iterating
+- `open_object(path, first, last)` -- open a file, or a byte range of it, as an `ObjectStream` (chunks, `content_length`, `content_range`); raises `FileNotFoundError` / `RangeNotSatisfiable` when called, not while iterating. A view streaming these chunks must wrap them in `tables.utils.streaming.async_chunks`: on ASGI Django buffers a sync iterator whole before sending the first byte
 - `unique_key(key, is_folder)` -- the key, or its first free `name (n)` variant
 - `delete(path)` -- delete a file or folder
 - `mkdir(path)` -- create a folder

@@ -25,6 +25,7 @@ from django.utils import timezone
 from tables.models import AgentNode, Graph, GraphStorageFile, StorageFile, TaskNode
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
+from tests.helpers import streamed_body, streamed_chunks
 from tests.error_envelope import details_by_attr, error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
@@ -53,7 +54,7 @@ def _exists(store, org, path):
 
 
 def _body(resp) -> bytes:
-    return b"".join(resp.streaming_content) if resp.streaming else resp.content
+    return streamed_body(resp) if resp.streaming else resp.content
 
 
 def test_list_returns_the_folders_files(auth_client, put):
@@ -158,7 +159,7 @@ def test_a_large_file_is_streamed_in_chunks_without_reading_it_whole(auth_client
 
     with patch.object(InMemoryStorageBackend, "download", _fail_if_read_whole):
         resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "big.bin"})
-        chunks = list(resp.streaming_content)
+        chunks = streamed_chunks(resp)
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.streaming is True
@@ -174,7 +175,7 @@ def test_a_range_of_a_large_file_is_streamed_as_partial_content(auth_client, put
 
     with patch.object(InMemoryStorageBackend, "download", _fail_if_read_whole):
         resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "big.bin"}, HTTP_RANGE="bytes=0-99")
-        body = b"".join(resp.streaming_content)
+        body = streamed_body(resp)
 
     assert resp.status_code == status.HTTP_206_PARTIAL_CONTENT
     assert resp.streaming is True
@@ -270,7 +271,7 @@ def test_download_zip_is_a_streaming_zip_response(auth_client, put):
     assert resp.streaming is True
     assert resp["Content-Type"] == "application/zip"
     assert resp["Content-Disposition"] == 'attachment; filename="folder.zip"'
-    archive = zipfile.ZipFile(io.BytesIO(b"".join(resp.streaming_content)))
+    archive = zipfile.ZipFile(io.BytesIO(streamed_body(resp)))
     assert archive.read("a.txt") == b"A"
 
 
