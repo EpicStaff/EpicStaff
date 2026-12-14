@@ -143,8 +143,8 @@ What the list can and cannot do:
 
 - The sender is the address EpicStaff's web server (nginx) sees. If EpicStaff runs behind
   a load balancer or reverse proxy, the check is only correct when the administrator
-  sets `NGINX_REAL_IP_ENABLED=true`, lists that proxy in `NGINX_TRUSTED_PROXIES`, and the
-  proxy adds the client's address to `X-Forwarded-For`. Otherwise every sender looks like
+  lists that proxy in `NGINX_TRUSTED_PROXIES`, and the proxy adds the client's address to
+  `X-Forwarded-For`. Otherwise every sender looks like
   the proxy, and a list refuses everyone.
 - Where Docker passes outside requests on through its own proxy (Docker Desktop, rootless
   Docker or Podman, or IPv6 clients when Docker's network is IPv4 only), every outside
@@ -177,8 +177,8 @@ Every webhook trigger is now reached on the server's own public address,
    organization public. If your own Docker Compose override joined a container to
    `webhook-network` to reach nginx's tunnel port 8083, that target is gone.
 
-   A tunnel or proxy in front of nginx must be listed in `NGINX_TRUSTED_PROXIES`, with
-   `NGINX_REAL_IP_ENABLED=true`, and must append the client address to `X-Forwarded-For`.
+   A tunnel or proxy in front of nginx must be listed in `NGINX_TRUSTED_PROXIES`, and must
+   append the client address to `X-Forwarded-For`.
    Otherwise a trigger's allowed senders see only the tunnel's address, and that address
    must never be added to them: it would let in every internet caller. Only the tunnel may
    reach nginx's published ports (see `docs/setup/ssl.md`).

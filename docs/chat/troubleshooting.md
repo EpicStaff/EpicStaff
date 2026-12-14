@@ -115,9 +115,9 @@ All visitors get 429 `rate_limited` at once: the service sees one client IP for 
 - **The peer is not in `CHAT_TRUSTED_PROXIES`**, so the peer address is used.
 - **A load balancer sits in front of EpicStaff's nginx.** nginx appends the address it sees
   connecting to `X-Forwarded-For`, and that is the load balancer's for every visitor, so the last
-  entry is the load balancer. Set `NGINX_REAL_IP_ENABLED=true` and list the load balancer in
-  `NGINX_TRUSTED_PROXIES`; the load balancer must append the client's address to
-  `X-Forwarded-For`. See [SSL: real client addresses](../setup/ssl.md#real-client-addresses).
+  entry is the load balancer. List the load balancer in `NGINX_TRUSTED_PROXIES`; it must
+  append the client's address to `X-Forwarded-For`. See
+  [SSL: real client addresses](../setup/ssl.md#real-client-addresses).
 
 ## Conversations return to the bot or close on their own
 

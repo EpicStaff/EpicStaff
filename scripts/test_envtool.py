@@ -764,11 +764,19 @@ class SetupWizardTest(unittest.TestCase):
         self.assertIn("overwrites this file", header)
         self.assertNotIn("Regenerate it with", header)
 
-    def test_proxy_in_front_points_at_the_proxy_count(self):
-        _, behind_proxy = self.run_setup(
+    def test_proxy_in_front_points_at_the_trusted_proxies_not_the_proxy_count(self):
+        # Behind a load balancer the client address comes from nginx's real-IP module, which is on
+        # whenever NGINX_TRUSTED_PROXIES lists an address: there is no switch to generate. Raising
+        # DJANGO_NUM_PROXIES instead would let a direct caller choose its own throttle identity.
+        proxy_values, behind_proxy = self.run_setup(
             "prod", ["https://es.example.com", "2", "n", "n", "n", "n", "v1", "1", "n"]
         )
-        self.assertIn("DJANGO_NUM_PROXIES", behind_proxy)
+        # The wizard does not know the load balancer's address, so it leaves nginx trusting no
+        # proxy: without the hint every visitor would share the balancer's address.
+        self.assertEqual(proxy_values["NGINX_TRUSTED_PROXIES"], "none")
+        self.assertNotIn("NGINX_REAL_IP_ENABLED", proxy_values)
+        self.assertIn("NGINX_TRUSTED_PROXIES", behind_proxy)
+        self.assertNotIn("DJANGO_NUM_PROXIES", behind_proxy)
         self.env_file.unlink()
         _, nginx_tls = self.run_setup(
             "prod", ["https://es.example.com", "1", "n", "n", "n", "n", "v1", "1", "n"]

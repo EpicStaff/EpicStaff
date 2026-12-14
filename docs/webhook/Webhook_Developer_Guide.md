@@ -341,10 +341,10 @@ registry serves the new values with the next set it applies.
 
 **Where the sender address comes from.** Outside requests reach the service only through
 nginx, which sends its `$remote_addr` in `X-Real-IP` (`public-routes.snippet.template`) and
-never passes a caller's own `X-Real-IP` on. On EpicStaff's server that address follows
-`NGINX_REAL_IP_ENABLED` like every other route's: the connection's address, or, with the switch
-on and the connection from a proxy in `NGINX_TRUSTED_PROXIES`, the last address of its
-`X-Forwarded-For`. For a `list`
+never passes a caller's own `X-Real-IP` on. On EpicStaff's server that address is set like
+every other route's: the connection's address, or, with the connection from a proxy in
+`NGINX_TRUSTED_PROXIES`, the last address of its `X-Forwarded-For` that is not itself listed
+there. For a `list`
 trigger the service first requires that the request's TCP peer is nginx, i.e. one of the
 addresses `WEBHOOK_TRUSTED_PROXY_HOST` resolves to (`TrustedProxyResolver` in
 `app/services/sender_check.py`), and only then judges the sender named in `X-Real-IP`. A
@@ -366,8 +366,8 @@ own proxy's host name; the service does not start without it.
 **Limits -- what the check can and cannot tell.**
 
 - The check uses the address nginx reports. Behind a load balancer or reverse proxy it is
-  only correct with `NGINX_REAL_IP_ENABLED=true`, that proxy listed in `NGINX_TRUSTED_PROXIES`,
-  and the proxy appending the client address to `X-Forwarded-For`
+  only correct with that proxy listed in `NGINX_TRUSTED_PROXIES` and appending the client
+  address to `X-Forwarded-For`
   (`docs/setup/ssl.md`, "Real client addresses"); otherwise every sender looks like that
   proxy, and a list refuses everyone (or, if the proxy's address is listed, accepts everyone).
 - Where Docker relays a published port through its own proxy (Docker Desktop, rootless
