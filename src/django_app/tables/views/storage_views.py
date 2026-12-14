@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 
-from django.http import HttpResponse
+from django.http import HttpResponse, StreamingHttpResponse
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rbac.access.asserts import assert_org_permission
 from rbac.access.gates import HasOrgPermission
@@ -283,10 +283,10 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
 
         try:
             zip_filename, zip_chunks = self.manager.download_zip(org_id, paths)
-            response = HttpResponse(b"".join(zip_chunks), content_type="application/zip")
-        except FileNotFoundError as e:
+        except (FileNotFoundError, ValueError) as e:
             raise ValidationError({"paths": str(e)}) from e
 
+        response = StreamingHttpResponse(zip_chunks, content_type="application/zip")
         response["Content-Disposition"] = f'attachment; filename="{zip_filename}"'
         return response
 

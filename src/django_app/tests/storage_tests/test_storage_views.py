@@ -191,6 +191,86 @@ def test_download_zip_packs_the_folder(auth_client, put):
     assert sorted(files.values()) == [b"A", b"B"]
 
 
+def test_download_zip_is_a_streaming_zip_response(auth_client, put):
+    put("folder/a.txt", b"A")
+
+    resp = auth_client.post("/api/storage/download-zip/", {"paths": ["folder"]}, format="json")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.streaming is True
+    assert resp["Content-Type"] == "application/zip"
+    assert resp["Content-Disposition"] == 'attachment; filename="folder.zip"'
+    archive = zipfile.ZipFile(io.BytesIO(b"".join(resp.streaming_content)))
+    assert archive.read("a.txt") == b"A"
+
+
+def test_download_zip_with_repeated_and_nested_paths_has_each_file_once(auth_client, put):
+    put("folder/a.txt", b"A")
+    put("folder/sub/b.txt", b"B")
+
+    resp = auth_client.post(
+        "/api/storage/download-zip/",
+        {"paths": ["folder", "folder", "folder/sub", "folder/a.txt"]},
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    names = zipfile.ZipFile(io.BytesIO(_body(resp))).namelist()
+    assert sorted(name for name in names if not name.endswith("/")) == [
+        "folder/a.txt",
+        "folder/sub/b.txt",
+    ]
+
+
+def test_download_zip_of_a_missing_path_is_a_400_on_paths_before_streaming(auth_client):
+    resp = auth_client.post("/api/storage/download-zip/", {"paths": ["ghost"]}, format="json")
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert resp.streaming is False
+    assert "paths" in details_by_attr(resp.json())
+
+
+def test_download_zip_with_more_than_1000_paths_is_a_400_on_the_cap(auth_client, put):
+    put("a.txt", b"A")
+
+    resp = auth_client.post(
+        "/api/storage/download-zip/", {"paths": ["a.txt"] * 1001}, format="json"
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    details = details_by_attr(resp.json())["paths"]
+    assert any("1000" in detail for detail in details)
+
+
+def test_download_zip_accepts_exactly_1000_paths(auth_client, put):
+    put("a.txt", b"A")
+
+    resp = auth_client.post(
+        "/api/storage/download-zip/", {"paths": ["a.txt"] * 1000}, format="json"
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert zipfile.ZipFile(io.BytesIO(_body(resp))).namelist() == ["a.txt"]
+
+
+def test_download_zip_over_the_entry_limit_is_a_400_and_reads_no_object(
+    auth_client, put, store, settings
+):
+    settings.MAX_ARCHIVE_ENTRIES = 2
+    for name in ("a.txt", "b.txt", "c.txt"):
+        put(f"folder/{name}")
+
+    with (
+        patch.object(store, "download") as download,
+        patch.object(store, "iter_object") as iter_object,
+    ):
+        resp = auth_client.post("/api/storage/download-zip/", {"paths": ["folder"]}, format="json")
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    download.assert_not_called()
+    iter_object.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("url", "body"),
     [
