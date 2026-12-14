@@ -10,6 +10,7 @@ import {
     MessageType,
 } from '../../../../models/graph-session-message.model';
 import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe';
+import { StopReasonBadgeComponent } from '../stop-reason-badge/stop-reason-badge.component';
 
 @Component({
     selector: 'app-finish-message',
@@ -20,6 +21,7 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
         AppSvgIconComponent,
         CopyButtonComponent,
         RuntimeNodeLabelPipe,
+        StopReasonBadgeComponent,
     ],
     template: `
         <div class="session-message finish-container">
@@ -56,12 +58,7 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
                     </button>
                 </h3>
                 @if (getStopReason(); as stopReason) {
-                    <span
-                        class="stop-reason-badge"
-                        [ngClass]="'stop-reason-badge--' + getStopReason()"
-                    >
-                        {{ getStopReasonLabel(stopReason) }}
-                    </span>
+                    <app-stop-reason-badge [stopReason]="stopReason" />
                 }
             </div>
 
@@ -236,25 +233,8 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
                     }
                 }
 
-                .stop-reason-badge {
+                app-stop-reason-badge {
                     margin-left: 12px;
-                    padding: 0.15rem 0.6rem;
-                    border-radius: 999px;
-                    font-size: var(--text-body-small-large-size);
-                    font-weight: var(--text-body-small-large-weight);
-                    white-space: nowrap;
-                    flex-shrink: 0;
-
-                    &.stop-reason-badge--completed,
-                    &.stop-reason-badge--schema_satisfied {
-                        color: #30a46c;
-                        background-color: rgba(48, 164, 108, 0.15);
-                    }
-
-                    &.stop-reason-badge--max_iter_reached {
-                        color: #fbbf24;
-                        background-color: rgba(251, 191, 36, 0.15);
-                    }
                 }
             }
 
@@ -380,18 +360,6 @@ export class FinishMessageComponent implements OnInit {
     // set it, so this stays null and the template renders exactly as before (no regression).
     getStopReason(): FinishStopReason | null {
         return this.getFinishData()?.output?.stop_reason ?? null;
-    }
-
-    getStopReasonLabel(stopReason: FinishStopReason): string {
-        switch (stopReason) {
-            case 'schema_satisfied':
-                return 'Output matches schema';
-            case 'max_iter_reached':
-                return 'Max iterations reached';
-            case 'completed':
-            default:
-                return 'Completed';
-        }
     }
 
     // When stop_reason is 'schema_satisfied', output.message is a JSON string (the task had
