@@ -36,8 +36,9 @@ OPENAPI_TAGS = [
             "JWT from django_app's `POST /api/audit/token/`, which requires `read` "
             "in the claim named after the domain's resource (e.g. "
             '`"AUDIT": ["read"]`). Results are always scoped to '
-            "the token's `org_id` and clipped to its `retention_days` window; "
-            "neither can be widened by any request parameter."
+            "the token's `org_id`, never older than its `org_created_at` (the "
+            "organization's creation time) and clipped to its `retention_days` "
+            "window; none of them can be widened by any request parameter."
         ),
     },
     {
@@ -125,8 +126,9 @@ TIME_ZONE_FIELD_DESCRIPTION = (
 )
 
 VALUES_DESCRIPTION = """
-Distinct values of `{{field}}` recorded for the token's `org_id` within its
-`retention_days` window, sorted ascending, empty values left out. Meant for
+Distinct values of `{{field}}` recorded for the token's `org_id` since its
+`org_created_at` and within its `retention_days` window, sorted ascending,
+empty values left out. Meant for
 filter option lists, so it is always exactly what the data holds.
 
 Listable fields: {fields}. Any other field answers `404`. At most {limit}

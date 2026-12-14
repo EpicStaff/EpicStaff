@@ -171,9 +171,10 @@ class QueryCompiler:
         self._catalog = catalog
         self._scoping = scoping
 
-    def compile(self, filter_node, *, org_id, retention_days, **kwargs):
+    def compile(self, filter_node, *, scope: BaseScopeArgs, **kwargs):
         """
-        The only entry point for client-supplied filters.
+        The only entry point for client-supplied filters. The compiled filter is
+        always wrapped in the ScopingPolicy for `scope`.
         """
         clauses = []
         if filter_node is not None:
@@ -182,7 +183,7 @@ class QueryCompiler:
                 clauses.extend(compiled["bool"]["filter"])
             else:
                 clauses.append(compiled)
-        return self._scoping(clauses, BaseScopeArgs(org_id, retention_days), **kwargs)
+        return self._scoping(clauses, scope, **kwargs)
 
     def _compile_node(self, node: FilterNode) -> dict:
         op = node.get("op")

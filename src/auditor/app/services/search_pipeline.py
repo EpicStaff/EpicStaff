@@ -55,8 +55,8 @@ class SearchPipeline:
             event_model=domain.event_model,
         )
 
-    def _query_builder(self, *, org_id: int, retention_days: int) -> ScopedQueryBuilder:
-        return ScopedQueryBuilder(self._scoping, BaseScopeArgs(org_id, retention_days))
+    def _query_builder(self, scope: BaseScopeArgs) -> ScopedQueryBuilder:
+        return ScopedQueryBuilder(self._scoping, scope)
 
     def _resolve_condition(self, conditions: dict[str, Any]) -> tuple[ComputedField | None, Any]:
         """At most one computed-field condition is supported per request -
@@ -75,7 +75,7 @@ class SearchPipeline:
         return self._computed_by_name[field_name], condition
 
     def _compile(
-        self, filter_node: FilterNode | None, *, org_id: int, retention_days: int
+        self, filter_node: FilterNode | None, *, scope: BaseScopeArgs
     ) -> tuple[dict, ComputedField | None, Any]:
         if filter_node is not None:
             validate_filter_node(self._catalog, filter_node)
@@ -83,9 +83,7 @@ class SearchPipeline:
         remainder_node, conditions = split_computed_leaves(filter_node, computed=self._computed)
         computed_field, condition = self._resolve_condition(conditions)
 
-        compiled = self._compiler.compile(
-            remainder_node, org_id=org_id, retention_days=retention_days
-        )
+        compiled = self._compiler.compile(remainder_node, scope=scope)
         return compiled, computed_field, condition
 
     async def search(
@@ -94,15 +92,12 @@ class SearchPipeline:
         filter_node: FilterNode | None,
         match_scope,
         *,
-        org_id: int,
-        retention_days: int,
+        scope: BaseScopeArgs,
         cursor: str | None,
         size: int,
     ) -> tuple[list[BaseAuditEvent], str | None, bool]:
-        compiled, computed_field, condition = self._compile(
-            filter_node, org_id=org_id, retention_days=retention_days
-        )
-        query_builder = self._query_builder(org_id=org_id, retention_days=retention_days)
+        compiled, computed_field, condition = self._compile(filter_node, scope=scope)
+        query_builder = self._query_builder(scope)
 
         if condition is None:
             events, next_cursor = await repository.query(compiled, cursor=cursor, size=size)
@@ -129,13 +124,10 @@ class SearchPipeline:
         filter_node: FilterNode | None,
         match_scope,
         *,
-        org_id: int,
-        retention_days: int,
+        scope: BaseScopeArgs,
     ) -> AsyncIterator[list[BaseAuditEvent]]:
-        compiled, computed_field, condition = self._compile(
-            filter_node, org_id=org_id, retention_days=retention_days
-        )
-        query_builder = self._query_builder(org_id=org_id, retention_days=retention_days)
+        compiled, computed_field, condition = self._compile(filter_node, scope=scope)
+        query_builder = self._query_builder(scope)
 
         if condition is None:
             page_source = self._scan_all(repository, compiled)
