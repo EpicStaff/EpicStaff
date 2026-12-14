@@ -5,8 +5,9 @@ from app.domains.sessions.fields import SESSIONS_FIELDS
 from app.filtering.ast import FilterParseError, FilterValidationError, validate_filter_node
 from app.filtering.computed import split_computed_leaves
 from app.filtering.query_language import ast_to_query_text, parse_query
-from app.domains.base import DEFAULT_SCOPING
+from app.domains.base import DEFAULT_SCOPING, BaseScopeArgs
 from app.repositories.compiler import QueryCompiler
+from tests._auth import DEFAULT_CLAIMS
 
 QUERIES = {
     'status in ["error", "warning"] or tool in ["Web_Search_Tool", "Notification_Tool"]': {
@@ -104,7 +105,7 @@ def test_builder_only_ops_print_as_query_text(node, expected_text):
 
 def _compiled_leaf(node) -> dict:
     compiler = QueryCompiler(SESSIONS_FIELDS, DEFAULT_SCOPING)
-    return compiler.compile(node, org_id=1, retention_days=0)["bool"]["filter"][0]
+    return compiler.compile(node, scope=BaseScopeArgs.from_claims(DEFAULT_CLAIMS))["bool"]["filter"][0]
 
 
 @pytest.mark.parametrize(

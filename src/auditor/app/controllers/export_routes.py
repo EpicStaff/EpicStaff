@@ -3,7 +3,7 @@ import uuid
 
 from app.core import settings
 from app.core.security import require_audit_action
-from app.domains.base import AuditDomain
+from app.domains.base import AuditDomain, BaseScopeArgs
 from app.services.export_job_service import ExportJobFailedError, ExportJobService, JobStatus
 from app.services.export_write_service import ExportWriteService
 from app.services.search_pipeline import SearchPipeline
@@ -41,15 +41,30 @@ def _resolve_export_file_path(job_id: str, fmt: str) -> pathlib.Path:
     return path
 
 
+def _predates_organization(job: dict, claims: dict) -> bool:
+    """Whether the job was created before the token's organization was.
+
+    Such a job belongs to a deleted organization that had the same id (and a user
+    that had the same id), so its file holds that organization's events. A
+    `created_at` that is not a number counts as predating: the job hash is
+    writable by anything on sandbox-network, so it fails closed.
+    """
+    try:
+        job_created_at = float(job.get("created_at"))
+    except (TypeError, ValueError):
+        return True
+    return job_created_at < BaseScopeArgs.from_claims(claims).org_created_at
+
+
 async def _get_owned_job(
     job_service: ExportJobService, job_id: str, claims: dict, domain_name: str
 ) -> dict:
     """Fetch a job and enforce ownership. 404 either way (missing, not yours,
-    not your org, or not this domain's) so a non-owner can't distinguish the
-    cases. Org is checked alongside user_id, not instead of it: a user in
-    multiple orgs could otherwise lose AUDIT:export in org A and still reach
-    an org-A job via a token minted for org B. Domain is checked so a job
-    created under one audit domain can't be downloaded/deleted through
+    not your org, created before your org, or not this domain's) so a non-owner
+    can't distinguish the cases. Org is checked alongside user_id, not instead
+    of it: a user in multiple orgs could otherwise lose AUDIT:export in org A
+    and still reach an org-A job via a token minted for org B. Domain is checked
+    so a job created under one audit domain can't be downloaded/deleted through
     another domain's export routes even if a job_id ever collided."""
     job = await job_service.get_job(job_id)
     if (
@@ -57,6 +72,7 @@ async def _get_owned_job(
         or str(job.get("user_id")) != str(claims["user_id"])
         or str(job.get("org_id")) != str(claims["org_id"])
         or job.get("domain") != domain_name
+        or _predates_organization(job, claims)
     ):
         raise HTTPException(404, "Export job not found")
     return job
@@ -92,7 +108,7 @@ def build_export_router(domain: AuditDomain) -> APIRouter:
             ExportWriteService.run_export,
             job_id,
             body,
-            claims,
+            BaseScopeArgs.from_claims(claims),
             pipeline,
             repository,
             job_service,
@@ -126,7 +142,11 @@ def build_export_router(domain: AuditDomain) -> APIRouter:
     ) -> list[ExportJobSummary]:
         job_service = request.app.state.export_job_service
         jobs = await job_service.get_jobs_by_user(domain.name, claims["org_id"], claims["user_id"])
-        return [ExportJobSummary.model_validate(job) for job in jobs]
+        return [
+            ExportJobSummary.model_validate(job)
+            for job in jobs
+            if not _predates_organization(job, claims)
+        ]
 
     @router.delete(f"/api/audit/{domain.name}/export/{{job_id}}")
     async def delete_export(
