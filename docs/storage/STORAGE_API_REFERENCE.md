@@ -20,14 +20,17 @@ Access is gated by the caller's **FILES** permission in the active org:
 
 | Permission | Endpoints |
 |---|---|
-| `READ` | list, tree, search, info, download, usage, graph-files, upload-limits, add-to-graph, remove-from-graph |
-| `EXPORT` | download-zip |
-| `CREATE` | upload (replacing an existing file also needs `UPDATE`), mkdir |
+| `READ` | list, tree, search, info, preview, files, usage, graph-files, upload-limits, add-to-graph, remove-from-graph, recycle-bin, recycle-bin/{id}/contents |
+| `EXPORT` | download, download-zip |
+| `CREATE` | upload (replacing an existing file also needs `UPDATE`), mkdir, recycle-bin/restore |
 | `UPDATE` | rename, move, copy |
 | `DELETE` | delete |
 
 Linking files to a flow edits the flow, so `add-to-graph` and `remove-from-graph` also need
 **FLOWS** `UPDATE`, and `graph-files` also needs **FLOWS** `READ`.
+
+`recycle-bin/purge` deletes for good, so only a superadmin may call it, and only from a
+signed-in session: every API key gets `403`.
 
 A caller lacking the required permission gets `403`. Built-in role grants:
 Org Admin = C R U D E; Member = C R U E; Viewer = R.
@@ -836,7 +839,7 @@ These archive formats are rejected on upload.
 
 These formats are accepted and automatically extracted into a subfolder named after the archive stem.
 
-`.zip`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`
+`.zip`, `.tar`, `.tgz`, `.taz`, `.tar.gz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.xz`, `.txz`
 
 ---
 
