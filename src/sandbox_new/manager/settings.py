@@ -5,6 +5,9 @@ storage admin credentials, intake caps), which is why they live here and not in
 ``common.settings``. A missing or invalid one refuses the manager's startup at import.
 """
 
+import re
+from datetime import time
+
 from common.settings import *
 from common.settings import BASE_DIR, VENVS_DIR, env
 from src.shared.redis_keys import crew_code_result_channel
@@ -12,6 +15,7 @@ from src.shared.redis_keys import crew_code_result_channel
 DEBUG = env.bool("SANDBOX_DEBUG", False)
 
 VENV_STAGING_DIR = VENVS_DIR / "builds"
+
 
 # Local shared packages the execution wrapper imports unconditionally (dotdict,
 # epicstaff_secrets) plus the shared tool helpers (epicstaff_common). They are NOT
@@ -89,3 +93,21 @@ SECRETS_TRANSPORT_PREVIOUS_KEYS = [
 # HKDF info the transport key is derived with: a wire contract with django_app, the producer.
 # Read from the environment, which compose shares with every service.
 SECRETS_TRANSPORT_HKDF_INFO = env.str("SECRETS_TRANSPORT_HKDF_INFO")
+
+# Whether the manager checks venvs for newer library versions at all, for the whole
+# installation. Off: no check runs and no new updates are found.
+VENV_UPDATE_CHECK_ENABLED = env.bool("SANDBOX_VENV_UPDATE_CHECK_ENABLED")
+
+# The check for newer venv library versions runs every this many days, at this time of
+# day in UTC, and once when the manager starts (see VenvUpdateChecker).
+VENV_UPDATE_CHECK_EVERY_DAYS = env.int("SANDBOX_VENV_UPDATE_CHECK_EVERY_DAYS")
+if VENV_UPDATE_CHECK_EVERY_DAYS is None or VENV_UPDATE_CHECK_EVERY_DAYS < 1:
+    raise ValueError("SANDBOX_VENV_UPDATE_CHECK_EVERY_DAYS must be at least 1.")
+
+_update_check_time = env.str("SANDBOX_VENV_UPDATE_CHECK_TIME")
+_time_of_day = re.fullmatch(r"([01][0-9]|2[0-3]):([0-5][0-9])", _update_check_time or "")
+if _time_of_day is None:
+    raise ValueError(
+        f"SANDBOX_VENV_UPDATE_CHECK_TIME must be a time of day as HH:MM, not {_update_check_time!r}."
+    )
+VENV_UPDATE_CHECK_TIME = time(int(_time_of_day[1]), int(_time_of_day[2]))

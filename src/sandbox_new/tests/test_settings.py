@@ -116,6 +116,10 @@ def test_the_max_result_size_is_read_as_a_byte_size(reload_settings_with_env):
         ("manager", "SANDBOX_HOLD_TIMEOUT", "0s"),
         ("manager", "SANDBOX_MAX_ACCEPTED_EXECUTIONS", "0"),
         ("manager", "SANDBOX_MAX_HELD_EXECUTIONS", "0"),
+        ("manager", "SANDBOX_VENV_UPDATE_CHECK_EVERY_DAYS", "0"),
+        ("manager", "SANDBOX_VENV_UPDATE_CHECK_TIME", "25:00"),
+        ("manager", "SANDBOX_VENV_UPDATE_CHECK_TIME", "noon"),
+        ("manager", "SANDBOX_VENV_UPDATE_CHECK_TIME", "12:00:30"),
         ("worker", "SANDBOX_MIN_CONCURRENT_EXECUTIONS", "-1"),
         ("worker", "SANDBOX_MAX_CONCURRENT_EXECUTIONS", "0"),
         ("worker", "SANDBOX_CPU_ADMIT_THRESHOLD", "0"),
@@ -254,3 +258,30 @@ def test_a_short_transport_key_is_accepted(reload_settings_with_env):
     reloaded = reload_settings_with_env("manager", SECRETS_TRANSPORT_KEY="short")
 
     assert reloaded.SECRETS_TRANSPORT_KEY == "short"
+
+
+def test_the_update_check_schedule_is_read_from_the_environment(reload_settings_with_env):
+    from datetime import time
+
+    manager = reload_settings_with_env(
+        "manager",
+        SANDBOX_VENV_UPDATE_CHECK_EVERY_DAYS="3",
+        SANDBOX_VENV_UPDATE_CHECK_TIME="15:00",
+    )
+
+    assert manager.VENV_UPDATE_CHECK_EVERY_DAYS == 3
+    assert manager.VENV_UPDATE_CHECK_TIME == time(15, 0)
+
+
+@pytest.mark.parametrize(("value", "enabled"), [("true", True), ("false", False)])
+def test_the_update_check_is_switched_for_the_whole_installation(
+    reload_settings_with_env, value, enabled
+):
+    manager = reload_settings_with_env("manager", SANDBOX_VENV_UPDATE_CHECK_ENABLED=value)
+
+    assert manager.VENV_UPDATE_CHECK_ENABLED is enabled
+
+
+def test_a_malformed_update_check_switch_refuses_the_managers_startup(reload_settings_with_env):
+    with pytest.raises(ValueError, match="SANDBOX_VENV_UPDATE_CHECK_ENABLED"):
+        reload_settings_with_env("manager", SANDBOX_VENV_UPDATE_CHECK_ENABLED="maybe")
