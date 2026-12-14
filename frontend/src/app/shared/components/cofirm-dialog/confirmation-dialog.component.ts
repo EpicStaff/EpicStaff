@@ -22,6 +22,8 @@ let nextVerificationInputId = 0;
 export interface ConfirmationBreakdownItem {
     label: string;
     count: number;
+    /** Shown in place of the count when given, e.g. a version change; the count still adds to the total. */
+    value?: string;
 }
 
 export interface ConfirmationBreakdown {
