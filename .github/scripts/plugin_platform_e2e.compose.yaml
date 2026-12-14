@@ -1,8 +1,10 @@
 # For .github/scripts/plugin_platform_e2e.sh only, on top of src/docker-compose.yaml. That file
-# declares four volumes external: on a developer's machine they hold EpicStaff's own database,
-# media, sandbox environments and audit index. Here they become volumes of the run's own Compose
-# project, created empty and removed by its `down -v`, so a run never mounts or writes a
-# developer's data, and needs none of them to exist on a CI runner.
+# declares five volumes external. Here they become volumes of the run's own Compose project,
+# created empty and removed by its `down -v`, so a run needs none of them to exist on a CI
+# runner. Only rustfs_data gets a name of its own: the other four keep the base file's fixed
+# names (crew_pgdata, media_data, sandbox_venvs, opensearch_data), so on a machine that has them
+# a run mounts them and its `down -v` deletes them. Run it only where those volumes do not
+# exist, such as CI.
 volumes:
   crew_pgdata:
     external: false
@@ -12,3 +14,6 @@ volumes:
     external: false
   opensearch_data:
     external: false
+  rustfs_data:
+    external: false
+    name: plugin_e2e_rustfs_data

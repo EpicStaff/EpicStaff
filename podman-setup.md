@@ -114,18 +114,22 @@ uses (put your `INSTANCE_PREFIX` in front of each volume name if you set one).
 **If the `crew_pgdata` volume already exists, EpicStaff was installed on this computer before.**
 That database keeps its old passwords and does not accept the new ones in your new `src/.env`.
 To keep the data, start the earlier install with its own `src/.env`. To start from zero, delete
-the old volumes (`sandbox_venvs`, `crew_pgdata`, `media_data`, `opensearch_data`) first. This
-cannot be undone.
+the old volumes (`sandbox_venvs`, `crew_pgdata`, `media_data`, `opensearch_data`, `rustfs_data`)
+first. This cannot be undone.
 
 ```bash
-for volume in sandbox_venvs crew_pgdata media_data opensearch_data; do
+for volume in sandbox_venvs crew_pgdata media_data opensearch_data rustfs_data; do
     podman volume create "$volume"
 done
 podman network inspect mcp-network >/dev/null 2>&1 || podman network create mcp-network
 ```
 
 If `up` stops because an external volume or network does not exist, the compose file has gained
-one: create it the same way.
+one: create it the same way. The exception is `rustfs_data` when
+`podman volume ls --filter name=rustfs_data` lists `src_rustfs_data` but not `rustfs_data`
+(releases up to v1.7.x): the stored files are still in that project volume, so follow the
+[upgrade step](docs/makefile_commands.md#upgrade-step-move-stored-files-to-the-external-rustfs_data)
+(with `podman` in place of `docker`), or the new volume starts empty.
 
 ## 6. Build and start
 

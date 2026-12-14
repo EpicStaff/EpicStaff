@@ -30,7 +30,7 @@ The Docker volume crew_pgdata already exists: EpicStaff was installed on this co
 A new install makes new database passwords, and that database does not accept them.
 - To keep the data, start the earlier install with its own src/.env (cd <folder>\src; docker compose up -d).
 - To start from zero, delete the old data first. This cannot be undone:
-  docker volume rm crew_pgdata sandbox_venvs media_data opensearch_data
+  docker volume rm crew_pgdata sandbox_venvs media_data opensearch_data rustfs_data
 '@
     }
 
@@ -42,7 +42,7 @@ A new install makes new database passwords, and that database does not accept th
                 sh -c "pip install -q --root-user-action=ignore --disable-pip-version-check pyyaml==6.0.3 && python scripts/envtool.py --setup --dev"
         }
 
-        foreach ($volume in 'sandbox_venvs', 'crew_pgdata', 'media_data', 'opensearch_data') {
+        foreach ($volume in 'sandbox_venvs', 'crew_pgdata', 'media_data', 'opensearch_data', 'rustfs_data') {
             Invoke-Checked { docker volume create $volume | Out-Null }
         }
         # No stderr redirect here: Windows PowerShell 5.1 turns redirected native stderr into a terminating error.

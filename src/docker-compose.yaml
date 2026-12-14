@@ -1577,9 +1577,13 @@ volumes:
   opensearch_data:
     external: true
     name: ${INSTANCE_PREFIX?}opensearch_data
+  # The storage service's files (Storage, knowledge documents, avatars, plugin packages).
+  # crew_pgdata points at them, so they outlive a `down -v` like the database does.
+  rustfs_data:
+    external: true
+    name: ${INSTANCE_PREFIX?}rustfs_data
   redis_data: {}
   code_instances: {}
-  rustfs_data: {}
   auditor_data: {}
   chat_pgdata: {}
   plugin_spa: {}
