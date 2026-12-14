@@ -109,3 +109,23 @@ def test_to_domain_keeps_a_system_key_the_sandbox_no_longer_pins():
 
 def test_to_domain_reads_no_system_key_as_none():
     assert VenvMapper.to_domain(make_row()).system_key is None
+
+
+def test_libraries_round_trip_their_available_version():
+    libs = [
+        make_library(
+            name="pandas", specification=">=2.0", version="2.1.0", available_version="2.2.0"
+        )
+    ]
+
+    venv = VenvMapper.to_domain(make_row(libs=VenvMapper.dump_libs(libs)))
+
+    assert venv.libs[0].available_version == "2.2.0"
+
+
+def test_to_domain_reads_a_library_stored_before_available_version_as_none():
+    venv = VenvMapper.to_domain(
+        make_row(libs=[{"name": "pandas", "specification": ">=2.0", "version": "2.1.0"}])
+    )
+
+    assert venv.libs[0].available_version is None
