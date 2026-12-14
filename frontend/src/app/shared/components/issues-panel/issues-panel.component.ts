@@ -40,7 +40,7 @@ export class IssuesPanelComponent {
     protected iconFor(type: Issue['type']): string {
         if (type === 'error') return 'alert-triangle';
         if (type === 'info') return 'exclamation-circle';
-        return 'warning';
+        return 'alert-circle';
     }
 
     protected onScrollTo(issue: Issue): void {
