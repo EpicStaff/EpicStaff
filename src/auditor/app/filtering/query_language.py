@@ -43,7 +43,12 @@ Verified against the spec's own examples:
 import re
 from dataclasses import dataclass
 
-from app.filtering.ast import FREE_TEXT_FIELD, FilterNode, FilterParseError
+from app.filtering.ast import (
+    FREE_TEXT_FIELD,
+    MAX_FILTER_DEPTH,
+    FilterNode,
+    FilterParseError,
+)
 
 _TOKEN_SPEC = [
     ("WS", r"\s+"),
@@ -117,6 +122,9 @@ class _Parser:
     def __init__(self, tokens: list[Token]):
         self._tokens = tokens
         self._i = 0
+        # Open `(` and `not` around the current position. The leaf under them is one
+        # more level, so the tree stays within MAX_FILTER_DEPTH and the recursion bounded.
+        self._nesting = 0
 
     def _peek(self, offset: int = 0) -> Token:
         idx = min(self._i + offset, len(self._tokens) - 1)
@@ -149,6 +157,13 @@ class _Parser:
             tok = self._peek()
             raise FilterParseError(f"Expected {keyword!r} at position {tok.pos}, got {tok.value!r}")
 
+    def _enter_nesting(self, tok: Token) -> None:
+        if self._nesting + 1 >= MAX_FILTER_DEPTH:
+            raise FilterParseError(
+                f"Query is nested deeper than {MAX_FILTER_DEPTH} levels at position {tok.pos}"
+            )
+        self._nesting += 1
+
     def parse(self) -> FilterNode:
         node = self._or_expr()
         if self._peek().kind != "EOF":
@@ -169,18 +184,24 @@ class _Parser:
         return children[0] if len(children) == 1 else {"op": "and", "children": children}
 
     def _unary(self) -> FilterNode:
+        tok = self._peek()
         if self._match_keyword("not"):
-            return {"op": "not", "child": self._unary()}
+            self._enter_nesting(tok)
+            node = {"op": "not", "child": self._unary()}
+            self._nesting -= 1
+            return node
         return self._atom()
 
     def _atom(self) -> FilterNode:
         tok = self._peek()
         if tok.kind == "LPAREN":
+            self._enter_nesting(tok)
             self._advance()
             node = self._or_expr()
             if self._peek().kind != "RPAREN":
                 raise FilterParseError(f"Expected ')' at position {self._peek().pos}")
             self._advance()
+            self._nesting -= 1
             return node
         return self._comparison_or_free_text()
 

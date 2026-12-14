@@ -198,3 +198,103 @@ def test_client_filter_on_org_id_never_replaces_the_tokens_org_scope():
 def test_scoping_refuses_to_build_a_query_without_an_org(base_args):
     with pytest.raises(MissingScopeError):
         DEFAULT_SCOPING([], base_args)
+
+
+def _pattern(path: str, pattern: str) -> dict:
+    return {"wildcard": {path: {"value": pattern, "case_insensitive": True}}}
+
+
+@pytest.mark.parametrize(
+    ("field", "op", "value", "expected"),
+    [
+        ("name", "contains", "a*b?c\\d", _pattern("name", r"*a\*b\?c\\d*")),
+        ("name", "starts_with", "*", _pattern("name", r"\**")),
+        ("name", "ends_with", "?", _pattern("name", r"*\?")),
+        ("flow_name", "not_contains", "\\", _must_not(_pattern("flow_name", r"*\\*"))),
+        ("input.prompt", "contains", "*", _pattern("input.prompt", r"*\**")),
+        ("name", "contains", 42, _pattern("name", "*42*")),
+    ],
+    ids=[
+        "contains-every-special-character",
+        "starts-with",
+        "ends-with",
+        "not-contains-backslash",
+        "flat-object-path",
+        "non-string-value",
+    ],
+)
+def test_wildcard_characters_in_the_users_value_match_only_themselves(
+    field, op, value, expected
+):
+    """`name ~ "*"` must find the rows whose name holds a literal asterisk, not every row.
+    Keyword and flat_object fields honour backslash escapes in a wildcard pattern."""
+    assert _leaf({"field": field, "op": op, "value": value}) == expected
+
+
+def test_free_text_wildcard_characters_match_only_themselves():
+    should = _leaf({"field": "__text__", "op": "contains", "value": "*"})["bool"]["should"]
+
+    assert sorted(should, key=repr) == sorted(
+        [
+            _pattern(field, r"*\**")
+            for field in ("name", "node_type", "flow_name", "input", "output", "details")
+        ],
+        key=repr,
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "op", "value", "expected"),
+    [
+        ("error", "equals", "*", _pattern("error.raw", "?")),
+        ("error", "equals", "A*B", _pattern("error.raw", "A?B")),
+        ("error", "not_equal", "a?b", _must_not(_pattern("error.raw", "a?b"))),
+        ("error", "contains", "a\\b", _pattern("error.raw", "*a?b*")),
+        ("error", "not_contains", "*", _must_not(_pattern("error.raw", "*?*"))),
+        ("error", "starts_with", "x*", _pattern("error.raw", "x?*")),
+        ("error", "ends_with", "?x", _pattern("error.raw", "*?x")),
+    ],
+    ids=[
+        "equals-asterisk",
+        "equals-asterisk-inside",
+        "not-equal-question-mark",
+        "contains-backslash",
+        "not-contains-asterisk",
+        "starts-with",
+        "ends-with",
+    ],
+)
+def test_wildcard_characters_on_a_wildcard_subfield_match_any_one_character(
+    field, op, value, expected
+):
+    """A `wildcard`-type field (the `.raw` sub-fields) ignores backslash escapes: an escaped
+    `*` or `?` matches nothing unless the pattern also has a real wildcard, and an escaped
+    `\\` never matches. Each of them becomes a one-character wildcard instead, so the row
+    holding the literal character is still found."""
+    assert _leaf({"field": field, "op": op, "value": value}) == expected
+
+
+def test_user_actions_text_field_patterns_run_on_the_raw_subfield_with_one_character_wildcards():
+    compiler = QueryCompiler(USER_ACTIONS_FIELDS, DEFAULT_SCOPING)
+    clauses = compiler.compile(
+        {"field": "actor_email", "op": "equals", "value": "a*b\\c?d"},
+        org_id=1,
+        retention_days=0,
+    )["bool"]["filter"]
+
+    assert clauses[0] == _pattern("actor_email.raw", "a?b?c?d")
+
+
+def test_user_actions_free_text_wildcard_characters_match_any_one_character():
+    compiler = QueryCompiler(USER_ACTIONS_FIELDS, DEFAULT_SCOPING)
+    clauses = compiler.compile(
+        {"field": "__text__", "op": "contains", "value": "*"}, org_id=1, retention_days=0
+    )["bool"]["filter"]
+
+    assert sorted(clauses[0]["bool"]["should"], key=repr) == sorted(
+        [
+            _pattern(f"{field}.raw", "*?*")
+            for field in ("actor_email", "target_name", "parent_name", "previous_name")
+        ],
+        key=repr,
+    )
