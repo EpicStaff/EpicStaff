@@ -7,9 +7,12 @@ from tables.models import Session
 from tests.human_approval_helpers import (
     CHECKPOINT,
     MESSAGE,
+    OPTIONS,
     add_human_node,
     api_key_client,
+    choices_form,
     flow_with_start,
+    list_requests,
     org_client,
     pause,
     published_on,
@@ -175,6 +178,36 @@ def test_pause_edge_cases(
     assert len(_approval_requests(session)) == expected_requests
     session.refresh_from_db()
     assert session.status == expected_session_status
+
+
+@pytest.mark.django_db
+def test_an_open_request_keeps_the_form_the_node_had_at_the_pause(
+    system_client, acme, admin_acme, member_only, redis_client_mock
+):
+    from tables.models import HumanApprovalNode
+
+    graph, _ = flow_with_start(acme, "Refunds")
+    node = add_human_node(
+        org_client(admin_acme, acme),
+        graph,
+        approver_user_ids=[member_only.id],
+        **choices_form(allow_multiple=True),
+    )
+    session = running_session(graph)
+    assert pause(system_client, session.id, node["id"]).status_code == status.HTTP_201_CREATED
+
+    # The node is edited while the request is open.
+    HumanApprovalNode.objects.filter(pk=node["id"]).update(
+        response_type="text", choices=[], allow_multiple_choices=False
+    )
+
+    (row,) = list_requests(org_client(member_only, acme)).data["results"]
+    assert row["session_id"] == session.id
+    assert (row["response_type"], row["choices"], row["allow_multiple_choices"]) == (
+        "choices",
+        OPTIONS,
+        True,
+    )
 
 
 @pytest.fixture

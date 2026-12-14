@@ -41,8 +41,20 @@ class ApprovalRequestQuerySet(models.QuerySet):
         )
 
 
+class ApprovalResponseType(models.TextChoices):
+    """The form an approver answers a Human approval node with."""
+
+    BOOLEAN = "boolean"
+    CHOICES = "choices"
+    TEXT = "text"
+
+
 class ApprovalRequest(models.Model):
-    """One visit of a session to a Human approval node, and its outcome."""
+    """One visit of a session to a Human approval node, and its outcome.
+
+    The node's form (`response_type`, `choices`, `allow_multiple_choices`) is copied at the
+    pause, so an edit of the node does not change what an open request asks for.
+    """
 
     objects = ApprovalRequestQuerySet.as_manager()
 
@@ -50,11 +62,12 @@ class ApprovalRequest(models.Model):
         PENDING = "pending"
         APPROVED = "approved"
         REJECTED = "rejected"
+        ANSWERED = "answered"
         TIMED_OUT = "timed_out"
         CANCELLED = "cancelled"
 
     # Decided outcomes that send the session back to crew; a cancelled request never does.
-    RESUMABLE_STATUSES = (Status.APPROVED, Status.REJECTED, Status.TIMED_OUT)
+    RESUMABLE_STATUSES = (Status.APPROVED, Status.REJECTED, Status.ANSWERED, Status.TIMED_OUT)
 
     session = models.ForeignKey(
         "Session", on_delete=models.CASCADE, related_name="approval_requests"
@@ -71,6 +84,11 @@ class ApprovalRequest(models.Model):
     runtime_node_name = models.CharField(max_length=255)
     status = models.CharField(max_length=32, choices=Status.choices, default=Status.PENDING)
     message = models.TextField()
+    response_type = models.CharField(
+        max_length=16, choices=ApprovalResponseType.choices, default=ApprovalResponseType.BOOLEAN
+    )
+    choices = models.JSONField(default=list)
+    allow_multiple_choices = models.BooleanField(default=False)
     decision = models.JSONField(null=True, default=None)
     decided_by_user = models.ForeignKey(
         "tables.User",

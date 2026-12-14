@@ -25,6 +25,7 @@ export const DEFAULT_FILE_EXTRACTOR_NODE_PORTS: BasePort[] = [
             'key-value-out',
             'human-approval-approved',
             'human-approval-rejected',
+            'human-approval-answered',
             'human-approval-timeout',
         ],
         position: 'left',

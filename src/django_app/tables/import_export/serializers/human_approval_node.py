@@ -2,6 +2,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import ErrorDetail, ValidationError
 
 from tables.models import Graph, HumanApprovalNode
+from tables.serializers.utils.list_fields import StrippedStringListField
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 
 APPROVER_MEMBER_EMAILS_FIELD = "approver_member_emails"
@@ -36,6 +37,7 @@ class HumanApprovalNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serializer
     node_type = serializers.CharField(required=False)
     graph = serializers.PrimaryKeyRelatedField(queryset=Graph.objects.all(), write_only=True)
     approver_member_emails = serializers.SerializerMethodField()
+    choices = StrippedStringListField(default=list)
 
     class Meta:
         model = HumanApprovalNode

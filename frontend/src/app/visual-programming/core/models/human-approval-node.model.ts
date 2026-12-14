@@ -3,6 +3,16 @@ import { AuthorshipFields } from '@shared/models';
 import { NodeIdentityDto } from './node-identity.model';
 import { NumberedNodeDto } from './numbered-node-dto.model';
 
+/** The form approvers answer in: Approve / Reject, one or several of the author's options, or free text. */
+export type HumanApprovalResponseType = 'boolean' | 'choices' | 'text';
+
+/** The names the panel's Form select shows, in its order. */
+export const HUMAN_APPROVAL_FORM_LABELS: Readonly<Record<HumanApprovalResponseType, string>> = {
+    boolean: 'Boolean',
+    choices: 'Choices',
+    text: 'Text',
+};
+
 /**
  * What the node's panel edits. The routes are not here: they live only in the canvas connections of the
  * node's outcome ports and are read from there on save (see `human-approval-routes.util.ts`).
@@ -13,12 +23,25 @@ export interface HumanApprovalNodeData {
     approver_user_ids: number[];
     /** Display only, never saved: the listed members' names, so a reader without the member list sees them. */
     approvers: ListedApprover[];
+    response_type: HumanApprovalResponseType;
+    /** The Choices options in the author's order; `[]` for the other forms. */
+    choices: string[];
+    /** Choices only; `false` for the other forms. */
+    allow_multiple_choices: boolean;
     timeout_enabled: boolean;
     timeout_seconds: number | null;
 }
 
+/** Optional in a DTO: a version saved before the forms existed has none. */
+type HumanApprovalFormField = 'response_type' | 'choices' | 'allow_multiple_choices';
+
 export interface GetHumanApprovalNodeRequest
-    extends Omit<HumanApprovalNodeData, 'approvers'>, AuthorshipFields, NodeIdentityDto, NumberedNodeDto {
+    extends
+        Omit<HumanApprovalNodeData, 'approvers' | HumanApprovalFormField>,
+        Partial<Pick<HumanApprovalNodeData, HumanApprovalFormField>>,
+        AuthorshipFields,
+        NodeIdentityDto,
+        NumberedNodeDto {
     /** Read-only: the listed members that are still active, sorted by id. Writes send `approver_user_ids`. */
     approvers?: ListedApprover[];
     id: number;
@@ -30,6 +53,7 @@ export interface GetHumanApprovalNodeRequest
     metadata: Record<string, unknown>;
     approved_next_node_id: number | null;
     rejected_next_node_id: number | null;
+    answered_next_node_id?: number | null;
     timeout_next_node_id: number | null;
 }
 

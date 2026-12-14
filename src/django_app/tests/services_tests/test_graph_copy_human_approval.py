@@ -16,7 +16,10 @@ from tables.models import Graph, GraphVersion, HumanApprovalNode
 from tables.services.copy_services.graph_copy_service import GraphCopyService
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.human_approval_helpers import (
+    OPTIONS,
+    TEXT_FORM,
     add_human_node,
+    choices_form,
     flow_with_start,
     human_node_payload,
     org_client,
@@ -54,6 +57,88 @@ def test_copy_points_the_routes_at_the_copied_nodes(acme, admin_acme, member_onl
         {pay_out.id, tell_customer.id}
     )
     assert copied_human_node["approver_user_ids"] == [member_only.id]
+
+
+FORM_FIELDS = ("response_type", "choices", "allow_multiple_choices", "answered_next_node_id")
+
+
+def _form_of(node: dict) -> dict:
+    return {field: node.get(field) for field in FORM_FIELDS}
+
+
+def _python_node_id(editor, flow: Graph, name: str) -> int:
+    return next(
+        node["id"]
+        for node in editor.get(f"/api/graphs/{flow.id}/").data["python_node_list"]
+        if node["node_name"] == name
+    )
+
+
+@pytest.fixture
+def choices_flow(acme, admin_acme, member_only) -> Graph:
+    """A flow whose Choices node allows several answers and routes Answered to "Pay out"."""
+    flow, _ = flow_with_start(acme, "Refunds")
+    pay_out = python_node(flow, "Pay out", 1)
+    add_human_node(
+        org_client(admin_acme, acme),
+        flow,
+        approver_user_ids=[member_only.id],
+        **choices_form(allow_multiple=True),
+        answered_next_node_id=pay_out.id,
+    )
+    return flow
+
+
+@pytest.mark.django_db
+def test_copy_keeps_the_choices_form_and_points_answered_at_the_copied_node(
+    acme, admin_acme, choices_flow
+):
+    editor = org_client(admin_acme, acme)
+
+    copy = GraphCopyService().copy(choices_flow, org_id=acme.id)
+
+    (copied_node,) = stored_human_nodes(editor, copy)
+    copied_pay_out = _python_node_id(editor, copy, "Pay out")
+    assert _form_of(copied_node) == {
+        "response_type": "choices",
+        "choices": OPTIONS,
+        "allow_multiple_choices": True,
+        "answered_next_node_id": copied_pay_out,
+    }
+    assert copied_pay_out != _python_node_id(editor, choices_flow, "Pay out")
+
+
+@pytest.mark.django_db
+def test_restoring_a_version_brings_back_the_choices_form(acme, admin_acme, choices_flow):
+    editor = org_client(admin_acme, acme)
+    version = GraphVersioningService().save_version(graph=choices_flow, name="v1")
+    (node,) = stored_human_nodes(editor, choices_flow)
+    response = save_flow(
+        editor,
+        choices_flow,
+        human_approval_node_list=[
+            human_node_payload(
+                choices_flow,
+                id=node["id"],
+                node_name=node["node_name"],
+                approver_user_ids=node["approver_user_ids"],
+                **TEXT_FORM,
+            )
+        ],
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert stored_human_nodes(editor, choices_flow)[0].get("response_type") == "text"
+
+    response = _restore(editor, version)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (restored,) = stored_human_nodes(editor, choices_flow)
+    assert _form_of(restored) == {
+        "response_type": "choices",
+        "choices": OPTIONS,
+        "allow_multiple_choices": True,
+        "answered_next_node_id": _python_node_id(editor, choices_flow, "Pay out"),
+    }
 
 
 # --- Version restore: bringing other approvers back needs FLOWS:USE -----------------------

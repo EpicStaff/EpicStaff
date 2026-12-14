@@ -12,7 +12,7 @@ import {
     getCollisionBounds,
     hasCollision,
 } from '../../core/helpers/node-placement.utils';
-import { CDT_ROW_HEIGHT, DT_ROW_HEIGHT } from '../../core/helpers/node-size.util';
+import { CDT_ROW_HEIGHT, DT_ROW_HEIGHT, HUMAN_APPROVAL_OUTPUT_PITCH } from '../../core/helpers/node-size.util';
 import { ConnectionModel } from '../../core/models/connection.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
 import { FlowModel } from '../../core/models/flow.model';
@@ -124,14 +124,14 @@ export function buildUnionFlowModel(diff: FlowDiff, createId: () => string = gen
             backendId: null,
             data: withTableReferences(base, ownIds),
             ports,
-            size: { ...base.size, height: base.size.height + extraRows * tableRowHeight(base.type) },
+            size: { ...base.size, height: base.size.height + extraRows * routeRowHeight(base.type) },
         } as NodeModel;
     };
 
     const boundsOf = (node: NodeModel): CollisionBounds => {
         const bounds = getCollisionBounds(node);
         const extraRows = extraRowsByUnionId.get(node.id) ?? 0;
-        return { ...bounds, height: bounds.height + extraRows * tableRowHeight(node.type) };
+        return { ...bounds, height: bounds.height + extraRows * routeRowHeight(node.type) };
     };
 
     const placedNodes: NodeModel[] = diff.nodes.filter((entry) => entry.versionNode).map(unionNodeOf);
@@ -199,8 +199,9 @@ export function buildUnionFlowModel(diff: FlowDiff, createId: () => string = gen
 }
 
 /**
- * The ports of the shown side first, then the ones only the other side has. Only decision tables can
- * differ (their output ports come from their groups); `otherSideOnlyRoutePortIds` are the route ports
+ * The ports of the shown side first, then the ones only the other side has. Only decision tables (their
+ * output ports come from their groups) and Human approval nodes (from their form and timeout) can
+ * differ; `otherSideOnlyRoutePortIds` are the route ports
  * only the other side has, one extra row each. `shownSideOnlyPortIds` are the shown side's ports the
  * other side lacks. Both are empty for a node on one side only.
  */
@@ -275,9 +276,10 @@ function routePortIdsWithRow(unionId: string, node: NodeModel): ReadonlySet<stri
     );
 }
 
-function tableRowHeight(type: NodeType): number {
+function routeRowHeight(type: NodeType): number {
     if (type === NodeType.TABLE) return DT_ROW_HEIGHT;
     if (type === NodeType.CLASSIFICATION_TABLE) return CDT_ROW_HEIGHT;
+    if (type === NodeType.HUMAN_APPROVAL) return HUMAN_APPROVAL_OUTPUT_PITCH;
     return 0;
 }
 

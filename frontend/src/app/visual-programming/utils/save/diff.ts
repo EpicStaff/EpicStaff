@@ -321,6 +321,9 @@ function toHumanApprovalComparable(node: HumanApprovalNodeModel, flow: FlowModel
         output_variable_path: node.output_variable_path || null,
         message: node.data.message,
         approver_user_ids: node.data.approver_user_ids,
+        response_type: node.data.response_type,
+        choices: node.data.choices,
+        allow_multiple_choices: node.data.allow_multiple_choices,
         timeout_enabled: node.data.timeout_enabled,
         timeout_seconds: node.data.timeout_seconds,
         routes: humanApprovalRouteTargets(node, flow.connections).map(({ route, targetNodeId }) => ({

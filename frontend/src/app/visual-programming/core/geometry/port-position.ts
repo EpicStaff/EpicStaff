@@ -10,7 +10,7 @@ import {
 } from '../helpers/node-size.util';
 import { NodeModel } from '../models/node.model';
 import { ViewPort } from '../models/port.model';
-import { HUMAN_APPROVAL_ROUTES } from '../rules/human-approval-ports/human-approval-ports';
+import { humanApprovalRoutesFor } from '../rules/human-approval-ports/human-approval-ports';
 
 const PORT_ELEMENT_RADIUS = 7;
 const DEFAULT_NODE_PORT_INSET = 2;
@@ -38,10 +38,11 @@ export function getPortPosition(node: NodeModel, port: ViewPort | undefined): IP
                 rowIndex !== null ? { x: rowX, y: getRowPortCenterY(node, rowIndex) } : { x: rowX, y: y + height / 2 };
         }
     } else if (node.type === NodeType.HUMAN_APPROVAL && port?.port_type === 'output') {
-        const routeIndex = Math.max(
-            0,
-            HUMAN_APPROVAL_ROUTES.findIndex((route) => route.role === port.role)
-        );
+        // The CSS places outputs by their index among the node's ports; the loader's nodes have no ports yet.
+        const outputRoles = node.ports
+            ? node.ports.filter((nodePort) => nodePort.port_type === 'output').map((nodePort) => nodePort.role)
+            : humanApprovalRoutesFor(node.data).map((route) => route.role);
+        const routeIndex = Math.max(0, outputRoles.indexOf(port.role));
         result = {
             x: x + width + DEFAULT_NODE_PORT_OFFSET,
             y: y + HUMAN_APPROVAL_FIRST_OUTPUT_OFFSET + HUMAN_APPROVAL_OUTPUT_PITCH * routeIndex,

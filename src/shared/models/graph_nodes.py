@@ -300,9 +300,13 @@ class HumanApprovalNodeData(BaseModel):
     input_map: dict[str, Any]
     output_variable_path: str | None = None
     message: str
+    response_type: Literal["boolean", "choices", "text"] = "boolean"
+    choices: list[str] = []
+    allow_multiple_choices: bool = False
     timeout_enabled: bool = False
     approved_next_node: str | None = None
     rejected_next_node: str | None = None
+    answered_next_node: str | None = None
     timeout_next_node: str | None = None
 
     model_config = ConfigDict(from_attributes=True)

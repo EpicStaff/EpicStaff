@@ -1,4 +1,9 @@
-from .approval_models import ApprovalRecipient, ApprovalRequest, SessionCheckpoint
+from .approval_models import (
+    ApprovalRecipient,
+    ApprovalRequest,
+    ApprovalResponseType,
+    SessionCheckpoint,
+)
 from .audit_filter_preset_models import AuditFilterPreset
 from .base_models import (
     AbstractDefaultFillableModel,
@@ -160,6 +165,7 @@ __all__ = [
     "AgentTag",
     "ApprovalRecipient",
     "ApprovalRequest",
+    "ApprovalResponseType",
     "AudioFormatChoices",
     "AudioTranscriptionNode",
     "AuditFilterPreset",

@@ -29,9 +29,11 @@ from tables.services.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJo
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.human_approval_helpers import (
+    OPTIONS,
     add_human_node,
     add_member,
     api_key_client,
+    choices_form,
     connect,
     flow_with_start,
     human_node_payload,
@@ -93,6 +95,43 @@ def test_import_keeps_the_approvers_who_are_members_of_the_target_org(
     assert node["approver_user_ids"] == [in_both_orgs.id]
     assert node["approved_next_node_id"] == imported_nodes["Pay out"]
     assert node["rejected_next_node_id"] == imported_nodes["Tell the customer"]
+
+
+@pytest.mark.django_db
+def test_import_keeps_the_choices_form_and_points_answered_at_the_imported_node(
+    acme, admin_acme, member_only
+):
+    source, _ = flow_with_start(acme, "Refunds")
+    pay_out = python_node(source, "Pay out", 1)
+    add_human_node(
+        org_client(admin_acme, acme),
+        source,
+        approver_user_ids=[member_only.id],
+        **choices_form(allow_multiple=True),
+        answered_next_node_id=pay_out.id,
+    )
+    editor = org_client(admin_acme, acme)
+
+    response = _import(editor, _export(source))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    imported = Graph.objects.exclude(pk=source.pk).get(name__startswith="Refunds")
+    imported_pay_out = next(
+        node["id"]
+        for node in editor.get(f"/api/graphs/{imported.id}/").data["python_node_list"]
+        if node["node_name"] == "Pay out"
+    )
+    (node,) = stored_human_nodes(editor, imported)
+    assert {
+        field: node.get(field)
+        for field in ("response_type", "choices", "allow_multiple_choices", "answered_next_node_id")
+    } == {
+        "response_type": "choices",
+        "choices": OPTIONS,
+        "allow_multiple_choices": True,
+        "answered_next_node_id": imported_pay_out,
+    }
+    assert imported_pay_out != pay_out.id
 
 
 # --- Bringing approvers in needs FLOWS:USE --------------------------------------------------
@@ -425,38 +464,46 @@ def test_an_import_job_replacing_a_flow_with_waiting_sessions_fails_and_writes_n
     assert _statuses(sessions) == ["wait_for_user"]
 
 
-# --- A file whose approver emails are not strings ------------------------------------------
+# --- A file whose approver emails or options are not strings -------------------------------
 
 
-def _flow_file_with_approver_emails(source, node, target, emails):
+def _flow_file_with(source, node, target, fields):
     export_data = _export(source)
     (flow,) = export_data[EntityType.GRAPH]
     for entry in flow["nodes"]:
         if entry.get("node_type") == EntityType.HUMAN_APPROVAL_NODE:
-            entry["approver_member_emails"] = emails
+            entry.update(fields)
     return lambda client: _import(client, export_data)
 
 
-def _pasted_file_with_approver_emails(source, node, target, emails):
+def _pasted_file_with(source, node, target, fields):
     export_data = _partial_export(source, node)
     for entry in export_data[EntityType.HUMAN_APPROVAL_NODE]:
-        entry["approver_member_emails"] = emails
+        entry.update(fields)
     return lambda client: _partial_import(client, target, export_data)
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("emails", [[None], [123]], ids=["null", "number"])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"approver_member_emails": [None]}, id="null-email"),
+        pytest.param({"approver_member_emails": [123]}, id="number-email"),
+        pytest.param({"response_type": "choices", "choices": "x"}, id="options-not-a-list"),
+        pytest.param({"response_type": "choices", "choices": [1, 2]}, id="number-options"),
+    ],
+)
 @pytest.mark.parametrize(
     "prepare",
     [
-        pytest.param(_flow_file_with_approver_emails, id="flow-import"),
-        pytest.param(_pasted_file_with_approver_emails, id="paste"),
+        pytest.param(_flow_file_with, id="flow-import"),
+        pytest.param(_pasted_file_with, id="paste"),
     ],
 )
-def test_approver_emails_that_are_not_strings_are_refused_as_a_bad_file(
-    acme, source_with_approvers, paste_target, importer_with_use, prepare, emails
+def test_approver_emails_or_options_that_are_not_strings_are_refused_as_a_bad_file(
+    acme, source_with_approvers, paste_target, importer_with_use, prepare, fields
 ):
-    send = prepare(*source_with_approvers, paste_target, emails)
+    send = prepare(*source_with_approvers, paste_target, fields)
     before = _row_counts()
 
     response = send(org_client(importer_with_use, acme))

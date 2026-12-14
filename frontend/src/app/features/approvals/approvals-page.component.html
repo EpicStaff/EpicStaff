@@ -43,28 +43,85 @@
                             <p class="request__meta text-body-small">
                                 Waiting since {{ row.request.created_at | date: DATE_TIME_FORMAT_24H }}
                             </p>
-                            <app-textarea
-                                class="request__comment"
-                                label="Comment"
-                                [rows]="2"
-                                [formControl]="row.comment"
-                            />
-                            <div class="request__actions">
-                                <app-button
-                                    type="primary"
-                                    [ariaDisabled]="isDeciding(row.request.id)"
-                                    (click)="decide(row, 'approved')"
-                                    >Approve</app-button
-                                >
-                                <app-button
-                                    type="outline-danger"
-                                    [ariaDisabled]="isDeciding(row.request.id)"
-                                    (click)="decide(row, 'rejected')"
-                                    >Reject</app-button
-                                >
-                            </div>
+                            @switch (row.request.response_type) {
+                                @case ('boolean') {
+                                    <app-textarea
+                                        class="request__comment"
+                                        label="Comment"
+                                        [rows]="2"
+                                        [formControl]="row.comment"
+                                    />
+                                    <div class="request__actions">
+                                        <app-button
+                                            type="primary"
+                                            [ariaDisabled]="isDeciding(row.request.id)"
+                                            (click)="decide(row, 'approved')"
+                                            >Approve</app-button
+                                        >
+                                        <app-button
+                                            type="outline-danger"
+                                            [ariaDisabled]="isDeciding(row.request.id)"
+                                            (click)="decide(row, 'rejected')"
+                                            >Reject</app-button
+                                        >
+                                    </div>
+                                }
+                                @case ('choices') {
+                                    <fieldset class="request__choices">
+                                        <legend class="request__choices-legend text-body-small">
+                                            {{
+                                                row.request.allow_multiple_choices ? 'Choose one or more' : 'Choose one'
+                                            }}
+                                        </legend>
+                                        @for (option of row.request.choices; track option) {
+                                            <label class="request__choice text-body">
+                                                @if (row.request.allow_multiple_choices) {
+                                                    <app-checkbox
+                                                        color="primary"
+                                                        [checked]="isChosen(row, option)"
+                                                        (changed)="toggleChoice(row, option, $event)"
+                                                    />
+                                                } @else {
+                                                    <input
+                                                        type="radio"
+                                                        class="request__radio"
+                                                        [name]="'approval-answer-' + row.request.id"
+                                                        [checked]="isChosen(row, option)"
+                                                        (change)="chooseOne(row, option)"
+                                                    />
+                                                }
+                                                <span class="request__choice-text">{{ option }}</span>
+                                            </label>
+                                        }
+                                    </fieldset>
+                                }
+                                @case ('text') {
+                                    <app-textarea
+                                        class="request__answer-field"
+                                        label="Answer"
+                                        placeholder="Write your answer"
+                                        [rows]="3"
+                                        [formControl]="row.answerText"
+                                    />
+                                }
+                            }
+                            @if (row.request.response_type !== 'boolean') {
+                                <div class="request__actions">
+                                    <app-button
+                                        type="primary"
+                                        [disabled]="!hasAnswer(row)"
+                                        [tooltip]="submitHint(row)"
+                                        [ariaDisabled]="isDeciding(row.request.id)"
+                                        (click)="submitAnswer(row)"
+                                        >Submit</app-button
+                                    >
+                                </div>
+                            }
                         } @else {
                             <p class="request__outcome text-body-medium">{{ row.outcome }}</p>
+                            @if (row.shownAnswer) {
+                                <p class="request__answer text-body">{{ row.shownAnswer }}</p>
+                            }
                             @if (row.request.decision_comment) {
                                 <p class="request__decision-comment text-body">{{ row.request.decision_comment }}</p>
                             }

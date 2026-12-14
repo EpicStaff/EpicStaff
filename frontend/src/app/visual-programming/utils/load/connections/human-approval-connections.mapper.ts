@@ -22,7 +22,7 @@ export function mapHumanApprovalToConnections(
         const dto = backendNodes[index];
         if (!dto) return;
 
-        for (const route of humanApprovalRoutesFor(node.data.timeout_enabled)) {
+        for (const route of humanApprovalRoutesFor(node.data)) {
             const targetBackendId = dto[route.nextNodeIdField];
             if (targetBackendId == null) continue;
             const target = nodeByBackendId.get(targetBackendId);

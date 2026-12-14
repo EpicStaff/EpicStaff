@@ -28,9 +28,10 @@ class SessionPauseService:
     def pause(self, session_id: int, pause: PauseRequest) -> bool:
         """Store the checkpoint, open the approval request and set the session waiting.
 
-        One transaction for all of it, under the session's row lock. After the commit the
-        `wait_for_user` status is published, then the storage accounts the session held
-        before the pause are revoked. Accounts issued later belong to a resume that may
+        The request keeps a copy of the node's form, so a later edit of the node does not
+        change what it asks. One transaction for all of it, under the session's row lock.
+        After the commit the `wait_for_user` status is published, then the storage accounts
+        the session held before the pause are revoked. Accounts issued later belong to a resume that may
         already be on its way to crew, so they are kept.
 
         A session may still be `pending`: crew can reach the node before its `run` status
@@ -88,6 +89,9 @@ class SessionPauseService:
                     node_name=node.node_name, node_number=node.node_number, node_id=node.pk
                 ),
                 message=pause.message,
+                response_type=node.response_type,
+                choices=node.choices,
+                allow_multiple_choices=node.allow_multiple_choices,
             )
             ApprovalRecipient.objects.bulk_create(self._recipients(session, request, node))
             Session.objects.filter(pk=session.pk).update(

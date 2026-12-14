@@ -1,7 +1,20 @@
+from collections.abc import Sequence
+
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
-from tables.models import ApprovalRequest
+from tables.models import ApprovalRequest, ApprovalResponseType
 
 DECISION_COMMENT_MAX_LENGTH = 2000
+TEXT_ANSWER_MAX_LENGTH = 5000
+
+
+class _StrictCharField(serializers.CharField):
+    """A CharField that refuses numbers instead of turning them into strings."""
+
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            self.fail("invalid")
+        return super().to_internal_value(data)
 
 
 class CrewEnvelopeSerializer(serializers.Serializer):
@@ -57,6 +70,7 @@ class ApprovalRequestSerializer(serializers.ModelSerializer):
 
     flow = ApprovalFlowSerializer(source="*")
     decided_by_display = serializers.SerializerMethodField()
+    answer = serializers.SerializerMethodField()
     can_open_session = serializers.SerializerMethodField()
 
     class Meta:
@@ -72,6 +86,10 @@ class ApprovalRequestSerializer(serializers.ModelSerializer):
             "decided_at",
             "decided_by_display",
             "decision_comment",
+            "response_type",
+            "choices",
+            "allow_multiple_choices",
+            "answer",
             "can_open_session",
         ]
         read_only_fields = fields
@@ -79,11 +97,26 @@ class ApprovalRequestSerializer(serializers.ModelSerializer):
     def get_decided_by_display(self, request: ApprovalRequest) -> str | None:
         return (request.decision or {}).get("decided_by_display")
 
+    @extend_schema_field(
+        {
+            "oneOf": [
+                {"type": "boolean"},
+                {"type": "string"},
+                {"type": "array", "items": {"type": "string"}},
+            ],
+            "nullable": True,
+        }
+    )
+    def get_answer(self, request: ApprovalRequest) -> bool | str | list[str] | None:
+        return (request.decision or {}).get("answer")
+
     def get_can_open_session(self, request: ApprovalRequest) -> bool:
         return self.context["can_open_session"]
 
 
 class ApprovalDecisionSerializer(serializers.Serializer):
+    """The decision on a Boolean form: approve or reject, with an optional comment."""
+
     decision = serializers.ChoiceField(
         choices=[ApprovalRequest.Status.APPROVED.value, ApprovalRequest.Status.REJECTED.value]
     )
@@ -94,6 +127,77 @@ class ApprovalDecisionSerializer(serializers.Serializer):
         allow_blank=True,
         default=None,
     )
+
+    def validate(self, attrs):
+        if "answer" in self.initial_data:
+            raise serializers.ValidationError(
+                {"answer": "A Boolean form takes a decision, not an answer."},
+                code="not_allowed",
+            )
+        return attrs
+
+
+def _not_offered() -> serializers.ValidationError:
+    return serializers.ValidationError("Pick one of the options.", code="invalid_choice")
+
+
+class OneChoiceAnswerSerializer(serializers.Serializer):
+    """One option of a Choices form that allows a single answer."""
+
+    answer = _StrictCharField(trim_whitespace=False)
+
+    def __init__(self, *args, options: Sequence[str] = (), **kwargs):
+        super().__init__(*args, **kwargs)
+        self._options = list(options)
+
+    def validate_answer(self, answer: str) -> str:
+        if answer not in self._options:
+            raise _not_offered()
+        return answer
+
+
+class SeveralChoicesAnswerSerializer(serializers.Serializer):
+    """One or more different options of a Choices form, stored in the order of the options."""
+
+    answer = serializers.ListField(child=_StrictCharField(trim_whitespace=False), allow_empty=False)
+
+    def __init__(self, *args, options: Sequence[str] = (), **kwargs):
+        super().__init__(*args, **kwargs)
+        self._options = list(options)
+
+    def validate_answer(self, answer: list[str]) -> list[str]:
+        for option in answer:
+            if option not in self._options:
+                raise _not_offered()
+        if len(set(answer)) < len(answer):
+            raise serializers.ValidationError("Pick each option once.", code="duplicate")
+        return sorted(answer, key=self._options.index)
+
+
+class TextAnswerSerializer(serializers.Serializer):
+    """The text of a Text form."""
+
+    answer = _StrictCharField(max_length=TEXT_ANSWER_MAX_LENGTH, trim_whitespace=False)
+
+    def validate_answer(self, answer: str) -> str:
+        if not answer.strip():
+            raise serializers.ValidationError("Write an answer.", code="blank")
+        return answer
+
+
+def decision_serializer_for(approval: ApprovalRequest, data) -> serializers.Serializer:
+    """The serializer of the decide body for the form the request was opened with.
+
+    The form comes from the request, never from the body, so a body of another form is
+    refused as invalid.
+    """
+    if approval.response_type == ApprovalResponseType.TEXT:
+        return TextAnswerSerializer(data=data)
+    if approval.response_type == ApprovalResponseType.CHOICES:
+        if approval.allow_multiple_choices:
+            return SeveralChoicesAnswerSerializer(data=data, options=approval.choices)
+        return OneChoiceAnswerSerializer(data=data, options=approval.choices)
+    return ApprovalDecisionSerializer(data=data)
 
 
 class StopWaitingSessionsSerializer(serializers.Serializer):

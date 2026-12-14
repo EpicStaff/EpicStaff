@@ -19,10 +19,13 @@ from tests.human_approval_helpers import (
     CHECKPOINT_FORMAT,
     ENVELOPE,
     MESSAGE,
+    TEXT_FORM,
     add_human_node,
     add_member,
+    answer,
     api_key_client,
     approval_flow,
+    choices_form,
     connect,
     decide,
     flow_with_start,
@@ -327,6 +330,131 @@ def test_the_first_decision_wins(
     assert item["context"]["status"] == "approved"
     assert item["context"]["decided_by_display"] == expected_display
     assert len(published_session_payloads(redis_client_mock)) == 1
+
+
+# --- Answering a Choices or Text form ------------------------------------------------------
+
+ONE_ANSWER = choices_form()
+SEVERAL_ANSWERS = choices_form(allow_multiple=True)
+BOOLEAN_FORM = {"response_type": "boolean"}
+
+
+def _waiting_request(system_client, acme, admin_acme, approver_user, form: dict):
+    """A session paused at a node with `form`; returns it, the approver's client and the request id."""
+    graph, start = flow_with_start(acme, "Refunds")
+    node = add_human_node(
+        org_client(admin_acme, acme), graph, approver_user_ids=[approver_user.id], **form
+    )
+    connect(graph, start.id, node["id"])
+    session = waiting_session(system_client, graph, node)
+    approver = org_client(approver_user, acme)
+    (row,) = list_requests(approver).data["results"]
+    # The request asks with the form the node has.
+    assert row.get("response_type") == form["response_type"], row
+    return session, approver, row["id"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("form", "body", "stored_answer"),
+    [
+        pytest.param(ONE_ANSWER, {"answer": "Partial refund"}, "Partial refund", id="one-option"),
+        pytest.param(
+            SEVERAL_ANSWERS,
+            {"answer": ["Store credit", "Refund in full"]},
+            ["Refund in full", "Store credit"],
+            id="several-options-in-the-order-of-the-options",
+        ),
+        pytest.param(TEXT_FORM, {"answer": "ok"}, "ok", id="text"),
+    ],
+)
+def test_an_answer_that_fits_the_form_is_stored(
+    system_client, acme, admin_acme, member_only, redis_client_mock, form, body, stored_answer
+):
+    _session, approver, request_id = _waiting_request(
+        system_client, acme, admin_acme, member_only, form
+    )
+
+    response = answer(approver, request_id, body)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert (response.data["status"], response.data["answer"]) == ("answered", stored_answer)
+    (row,) = list_requests(approver, "decided").data["results"]
+    assert (row["id"], row["status"], row["answer"]) == (request_id, "answered", stored_answer)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("form", "body"),
+    [
+        pytest.param(ONE_ANSWER, {"answer": "Gift card"}, id="one-option-not-offered"),
+        pytest.param(ONE_ANSWER, {"answer": ["Partial refund"]}, id="one-option-sent-as-a-list"),
+        pytest.param(
+            SEVERAL_ANSWERS,
+            {"answer": ["Refund in full", "Refund in full"]},
+            id="several-options-with-a-duplicate",
+        ),
+        pytest.param(SEVERAL_ANSWERS, {"answer": []}, id="several-options-none-picked"),
+        pytest.param(TEXT_FORM, {"answer": ""}, id="empty-text"),
+        pytest.param(TEXT_FORM, {"answer": "   "}, id="text-of-only-spaces"),
+        pytest.param(TEXT_FORM, {"answer": "x" * 5001}, id="text-of-5001-characters"),
+        # Answers are JSON strings; a number is not turned into one.
+        pytest.param(TEXT_FORM, {"answer": 5}, id="text-sent-as-a-number"),
+        # The server takes the form from the request, never from the body.
+        pytest.param(ONE_ANSWER, {"decision": "approved"}, id="boolean-body-on-a-choices-node"),
+        pytest.param(
+            BOOLEAN_FORM,
+            {"decision": "approved", "answer": "Refund in full"},
+            id="answer-on-a-boolean-node",
+        ),
+    ],
+)
+def test_an_answer_that_does_not_fit_the_form_is_refused_and_the_request_stays_open(
+    system_client, acme, admin_acme, member_only, redis_client_mock, form, body
+):
+    session, approver, request_id = _waiting_request(
+        system_client, acme, admin_acme, member_only, form
+    )
+
+    response = answer(approver, request_id, body)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert [(row["id"], row["status"]) for row in list_requests(approver).data["results"]] == [
+        (request_id, "pending")
+    ]
+    assert Session.objects.get(pk=session.pk).status == Session.SessionStatus.WAIT_FOR_USER
+
+
+@pytest.mark.django_db
+def test_a_text_answer_resumes_the_session_with_an_answered_decision(
+    system_client,
+    acme,
+    admin_acme,
+    member_only,
+    names,
+    redis_client_mock,
+    django_capture_on_commit_callbacks,
+):
+    session, approver, request_id = _waiting_request(
+        system_client, acme, admin_acme, member_only, TEXT_FORM
+    )
+    redis_client_mock.publish.reset_mock()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = answer(approver, request_id, {"answer": "ok"})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (payload,) = published_session_payloads(redis_client_mock)
+    assert payload["id"] == session.id
+    decision = dict(payload["resume"]["decision"])
+    decision.pop("decided_at")
+    assert decision == {
+        "decision": "answered",
+        "answer": "ok",
+        "comment": None,
+        "decided_by": {"kind": "member", "user_id": member_only.id},
+        "decided_by_display": "Mia Member",
+    }
 
 
 def _resume_publish_fails(redis_client_mock, on_schema_channel):

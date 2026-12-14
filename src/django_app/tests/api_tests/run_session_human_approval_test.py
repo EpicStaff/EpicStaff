@@ -7,7 +7,10 @@ import pytest
 from tables.models import Session, SubGraphNode
 from tests.human_approval_helpers import (
     MESSAGE,
+    OPTIONS,
+    TEXT_FORM,
     add_human_node,
+    choices_form,
     connect,
     flow_with_start,
     org_client,
@@ -81,3 +84,57 @@ def test_crew_receives_the_node_with_runtime_route_names_and_no_approvers(
     assert crew_node["timeout_next_node"] is None
     assert "approver_user_ids" not in crew_node
     assert admin_acme.email not in json.dumps(payload)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("form", "expected_form"),
+    [
+        pytest.param(
+            choices_form(allow_multiple=True),
+            {"response_type": "choices", "choices": OPTIONS, "allow_multiple_choices": True},
+            id="choices",
+        ),
+        pytest.param(
+            TEXT_FORM,
+            {"response_type": "text", "choices": [], "allow_multiple_choices": False},
+            id="text",
+        ),
+    ],
+)
+def test_crew_receives_the_form_and_the_answered_route_by_runtime_name(
+    editor, acme, admin_acme, redis_client_mock, org_storage, form, expected_form
+):
+    org_storage(acme)
+    graph, start = flow_with_start(acme, "Refunds")
+    pay_out = python_node(graph, "Pay out", 2)
+    human_node = add_human_node(
+        editor,
+        graph,
+        approver_user_ids=[admin_acme.id],
+        answered_next_node_id=pay_out.id,
+        **form,
+    )
+    connect(graph, start.id, human_node["id"])
+
+    response = _run(editor, graph)
+
+    assert response.status_code == 201, response.content
+    (payload,) = published_session_payloads(redis_client_mock)
+    (crew_node,) = payload["graph"]["human_approval_node_list"]
+    assert {
+        field: crew_node[field]
+        for field in (
+            "response_type",
+            "choices",
+            "allow_multiple_choices",
+            "answered_next_node",
+            "approved_next_node",
+            "rejected_next_node",
+        )
+    } == {
+        **expected_form,
+        "answered_next_node": f"Pay out #2 #{pay_out.id}",
+        "approved_next_node": None,
+        "rejected_next_node": None,
+    }

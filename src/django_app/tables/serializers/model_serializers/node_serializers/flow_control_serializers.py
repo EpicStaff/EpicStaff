@@ -8,6 +8,7 @@ from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
 )
 from rest_framework import serializers
+from tables.models.approval_models import ApprovalResponseType
 from tables.models.graph_models import (
     ClassificationConditionGroup,
     ClassificationConditionGroupSection,
@@ -27,6 +28,7 @@ from tables.serializers.base_serializer import (
     ContentHashWritableMixin,
 )
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
+from tables.serializers.utils.list_fields import StrippedStringListField
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 from tables.services.approvals.approver_directory import (
@@ -208,8 +210,11 @@ class HumanApprovalNodeSerializer(
         "id order; `name` is the display name, else the email. Read-only: writes use "
         "`approver_user_ids`."
     )
+    # Option text is checked by HumanApprovalNodeValidator, with the codes the editor shows.
+    choices = StrippedStringListField(default=list)
     approved_next_node_id = serializers.IntegerField(allow_null=True, default=None)
     rejected_next_node_id = serializers.IntegerField(allow_null=True, default=None)
+    answered_next_node_id = serializers.IntegerField(allow_null=True, default=None)
     timeout_next_node_id = serializers.IntegerField(allow_null=True, default=None)
 
     class Meta(BaseGraphEntityMixin.Meta):
@@ -225,10 +230,14 @@ class HumanApprovalNodeSerializer(
             "message",
             "approver_user_ids",
             "approvers",
+            "response_type",
+            "choices",
+            "allow_multiple_choices",
             "timeout_enabled",
             "timeout_seconds",
             "approved_next_node_id",
             "rejected_next_node_id",
+            "answered_next_node_id",
             "timeout_next_node_id",
             "created_by",
             *BaseGraphEntityMixin.Meta.common_fields,
@@ -237,19 +246,45 @@ class HumanApprovalNodeSerializer(
 
     def validate(self, attrs):
         graph = attrs.get("graph") or self.instance.graph
+        self._drop_settings_outside_the_form(attrs)
         attrs["approver_users"] = HumanApprovalNodeValidator().validate(
             graph=graph,
             message=attrs.get("message", getattr(self.instance, "message", "")),
             approver_user_ids=attrs["approver_users"],
+            choices=(
+                attrs["choices"] if attrs["response_type"] == ApprovalResponseType.CHOICES else None
+            ),
             routes={
-                field_name: attrs.get(field_name, getattr(self.instance, field_name, None))
-                for field_name in HumanApprovalNode.ROUTE_FIELDS
+                field_name: attrs[field_name]
+                for field_name in HumanApprovalNode.route_fields_of_form(attrs["response_type"])
             },
         )
         # Only a node being added: a flow that already holds one is refused when it is run.
         if self.instance is None and InlineSubflowHumanNodeGuard.is_used_inline(graph.id):
             raise serializers.ValidationError([inline_subflow_refusal()])
         return attrs
+
+    def _drop_settings_outside_the_form(self, attrs: dict) -> None:
+        """Fill in the form's settings and clear the options and routes it does not have.
+
+        A form switched in the editor may still send the settings of the old one; they are
+        stored empty rather than refused.
+        """
+
+        def current(field_name: str):
+            return attrs.get(field_name, getattr(self.instance, field_name, None))
+
+        response_type = current("response_type") or ApprovalResponseType.BOOLEAN
+        attrs["response_type"] = response_type
+        if response_type == ApprovalResponseType.CHOICES:
+            attrs["choices"] = current("choices") or []
+            attrs["allow_multiple_choices"] = bool(current("allow_multiple_choices"))
+        else:
+            attrs["choices"] = []
+            attrs["allow_multiple_choices"] = False
+        form_routes = HumanApprovalNode.route_fields_of_form(response_type)
+        for field_name in HumanApprovalNode.ROUTE_FIELDS:
+            attrs[field_name] = current(field_name) if field_name in form_routes else None
 
     @extend_schema_field(HumanApprovalApproverSerializer(many=True))
     def get_approvers(self, node: HumanApprovalNode) -> list[dict]:

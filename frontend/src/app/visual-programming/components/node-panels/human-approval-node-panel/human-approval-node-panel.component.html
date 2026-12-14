@@ -122,6 +122,58 @@
                 </div>
             </app-diff-field-mark>
 
+            <app-diff-field-mark [diffField]="'response_type'">
+                <div class="response-type">
+                    <app-tooltip
+                        label="Form"
+                        tooltipText="How approvers answer. Boolean: Approve or Reject. Choices: one or several of your options. Text: a written answer. Choices and Text have one output, Answered."
+                        icon="help-circle"
+                    />
+                    <select
+                        class="response-type__select text-body"
+                        data-testid="response-type"
+                        aria-label="Form"
+                        formControlName="response_type"
+                    >
+                        @for (option of formOptions; track option.value) {
+                            <option [value]="option.value">{{ option.label }}</option>
+                        }
+                    </select>
+                </div>
+            </app-diff-field-mark>
+
+            @if (isChoicesForm) {
+                <app-diff-field-mark [diffField]="'choices'">
+                    <div class="choices">
+                        <app-string-list
+                            data-testid="choices"
+                            formControlName="choices"
+                            label="Options"
+                            tooltipText="What approvers choose from, in this order."
+                            placeholder="Enter an option"
+                            rowLabel="Option"
+                            addButtonText="+ Add option"
+                            [maxItems]="choicesMax"
+                            [maxItemsText]="choicesMaxText"
+                            [itemNote]="choiceNote"
+                        />
+                        @if (choicesHint) {
+                            <p class="text-body-small choices__hint">{{ choicesHint }}</p>
+                        }
+                    </div>
+                </app-diff-field-mark>
+
+                <app-diff-field-mark [diffField]="'allow_multiple_choices'">
+                    <app-toggle-switch
+                        label="Allow several answers"
+                        tooltipText="Approvers may pick more than one option. The answer lists them in the order above."
+                        icon="help-circle"
+                        inputTestId="allow-multiple-choices"
+                        formControlName="allow_multiple_choices"
+                    />
+                </app-diff-field-mark>
+            }
+
             <div class="input-map">
                 <app-input-map
                     [activeColor]="activeColor"

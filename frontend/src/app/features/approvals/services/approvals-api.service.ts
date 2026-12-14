@@ -22,7 +22,7 @@ export class ApprovalsApiService {
         return this.http.get<ApiGetRequest<ApprovalRequest>>(this.baseUrl, { params });
     }
 
-    /** Decides an open request; answers with the decided request. */
+    /** Decides or answers an open request; returns the decided request. */
     decide(requestId: number, body: DecideApprovalRequest): Observable<ApprovalRequest> {
         return this.http.post<ApprovalRequest>(`${this.baseUrl}${requestId}/decide/`, body);
     }

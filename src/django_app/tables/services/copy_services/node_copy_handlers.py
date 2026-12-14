@@ -314,10 +314,14 @@ def copy_human_approval_node(
         created_by=resolve_author(user),
         **get_base_node_fields(node),
         message=node.message,
+        response_type=node.response_type,
+        choices=node.choices,
+        allow_multiple_choices=node.allow_multiple_choices,
         timeout_enabled=node.timeout_enabled,
         timeout_seconds=node.timeout_seconds,
         approved_next_node_id=node.approved_next_node_id,
         rejected_next_node_id=node.rejected_next_node_id,
+        answered_next_node_id=node.answered_next_node_id,
         timeout_next_node_id=node.timeout_next_node_id,
     )
     new_node.approver_users.set(node.approver_users.all())

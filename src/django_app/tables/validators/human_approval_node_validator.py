@@ -7,6 +7,9 @@ from tables.services.approvals.approver_directory import OrgApproverDirectory
 
 MESSAGE_MAX_LENGTH = 5000
 MAX_APPROVERS = 20
+MIN_CHOICES = 2
+MAX_CHOICES = 20
+CHOICE_MAX_LENGTH = 200
 
 INLINE_SUBFLOW_REFUSAL_CODE = "human_node_in_inline_subflow"
 INLINE_SUBFLOW_REFUSAL_MESSAGE = "A Human approval node cannot run inside an inline subflow."
@@ -25,12 +28,14 @@ class HumanApprovalNodeValidator:
         graph: Graph,
         message: str,
         approver_user_ids: list[int],
+        choices: list[str] | None,
         routes: dict[str, int | None],
     ) -> list[int]:
         """Return the approver ids without repeats, in the order given.
 
         Args:
-            routes: Each route field and the node id it holds.
+            choices: The options of a Choices form; None for the other forms.
+            routes: Each route field of the node's form and the node id it holds.
 
         Raises:
             serializers.ValidationError: Field-keyed problems.
@@ -67,6 +72,11 @@ class HumanApprovalNodeValidator:
         if approver_errors:
             errors["approver_user_ids"] = approver_errors
 
+        if choices is not None:
+            choice_error = self._choice_error(choices)
+            if choice_error is not None:
+                errors["choices"] = [choice_error]
+
         for field_name, node_id in routes.items():
             if node_id is not None and not self._is_node_of_graph(node_id, graph):
                 errors[field_name] = [other_graph_error(node_id)]
@@ -74,6 +84,20 @@ class HumanApprovalNodeValidator:
         if errors:
             raise serializers.ValidationError(errors)
         return user_ids
+
+    @staticmethod
+    def _choice_error(choices: list[str]) -> ErrorDetail | None:
+        if len(choices) < MIN_CHOICES:
+            return ErrorDetail(f"Add at least {MIN_CHOICES} options.", code="required")
+        if len(choices) > MAX_CHOICES:
+            return ErrorDetail(f"A node can have at most {MAX_CHOICES} options.", code="too_many")
+        if any(not choice.strip() or len(choice) > CHOICE_MAX_LENGTH for choice in choices):
+            return ErrorDetail(
+                f"Each option needs 1 to {CHOICE_MAX_LENGTH} characters.", code="invalid"
+            )
+        if len({choice.casefold() for choice in choices}) < len(choices):
+            return ErrorDetail("Options must be different.", code="duplicate")
+        return None
 
     @staticmethod
     def _is_node_of_graph(node_id: int, graph: Graph) -> bool:

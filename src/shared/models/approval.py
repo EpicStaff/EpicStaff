@@ -22,12 +22,13 @@ class DecidedBy(BaseModel):
 class Decision(BaseModel):
     """The outcome of an approval request, and the value the node writes to its output variable.
 
-    `answer` is the same for every form, so a decision table reads it one way: `True` for
-    approved, `False` for rejected, None for a timeout. `decided_by_display` is filled by
-    Django, so crew can write its `approval_decided` message without looking anything up.
+    `answer` follows the node's form: `True` for approved and `False` for rejected, the
+    chosen option (a list in the options' order when several are allowed) or the text for
+    `answered`, None for a timeout. `decided_by_display` is filled by Django, so crew can
+    write its `approval_decided` message without looking anything up.
     """
 
-    decision: Literal["approved", "rejected", "timeout"]
+    decision: Literal["approved", "rejected", "answered", "timeout"]
     answer: bool | str | list[str] | None = None
     comment: str | None = None
     decided_by: DecidedBy

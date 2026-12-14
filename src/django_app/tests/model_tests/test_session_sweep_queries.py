@@ -92,6 +92,7 @@ def _decided_request(
     [
         pytest.param("pending", "approved", 61, 0, True, id="decided-61s-ago-is-retried"),
         pytest.param("pending", "rejected", 61, 0, True, id="rejected-is-retried-too"),
+        pytest.param("pending", "answered", 61, 0, True, id="answered-is-retried-too"),
         pytest.param("pending", "approved", 10, 0, False, id="decided-10s-ago-is-not-yet"),
         pytest.param("pending", "cancelled", 61, 0, False, id="cancelled-is-never-resumed"),
         pytest.param("run", "approved", 61, 0, False, id="crew-already-took-it"),

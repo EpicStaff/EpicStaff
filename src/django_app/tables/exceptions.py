@@ -1542,6 +1542,14 @@ class ApproversNeedRunPermissionError(CustomAPIExeption):
     )
 
 
+class DecisionDoesNotFitFormError(CustomAPIExeption):
+    """A Boolean form takes `approved` or `rejected` and no answer; the others take an answer."""
+
+    status_code = 400
+    default_code = "decision_does_not_fit_form"
+    default_detail = "This decision does not fit the request's form."
+
+
 class SessionNotWaitingError(CustomAPIExeption):
     """An approval request is still open, but its session no longer waits for it."""
 

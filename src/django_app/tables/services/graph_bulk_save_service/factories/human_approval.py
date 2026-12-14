@@ -12,15 +12,17 @@ class HumanApprovalNodeSaveableFactory(NodeSaveableFactory):
     """
     Factory for HumanApprovalNode.
 
-    preprocess_data() pops the three wire-only `*_next_node_temp_id` fields, checks each
+    preprocess_data() pops the wire-only `*_next_node_temp_id` fields, checks each
     route pair like a decision table's, and keeps the parsed refs. A route given by
     temp_id is written as null first and filled in by the deferred saveable, once every
-    node of the request has its id.
+    node of the request has its id. Refs to routes the node's form does not have are
+    dropped, as the serializer clears those fields.
     """
 
     _ROUTE_PAIRS = (
         ("approved_next_node_id", "approved_next_node_temp_id"),
         ("rejected_next_node_id", "rejected_next_node_temp_id"),
+        ("answered_next_node_id", "answered_next_node_temp_id"),
         ("timeout_next_node_id", "timeout_next_node_temp_id"),
     )
 
@@ -44,7 +46,11 @@ class HumanApprovalNodeSaveableFactory(NodeSaveableFactory):
         return HumanApprovalNodeSaveable(serializer)
 
     def build_deferred(self, inner_saveable, extra: dict):
-        route_refs = extra.get("route_refs")
+        route_refs = {
+            field_name: ref
+            for field_name, ref in extra.get("route_refs", {}).items()
+            if field_name in inner_saveable.form_route_fields
+        }
         if not route_refs:
             return None
         deferred = _HumanApprovalNodeRoutesSaveable(route_refs)

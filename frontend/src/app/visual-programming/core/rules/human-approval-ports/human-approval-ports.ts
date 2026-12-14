@@ -1,9 +1,10 @@
 import { NODE_COLORS, NodeType } from '@shared/models';
 
+import { HumanApprovalNodeData, HumanApprovalResponseType } from '../../models/human-approval-node.model';
 import { BasePort } from '../../models/port.model';
 
 /** The outcomes of a decision, each with its own output port and its own route field on the node row. */
-export type HumanApprovalOutcome = 'approved' | 'rejected' | 'timeout';
+export type HumanApprovalOutcome = 'approved' | 'rejected' | 'answered' | 'timeout';
 
 export interface HumanApprovalRoute {
     outcome: HumanApprovalOutcome;
@@ -11,11 +12,20 @@ export interface HumanApprovalRoute {
     role: string;
     label: string;
     /** The bulk-save / `GraphDto` field holding the route's target node id (`*_temp_id` next to it on save). */
-    nextNodeIdField: 'approved_next_node_id' | 'rejected_next_node_id' | 'timeout_next_node_id';
-    nextNodeTempIdField: 'approved_next_node_temp_id' | 'rejected_next_node_temp_id' | 'timeout_next_node_temp_id';
+    nextNodeIdField: `${HumanApprovalOutcome}_next_node_id`;
+    nextNodeTempIdField: `${HumanApprovalOutcome}_next_node_temp_id`;
 }
 
-/** In port order. The Timeout route exists only while the node's timeout is on. */
+/** What decides the outputs of a node; a missing form is Boolean. */
+export type HumanApprovalRouteSettings = Partial<Pick<HumanApprovalNodeData, 'response_type' | 'timeout_enabled'>>;
+
+const FORM_OUTCOMES: Record<HumanApprovalResponseType, readonly HumanApprovalOutcome[]> = {
+    boolean: ['approved', 'rejected'],
+    choices: ['answered'],
+    text: ['answered'],
+};
+
+/** In port order. A node has the routes of its form, and Timeout only while its timeout is on. */
 export const HUMAN_APPROVAL_ROUTES: readonly HumanApprovalRoute[] = [
     {
         outcome: 'approved',
@@ -32,6 +42,13 @@ export const HUMAN_APPROVAL_ROUTES: readonly HumanApprovalRoute[] = [
         nextNodeTempIdField: 'rejected_next_node_temp_id',
     },
     {
+        outcome: 'answered',
+        role: 'human-approval-answered',
+        label: 'Answered',
+        nextNodeIdField: 'answered_next_node_id',
+        nextNodeTempIdField: 'answered_next_node_temp_id',
+    },
+    {
         outcome: 'timeout',
         role: 'human-approval-timeout',
         label: 'Timeout',
@@ -40,9 +57,13 @@ export const HUMAN_APPROVAL_ROUTES: readonly HumanApprovalRoute[] = [
     },
 ];
 
-/** The routes a node has: Approved and Rejected always, Timeout only while its timeout is on. */
-export function humanApprovalRoutesFor(timeoutEnabled: boolean): readonly HumanApprovalRoute[] {
-    return HUMAN_APPROVAL_ROUTES.filter((route) => route.outcome !== 'timeout' || timeoutEnabled);
+/** The routes a node has: Approved and Rejected for Boolean, Answered for Choices and Text, plus Timeout while on. */
+export function humanApprovalRoutesFor(settings: HumanApprovalRouteSettings): readonly HumanApprovalRoute[] {
+    const formOutcomes = FORM_OUTCOMES[settings.response_type ?? 'boolean'] ?? FORM_OUTCOMES.boolean;
+    return HUMAN_APPROVAL_ROUTES.filter(
+        (route) =>
+            formOutcomes.includes(route.outcome) || (route.outcome === 'timeout' && settings.timeout_enabled === true)
+    );
 }
 
 const OUTCOME_TARGET_ROLES = [
@@ -97,13 +118,13 @@ function outcomePort(route: HumanApprovalRoute): BasePort {
     };
 }
 
-/** Every port the node can have; the Timeout port is drawn only while the timeout is on. */
+/** Every port the node can have; a node draws only those of its form (`humanApprovalPortsFor`). */
 export const DEFAULT_HUMAN_APPROVAL_NODE_PORTS: BasePort[] = [
     HUMAN_APPROVAL_INPUT_PORT,
     ...HUMAN_APPROVAL_ROUTES.map(outcomePort),
 ];
 
 /** The ports a node of this type is drawn with. */
-export function humanApprovalPortsFor(timeoutEnabled: boolean): BasePort[] {
-    return [HUMAN_APPROVAL_INPUT_PORT, ...humanApprovalRoutesFor(timeoutEnabled).map(outcomePort)];
+export function humanApprovalPortsFor(settings: HumanApprovalRouteSettings): BasePort[] {
+    return [HUMAN_APPROVAL_INPUT_PORT, ...humanApprovalRoutesFor(settings).map(outcomePort)];
 }

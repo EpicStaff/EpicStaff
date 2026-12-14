@@ -101,6 +101,7 @@ class HumanApprovalNode(BaseNode):
         routes = {
             "approved": self.node_data.approved_next_node,
             "rejected": self.node_data.rejected_next_node,
+            "answered": self.node_data.answered_next_node,
             "timeout": self.node_data.timeout_next_node,
         }
         return routes[decision.decision]

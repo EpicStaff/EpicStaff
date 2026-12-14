@@ -1,10 +1,11 @@
 import { DatePipe } from '@angular/common';
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { Component, DestroyRef, inject, OnInit, signal, WritableSignal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import {
     ButtonComponent,
+    CheckboxComponent,
     FetchErrorStateComponent,
     PaginationControlsComponent,
     TabButtonComponent,
@@ -17,19 +18,25 @@ import { Subscription } from 'rxjs';
 import { ToastService } from '../../services/notifications';
 import {
     ALREADY_DECIDED,
+    ApprovalAnswer,
     ApprovalDecision,
     ApprovalListStatus,
     ApprovalRequest,
+    DecideApprovalRequest,
 } from './models/approval-request.model';
 import { ApprovalsApiService } from './services/approvals-api.service';
 
 const PAGE_SIZE = 20;
+const TEXT_ANSWER_MAX_LENGTH = 5000;
 
-/** A request on the page, with the comment its approver is writing (used on the Open tab only). */
+/** A request on the page, with what its approver is writing or choosing (used on the Open tab only). */
 interface ApprovalRow {
     request: ApprovalRequest;
     comment: FormControl<string>;
+    answerText: FormControl<string>;
+    chosen: WritableSignal<ReadonlySet<string>>;
     outcome: string;
+    shownAnswer: string;
 }
 
 interface ApprovalTab {
@@ -45,6 +52,7 @@ interface ApprovalTab {
         ReactiveFormsModule,
         RouterLink,
         ButtonComponent,
+        CheckboxComponent,
         FetchErrorStateComponent,
         PaginationControlsComponent,
         TabButtonComponent,
@@ -118,12 +126,51 @@ export class ApprovalsPageComponent implements OnInit {
     }
 
     protected decide(row: ApprovalRow, decision: ApprovalDecision): void {
-        const requestId = row.request.id;
+        const comment = row.comment.value.trim();
+        this.send(row.request.id, comment ? { decision, comment } : { decision });
+    }
+
+    protected chooseOne(row: ApprovalRow, option: string): void {
+        row.chosen.set(new Set([option]));
+    }
+
+    protected toggleChoice(row: ApprovalRow, option: string, checked: boolean): void {
+        row.chosen.update((chosen) => {
+            const next = new Set(chosen);
+            if (checked) next.add(option);
+            else next.delete(option);
+            return next;
+        });
+    }
+
+    protected isChosen(row: ApprovalRow, option: string): boolean {
+        return row.chosen().has(option);
+    }
+
+    protected hasAnswer(row: ApprovalRow): boolean {
+        return answerOf(row) !== null;
+    }
+
+    /** Why Submit is disabled, or nothing once it is not. */
+    protected submitHint(row: ApprovalRow): string {
+        if (this.hasAnswer(row)) return '';
+        if (row.request.response_type !== 'text') return 'Choose an answer first';
+        return trimmedAnswerText(row).length > TEXT_ANSWER_MAX_LENGTH
+            ? `The answer can have at most ${TEXT_ANSWER_MAX_LENGTH} characters`
+            : 'Write an answer first';
+    }
+
+    protected submitAnswer(row: ApprovalRow): void {
+        const answer = answerOf(row);
+        if (answer === null) return;
+        this.send(row.request.id, { answer });
+    }
+
+    private send(requestId: number, body: DecideApprovalRequest): void {
         if (this.isDeciding(requestId)) return;
         this.setDeciding(requestId, true);
-        const comment = row.comment.value.trim();
         this.approvalsApi
-            .decide(requestId, comment ? { decision, comment } : { decision })
+            .decide(requestId, body)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => {
@@ -176,7 +223,39 @@ export class ApprovalsPageComponent implements OnInit {
 }
 
 function toRow(request: ApprovalRequest): ApprovalRow {
-    return { request, comment: new FormControl('', { nonNullable: true }), outcome: outcomeLabel(request) };
+    return {
+        request,
+        comment: new FormControl('', { nonNullable: true }),
+        answerText: new FormControl('', { nonNullable: true }),
+        chosen: signal<ReadonlySet<string>>(new Set()),
+        outcome: outcomeLabel(request),
+        shownAnswer: request.status === 'answered' ? answerLabel(request.answer) : '',
+    };
+}
+
+/** The answer of a Choices or Text row as it is sent, or null while there is none (or it is too long). */
+function answerOf(row: ApprovalRow): string | string[] | null {
+    switch (row.request.response_type) {
+        case 'text': {
+            // Trimmed, so the first line also loses its leading indentation.
+            const text = trimmedAnswerText(row);
+            if (text.length > TEXT_ANSWER_MAX_LENGTH) return null;
+            return text || null;
+        }
+        case 'choices': {
+            // In the author's order, whatever order the approver clicked.
+            const chosen = row.request.choices.filter((option) => row.chosen().has(option));
+            if (chosen.length === 0) return null;
+            return row.request.allow_multiple_choices ? chosen : chosen[0];
+        }
+        case 'boolean':
+            return null;
+    }
+}
+
+function answerLabel(answer: ApprovalAnswer | null): string {
+    if (Array.isArray(answer)) return answer.join(', ');
+    return typeof answer === 'string' ? answer : '';
 }
 
 /** How a request that left the Open tab ended. */
@@ -187,6 +266,8 @@ function outcomeLabel(request: ApprovalRequest): string {
             return `Approved by ${decidedBy}`;
         case 'rejected':
             return `Rejected by ${decidedBy}`;
+        case 'answered':
+            return `Answered by ${decidedBy}`;
         case 'timed_out':
             return 'Timed out';
         case 'cancelled':
@@ -194,4 +275,9 @@ function outcomeLabel(request: ApprovalRequest): string {
         case 'pending':
             return '';
     }
+}
+
+/** The Text answer as it would be sent, before the length check. */
+function trimmedAnswerText(row: ApprovalRow): string {
+    return row.answerText.value.trim();
 }

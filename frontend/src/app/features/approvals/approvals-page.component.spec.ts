@@ -19,7 +19,15 @@ const OPEN_ROW = {
     decided_by_display: null,
     decision_comment: null,
     can_open_session: true,
+    response_type: 'boolean',
+    choices: [],
+    allow_multiple_choices: false,
+    answer: null,
 };
+const OPTIONS = ['Refund in full', 'Partial refund', 'Store credit'];
+const ONE_ANSWER_ROW = { ...OPEN_ROW, response_type: 'choices', choices: OPTIONS };
+const SEVERAL_ANSWERS_ROW = { ...ONE_ANSWER_ROW, allow_multiple_choices: true };
+const TEXT_ROW = { ...OPEN_ROW, response_type: 'text' };
 const DECIDED_BY_ANOTHER = {
     ...OPEN_ROW,
     status: 'approved',
@@ -68,6 +76,42 @@ describe('ApprovalsPageComponent', () => {
         fixture.detectChanges();
     }
 
+    /** Reloads the Open tab so it shows only `row`. */
+    function showOpen(row: object): void {
+        button('Decided')!.click();
+        fixture.detectChanges();
+        serveLists([], []);
+        button('Open')!.click();
+        fixture.detectChanges();
+        serveLists([row], []);
+    }
+
+    /** Clicks the option shown as `option`, through its label when it has one. */
+    function choose(option: string): void {
+        const shown = Array.from(element().querySelectorAll<HTMLElement>('*')).find(
+            (candidate) =>
+                candidate.textContent?.trim() === option &&
+                !Array.from(candidate.children).some((child) => child.textContent?.trim() === option)
+        );
+        expect(shown, `option ${option}`).toBeDefined();
+        (shown!.closest('label') ?? shown!).click();
+        fixture.detectChanges();
+    }
+
+    function typeAnswer(text: string): void {
+        const field = element().querySelector<HTMLTextAreaElement>('textarea')!;
+        field.value = text;
+        field.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+    }
+
+    function submit(): void {
+        const shown = button('Submit');
+        expect(shown, 'Submit button').toBeDefined();
+        shown!.click();
+        fixture.detectChanges();
+    }
+
     function toastTexts(): string {
         return JSON.stringify(Object.values(toast).flatMap((method) => method.mock.calls));
     }
@@ -109,6 +153,54 @@ describe('ApprovalsPageComponent', () => {
 
         const decide = httpMock.expectOne(isDecide);
         expect(decide.request.body).toEqual({ decision: 'approved', comment: 'Looks fine' });
+    });
+
+    it.each([
+        {
+            form: 'Choices with one answer',
+            row: ONE_ANSWER_ROW,
+            answerIt: () => choose('Partial refund'),
+            body: { answer: 'Partial refund' },
+        },
+        {
+            form: 'Choices with several answers',
+            row: SEVERAL_ANSWERS_ROW,
+            answerIt: () => {
+                choose('Refund in full');
+                choose('Store credit');
+            },
+            body: { answer: ['Refund in full', 'Store credit'] },
+        },
+        {
+            form: 'Text',
+            row: TEXT_ROW,
+            answerIt: () => typeAnswer('Refund the shipping only'),
+            body: { answer: 'Refund the shipping only' },
+        },
+    ])('sends the answer of a $form request, and nothing before there is one', ({ row, answerIt, body }) => {
+        showOpen(row);
+
+        submit();
+        httpMock.expectNone(isDecide);
+
+        answerIt();
+        submit();
+
+        const decide = httpMock.expectOne(isDecide);
+        expect(decide.request.body).toEqual(body);
+    });
+
+    it('sends no Text answer over 5000 characters, and sends one of 5000', () => {
+        showOpen(TEXT_ROW);
+
+        typeAnswer('x'.repeat(5001));
+        submit();
+        httpMock.expectNone(isDecide);
+
+        typeAnswer('x'.repeat(5000));
+        submit();
+        const decide = httpMock.expectOne(isDecide);
+        expect(decide.request.body).toEqual({ answer: 'x'.repeat(5000) });
     });
 
     it('shows who decided first when the request is already decided, and moves the row to Decided', () => {

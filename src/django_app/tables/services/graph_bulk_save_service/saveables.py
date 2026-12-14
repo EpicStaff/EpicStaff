@@ -43,6 +43,7 @@ _WIRE_ONLY_FIELDS: frozenset[str] = frozenset(
         "next_node_temp_id",
         "approved_next_node_temp_id",
         "rejected_next_node_temp_id",
+        "answered_next_node_temp_id",
         "timeout_next_node_temp_id",
         "node_number_hint",
     }
@@ -232,7 +233,7 @@ class _ClassificationDecisionTableNodeRefsSaveable:
 class _HumanApprovalNodeRoutesSaveable:
     """
     Deferred resolver for the route fields of a HumanApprovalNode
-    (approved / rejected / timeout next node id) that reference a temp_id of a node
+    (approved / rejected / answered / timeout next node id) that reference a temp_id of a node
     created in the same request. Runs after every node is saved, like the decision
     table one; real ids are already written by the node's serializer.
     """
@@ -270,6 +271,12 @@ class HumanApprovalNodeSaveable(_SerializerSaveable):
         super().__init__(serializer)
         # _HumanApprovalNodeRoutesSaveable | None, wired in by the factory's build_deferred.
         self._deferred = None
+
+    @property
+    def form_route_fields(self) -> tuple[str, ...]:
+        return HumanApprovalNode.route_fields_of_form(
+            self._serializer.validated_data["response_type"]
+        )
 
     def save(self):
         node = super().save()

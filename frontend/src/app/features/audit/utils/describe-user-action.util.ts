@@ -18,6 +18,8 @@ const ACTION_TONES: Record<string, UserActionTone> = {
     resumed: 'added',
     reactivated: 'added',
     approved: 'added',
+    // an approver answered a Choices or Text request, so the flow went on
+    answered: 'added',
     updated: 'changed',
     renamed: 'changed',
     moved: 'changed',

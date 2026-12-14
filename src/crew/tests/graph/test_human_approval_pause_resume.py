@@ -335,6 +335,54 @@ async def test_the_outcome_picks_the_route_and_an_empty_route_ends_the_session(
         assert expected_variable in variables
 
 
+DECISION_ANSWERED = {
+    **DECISION_APPROVED,
+    "decision": "answered",
+    "answer": ["Refund in full", "Store credit"],
+    "comment": None,
+}
+
+
+def _choices_flow(answered: str | None) -> dict:
+    """Prepare -> Refund approval (Choices, several answers) -> Answered: Pay out."""
+    flow = _refund_flow()
+    flow["human_approval_node_list"] = [
+        {
+            **_human_node(approved=None, rejected=None),
+            "response_type": "choices",
+            "choices": ["Refund in full", "Partial refund", "Store credit"],
+            "allow_multiple_choices": True,
+            "answered_next_node": answered,
+        }
+    ]
+    return flow
+
+
+@pytest.mark.parametrize(
+    ("answered", "expected_paid"),
+    [
+        pytest.param("Pay out", 70, id="answered-runs-its-route"),
+        pytest.param(None, None, id="empty-answered-route-ends-the-flow"),
+    ],
+)
+async def test_an_answer_follows_the_answered_route_with_the_answer_in_the_output(
+    make_service, redis_service, answered, expected_paid
+):
+    flow = _choices_flow(answered)
+    posted = await _paused(make_service, redis_service, flow)
+    redis_service.aupdate_session_status.reset_mock()
+
+    await _run(
+        await make_service(Django()), _session(flow, resume=_resume(posted, DECISION_ANSWERED))
+    )
+
+    assert _statuses(redis_service)[-1]["status"] == "end"
+    variables = _final_variables(redis_service)
+    assert variables["approval"] == DECISION_ANSWERED
+    assert variables.get("paid") == expected_paid
+    assert "told" not in variables
+
+
 async def test_budget_and_remembered_outputs_survive_the_pause(
     make_service, redis_service, agent
 ):

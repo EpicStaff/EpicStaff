@@ -1102,9 +1102,13 @@ class ConverterService(metaclass=SingletonMeta):
             input_map=human_approval_node.input_map,
             output_variable_path=human_approval_node.output_variable_path,
             message=human_approval_node.message,
+            response_type=human_approval_node.response_type,
+            choices=human_approval_node.choices,
+            allow_multiple_choices=human_approval_node.allow_multiple_choices,
             timeout_enabled=human_approval_node.timeout_enabled,
             approved_next_node=resolver(human_approval_node.approved_next_node_id),
             rejected_next_node=resolver(human_approval_node.rejected_next_node_id),
+            answered_next_node=resolver(human_approval_node.answered_next_node_id),
             # A route left from before the timeout was turned off never runs.
             timeout_next_node=(
                 resolver(human_approval_node.timeout_next_node_id)

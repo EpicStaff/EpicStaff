@@ -371,6 +371,10 @@ export const SEMANTIC_PROJECTIONS = {
             ...inputOutput(node),
             message: storedText(node.data.message ?? ''),
             approver_members: sortedStrings((node.data.approvers ?? []).map((approver) => approver.email)),
+            response_type: node.data.response_type ?? 'boolean',
+            // The author's order is the answer order, so it counts.
+            choices: node.data.choices ?? [],
+            allow_multiple_choices: node.data.allow_multiple_choices ?? false,
         }),
         ignored: {
             'data.timeout_enabled': 'no panel shows it yet, so a change could not be marked anywhere',

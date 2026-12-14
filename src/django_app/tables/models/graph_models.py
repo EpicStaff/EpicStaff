@@ -12,6 +12,7 @@ from rbac.models.org_scoped import OrgScopedModel
 from src.shared.models.system_one import LLM_PROMPT_KIND, SYSTEM_ONE_PROMPT_KIND
 
 from tables.exceptions import GraphSaveVersionConflictError
+from tables.models.approval_models import ApprovalResponseType
 from tables.models.base_models import (
     ActiveManager,
     BaseGlobalNode,
@@ -529,18 +530,39 @@ class HumanApprovalNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDelet
     `Edge` rows: an edge has no port, and crew follows every edge of a node.
     """
 
-    ROUTE_FIELDS = ("approved_next_node_id", "rejected_next_node_id", "timeout_next_node_id")
+    ROUTE_FIELDS = (
+        "approved_next_node_id",
+        "rejected_next_node_id",
+        "answered_next_node_id",
+        "timeout_next_node_id",
+    )
+    _OUTCOME_ROUTE_FIELDS_BY_FORM = {
+        ApprovalResponseType.BOOLEAN: ("approved_next_node_id", "rejected_next_node_id"),
+        ApprovalResponseType.CHOICES: ("answered_next_node_id",),
+        ApprovalResponseType.TEXT: ("answered_next_node_id",),
+    }
 
     graph = models.ForeignKey(
         "Graph", on_delete=models.CASCADE, related_name="human_approval_node_list"
     )
     message = models.TextField(blank=True, default="")
     approver_users = models.ManyToManyField("tables.User", blank=True, related_name="+")
+    response_type = models.CharField(
+        max_length=16, choices=ApprovalResponseType.choices, default=ApprovalResponseType.BOOLEAN
+    )
+    choices = models.JSONField(default=list, blank=True)
+    allow_multiple_choices = models.BooleanField(default=False)
     timeout_enabled = models.BooleanField(default=False)
     timeout_seconds = models.PositiveIntegerField(null=True, blank=True, default=None)
     approved_next_node_id = models.BigIntegerField(null=True, default=None)
     rejected_next_node_id = models.BigIntegerField(null=True, default=None)
+    answered_next_node_id = models.BigIntegerField(null=True, default=None)
     timeout_next_node_id = models.BigIntegerField(null=True, default=None)
+
+    @classmethod
+    def route_fields_of_form(cls, response_type: str) -> tuple[str, ...]:
+        """The route fields a node of this form follows; Timeout belongs to every form."""
+        return (*cls._OUTCOME_ROUTE_FIELDS_BY_FORM[response_type], "timeout_next_node_id")
 
     class Meta:
         default_manager_name = "objects"

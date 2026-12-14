@@ -1,6 +1,14 @@
+import { TestBed } from '@angular/core/testing';
+import { NodeType } from '@shared/models';
+
 import { GraphContentDto, GraphDto } from '../../../../features/flows/models/graph.model';
+import { generatePortsForNode } from '../../../core/helpers/helpers';
 import { FlowModel } from '../../../core/models/flow.model';
-import { NodeModel } from '../../../core/models/node.model';
+import { HumanApprovalNodeModel, NodeModel } from '../../../core/models/node.model';
+import { CustomPortId } from '../../../core/models/port.model';
+import { FlowService } from '../../../services/flow.service';
+import { createFlowConnection } from '../../connection.factory';
+import { getInputPortRole } from '../../node-port-roles';
 import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from '../../save/diff';
 import { buildBulkSavePayload } from '../../save/payload';
 import { LIVE_AUTHORSHIP, livePython } from '../../testing/live-graph.fixture';
@@ -107,18 +115,28 @@ describe('Human approval node routes', () => {
         expect(targets).toEqual([PAY_OUT_ID, TELL_CUSTOMER_ID]);
     });
 
-    it('saves the loaded connections back as the same routes, not as edges', () => {
-        const loaded = mapGraphDtoToFlowModel(graph);
+    it.each([
+        ['Boolean', humanApproval, { approved_next_node_id: PAY_OUT_ID, rejected_next_node_id: TELL_CUSTOMER_ID }],
+        [
+            'Text',
+            {
+                ...humanApproval,
+                response_type: 'text',
+                choices: [],
+                allow_multiple_choices: false,
+                approved_next_node_id: null,
+                rejected_next_node_id: null,
+                answered_next_node_id: PAY_OUT_ID,
+            },
+            { answered_next_node_id: PAY_OUT_ID },
+        ],
+    ])('saves the loaded connections of a %s node back as the same routes, not as edges', (_form, row, routes) => {
+        const loaded = mapGraphDtoToFlowModel({ ...graph, human_approval_node_list: [row] } as unknown as GraphDto);
         const current = asUnsaved(loaded, [HUMAN_ID]);
 
         const payload = savePayload(withoutNode(loaded, HUMAN_ID), current);
 
-        expect(payload['human_approval_node_list']).toEqual([
-            expect.objectContaining({
-                approved_next_node_id: PAY_OUT_ID,
-                rejected_next_node_id: TELL_CUSTOMER_ID,
-            }),
-        ]);
+        expect(payload['human_approval_node_list']).toEqual([expect.objectContaining(routes)]);
         expect(payload['edge_list']).toEqual([]);
     });
 
@@ -155,5 +173,46 @@ describe('Human approval node routes', () => {
         expect(saved['approved_next_node_id'] ?? null).toBeNull();
         expect(saved['rejected_next_node_id']).toBe(TELL_CUSTOMER_ID);
         expect(payload['edge_list']).toEqual([]);
+    });
+
+    it('drops the Approved and Rejected connections when the form becomes Text, and saves its Answered route', () => {
+        const loaded = mapGraphDtoToFlowModel(graph);
+        const flowService = TestBed.inject(FlowService);
+        flowService.setFlow(loaded);
+        const human = byBackendId(loaded, HUMAN_ID) as HumanApprovalNodeModel;
+        const textData = {
+            ...human.data,
+            response_type: 'text',
+            choices: [],
+            allow_multiple_choices: false,
+        } as HumanApprovalNodeModel['data'];
+        // The node as its panel hands it back: the new form, drawn with the ports of that form.
+        const ports = generatePortsForNode(human.id, NodeType.HUMAN_APPROVAL, textData);
+
+        flowService.updateNode({ ...human, data: textData, ports } as NodeModel);
+
+        expect(flowService.connections().filter((connection) => connection.sourceNodeId === human.id)).toEqual([]);
+
+        const outputs = ports.filter((port) => port.port_type === 'output');
+        // Text has one outcome, Answered.
+        expect(outputs).toHaveLength(1);
+        const payOut = byBackendId(loaded, PAY_OUT_ID);
+        flowService.addConnection(
+            createFlowConnection(
+                human.id,
+                payOut.id,
+                outputs[0].id as CustomPortId,
+                `${payOut.id}_${getInputPortRole(payOut.type)}` as CustomPortId
+            )
+        );
+
+        const payload = savePayload(loaded, flowService.getFlowState());
+
+        const [saved] = payload['human_approval_node_list'] as Record<string, unknown>[];
+        expect(saved).toEqual(
+            expect.objectContaining({ id: HUMAN_ID, response_type: 'text', answered_next_node_id: PAY_OUT_ID })
+        );
+        expect(saved['approved_next_node_id'] ?? null).toBeNull();
+        expect(saved['rejected_next_node_id'] ?? null).toBeNull();
     });
 });

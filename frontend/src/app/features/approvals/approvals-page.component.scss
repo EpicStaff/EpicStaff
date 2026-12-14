@@ -76,7 +76,8 @@
 
     // The approver reads the whole message; it keeps the line breaks the flow wrote.
     &__message,
-    &__decision-comment {
+    &__decision-comment,
+    &__answer {
         margin: 0;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
@@ -98,6 +99,48 @@
     &__actions {
         display: flex;
         gap: 8px;
+    }
+
+    &__choices {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+
+    &__choices-legend {
+        padding: 0;
+        margin-bottom: 4px;
+        color: var(--color-text-secondary);
+    }
+
+    &__choice {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        cursor: pointer;
+    }
+
+    &__radio {
+        flex-shrink: 0;
+        width: 1rem;
+        height: 1rem;
+        margin: 2px 0 0;
+        accent-color: var(--accent-color);
+        cursor: pointer;
+    }
+
+    &__choice app-checkbox {
+        flex-shrink: 0;
+        margin-top: 2px;
+    }
+
+    &__choice-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
 }
 

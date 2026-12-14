@@ -24,6 +24,7 @@ export const USER_ACTION_OPTIONS: AuditEnumOption[] = [
     { value: 'superadmin_granted', label: 'Superadmin granted' },
     { value: 'approved', label: 'Approved' },
     { value: 'rejected', label: 'Rejected' },
+    { value: 'answered', label: 'Answered' },
     { value: 'import_entity', label: 'Import entity' },
 ];
 

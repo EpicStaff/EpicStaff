@@ -15,7 +15,10 @@ from tables.models import Graph
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.human_approval_helpers import (
     MESSAGE,
+    OPTIONS,
+    TEXT_FORM,
     add_member,
+    choices_form,
     flow_with_start,
     human_node_payload,
     org_client,
@@ -149,6 +152,27 @@ def _twenty_one_ids_and_a_duplicate(case) -> list[int]:
             "other_graph",
             id="rejected-route-to-another-graph",
         ),
+        *[
+            pytest.param(
+                lambda case, options=options: {
+                    "approver_user_ids": [case["member"].id],
+                    **choices_form(options=options),
+                },
+                "choices",
+                code,
+                id=case_id,
+            )
+            for options, code, case_id in [
+                (["Yes"], "required", "one-option"),
+                ([f"Option {number}" for number in range(21)], "too_many", "21-options"),
+                (["Yes", ""], "invalid", "empty-option"),
+                (["Yes", "   "], "invalid", "option-of-only-spaces"),
+                (["Yes", "x" * 201], "invalid", "201-character-option"),
+                (["Yes", 5], "invalid", "option-sent-as-a-number"),
+                (["Yes", "yes"], "duplicate", "options-equal-ignoring-case"),
+                (["Yes", "Yes "], "duplicate", "options-equal-after-stripping"),
+            ]
+        ],
     ],
 )
 def test_invalid_node_settings_refuse_the_save_and_write_nothing(
@@ -186,6 +210,112 @@ def test_invalid_node_settings_refuse_the_save_and_write_nothing(
     flow.refresh_from_db()
     assert flow.save_version == save_version_before
     assert stored_human_nodes(editor, flow) == []
+
+
+FORM_FIELDS = (
+    "response_type",
+    "choices",
+    "allow_multiple_choices",
+    "approved_next_node_id",
+    "rejected_next_node_id",
+    "answered_next_node_id",
+)
+
+
+def _form_and_routes(node: dict) -> dict:
+    return {field: node.get(field) for field in FORM_FIELDS}
+
+
+@pytest.mark.django_db
+def test_each_form_comes_back_from_the_graph_with_only_its_own_routes(editor, flow, member_only):
+    pay_out = python_node(flow, "Pay out", 1)
+    ask_again = python_node(flow, "Ask again", 2)
+
+    response = save_flow(
+        editor,
+        flow,
+        python_node_list=[_python_node_payload(flow, NEW_NODE_TEMP_ID, "Log the answer")],
+        human_approval_node_list=[
+            human_node_payload(
+                flow,
+                node_name="Pick a refund",
+                approver_user_ids=[member_only.id],
+                **choices_form(allow_multiple=True),
+                answered_next_node_id=pay_out.id,
+                # Approved is no route of a Choices form.
+                approved_next_node_id=ask_again.id,
+            ),
+            human_node_payload(
+                flow,
+                node_name="Explain the refund",
+                approver_user_ids=[member_only.id],
+                **TEXT_FORM,
+                answered_next_node_temp_id=NEW_NODE_TEMP_ID,
+                # Approved is no route of a Text form, also when it points at a new node.
+                approved_next_node_temp_id=NEW_NODE_TEMP_ID,
+            ),
+            human_node_payload(
+                flow,
+                node_name="Approve the refund",
+                approver_user_ids=[member_only.id],
+                response_type="boolean",
+                # Options and Answered belong to the other forms.
+                choices=["Yes", "No"],
+                approved_next_node_id=pay_out.id,
+                answered_next_node_id=ask_again.id,
+            ),
+        ],
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    log_id = next(
+        node["id"] for node in response.data["python_node_list"]
+        if node["node_name"] == "Log the answer"
+    )
+    nodes = {node["node_name"]: node for node in stored_human_nodes(editor, flow)}
+    assert _form_and_routes(nodes["Pick a refund"]) == {
+        "response_type": "choices",
+        "choices": OPTIONS,
+        "allow_multiple_choices": True,
+        "approved_next_node_id": None,
+        "rejected_next_node_id": None,
+        "answered_next_node_id": pay_out.id,
+    }
+    assert _form_and_routes(nodes["Explain the refund"]) == {
+        "response_type": "text",
+        "choices": [],
+        "allow_multiple_choices": False,
+        "approved_next_node_id": None,
+        "rejected_next_node_id": None,
+        "answered_next_node_id": log_id,
+    }
+    assert _form_and_routes(nodes["Approve the refund"]) == {
+        "response_type": "boolean",
+        "choices": [],
+        "allow_multiple_choices": False,
+        "approved_next_node_id": pay_out.id,
+        "rejected_next_node_id": None,
+        "answered_next_node_id": None,
+    }
+
+
+@pytest.mark.django_db
+def test_options_are_stored_without_surrounding_spaces(editor, flow, member_only):
+    response = save_flow(
+        editor,
+        flow,
+        human_approval_node_list=[
+            human_node_payload(
+                flow,
+                approver_user_ids=[member_only.id],
+                **choices_form(options=[" Refund ", "Store credit  "]),
+            )
+        ],
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (node,) = stored_human_nodes(editor, flow)
+    assert node["choices"] == ["Refund", "Store credit"]
 
 
 @pytest.mark.django_db

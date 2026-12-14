@@ -25,6 +25,7 @@ export const DEFAULT_KNOWLEDGE_RETRIEVER_NODE_PORTS: BasePort[] = [
             'key-value-out',
             'human-approval-approved',
             'human-approval-rejected',
+            'human-approval-answered',
             'human-approval-timeout',
             'agent-out',
             'task-out',

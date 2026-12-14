@@ -19,6 +19,19 @@ CHECKPOINT_FORMAT = "langgraph-jsonplus/1"
 LANGGRAPH_VERSION = "1.2.11"
 ENVELOPE = {"tokens_used": 120, "remembered_outputs": ["summary"]}
 MESSAGE = "Approve the refund of 40 EUR?"
+OPTIONS = ["Refund in full", "Partial refund", "Store credit"]
+
+
+def choices_form(allow_multiple: bool = False, options: list[str] = OPTIONS) -> dict:
+    """The node fields of a Choices form offering `options`."""
+    return {
+        "response_type": "choices",
+        "choices": list(options),
+        "allow_multiple_choices": allow_multiple,
+    }
+
+
+TEXT_FORM = {"response_type": "text"}
 
 
 def org_client(user, org) -> APIClient:
@@ -159,6 +172,11 @@ def decide(client: APIClient, request_id: int, decision: str, comment: str | Non
     body = {"decision": decision}
     if comment is not None:
         body["comment"] = comment
+    return client.post(f"/api/approval-requests/{request_id}/decide/", body, format="json")
+
+
+def answer(client: APIClient, request_id: int, body: dict):
+    """Send `body` as it is to the decide endpoint, as the Approvals page sends a form's answer."""
     return client.post(f"/api/approval-requests/{request_id}/decide/", body, format="json")
 
 

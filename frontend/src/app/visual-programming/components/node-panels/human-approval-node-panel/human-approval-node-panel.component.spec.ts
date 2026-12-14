@@ -251,4 +251,77 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         const [sent] = payload['human_approval_node_list'] as Record<string, unknown>[];
         expect(sent).not.toHaveProperty('approver_emails');
     });
+
+    /** The option list: the shared string list the panel marks with `data-testid="choices"`. */
+    function optionList(): HTMLElement {
+        const host = fixture.nativeElement.querySelector('[data-testid="choices"]') as HTMLElement | null;
+        expect(host, 'option list').not.toBeNull();
+        return host!;
+    }
+
+    function optionInputs(): HTMLInputElement[] {
+        return Array.from(optionList().querySelectorAll<HTMLInputElement>('input[type="text"]'));
+    }
+
+    function switchToChoices(): void {
+        const responseType = fixture.nativeElement.querySelector(
+            '[data-testid="response-type"]'
+        ) as HTMLSelectElement | null;
+        expect(responseType, 'response type select').not.toBeNull();
+        responseType!.value = 'choices';
+        responseType!.dispatchEvent(new Event('change'));
+        fixture.detectChanges();
+    }
+
+    function typeOption(index: number, text: string): void {
+        const option = optionInputs()[index];
+        option.value = text;
+        option.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+    }
+
+    it('saves the Choices form with its options in order, several answers allowed and one Answered output', () => {
+        const panel = open(loadedHumanNode([CANDIDATES[0]]));
+
+        switchToChoices();
+        // A new Choices form starts with two empty option rows.
+        expect(optionInputs().map((option) => option.value)).toEqual(['', '']);
+        optionList().querySelector<HTMLButtonElement>('.string-list__add-btn')!.click();
+        fixture.detectChanges();
+        expect(optionInputs()).toHaveLength(3);
+        ['Refund in full', 'Refund half', 'Store credit'].forEach((text, index) => typeOption(index, text));
+
+        const allowSeveral = fixture.nativeElement.querySelector(
+            '[data-testid="allow-multiple-choices"]'
+        ) as HTMLInputElement;
+        expect(allowSeveral.checked).toBe(false);
+        allowSeveral.click();
+        fixture.detectChanges();
+
+        const saved = panel.onSave()!;
+        expect(saved.data).toEqual(
+            expect.objectContaining({
+                response_type: 'choices',
+                choices: ['Refund in full', 'Refund half', 'Store credit'],
+                allow_multiple_choices: true,
+            })
+        );
+        expect((saved.ports ?? []).filter((port) => port.port_type === 'output').map((port) => port.role)).toEqual([
+            'human-approval-answered',
+        ]);
+    });
+
+    // The flow save refuses invalid options; the panel only points them out.
+    it('saves a Choices form with one option and points out that it needs two', () => {
+        const panel = open(loadedHumanNode([CANDIDATES[0]]));
+
+        switchToChoices();
+        typeOption(0, '  Refund in full ');
+        const saved = panel.onSave();
+        fixture.detectChanges();
+
+        expect(saved, 'saved node').not.toBeNull();
+        expect(saved!.data).toEqual(expect.objectContaining({ response_type: 'choices', choices: ['Refund in full'] }));
+        expect(fixture.nativeElement.textContent as string).toContain('at least 2 options');
+    });
 });

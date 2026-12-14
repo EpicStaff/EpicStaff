@@ -62,6 +62,42 @@
     }
 }
 
+.response-type {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    &__select {
+        width: 100%;
+        padding: 8px 12px;
+        border: 1px solid var(--color-input-border);
+        border-radius: 4px;
+        background: var(--color-input-background);
+        color: var(--color-text-primary);
+        outline: none;
+        cursor: pointer;
+
+        &:focus {
+            border-color: var(--accent-color);
+        }
+
+        &:disabled {
+            cursor: not-allowed;
+        }
+    }
+}
+
+.choices {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    &__hint {
+        margin: 0;
+        color: var(--color-ks-transparent-text-60);
+    }
+}
+
 .approver-option {
     display: flex;
     flex-direction: column;

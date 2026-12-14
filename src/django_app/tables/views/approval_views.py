@@ -6,7 +6,12 @@ list and the decision have no verb gate: the row scope is the gate. A request is
 only in its session's org and only to a member it lists; anything else is a 404.
 """
 
-from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    PolymorphicProxySerializer,
+    extend_schema,
+)
 from rbac.access.asserts import assert_org_permission
 from rbac.access.gates import DenyPluginCredential, IsPerson
 from rbac.access.resolver import PermissionResolver
@@ -25,6 +30,10 @@ from tables.serializers.approval_serializers import (
     ApprovalRequestSerializer,
     ApproverCandidateSerializer,
     ApproverCandidatesQuerySerializer,
+    OneChoiceAnswerSerializer,
+    SeveralChoicesAnswerSerializer,
+    TextAnswerSerializer,
+    decision_serializer_for,
 )
 from tables.services.approvals.approver_directory import OrgApproverDirectory
 from tables.services.approvals.decision_service import ApprovalDecisionService
@@ -96,9 +105,22 @@ class ApprovalRequestDecideView(ApprovalRequestScopeMixin, generics.GenericAPIVi
     serializer_class = ApprovalDecisionSerializer
 
     @extend_schema(
-        request=ApprovalDecisionSerializer,
+        request=PolymorphicProxySerializer(
+            component_name="ApprovalDecide",
+            serializers=[
+                ApprovalDecisionSerializer,
+                OneChoiceAnswerSerializer,
+                SeveralChoicesAnswerSerializer,
+                TextAnswerSerializer,
+            ],
+            resource_type_field_name=None,
+        ),
         responses={
             200: ApprovalRequestSerializer,
+            400: OpenApiResponse(
+                description="The body does not fit the form the request was opened with: "
+                "Boolean takes `decision` and `comment`, Choices and Text take `answer`."
+            ),
             404: OpenApiResponse(
                 description="Unknown request, another org, or not a listed approver."
             ),
@@ -112,14 +134,23 @@ class ApprovalRequestDecideView(ApprovalRequestScopeMixin, generics.GenericAPIVi
         if not isinstance(request.user, User):
             # A pinned principal (plugin credential) is never a listed approver.
             raise NotFound()
-        body = ApprovalDecisionSerializer(data=request.data)
+        approval = (
+            self.listed_requests()
+            .only("pk", "response_type", "choices", "allow_multiple_choices")
+            .filter(pk=request_id)
+            .first()
+        )
+        if approval is None:
+            raise NotFound()
+        body = decision_serializer_for(approval, request.data)
         body.is_valid(raise_exception=True)
         decided = ApprovalDecisionService().decide(
             request_id=request_id,
             org_id=self.get_active_org_id(),
             user=request.user,
-            decision=body.validated_data["decision"],
-            comment=body.validated_data["comment"],
+            decision=body.validated_data.get("decision"),
+            answer=body.validated_data.get("answer"),
+            comment=body.validated_data.get("comment"),
         )
         return Response(
             ApprovalRequestSerializer(decided, context=self.get_serializer_context()).data

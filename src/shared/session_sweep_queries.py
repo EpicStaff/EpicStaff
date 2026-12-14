@@ -30,7 +30,7 @@ SELECT approval.id
 FROM tables_approvalrequest AS approval
 JOIN tables_session AS paused_session ON paused_session.id = approval.session_id
 WHERE paused_session.status = 'pending'
-  AND approval.status IN ('approved', 'rejected', 'timed_out')
+  AND approval.status IN ('approved', 'rejected', 'answered', 'timed_out')
   AND approval.decided_at < now() - make_interval(
       secs => :retry_after_seconds
           * (approval.resume_attempts + 1) * (approval.resume_attempts + 2) / 2

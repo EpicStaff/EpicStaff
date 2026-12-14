@@ -1,12 +1,7 @@
 import { NodeType } from '@shared/models';
 
-import {
-    ClassificationDecisionTableNodeModel,
-    DecisionTableNodeModel,
-    HumanApprovalNodeModel,
-    NodeModel,
-} from '../models/node.model';
-import { humanApprovalRoutesFor } from '../rules/human-approval-ports/human-approval-ports';
+import { ClassificationDecisionTableNodeModel, DecisionTableNodeModel, NodeModel } from '../models/node.model';
+import { HumanApprovalRouteSettings, humanApprovalRoutesFor } from '../rules/human-approval-ports/human-approval-ports';
 
 // DT row height matches the default node height, for the same reason as CDT below: each
 // row lines up with a same-sized node placed opposite it, producing a straight connection line.
@@ -79,8 +74,8 @@ export const TABLE_NODE_WIDTH = 330;
 export const HUMAN_APPROVAL_FIRST_OUTPUT_OFFSET = 30;
 export const HUMAN_APPROVAL_OUTPUT_PITCH = 40;
 
-export function getHumanApprovalNodeHeight(timeoutEnabled: boolean): number {
-    const outputCount = humanApprovalRoutesFor(timeoutEnabled).length;
+export function getHumanApprovalNodeHeight(settings: HumanApprovalRouteSettings): number {
+    const outputCount = humanApprovalRoutesFor(settings).length;
     return HUMAN_APPROVAL_FIRST_OUTPUT_OFFSET * 2 + HUMAN_APPROVAL_OUTPUT_PITCH * (outputCount - 1);
 }
 
@@ -124,10 +119,11 @@ export function getDefaultNodeSize(type: NodeType, data?: unknown): { width: num
         case NodeType.SCHEDULE_TRIGGER:
             return { width: 330, height: 60 };
 
-        case NodeType.HUMAN_APPROVAL: {
-            const timeoutEnabled = (data as HumanApprovalNodeModel['data'] | undefined)?.timeout_enabled === true;
-            return { width: 330, height: getHumanApprovalNodeHeight(timeoutEnabled) };
-        }
+        case NodeType.HUMAN_APPROVAL:
+            return {
+                width: 330,
+                height: getHumanApprovalNodeHeight((data as HumanApprovalRouteSettings | undefined) ?? {}),
+            };
 
         default:
             return { width: 330, height: 60 };
