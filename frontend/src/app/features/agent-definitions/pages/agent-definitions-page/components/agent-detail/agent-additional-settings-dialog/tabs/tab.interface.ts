@@ -3,7 +3,6 @@ export enum TabId {
     RAG = 'rag',
     LLM_PARAMS = 'llm_params',
     EXECUTION = 'execution',
-    ADVANCED = 'advanced',
 }
 
 export interface Tab {

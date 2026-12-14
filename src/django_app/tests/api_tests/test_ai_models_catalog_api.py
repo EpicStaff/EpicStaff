@@ -101,6 +101,16 @@ def test_schemas_return_parameters_connection_and_defaults(viewer_client):
     assert body["defaults"]["temperature"] == 0.7
 
 
+def test_schemas_offer_prompt_caching_as_an_advanced_switch_only_where_the_model_takes_it(viewer_client):
+    claude = viewer_client.get(SCHEMAS, {"kind": "llm", "provider": "anthropic", "model": "claude-sonnet-4-5"})
+    gpt = viewer_client.get(SCHEMAS, {"kind": "llm", "provider": "openai", "model": "gpt-4o"})
+
+    assert claude.status_code == 200
+    prompt_caching = claude.json()["parameters"]["properties"]["cache_control"]
+    assert prompt_caching["type"] == ["boolean", "null"]
+    assert (prompt_caching["x-widget"], prompt_caching["x-group"]) == ("toggle", "advanced")
+    assert "cache_control" not in gpt.json()["parameters"]["properties"]
+
 def test_schemas_for_an_unknown_model_return_the_common_list(viewer_client):
     body = viewer_client.get(SCHEMAS, {"kind": "llm", "provider": "openai", "model": "my-fine-tune"}).json()
 

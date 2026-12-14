@@ -9,7 +9,7 @@ import { RealtimeVoice, RealtimeVoicesService } from '@shared/services';
 import { ElevenLabsRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/openai-realtime-config-storage.service';
-import { AdvancedTabComponent, ExecutionTabComponent, RealtimeProvider, Tab, TabId, VoiceTabComponent } from './tabs';
+import { ExecutionTabComponent, RealtimeProvider, Tab, TabId, VoiceTabComponent } from './tabs';
 
 export interface AgentAdditionalSettingsData {
     openai_config: number | null;
@@ -20,9 +20,6 @@ export interface AgentAdditionalSettingsData {
     max_rpm: number;
     max_execution_time: number;
     max_retry_limit: number;
-    prompt_caching_enabled: boolean;
-    /** Whether the agent's primary or fallback model takes prompt-cache markers; only then is the Advanced tab shown. */
-    promptCachingAvailable: boolean;
     max_tool_calls: number;
     tool_timeout: number;
     max_consecutive_failures: number;
@@ -38,7 +35,6 @@ export interface AgentAdditionalSettingsResult {
     max_rpm: number;
     max_execution_time: number;
     max_retry_limit: number;
-    prompt_caching_enabled: boolean;
     max_tool_calls: number;
     tool_timeout: number;
     max_consecutive_failures: number;
@@ -53,7 +49,6 @@ export interface AgentAdditionalSettingsResult {
         ButtonComponent,
         TabButtonComponent,
         ExecutionTabComponent,
-        AdvancedTabComponent,
         VoiceTabComponent,
         EnterSubmitDirective,
     ],
@@ -74,13 +69,10 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
 
     readonly activeTab = signal<TabId>(TabId.VOICE);
     readonly voicesMap = signal<Record<string, RealtimeVoice[]>>({});
-    protected readonly promptCachingAvailable = this.data.promptCachingAvailable;
 
     readonly tabs: Tab[] = [
         { id: TabId.VOICE, label: 'Voice' },
         { id: TabId.EXECUTION, label: 'Execution' },
-        // Prompt caching is the tab's only setting.
-        ...(this.promptCachingAvailable ? [{ id: TabId.ADVANCED, label: 'Advanced' }] : []),
     ];
 
     readonly activeProvider = signal<RealtimeProvider | null>(this.initialProvider());
@@ -120,7 +112,6 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
             this.data.max_consecutive_failures,
             [Validators.required, Validators.min(1), Validators.max(20)],
         ],
-        prompt_caching_enabled: [this.data.prompt_caching_enabled],
     });
 
     ngOnInit(): void {

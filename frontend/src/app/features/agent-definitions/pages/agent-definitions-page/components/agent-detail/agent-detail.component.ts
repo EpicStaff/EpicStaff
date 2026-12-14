@@ -26,7 +26,6 @@ import {
     DefaultConfigOption,
     effectiveLlmConfigId,
     fromLlmConfigSelection,
-    GetLlmConfigRequest,
     LabelDto,
     LlmConfigSelection,
     noDefaultConfigHint,
@@ -34,8 +33,8 @@ import {
     toLlmConfigSelection,
     USE_DEFAULT_CONFIG,
 } from '@shared/models';
-import { DefaultModelsStorageService, FullLLMConfigService } from '@shared/services';
-import { catchError, EMPTY, forkJoin, of } from 'rxjs';
+import { DefaultModelsStorageService } from '@shared/services';
+import { catchError, EMPTY } from 'rxjs';
 
 import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
@@ -78,7 +77,6 @@ export interface AgentSavePayload {
     max_iter?: number;
     max_rpm?: number;
     max_execution_time?: number;
-    prompt_caching_enabled?: boolean;
     max_retry_limit?: number;
     default_temperature?: number | null;
     max_tool_calls?: number;
@@ -141,7 +139,6 @@ export class AgentDetailComponent implements OnInit {
     private readonly permissionService = inject(PermissionsService);
     private readonly realtimeApi = inject(RealtimeAgentDefinitionsApiService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
-    private readonly llmConfigService = inject(FullLLMConfigService);
     private readonly createAgentTourActions = inject(CreateAgentTourActions);
     private readonly guidedTourService = inject(GuidedTourService);
 
@@ -529,7 +526,6 @@ export class AgentDetailComponent implements OnInit {
             max_iter: a?.max_iter,
             max_rpm: a?.max_rpm,
             max_execution_time: a?.max_execution_time,
-            prompt_caching_enabled: a?.prompt_caching_enabled,
             max_retry_limit: a?.max_retry_limit,
             default_temperature: a?.default_temperature,
             max_tool_calls: a?.max_tool_calls,
@@ -619,38 +615,6 @@ export class AgentDetailComponent implements OnInit {
     }
 
     private openSettingsDialog(a: AgentDefinition, realtime: RealtimeAgentDefinition | null): void {
-        // The model selectors load the configs only while Basics is open, so they may not be loaded yet. The
-        // organization's defaults may still be loading too; a failed load leaves the agent's default unknown.
-        forkJoin([
-            this.llmConfigService.getFullLLMConfigs(),
-            this.defaultModelsStorage.loadDefaultModels().pipe(catchError(() => of(null))),
-        ])
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({
-                next: ([configs]) => this.showSettingsDialog(a, realtime, this.isPromptCachingAvailable(configs)),
-                error: () => this.showSettingsDialog(a, realtime, false),
-            });
-    }
-
-    /**
-     * Whether the primary or fallback config picked in the form takes prompt-cache markers. An agent following the
-     * default is judged by the organization's current default agent model; with no default only the fallback counts.
-     */
-    private isPromptCachingAvailable(configs: GetLlmConfigRequest[]): boolean {
-        const { llm_config, fallback_llm_config } = this.form.getRawValue();
-        const primaryConfigId = effectiveLlmConfigId(llm_config, this.agentDefaultConfigId());
-        return configs.some(
-            (config) =>
-                (config.id === primaryConfigId || config.id === fallback_llm_config) &&
-                config.needs_prompt_cache_markers
-        );
-    }
-
-    private showSettingsDialog(
-        a: AgentDefinition,
-        realtime: RealtimeAgentDefinition | null,
-        promptCachingAvailable: boolean
-    ): void {
         const data: AgentAdditionalSettingsData = {
             openai_config: realtime?.openai_config ?? null,
             elevenlabs_config: realtime?.elevenlabs_config ?? null,
@@ -660,8 +624,6 @@ export class AgentDetailComponent implements OnInit {
             max_rpm: a.max_rpm,
             max_execution_time: a.max_execution_time,
             max_retry_limit: a.max_retry_limit,
-            prompt_caching_enabled: a.prompt_caching_enabled,
-            promptCachingAvailable,
             max_tool_calls: a.max_tool_calls,
             tool_timeout: a.tool_timeout,
             max_consecutive_failures: a.max_consecutive_failures,
@@ -701,7 +663,6 @@ export class AgentDetailComponent implements OnInit {
             max_iter: result.max_iter,
             max_rpm: result.max_rpm,
             max_execution_time: result.max_execution_time,
-            prompt_caching_enabled: result.prompt_caching_enabled,
             max_retry_limit: result.max_retry_limit,
             default_temperature: a.default_temperature,
             max_tool_calls: result.max_tool_calls,
