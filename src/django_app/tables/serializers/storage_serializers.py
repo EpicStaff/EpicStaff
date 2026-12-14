@@ -99,10 +99,17 @@ class StorageUsageResponseSerializer(serializers.Serializer):
     agents = StorageUsageKindSerializer()
 
 
+MAX_DOWNLOAD_ZIP_PATHS = 1000
+
+
 class StorageDownloadZipSerializer(serializers.Serializer):
     paths = serializers.ListField(
         child=serializers.CharField(),
         allow_empty=False,
+        max_length=MAX_DOWNLOAD_ZIP_PATHS,
+        error_messages={
+            "max_length": f"Select at most {MAX_DOWNLOAD_ZIP_PATHS} paths per download."
+        },
         help_text="List of file paths to include in the zip",
     )
 

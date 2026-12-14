@@ -133,6 +133,14 @@ class InMemoryStorageBackend(AbstractStorageBackend):
             raise FileNotFoundError(f"File does not exist: {path}")
         return self._objects[full_path][0]
 
+    def iter_object(self, path: str, chunk_size: int):
+        full_path = self._full_path(path)
+        if full_path not in self._objects:
+            raise FileNotFoundError(f"File does not exist: {path}")
+        data = self._objects[full_path][0]
+        for start in range(0, len(data), chunk_size):
+            yield data[start : start + chunk_size]
+
     def download_range(self, path: str, first: int, last: int | None) -> tuple[bytes, str]:
         data = self.download(path)
         if first >= len(data):
