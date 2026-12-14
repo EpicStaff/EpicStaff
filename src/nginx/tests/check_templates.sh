@@ -423,6 +423,20 @@ expect_only_django_cookies() {
   fi
 }
 
+# $1 = description. Checks the last rendered configuration: server_tokens is off once, at http level
+# (outside every server), so neither a Server header nor one of nginx's own error pages names the
+# nginx version, on any server rendered into default.conf; and no server or location turns it back on.
+expect_server_tokens_off() {
+  local found
+  found=$(flatten_configuration "$work_dir/out" \
+    | awk -F '\t' '$3 ~ /^server_tokens / { print "server " $1 " location [" $2 "]: " $3 }' | paste -sd ';' -)
+  if [ "$found" = "server 0 location []: server_tokens off" ]; then
+    pass "$1"
+  else
+    fail "$1: expected one server_tokens off at http level, found [$found]"
+  fi
+}
+
 # Reads the flattened configuration twice (the file name, twice) and checks every location of the
 # plugin hosts' server (the one whose server_name captures plugin_identifier) that proxies and
 # answers the browser (an `internal` one answers an auth_request subrequest only, whose headers
