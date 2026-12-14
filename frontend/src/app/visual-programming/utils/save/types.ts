@@ -7,6 +7,7 @@ import {
     EndNodeModel,
     FileExtractorNodeModel,
     GraphNoteModel,
+    HumanApprovalNodeModel,
     KeyValueNodeModel,
     KnowledgeRetrieverNodeModel,
     PythonNodeModel,
@@ -41,6 +42,7 @@ export interface NodeDiffByType {
     classificationDecisionTableNodes: NodeDiff<ClassificationDecisionTableNodeModel>;
     knowledgeRetrieverNodes: NodeDiff<KnowledgeRetrieverNodeModel>;
     keyValueNodes: NodeDiff<KeyValueNodeModel>;
+    humanApprovalNodes: NodeDiff<HumanApprovalNodeModel>;
 }
 
 export interface ConnectionDiff {

@@ -19,6 +19,7 @@ from tables.serializers.recycle_bin_serializers import (
     RecycleBinEntrySerializer,
     RestoreResultSerializer,
 )
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.recycle_bin.bin_contents_service import BinContentsService
 from tables.services.recycle_bin.bin_service import DEFAULT_ENTRY_ORDERING, RecycleBinService
 from tables.services.recycle_bin.bulk_service import RecycleBinBulkService
@@ -151,6 +152,7 @@ class RecycleBinActionsMixin:
     def restore(self, request, pk=None):
         root = self._get_binned_or_404(pk)
         trigger_node_access.assert_user_may_restore(request.user, self.get_active_org_id(), root)
+        approver_change_access.assert_user_may_restore(request.user, self.get_active_org_id(), root)
         secret_code_access.assert_user_may_restore(request.user, self.get_active_org_id(), root)
         result = RestoreService.restore(root)
         resource = self._bin_resource()

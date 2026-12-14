@@ -8,6 +8,7 @@ from tables.serializers.model_serializers import (
     EndNodeSerializer,
     FileExtractorNodeSerializer,
     GraphNoteSerializer,
+    HumanApprovalNodeSerializer,
     KeyValueNodeSerializer,
     KnowledgeNodeReadSerializer,
     KnowledgeNodeSerializer,
@@ -113,6 +114,10 @@ class ClassificationDecisionTableNodeBulkSerializer(
 
 
 class DecisionTableNodeBulkSerializer(BulkSaveNodeMixin, DecisionTableNodeSerializer):
+    pass
+
+
+class HumanApprovalNodeBulkSerializer(BulkSaveNodeMixin, HumanApprovalNodeSerializer):
     pass
 
 

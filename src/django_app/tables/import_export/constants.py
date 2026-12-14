@@ -83,4 +83,5 @@ DEPENDENCY_ORDER = (
     EntityType.SCHEDULE_TRIGGER_NODE,
     EntityType.AGENT_NODE,
     EntityType.TASK_NODE,
+    EntityType.HUMAN_APPROVAL_NODE,
 )

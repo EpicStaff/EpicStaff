@@ -135,7 +135,7 @@ export class StatusBadgeComponent {
             case GraphSessionStatus.ENDED:
                 return 'Completed';
             case GraphSessionStatus.WAITING_FOR_USER:
-                return 'Waiting for User';
+                return 'Waiting';
             case GraphSessionStatus.PENDING:
                 return 'Pending';
             case GraphSessionStatus.EXPIRED:

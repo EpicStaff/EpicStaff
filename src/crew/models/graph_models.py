@@ -111,6 +111,27 @@ class ErrorMessageData:
 
 
 @dataclass
+class ApprovalRequestedMessageData:
+    """A Human approval node paused the session; `message` is what the approvers see."""
+
+    message: str
+    # Set by the Timeout part of the node; None while the request has no deadline.
+    expires_at: str | None = None
+    message_type: str = "approval_requested"
+
+
+@dataclass
+class ApprovalDecidedMessageData:
+    """A paused session continued after the decision on its approval request."""
+
+    decision: str
+    answer: bool | str | list[str] | None
+    decided_by_display: str
+    comment: str | None
+    message_type: str = "approval_decided"
+
+
+@dataclass
 class PythonMessageData:
     python_code_execution_data: dict
     message_type: str = "python"

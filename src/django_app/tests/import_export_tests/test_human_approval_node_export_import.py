@@ -1,0 +1,466 @@
+"""A Human approval node travels in a flow export: member approvers by email, mapped back
+to the members of the importing organization, and its routes to the imported nodes.
+
+Approvers decide how the flow runs, so bringing a node with approvers in by a flow import
+or a paste (partial import) needs FLOWS:USE as well as the import's own permission.
+An import that would replace a flow whose sessions wait for approval is refused.
+"""
+
+import io
+import json
+import os
+
+import pytest
+from django.urls import reverse
+from rest_framework import status
+
+from rbac.models.enums import Permission, ResourceType
+from tables.import_export.enums import EntityType
+from tables.import_export.export_format_strategies import ArchiveExportFormatStrategy
+from tables.import_export.registry import entity_registry
+from tables.import_export.services.export_service import ExportService
+from tables.import_export.services.partial_export_service import (
+    GraphPartialExportService,
+    NodeRef,
+)
+from tables.models import Graph, HumanApprovalNode, Session, TransferJob
+from tables.services.transfer_jobs.archive_store import TransferArchiveStore
+from tables.services.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
+from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
+from tests.human_approval_helpers import (
+    add_human_node,
+    add_member,
+    api_key_client,
+    connect,
+    flow_with_start,
+    human_node_payload,
+    org_client,
+    python_node,
+    save_flow,
+    stored_human_nodes,
+    waiting_session,
+)
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.storage_backend_fake import FakeStorageBackend
+
+
+@pytest.mark.django_db
+def test_import_keeps_the_approvers_who_are_members_of_the_target_org(
+    acme, beta, admin_acme, role_member, role_org_admin, django_user_model
+):
+    in_both_orgs = add_member(django_user_model, acme, role_member, "ana@example.com", "Ana")
+    add_member(django_user_model, beta, role_member, "ana@example.com", "Ana")
+    acme_only = add_member(django_user_model, acme, role_member, "bob@example.com", "Bob")
+    beta_admin = add_member(django_user_model, beta, role_org_admin, "admin@beta.example", "Admin")
+    source, _ = flow_with_start(acme, "Refunds")
+    pay_out = python_node(source, "Pay out", 1)
+    tell_customer = python_node(source, "Tell the customer", 2)
+    add_human_node(
+        org_client(admin_acme, acme),
+        source,
+        node_name="Refund approval",
+        approver_user_ids=[in_both_orgs.id, acme_only.id],
+        approved_next_node_id=pay_out.id,
+        rejected_next_node_id=tell_customer.id,
+    )
+    export_data = json.loads(
+        json.dumps(
+            ExportService(entity_registry)
+            .export_entities(EntityType.GRAPH, [source.id], policy=UNRESTRICTED_EXPORT_POLICY)
+            .data
+        )
+    )
+    beta_editor = org_client(beta_admin, beta)
+
+    response = beta_editor.post(
+        reverse("graphs-import-entity"),
+        {"file": data_to_json_file(data=export_data, filename="flow.json")},
+        format="multipart",
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["warnings"] == [
+        "Human approval node 'Refund approval': approver bob@example.com is not a member "
+        "of this organization and was removed."
+    ]
+    imported = Graph.objects.exclude(pk=source.pk).get()
+    imported_nodes = {
+        node["node_name"]: node["id"]
+        for node in beta_editor.get(f"/api/graphs/{imported.id}/").data["python_node_list"]
+    }
+    (node,) = stored_human_nodes(beta_editor, imported)
+    assert node["approver_user_ids"] == [in_both_orgs.id]
+    assert node["approved_next_node_id"] == imported_nodes["Pay out"]
+    assert node["rejected_next_node_id"] == imported_nodes["Tell the customer"]
+
+
+# --- Bringing approvers in needs FLOWS:USE --------------------------------------------------
+
+APPROVERS_DENIED_CODE = "approvers_need_run_permission"
+FLOWS_EDITOR = Permission.CREATE | Permission.READ | Permission.UPDATE
+
+
+@pytest.fixture
+def source_with_approvers(acme, admin_acme, member_only) -> tuple[Graph, dict]:
+    """A flow of Acme whose Human approval node lists one member of Acme."""
+    source, _ = flow_with_start(acme, "Refunds")
+    node = add_human_node(
+        org_client(admin_acme, acme), source, approver_user_ids=[member_only.id]
+    )
+    return source, node
+
+
+@pytest.fixture
+def paste_target(acme) -> Graph:
+    target, _ = flow_with_start(acme, "Paste target")
+    return target
+
+
+def _export(graph: Graph) -> dict:
+    return json.loads(
+        json.dumps(
+            ExportService(entity_registry)
+            .export_entities(
+                EntityType.GRAPH, [graph.id], org_id=graph.org_id, policy=UNRESTRICTED_EXPORT_POLICY
+            )
+            .data
+        )
+    )
+
+
+def _partial_export(source: Graph, node: dict) -> dict:
+    """The file a copy of `node` in the editor produces."""
+    result = GraphPartialExportService(entity_registry).export(
+        [NodeRef(entity_type=EntityType.HUMAN_APPROVAL_NODE, node_id=node["id"])],
+        org_id=source.org_id,
+        policy=UNRESTRICTED_EXPORT_POLICY,
+    )
+    assert not result.has_errors, result.errors
+    return json.loads(json.dumps(result.data))
+
+
+def _import(client, export_data: dict):
+    return client.post(
+        reverse("graphs-import-entity"),
+        {"file": data_to_json_file(data=export_data, filename="flow.json")},
+        format="multipart",
+    )
+
+
+def _partial_import(client, target: Graph, export_data: dict):
+    return client.post(
+        reverse("graphs-partial-import", args=[target.id]),
+        {"file": data_to_json_file(data=export_data, filename="nodes.json")},
+        format="multipart",
+    )
+
+
+def _import_the_flow(source, node, target):
+    export_data = _export(source)
+    return lambda client: _import(client, export_data)
+
+
+def _paste_the_node(source, node, target):
+    export_data = _partial_export(source, node)
+    return lambda client: _partial_import(client, target, export_data)
+
+
+def _row_counts() -> dict:
+    return {
+        "graphs": Graph.objects.count(),
+        "human_approval_nodes": HumanApprovalNode.objects.count(),
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "prepare",
+    [
+        # A new flow made by an import counts every node with approvers as a change.
+        pytest.param(_import_the_flow, id="flow-import"),
+        pytest.param(_paste_the_node, id="paste"),
+    ],
+)
+def test_bringing_in_a_node_with_approvers_without_flows_use_is_refused_and_writes_nothing(
+    acme, source_with_approvers, paste_target, custom_role_member, prepare
+):
+    send = prepare(*source_with_approvers, paste_target)
+    importer_without_use = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "approver-importer-no-use"
+    )
+    before = _row_counts()
+
+    response = send(org_client(importer_without_use, acme))
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+    assert _row_counts() == before
+
+
+@pytest.fixture
+def importer_with_use(acme, custom_role_member):
+    return custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE}, "approver-importer-use"
+    )
+
+
+@pytest.mark.django_db
+def test_a_flow_import_with_flows_use_keeps_the_approvers(
+    acme, source_with_approvers, member_only, importer_with_use
+):
+    source, _node = source_with_approvers
+    client = org_client(importer_with_use, acme)
+
+    response = _import(client, _export(source))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    imported = Graph.objects.exclude(pk=source.pk).get(name__startswith="Refunds")
+    (node,) = stored_human_nodes(client, imported)
+    assert node["approver_user_ids"] == [member_only.id]
+
+
+@pytest.mark.django_db
+def test_a_paste_with_flows_use_returns_the_node_with_its_approvers_unsaved(
+    acme, source_with_approvers, paste_target, member_only, importer_with_use
+):
+    source, node = source_with_approvers
+
+    response = _partial_import(
+        org_client(importer_with_use, acme), paste_target, _partial_export(source, node)
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (pasted,) = response.data["content"]["human_approval_node_list"]
+    assert pasted["approver_user_ids"] == [member_only.id]
+    assert not HumanApprovalNode.objects.filter(graph=paste_target).exists()
+
+
+# --- Import with replace_existing over a flow whose approvers differ ------------------------
+
+
+def _replace_import(client, export_data: dict):
+    return client.post(
+        reverse("graphs-import-entity"),
+        {
+            "file": data_to_json_file(data=export_data, filename="flow.json"),
+            "preserve_uuids": True,
+            "replace_existing": True,
+        },
+        format="multipart",
+    )
+
+
+@pytest.fixture
+def exported_then_approvers_changed(acme, admin_acme, source_with_approvers) -> tuple[Graph, dict]:
+    """The export of a flow listing `member_only`, after the live flow switched to `admin_acme`."""
+    source, node = source_with_approvers
+    export_data = _export(source)
+    response = save_flow(
+        org_client(admin_acme, acme),
+        source,
+        human_approval_node_list=[
+            human_node_payload(
+                source,
+                id=node["id"],
+                node_name=node["node_name"],
+                approver_user_ids=[admin_acme.id],
+            )
+        ],
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return source, export_data
+
+
+def _live_approver_ids(client, flow: Graph) -> list[int]:
+    (node,) = stored_human_nodes(client, flow)
+    return sorted(node["approver_user_ids"])
+
+
+@pytest.mark.django_db
+def test_replacing_a_flow_with_other_approvers_without_flows_use_is_refused_and_writes_nothing(
+    acme, admin_acme, exported_then_approvers_changed, custom_role_member
+):
+    source, export_data = exported_then_approvers_changed
+    importer_without_use = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "approver-replacer-no-use"
+    )
+    source.refresh_from_db()
+    save_version_before = source.save_version
+    before = _row_counts()
+
+    response = _replace_import(org_client(importer_without_use, acme), export_data)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+    assert _row_counts() == before
+    source.refresh_from_db()
+    assert source.save_version == save_version_before
+    assert _live_approver_ids(org_client(admin_acme, acme), source) == [admin_acme.id]
+
+
+@pytest.mark.django_db
+def test_replacing_a_flow_with_other_approvers_with_flows_use_brings_them_in(
+    acme, admin_acme, member_only, exported_then_approvers_changed, importer_with_use
+):
+    source, export_data = exported_then_approvers_changed
+
+    response = _replace_import(org_client(importer_with_use, acme), export_data)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert _live_approver_ids(org_client(admin_acme, acme), source) == [member_only.id]
+
+
+# --- Import with replace_existing over a flow whose sessions wait for approval --------------
+# Refused like a save without `stop_waiting_sessions`; an import has no option to stop them.
+
+NAME_IN_FILE = "Refund approval"
+NAME_CHANGED_AFTER_EXPORT = "Renamed after the export"
+
+
+def _flow_archive(graph: Graph) -> bytes:
+    result = ExportService(entity_registry).export_entities(
+        EntityType.GRAPH, [graph.id], org_id=graph.org_id, policy=UNRESTRICTED_EXPORT_POLICY
+    )
+    path = ArchiveExportFormatStrategy().render_to_file(result)
+    try:
+        with open(path, "rb") as archive:
+            return archive.read()
+    finally:
+        os.unlink(path)
+
+
+@pytest.fixture
+def exported_then_renamed(acme, admin_acme, member_only) -> tuple[Graph, dict, dict, bytes]:
+    """A flow with a Human approval node, its export (JSON and archive), and the live flow
+    renamed after the export, so a replace that went through shows in the node's name."""
+    source, start = flow_with_start(acme, "Refunds")
+    node = add_human_node(
+        org_client(admin_acme, acme),
+        source,
+        node_name=NAME_IN_FILE,
+        approver_user_ids=[member_only.id],
+    )
+    connect(source, start.id, node["id"])
+    export_data, archive = _export(source), _flow_archive(source)
+    HumanApprovalNode.objects.filter(pk=node["id"]).update(node_name=NAME_CHANGED_AFTER_EXPORT)
+    return source, node, export_data, archive
+
+
+def _live_node_names(flow: Graph) -> list[str]:
+    return list(HumanApprovalNode.objects.filter(graph=flow).values_list("node_name", flat=True))
+
+
+def _pause_sessions(issue_api_key, flow: Graph, node: dict, count: int) -> list[Session]:
+    raw_key, _ = issue_api_key(user=None, name="crew")
+    return [waiting_session(api_key_client(raw_key), flow, node) for _ in range(count)]
+
+
+def _statuses(sessions: list[Session]) -> list[str]:
+    return [Session.objects.get(pk=session.pk).status for session in sessions]
+
+
+@pytest.mark.django_db
+def test_replacing_a_flow_with_waiting_sessions_is_refused_with_the_count_and_writes_nothing(
+    acme, admin_acme, exported_then_renamed, issue_api_key, redis_client_mock
+):
+    source, node, export_data, _archive = exported_then_renamed
+    sessions = _pause_sessions(issue_api_key, source, node, count=2)
+    source.refresh_from_db()
+    save_version_before = source.save_version
+    before = _row_counts()
+
+    response = _replace_import(org_client(admin_acme, acme), export_data)
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    (item,) = response.json()["errors"]
+    assert item["code"] == "waiting_sessions_exist"
+    assert item["context"]["count"] == 2
+    assert _row_counts() == before
+    assert _live_node_names(source) == [NAME_CHANGED_AFTER_EXPORT]
+    source.refresh_from_db()
+    assert source.save_version == save_version_before
+    assert _statuses(sessions) == ["wait_for_user", "wait_for_user"]
+
+
+@pytest.mark.django_db
+def test_replacing_a_flow_without_waiting_sessions_brings_the_file_in(
+    acme, admin_acme, exported_then_renamed
+):
+    source, _node, export_data, _archive = exported_then_renamed
+
+    response = _replace_import(org_client(admin_acme, acme), export_data)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert _live_node_names(source) == [NAME_IN_FILE]
+
+
+@pytest.mark.django_db
+def test_an_import_job_replacing_a_flow_with_waiting_sessions_fails_and_writes_nothing(
+    acme, admin_acme, exported_then_renamed, issue_api_key, redis_client_mock
+):
+    source, node, _export_data, archive = exported_then_renamed
+    sessions = _pause_sessions(issue_api_key, source, node, count=1)
+    store = TransferArchiveStore(backend=FakeStorageBackend())
+    job = TransferJob.objects.create(
+        org=acme,
+        created_by=admin_acme,
+        kind=TransferJob.Kind.IMPORT,
+        main_entity=TransferJob.MainEntity.FLOW,
+        request={"settings": {"preserve_uuids": True, "replace_existing": True}},
+    )
+    job.archive_key = store.upload_file(job.id, IMPORT_ARCHIVE_NAME, io.BytesIO(archive))
+    job.save(update_fields=["archive_key"])
+    before = _row_counts()
+
+    TransferJobRunner(store=store).run(job.id)
+
+    job.refresh_from_db()
+    assert (job.status, (job.error or {}).get("code")) == (
+        TransferJob.Status.FAILED,
+        "waiting_sessions_exist",
+    )
+    assert _row_counts() == before
+    assert _live_node_names(source) == [NAME_CHANGED_AFTER_EXPORT]
+    assert _statuses(sessions) == ["wait_for_user"]
+
+
+# --- A file whose approver emails are not strings ------------------------------------------
+
+
+def _flow_file_with_approver_emails(source, node, target, emails):
+    export_data = _export(source)
+    (flow,) = export_data[EntityType.GRAPH]
+    for entry in flow["nodes"]:
+        if entry.get("node_type") == EntityType.HUMAN_APPROVAL_NODE:
+            entry["approver_member_emails"] = emails
+    return lambda client: _import(client, export_data)
+
+
+def _pasted_file_with_approver_emails(source, node, target, emails):
+    export_data = _partial_export(source, node)
+    for entry in export_data[EntityType.HUMAN_APPROVAL_NODE]:
+        entry["approver_member_emails"] = emails
+    return lambda client: _partial_import(client, target, export_data)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("emails", [[None], [123]], ids=["null", "number"])
+@pytest.mark.parametrize(
+    "prepare",
+    [
+        pytest.param(_flow_file_with_approver_emails, id="flow-import"),
+        pytest.param(_pasted_file_with_approver_emails, id="paste"),
+    ],
+)
+def test_approver_emails_that_are_not_strings_are_refused_as_a_bad_file(
+    acme, source_with_approvers, paste_target, importer_with_use, prepare, emails
+):
+    send = prepare(*source_with_approvers, paste_target, emails)
+    before = _row_counts()
+
+    response = send(org_client(importer_with_use, acme))
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.json()["errors"], response.content
+    assert _row_counts() == before

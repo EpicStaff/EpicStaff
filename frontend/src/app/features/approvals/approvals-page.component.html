@@ -1,0 +1,97 @@
+<div class="approvals-page">
+    <div class="sticky-header">
+        <header class="header">
+            <div class="header-titles">
+                <h1 class="title">Approvals</h1>
+            </div>
+        </header>
+        <div class="tabs">
+            @for (tab of tabs; track tab.status) {
+                <app-tab-button
+                    [active]="activeTab() === tab.status"
+                    (action)="selectTab(tab.status)"
+                    >{{ tab.label }}</app-tab-button
+                >
+            }
+        </div>
+    </div>
+
+    <section class="body">
+        @if (loadFailed()) {
+            <app-fetch-error-state
+                title="Couldn't load approval requests"
+                [busy]="isLoading()"
+                (retry)="load()"
+            />
+        } @else {
+            <ul class="requests">
+                @for (row of rows(); track row.request.id) {
+                    <li class="request">
+                        <div class="request__heading">
+                            <span class="request__flow text-body-medium">{{ row.request.flow.name }}</span>
+                            @if (row.request.can_open_session) {
+                                <a
+                                    class="request__session-link text-body-small"
+                                    [routerLink]="['/graph', row.request.flow.id, 'session', row.request.session_id]"
+                                    >Open session</a
+                                >
+                            }
+                        </div>
+                        <p class="request__message text-body">{{ row.request.message }}</p>
+
+                        @if (activeTab() === 'pending') {
+                            <p class="request__meta text-body-small">
+                                Waiting since {{ row.request.created_at | date: DATE_TIME_FORMAT_24H }}
+                            </p>
+                            <app-textarea
+                                class="request__comment"
+                                label="Comment"
+                                [rows]="2"
+                                [formControl]="row.comment"
+                            />
+                            <div class="request__actions">
+                                <app-button
+                                    type="primary"
+                                    [ariaDisabled]="isDeciding(row.request.id)"
+                                    (click)="decide(row, 'approved')"
+                                    >Approve</app-button
+                                >
+                                <app-button
+                                    type="outline-danger"
+                                    [ariaDisabled]="isDeciding(row.request.id)"
+                                    (click)="decide(row, 'rejected')"
+                                    >Reject</app-button
+                                >
+                            </div>
+                        } @else {
+                            <p class="request__outcome text-body-medium">{{ row.outcome }}</p>
+                            @if (row.request.decision_comment) {
+                                <p class="request__decision-comment text-body">{{ row.request.decision_comment }}</p>
+                            }
+                            @if (row.request.decided_at) {
+                                <p class="request__meta text-body-small">
+                                    {{ row.request.decided_at | date: DATE_TIME_FORMAT_24H }}
+                                </p>
+                            }
+                        }
+                    </li>
+                } @empty {
+                    @if (!isLoading()) {
+                        <li class="requests__empty text-body">
+                            {{ activeTab() === 'pending' ? 'No open requests' : 'No decided requests' }}
+                        </li>
+                    }
+                }
+            </ul>
+
+            @if (totalCount() > pageSize) {
+                <app-pagination-controls
+                    [pageSize]="pageSize"
+                    [totalCount]="totalCount()"
+                    [currentPage]="currentPage()"
+                    (pageChange)="changePage($event)"
+                />
+            }
+        }
+    </section>
+</div>

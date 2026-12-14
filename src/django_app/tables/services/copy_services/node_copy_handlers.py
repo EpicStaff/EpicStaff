@@ -24,6 +24,7 @@ from tables.models.graph_models import (
     EndNode,
     FileExtractorNode,
     GraphNote,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -303,6 +304,26 @@ def copy_decision_table_node(
     return new_node
 
 
+def copy_human_approval_node(
+    graph: Graph, node: HumanApprovalNode, user, node_number: int | None, actor: SecretActor | None
+) -> HumanApprovalNode:
+    """Copy the node with its approvers; its routes are remapped by GraphCopyService."""
+    new_node = HumanApprovalNode.objects.create(
+        graph=graph,
+        node_number=node_number,
+        created_by=resolve_author(user),
+        **get_base_node_fields(node),
+        message=node.message,
+        timeout_enabled=node.timeout_enabled,
+        timeout_seconds=node.timeout_seconds,
+        approved_next_node_id=node.approved_next_node_id,
+        rejected_next_node_id=node.rejected_next_node_id,
+        timeout_next_node_id=node.timeout_next_node_id,
+    )
+    new_node.approver_users.set(node.approver_users.all())
+    return new_node
+
+
 def copy_classification_decision_table_node(
     graph: Graph,
     node: ClassificationDecisionTableNode,
@@ -474,6 +495,7 @@ NODE_COPY_HANDLERS: dict[NodeType, tuple[str, Callable]] = {
         copy_classification_decision_table_node,
     ),
     NodeType.TASK_NODE: ("task_node_list", copy_task_node),
+    NodeType.HUMAN_APPROVAL_NODE: ("human_approval_node_list", copy_human_approval_node),
     NodeType.AGENT_NODE: ("agent_node_list", copy_agent_node),
     NodeType.KNOWLEDGE_NODE: (
         "knowledge_node_list",

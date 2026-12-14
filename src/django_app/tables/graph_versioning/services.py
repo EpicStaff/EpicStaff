@@ -11,6 +11,7 @@ from tables.models import (
     GraphVersion,
     Label,
 )
+from tables.services.approvals.waiting_sessions import WaitingSessionsGuard
 from tables.services.storage_grants.actor import GrantActor
 from tables.services.storage_grants.flow_checks import (
     actions_granted_in_flows,
@@ -219,9 +220,14 @@ class GraphVersioningService:
         expected_save_version: int,
         backup: bool = False,
         user=None,
+        stop_waiting_sessions: bool = False,
     ) -> dict:
         """
         Restore a graph to the state captured in ``version``.
+
+        A restore gives every node a new runtime name, so the flow's sessions waiting for
+        approval could never resume: without ``stop_waiting_sessions`` the restore is
+        refused while any waits (``WaitingSessionsExistError``); with it they are stopped.
 
         The entire operation runs inside a single ``@transaction.atomic`` block.
         Any exception raised during restoration rolls back all database changes —
@@ -276,6 +282,7 @@ class GraphVersioningService:
         # has no one whose permissions could be short.
         if user is not None:
             assert_actor_holds(GrantActor.for_user(user, graph.org_id), required)
+        WaitingSessionsGuard().enforce([graph.pk], stop_waiting_sessions=stop_waiting_sessions)
         warnings = list(prepared.filter_warnings)
         # Before applying: recreating the nodes consumes the snapshot's node dicts.
         warnings.extend(

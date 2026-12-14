@@ -19,6 +19,7 @@ from tables.import_export.services.import_service import ImportService, ImportSe
 from tables.import_export.services.inspect_service import InspectService
 from tables.import_export.version_conversions.base import file_version
 from tables.import_export.version_conversions.exceptions import UnsupportedImportVersionError
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 from tables.validators.run_refusal_validator import assert_no_run_refusals_in_export
 from tables.validators.top_level_node_list_validator import assert_no_top_level_node_lists
@@ -253,6 +254,7 @@ def check_job_archive(path: str, *, main_entity, user, org_id: int) -> None:
     assert_no_top_level_node_lists(data)
     if TriggerNodeInspector.has_any_in_export(data):
         trigger_node_access.assert_user_may_recreate(user, org_id)
+    approver_change_access.assert_user_may_import(user, data, org_id)
     assert_no_run_refusals_in_export(data)
 
 

@@ -18,6 +18,7 @@ from tables.models.graph_models import (
     EndNode,
     FileExtractorNode,
     GraphNote,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -70,6 +71,7 @@ def _create_every_node_type(graph: Graph, author) -> list:
         ClassificationDecisionTableNode.objects.create(
             graph=graph, node_name="classification", created_by=author
         ),
+        HumanApprovalNode.objects.create(graph=graph, node_name="approval", created_by=author),
     ]
 
 

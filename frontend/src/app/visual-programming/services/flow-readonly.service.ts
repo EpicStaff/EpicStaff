@@ -15,9 +15,12 @@ export const TRIGGER_NODES_NEED_USE_MESSAGE =
 
 export const FILE_NODES_NEED_FILES_READ_MESSAGE = 'You need Files: Read to use this node.';
 
+export const HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE = 'Adding Human approval nodes needs the Use permission on flows.';
+
 /**
  * Whether the visual-programming editor may change the flow: not for a user with Flows:Read
- * without Flows:Update, and never inside a version preview. Trigger nodes also need Flows:Use.
+ * without Flows:Update, and never inside a version preview. Trigger nodes also need Flows:Use, and so does
+ * adding a Human approval node.
  * Also owns the throttled messages shown when a write interaction is blocked.
  *
  * `providedIn: 'root'` for the live editor; the version preview gets its own instance through
@@ -43,9 +46,16 @@ export class FlowReadOnlyService {
         () => !this.isReadOnly() && this.perms.can(ResourceCode.Flows, ActionCode.Use)
     );
 
+    /** The approvers of a Human approval node decide how the flow runs, so changing them needs Flows:Use too.
+     *  Same rule as `canEditTriggerNodes` on purpose: both gate what decides how the flow runs. */
+    public readonly canChangeApprovers = computed(
+        () => !this.isReadOnly() && this.perms.can(ResourceCode.Flows, ActionCode.Use)
+    );
+
     private readonly blocked$ = new Subject<void>();
     private readonly triggerNodesBlocked$ = new Subject<void>();
     private readonly fileNodesBlocked$ = new Subject<void>();
+    private readonly humanApprovalNodesBlocked$ = new Subject<void>();
 
     constructor() {
         this.blocked$.pipe(throttleTime(3000), takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -61,6 +71,9 @@ export class FlowReadOnlyService {
         this.fileNodesBlocked$
             .pipe(throttleTime(3000), takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.toast.info(FILE_NODES_NEED_FILES_READ_MESSAGE));
+        this.humanApprovalNodesBlocked$
+            .pipe(throttleTime(3000), takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => this.toast.info(HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE));
     }
 
     /** Whether a node of this type may not be created or changed in this editor. */
@@ -68,6 +81,14 @@ export class FlowReadOnlyService {
         return (
             this.isReadOnly() || (isTriggerNodeType(type) && !this.canEditTriggerNodes()) || this.needsFilesRead(type)
         );
+    }
+
+    /**
+     * Whether a new node of this type may be added here. A new Human approval node brings in approvers, so it
+     * needs Flows:Use, but an existing one stays editable (its message and routes) without it.
+     */
+    public canCreateNodeType(type: NodeType): boolean {
+        return !this.isNodeTypeReadOnly(type) && !this.isHumanApprovalCreationBlocked(type);
     }
 
     /**
@@ -103,5 +124,18 @@ export class FlowReadOnlyService {
         } else if (this.isNodeTypeReadOnly(type)) {
             this.triggerNodesBlocked$.next();
         }
+    }
+
+    /** Say why a new node of this type could not be added (see `canCreateNodeType`), at most once per 3 seconds. */
+    public notifyNodeCreationBlocked(type: NodeType): void {
+        if (!this.isNodeTypeReadOnly(type) && this.isHumanApprovalCreationBlocked(type)) {
+            this.humanApprovalNodesBlocked$.next();
+        } else {
+            this.notifyNodeTypeBlocked(type);
+        }
+    }
+
+    private isHumanApprovalCreationBlocked(type: NodeType): boolean {
+        return type === NodeType.HUMAN_APPROVAL && !this.canChangeApprovers();
     }
 }

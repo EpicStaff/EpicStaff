@@ -4,6 +4,7 @@ import time
 
 from rest_framework.exceptions import APIException
 from tables.exceptions import NotInRecycleBinError
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.bulk_results import BulkFailure, BulkPurgeResult, BulkRestoreResult
 from tables.services.recycle_bin.purge_service import PurgeService
@@ -30,9 +31,9 @@ class RecycleBinBulkService:
     ) -> BulkRestoreResult:
         """Restore `ids` in order, or every item of the org's bin when `ids` is None.
 
-        An item `user` may not restore (it brings trigger nodes back without flows:USE,
-        or code declaring secrets without secrets:USE) is reported as failed with that
-        refusal; the others are still restored.
+        An item `user` may not restore (it brings trigger nodes or Human node approvers
+        back without flows:USE, or code declaring secrets without secrets:USE) is
+        reported as failed with that refusal; the others are still restored.
 
         Raises:
             NotInRecycleBinError: an id isn't in this org's bin; nothing is restored.
@@ -42,6 +43,7 @@ class RecycleBinBulkService:
         for root in cls._roots(resource, org_id, ids):
             try:
                 trigger_node_access.assert_user_may_restore(user, org_id, root)
+                approver_change_access.assert_user_may_restore(user, org_id, root)
                 secret_code_access.assert_user_may_restore(user, org_id, root)
                 result.restored.append(RestoreService.restore(root))
             except Exception as error:  # one item mustn't stop the rest; reported per item

@@ -169,7 +169,7 @@ def test_reap_enqueues_stale_row_of_finished_session(session, status):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("status", ["pending", "run", "wait_for_user"])
+@pytest.mark.parametrize("status", ["pending", "run"])
 def test_reap_fails_stale_row_of_stuck_session_and_clears_secret(session, status):
     _register(session)
     _age(session, status=status, time_to_live=60, idle_for=timedelta(hours=1))
@@ -179,6 +179,19 @@ def test_reap_fails_stale_row_of_stuck_session_and_clears_secret(session, status
     callback = SessionCallback.objects.get(session=session)
     assert callback.status == SessionCallback.Status.FAILED
     assert callback.encrypted_secret == ""
+
+
+@pytest.mark.django_db
+def test_reap_leaves_a_session_waiting_for_approval_alone(session):
+    # A wait for a person can outlast the time to live; the session is not lost.
+    _register(session)
+    _age(session, status="wait_for_user", time_to_live=60, idle_for=timedelta(hours=1))
+
+    SessionCallbackService().reap_stale(timezone.now())
+
+    callback = SessionCallback.objects.get(session=session)
+    assert callback.status == SessionCallback.Status.REGISTERED
+    assert callback.encrypted_secret != ""
 
 
 @pytest.mark.django_db

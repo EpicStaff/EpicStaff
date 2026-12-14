@@ -43,8 +43,11 @@ class NodeListValidationResult:
     deferred_saveables: list = field(default_factory=list)
     # (payload index, uuid) of each node being created with a client-sent uuid.
     created_uuids: list[tuple[int, UUID]] = field(default_factory=list)
-    # Real (non-temp) routing target ids, keyed by the index of the item that references them.
-    real_routing_node_ids_by_index: dict[int, set[int]] = field(default_factory=dict)
+    # Real (non-temp) routing target ids, keyed by the index of the item that references them,
+    # then by the route field holding them (None: the item as a whole, a decision table).
+    real_routing_node_ids_by_index: dict[int, dict[str | None, set[int]]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(slots=True)

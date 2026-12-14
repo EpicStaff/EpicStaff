@@ -3,7 +3,9 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { GraphSessionStatus } from '@shared/models';
+import { of } from 'rxjs';
 
+import { SseTicketService } from '../../../../services/auth/sse-ticket.service';
 import { ConfigService } from '../../../../services/config';
 import { GraphMessage, MessageData, MessageType } from '../../models/graph-session-message.model';
 import { GraphMessagesComponent } from './graph-messages.component';
@@ -186,6 +188,30 @@ describe('GraphMessagesComponent', () => {
         ]);
     });
 
+    it('shows the approval request and the decision with the message, the decider and the comment', () => {
+        const element = render(
+            [
+                message('Refund approval #2 #70', {
+                    message_type: 'approval_requested',
+                    message: 'Approve the refund of 40 EUR?',
+                    expires_at: null,
+                } as unknown as MessageData),
+                message('Refund approval #2 #70', {
+                    message_type: 'approval_decided',
+                    decision: 'approved',
+                    decided_by_display: 'Mia Member',
+                    comment: 'Looks fine',
+                } as unknown as MessageData),
+            ],
+            null
+        );
+
+        const timeline = element.textContent ?? '';
+        expect(timeline).toContain('Approve the refund of 40 EUR?');
+        expect(timeline).toContain('Mia Member');
+        expect(timeline).toContain('Looks fine');
+    });
+
     it.each([
         { stored: 'a null body', warnings: null },
         { stored: 'the empty-object column default', warnings: { messages: {} } },
@@ -194,5 +220,153 @@ describe('GraphMessagesComponent', () => {
 
         expect(texts(element, 'app-start-message .node-name')).toEqual(['Fetch #3']);
         expect(element.querySelector('app-warning-messages .warning-container')).toBeNull();
+    });
+});
+
+/** Records every live stream the view opens; the server side of a stream is not what these tests read. */
+class RecordingEventSource {
+    static opened: string[] = [];
+    onopen: (() => void) | null = null;
+    onmessage: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+
+    constructor(url: string) {
+        RecordingEventSource.opened.push(url);
+    }
+
+    addEventListener(): void {}
+    close(): void {}
+}
+
+describe('GraphMessagesComponent while the session waits for approval', () => {
+    const POLL_MS = 5000;
+    let httpMock: HttpTestingController;
+
+    const isSessionRead = (request: { url: string }) => request.url === `/api/sessions/${SESSION_ID}/`;
+    const isMessagesRead = (request: { url: string }) => request.url === '/api/graph-session-messages/';
+
+    /** Answers every pending read of the session's messages; returns how many there were. */
+    function serveMessageReads(): number {
+        const reads = httpMock.match(isMessagesRead);
+        reads.forEach((read) => read.flush(page([])));
+        return reads.length;
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+        RecordingEventSource.opened = [];
+        vi.stubGlobal('EventSource', RecordingEventSource);
+        TestBed.configureTestingModule({
+            imports: [GraphMessagesComponent],
+            providers: [
+                provideRouter([]),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+                { provide: SseTicketService, useValue: { fetchTicket: () => of('ticket') } },
+            ],
+        });
+        httpMock = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    it('polls the session every 5 s and, once it runs again, reloads the messages and reopens the stream', () => {
+        const fixture = TestBed.createComponent(GraphMessagesComponent);
+        fixture.componentRef.setInput('graphId', GRAPH_ID);
+        fixture.componentRef.setInput('sessionId', SESSION_ID);
+        fixture.detectChanges();
+        httpMock
+            .expectOne(isSessionRead)
+            .flush({ id: Number(SESSION_ID), status: GraphSessionStatus.WAITING_FOR_USER });
+        httpMock.expectOne((request) => request.url === `/api/sessions/${SESSION_ID}/warnings/`).flush(null);
+        httpMock.expectOne((request) => request.url === `/api/graphs/${GRAPH_ID}/`).flush(rootGraph());
+        httpMock.expectOne((request) => request.url === '/api/graph-light/').flush(page(VISIBLE_FLOWS));
+        fixture.detectChanges();
+        serveMessageReads();
+        const streamsBeforeTheRun = RecordingEventSource.opened.length;
+
+        vi.advanceTimersByTime(POLL_MS - 1);
+        expect(httpMock.match(isSessionRead)).toHaveLength(0);
+        vi.advanceTimersByTime(1);
+        httpMock.expectOne(isSessionRead).flush({ id: Number(SESSION_ID), status: GraphSessionStatus.RUNNING });
+        fixture.detectChanges();
+
+        expect(serveMessageReads()).toBeGreaterThan(0);
+        expect(RecordingEventSource.opened.length).toBeGreaterThan(streamsBeforeTheRun);
+
+        vi.advanceTimersByTime(POLL_MS * 3);
+        expect(httpMock.match(isSessionRead)).toHaveLength(0);
+    });
+
+    function approvalRequested(text: string): GraphMessage {
+        return message('Refund approval #2 #70', {
+            message_type: 'approval_requested',
+            message: text,
+            expires_at: null,
+        } as unknown as MessageData);
+    }
+
+    /** Opens the view on a session that waits on the request in `sessionMessages`. */
+    function openWaitingSession(sessionMessages: GraphMessage[]): ComponentFixture<GraphMessagesComponent> {
+        const fixture = TestBed.createComponent(GraphMessagesComponent);
+        fixture.componentRef.setInput('graphId', GRAPH_ID);
+        fixture.componentRef.setInput('sessionId', SESSION_ID);
+        fixture.detectChanges();
+        httpMock
+            .expectOne(isSessionRead)
+            .flush({ id: Number(SESSION_ID), status: GraphSessionStatus.WAITING_FOR_USER });
+        httpMock.expectOne((request) => request.url === `/api/sessions/${SESSION_ID}/warnings/`).flush(null);
+        httpMock.expectOne((request) => request.url === `/api/graphs/${GRAPH_ID}/`).flush(rootGraph());
+        httpMock.expectOne((request) => request.url === '/api/graph-light/').flush(page(VISIBLE_FLOWS));
+        fixture.detectChanges();
+        httpMock.match(isMessagesRead).forEach((read) => read.flush(page(sessionMessages)));
+        fixture.detectChanges();
+        return fixture;
+    }
+
+    const banner = (fixture: ComponentFixture<GraphMessagesComponent>): HTMLElement | null =>
+        (fixture.nativeElement as HTMLElement).querySelector('.waiting-banner');
+
+    it('shows the newest request when the session paused again between two polls', () => {
+        const firstRequest = approvalRequested('Approve the refund of 40 EUR?');
+        const fixture = openWaitingSession([firstRequest]);
+        expect(banner(fixture)?.textContent).toContain('Approve the refund of 40 EUR?');
+
+        // Meanwhile a decision resumed the run, which reached a second Human node.
+        const decided = message('Refund approval #2 #70', {
+            message_type: 'approval_decided',
+            decision: 'approved',
+            decided_by_display: 'Mia Member',
+            comment: null,
+        } as unknown as MessageData);
+        const secondRequest = approvalRequested('Send the refund to the bank?');
+        vi.advanceTimersByTime(POLL_MS);
+        httpMock
+            .expectOne(isSessionRead)
+            .flush({ id: Number(SESSION_ID), status: GraphSessionStatus.WAITING_FOR_USER });
+        for (const read of httpMock.match(isMessagesRead)) {
+            read.flush({ count: 3, next: null, previous: null, results: [secondRequest] });
+        }
+        httpMock.match(isMessagesRead).forEach((read) => read.flush(page([firstRequest, decided, secondRequest])));
+        fixture.detectChanges();
+
+        expect(banner(fixture)?.textContent).toContain('Send the refund to the bank?');
+        expect(banner(fixture)?.textContent).not.toContain('Approve the refund of 40 EUR?');
+    });
+
+    it('hides the waiting banner and stops polling once the host stopped the session', () => {
+        const fixture = openWaitingSession([approvalRequested('Approve the refund of 40 EUR?')]);
+        expect(banner(fixture)).not.toBeNull();
+
+        fixture.componentInstance.markStopped();
+        fixture.detectChanges();
+
+        expect(banner(fixture)).toBeNull();
+        vi.advanceTimersByTime(POLL_MS * 2);
+        expect(httpMock.match(isSessionRead)).toHaveLength(0);
     });
 });

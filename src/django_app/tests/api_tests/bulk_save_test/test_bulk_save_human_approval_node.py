@@ -1,0 +1,379 @@
+"""A Human approval node saves with its member approvers and its Approved / Rejected routes,
+comes back the same from the graph GET, and refuses settings it cannot run with.
+
+Approvers decide how the flow runs, so a save that adds or removes approvers also needs
+FLOWS:USE; a save that leaves the approver lists alone needs only FLOWS:UPDATE.
+"""
+
+import json
+
+import pytest
+from rest_framework import status
+
+from rbac.models.enums import Permission, ResourceType
+from tables.models import Graph
+from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.human_approval_helpers import (
+    MESSAGE,
+    add_member,
+    flow_with_start,
+    human_node_payload,
+    org_client,
+    python_node,
+    save_flow,
+    stored_human_nodes,
+)
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+
+NEW_NODE_TEMP_ID = "aaaa0001-0001-0001-0001-aaaaaaaaaaaa"
+APPROVERS_DENIED_CODE = "approvers_need_run_permission"
+FLOWS_EDITOR = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE
+
+
+def _python_node_payload(graph: Graph, temp_id: str, name: str) -> dict:
+    return {
+        "graph": graph.id,
+        "temp_id": temp_id,
+        "node_name": name,
+        "python_code": {"code": "def main(): return 1", "entrypoint": "main", "libraries": []},
+    }
+
+
+@pytest.fixture
+def flow(acme):
+    graph, _start = flow_with_start(acme, "Refunds")
+    return graph
+
+
+@pytest.fixture
+def editor(admin_acme, acme):
+    return org_client(admin_acme, acme)
+
+
+@pytest.mark.django_db
+def test_node_with_member_approvers_and_routes_comes_back_from_the_graph(
+    editor, flow, admin_acme, member_only
+):
+    approve_target = python_node(flow, "Pay out", 1)
+
+    response = save_flow(
+        editor,
+        flow,
+        python_node_list=[_python_node_payload(flow, NEW_NODE_TEMP_ID, "Tell the customer")],
+        human_approval_node_list=[
+            human_node_payload(
+                flow,
+                input_map={"amount": "variables.amount"},
+                approver_user_ids=[admin_acme.id, member_only.id],
+                # External email approvers are gone: a client that still sends them stores nothing.
+                approver_emails=["auditor@outside.example"],
+                approved_next_node_id=approve_target.id,
+                rejected_next_node_temp_id=NEW_NODE_TEMP_ID,
+            )
+        ],
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    reject_target_id = next(
+        node["id"] for node in response.data["python_node_list"]
+        if node["node_name"] == "Tell the customer"
+    )
+    (node,) = stored_human_nodes(editor, flow)
+    assert node["node_name"] == "Refund approval"
+    assert node["message"] == MESSAGE
+    assert node["input_map"] == {"amount": "variables.amount"}
+    assert node["output_variable_path"] == "variables.approval"
+    assert sorted(node["approver_user_ids"]) == sorted([admin_acme.id, member_only.id])
+    assert node["approved_next_node_id"] == approve_target.id
+    assert node["rejected_next_node_id"] == reject_target_id
+    assert "approver_emails" not in node
+    assert "auditor@outside.example" not in json.dumps(node)
+
+
+def _members(django_user_model, org, role, count: int) -> list:
+    return [
+        add_member(django_user_model, org, role, f"approver-{index}@acme.example", f"Approver {index}")
+        for index in range(count)
+    ]
+
+
+def _twenty_one_ids_and_a_duplicate(case) -> list[int]:
+    ids = [member.id for member in case["make_members"](21)]
+    return [*ids, ids[0]]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("make_fields", "field", "code"),
+    [
+        pytest.param(
+            lambda case: {"message": "", "approver_user_ids": [case["member"].id]},
+            "message",
+            "required",
+            id="empty-message",
+        ),
+        pytest.param(
+            lambda case: {"approver_user_ids": []},
+            "approver_user_ids",
+            "required",
+            id="no-approvers",
+        ),
+        pytest.param(
+            # A duplicate is dropped before the count, so it does not hide the 21 distinct ones.
+            lambda case: {"approver_user_ids": _twenty_one_ids_and_a_duplicate(case)},
+            "approver_user_ids",
+            "too_many",
+            id="21-approvers-after-de-duplication",
+        ),
+        pytest.param(
+            lambda case: {"approver_user_ids": [case["outsider"].id]},
+            "approver_user_ids",
+            "not_member",
+            id="user-of-another-org",
+        ),
+        pytest.param(
+            lambda case: {
+                "approver_user_ids": [case["member"].id],
+                "approved_next_node_id": case["other_graph_node"].id,
+            },
+            "approved_next_node_id",
+            "other_graph",
+            id="approved-route-to-another-graph",
+        ),
+        pytest.param(
+            lambda case: {
+                "approver_user_ids": [case["member"].id],
+                "rejected_next_node_id": case["other_graph_node"].id,
+            },
+            "rejected_next_node_id",
+            "other_graph",
+            id="rejected-route-to-another-graph",
+        ),
+    ],
+)
+def test_invalid_node_settings_refuse_the_save_and_write_nothing(
+    editor,
+    flow,
+    acme,
+    beta,
+    member_only,
+    role_member,
+    django_user_model,
+    make_fields,
+    field,
+    code,
+):
+    other_graph, _ = flow_with_start(acme, "Other flow")
+    case = {
+        "member": member_only,
+        "make_members": lambda count: _members(django_user_model, acme, role_member, count),
+        "outsider": add_member(
+            django_user_model, beta, role_member, "outsider@beta.example", "Outsider"
+        ),
+        "other_graph_node": python_node(other_graph, "Elsewhere", 1),
+    }
+    flow.refresh_from_db()
+    save_version_before = flow.save_version
+
+    response = save_flow(
+        editor, flow, human_approval_node_list=[human_node_payload(flow, **make_fields(case))]
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert [(item["attr"], item["code"]) for item in response.data["errors"]] == [
+        (f"human_approval_node_list.0.{field}", code)
+    ]
+    flow.refresh_from_db()
+    assert flow.save_version == save_version_before
+    assert stored_human_nodes(editor, flow) == []
+
+
+@pytest.mark.django_db
+def test_duplicate_approver_ids_are_stored_once(editor, flow, member_only, admin_acme):
+    response = save_flow(
+        editor,
+        flow,
+        human_approval_node_list=[
+            human_node_payload(
+                flow, approver_user_ids=[member_only.id, admin_acme.id, member_only.id]
+            )
+        ],
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (node,) = stored_human_nodes(editor, flow)
+    assert sorted(node["approver_user_ids"]) == sorted([member_only.id, admin_acme.id])
+
+
+# --- Approver changes need FLOWS:UPDATE and FLOWS:USE --------------------------------------
+
+
+@pytest.fixture
+def stored_node(editor, flow, admin_acme, member_only) -> dict:
+    """A Human approval node already in the flow, listing two members."""
+    response = save_flow(
+        editor,
+        flow,
+        human_approval_node_list=[
+            human_node_payload(flow, approver_user_ids=[admin_acme.id, member_only.id])
+        ],
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (node,) = stored_human_nodes(editor, flow)
+    return node
+
+
+def _edit_of(flow: Graph, node: dict, **fields) -> dict:
+    """The save payload of `node` with `fields` changed, as the editor sends an edited node."""
+    unchanged = {
+        "id": node["id"],
+        "node_name": node["node_name"],
+        "approver_user_ids": node["approver_user_ids"],
+    }
+    return human_node_payload(flow, **{**unchanged, **fields})
+
+
+def _adds_an_approver(flow, node, case):
+    return [_edit_of(flow, node, approver_user_ids=[*node["approver_user_ids"], case["liam"].id])]
+
+
+def _removes_an_approver(flow, node, case):
+    return [_edit_of(flow, node, approver_user_ids=[case["member"].id])]
+
+
+def _adds_a_new_node_with_approvers(flow, node, case):
+    return [
+        _edit_of(flow, node),
+        human_node_payload(flow, node_name="Second approval", approver_user_ids=[case["member"].id]),
+    ]
+
+
+def _changes_only_the_message(flow, node, case):
+    # The same approvers in another order are no change.
+    return [
+        _edit_of(
+            flow,
+            node,
+            message="Approve the refund of 50 EUR?",
+            approver_user_ids=list(reversed(node["approver_user_ids"])),
+        )
+    ]
+
+
+@pytest.fixture
+def approver_change_case(acme, member_only, role_member, django_user_model) -> dict:
+    return {
+        "member": member_only,
+        "liam": add_member(django_user_model, acme, role_member, "liam@acme.example", "Liam Lee"),
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "build_nodes",
+    [
+        pytest.param(_adds_an_approver, id="adds-an-approver"),
+        pytest.param(_removes_an_approver, id="removes-an-approver"),
+        pytest.param(_adds_a_new_node_with_approvers, id="adds-a-new-node-with-approvers"),
+    ],
+)
+def test_an_approver_change_without_flows_use_is_refused_and_writes_nothing(
+    editor, flow, acme, stored_node, approver_change_case, custom_role_member, build_nodes
+):
+    editor_without_use = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "approver-editor-no-use"
+    )
+    flow.refresh_from_db()
+    save_version_before = flow.save_version
+
+    response = save_flow(
+        org_client(editor_without_use, acme),
+        flow,
+        human_approval_node_list=build_nodes(flow, stored_node, approver_change_case),
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+    flow.refresh_from_db()
+    assert flow.save_version == save_version_before
+    (node,) = stored_human_nodes(editor, flow)
+    assert sorted(node["approver_user_ids"]) == sorted(stored_node["approver_user_ids"])
+
+
+@pytest.mark.django_db
+def test_a_save_that_keeps_the_approvers_needs_no_flows_use(
+    editor, flow, acme, stored_node, approver_change_case, custom_role_member
+):
+    editor_without_use = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "message-editor-no-use"
+    )
+
+    response = save_flow(
+        org_client(editor_without_use, acme),
+        flow,
+        human_approval_node_list=_changes_only_the_message(flow, stored_node, approver_change_case),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (node,) = stored_human_nodes(editor, flow)
+    assert node["message"] == "Approve the refund of 50 EUR?"
+    assert sorted(node["approver_user_ids"]) == sorted(stored_node["approver_user_ids"])
+
+
+@pytest.mark.django_db
+def test_an_approver_change_with_flows_update_and_use_is_saved(
+    editor, flow, acme, stored_node, approver_change_case, custom_role_member
+):
+    editor_with_use = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE}, "approver-editor-use"
+    )
+
+    response = save_flow(
+        org_client(editor_with_use, acme),
+        flow,
+        human_approval_node_list=_adds_an_approver(flow, stored_node, approver_change_case),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (node,) = stored_human_nodes(editor, flow)
+    assert sorted(node["approver_user_ids"]) == sorted(
+        [*stored_node["approver_user_ids"], approver_change_case["liam"].id]
+    )
+
+
+@pytest.mark.django_db
+def test_the_graph_lists_the_active_member_approvers_with_their_names(
+    editor, flow, acme, admin_acme, member_only, role_member, django_user_model
+):
+    from rbac.models import OrganizationUser
+
+    admin_acme.display_name = "  Zoe Admin  "
+    admin_acme.save(update_fields=["display_name"])
+    member_only.display_name = "   "
+    member_only.save(update_fields=["display_name"])
+    deactivated = add_member(django_user_model, acme, role_member, "gone@example.com", "Gone User")
+    removed = add_member(django_user_model, acme, role_member, "left@example.com", "Left User")
+    response = save_flow(
+        editor,
+        flow,
+        human_approval_node_list=[
+            human_node_payload(
+                flow,
+                approver_user_ids=[admin_acme.id, member_only.id, deactivated.id, removed.id],
+            )
+        ],
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    deactivated.is_active = False
+    deactivated.save(update_fields=["is_active"])
+    OrganizationUser.objects.filter(user=removed, org=acme).delete()
+
+    (node,) = stored_human_nodes(editor, flow)
+
+    assert sorted(node["approvers"], key=lambda approver: approver["id"]) == sorted(
+        [
+            {"id": admin_acme.id, "name": "Zoe Admin", "email": admin_acme.email},
+            {"id": member_only.id, "name": member_only.email, "email": member_only.email},
+        ],
+        key=lambda approver: approver["id"],
+    )

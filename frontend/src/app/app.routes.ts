@@ -340,6 +340,14 @@ export const routes: Routes = [
                         data: { permission: [ResourceCode.Flows, ActionCode.Read] },
                     },
                     {
+                        // No permission guard: a listed approver may decide without any flow permission.
+                        path: 'approvals',
+                        loadComponent: () =>
+                            import('./features/approvals/approvals-page.component').then(
+                                (m) => m.ApprovalsPageComponent
+                            ),
+                    },
+                    {
                         path: 'recycle-bin',
                         loadChildren: () =>
                             import('./features/recycle-bin/recycle-bin.routes').then((m) => m.RECYCLE_BIN_ROUTES),

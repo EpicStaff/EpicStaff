@@ -17,7 +17,7 @@ from src.shared.models import (
     StopSessionMessage,
     StorageCredentials,
 )
-from src.shared.redis_keys import session_messages_channel
+from src.shared.redis_keys import session_messages_channel, session_status_channel
 from tables.services.secrets import secret_resolver
 from tables.utils.base64_preview import trim_base64_file_data
 from utils.logger import logger
@@ -192,6 +192,15 @@ class RedisService(metaclass=SingletonMeta):
             message=json.dumps(trim_base64_file_data(data)),
         )
         logger.info("Published user graph message {} of session {}", data.get("uuid"), session_id)
+
+    def publish_session_status(self, session_id: int, status: str, status_data: dict) -> None:
+        """Publish a status Django set itself, in the shape crew publishes its statuses.
+
+        The status listener stores what it receives here too, so `status_data` must hold
+        everything the row's `status_data` should keep (such as a stop reason).
+        """
+        message = {"session_id": session_id, "status": status, "status_data": status_data}
+        self.redis_client.publish(session_status_channel(session_id), json.dumps(message))
 
     async def redis_get_message(self, channels: list, pubsub):
         try:

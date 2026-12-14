@@ -223,6 +223,7 @@ def test_graph_data_has_no_untriaged_node_lists():
         "decision_table_node_list",
         "telegram_trigger_node_data_list",
         "schedule_trigger_node_data_list",
+        "human_approval_node_list",
     }
 
     actual_list_fields = {

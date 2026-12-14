@@ -13,6 +13,7 @@ class UserAction(StrEnum):
     and `KEY_ROTATED` are a chat desk stopped answering, answering again, and given a new
     public key. `DEACTIVATED` and `REACTIVATED` are a user account or an organization
     switched off and on again; `SUPERADMIN_GRANTED` gives a user the superadmin role.
+    `APPROVED` and `REJECTED` are an approver's decision on a Human approval request.
     """
 
     CREATED = "created"
@@ -33,6 +34,8 @@ class UserAction(StrEnum):
     DEACTIVATED = "deactivated"
     REACTIVATED = "reactivated"
     SUPERADMIN_GRANTED = "superadmin_granted"
+    APPROVED = "approved"
+    REJECTED = "rejected"
 
 
 class UserActionEvent(BaseAuditEvent):

@@ -275,6 +275,15 @@ class UsageBucketSerializer(serializers.Serializer):
 class UsageReportSerializer(serializers.Serializer):
     blocked = serializers.BooleanField()
     by_resource_type = UsageBucketSerializer(many=True, source="buckets")
+    waiting_sessions = serializers.IntegerField(
+        required=False, help_text="Flows only: sessions of the flow waiting for approval."
+    )
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        if representation.get("waiting_sessions") is None:
+            representation.pop("waiting_sessions", None)
+        return representation
 
 
 class SkippedEntrySerializer(serializers.Serializer):

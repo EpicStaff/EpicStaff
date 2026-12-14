@@ -88,7 +88,9 @@ class SessionCallbackService:
           `failed` and its secret cleared; the receiver must reconcile it itself.
 
         A session with `time_to_live <= 0` has no deadline anywhere in the system, so
-        its row is never given up while the session is not terminal.
+        its row is never given up while the session is not terminal. Neither is the row
+        of a session waiting for approval: a person may take longer than the time to
+        live, and the manager does not expire such a session either.
 
         Returns:
             The number of stale rows handled in this pass (at most `REAP_BATCH_SIZE`).
@@ -107,6 +109,7 @@ class SessionCallbackService:
             SessionCallback.objects.filter(status=SessionCallback.Status.REGISTERED)
             .alias(ttl_deadline=ttl_deadline)
             .filter(finished_long_ago | Q(session__time_to_live__gt=0, ttl_deadline__lt=now))
+            .exclude(session__status=Session.SessionStatus.WAIT_FOR_USER)
             .select_related("session")
             .order_by("id")[:REAP_BATCH_SIZE]
         )

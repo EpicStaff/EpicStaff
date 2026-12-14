@@ -1,0 +1,261 @@
+"""A Human approval node copied with its flow, or brought back by a version restore,
+a new flow from a version or a recycle-bin restore.
+
+A copied flow's node routes to the copy's own nodes. Approvers decide how the flow runs,
+so a copy, a new flow from a version or a recycle-bin restore of a flow with approvers,
+and a version restore that brings back other approvers than the live flow has, need FLOWS:USE.
+"""
+
+import pytest
+from django.urls import reverse
+from rest_framework import status
+
+from rbac.models.enums import Permission, ResourceType
+from tables.graph_versioning.services import GraphVersioningService
+from tables.models import Graph, GraphVersion, HumanApprovalNode
+from tables.services.copy_services.graph_copy_service import GraphCopyService
+from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.human_approval_helpers import (
+    add_human_node,
+    flow_with_start,
+    human_node_payload,
+    org_client,
+    python_node,
+    save_flow,
+    stored_human_nodes,
+)
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+
+
+@pytest.mark.django_db
+def test_copy_points_the_routes_at_the_copied_nodes(acme, admin_acme, member_only):
+    editor = org_client(admin_acme, acme)
+    source, _ = flow_with_start(acme, "Refunds")
+    pay_out = python_node(source, "Pay out", 1)
+    tell_customer = python_node(source, "Tell the customer", 2)
+    add_human_node(
+        editor,
+        source,
+        approver_user_ids=[member_only.id],
+        approved_next_node_id=pay_out.id,
+        rejected_next_node_id=tell_customer.id,
+    )
+
+    copy = GraphCopyService().copy(source, org_id=acme.id)
+
+    copied_nodes = {
+        node["node_name"]: node["id"]
+        for node in editor.get(f"/api/graphs/{copy.id}/").data["python_node_list"]
+    }
+    (copied_human_node,) = stored_human_nodes(editor, copy)
+    assert copied_human_node["approved_next_node_id"] == copied_nodes["Pay out"]
+    assert copied_human_node["rejected_next_node_id"] == copied_nodes["Tell the customer"]
+    assert {copied_nodes["Pay out"], copied_nodes["Tell the customer"]}.isdisjoint(
+        {pay_out.id, tell_customer.id}
+    )
+    assert copied_human_node["approver_user_ids"] == [member_only.id]
+
+
+# --- Version restore: bringing other approvers back needs FLOWS:USE -----------------------
+
+APPROVERS_DENIED_CODE = "approvers_need_run_permission"
+FLOWS_EDITOR = Permission.CREATE | Permission.READ | Permission.UPDATE
+
+
+@pytest.fixture
+def versioned_flow(acme, admin_acme, member_only) -> tuple[Graph, GraphVersion]:
+    """A flow whose version lists `member_only` as the approver, saved before the test edits it."""
+    source, _ = flow_with_start(acme, "Refunds")
+    add_human_node(org_client(admin_acme, acme), source, approver_user_ids=[member_only.id])
+    return source, GraphVersioningService().save_version(graph=source, name="v1")
+
+
+def _change_live_approvers(editor, flow: Graph, approver_ids: list[int]) -> None:
+    (node,) = stored_human_nodes(editor, flow)
+    response = save_flow(
+        editor,
+        flow,
+        human_approval_node_list=[
+            human_node_payload(
+                flow, id=node["id"], node_name=node["node_name"], approver_user_ids=approver_ids
+            )
+        ],
+    )
+    assert response.status_code == 200, response.content
+
+
+def _restore(client, version: GraphVersion):
+    version.graph.refresh_from_db()
+    return client.post(
+        reverse("graph-versions-restore", args=[version.id]),
+        {"save_version": version.graph.save_version},
+        format="json",
+    )
+
+
+def _live_approver_ids(editor, flow: Graph) -> list[int]:
+    (node,) = stored_human_nodes(editor, flow)
+    return sorted(node["approver_user_ids"])
+
+
+@pytest.mark.django_db
+def test_restoring_other_approvers_without_flows_use_is_refused_and_writes_nothing(
+    acme, admin_acme, versioned_flow, custom_role_member
+):
+    editor = org_client(admin_acme, acme)
+    flow, version = versioned_flow
+    _change_live_approvers(editor, flow, [admin_acme.id])
+    flow.refresh_from_db()
+    save_version_before = flow.save_version
+    versions_before = GraphVersion.objects.filter(graph=flow).count()
+    restorer_without_use = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "approver-restorer-no-use"
+    )
+
+    response = _restore(org_client(restorer_without_use, acme), version)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+    flow.refresh_from_db()
+    assert flow.save_version == save_version_before
+    assert GraphVersion.objects.filter(graph=flow).count() == versions_before
+    assert _live_approver_ids(editor, flow) == [admin_acme.id]
+
+
+@pytest.mark.django_db
+def test_restoring_the_same_approvers_needs_no_flows_use(
+    acme, admin_acme, member_only, versioned_flow, custom_role_member
+):
+    editor = org_client(admin_acme, acme)
+    flow, version = versioned_flow
+    restorer_without_use = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "same-approvers-restorer-no-use"
+    )
+
+    response = _restore(org_client(restorer_without_use, acme), version)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert _live_approver_ids(editor, flow) == [member_only.id]
+
+
+@pytest.mark.django_db
+def test_restoring_other_approvers_with_flows_update_and_use_brings_them_back(
+    acme, admin_acme, member_only, versioned_flow, custom_role_member
+):
+    editor = org_client(admin_acme, acme)
+    flow, version = versioned_flow
+    _change_live_approvers(editor, flow, [admin_acme.id])
+    restorer_with_use = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE}, "approver-restorer-use"
+    )
+
+    response = _restore(org_client(restorer_with_use, acme), version)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert _live_approver_ids(editor, flow) == [member_only.id]
+
+
+# --- Copy, new flow from a version, recycle-bin restore: a flow with approvers needs FLOWS:USE
+
+
+@pytest.fixture
+def flow_with_approvers(acme, admin_acme, member_only) -> Graph:
+    """A flow whose Human approval node lists `member_only`."""
+    flow, _ = flow_with_start(acme, "Refunds")
+    add_human_node(org_client(admin_acme, acme), flow, approver_user_ids=[member_only.id])
+    return flow
+
+
+def _row_counts() -> dict:
+    return {
+        "graphs": Graph.all_objects.count(),
+        "active_graphs": Graph.all_objects.filter(active=True).count(),
+        "graph_versions": GraphVersion.objects.count(),
+        "human_approval_nodes": HumanApprovalNode.all_objects.count(),
+        "active_human_approval_nodes": HumanApprovalNode.all_objects.filter(active=True).count(),
+    }
+
+
+def _new_flow_id(response) -> int:
+    """The id of the flow a copy or create-graph answer made."""
+    return response.data.get("graph_id") or response.data["id"]
+
+
+def _copy(flow: Graph):
+    return lambda client: client.post(reverse("graphs-copy", args=[flow.id]), {}, format="json")
+
+
+def _create_graph_from_version(flow: Graph):
+    version = GraphVersioningService().save_version(graph=flow, name="v1")
+    return lambda client: client.post(
+        reverse("graph-versions-create-graph", args=[version.id]), format="json"
+    )
+
+
+def _restore_from_the_bin(flow: Graph):
+    flow.delete()
+    return lambda client: client.post(f"/api/graphs/{flow.id}/restore/", format="json")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "prepare",
+    [
+        pytest.param(_copy, id="copy"),
+        pytest.param(_create_graph_from_version, id="create-graph-from-version"),
+        pytest.param(_restore_from_the_bin, id="recycle-bin-restore"),
+    ],
+)
+def test_bringing_back_a_flow_with_approvers_without_flows_use_is_refused_and_writes_nothing(
+    acme, flow_with_approvers, custom_role_member, prepare
+):
+    send = prepare(flow_with_approvers)
+    caller_without_use = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "approver-copier-no-use"
+    )
+    before = _row_counts()
+
+    response = send(org_client(caller_without_use, acme))
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+    assert _row_counts() == before
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("prepare", "success", "made_a_new_flow"),
+    [
+        pytest.param(_copy, status.HTTP_201_CREATED, True, id="copy"),
+        pytest.param(
+            _create_graph_from_version,
+            status.HTTP_201_CREATED,
+            True,
+            id="create-graph-from-version",
+        ),
+        pytest.param(_restore_from_the_bin, status.HTTP_200_OK, False, id="recycle-bin-restore"),
+    ],
+)
+def test_bringing_back_a_flow_with_approvers_with_flows_use_keeps_the_approvers(
+    acme,
+    admin_acme,
+    member_only,
+    flow_with_approvers,
+    custom_role_member,
+    prepare,
+    success,
+    made_a_new_flow,
+):
+    send = prepare(flow_with_approvers)
+    caller_with_use = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE}, "approver-copier-use"
+    )
+
+    response = send(org_client(caller_with_use, acme))
+
+    assert response.status_code == success, response.content
+    result_id = _new_flow_id(response) if made_a_new_flow else flow_with_approvers.id
+    if made_a_new_flow:
+        assert result_id != flow_with_approvers.id
+    result = Graph.objects.get(pk=result_id)
+    assert _live_approver_ids(org_client(admin_acme, acme), result) == [member_only.id]

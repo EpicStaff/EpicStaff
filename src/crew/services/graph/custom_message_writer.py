@@ -4,6 +4,8 @@ from foundation.schemas import ErrorDetailSchema
 from langgraph.types import StreamWriter
 from loguru import logger
 from models.graph_models import (
+    ApprovalDecidedMessageData,
+    ApprovalRequestedMessageData,
     ClassificationPromptMessageData,
     ConditionGroupMessageData,
     ConditonGroupManipulationMessageData,
@@ -164,6 +166,54 @@ class CustomSessionMessageWriter:
             name=node_name,
             execution_order=execution_order,
             message_data=error_message_data,
+            node_type=node_type,
+        )
+        writer(graph_message)
+        return graph_message
+
+    @classmethod
+    def add_approval_requested_message(
+        cls,
+        session_id: int,
+        node_name: str,
+        writer: StreamWriter,
+        execution_order: int,
+        message: str,
+        node_type: str = "",
+    ):
+        graph_message = GraphMessage(
+            session_id=session_id,
+            name=node_name,
+            execution_order=execution_order,
+            message_data=ApprovalRequestedMessageData(message=message),
+            node_type=node_type,
+        )
+        writer(graph_message)
+        return graph_message
+
+    @classmethod
+    def add_approval_decided_message(
+        cls,
+        session_id: int,
+        node_name: str,
+        writer: StreamWriter,
+        execution_order: int,
+        decision: str,
+        answer: bool | str | list[str] | None,
+        decided_by_display: str,
+        comment: str | None,
+        node_type: str = "",
+    ):
+        graph_message = GraphMessage(
+            session_id=session_id,
+            name=node_name,
+            execution_order=execution_order,
+            message_data=ApprovalDecidedMessageData(
+                decision=decision,
+                answer=answer,
+                decided_by_display=decided_by_display,
+                comment=comment,
+            ),
             node_type=node_type,
         )
         writer(graph_message)

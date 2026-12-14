@@ -1,6 +1,8 @@
 from ai_models.models import LLMConfig
 from ai_models.serializers.uses_default_model_mixin import UsesDefaultModelConfigSerializerMixin
 from django.db import transaction
+from drf_spectacular.utils import extend_schema_field
+from rbac.access.principals import is_pinned_org_principal
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
@@ -16,6 +18,7 @@ from tables.models.graph_models import (
     DecisionTableNode,
     EndNode,
     Graph,
+    HumanApprovalNode,
     StartNode,
 )
 from tables.models.llm_models import SystemOneConfig
@@ -26,6 +29,10 @@ from tables.serializers.base_serializer import (
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
+from tables.services.approvals.approver_directory import (
+    OrgApproverDirectory,
+    member_display_name,
+)
 from tables.services.classification_decision_table_node_children import (
     sync_classification_decision_table_children,
 )
@@ -38,6 +45,11 @@ from tables.services.persistent_variables_service import (
 )
 from tables.services.python_code_cleanup_service import PythonCodeCleanupService
 from tables.validators.cdt_explanations import CdtExplanationsSanitizingMixin
+from tables.validators.human_approval_node_validator import (
+    HumanApprovalNodeValidator,
+    InlineSubflowHumanNodeGuard,
+    inline_subflow_refusal,
+)
 from tables.validators.system_one_questions_validator import (
     validate_input_map,
     validate_system_one_questions,
@@ -164,6 +176,100 @@ class DecisionTableNodeSerializer(
                 group.get("next_node_id"), graph, "condition_groups.next_node_id"
             )
         return attrs
+
+
+class ApproverUserIdsField(serializers.ListField):
+    """The member approvers of a Human approval node as user ids, in id order."""
+
+    child = serializers.IntegerField()
+
+    def to_representation(self, data):
+        return sorted(user.pk for user in data.all())
+
+
+class HumanApprovalApproverSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    email = serializers.EmailField(required=False, help_text="Left out for a plugin caller.")
+
+
+class HumanApprovalNodeSerializer(
+    AuthorStampingSerializerMixin,
+    LastEditFieldsSerializerMixin,
+    ContentHashWritableMixin,
+    serializers.ModelSerializer,
+):
+    graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
+    # Blank and length are checked by HumanApprovalNodeValidator, with the codes the editor shows.
+    message = serializers.CharField(allow_blank=True, trim_whitespace=False, default="")
+    approver_user_ids = ApproverUserIdsField(source="approver_users", default=list)
+    approvers = serializers.SerializerMethodField(
+        help_text="The listed approvers who are active members of the flow's organization, in "
+        "id order; `name` is the display name, else the email. Read-only: writes use "
+        "`approver_user_ids`."
+    )
+    approved_next_node_id = serializers.IntegerField(allow_null=True, default=None)
+    rejected_next_node_id = serializers.IntegerField(allow_null=True, default=None)
+    timeout_next_node_id = serializers.IntegerField(allow_null=True, default=None)
+
+    class Meta(BaseGraphEntityMixin.Meta):
+        model = HumanApprovalNode
+        fields = [
+            "id",
+            "uuid",
+            "graph",
+            "node_name",
+            "node_number",
+            "input_map",
+            "output_variable_path",
+            "message",
+            "approver_user_ids",
+            "approvers",
+            "timeout_enabled",
+            "timeout_seconds",
+            "approved_next_node_id",
+            "rejected_next_node_id",
+            "timeout_next_node_id",
+            "created_by",
+            *BaseGraphEntityMixin.Meta.common_fields,
+        ]
+        read_only_fields = ["node_number"]
+
+    def validate(self, attrs):
+        graph = attrs.get("graph") or self.instance.graph
+        attrs["approver_users"] = HumanApprovalNodeValidator().validate(
+            graph=graph,
+            message=attrs.get("message", getattr(self.instance, "message", "")),
+            approver_user_ids=attrs["approver_users"],
+            routes={
+                field_name: attrs.get(field_name, getattr(self.instance, field_name, None))
+                for field_name in HumanApprovalNode.ROUTE_FIELDS
+            },
+        )
+        # Only a node being added: a flow that already holds one is refused when it is run.
+        if self.instance is None and InlineSubflowHumanNodeGuard.is_used_inline(graph.id):
+            raise serializers.ValidationError([inline_subflow_refusal()])
+        return attrs
+
+    @extend_schema_field(HumanApprovalApproverSerializer(many=True))
+    def get_approvers(self, node: HumanApprovalNode) -> list[dict]:
+        users = sorted(node.approver_users.all(), key=lambda user: user.pk)
+        if users and OrgApproverDirectory.is_active_member(users[0]) is None:
+            # Not loaded through the graph view's annotated prefetch: one query per node.
+            active_ids = OrgApproverDirectory(node.graph.org_id).active_member_ids(
+                user.pk for user in users
+            )
+            users = [user for user in users if user.pk in active_ids]
+        else:
+            users = [user for user in users if OrgApproverDirectory.is_active_member(user)]
+        request = self.context.get("request")
+        if request is not None and is_pinned_org_principal(request.user):
+            # Plugins never get the member directory; names are enough to show the node.
+            return [{"id": user.pk, "name": member_display_name(user)} for user in users]
+        return [
+            {"id": user.pk, "name": member_display_name(user), "email": user.email}
+            for user in users
+        ]
 
 
 class ClassificationConditionGroupSerializer(serializers.ModelSerializer):

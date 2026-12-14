@@ -98,6 +98,8 @@ export const FIELD_DISPLAY = {
     key_value_table: { label: 'Key-value table', kind: 'entityRef' },
     mode: { label: 'Mode' },
     entries: { label: 'Entries' },
+    message: { label: 'Message', kind: 'text' },
+    approver_members: { label: 'Approvers' },
     condition_groups: { label: 'Condition groups' },
     'condition_groups[]': { label: 'Condition group' },
     'condition_groups[].position': { label: 'Condition group position' },

@@ -1,5 +1,6 @@
 import { NodeType } from '@shared/models';
 
+import { humanApprovalRouteTargets } from '../../core/helpers/human-approval-routes.util';
 import { FlowModel } from '../../core/models/flow.model';
 import { ClassificationDecisionTableNodeModel, DecisionTableNodeModel } from '../../core/models/node.model';
 import { EdgeDiffEntry, EdgeRouteKind } from './types';
@@ -17,7 +18,8 @@ export interface SemanticEdge {
  * The edges of one side, keyed by node match keys:
  * - plain edges from the canvas connections whose source is not a decision table;
  * - decision-table routes from the table data (the source of truth the save path uses), keyed by
- *   group name / `default` / `error`, never by canvas port ids (they are regenerated).
+ *   group name / `default` / `error`, never by canvas port ids (they are regenerated);
+ * - Human approval routes from the connections of the node's outcome ports, keyed by outcome.
  * A reference to a node that is not on this side is skipped, as the loaders do.
  */
 export function collectSemanticEdges(flow: FlowModel, keyById: ReadonlyMap<string, string>): SemanticEdge[] {
@@ -33,7 +35,13 @@ export function collectSemanticEdges(flow: FlowModel, keyById: ReadonlyMap<strin
     const typeById = new Map(flow.nodes.map((node) => [node.id, node.type]));
     for (const connection of flow.connections) {
         const sourceType = typeById.get(connection.sourceNodeId);
-        if (sourceType === NodeType.TABLE || sourceType === NodeType.CLASSIFICATION_TABLE) continue;
+        if (
+            sourceType === NodeType.TABLE ||
+            sourceType === NodeType.CLASSIFICATION_TABLE ||
+            sourceType === NodeType.HUMAN_APPROVAL
+        ) {
+            continue;
+        }
         const sourceKey = keyById.get(connection.sourceNodeId);
         const targetKey = keyById.get(connection.targetNodeId);
         if (!sourceKey || !targetKey) continue;
@@ -43,6 +51,13 @@ export function collectSemanticEdges(flow: FlowModel, keyById: ReadonlyMap<strin
     for (const node of flow.nodes) {
         const sourceKey = keyById.get(node.id);
         if (!sourceKey) continue;
+        if (node.type === NodeType.HUMAN_APPROVAL) {
+            for (const { route, targetNodeId } of humanApprovalRouteTargets(node, flow.connections)) {
+                const targetKey = targetNodeId ? keyById.get(targetNodeId) : undefined;
+                if (targetKey) add({ sourceKey, targetKey, routeKind: 'human-approval-route', route: route.outcome });
+            }
+            continue;
+        }
         const routes =
             node.type === NodeType.TABLE
                 ? decisionTableRoutes(node)

@@ -1495,3 +1495,71 @@ class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
     def __init__(self, broken_connections: list[dict]):
         super().__init__()
         self.context = {"broken_connections": broken_connections}
+
+
+class SessionNotRunningError(CustomAPIExeption):
+    """Crew tried to pause a session that is no longer running (stopped meanwhile); crew drops it."""
+
+    status_code = 409
+    default_code = "session_not_running"
+    default_detail = "The session is not running."
+
+
+class CheckpointTooLargeError(CustomAPIExeption):
+    """The pause body is over `SESSION_CHECKPOINT_MAX_BYTES`; crew ends the session as an error."""
+
+    status_code = 413
+    default_code = "checkpoint_too_large"
+    default_detail = "Session state is too large to pause."
+
+
+class ApprovalAlreadyDecidedError(CustomAPIExeption):
+    """The approval request left `pending` before this decision: decided, timed out or cancelled.
+
+    `context` carries the request's `status` and who decided it (`decided_by_display`,
+    null when nobody did).
+    """
+
+    status_code = 409
+    default_code = "already_decided"
+    default_detail = "This request is already decided."
+
+    def __init__(self, *, status: str, decided_by_display: str | None):
+        super().__init__()
+        self.context = {"status": status, "decided_by_display": decided_by_display}
+
+
+class ApproversNeedRunPermissionError(CustomAPIExeption):
+    """A write would add or change Human approval node approvers without USE on flows.
+
+    Approvers decide how the flow runs, so changing them needs the permission to run it.
+    """
+
+    status_code = 403
+    default_code = "approvers_need_run_permission"
+    default_detail = (
+        "Approvers decide how the flow runs, so changing them requires the Use permission on flows."
+    )
+
+
+class SessionNotWaitingError(CustomAPIExeption):
+    """An approval request is still open, but its session no longer waits for it."""
+
+    status_code = 409
+    default_code = "session_not_waiting"
+    default_detail = "The session no longer waits for this decision."
+
+
+class WaitingSessionsExistError(CustomAPIExeption):
+    """The flow change would break sessions that wait for approval; `context.count` says how many.
+
+    Sending the change again with `stop_waiting_sessions: true` stops them and makes it.
+    """
+
+    status_code = 409
+    default_code = "waiting_sessions_exist"
+    default_detail = "Sessions of this flow are waiting for approval. Continuing stops them."
+
+    def __init__(self, count: int):
+        super().__init__()
+        self.context = {"count": count}

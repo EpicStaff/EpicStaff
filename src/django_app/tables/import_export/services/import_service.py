@@ -22,6 +22,7 @@ from tables.import_export.preparation import prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.strategies.source_collection import remove_restored_graph_indexes
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
@@ -74,6 +75,10 @@ class ImportService:
             export_data
         ):
             trigger_node_access.assert_may_recreate(effective_permissions)
+        # Approvers decide how a flow runs; bringing any in needs flows:USE, new flow or
+        # replaced one alike.
+        if effective_permissions is not None:
+            approver_change_access.assert_may_import(effective_permissions, export_data, org_id)
         # A flow crew would refuse to run is refused here, before anything is written.
         assert_no_run_refusals_in_export(export_data)
         created_resources: list[LastEditTrackedModel] = []

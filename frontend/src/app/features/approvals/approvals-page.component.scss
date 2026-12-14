@@ -1,0 +1,107 @@
+@use '../../../styles/header-layout' as header;
+
+.approvals-page {
+    @include header.headerLayout();
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: auto;
+    background-color: var(--color-background-body);
+
+    .sticky-header {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background-color: var(--color-background-body);
+    }
+
+    // the shared 80px header, so its bottom line meets the one under the sidebar logo
+    .header {
+        @include header.pageHeader();
+    }
+
+    .tabs {
+        display: flex;
+        padding: 4px 1.5rem 0 header.$page-inset-left;
+        border-bottom: 1px solid var(--color-divider-subtle);
+    }
+
+    .body {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding: 16px 3.75rem 24px header.$page-inset-left;
+    }
+}
+
+.requests {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 800px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.request {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 16px;
+    border: 1px solid var(--color-divider-subtle);
+    border-radius: 8px;
+    background-color: var(--color-nodes-background);
+    color: var(--color-text-primary);
+
+    &__heading {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+    &__flow {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__session-link {
+        flex-shrink: 0;
+        color: var(--accent-color);
+    }
+
+    // The approver reads the whole message; it keeps the line breaks the flow wrote.
+    &__message,
+    &__decision-comment {
+        margin: 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    &__decision-comment {
+        color: var(--color-text-secondary);
+    }
+
+    &__meta {
+        margin: 0;
+        color: var(--color-text-secondary);
+    }
+
+    &__outcome {
+        margin: 0;
+    }
+
+    &__actions {
+        display: flex;
+        gap: 8px;
+    }
+}
+
+.requests__empty {
+    padding: 24px 0;
+    color: var(--color-text-secondary);
+}

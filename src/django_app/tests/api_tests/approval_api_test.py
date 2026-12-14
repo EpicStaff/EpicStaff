@@ -1,0 +1,518 @@
+"""Approver candidates for the flow editor, the Approvals list and the in-app decision."""
+
+from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from django.conf import settings as django_settings
+from rest_framework import status
+from rest_framework.test import APIClient
+
+from rbac.models import OrganizationUser
+from rbac.models.enums import Permission, ResourceType
+from storage_credentials.models import TemporaryStorageAccount
+from storage_credentials.services.session_credential_service import session_credential_service
+from tables.models import Session
+from tests.human_approval_helpers import (
+    CHECKPOINT,
+    CHECKPOINT_FORMAT,
+    ENVELOPE,
+    MESSAGE,
+    add_human_node,
+    add_member,
+    api_key_client,
+    approval_flow,
+    connect,
+    decide,
+    flow_with_start,
+    list_requests,
+    org_client,
+    pause,
+    published_on,
+    published_session_payloads,
+    python_node,
+    request_id_of,
+    waiting_session,
+)
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.services_tests.test_run_code_storage_credentials import (
+    GATEWAY_PATH,
+    ORG_CREDENTIALS_PATH,
+    FakeStorageGateway,
+)
+
+
+@pytest.fixture
+def system_client(issue_api_key):
+    raw_key, _ = issue_api_key(user=None, name="crew")
+    return api_key_client(raw_key)
+
+
+@pytest.fixture
+def names(admin_acme, member_only):
+    """Give the shared fixture users the names the tests read back."""
+    for user, name in ((admin_acme, "Zoe Admin"), (member_only, "Mia Member")):
+        user.display_name = name
+        user.save(update_fields=["display_name"])
+
+
+# --- Approver candidates ----------------------------------------------------------------
+
+
+def _candidates(client, graph, search: str | None = None):
+    query = "" if search is None else f"?search={search}"
+    return client.get(f"/api/graphs/{graph.id}/approver-candidates/{query}")
+
+
+@pytest.fixture
+def candidate_org(acme, beta, admin_acme, member_only, role_member, django_user_model, names, superadmin):
+    add_member(django_user_model, acme, role_member, "liam@example.com", "Liam Lee")
+    gone = add_member(django_user_model, acme, role_member, "gone@example.com", "Gone User")
+    gone.is_active = False
+    gone.save(update_fields=["is_active"])
+    add_member(django_user_model, beta, role_member, "beta@example.com", "Beta Person")
+    graph, _ = flow_with_start(acme, "Refunds")
+    return graph
+
+
+@pytest.mark.django_db
+def test_candidates_are_the_active_members_ordered_by_name(candidate_org, acme, admin_acme, member_only):
+    response = _candidates(org_client(admin_acme, acme), candidate_org)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [(row["name"], row["email"]) for row in response.data] == [
+        ("Liam Lee", "liam@example.com"),
+        ("Mia Member", member_only.email),
+        ("Zoe Admin", admin_acme.email),
+    ]
+    assert response.data[1]["id"] == member_only.id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("search", ["mia", "member-only-xorg"], ids=["by-name", "by-email"])
+def test_candidates_are_filtered_by_name_or_email(candidate_org, acme, admin_acme, member_only, search):
+    response = _candidates(org_client(admin_acme, acme), candidate_org, search=search)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [row["id"] for row in response.data] == [member_only.id]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("flows_permissions", "expected_status"),
+    [
+        pytest.param(Permission.READ | Permission.UPDATE, status.HTTP_403_FORBIDDEN, id="update-only"),
+        pytest.param(Permission.READ | Permission.USE, status.HTTP_403_FORBIDDEN, id="use-only"),
+        pytest.param(
+            Permission.READ | Permission.UPDATE | Permission.USE,
+            status.HTTP_200_OK,
+            id="update-and-use",
+        ),
+    ],
+)
+def test_candidates_need_flow_update_and_use(
+    candidate_org, acme, custom_role_user, flows_permissions, expected_status
+):
+    caller = custom_role_user(
+        acme, "candidates-caller@example.com", {ResourceType.FLOWS: flows_permissions}
+    )
+
+    response = _candidates(org_client(caller, acme), candidate_org)
+
+    assert response.status_code == expected_status, response.content
+
+
+@pytest.mark.django_db
+def test_the_system_key_gets_no_candidates(candidate_org, acme, admin_acme, issue_api_key):
+    # Candidates are a person's tool: the system key is no person, whatever it may read.
+    raw_key, _ = issue_api_key(user=None, name="crew")
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=raw_key, HTTP_X_ORGANIZATION_ID=str(acme.id))
+
+    response = _candidates(client, candidate_org)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert admin_acme.email not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_candidates_of_another_orgs_flow_are_not_found(candidate_org, acme, beta, admin_acme):
+    beta_flow, _ = flow_with_start(beta, "Beta flow")
+
+    response = _candidates(org_client(admin_acme, acme), beta_flow)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+
+
+# --- Approvals list ---------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_the_list_shows_only_my_requests_in_the_active_org(
+    system_client, acme, beta, admin_acme, member_only, role_member, custom_role_user, names
+):
+    # I am a member of both orgs and listed in a request of each.
+    OrganizationUser.objects.create(user=member_only, org=beta, role=role_member)
+    approver_without_flows = custom_role_user(
+        acme, "approver-only@example.com", {ResourceType.AGENTS: Permission.READ}
+    )
+    mine_graph, mine_node = approval_flow(
+        acme, admin_acme, "Refunds", [member_only, admin_acme, approver_without_flows]
+    )
+    others_graph, others_node = approval_flow(acme, admin_acme, "Payroll", [admin_acme])
+    beta_graph, beta_node = approval_flow(beta, member_only, "Beta refunds", [member_only])
+    open_session = waiting_session(system_client, mine_graph, mine_node)
+    decided_session = waiting_session(system_client, mine_graph, mine_node)
+    waiting_session(system_client, others_graph, others_node)
+    waiting_session(system_client, beta_graph, beta_node)
+    admin = org_client(admin_acme, acme)
+    assert decide(admin, request_id_of(admin, decided_session), "approved", "Fine").status_code == 200
+    me = org_client(member_only, acme)
+
+    pending = list_requests(me)
+    decided = list_requests(me, "decided")
+    bad = list_requests(me, "bad")
+    without_flows_read = list_requests(org_client(approver_without_flows, acme))
+
+    assert pending.status_code == status.HTTP_200_OK, pending.content
+    assert pending.data["count"] == 1
+    (open_row,) = pending.data["results"]
+    assert open_row["session_id"] == open_session.id
+    assert open_row["status"] == "pending"
+    assert open_row["message"] == MESSAGE
+    assert open_row["flow"] == {"id": mine_graph.id, "name": "Refunds"}
+    assert open_row["can_open_session"] is True
+    assert [(row["session_id"], row["status"], row["decided_by_display"]) for row in decided.data["results"]] == [
+        (decided_session.id, "approved", "Zoe Admin")
+    ]
+    assert bad.status_code == status.HTTP_400_BAD_REQUEST, bad.content
+    assert [row["can_open_session"] for row in without_flows_read.data["results"]] == [False]
+
+
+# --- Deciding -----------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("decision_made", "expected_answer"),
+    [
+        pytest.param("approved", True, id="approved-answers-true"),
+        pytest.param("rejected", False, id="rejected-answers-false"),
+    ],
+)
+def test_a_listed_members_decision_resumes_the_same_session(
+    system_client,
+    acme,
+    admin_acme,
+    member_only,
+    names,
+    redis_client_mock,
+    org_storage,
+    django_capture_on_commit_callbacks,
+    decision_made,
+    expected_answer,
+):
+    org_storage(acme)
+    graph, start = flow_with_start(acme, "Refunds")
+    pay_out = python_node(graph, "Pay out", 2)
+    node = add_human_node(
+        org_client(admin_acme, acme),
+        graph,
+        approver_user_ids=[member_only.id],
+        approved_next_node_id=pay_out.id,
+    )
+    connect(graph, start.id, node["id"])
+    started = org_client(admin_acme, acme).post(
+        "/api/run-session/",
+        {"graph_id": graph.id, "variables": {}, "token_budget": 5000},
+        format="json",
+    )
+    assert started.status_code == status.HTTP_201_CREATED, started.content
+    session_id = started.data["session_id"]
+    # Crew picked the session up.
+    Session.objects.filter(pk=session_id).update(status=Session.SessionStatus.RUN)
+    assert pause(system_client, session_id, node["id"]).status_code == status.HTTP_201_CREATED
+    redis_client_mock.publish.reset_mock()
+    me = org_client(member_only, acme)
+    request_id = request_id_of(me, Session.objects.get(pk=session_id))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = decide(me, request_id, decision_made, "Looks fine")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.data["id"] == request_id
+    assert response.data["status"] == decision_made
+    assert response.data["decided_by_display"] == "Mia Member"
+    assert response.data["decision_comment"] == "Looks fine"
+    assert response.data["decided_at"]
+    assert Session.objects.get(pk=session_id).status == Session.SessionStatus.PENDING
+    (payload,) = published_session_payloads(redis_client_mock)
+    assert payload["id"] == session_id
+    assert payload["token_budget"] == 5000
+    resume = payload["resume"]
+    assert resume["checkpoint"] == CHECKPOINT
+    assert resume["checkpoint_format"] == CHECKPOINT_FORMAT
+    assert resume["envelope"] == ENVELOPE
+    decision = dict(resume["decision"])
+    decided_at = decision.pop("decided_at")
+    assert decision == {
+        "decision": decision_made,
+        "answer": expected_answer,
+        "comment": "Looks fine",
+        "decided_by": {"kind": "member", "user_id": member_only.id},
+        "decided_by_display": "Mia Member",
+    }
+    assert datetime.fromisoformat(decided_at)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("decider", ["unlisted-member", "member-of-another-org"])
+def test_only_a_listed_member_of_the_org_can_decide(
+    system_client, acme, beta, admin_acme, member_only, role_org_admin, django_user_model, decider
+):
+    graph, node = approval_flow(acme, admin_acme, "Refunds", [member_only])
+    session = waiting_session(system_client, graph, node)
+    listed = org_client(member_only, acme)
+    request_id = request_id_of(listed, session)
+    if decider == "unlisted-member":
+        client = org_client(admin_acme, acme)
+    else:
+        outsider = add_member(django_user_model, beta, role_org_admin, "boss@beta.example", "Boss")
+        client = org_client(outsider, beta)
+
+    response = decide(client, request_id, "approved")
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    assert [row["status"] for row in list_requests(listed).data["results"]] == ["pending"]
+    assert Session.objects.get(pk=session.pk).status == Session.SessionStatus.WAIT_FOR_USER
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("first_decider_name", "shown_by_email"),
+    [
+        pytest.param("Zoe Admin", False, id="named-member"),
+        pytest.param("   ", True, id="member-with-an-empty-name-shows-the-email"),
+    ],
+)
+def test_the_first_decision_wins(
+    system_client,
+    acme,
+    admin_acme,
+    member_only,
+    names,
+    redis_client_mock,
+    django_capture_on_commit_callbacks,
+    first_decider_name,
+    shown_by_email,
+):
+    admin_acme.display_name = first_decider_name
+    admin_acme.save(update_fields=["display_name"])
+    expected_display = admin_acme.email if shown_by_email else first_decider_name
+    graph, node = approval_flow(acme, admin_acme, "Refunds", [admin_acme, member_only])
+    session = waiting_session(system_client, graph, node)
+    first = org_client(admin_acme, acme)
+    second = org_client(member_only, acme)
+    request_id = request_id_of(first, session)
+    redis_client_mock.publish.reset_mock()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert decide(first, request_id, "approved").status_code == status.HTTP_200_OK
+        response = decide(second, request_id, "rejected")
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    (item,) = response.json()["errors"]
+    assert item["code"] == "already_decided"
+    assert item["context"]["status"] == "approved"
+    assert item["context"]["decided_by_display"] == expected_display
+    assert len(published_session_payloads(redis_client_mock)) == 1
+
+
+def _resume_publish_fails(redis_client_mock, on_schema_channel):
+    """Make the publish of the resume to crew run `on_schema_channel`; other channels work."""
+    from django.conf import settings
+
+    def publish(channel, message):
+        if channel == settings.SESSION_SCHEMA_CHANNEL:
+            on_schema_channel()
+        return 2
+
+    redis_client_mock.publish.side_effect = publish
+
+
+def _redis_down(session):
+    def fail():
+        import redis
+
+        raise redis.ConnectionError("Redis is down")
+
+    return fail
+
+
+def _stopped_meanwhile_then_fails(session):
+    def fail():
+        Session.objects.filter(pk=session.pk).update(status=Session.SessionStatus.STOP)
+        raise RuntimeError("the publish failed")
+
+    return fail
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("make_publish_fail", "expected_status"),
+    [
+        # The resume-retry sweep sends it again later; an error would end the session.
+        pytest.param(_redis_down, "pending", id="redis-error-leaves-it-pending"),
+        pytest.param(
+            _stopped_meanwhile_then_fails,
+            "stop",
+            id="failure-after-a-stop-meanwhile-keeps-the-stop",
+        ),
+    ],
+)
+def test_a_resume_that_cannot_be_published(
+    system_client,
+    acme,
+    admin_acme,
+    member_only,
+    redis_client_mock,
+    django_capture_on_commit_callbacks,
+    make_publish_fail,
+    expected_status,
+):
+    graph, node = approval_flow(acme, admin_acme, "Refunds", [member_only])
+    session = waiting_session(system_client, graph, node)
+    approver = org_client(member_only, acme)
+    request_id = request_id_of(approver, session)
+    _resume_publish_fails(redis_client_mock, make_publish_fail(session))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = decide(approver, request_id, "approved")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert Session.objects.get(pk=session.pk).status == expected_status
+
+
+# --- The storage accounts a resume attempt issues ---------------------------------------
+# Only the storage backend's admin API is faked; the accounts are real rows.
+
+
+@pytest.fixture
+def storage_backend(settings):
+    settings.STORAGE_BUCKET_NAME = "bucket"
+    fake = FakeStorageGateway()
+    with (
+        patch(GATEWAY_PATH, fake),
+        patch(
+            ORG_CREDENTIALS_PATH,
+            return_value=SimpleNamespace(access_key="org-access", secret_key="org-secret"),
+        ),
+    ):
+        yield fake
+
+
+@pytest.fixture
+def waiting_flow_with_storage(system_client, acme, admin_acme, member_only):
+    """A session paused at a Human node whose Approved route runs Python, which uses storage."""
+    graph, start = flow_with_start(acme, "Refunds")
+    pay_out = python_node(graph, "Pay out", 2)
+    node = add_human_node(
+        org_client(admin_acme, acme),
+        graph,
+        approver_user_ids=[member_only.id],
+        approved_next_node_id=pay_out.id,
+    )
+    connect(graph, start.id, node["id"])
+    session = waiting_session(system_client, graph, node)
+    approver = org_client(member_only, acme)
+    return session, approver, request_id_of(approver, session)
+
+
+def _accounts_of(session) -> list[str]:
+    return list(
+        TemporaryStorageAccount.objects.filter(session_id=session.pk).values_list(
+            "access_key", flat=True
+        )
+    )
+
+
+def _issued_access_keys(storage_backend) -> list[str]:
+    return [f"temp-access-{number}" for number in range(1, len(storage_backend.created) + 1)]
+
+
+@pytest.mark.django_db
+def test_a_stop_landing_while_the_resume_is_built_publishes_nothing_and_revokes_its_accounts(
+    waiting_flow_with_storage,
+    storage_backend,
+    redis_client_mock,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    session, approver, request_id = waiting_flow_with_storage
+    issue_accounts = session_credential_service.issue_session_accounts
+    issued_before_the_stop = []
+
+    def issue_then_stop(**kwargs):
+        accounts = issue_accounts(**kwargs)
+        issued_before_the_stop.extend(_accounts_of(session))
+        # The Stop button commits between the accounts being issued and the publish.
+        Session.objects.filter(pk=session.pk).update(status=Session.SessionStatus.STOP)
+        return accounts
+
+    monkeypatch.setattr(session_credential_service, "issue_session_accounts", issue_then_stop)
+    redis_client_mock.publish.reset_mock()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = decide(approver, request_id, "approved")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert issued_before_the_stop, "the resume issued no storage account to revoke"
+    assert published_on(redis_client_mock, django_settings.SESSION_SCHEMA_CHANNEL) == []
+    assert Session.objects.get(pk=session.pk).status == Session.SessionStatus.STOP
+    assert sorted(storage_backend.deleted) == sorted(issued_before_the_stop)
+    assert _accounts_of(session) == []
+
+
+def _nobody_listening():
+    return 0
+
+
+def _redis_fails():
+    import redis
+
+    raise redis.ConnectionError("Redis is down")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "publish_to_crew",
+    [
+        pytest.param(_redis_fails, id="redis-error"),
+        pytest.param(_nobody_listening, id="no-crew-received-it"),
+    ],
+)
+def test_a_resume_crew_did_not_get_revokes_its_accounts_and_stays_pending(
+    waiting_flow_with_storage,
+    storage_backend,
+    redis_client_mock,
+    django_capture_on_commit_callbacks,
+    publish_to_crew,
+):
+    session, approver, request_id = waiting_flow_with_storage
+
+    def publish(channel, message):
+        if channel == django_settings.SESSION_SCHEMA_CHANNEL:
+            return publish_to_crew()
+        return 2
+
+    redis_client_mock.publish.side_effect = publish
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = decide(approver, request_id, "approved")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert Session.objects.get(pk=session.pk).status == Session.SessionStatus.PENDING
+    assert storage_backend.created, "the resume issued no storage account to revoke"
+    assert sorted(storage_backend.deleted) == sorted(_issued_access_keys(storage_backend))
+    assert _accounts_of(session) == []

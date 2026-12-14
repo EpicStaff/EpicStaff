@@ -1,0 +1,83 @@
+"""Running a flow with a Human approval node: what crew receives, and the inline-subflow refusal."""
+
+import json
+
+import pytest
+
+from tables.models import Session, SubGraphNode
+from tests.human_approval_helpers import (
+    MESSAGE,
+    add_human_node,
+    connect,
+    flow_with_start,
+    org_client,
+    published_session_payloads,
+    python_node,
+)
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+
+INLINE_REFUSAL = "A Human approval node cannot run inside an inline subflow."
+
+
+@pytest.fixture
+def editor(admin_acme, acme):
+    return org_client(admin_acme, acme)
+
+
+def _run(client, graph):
+    return client.post("/api/run-session/", {"graph_id": graph.id, "variables": {}}, format="json")
+
+
+@pytest.mark.django_db
+def test_inline_subflow_with_a_human_node_errors_the_session_and_publishes_nothing(
+    editor, acme, admin_acme, redis_client_mock
+):
+    child, child_start = flow_with_start(acme, "Approval child")
+    human_node = add_human_node(editor, child, approver_user_ids=[admin_acme.id])
+    connect(child, child_start.id, human_node["id"])
+    parent, parent_start = flow_with_start(acme, "Parent")
+    # Written past the save guard, as a row from before it existed would be.
+    subflow_node = SubGraphNode.objects.create(
+        graph=parent, subgraph=child, node_name="Run child", node_number=1, separate_session=False
+    )
+    connect(parent, parent_start.id, subflow_node.id)
+
+    _run(editor, parent)
+
+    session = Session.objects.get(graph=parent)
+    assert session.status == Session.SessionStatus.ERROR
+    assert INLINE_REFUSAL in session.status_data["reason"]
+    assert published_session_payloads(redis_client_mock) == []
+
+
+@pytest.mark.django_db
+def test_crew_receives_the_node_with_runtime_route_names_and_no_approvers(
+    editor, acme, admin_acme, redis_client_mock, org_storage
+):
+    org_storage(acme)
+    graph, start = flow_with_start(acme, "Refunds")
+    pay_out = python_node(graph, "Pay out", 2)
+    tell_customer = python_node(graph, "Tell the customer", 3)
+    human_node = add_human_node(
+        editor,
+        graph,
+        approver_user_ids=[admin_acme.id],
+        approved_next_node_id=pay_out.id,
+        rejected_next_node_id=tell_customer.id,
+    )
+    connect(graph, start.id, human_node["id"])
+
+    response = _run(editor, graph)
+
+    assert response.status_code == 201, response.content
+    (payload,) = published_session_payloads(redis_client_mock)
+    (crew_node,) = payload["graph"]["human_approval_node_list"]
+    # Crew sends it back as the pause's node_id.
+    assert crew_node["id"] == human_node["id"]
+    assert crew_node["message"] == MESSAGE
+    assert crew_node["output_variable_path"] == "variables.approval"
+    assert crew_node["approved_next_node"] == f"Pay out #2 #{pay_out.id}"
+    assert crew_node["rejected_next_node"] == f"Tell the customer #3 #{tell_customer.id}"
+    assert crew_node["timeout_next_node"] is None
+    assert "approver_user_ids" not in crew_node
+    assert admin_acme.email not in json.dumps(payload)

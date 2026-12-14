@@ -98,18 +98,32 @@ export class BulkDeleteService {
             toDelete.length > 0 && toDelete.every((preview) => preview.group.recycleBin !== undefined);
 
         return forkJoin(
-            toDelete.map((preview) =>
-                preview.group.target.bulkDelete(preview.response.deletable_ids).pipe(
+            toDelete.map((preview) => {
+                const ids = preview.response.deletable_ids;
+                const waiting = this.waitingSessionsById(preview.response);
+                const request = waiting
+                    ? preview.group.target.bulkDelete(ids, waiting)
+                    : preview.group.target.bulkDelete(ids);
+                return request.pipe(
                     map((response): BulkDeleteOutcome => ({ group: preview.group, response })),
                     catchError((error: unknown) => of<BulkDeleteOutcome>({ group: preview.group, error }))
-                )
-            )
+                );
+            })
         ).pipe(
             map((outcomes) => {
                 this.showResultToast(outcomes, requestedByGroup, requested, label, movesToRecycleBin);
                 return outcomes;
             })
         );
+    }
+
+    /** The dry run's `waiting_sessions` per id, for the ids that have some; `undefined` when none do. */
+    private waitingSessionsById(response: BulkDeleteResponse): Record<number, number> | undefined {
+        const waiting: Record<number, number> = {};
+        for (const [id, report] of Object.entries(response.usage)) {
+            if (report.waiting_sessions) waiting[Number(id)] = report.waiting_sessions;
+        }
+        return Object.keys(waiting).length > 0 ? waiting : undefined;
     }
 
     private reportPreviewError(error: unknown): void {

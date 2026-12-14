@@ -114,6 +114,7 @@ const NUMBERED_NODE_LISTS = [
     'python_node_list',
     'file_extractor_node_list',
     'key_value_node_list',
+    'human_approval_node_list',
     'audio_transcription_node_list',
     'subgraph_node_list',
     'classification_decision_table_node_list',
@@ -390,6 +391,11 @@ function buildCreatedNodeIdMap(
         nodeDiff.keyValueNodes.toCreate,
         responseGraph.key_value_node_list ?? [],
         existingIdsByType(NodeType.KEY_VALUE)
+    );
+    mapByNewIds(
+        nodeDiff.humanApprovalNodes.toCreate,
+        responseGraph.human_approval_node_list ?? [],
+        existingIdsByType(NodeType.HUMAN_APPROVAL)
     );
     mapByNewIds(
         nodeDiff.audioToTextNodes.toCreate,

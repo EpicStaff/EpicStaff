@@ -60,6 +60,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
                     { path: 'flows', children: [] },
                     { path: 'flows/:id', children: [], canDeactivate: [() => leaveFlowAllowed] },
                     { path: 'chats', children: [] },
+                    { path: 'approvals', children: [] },
                     { path: 'audit', children: [] },
                     { path: 'recycle-bin', children: [] },
                     { path: 'settings', children: [] },

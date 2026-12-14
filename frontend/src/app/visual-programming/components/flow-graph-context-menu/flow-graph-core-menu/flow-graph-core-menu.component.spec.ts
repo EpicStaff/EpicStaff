@@ -60,8 +60,15 @@ describe('FlowGraphCoreMenuComponent', () => {
         expect(emitted).toEqual([{ type: NodeType.AGENT }]);
     });
 
-    it('hides trigger nodes from a user who may not run flows and file nodes from one without Files:Read', () => {
-        const gated = ['Schedule Trigger', 'Webhook Trigger', 'Telegram Trigger', 'File Extractor', 'Audio to text'];
+    it('hides trigger and Human approval nodes from a user who may not run flows and file nodes from one without Files:Read', () => {
+        const gated = [
+            'Schedule Trigger',
+            'Webhook Trigger',
+            'Telegram Trigger',
+            'Human approval',
+            'File Extractor',
+            'Audio to text',
+        ];
         expect(itemLabels()).toEqual(expect.arrayContaining(gated));
 
         grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE, [ResourceCode.Files]: [ActionCode.Create] });

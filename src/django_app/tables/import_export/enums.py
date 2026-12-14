@@ -53,6 +53,7 @@ class EntityType(StrEnum):
     KNOWLEDGE_NODE = "KnowledgeNode"
     AGENT_NODE = "AgentNode"
     TASK_NODE = "TaskNode"
+    HUMAN_APPROVAL_NODE = "HumanApprovalNode"
 
 
 class NodeType(StrEnum):
@@ -73,3 +74,4 @@ class NodeType(StrEnum):
     KNOWLEDGE_NODE = "KnowledgeNode"
     AGENT_NODE = "AgentNode"
     TASK_NODE = "TaskNode"
+    HUMAN_APPROVAL_NODE = "HumanApprovalNode"

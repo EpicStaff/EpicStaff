@@ -252,6 +252,8 @@ export class FlowBaseNodeComponent implements OnInit {
                 return 'type-table';
             case NodeType.NOTE:
                 return 'type-note';
+            case NodeType.HUMAN_APPROVAL:
+                return 'type-human-approval';
             default:
                 return `type-default${blockedClass}`;
         }

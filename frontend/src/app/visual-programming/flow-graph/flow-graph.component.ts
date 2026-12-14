@@ -107,6 +107,7 @@ import { FlowDiffStateService } from '../services/flow-diff-state.service';
 import {
     FILE_NODES_NEED_FILES_READ_MESSAGE,
     FlowReadOnlyService,
+    HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE,
     TRIGGER_NODES_NEED_USE_MESSAGE,
 } from '../services/flow-readonly.service';
 import { FlowSettingsService } from '../services/flow-settings.service';
@@ -995,20 +996,31 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         const isFileNodeBlocked = (node: NodeModel): boolean => this.flowReadOnly.needsFilesRead(node.type);
         const isTriggerBlocked = (node: NodeModel): boolean =>
             !isFileNodeBlocked(node) && this.flowReadOnly.isNodeTypeReadOnly(node.type);
+        // A pasted Human approval node is a new one: its approvers need Flows:Use.
+        const isHumanApprovalBlocked = (node: NodeModel): boolean =>
+            !isFileNodeBlocked(node) && !isTriggerBlocked(node) && !this.flowReadOnly.canCreateNodeType(node.type);
         const isSecretCodeBlocked = (node: NodeModel): boolean =>
             this.flowReadOnly.isSecretCodeLocked(codeSecretIds(node));
         const { skippedNodeCount } = this.insertNodes(
             clipboardData,
             pastePosition,
-            (node) => !isFileNodeBlocked(node) && !isTriggerBlocked(node) && !isSecretCodeBlocked(node)
+            (node) =>
+                !isFileNodeBlocked(node) &&
+                !isTriggerBlocked(node) &&
+                !isHumanApprovalBlocked(node) &&
+                !isSecretCodeBlocked(node)
         );
         if (skippedNodeCount > 0) {
             const fileNodeCount = clipboardData.nodes.filter(isFileNodeBlocked).length;
             const triggerCount = clipboardData.nodes.filter(isTriggerBlocked).length;
-            const secretCodeCount = skippedNodeCount - triggerCount - fileNodeCount;
+            const humanApprovalCount = clipboardData.nodes.filter(isHumanApprovalBlocked).length;
+            const secretCodeCount = skippedNodeCount - triggerCount - fileNodeCount - humanApprovalCount;
             const reasons = [
                 triggerCount > 0
                     ? `${triggerCount} trigger node${triggerCount > 1 ? 's were' : ' was'} not pasted. ${TRIGGER_NODES_NEED_USE_MESSAGE}`
+                    : null,
+                humanApprovalCount > 0
+                    ? `${humanApprovalCount} Human approval node${humanApprovalCount > 1 ? 's were' : ' was'} not pasted. ${HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE}`
                     : null,
                 fileNodeCount > 0
                     ? `${fileNodeCount} node${fileNodeCount > 1 ? 's were' : ' was'} not pasted. ${FILE_NODES_NEED_FILES_READ_MESSAGE}`
@@ -1112,8 +1124,8 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         if (!event.data || typeof event.data !== 'object') {
             return;
         }
-        if (this.flowReadOnly.isNodeTypeReadOnly((event.data as NodeModel).type)) {
-            this.flowReadOnly.notifyNodeTypeBlocked((event.data as NodeModel).type);
+        if (!this.flowReadOnly.canCreateNodeType((event.data as NodeModel).type)) {
+            this.flowReadOnly.notifyNodeCreationBlocked((event.data as NodeModel).type);
             return;
         }
 
@@ -1628,11 +1640,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         const ids = this.selectionManager.extractableSelectedNodeIds();
         if (ids.size === 0) return;
         // Extracting creates the nodes again in the new subflow.
-        const readOnlyNode = this.flowService
+        const blockedNode = this.flowService
             .nodes()
-            .find((node) => ids.has(node.id) && this.flowReadOnly.isNodeTypeReadOnly(node.type));
-        if (readOnlyNode) {
-            this.flowReadOnly.notifyNodeTypeBlocked(readOnlyNode.type);
+            .find((node) => ids.has(node.id) && !this.flowReadOnly.canCreateNodeType(node.type));
+        if (blockedNode) {
+            this.flowReadOnly.notifyNodeCreationBlocked(blockedNode.type);
             return;
         }
         this.extractToSubflow.emit(ids);
@@ -1787,8 +1799,8 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     private addNodeAt(request: CreateNodeRequest, clientPoint: IPoint | null): void {
-        if (this.flowReadOnly.isNodeTypeReadOnly(request.type)) {
-            this.flowReadOnly.notifyNodeTypeBlocked(request.type);
+        if (!this.flowReadOnly.canCreateNodeType(request.type)) {
+            this.flowReadOnly.notifyNodeCreationBlocked(request.type);
             return;
         }
 
@@ -1810,7 +1822,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
 
     private addCreatedNode(request: CreateNodeRequest, position: IPoint, defaults: NodeCreationDefaults): void {
         // The canvas may have turned read-only (e.g. a version preview) while the node waited.
-        if (this.flowReadOnly.isNodeTypeReadOnly(request.type)) return;
+        if (!this.flowReadOnly.canCreateNodeType(request.type)) return;
 
         this.arrangeAnimator.markUnarranged();
         this.undoRedoService.stateChanged();

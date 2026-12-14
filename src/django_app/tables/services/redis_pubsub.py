@@ -19,7 +19,9 @@ from src.shared.redis_keys import (
 )
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models import (
+    ApprovalRequest,
     Session,
+    SessionCheckpoint,
     SessionStorageFile,
     StorageFile,
 )
@@ -40,6 +42,45 @@ READ_TIMEOUT_SECONDS = 1.0
 # The listener handles one message at a time: a handler this slow holds back every
 # message behind it, session statuses included, so it is logged as a warning.
 SLOW_HANDLER_SECONDS = 1.0
+
+_FINISHED_STATUSES = (
+    Session.SessionStatus.END,
+    Session.SessionStatus.ERROR,
+    Session.SessionStatus.STOP,
+    Session.SessionStatus.EXPIRED,
+)
+_ACTIVE_STATUSES = (
+    Session.SessionStatus.PENDING,
+    Session.SessionStatus.RUN,
+    Session.SessionStatus.WAIT_FOR_USER,
+)
+# Statuses published before the stored one was written, so storing them would move the
+# session back. A status arrives late because Django writes some statuses to the row itself
+# before publishing them (pause, decision, local stop), while crew's arrive here first.
+# - A finished session never runs again; `expired` also never replaces `end` or `error`.
+# - `wait_for_user` is only published by Django's pause, after the row holds it: arriving
+#   over any other stored status, it is the pause's own late status (a `pending` or `run`
+#   one means the session was decided or already runs again since).
+# - `wait_for_user` is written by the pause while the session is `pending` or `run`: a
+#   `run` or `pending` then was published before the pause.
+# - A waiting session ends only by a user's stop or its approval's expiry, never by the
+#   session time to live: crew publishes `expired` for every timed-out session it does not
+#   hold, a waiting one included.
+STALE_STATUSES_BY_STORED_STATUS = {
+    Session.SessionStatus.PENDING: (Session.SessionStatus.WAIT_FOR_USER,),
+    Session.SessionStatus.RUN: (Session.SessionStatus.WAIT_FOR_USER,),
+    Session.SessionStatus.WAIT_FOR_USER: (
+        Session.SessionStatus.PENDING,
+        Session.SessionStatus.RUN,
+        Session.SessionStatus.EXPIRED,
+    ),
+    Session.SessionStatus.END: (*_ACTIVE_STATUSES, Session.SessionStatus.EXPIRED),
+    Session.SessionStatus.ERROR: (*_ACTIVE_STATUSES, Session.SessionStatus.EXPIRED),
+    Session.SessionStatus.STOP: _ACTIVE_STATUSES,
+    Session.SessionStatus.EXPIRED: _ACTIVE_STATUSES,
+}
+# A paused session's checkpoint is no longer needed once crew runs it again or it ends.
+CHECKPOINT_RELEASING_STATUSES = (Session.SessionStatus.RUN, *_FINISHED_STATUSES)
 
 
 class RedisPubSub:
@@ -113,12 +154,12 @@ class RedisPubSub:
                     .only("id", "status", "finished_at", "graph_id")
                     .get(id=data["session_id"])
                 )
-                if data["status"] == Session.SessionStatus.EXPIRED and session.status in [
-                    Session.SessionStatus.END,
-                    Session.SessionStatus.ERROR,
-                ]:
+                if data["status"] in STALE_STATUSES_BY_STORED_STATUS.get(session.status, ()):
                     logger.warning(
-                        f"Unable change status from {session.status} to {data['status']}"
+                        "Session {}: ignoring stale status {} over {}",
+                        session.pk,
+                        data["status"],
+                        session.status,
                     )
                     return
 
@@ -161,6 +202,14 @@ class RedisPubSub:
                         f"Session {session.pk} was deleted concurrently, skipping status update"
                     )
                     return
+                if data["status"] in CHECKPOINT_RELEASING_STATUSES:
+                    # Kept while `pending`: a resume crew never received is sent again from it.
+                    SessionCheckpoint.objects.filter(session_id=session.pk).delete()
+                if data["status"] in _FINISHED_STATUSES:
+                    # A finished session never resumes, so nobody may decide its open request.
+                    ApprovalRequest.objects.filter(
+                        session_id=session.pk, status=ApprovalRequest.Status.PENDING
+                    ).update(status=ApprovalRequest.Status.CANCELLED, decided_at=timezone.now())
                 try:
                     self.session_callback_service.enqueue(
                         session_id=session.pk,

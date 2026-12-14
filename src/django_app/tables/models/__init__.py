@@ -1,3 +1,4 @@
+from .approval_models import ApprovalRecipient, ApprovalRequest, SessionCheckpoint
 from .audit_filter_preset_models import AuditFilterPreset
 from .base_models import (
     AbstractDefaultFillableModel,
@@ -69,6 +70,7 @@ from .graph_models import (
     GraphSessionMessage,
     GraphStorageFile,
     GraphVersion,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -156,6 +158,8 @@ __all__ = [
     "AgentPythonCodeTools",
     "AgentSessionMessage",
     "AgentTag",
+    "ApprovalRecipient",
+    "ApprovalRequest",
     "AudioFormatChoices",
     "AudioTranscriptionNode",
     "AuditFilterPreset",
@@ -204,6 +208,7 @@ __all__ = [
     "GraphStorageFile",
     "GraphTag",
     "GraphVersion",
+    "HumanApprovalNode",
     "KeyValueNode",
     "KeyValueTable",
     "KeyValueTableEntry",
@@ -237,6 +242,7 @@ __all__ = [
     "Secret",
     "Session",
     "SessionCallback",
+    "SessionCheckpoint",
     "SessionStorageFile",
     "SessionTrigger",
     "SessionWarningMessage",

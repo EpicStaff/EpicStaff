@@ -1,0 +1,92 @@
+{
+  "langgraph_version": "1.2.11",
+  "checkpoint_format": "langgraph-jsonplus/1",
+  "session": {
+    "id": 77,
+    "org_id": 1,
+    "audit_retention_days": 0,
+    "initial_state": {
+      "order": {
+        "id": 7
+      }
+    },
+    "graph": {
+      "name": "Refunds",
+      "entrypoint": "Prepare",
+      "end_node": null,
+      "python_node_list": [
+        {
+          "node_name": "Prepare",
+          "python_code": {
+            "code": "def main(order_id): return order_id + 1",
+            "entrypoint": "main",
+            "global_kwargs": {}
+          },
+          "input_map": {
+            "order_id": "variables.order.id"
+          },
+          "output_variable_path": "variables.prepared"
+        },
+        {
+          "node_name": "Pay out",
+          "python_code": {
+            "code": "def main(order_id): return order_id * 10",
+            "entrypoint": "main",
+            "global_kwargs": {}
+          },
+          "input_map": {
+            "order_id": "variables.order.id"
+          },
+          "output_variable_path": "variables.paid"
+        },
+        {
+          "node_name": "Tell the customer",
+          "python_code": {
+            "code": "def main(): return 'sorry'",
+            "entrypoint": "main",
+            "global_kwargs": {}
+          },
+          "input_map": {},
+          "output_variable_path": "variables.told"
+        }
+      ],
+      "edge_list": [
+        {
+          "start_key": "__start__",
+          "end_key": "Prepare"
+        },
+        {
+          "start_key": "Prepare",
+          "end_key": "Refund approval"
+        }
+      ],
+      "human_approval_node_list": [
+        {
+          "id": 31,
+          "node_name": "Refund approval",
+          "input_map": {
+            "order_id": "variables.order.id"
+          },
+          "output_variable_path": "variables.approval",
+          "message": "Approve the refund of order {order_id}?",
+          "timeout_enabled": false,
+          "approved_next_node": "Pay out",
+          "rejected_next_node": "Tell the customer",
+          "timeout_next_node": null
+        }
+      ]
+    }
+  },
+  "pause_request": {
+    "interrupt_id": "584c13402dc5b8d1681a955756c9e63a",
+    "node_id": 31,
+    "message": "Approve the refund of order 7?",
+    "checkpoint": "g6pjaGVja3BvaW50h6F2BKJ0c9kgMjAyNi0xMi0xMVQwMDo1MzowOS40NDQxMDgrMDA6MDCiaWTZJDFmMWY0ZmQzLWJlYzItNmRiNy04MDAxLWIxOGY3MGMyNjZiNLBjaGFubmVsX3ZlcnNpb25zh6lfX3N0YXJ0X1/ZMzAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyLjAuOTYwNzIyNzA3OTI4ODI4Ma1zdGF0ZV9oaXN0b3J52TQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMy4wLjIzNjY0NTk3MTU0MzYwNDU2qXZhcmlhYmxlc9k0MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMuMC4yMzY2NDU5NzE1NDM2MDQ1NrBzeXN0ZW1fdmFyaWFibGVz2TQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMy4wLjIzNjY0NTk3MTU0MzYwNDU2sGV4ZWN1dGlvbl9jb3VudHPZNDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAzLjAuMjM2NjQ1OTcxNTQzNjA0NTaxYnJhbmNoOnRvOlByZXBhcmXZNDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAzLjAuMjM2NjQ1OTcxNTQzNjA0NTa5YnJhbmNoOnRvOlJlZnVuZCBhcHByb3ZhbNk0MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMuMC4yMzY2NDU5NzE1NDM2MDQ1Nq12ZXJzaW9uc19zZWVug6lfX2lucHV0X1+AqV9fc3RhcnRfX4GpX19zdGFydF9f2TMwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMS4wLjU1NjAxOTM5NzUwMzI2NjWnUHJlcGFyZYGxYnJhbmNoOnRvOlByZXBhcmXZMzAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyLjAuOTYwNzIyNzA3OTI4ODI4MbB1cGRhdGVkX2NoYW5uZWxzlblicmFuY2g6dG86UmVmdW5kIGFwcHJvdmFssGV4ZWN1dGlvbl9jb3VudHOtc3RhdGVfaGlzdG9yebBzeXN0ZW1fdmFyaWFibGVzqXZhcmlhYmxlc65jaGFubmVsX3ZhbHVlc4Wtc3RhdGVfaGlzdG9yeZCpdmFyaWFibGVzgqVvcmRlcoGiaWQHqHByZXBhcmVkCLBzeXN0ZW1fdmFyaWFibGVzgqVub2Rlc4CvZXhlY3V0aW9uX29yZGVyArBleGVjdXRpb25fY291bnRzgLlicmFuY2g6dG86UmVmdW5kIGFwcHJvdmFswKhtZXRhZGF0YYOmc291cmNlpGxvb3Ckc3RlcAGncGFyZW50c4CucGVuZGluZ193cml0ZXORk9kkMTFlNDZkOWEtNjAxZC01YzAxLTM2ZDktOGExY2NjYjc0Nzg3rV9faW50ZXJydXB0X1+Rx3gCk69sYW5nZ3JhcGgudHlwZXOpSW50ZXJydXB0gqV2YWx1ZYKnbWVzc2FnZb5BcHByb3ZlIHRoZSByZWZ1bmQgb2Ygb3JkZXIgNz+nbm9kZV9pZB+iaWTZIDU4NGMxMzQwMmRjNWI4ZDE2ODFhOTU1NzU2YzllNjNh",
+    "checkpoint_format": "langgraph-jsonplus/1",
+    "langgraph_version": "1.2.11",
+    "envelope": {
+      "tokens_used": 0,
+      "remembered_outputs": []
+    }
+  }
+}

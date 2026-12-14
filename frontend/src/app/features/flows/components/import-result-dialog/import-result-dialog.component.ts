@@ -17,8 +17,9 @@ import {
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Router } from '@angular/router';
-import { AppIconComponent } from '@shared/components';
+import { AppIconComponent, WarningNoteComponent } from '@shared/components';
 import { DEFAULT_ENTITY_ICON, ENTITY_ICONS, ENTITY_TYPE_LABELS } from '@shared/constants';
+import { getImportEntityResult, getImportEntityResults } from '@shared/utils';
 
 import {
     EntityTypeResult,
@@ -29,7 +30,7 @@ import {
 
 @Component({
     selector: 'app-import-result-dialog',
-    imports: [CommonModule, AppIconComponent, MatTooltipModule],
+    imports: [CommonModule, AppIconComponent, MatTooltipModule, WarningNoteComponent],
     templateUrl: './import-result-dialog.component.html',
     styleUrls: ['./import-result-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.Eager,
@@ -75,24 +76,24 @@ export class ImportResultDialogComponent implements AfterViewInit {
     // Computed signals for dynamic UI
     public totalItemsCount = computed(() => {
         let total = 0;
-        Object.entries(this.importResult).forEach(([key, result]) => {
-            if (result && !this.HIDDEN_ENTITY_TYPES.has(key)) total += result.total;
+        getImportEntityResults(this.importResult).forEach(([key, result]) => {
+            if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.total;
         });
         return total;
     });
 
     public totalCreatedCount = computed(() => {
         let total = 0;
-        Object.entries(this.importResult).forEach(([key, result]) => {
-            if (result && !this.HIDDEN_ENTITY_TYPES.has(key)) total += result.created.count;
+        getImportEntityResults(this.importResult).forEach(([key, result]) => {
+            if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.created.count;
         });
         return total;
     });
 
     public totalReusedCount = computed(() => {
         let total = 0;
-        Object.entries(this.importResult).forEach(([key, result]) => {
-            if (result && !this.HIDDEN_ENTITY_TYPES.has(key)) total += result.reused.count;
+        getImportEntityResults(this.importResult).forEach(([key, result]) => {
+            if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.reused.count;
         });
         return total;
     });
@@ -101,7 +102,9 @@ export class ImportResultDialogComponent implements AfterViewInit {
     public allReused = computed(() => this.totalCreatedCount() === 0 && this.totalReusedCount() > 0);
 
     public entityTypes = computed(() => {
-        const keys = Object.keys(this.importResult).filter((k) => !this.HIDDEN_ENTITY_TYPES.has(k));
+        const keys = getImportEntityResults(this.importResult)
+            .map(([entityType]) => entityType)
+            .filter((entityType) => !this.HIDDEN_ENTITY_TYPES.has(entityType));
         return keys.sort((a, b) => {
             const ai = this.ENTITY_TYPE_ORDER.indexOf(a);
             const bi = this.ENTITY_TYPE_ORDER.indexOf(b);
@@ -158,14 +161,14 @@ export class ImportResultDialogComponent implements AfterViewInit {
      * Get total count for entity type
      */
     public getEntityTypeCount(entityType: string): number {
-        return this.importResult[entityType]?.total || 0;
+        return this.getEntityTypeResult(entityType)?.total || 0;
     }
 
     /**
      * Get entity type result
      */
     public getEntityTypeResult(entityType: string): EntityTypeResult | undefined {
-        return this.importResult[entityType];
+        return getImportEntityResult(this.importResult, entityType);
     }
 
     /**

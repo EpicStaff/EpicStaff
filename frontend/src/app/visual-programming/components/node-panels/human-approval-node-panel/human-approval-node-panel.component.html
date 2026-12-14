@@ -1,0 +1,145 @@
+<div class="panel-container">
+    <div class="panel-content">
+        <form
+            [formGroup]="form"
+            class="form-container"
+        >
+            <div class="field-isolated">
+                <app-diff-field-mark [diffField]="'node_name'">
+                    <app-custom-input
+                        label="Node Name"
+                        tooltipText="A label for this node. Names may repeat — the #N under the name identifies the node."
+                        formControlName="node_name"
+                        placeholder="Enter node name"
+                        [activeColor]="activeColor"
+                        [readonly]="isReadOnly()"
+                    ></app-custom-input>
+                </app-diff-field-mark>
+                <app-validation-errors [control]="form.get('node_name')!" />
+            </div>
+
+            <div class="field-isolated">
+                <app-diff-field-mark [diffField]="'message'">
+                    <app-textarea
+                        label="Message"
+                        tooltipText="What the approvers read. Use {placeholders} for values from the input map."
+                        formControlName="message"
+                        placeholder="Enter the message approvers see"
+                        [rows]="4"
+                        [readonly]="isReadOnly()"
+                    ></app-textarea>
+                </app-diff-field-mark>
+                <app-validation-errors [control]="form.get('message')!" />
+            </div>
+
+            <app-diff-field-mark [diffField]="'approver_members'">
+                <div
+                    class="approver-picker"
+                    data-testid="approver-picker"
+                >
+                    <app-tooltip
+                        label="Approvers"
+                        tooltipText="Members of this organization who can approve or reject in the app."
+                        icon="help-circle"
+                    />
+
+                    @if (pickedMembers().length > 0) {
+                        <ul
+                            class="picked-members"
+                            aria-label="Listed members"
+                        >
+                            @for (member of pickedMembers(); track member.id ?? member.email) {
+                                <li class="picked-member">
+                                    <span
+                                        class="picked-member__name"
+                                        [matTooltip]="member.email"
+                                        [matTooltipDisabled]="!member.email || member.email === member.name"
+                                        >{{ member.name }}</span
+                                    >
+                                    @if (!approversLocked()) {
+                                        <button
+                                            type="button"
+                                            class="picked-member__remove"
+                                            [attr.aria-label]="'Remove ' + member.name"
+                                            matTooltip="Remove"
+                                            (click)="removeMember(member.id)"
+                                        >
+                                            <app-svg-icon
+                                                icon="close"
+                                                size="1rem"
+                                            />
+                                        </button>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    } @else if (!approversLocked()) {
+                        <p class="text-body-small approver-picker__empty">Add at least one approver.</p>
+                    }
+
+                    @if (!approversLocked()) {
+                        <input
+                            type="text"
+                            class="approver-picker__search text-body"
+                            data-testid="approver-search"
+                            placeholder="Search members by name or email"
+                            aria-label="Search members"
+                            autocomplete="off"
+                            (input)="onSearchInput($event)"
+                        />
+                        <ul
+                            class="approver-picker__options"
+                            aria-label="Members to add"
+                        >
+                            @for (candidate of unpickedCandidates(); track candidate.id) {
+                                <li>
+                                    <button
+                                        type="button"
+                                        class="approver-option"
+                                        (click)="pickMember(candidate)"
+                                    >
+                                        <span class="approver-option__name text-body">{{ candidate.name }}</span>
+                                        @if (candidate.email !== candidate.name) {
+                                            <span class="approver-option__email text-body-small">{{
+                                                candidate.email
+                                            }}</span>
+                                        }
+                                    </button>
+                                </li>
+                            } @empty {
+                                <li class="approver-picker__empty text-body-small">
+                                    @if (candidatesFailed()) {
+                                        Could not load the members.
+                                    } @else {
+                                        No members to add.
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    } @else if (approversNeedRunPermission()) {
+                        <app-hint-message>You need permission to run this flow to change approvers.</app-hint-message>
+                    }
+                </div>
+            </app-diff-field-mark>
+
+            <div class="input-map">
+                <app-input-map
+                    [activeColor]="activeColor"
+                    [readonly]="isReadOnly()"
+                    [rowChanges]="inputMapRowChanges()"
+                ></app-input-map>
+            </div>
+
+            <app-diff-field-mark [diffField]="'output_variable_path'">
+                <app-custom-input
+                    label="Output variable"
+                    tooltipText="Where the decision is stored in your flow variables: the outcome, the comment, who decided and when."
+                    formControlName="output_variable_path"
+                    placeholder="Enter output variable path (leave empty for null)"
+                    [activeColor]="activeColor"
+                    [readonly]="isReadOnly()"
+                ></app-custom-input>
+            </app-diff-field-mark>
+        </form>
+    </div>
+</div>

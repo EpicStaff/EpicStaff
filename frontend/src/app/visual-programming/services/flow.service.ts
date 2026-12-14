@@ -372,6 +372,24 @@ export class FlowService {
         ) {
             this.pruneOrphanDecisionTableConnections(updatedNode);
         }
+
+        if (updatedNode.type === NodeType.HUMAN_APPROVAL) {
+            this.pruneOrphanSourceConnections(updatedNode);
+        }
+    }
+
+    /** Removes the connections leaving `node` from a port it no longer has (an outcome that was switched off). */
+    private pruneOrphanSourceConnections(node: NodeModel): void {
+        // Ports not generated yet (a node straight from the loader): nothing to compare with.
+        if (!node.ports) return;
+        const portIds = new Set(node.ports.map((port) => `${port.id}`));
+        const orphanConnectionIds = this.connections()
+            .filter((connection) => connection.sourceNodeId === node.id && !portIds.has(`${connection.sourcePortId}`))
+            .map((connection) => connection.id);
+
+        if (orphanConnectionIds.length) {
+            this.removeConnectionsInBatch(orphanConnectionIds);
+        }
     }
 
     private pruneOrphanDecisionTableConnections(tableNode: NodeModel): void {

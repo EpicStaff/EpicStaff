@@ -1,7 +1,9 @@
 from abc import ABC, abstractmethod
 from typing import Any, Literal
 
+from dotdict import DotDict
 from foundation.schemas import ErrorDetailSchema
+from langgraph.errors import GraphInterrupt
 from langgraph.types import StreamWriter
 from loguru import logger
 from models.state import State
@@ -153,6 +155,10 @@ class BaseNode(ABC):
         self, state: State, writer: StreamWriter, execution_order: int, input_: Any
     ): ...
 
+    def resumes_from_interrupt(self) -> bool:
+        """Whether this run continues a paused run of the node; it then sends no start message."""
+        return False
+
     def get_output_variable_value(self, output: Any) -> Any:
         """Value stored at output_variable_path. Default: whole output."""
         return output
@@ -185,6 +191,9 @@ class BaseNode(ABC):
             node_type=type(self).__name__,
         )
         try:
+            # A session resumed from a checkpoint gets its variables back as a plain dict.
+            if not isinstance(state["variables"], DotDict):
+                state["variables"] = DotDict(state["variables"])
             sysvars = state.get("system_variables") or {}
             execution_order = sysvars.get("execution_order", 0)
             sysvars["execution_order"] = execution_order + 1
@@ -193,7 +202,10 @@ class BaseNode(ABC):
             # Rejected before execute() so a bad path costs no LLM or sandbox call.
             if self.output_variable_path is not None:
                 split_state_path(self.output_variable_path)
-            self.add_start_message(writer=writer, input_=input_, execution_order=execution_order)
+            if not self.resumes_from_interrupt():
+                self.add_start_message(
+                    writer=writer, input_=input_, execution_order=execution_order
+                )
             output = await self.execute(
                 state=state,
                 writer=writer,
@@ -251,8 +263,9 @@ class BaseNode(ABC):
                 node_type=type(self).__name__,
                 ok=False,
             )
-            # A stop isn't a failure: the session ends as stopped, so no error card.
-            if not isinstance(e, StopSession):
+            # A stop isn't a failure: the session ends as stopped, so no error card. An
+            # interrupt isn't one either: the session pauses for a decision.
+            if not isinstance(e, (StopSession, GraphInterrupt)):
                 self.add_error_message(writer=writer, error=e, execution_order=execution_order)
             raise
 

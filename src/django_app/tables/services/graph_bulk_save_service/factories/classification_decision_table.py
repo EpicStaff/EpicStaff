@@ -4,8 +4,11 @@ from tables.serializers.model_serializers.node_serializers.flow_control_serializ
 from tables.services.classification_decision_table_node_children import (
     CLASSIFICATION_CONDITION_GROUP_INPUT_FIELDS,
 )
-from tables.services.graph_bulk_save_service.data_types import NodeRef, ParsedNodeRef
+from tables.services.graph_bulk_save_service.data_types import NodeRef
 from tables.services.graph_bulk_save_service.factories.base import NodeSaveableFactory
+from tables.services.graph_bulk_save_service.factories.routing_refs import (
+    parse_optional_routing_ref,
+)
 from tables.services.graph_bulk_save_service.saveables import (
     ClassificationDecisionTableNodeSaveable,
     _ClassificationDecisionTableNodeRefsSaveable,
@@ -27,7 +30,7 @@ class ClassificationDecisionTableNodeSaveableFactory(NodeSaveableFactory):
         node_routing_refs: dict[str, NodeRef | None] = {}
 
         for id_field, temp_field in self._NODE_ROUTING_PAIRS:
-            parsed = self._parse_optional_routing_ref(data, id_field, temp_field, payload_temp_ids)
+            parsed = parse_optional_routing_ref(data, id_field, temp_field, payload_temp_ids)
             if parsed.error:
                 preprocess_errors.append(parsed.error)
             else:
@@ -64,7 +67,7 @@ class ClassificationDecisionTableNodeSaveableFactory(NodeSaveableFactory):
         if condition_groups_data and groups_valid:
             id_field, temp_field = self._GROUP_ROUTING_PAIR
             for group_idx, group_data in enumerate(condition_groups_data):
-                parsed = self._parse_optional_routing_ref(
+                parsed = parse_optional_routing_ref(
                     group_data,
                     id_field,
                     temp_field,
@@ -120,40 +123,3 @@ class ClassificationDecisionTableNodeSaveableFactory(NodeSaveableFactory):
         )
         inner_saveable._deferred = deferred
         return deferred
-
-    @staticmethod
-    def _parse_optional_routing_ref(
-        data: dict,
-        id_field: str,
-        temp_field: str,
-        payload_temp_ids: set,
-        context: str = "",
-    ) -> ParsedNodeRef:
-        node_id = data.get(id_field)
-        temp_id = data.pop(temp_field, None)
-
-        has_id = node_id is not None
-        has_temp = temp_id is not None
-
-        prefix = f"{context}: " if context else ""
-
-        if has_id and has_temp:
-            return ParsedNodeRef(
-                error=f"{prefix}Provide at most one of {id_field} or {temp_field}, not both."
-            )
-
-        if has_temp:
-            temp_str = str(temp_id)
-            if temp_str not in payload_temp_ids:
-                return ParsedNodeRef(
-                    error=(
-                        f"{prefix}{temp_field}={temp_str!r} does not match any temp_id "
-                        f"in the node lists of this request."
-                    )
-                )
-            return ParsedNodeRef(ref=NodeRef(is_temp=True, value=temp_str))
-
-        if has_id:
-            return ParsedNodeRef(ref=NodeRef(is_temp=False, value=node_id))
-
-        return ParsedNodeRef()

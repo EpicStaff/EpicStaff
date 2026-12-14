@@ -351,6 +351,15 @@ export class LeftSidebarComponent {
                 isPermitted: () => this.permissionService.can(ResourceCode.Flows, ActionCode.Read),
             },
             {
+                // Every member: listed approvers need no flow permission.
+                id: 'approvals',
+                routeLink: 'approvals',
+                activePaths: ['/approvals'],
+                icon: 'list-check',
+                label: 'Approvals',
+                isPermitted: () => true,
+            },
+            {
                 id: 'chats',
                 routeLink: 'chats',
                 activePaths: ['/chats'],

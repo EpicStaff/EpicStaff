@@ -363,6 +363,21 @@ export const SEMANTIC_PROJECTIONS = {
             explanations: 'generated step explanations shown in the editor, not part of how the table routes',
         },
     },
+    // The routes are canvas connections, so the version diff shows them as edges (`collectSemanticEdges`).
+    // A version keeps the members by email (user ids differ between organizations), so both sides compare emails.
+    [NodeType.HUMAN_APPROVAL]: {
+        project: (node) => ({
+            node_name: nodeName(node),
+            ...inputOutput(node),
+            message: storedText(node.data.message ?? ''),
+            approver_members: sortedStrings((node.data.approvers ?? []).map((approver) => approver.email)),
+        }),
+        ignored: {
+            'data.timeout_enabled': 'no panel shows it yet, so a change could not be marked anywhere',
+            'data.timeout_seconds': 'no panel shows it yet, so a change could not be marked anywhere',
+            'data.approver_user_ids': 'members are compared by email in `approver_members`',
+        },
+    },
     // Never loaded from or saved to the backend; kept so the registry covers every node type.
     [NodeType.TOOL]: {
         project: (node) => ({ node_name: nodeName(node) }),

@@ -18,6 +18,7 @@ import { ConditionGroup } from '../../core/models/decision-table.model';
 import { FlowModel } from '../../core/models/flow.model';
 import { NodeModel } from '../../core/models/node.model';
 import { CustomPortId, ViewPort } from '../../core/models/port.model';
+import { HUMAN_APPROVAL_ROUTES } from '../../core/rules/human-approval-ports/human-approval-ports';
 import { createFlowConnection } from '../connection.factory';
 import { getInputPortRole, getOutputPortRole } from '../node-port-roles';
 import {
@@ -307,6 +308,9 @@ function withTableReferences(node: NodeModel, unionIdOf: ReadonlyMap<string, str
  */
 function sourcePortRole(edge: EdgeDiffEntry, sourceEntry: NodeDiffEntry, sourceType: NodeType): string | null {
     if (edge.routeKind === 'edge') return getOutputPortRole(sourceType);
+    if (edge.routeKind === 'human-approval-route') {
+        return HUMAN_APPROVAL_ROUTES.find((route) => route.outcome === edge.route)?.role ?? null;
+    }
     if (edge.route === 'default') return 'decision-default';
     if (edge.route === 'error') return 'decision-error';
     const groupName = edge.route?.startsWith('group:') ? edge.route.slice('group:'.length) : null;

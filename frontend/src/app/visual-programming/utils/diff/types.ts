@@ -91,8 +91,11 @@ export interface NodeDiffEntry {
 /** `added` = in the version only (a restore adds it), `deleted` = on the canvas only (a restore removes it). */
 export type EdgeDiffStatus = 'added' | 'deleted' | 'unchanged';
 
-/** `edge`: a plain edge. `dt-route` / `cdt-route`: a decision-table route, stored as a field of its node. */
-export type EdgeRouteKind = 'edge' | 'dt-route' | 'cdt-route';
+/**
+ * `edge`: a plain edge. `dt-route` / `cdt-route`: a decision-table route, stored as a field of its node.
+ * `human-approval-route`: the route of a Human approval outcome, also stored as a field of its node.
+ */
+export type EdgeRouteKind = 'edge' | 'dt-route' | 'cdt-route' | 'human-approval-route';
 
 export interface EdgeDiffEntry {
     /**
@@ -104,7 +107,10 @@ export interface EdgeDiffEntry {
     sourceKey: string;
     targetKey: string;
     routeKind: EdgeRouteKind;
-    /** Semantic source port of a route: `group:<group name>`, `default` or `error`. `null` for a plain edge. */
+    /**
+     * Semantic source port of a route: `group:<group name>`, `default` or `error`; the outcome (`approved`, ...)
+     * for a Human approval route. `null` for a plain edge.
+     */
     route: string | null;
 }
 

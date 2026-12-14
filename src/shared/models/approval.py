@@ -1,0 +1,75 @@
+"""The Human approval contract between django_app and crew: pause, decision and resume."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+# How crew serializes a LangGraph checkpoint for Django to store. Crew refuses to resume
+# from a checkpoint in any other format.
+CHECKPOINT_FORMAT = "langgraph-jsonplus/1"
+
+
+class DecidedBy(BaseModel):
+    """Who decided: a member in the app, or the system on a timeout (`user_id` None)."""
+
+    kind: Literal["member", "system"]
+    user_id: int | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class Decision(BaseModel):
+    """The outcome of an approval request, and the value the node writes to its output variable.
+
+    `answer` is the same for every form, so a decision table reads it one way: `True` for
+    approved, `False` for rejected, None for a timeout. `decided_by_display` is filled by
+    Django, so crew can write its `approval_decided` message without looking anything up.
+    """
+
+    decision: Literal["approved", "rejected", "timeout"]
+    answer: bool | str | list[str] | None = None
+    comment: str | None = None
+    decided_by: DecidedBy
+    decided_by_display: str
+    decided_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CrewEnvelope(BaseModel):
+    """Run state crew keeps outside the LangGraph checkpoint, carried across a pause."""
+
+    tokens_used: int = Field(ge=0)
+    remembered_outputs: list[str] = []
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ResumeData(BaseModel):
+    """What crew needs to continue a paused session: the checkpoint and the decision."""
+
+    checkpoint: str  # base64
+    checkpoint_format: str
+    decision: Decision
+    envelope: CrewEnvelope
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PauseRequest(BaseModel):
+    """The body crew POSTs to `internal/sessions/<session_id>/pause/` when a session pauses.
+
+    `interrupt_id` is the id LangGraph gives the interrupt; Django keys a retried pause on it.
+    """
+
+    # The lengths are those of Django's columns.
+    interrupt_id: str = Field(max_length=255)
+    node_id: int
+    message: str
+    checkpoint: str  # base64
+    checkpoint_format: str = Field(max_length=64)
+    langgraph_version: str = Field(max_length=64)
+    envelope: CrewEnvelope
+
+    model_config = ConfigDict(from_attributes=True)

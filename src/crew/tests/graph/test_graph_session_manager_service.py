@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+import pytest_asyncio
 import redis
 from dotdict import DotDict
 from fakeredis import FakeAsyncRedis
@@ -323,6 +324,19 @@ async def test_handle_stop_session_skips_status_publish_when_not_in_pool(service
 
     service.redis_service.aupdate_session_status.assert_not_called()
     assert session_id not in service.session_graph_pool
+
+
+@pytest.mark.asyncio
+async def test_timeout_of_a_session_crew_does_not_hold_publishes_expired(service):
+    # A session crew lost (its process restarted) is cleaned up this way. A session waiting
+    # for approval gets this too; Django's status listener ignores it for that one.
+    session_id = 997
+
+    await service._handle_session_timeout(json.dumps({"session_id": session_id, "action": "timeout"}))
+
+    service.redis_service.aupdate_session_status.assert_awaited_once_with(
+        session_id=session_id, status="expired"
+    )
 
 
 @pytest.mark.asyncio
@@ -935,3 +949,202 @@ async def test_cleanup_failure_after_a_completed_run_audits_the_session_as_faile
         for call in service.redis_service.aupdate_session_status.call_args_list
     ]
     assert statuses == ["run", "end", "error"]
+
+
+# --- Intake: one run per session id, a resume acknowledged when it is queued -----------------
+
+RESUME = {
+    "checkpoint": "Y2hlY2twb2ludA==",
+    "checkpoint_format": "langgraph-jsonplus/1",
+    "envelope": {"tokens_used": 0, "remembered_outputs": []},
+    "decision": {
+        "decision": "approved",
+        "answer": True,
+        "comment": None,
+        "decided_by": {"kind": "member", "user_id": 5},
+        "decided_by_display": "Mia Member",
+        "decided_at": "2026-12-11T09:00:00+00:00",
+    },
+}
+
+
+class OneSlotCrew:
+    """A crew with one session slot whose runs block until `release()`.
+
+    Sessions arrive as the messages Django publishes on the session schema channel.
+    """
+
+    def __init__(self, monkeypatch):
+        self.runs: list[int] = []
+        self._released = asyncio.Event()
+        redis_service = Mock()
+        redis_service.aupdate_session_status = AsyncMock()
+        redis_service.aset_session_final_variables = AsyncMock()
+        redis_service.aadd_graph_message = AsyncMock()
+        redis_service.asubscribe = AsyncMock()
+        self.service = GraphSessionManagerService(
+            redis_service=redis_service,
+            python_code_executor_service=Mock(),
+            session_schema_channel="session_schema",
+            session_timeout_channel="session_timeout",
+            stop_session_channel="stop_session",
+            knowledge_search_service=Mock(),
+            secrets_cryptographer=Mock(),
+            max_concurrent_sessions=1,
+        )
+        crew = self
+
+        class BlockingGraph:
+            def __init__(self, session_data):
+                self._session_id = session_data.id
+                # A resumable checkpoint has its interrupt pending until the run continues.
+                self._interrupt_pending = session_data.resume is not None
+
+            async def astream(self, input, config, stream_mode, **options):
+                self._interrupt_pending = False
+                crew.runs.append(self._session_id)
+                await crew._released.wait()
+                yield ("values", {"variables": DotDict({}), "state_history": []})
+
+            async def aget_state(self, config):
+                return SimpleNamespace(
+                    interrupts=(SimpleNamespace(id="interrupt-1"),) if self._interrupt_pending else ()
+                )
+
+        class RememberedOutputs(FakeRememberedOutputsStore):
+            async def restore_entries(self, session_id, entries):
+                return None
+
+        class Builder:
+            def __init__(self, *args, **kwargs):
+                self.end_node_result = {}
+                self.remembered_outputs_store = RememberedOutputs()
+
+            def compile_from_schema(self, session_data):
+                return BlockingGraph(session_data)
+
+        monkeypatch.setattr(
+            "services.graph.graph_session_manager_service.SessionGraphBuilder", Builder
+        )
+        # A resumed session would load its checkpoint first; these tests are about intake.
+        monkeypatch.setattr(
+            "services.graph.graph_session_manager_service.load_checkpoint",
+            lambda *args: None,
+        )
+
+    async def receive(self, session_id: int, resume: dict | None = None) -> None:
+        session = SessionData.model_validate(
+            {**_session_data(session_id).model_dump(mode="json"), "resume": resume}
+        )
+        await self.service._listen_callback(
+            {"channel": "session_schema", "data": session.model_dump_json()}
+        )
+
+    def statuses_of(self, session_id: int) -> list[str]:
+        return [
+            call.kwargs["status"]
+            for call in self.service.redis_service.aupdate_session_status.await_args_list
+            if call.kwargs["session_id"] == session_id
+        ]
+
+    async def settle(self) -> None:
+        for _ in range(20):
+            await asyncio.sleep(0)
+
+    async def wait_until(self, condition) -> None:
+        async with asyncio.timeout(2):
+            while not condition():
+                await asyncio.sleep(0)
+
+    def release(self) -> None:
+        self._released.set()
+
+    async def finish(self) -> None:
+        """Release every run and wait until crew holds no session."""
+        self.release()
+        await self.wait_until(lambda: not self.service.session_graph_pool)
+        await self.settle()
+
+
+@pytest_asyncio.fixture
+async def one_slot_crew(monkeypatch):
+    crew = OneSlotCrew(monkeypatch)
+    crew.service.start()
+    yield crew
+    crew.service._worker_task.cancel()
+    crew.service._listener_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_resume_is_acknowledged_as_run_while_it_waits_for_a_slot(one_slot_crew):
+    await one_slot_crew.receive(1)
+    await one_slot_crew.wait_until(lambda: one_slot_crew.runs == [1])
+
+    await one_slot_crew.receive(2, resume=RESUME)
+    await one_slot_crew.settle()
+
+    # Session 1 still holds the only slot; session 2 is queued, and Django must stop
+    # counting it as a lost resume.
+    assert one_slot_crew.runs == [1]
+    assert one_slot_crew.statuses_of(2) == ["run"]
+    await one_slot_crew.finish()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("again", "resume"),
+    [
+        pytest.param(1, None, id="start-again-of-the-running-session"),
+        pytest.param(2, None, id="start-again-of-a-queued-session"),
+        pytest.param(2, RESUME, id="resume-again-of-a-queued-session"),
+    ],
+)
+async def test_a_session_crew_already_holds_is_not_run_twice(one_slot_crew, again, resume):
+    await one_slot_crew.receive(1)
+    await one_slot_crew.wait_until(lambda: one_slot_crew.runs == [1])
+    await one_slot_crew.receive(2, resume=resume)
+    await one_slot_crew.settle()
+
+    await one_slot_crew.receive(again, resume=resume if again == 2 else None)
+    await one_slot_crew.finish()
+
+    assert sorted(one_slot_crew.runs) == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_a_resume_whose_interrupt_is_not_in_the_flow_ends_as_error_without_running(
+    service, monkeypatch
+):
+    # The flow changed under the paused session: the graph built from it has no pending interrupt.
+    restored: list[int] = []
+    streamed: list[int] = []
+
+    class RememberedOutputs(FakeRememberedOutputsStore):
+        async def restore_entries(self, session_id, entries):
+            restored.append(session_id)
+
+    class GraphWithoutTheInterruptedNode:
+        async def astream(self, input, config, stream_mode, **options):
+            streamed.append(1)
+            yield ("values", {"variables": DotDict({}), "state_history": []})
+
+        async def aget_state(self, config):
+            return SimpleNamespace(interrupts=())
+
+    _patch_builder(
+        monkeypatch, GraphWithoutTheInterruptedNode(), remembered_outputs_store=RememberedOutputs()
+    )
+    monkeypatch.setattr(
+        "services.graph.graph_session_manager_service.load_checkpoint", lambda *args: None
+    )
+    resumed = SessionData.model_validate(
+        {**_session_data(65).model_dump(mode="json"), "resume": RESUME}
+    )
+
+    await service.session_runner(resumed, StopEvent())
+
+    statuses = service.redis_service.aupdate_session_status.await_args_list
+    assert [call.kwargs["status"] for call in statuses] == ["error"]
+    assert "The paused session can no longer be resumed." in json.dumps(statuses[0].kwargs)
+    assert restored == []
+    assert streamed == []

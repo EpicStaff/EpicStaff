@@ -36,6 +36,9 @@ FINISHED_STATUSES = frozenset(
         Session.SessionStatus.EXPIRED,
     }
 )
+# The stream also ends while the session waits for approval: a wait can last days, so the
+# session view polls the status and opens a new stream once the session runs again.
+STREAM_ENDING_STATUSES = FINISHED_STATUSES | {Session.SessionStatus.WAIT_FOR_USER}
 # Crew publishes the status itself, but a graph message is published only after
 # Django stores it, so the last messages can arrive after the final status.
 LATE_MESSAGE_SECONDS = 5.0
@@ -58,8 +61,8 @@ class RunSessionSSEView(SSEMixin):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._sent_message_uuids: set[str] = set()
-        # time.monotonic() when the stream first sent a finished status.
-        self._finished_at: float | None = None
+        # time.monotonic() when the stream first sent a status that ends it.
+        self._ending_at: float | None = None
 
     def _channel_handlers(self) -> dict:
         # Keyed by this session's own channels: whatever arrives on them belongs to it.
@@ -161,8 +164,8 @@ class RunSessionSSEView(SSEMixin):
         yield SerializedEvent(event="messages", data=raw_data)
 
     def _note_status(self, status: str) -> None:
-        if status in FINISHED_STATUSES and self._finished_at is None:
-            self._finished_at = time.monotonic()
+        if status in STREAM_ENDING_STATUSES and self._ending_at is None:
+            self._ending_at = time.monotonic()
 
     async def _handle_session_statuses(self, raw_data: str):
         data = json.loads(raw_data)
@@ -238,20 +241,20 @@ class RunSessionSSEView(SSEMixin):
         finally:
             await messages.aclose()
 
-        if self._finished_at is not None:
+        if self._ending_at is not None:
             # Tells the client the stream ended on purpose, so it does not reconnect.
             yield {"event": "done", "data": {"session_id": self.kwargs["session_id"]}}
 
     async def _next_live_message(self, messages) -> dict | None:
         """Wait for the next live message; None once the session's stream is over.
 
-        After a finished status, waits only until LATE_MESSAGE_SECONDS have passed
-        since it, so a finished session's stream does not stay open until the
-        client leaves.
+        After a status that ends the stream, waits only until LATE_MESSAGE_SECONDS
+        have passed since it, so a finished or waiting session's stream does not stay
+        open until the client leaves.
         """
-        if self._finished_at is None:
+        if self._ending_at is None:
             return await anext(messages, None)
-        remaining = self._finished_at + LATE_MESSAGE_SECONDS - time.monotonic()
+        remaining = self._ending_at + LATE_MESSAGE_SECONDS - time.monotonic()
         if remaining <= 0:
             return None
         try:
@@ -291,7 +294,8 @@ class RunSessionSSEView(SSEMixin):
         Returns events:
             - messages: for graph session messages
             - status: for session statuses
-            - done: once the session has finished, just before the stream closes
+            - done: once the session has finished or waits for approval, just before the
+              stream closes
 
         Append ?test=true to the URL for a finite sample response
         """

@@ -1,0 +1,224 @@
+"""Contract of the internal endpoint crew calls when a session reaches a Human approval node."""
+
+import pytest
+from rest_framework import status
+
+from tables.models import Session
+from tests.human_approval_helpers import (
+    CHECKPOINT,
+    MESSAGE,
+    add_human_node,
+    api_key_client,
+    flow_with_start,
+    org_client,
+    pause,
+    published_on,
+    running_session,
+)
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+
+
+@pytest.fixture
+def system_client(issue_api_key):
+    raw_key, _ = issue_api_key(user=None, name="crew")
+    return api_key_client(raw_key)
+
+
+@pytest.fixture
+def approval_flow(acme, admin_acme, member_only):
+    graph, _ = flow_with_start(acme, "Refunds")
+    node = add_human_node(
+        org_client(admin_acme, acme),
+        graph,
+        approver_user_ids=[admin_acme.id, member_only.id],
+    )
+    return graph, node
+
+
+def _approval_requests(session):
+    from tables.models import ApprovalRequest
+
+    return list(ApprovalRequest.objects.filter(session=session))
+
+
+@pytest.mark.django_db
+def test_a_pause_stores_the_request_and_the_checkpoint_and_the_session_waits(
+    system_client,
+    approval_flow,
+    admin_acme,
+    member_only,
+    redis_client_mock,
+    django_capture_on_commit_callbacks,
+):
+    from tables.models import ApprovalRecipient, SessionCheckpoint
+
+    graph, node = approval_flow
+    session = running_session(graph)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = pause(system_client, session.id, node["id"])
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    session.refresh_from_db()
+    assert session.status == Session.SessionStatus.WAIT_FOR_USER
+    (request,) = _approval_requests(session)
+    assert request.status == "pending"
+    assert request.message == MESSAGE
+    recipients = ApprovalRecipient.objects.filter(request=request)
+    assert sorted(r.user_id for r in recipients) == sorted(
+        [admin_acme.id, member_only.id]
+    )
+    stored = SessionCheckpoint.objects.get(session=session).encrypted_data
+    assert CHECKPOINT not in stored
+    statuses = published_on(redis_client_mock, f"session:update:{session.id}:status")
+    assert [message["status"] for message in statuses] == ["wait_for_user"]
+
+
+def _replayed(system_client, session, node, request, issue_api_key, settings):
+    pause(system_client, session.id, node["id"])
+    return pause(system_client, session.id, node["id"])
+
+
+def _session_stopped_meanwhile(system_client, session, node, request, issue_api_key, settings):
+    Session.objects.filter(pk=session.pk).update(status=Session.SessionStatus.STOP)
+    return pause(system_client, session.id, node["id"])
+
+
+def _user_api_key(system_client, session, node, request, issue_api_key, settings):
+    raw_key, _ = issue_api_key(user=request.getfixturevalue("admin_acme"), name="user")
+    return pause(api_key_client(raw_key), session.id, node["id"])
+
+
+def _session_still_pending(system_client, session, node, request, issue_api_key, settings):
+    # Crew reached the node before its `run` status was stored.
+    Session.objects.filter(pk=session.pk).update(status=Session.SessionStatus.PENDING)
+    return pause(system_client, session.id, node["id"])
+
+
+def _checkpoint_over_the_limit(system_client, session, node, request, issue_api_key, settings):
+    settings.SESSION_CHECKPOINT_MAX_BYTES = 1024
+    return pause(system_client, session.id, node["id"], checkpoint="A" * 4096)
+
+
+# Django's own request body limit (DATA_UPLOAD_MAX_MEMORY_SIZE) defaults to 2.5 MB.
+_THREE_MEGABYTES = 3 * 1024 * 1024
+
+
+def _body_over_djangos_limit_below_the_checkpoint_limit(
+    system_client, session, node, request, issue_api_key, settings
+):
+    settings.SESSION_CHECKPOINT_MAX_BYTES = 25 * 1024 * 1024
+    return pause(system_client, session.id, node["id"], checkpoint="A" * _THREE_MEGABYTES)
+
+
+def _body_over_djangos_limit_and_the_checkpoint_limit(
+    system_client, session, node, request, issue_api_key, settings
+):
+    settings.SESSION_CHECKPOINT_MAX_BYTES = 2 * _THREE_MEGABYTES
+    return pause(system_client, session.id, node["id"], checkpoint="A" * 3 * _THREE_MEGABYTES)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("send", "expected_status", "expected_code", "expected_requests", "expected_session_status"),
+    [
+        pytest.param(_replayed, 200, None, 1, "wait_for_user", id="same-interrupt-again"),
+        pytest.param(
+            _session_still_pending, 201, None, 1, "wait_for_user", id="run-status-not-stored-yet"
+        ),
+        pytest.param(
+            _session_stopped_meanwhile, 409, "session_not_running", 0, "stop", id="stopped"
+        ),
+        pytest.param(_user_api_key, 403, None, 0, "run", id="user-api-key"),
+        pytest.param(
+            _checkpoint_over_the_limit, 413, "checkpoint_too_large", 0, "run", id="too-large"
+        ),
+        pytest.param(
+            _body_over_djangos_limit_below_the_checkpoint_limit,
+            201,
+            None,
+            1,
+            "wait_for_user",
+            id="body-over-2.5-mb-is-stored",
+        ),
+        pytest.param(
+            _body_over_djangos_limit_and_the_checkpoint_limit,
+            413,
+            "checkpoint_too_large",
+            0,
+            "run",
+            id="body-over-2.5-mb-and-over-the-limit",
+        ),
+    ],
+)
+def test_pause_edge_cases(
+    request,
+    system_client,
+    approval_flow,
+    issue_api_key,
+    settings,
+    redis_client_mock,
+    send,
+    expected_status,
+    expected_code,
+    expected_requests,
+    expected_session_status,
+):
+    graph, node = approval_flow
+    session = running_session(graph)
+
+    response = send(system_client, session, node, request, issue_api_key, settings)
+
+    assert response.status_code == expected_status, response.content[:500]
+    if expected_code is not None:
+        assert [item["code"] for item in response.json()["errors"]] == [expected_code]
+    assert len(_approval_requests(session)) == expected_requests
+    session.refresh_from_db()
+    assert session.status == expected_session_status
+
+
+@pytest.fixture
+def storage_gateway():
+    """The storage server's admin API, the one thing replaced on the revoke path."""
+    from unittest import mock
+
+    gateway = mock.AsyncMock()
+    with (
+        mock.patch(
+            "storage_credentials.services.session_credential_service.StorageAdminGateway",
+            return_value=gateway,
+        ),
+        mock.patch(
+            "storage_credentials.services.session_credential_service.org_credential_store.get"
+        ),
+    ):
+        yield gateway
+
+
+@pytest.mark.django_db
+def test_a_pause_revokes_only_the_storage_accounts_issued_before_it(
+    system_client,
+    approval_flow,
+    redis_client_mock,
+    storage_gateway,
+    django_capture_on_commit_callbacks,
+):
+    from storage_credentials.models import TemporaryStorageAccount
+
+    graph, node = approval_flow
+    session = running_session(graph)
+    TemporaryStorageAccount.objects.create(session=session, access_key="before-the-pause")
+
+    with django_capture_on_commit_callbacks(execute=False) as after_commit:
+        assert pause(system_client, session.id, node["id"]).status_code == 201
+    # A quick decision resumed the session, which got a fresh account, before the
+    # pause's revoke ran.
+    TemporaryStorageAccount.objects.create(session=session, access_key="issued-for-the-resume")
+    for callback in after_commit:
+        callback()
+
+    revoked = [call.args[0] for call in storage_gateway.delete_service_account.await_args_list]
+    assert revoked == ["before-the-pause"]
+    assert list(
+        TemporaryStorageAccount.objects.filter(session=session).values_list("access_key", flat=True)
+    ) == ["issued-for-the-resume"]

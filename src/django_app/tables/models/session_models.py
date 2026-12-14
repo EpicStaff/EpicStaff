@@ -61,6 +61,9 @@ class Session(models.Model):
     )
     entrypoint = models.CharField(null=True, default=None)
     token_usage = models.JSONField(default=dict)
+    # The run's token hard stop, kept so a resume after a Human approval decision runs with
+    # the same budget. Null when the run has none. Not exposed in the API.
+    token_budget = models.PositiveIntegerField(null=True, default=None)
 
     # Binning the flow leaves `graph` set, so a restore brings its sessions back
     # and a purge deletes them (the FK's CASCADE). `graph_user` is binned with the
@@ -106,11 +109,19 @@ class Session(models.Model):
         indexes = [
             # The retention job's pick: finished root sessions, by flow, oldest first. id
             # completes its keyset order, so a batch is one index range with no sort.
-            # finished_at is set once, so status and token-usage updates stay HOT-eligible.
+            # finished_at is set once, so token-usage updates stay HOT-eligible.
             models.Index(
                 fields=["graph", "finished_at", "id"],
                 name="session_root_graph_finished",
                 condition=Q(parent_session__isnull=True, finished_at__isnull=False),
+            ),
+            # The manager's 15 s sweeps (src/shared/session_sweep_queries.py) read only
+            # in-flight sessions. It makes status updates non-HOT; a session changes status
+            # only a few times.
+            models.Index(
+                fields=["status", "id"],
+                name="session_in_flight_status",
+                condition=Q(status__in=["run", "pending"]),
             ),
         ]
 

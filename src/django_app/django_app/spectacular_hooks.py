@@ -9,6 +9,11 @@ from tables.views.transfer_import_upload_view import (
 from django_app.spectacular_schema import ORG_HEADER_SCHEME
 
 TAG_MAP = [
+    # Approvals. First: the candidates sit under `api/graphs` and the pause under the
+    # internal `sessions` key.
+    ("api/approval-requests", "Approvals"),
+    ("/approver-candidates/", "Approvals"),
+    ("{session_id}/pause/", "Approvals"),
     ("api/auth/", "Auth & Profile"),
     ("api/profile", "Auth & Profile"),
     ("api/agent-definitions", "Agents"),
@@ -124,6 +129,7 @@ TAGS_ORDER = [
     "Flows",
     "Flow Nodes & Triggers",
     "Sessions",
+    "Approvals",
     "Models & Configs",
     "Tools & Code",
     "Knowledge",

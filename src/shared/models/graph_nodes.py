@@ -287,6 +287,27 @@ class SubGraphNodeData(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class HumanApprovalNodeData(BaseModel):
+    """A Human approval node as crew runs it.
+
+    The routes are runtime node names, or None for END. The approvers are not sent: crew
+    only pauses, and Django notifies them. `id` is the Django node id; crew sends it back
+    as the pause request's `node_id`.
+    """
+
+    id: int
+    node_name: str
+    input_map: dict[str, Any]
+    output_variable_path: str | None = None
+    message: str
+    timeout_enabled: bool = False
+    approved_next_node: str | None = None
+    rejected_next_node: str | None = None
+    timeout_next_node: str | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class GraphData(BaseModel):
     graph_id: int | None = None
     name: str
@@ -302,6 +323,7 @@ class GraphData(BaseModel):
     edge_list: list[EdgeData] = []
     decision_table_node_list: list[DecisionTableNodeData] = []
     classification_decision_table_node_list: list[ClassificationDecisionTableNodeData] = []
+    human_approval_node_list: list[HumanApprovalNodeData] = []
     entrypoint: str
     end_node: EndNodeData | None
     telegram_trigger_node_data_list: list[TelegramTriggerNodeData] = []

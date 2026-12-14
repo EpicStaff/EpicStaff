@@ -1,4 +1,5 @@
-import { EntityTypeResult, ImportResult, ImportResultItem } from '../../core/models/import-result.model';
+import { ImportResult, ImportResultItem } from '../../core/models/import-result.model';
+import { getImportEntityResults } from './import-result.util';
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
@@ -91,9 +92,9 @@ export function buildPreviewImportResult(fileData: ImportFileData): ImportResult
 }
 
 export function enrichImportResult(result: ImportResult, fileData: ImportFileData): ImportResult {
-    const enriched: ImportResult = {};
+    const enriched: ImportResult = result.warnings ? { warnings: result.warnings } : {};
 
-    for (const [entityType, entityResult] of Object.entries(result) as [string, EntityTypeResult][]) {
+    for (const [entityType, entityResult] of getImportEntityResults(result)) {
         const fields = ENTITY_FILE_FIELDS[entityType];
         const fileEntities: ImportFileEntity[] | undefined = fileData[entityType];
 

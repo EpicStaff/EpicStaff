@@ -18,6 +18,7 @@ from typing import Self
 
 import redis
 from django.conf import settings
+from django.db import close_old_connections
 from utils.logger import logger
 
 READ_BLOCK_MILLISECONDS = 5000
@@ -79,6 +80,9 @@ class StreamRequestConsumer(ABC):
             try:
                 self.start()
                 while True:
+                    # As Django does between requests: a connection the database dropped
+                    # or one past its age is not reused for the next batch.
+                    close_old_connections()
                     self.process_new(block_milliseconds=READ_BLOCK_MILLISECONDS)
                     consecutive_failures = 0
             except redis.RedisError:

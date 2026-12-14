@@ -17,6 +17,7 @@ const ACTION_TONES: Record<string, UserActionTone> = {
     copied: 'added',
     resumed: 'added',
     reactivated: 'added',
+    approved: 'added',
     updated: 'changed',
     renamed: 'changed',
     moved: 'changed',
@@ -32,6 +33,8 @@ const ACTION_TONES: Record<string, UserActionTone> = {
     deactivated: 'alert',
     // the most powerful role there is, worth an auditor's eye
     superadmin_granted: 'alert',
+    // an approver turned a request down, so the flow took its rejected branch
+    rejected: 'alert',
 };
 
 export function userActionTone(action: string): UserActionTone {

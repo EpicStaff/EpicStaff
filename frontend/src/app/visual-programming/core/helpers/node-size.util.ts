@@ -1,6 +1,12 @@
 import { NodeType } from '@shared/models';
 
-import { ClassificationDecisionTableNodeModel, DecisionTableNodeModel, NodeModel } from '../models/node.model';
+import {
+    ClassificationDecisionTableNodeModel,
+    DecisionTableNodeModel,
+    HumanApprovalNodeModel,
+    NodeModel,
+} from '../models/node.model';
+import { humanApprovalRoutesFor } from '../rules/human-approval-ports/human-approval-ports';
 
 // DT row height matches the default node height, for the same reason as CDT below: each
 // row lines up with a same-sized node placed opposite it, producing a straight connection line.
@@ -68,6 +74,16 @@ export function getClassificationTableVisualHeight(
 
 export const TABLE_NODE_WIDTH = 330;
 
+// A Human approval node has one output port per outcome, stacked on its right edge: the first at the
+// header's centre, the next ones 40px lower each (`flow-base-node.component.scss` places them the same way).
+export const HUMAN_APPROVAL_FIRST_OUTPUT_OFFSET = 30;
+export const HUMAN_APPROVAL_OUTPUT_PITCH = 40;
+
+export function getHumanApprovalNodeHeight(timeoutEnabled: boolean): number {
+    const outputCount = humanApprovalRoutesFor(timeoutEnabled).length;
+    return HUMAN_APPROVAL_FIRST_OUTPUT_OFFSET * 2 + HUMAN_APPROVAL_OUTPUT_PITCH * (outputCount - 1);
+}
+
 function isPositiveFinite(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
@@ -107,6 +123,11 @@ export function getDefaultNodeSize(type: NodeType, data?: unknown): { width: num
 
         case NodeType.SCHEDULE_TRIGGER:
             return { width: 330, height: 60 };
+
+        case NodeType.HUMAN_APPROVAL: {
+            const timeoutEnabled = (data as HumanApprovalNodeModel['data'] | undefined)?.timeout_enabled === true;
+            return { width: 330, height: getHumanApprovalNodeHeight(timeoutEnabled) };
+        }
 
         default:
             return { width: 330, height: 60 };

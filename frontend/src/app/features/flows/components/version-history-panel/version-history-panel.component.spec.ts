@@ -202,33 +202,33 @@ describe('VersionHistoryPanelComponent', () => {
             expect(closedCount).toBe(1);
         });
 
-        it('explains a refusal over trigger nodes, with no navigation and the panel left open', () => {
-            createGraphFromVersion.mockReturnValue(
-                throwError(
-                    () =>
-                        new HttpErrorResponse({
-                            status: 403,
-                            error: {
-                                type: 'client_error',
-                                errors: [
-                                    {
-                                        code: 'flow_with_trigger_nodes_requires_use_permission',
-                                        detail: 'This flow contains trigger nodes.',
-                                        attr: null,
-                                        context: null,
-                                    },
-                                ],
-                            },
-                        })
-                )
-            );
+        it.each([
+            ['trigger nodes', 'flow_with_trigger_nodes_requires_use_permission'],
+            ['Human approval node approvers', 'approvers_need_run_permission'],
+        ])(
+            'explains a refusal over %s in a dialog, with no failure toast, no navigation and the panel left open',
+            (_case, code) => {
+                createGraphFromVersion.mockReturnValue(
+                    throwError(
+                        () =>
+                            new HttpErrorResponse({
+                                status: 403,
+                                error: {
+                                    type: 'client_error',
+                                    errors: [{ code, detail: 'Refused.', attr: null, context: null }],
+                                },
+                            })
+                    )
+                );
 
-            openMenuAndClick(0, 'Create flow from this');
+                openMenuAndClick(0, 'Create flow from this');
 
-            expect(confirm).toHaveBeenCalledOnce();
-            expect(navigate).not.toHaveBeenCalled();
-            expect(closedCount).toBe(0);
-        });
+                expect(confirm).toHaveBeenCalledOnce();
+                expect(TestBed.inject(ToastService).error).not.toHaveBeenCalled();
+                expect(navigate).not.toHaveBeenCalled();
+                expect(closedCount).toBe(0);
+            }
+        );
     });
 
     it('removes the card and tells the parent when a version is deleted', () => {

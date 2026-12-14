@@ -31,6 +31,8 @@ export enum MessageType {
     TASK_NODE_STREAM = 'task_node_stream',
     AGENT_NODE_STREAM = 'agent_node_stream',
     KEY_VALUE = 'key_value',
+    APPROVAL_REQUESTED = 'approval_requested',
+    APPROVAL_DECIDED = 'approval_decided',
 }
 
 export type FinishStopReason = 'completed' | 'schema_satisfied' | 'max_iter_reached';
@@ -290,6 +292,23 @@ export interface KeyValueMessageData {
     message_type: MessageType.KEY_VALUE;
 }
 
+/** A Human approval node paused the session; `message` is what the approvers see. */
+export interface ApprovalRequestedMessageData {
+    message: string;
+    expires_at: string | null;
+    message_type: MessageType.APPROVAL_REQUESTED;
+}
+
+export type ApprovalOutcome = 'approved' | 'rejected' | 'timeout';
+
+/** The session went on after a decision on its approval request. */
+export interface ApprovalDecidedMessageData {
+    decision: ApprovalOutcome;
+    decided_by_display: string;
+    comment: string | null;
+    message_type: MessageType.APPROVAL_DECIDED;
+}
+
 // TaskNode / AgentNode stream events (task_start / tool_call / tool_result / task_finish) —
 // same envelope shape, only message_type differs. AgentNode events MAY additionally carry
 // `data.task` to indicate which sub-task the activity belongs to (absent for single-task
@@ -390,4 +409,6 @@ export type MessageData =
     | FindingsMessageData
     | TaskNodeStreamMessageData
     | AgentNodeStreamMessageData
-    | KeyValueMessageData;
+    | KeyValueMessageData
+    | ApprovalRequestedMessageData
+    | ApprovalDecidedMessageData;

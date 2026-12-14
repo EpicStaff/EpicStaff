@@ -80,7 +80,10 @@ export interface ImportResult {
     MCPTool?: EntityTypeResult<MCPToolImportResultItem>;
     RealtimeModel?: EntityTypeResult<RealtimeModelImportResultItem>;
     RealtimeConfig?: EntityTypeResult<RealtimeConfigImportResultItem>;
-    [key: string]: EntityTypeResult | undefined;
+    /** What the import changed or dropped on the way (e.g. an approver who is not a member here), in words. */
+    warnings?: string[];
+    /** Every other key is an entity type; read them through `getImportEntityResults` / `getImportEntityResult`. */
+    [key: string]: EntityTypeResult | string[] | undefined;
 }
 
 export interface ImportFlowRequestOptions {

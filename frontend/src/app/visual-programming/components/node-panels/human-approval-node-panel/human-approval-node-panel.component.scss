@@ -1,0 +1,120 @@
+@use '../../../styles/node-panel-mixins.scss' as mixins;
+
+.panel-container {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+.panel-content {
+    @include mixins.panel-content;
+}
+
+.form-container {
+    @include mixins.form-container;
+}
+
+@include mixins.field-isolated-spacing;
+
+.approver-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    &__empty {
+        margin: 0;
+        color: var(--color-ks-transparent-text-60);
+    }
+
+    &__search {
+        width: 100%;
+        padding: 8px 12px;
+        border: 1px solid var(--color-input-border);
+        border-radius: 4px;
+        background: var(--color-input-background);
+        color: var(--color-text-primary);
+        outline: none;
+
+        &::placeholder {
+            color: var(--color-ks-transparent-text-60);
+        }
+
+        &:focus {
+            border-color: var(--accent-color);
+        }
+    }
+
+    &__options {
+        display: flex;
+        flex-direction: column;
+        max-height: 200px;
+        margin: 0;
+        padding: 4px 0;
+        overflow-y: auto;
+        list-style: none;
+        border: 1px solid var(--color-input-border);
+        border-radius: 4px;
+
+        .approver-picker__empty {
+            padding: 8px 12px;
+        }
+    }
+}
+
+.approver-option {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 12px;
+    border: none;
+    background: none;
+    color: var(--color-text-primary);
+    text-align: left;
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+        background: var(--color-ks-hover-row);
+    }
+
+    &__email {
+        color: var(--color-ks-transparent-text-60);
+    }
+}
+
+.picked-members {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.picked-member {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    border: 1px solid var(--color-input-border);
+    border-radius: 4px;
+    background: var(--color-input-background);
+    color: var(--color-text-primary);
+
+    &__remove {
+        display: inline-flex;
+        padding: 0;
+        border: none;
+        background: none;
+        color: var(--color-ks-transparent-text-60);
+        cursor: pointer;
+
+        &:hover,
+        &:focus-visible {
+            color: var(--color-text-primary);
+        }
+    }
+}

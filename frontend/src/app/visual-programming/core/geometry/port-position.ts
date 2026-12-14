@@ -2,9 +2,15 @@ import { IPoint } from '@foblex/2d';
 import { NodeType } from '@shared/models';
 
 import { getRowPortCenterY, resolveRowIndex } from '../helpers/cdt-row-snap.util';
-import { CDT_INPUT_PORT_CENTER_Y_OFFSET, DT_INPUT_PORT_CENTER_Y_OFFSET } from '../helpers/node-size.util';
+import {
+    CDT_INPUT_PORT_CENTER_Y_OFFSET,
+    DT_INPUT_PORT_CENTER_Y_OFFSET,
+    HUMAN_APPROVAL_FIRST_OUTPUT_OFFSET,
+    HUMAN_APPROVAL_OUTPUT_PITCH,
+} from '../helpers/node-size.util';
 import { NodeModel } from '../models/node.model';
 import { ViewPort } from '../models/port.model';
+import { HUMAN_APPROVAL_ROUTES } from '../rules/human-approval-ports/human-approval-ports';
 
 const PORT_ELEMENT_RADIUS = 7;
 const DEFAULT_NODE_PORT_INSET = 2;
@@ -31,6 +37,15 @@ export function getPortPosition(node: NodeModel, port: ViewPort | undefined): IP
             result =
                 rowIndex !== null ? { x: rowX, y: getRowPortCenterY(node, rowIndex) } : { x: rowX, y: y + height / 2 };
         }
+    } else if (node.type === NodeType.HUMAN_APPROVAL && port?.port_type === 'output') {
+        const routeIndex = Math.max(
+            0,
+            HUMAN_APPROVAL_ROUTES.findIndex((route) => route.role === port.role)
+        );
+        result = {
+            x: x + width + DEFAULT_NODE_PORT_OFFSET,
+            y: y + HUMAN_APPROVAL_FIRST_OUTPUT_OFFSET + HUMAN_APPROVAL_OUTPUT_PITCH * routeIndex,
+        };
     } else {
         switch (port?.position) {
             case 'right':
