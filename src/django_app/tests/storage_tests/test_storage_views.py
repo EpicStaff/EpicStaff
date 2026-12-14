@@ -2,6 +2,7 @@
 replaced, by the in-memory backend (contract-tested in test_storage_backend_contract.py)."""
 
 import io
+import os
 import zipfile
 from unittest.mock import patch
 
@@ -141,6 +142,75 @@ def test_download(auth_client, put, path, range_header, expected_status, expecte
         assert resp["Accept-Ranges"] == "bytes"
     if content_range is not None:
         assert resp["Content-Range"] == content_range
+
+
+STREAMED_SIZE = 3 * 1024 * 1024
+
+
+def _fail_if_read_whole(*_args, **_kwargs):
+    raise AssertionError("the endpoint must stream, not read the whole object into memory")
+
+
+@pytest.mark.parametrize("endpoint", ["download", "preview"])
+def test_a_large_file_is_streamed_in_chunks_without_reading_it_whole(auth_client, put, store, endpoint):
+    payload = os.urandom(STREAMED_SIZE)
+    put("big.bin", payload)
+
+    with patch.object(InMemoryStorageBackend, "download", _fail_if_read_whole):
+        resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "big.bin"})
+        chunks = list(resp.streaming_content)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.streaming is True
+    assert len(chunks) > 1
+    assert b"".join(chunks) == payload
+    assert resp["Content-Length"] == str(STREAMED_SIZE)
+
+
+@pytest.mark.parametrize("endpoint", ["download", "preview"])
+def test_a_range_of_a_large_file_is_streamed_as_partial_content(auth_client, put, store, endpoint):
+    payload = os.urandom(STREAMED_SIZE)
+    put("big.bin", payload)
+
+    with patch.object(InMemoryStorageBackend, "download", _fail_if_read_whole):
+        resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "big.bin"}, HTTP_RANGE="bytes=0-99")
+        body = b"".join(resp.streaming_content)
+
+    assert resp.status_code == status.HTTP_206_PARTIAL_CONTENT
+    assert resp.streaming is True
+    assert body == payload[:100]
+    assert resp["Content-Range"] == f"bytes 0-99/{STREAMED_SIZE}"
+    assert resp["Content-Length"] == "100"
+
+
+@pytest.mark.parametrize("endpoint", ["download", "preview"])
+def test_a_range_past_the_end_is_refused_before_any_streaming(auth_client, put, endpoint):
+    put("f.txt", b"file content")
+
+    resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "f.txt"}, HTTP_RANGE="bytes=99-")
+
+    assert resp.status_code == status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE
+    assert resp["Content-Range"] == "bytes */12"
+    assert resp.streaming is False
+
+
+@pytest.mark.parametrize("endpoint", ["download", "preview"])
+def test_a_file_row_whose_object_is_gone_is_a_404_not_a_cut_off_200(auth_client, put, store, default_org, endpoint):
+    put("f.txt", b"file content")
+    store.delete(f"org_{default_org.id}/f.txt")
+
+    resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "f.txt"})
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+    assert resp.streaming is False
+
+
+@pytest.mark.parametrize("endpoint", ["download", "preview"])
+def test_a_path_without_a_file_row_is_a_404(auth_client, endpoint):
+    resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "ghost.txt"})
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+    assert resp.streaming is False
 
 
 @pytest.mark.parametrize(

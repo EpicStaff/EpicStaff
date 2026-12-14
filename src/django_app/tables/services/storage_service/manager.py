@@ -14,13 +14,18 @@ from rbac.models import Organization
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from src.shared.models import UserAction
 from tables.models import StorageFile
-from tables.services.storage_service.base import AbstractStorageBackend, SourceCleanupError
+from tables.services.storage_service.base import (
+    READ_CHUNK_SIZE,
+    AbstractStorageBackend,
+    SourceCleanupError,
+)
 from tables.services.storage_service.dataclasses import (
     BinPurgeGrant,
     FileDownload,
     FileInfo,
     FileListItem,
     FolderInfo,
+    ObjectStream,
     PurgedBinEntry,
     TreeNode,
 )
@@ -39,9 +44,6 @@ from tables.services.storage_service.quota import (
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from user_audit.recorder import record_user_action
 from utils.logger import logger
-
-# Bytes read from storage per step of a zip download; bounds its memory per file.
-ZIP_READ_CHUNK_SIZE = 1024 * 1024
 
 
 class _ZipStreamSink:
@@ -305,20 +307,37 @@ class StorageManager:
 
         return items
 
-    def download(self, org_id: int, path: str, range_header: str | None = None) -> FileDownload:
+    def _existing_file_key(self, org_id: int, path: str) -> str:
+        """Storage key of the file at `path`; FileNotFoundError when the org has no such file."""
         clean_path = path.rstrip("/")
         file_exists = StorageFile.objects.filter(
             org_id=org_id, path=clean_path, item_type="file"
         ).exists()
         if not file_exists:
             raise FileNotFoundError(f"File does not exist: {path}")
-        key = self._build_storage_key(org_id, path)
+        return self._build_storage_key(org_id, path)
 
+    def download(self, org_id: int, path: str) -> FileDownload:
+        """Read the whole file into memory; for server-side consumers, not client downloads."""
+        return FileDownload(self._backend.download(self._existing_file_key(org_id, path)))
+
+    def open_download(
+        self, org_id: int, path: str, range_header: str | None = None
+    ) -> ObjectStream:
+        """Open a file for streaming to a client, honoring a single-range Range header.
+
+        An unparsable Range header streams the whole file.
+
+        Raises:
+            FileNotFoundError: The org has no such file.
+            RangeNotSatisfiable: The range starts past the end of the file.
+        """
+        key = self._existing_file_key(org_id, path)
         # Offsets come from the object, not StorageFile.size: agent writes can skip the row.
         byte_range = _parse_byte_range(range_header)
         if byte_range is None:
-            return FileDownload(self._backend.download(key))
-        return FileDownload(*self._backend.download_range(key, *byte_range))
+            return self._backend.open_object(key)
+        return self._backend.open_object(key, *byte_range)
 
     def delete(self, org_id: int, path: str, *, user: object | None) -> uuid.UUID | None:
         """Move a file, or a folder with everything under it, to the recycle bin.
@@ -766,7 +785,7 @@ class StorageManager:
             for storage_path, arcname in entries:
                 key = self._build_storage_key(org_id, storage_path)
                 with archive.open(arcname, "w", force_zip64=True) as entry:
-                    for chunk in self._backend.iter_object(key, ZIP_READ_CHUNK_SIZE):
+                    for chunk in self._backend.iter_object(key, READ_CHUNK_SIZE):
                         entry.write(chunk)
                         yield from sink.drain()
         yield from sink.drain()
