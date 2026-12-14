@@ -38,7 +38,7 @@ A new install makes new database passwords, and that database does not accept th
     Push-Location EpicStaff
     try {
         Invoke-Checked {
-            docker run --rm -it -v "${PWD}:/repo" -w /repo python:3.12.10-slim `
+            docker run --rm -it -v "${PWD}:/repo" -w /repo python:3.12.10-slim@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5d1805692d11588db `
                 sh -c "pip install -q --root-user-action=ignore --disable-pip-version-check pyyaml==6.0.3 && python scripts/envtool.py --setup --dev"
         }
 

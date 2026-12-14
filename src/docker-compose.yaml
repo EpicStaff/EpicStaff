@@ -1217,7 +1217,7 @@ services:
   chatdb:
     mem_limit: 512m
     pids_limit: 512
-    # Same major as crewdb (ankane/pgvector v0.5.1 is Postgres 15); no extensions needed here.
+    # Same PostgreSQL major as crewdb (15); no extensions needed here.
     image: postgres:15@sha256:c961aa287d8698297cb26cdfadfbe9fd2cbaf77e53cfffe9636e8d8a1e4d842c
     container_name: ${INSTANCE_PREFIX?}chatdb
     profiles: ["chat"]
