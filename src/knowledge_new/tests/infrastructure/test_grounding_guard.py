@@ -57,19 +57,76 @@ async def _apply(response, config=None):
     )
 
 
-async def test_grounded_answer_is_returned_unchanged(judge):
-    judge("GROUNDED")
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        "GROUNDED",
+        "grounded",
+        "  GROUNDED  \n",
+        "\n\nGROUNDED",
+        "GROUNDED.",
+        "**GROUNDED**",
+        "`GROUNDED`",
+        '"GROUNDED"',
+        "GROUNDED\nBecause the context states the codename.",
+    ],
+    ids=[
+        "bare-token",
+        "lower-case",
+        "surrounding-whitespace",
+        "leading-blank-lines",
+        "trailing-period",
+        "markdown-bold",
+        "backticks",
+        "quoted",
+        "token-then-explanation",
+    ],
+)
+async def test_grounded_answer_is_returned_unchanged(judge, verdict):
+    judge(verdict)
 
     assert await _apply("the draft answer") == "the draft answer"
 
 
 @pytest.mark.parametrize(
-    "verdict", ["NOT_GROUNDED", "maybe?"], ids=["not-grounded", "unparseable"]
+    "verdict",
+    [
+        "NOT_GROUNDED",
+        "maybe?",
+        "NOT GROUNDED",
+        "UNGROUNDED",
+        "GROUNDED, but partly",
+        "The answer is not grounded because the context lacks the codename",
+        "Let me check the claims.\nGROUNDED",
+    ],
+    ids=[
+        "not-grounded",
+        "unparseable",
+        "not-grounded-with-space",
+        "ungrounded",
+        "grounded-with-qualifier",
+        "sentence-saying-not-grounded",
+        "token-only-on-a-later-line",
+    ],
 )
 async def test_answer_the_judge_does_not_confirm_is_dropped(judge, verdict):
     judge(verdict)
 
     assert await _apply("fabricated answer") == ""
+
+
+async def test_unparseable_verdict_is_dropped_without_logging_the_judge_reply(judge, caplog):
+    # The judge's reply can echo the user's question or the knowledge-base content,
+    # so it must not reach the logs in any letter case.
+    judge("I cannot decide: the context never mentions project bluebird")
+
+    with caplog.at_level(logging.WARNING, logger=GUARD_LOGGER):
+        result = await _apply("fabricated answer")
+
+    assert result == ""
+    assert any(record.levelno == logging.WARNING for record in caplog.records)
+    logged = [record.getMessage() for record in caplog.records]
+    assert all("project bluebird" not in message.lower() for message in logged)
 
 
 @pytest.mark.parametrize(
