@@ -13,6 +13,14 @@ own `app/domains/<name>/docs.py` sibling rather than a growing pile of
 domain-specific constants here.
 """
 
+from app.filtering.ast import (
+    MAX_FILTER_DEPTH,
+    MAX_FILTER_LEAVES,
+    MAX_LIST_VALUES,
+    MAX_PATTERN_VALUE_LENGTH,
+    MAX_QUERY_LENGTH,
+)
+
 # --- app/main.py ------------------------------------------------------
 #
 # Tag order here is the order the groups appear in /docs. Each description
@@ -98,7 +106,15 @@ see the per-op pairs in this request's own `openapi_examples`):
     input : order1234 and output : Greetings
     status != "completed" and duration >= 60
     text: "timeout"
-"""
+""" + (
+    "\n`*` and `?` in a value match literally - they are not wildcards.\n\n"
+    f"Limits (past them the request answers `400`, or `422` for the query length): "
+    f"the query is at most {MAX_QUERY_LENGTH} characters; `(` and `not` nest at most "
+    f"{MAX_FILTER_DEPTH - 1} levels; a `:`, `!:`, `starts with` or `ends with` value, "
+    f"free text included, is at most {MAX_PATTERN_VALUE_LENGTH} characters; an `in` / "
+    f"`not in` list holds at most {MAX_LIST_VALUES} values; a query holds at most "
+    f"{MAX_FILTER_LEAVES} conditions.\n"
+)
 
 CURSOR_FIELD_DESCRIPTION = "Opaque pagination cursor from a previous response's `next_cursor`."
 SIZE_FIELD_DESCRIPTION = "Max rows per page (1-1000)."
