@@ -14,7 +14,8 @@ class UserAction(StrEnum):
     public key. `DEACTIVATED` and `REACTIVATED` are a user account or an organization
     switched off and on again; `SUPERADMIN_GRANTED` gives a user the superadmin role.
     `APPROVED`, `REJECTED` and `ANSWERED` are an approver's decision on a Human approval
-    request; `ANSWERED` is the reply to a Choices or Text form.
+    request; `ANSWERED` is the reply to a Choices or Text form. `TIMED_OUT` is such a request
+    whose deadline passed, recorded by the system.
     """
 
     CREATED = "created"
@@ -38,6 +39,7 @@ class UserAction(StrEnum):
     APPROVED = "approved"
     REJECTED = "rejected"
     ANSWERED = "answered"
+    TIMED_OUT = "timed_out"
 
 
 class UserActionEvent(BaseAuditEvent):

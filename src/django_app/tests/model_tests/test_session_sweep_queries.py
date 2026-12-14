@@ -119,6 +119,38 @@ def test_the_resume_retry_query_finds_resumes_crew_never_picked_up(
 
 
 @pytest.mark.parametrize(
+    ("request_status", "deadline_in_seconds", "picked"),
+    [
+        pytest.param("pending", -60, True, id="pending-past-its-deadline"),
+        pytest.param("pending", 3600, False, id="pending-deadline-in-the-future"),
+        pytest.param("pending", None, False, id="pending-without-a-deadline"),
+        pytest.param("approved", -60, False, id="decided"),
+        pytest.param("timed_out", -60, False, id="timed-out-already"),
+        pytest.param("cancelled", -60, False, id="cancelled"),
+    ],
+)
+def test_the_expiry_query_finds_only_pending_requests_past_their_deadline(
+    graph, request_status, deadline_in_seconds, picked
+):
+    from src.shared.session_sweep_queries import EXPIRED_REQUESTS_SQL
+    from tables.models import ApprovalRequest
+
+    session = Session.objects.create(graph=graph, status=Session.SessionStatus.WAIT_FOR_USER)
+    request = _request(session, request_status, None if request_status == "pending" else 60)
+    ApprovalRequest.objects.filter(pk=request.pk).update(
+        expires_at=(
+            None
+            if deadline_in_seconds is None
+            else timezone.now() + timedelta(seconds=deadline_in_seconds)
+        )
+    )
+
+    found = _select_ids(EXPIRED_REQUESTS_SQL)
+
+    assert (request.id in found) is picked
+
+
+@pytest.mark.parametrize(
     ("newer_status", "newer_decided_seconds_ago"),
     [
         pytest.param("pending", None, id="newer-request-still-open"),

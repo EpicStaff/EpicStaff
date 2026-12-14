@@ -21,7 +21,8 @@ class ApprovalSweepService:
     that moment. Manager has no ORM and cannot resume a session, so it only detects: one
     `resume_retry` entry per lost resume on `approval.requests_due`, which one django_app
     consumer reads and acts on. A request still due on the next sweep gets another entry;
-    django_app counts the attempts and gives up after its limit.
+    django_app counts the attempts and gives up after its limit. An open request past its
+    deadline gets an `expired` entry on every sweep until django_app times it out.
     """
 
     def __init__(
@@ -51,12 +52,13 @@ class ApprovalSweepService:
 
     async def _sweep_loop(self) -> None:
         while True:
-            try:
-                await self.run_resume_retry_sweep()
-            except Exception:
-                # The database or Redis being briefly unavailable must not stop the
-                # sweep for good; the next tick retries.
-                logger.exception("Approval sweep failed")
+            for sweep in (self.run_resume_retry_sweep, self.run_expiry_sweep):
+                try:
+                    await sweep()
+                except Exception:
+                    # The database or Redis being briefly unavailable must not stop the
+                    # sweep for good; the next tick retries.
+                    logger.exception("Approval sweep {} failed", sweep.__name__)
             await asyncio.sleep(self.sweep_interval_seconds)
 
     async def run_resume_retry_sweep(self) -> None:
@@ -64,15 +66,26 @@ class ApprovalSweepService:
         request_ids = await self.approval_repository.find_requests_to_retry(
             self.retry_after_seconds
         )
+        await self._add_entries(request_ids, ApprovalRequestDueReason.RESUME_RETRY)
+        if request_ids:
+            logger.info("Asked django_app to resume {} session(s) again", len(request_ids))
+            logger.debug("Approval requests to resume again: {}", request_ids)
+
+    async def run_expiry_sweep(self) -> None:
+        """Add one `expired` entry for each open request past its deadline."""
+        request_ids = await self.approval_repository.find_expired_requests()
+        await self._add_entries(request_ids, ApprovalRequestDueReason.EXPIRED)
+        if request_ids:
+            logger.info("Asked django_app to time out {} approval request(s)", len(request_ids))
+            logger.debug("Approval requests past their deadline: {}", request_ids)
+
+    async def _add_entries(self, request_ids: list[int], reason: ApprovalRequestDueReason) -> None:
         for request_id in request_ids:
             await self.redis_service.async_stream_add(
                 APPROVAL_REQUESTS_DUE_STREAM,
                 {
                     APPROVAL_REQUESTS_DUE_REQUEST_ID_FIELD: str(request_id),
-                    APPROVAL_REQUESTS_DUE_REASON_FIELD: ApprovalRequestDueReason.RESUME_RETRY,
+                    APPROVAL_REQUESTS_DUE_REASON_FIELD: reason,
                 },
                 maxlen=APPROVAL_REQUESTS_DUE_STREAM_MAXLEN,
             )
-        if request_ids:
-            logger.info("Asked django_app to resume {} session(s) again", len(request_ids))
-            logger.debug("Approval requests to resume again: {}", request_ids)

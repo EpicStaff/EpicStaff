@@ -37,6 +37,8 @@ const ACTION_TONES: Record<string, UserActionTone> = {
     superadmin_granted: 'alert',
     // an approver turned a request down, so the flow took its rejected branch
     rejected: 'alert',
+    // nobody decided in time, so the system closed the request and the flow took its Timeout branch
+    timed_out: 'alert',
 };
 
 export function userActionTone(action: string): UserActionTone {
@@ -50,6 +52,11 @@ function capitalized(text: string): string {
 // The filter's label for a known action; any other action is a backend action name, e.g. `import_entity` → "Import entity".
 export function userActionLabel(action: string): string {
     return ACTION_LABELS.get(action) ?? capitalized(action.replaceAll('_', ' '));
+}
+
+// The actor's email; "System" when neither a user nor an API key acted, e.g. an approval that timed out
+export function userActionActorLabel(event: AuditUserAction): string {
+    return event.actor_email || (event.actor_api_key_name ? '' : 'System');
 }
 
 // A recorded type as a reader sees it, `python node` → "Python node"; the filters still match the raw value.

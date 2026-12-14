@@ -4,6 +4,7 @@ from rest_framework.exceptions import ErrorDetail, ValidationError
 from tables.models import Graph, HumanApprovalNode
 from tables.serializers.utils.list_fields import StrippedStringListField
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
+from tables.validators.human_approval_node_validator import HumanApprovalNodeValidator
 
 APPROVER_MEMBER_EMAILS_FIELD = "approver_member_emails"
 
@@ -32,12 +33,16 @@ class HumanApprovalNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serializer
 
     Member approvers travel as `approver_member_emails`, because user ids mean nothing
     in another installation or organization; the strategy maps them back on import.
+    The wait of a timeout that is on is checked as the flow save checks it; a timeout
+    that is off is imported without its wait and its Timeout route.
     """
 
     node_type = serializers.CharField(required=False)
     graph = serializers.PrimaryKeyRelatedField(queryset=Graph.objects.all(), write_only=True)
     approver_member_emails = serializers.SerializerMethodField()
     choices = StrippedStringListField(default=list)
+    # The range is checked in `validate`, and only while the timeout is on.
+    timeout_seconds = serializers.IntegerField(allow_null=True, default=None)
 
     class Meta:
         model = HumanApprovalNode
@@ -45,3 +50,13 @@ class HumanApprovalNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serializer
 
     def get_approver_member_emails(self, node: HumanApprovalNode) -> list[str]:
         return sorted(user.email for user in node.approver_users.all())
+
+    def validate(self, attrs: dict) -> dict:
+        if attrs.get("timeout_enabled"):
+            timeout_error = HumanApprovalNodeValidator.timeout_error(attrs["timeout_seconds"])
+            if timeout_error is not None:
+                raise ValidationError({"timeout_seconds": [timeout_error]})
+        else:
+            attrs["timeout_seconds"] = None
+            attrs["timeout_next_node_id"] = None
+        return attrs

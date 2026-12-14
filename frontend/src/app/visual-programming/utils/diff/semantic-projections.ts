@@ -375,10 +375,10 @@ export const SEMANTIC_PROJECTIONS = {
             // The author's order is the answer order, so it counts.
             choices: node.data.choices ?? [],
             allow_multiple_choices: node.data.allow_multiple_choices ?? false,
+            timeout_enabled: node.data.timeout_enabled ?? false,
+            timeout_seconds: node.data.timeout_seconds ?? null,
         }),
         ignored: {
-            'data.timeout_enabled': 'no panel shows it yet, so a change could not be marked anywhere',
-            'data.timeout_seconds': 'no panel shows it yet, so a change could not be marked anywhere',
             'data.approver_user_ids': 'members are compared by email in `approver_members`',
         },
     },

@@ -22,6 +22,7 @@ from src.shared.redis_streams import (
     APPROVAL_REQUESTS_DUE_STREAM,
     ApprovalRequestDueReason,
 )
+from tables.services.approvals.decision_service import ApprovalDecisionService
 from tables.services.approvals.resume_retry_service import ResumeRetryService
 from tables.services.stream_request_consumer import StreamRequestConsumer
 from utils.logger import logger
@@ -49,6 +50,7 @@ class ApprovalRequestsDueConsumer(StreamRequestConsumer):
         self._clock = clock
         self._last_takeover_at: float | None = None
         self._resume_retry_service = ResumeRetryService()
+        self._decision_service = ApprovalDecisionService()
 
     def start(self) -> None:
         """Join the group, serve this consumer's own unacknowledged entries, then take over
@@ -103,11 +105,15 @@ class ApprovalRequestsDueConsumer(StreamRequestConsumer):
         except (KeyError, TypeError, ValueError):
             logger.error("Skipping due approval entry {}: no valid request id", entry_id)
             return
-        if reason != ApprovalRequestDueReason.RESUME_RETRY:
+        if reason == ApprovalRequestDueReason.RESUME_RETRY:
+            action = self._resume_retry_service.retry
+        elif reason == ApprovalRequestDueReason.EXPIRED:
+            action = self._decision_service.time_out
+        else:
             logger.error("Skipping due approval entry {}: unknown reason {!r}", entry_id, reason)
             return
         try:
-            self._resume_retry_service.retry(request_id)
+            action(request_id)
         except Exception:
             # Manager adds the entry again on its next sweep while the request is still due.
-            logger.exception("Resume retry of approval request {} failed", request_id)
+            logger.exception("Handling {} of approval request {} failed", reason, request_id)

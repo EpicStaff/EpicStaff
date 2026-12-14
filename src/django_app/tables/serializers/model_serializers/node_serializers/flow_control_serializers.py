@@ -212,6 +212,8 @@ class HumanApprovalNodeSerializer(
     )
     # Option text is checked by HumanApprovalNodeValidator, with the codes the editor shows.
     choices = StrippedStringListField(default=list)
+    # The range is checked by HumanApprovalNodeValidator, and only while the timeout is on.
+    timeout_seconds = serializers.IntegerField(allow_null=True, default=None)
     approved_next_node_id = serializers.IntegerField(allow_null=True, default=None)
     rejected_next_node_id = serializers.IntegerField(allow_null=True, default=None)
     answered_next_node_id = serializers.IntegerField(allow_null=True, default=None)
@@ -254,9 +256,13 @@ class HumanApprovalNodeSerializer(
             choices=(
                 attrs["choices"] if attrs["response_type"] == ApprovalResponseType.CHOICES else None
             ),
+            timeout_enabled=attrs["timeout_enabled"],
+            timeout_seconds=attrs["timeout_seconds"],
             routes={
                 field_name: attrs[field_name]
-                for field_name in HumanApprovalNode.route_fields_of_form(attrs["response_type"])
+                for field_name in HumanApprovalNode.route_fields_of_form(
+                    attrs["response_type"], attrs["timeout_enabled"]
+                )
             },
         )
         # Only a node being added: a flow that already holds one is refused when it is run.
@@ -268,7 +274,8 @@ class HumanApprovalNodeSerializer(
         """Fill in the form's settings and clear the options and routes it does not have.
 
         A form switched in the editor may still send the settings of the old one; they are
-        stored empty rather than refused.
+        stored empty rather than refused. The same goes for the wait and the Timeout route
+        of a timeout that is off.
         """
 
         def current(field_name: str):
@@ -282,7 +289,10 @@ class HumanApprovalNodeSerializer(
         else:
             attrs["choices"] = []
             attrs["allow_multiple_choices"] = False
-        form_routes = HumanApprovalNode.route_fields_of_form(response_type)
+        timeout_enabled = bool(current("timeout_enabled"))
+        attrs["timeout_enabled"] = timeout_enabled
+        attrs["timeout_seconds"] = current("timeout_seconds") if timeout_enabled else None
+        form_routes = HumanApprovalNode.route_fields_of_form(response_type, timeout_enabled)
         for field_name in HumanApprovalNode.ROUTE_FIELDS:
             attrs[field_name] = current(field_name) if field_name in form_routes else None
 

@@ -1,6 +1,6 @@
 from db.config import AsyncSessionLocal
 from sqlalchemy import text
-from src.shared.session_sweep_queries import REQUESTS_TO_RETRY_SQL
+from src.shared.session_sweep_queries import EXPIRED_REQUESTS_SQL, REQUESTS_TO_RETRY_SQL
 
 
 class ApprovalRepository:
@@ -22,4 +22,13 @@ class ApprovalRepository:
             result = await session.execute(
                 text(REQUESTS_TO_RETRY_SQL), {"retry_after_seconds": retry_after_seconds}
             )
+            return list(result.scalars().all())
+
+    async def find_expired_requests(self) -> list[int]:
+        """Return ids of `pending` requests past their deadline, in id order.
+
+        Database errors propagate so the caller can retry later.
+        """
+        async with self.session_factory() as session:
+            result = await session.execute(text(EXPIRED_REQUESTS_SQL))
             return list(result.scalars().all())

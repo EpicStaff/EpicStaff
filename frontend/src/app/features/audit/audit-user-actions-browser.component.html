@@ -118,7 +118,7 @@
                                     </td>
                                     <td>
                                         <app-audit-highlight
-                                            [text]="row.event.actor_email"
+                                            [text]="row.actorLabel"
                                             [term]="highlightTerm()"
                                         />
                                         @if (row.event.actor_api_key_name; as apiKeyName) {

@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
@@ -11,12 +13,17 @@ from tables.models import ApprovalRequest, ApprovalResponseType, Graph, Session
 from tables.models.user import User
 from tables.services.approvals.approver_directory import member_display_name
 from tables.services.session_run.resume_session_service import ResumeSessionService
+from user_audit.actor import Actor
 from user_audit.recorder import record_user_action
 from user_audit.targets import TargetDescription, target_type
+from utils.logger import logger
+
+TIMEOUT_DISPLAY_NAME = "Timeout"
+SYSTEM_ACTOR = Actor(user_id=None, email="", api_key_name=None)
 
 
 class ApprovalDecisionService:
-    """Records a listed member's decision in the app and sends the session back to crew."""
+    """Decide approval requests, by a member or by their deadline, and resume the session."""
 
     def decide(
         self,
@@ -55,17 +62,7 @@ class ApprovalDecisionService:
             raise NotFound()
 
         with transaction.atomic():
-            session = (
-                Session.objects.select_for_update(no_key=True, of=("self",))
-                .select_related("graph")
-                .only("pk", "status", "graph", "graph__name")
-                .get(pk=session_id)
-            )
-            approval = (
-                ApprovalRequest.objects.select_for_update(of=("self",))
-                .select_related("node")
-                .get(pk=request_id)
-            )
+            session, approval = self._lock(session_id, request_id)
             if approval.status != ApprovalRequest.Status.PENDING:
                 raise ApprovalAlreadyDecidedError(
                     status=approval.status,
@@ -77,34 +74,135 @@ class ApprovalDecisionService:
 
             now = timezone.now()
             comment = comment or None
-            approval.decision = Decision(
-                decision=status.value,
-                answer=stored_answer,
-                comment=comment,
-                decided_by=DecidedBy(kind="member", user_id=user.pk),
-                decided_by_display=member_display_name(user),
-                decided_at=now,
-            ).model_dump(mode="json")
-            approval.status = status
-            approval.decided_by_user = user
-            approval.decision_comment = comment
-            approval.decided_at = now
-            approval.save(
-                update_fields=[
-                    "decision",
-                    "status",
-                    "decided_by_user",
-                    "decision_comment",
-                    "decided_at",
-                ]
-            )
-            Session.objects.filter(pk=session_id).update(
-                status=Session.SessionStatus.PENDING, status_updated_at=now
+            self._close(
+                approval,
+                status=status,
+                decision=Decision(
+                    decision=status.value,
+                    answer=stored_answer,
+                    comment=comment,
+                    decided_by=DecidedBy(kind="member", user_id=user.pk),
+                    decided_by_display=member_display_name(user),
+                    decided_at=now,
+                ),
+                decided_by_user=user,
+                now=now,
             )
             self._record(approval, org_id=org_id, flow=session.graph)
-            transaction.on_commit(lambda: ResumeSessionService().resume(session_id), robust=True)
 
         return ApprovalRequest.objects.with_flow().get(pk=request_id)
+
+    def time_out(self, request_id: int) -> bool:
+        """Time out the request when it is still open past its deadline, and resume its session.
+
+        Takes the same locks as `decide`, so whichever comes first wins and the other
+        changes nothing. The session resumes after the commit on the node's Timeout route.
+        Recorded in the user-action audit as `timed_out` by the system.
+
+        Returns:
+            True when timed out now; False when the request or its session is gone (also
+            when deleted while this runs), the request is no longer `pending`, has no
+            deadline or its deadline has not passed, or the session is not `wait_for_user`.
+        """
+        session_id = (
+            ApprovalRequest.objects.filter(pk=request_id)
+            .values_list("session_id", flat=True)
+            .first()
+        )
+        if session_id is None:
+            return False
+
+        with transaction.atomic():
+            try:
+                session, approval = self._lock(session_id, request_id)
+            except (Session.DoesNotExist, ApprovalRequest.DoesNotExist):
+                logger.info(
+                    "Approval request {} or its session {} was deleted before it could time out",
+                    request_id,
+                    session_id,
+                )
+                return False
+            now = timezone.now()
+            if (
+                approval.status != ApprovalRequest.Status.PENDING
+                or approval.expires_at is None
+                or approval.expires_at > now
+            ):
+                return False
+            if session.status != Session.SessionStatus.WAIT_FOR_USER:
+                logger.warning(
+                    "Approval request {} is open past its deadline but session {} is {}; "
+                    "not timing it out",
+                    request_id,
+                    session_id,
+                    session.status,
+                )
+                return False
+
+            self._close(
+                approval,
+                status=ApprovalRequest.Status.TIMED_OUT,
+                decision=Decision(
+                    decision="timeout",
+                    answer=None,
+                    comment=None,
+                    decided_by=DecidedBy(kind="system", user_id=None),
+                    decided_by_display=TIMEOUT_DISPLAY_NAME,
+                    decided_at=now,
+                ),
+                decided_by_user=None,
+                now=now,
+            )
+            self._record(
+                approval, org_id=session.graph.org_id, flow=session.graph, actor=SYSTEM_ACTOR
+            )
+        return True
+
+    @staticmethod
+    def _lock(session_id: int, request_id: int) -> tuple[Session, ApprovalRequest]:
+        # The session first, then the request: the order a stop locks them in.
+        session = (
+            Session.objects.select_for_update(no_key=True, of=("self",))
+            .select_related("graph")
+            .only("pk", "status", "graph", "graph__name", "graph__org_id")
+            .get(pk=session_id)
+        )
+        approval = (
+            ApprovalRequest.objects.select_for_update(of=("self",))
+            .select_related("node")
+            .get(pk=request_id)
+        )
+        return session, approval
+
+    @staticmethod
+    def _close(
+        approval: ApprovalRequest,
+        *,
+        status: ApprovalRequest.Status,
+        decision: Decision,
+        decided_by_user: User | None,
+        now: datetime,
+    ) -> None:
+        """Store the outcome, set the session `pending` and resume it after the commit."""
+        approval.decision = decision.model_dump(mode="json")
+        approval.status = status
+        approval.decided_by_user = decided_by_user
+        approval.decision_comment = decision.comment
+        approval.decided_at = now
+        approval.save(
+            update_fields=[
+                "decision",
+                "status",
+                "decided_by_user",
+                "decision_comment",
+                "decided_at",
+            ]
+        )
+        session_id = approval.session_id
+        Session.objects.filter(pk=session_id).update(
+            status=Session.SessionStatus.PENDING, status_updated_at=now
+        )
+        transaction.on_commit(lambda: ResumeSessionService().resume(session_id), robust=True)
 
     @staticmethod
     def _outcome(
@@ -121,7 +219,9 @@ class ApprovalDecisionService:
         return ApprovalRequest.Status.ANSWERED, answer
 
     @staticmethod
-    def _record(approval: ApprovalRequest, *, org_id: int, flow: Graph) -> None:
+    def _record(
+        approval: ApprovalRequest, *, org_id: int, flow: Graph, actor: Actor | None = None
+    ) -> None:
         # Named after its node, as the approver saw it; the node may have been deleted since.
         record_user_action(
             action=UserAction(approval.status),
@@ -132,4 +232,5 @@ class ApprovalDecisionService:
                 name=approval.node.node_name if approval.node else approval.runtime_node_name,
             ),
             parent=flow,
+            actor=actor,
         )

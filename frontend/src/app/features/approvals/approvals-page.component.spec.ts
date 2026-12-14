@@ -235,6 +235,32 @@ describe('ApprovalsPageComponent', () => {
         expect(element().textContent).toContain('Zoe Admin');
     });
 
+    it('says the request timed out when the deadline beat the decision, not who decided it', () => {
+        button('Approve')!.click();
+        fixture.detectChanges();
+
+        httpMock.expectOne(isDecide).flush(
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'already_decided',
+                        detail: 'This request is already decided.',
+                        attr: null,
+                        context: { status: 'timed_out', decided_by_display: 'Timeout' },
+                    },
+                ],
+            },
+            { status: 409, statusText: 'Conflict' }
+        );
+        fixture.detectChanges();
+        serveLists([], [{ ...OPEN_ROW, status: 'timed_out', decided_by_display: 'Timeout' }]);
+
+        expect(toastTexts().toLowerCase()).toContain('timed out');
+        expect(toastTexts()).not.toContain('decided by');
+        expect(button('Approve')).toBeUndefined();
+    });
+
     it('goes back to page 1 and reads it again once the last open row of page 2 is decided', () => {
         const pageSize = 20;
         const firstPage = Array.from({ length: pageSize }, (_, index) => ({

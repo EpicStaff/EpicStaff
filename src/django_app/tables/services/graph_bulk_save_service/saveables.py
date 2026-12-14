@@ -274,8 +274,9 @@ class HumanApprovalNodeSaveable(_SerializerSaveable):
 
     @property
     def form_route_fields(self) -> tuple[str, ...]:
+        validated_data = self._serializer.validated_data
         return HumanApprovalNode.route_fields_of_form(
-            self._serializer.validated_data["response_type"]
+            validated_data["response_type"], validated_data["timeout_enabled"]
         )
 
     def save(self):

@@ -383,6 +383,65 @@ async def test_an_answer_follows_the_answered_route_with_the_answer_in_the_outpu
     assert "told" not in variables
 
 
+async def test_the_approval_request_message_carries_only_the_message(make_service, redis_service):
+    # The deadline lives on the approval request in Django; crew knows nothing of it.
+    await _run(await make_service(Django()), _session(_refund_flow()))
+
+    (requested,) = [
+        message["message_data"]
+        for message in _messages(redis_service)
+        if message["message_data"]["message_type"] == "approval_requested"
+    ]
+    assert requested == {
+        "message": "Approve the refund of order 7?",
+        "message_type": "approval_requested",
+    }
+
+
+DECISION_TIMEOUT = {
+    "decision": "timeout",
+    "answer": None,
+    "comment": None,
+    "decided_by": {"kind": "system", "user_id": None},
+    "decided_by_display": "Timeout",
+    "decided_at": "2026-12-11T10:00:00+00:00",
+}
+
+
+def _timeout_flow(timeout: str | None) -> dict:
+    """Prepare -> Refund approval (Boolean, timeout on) -> Timeout: `timeout`."""
+    flow = _refund_flow()
+    flow["human_approval_node_list"] = [
+        {**_human_node("Pay out", None), "timeout_enabled": True, "timeout_next_node": timeout}
+    ]
+    return flow
+
+
+@pytest.mark.parametrize(
+    ("timeout", "expected_told"),
+    [
+        pytest.param("Tell the customer", "sorry", id="timeout-runs-its-route"),
+        pytest.param(None, None, id="empty-timeout-route-ends-the-flow"),
+    ],
+)
+async def test_a_timeout_follows_the_timeout_route(
+    make_service, redis_service, timeout, expected_told
+):
+    flow = _timeout_flow(timeout)
+    posted = await _paused(make_service, redis_service, flow)
+    redis_service.aupdate_session_status.reset_mock()
+
+    await _run(
+        await make_service(Django()), _session(flow, resume=_resume(posted, DECISION_TIMEOUT))
+    )
+
+    assert _statuses(redis_service)[-1]["status"] == "end"
+    variables = _final_variables(redis_service)
+    assert variables["approval"] == DECISION_TIMEOUT
+    assert variables.get("told") == expected_told
+    assert "paid" not in variables
+
+
 async def test_budget_and_remembered_outputs_survive_the_pause(
     make_service, redis_service, agent
 ):

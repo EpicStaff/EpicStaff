@@ -194,7 +194,6 @@ describe('GraphMessagesComponent', () => {
                 message('Refund approval #2 #70', {
                     message_type: 'approval_requested',
                     message: 'Approve the refund of 40 EUR?',
-                    expires_at: null,
                 } as unknown as MessageData),
                 message('Refund approval #2 #70', {
                     message_type: 'approval_decided',
@@ -306,7 +305,6 @@ describe('GraphMessagesComponent while the session waits for approval', () => {
         return message('Refund approval #2 #70', {
             message_type: 'approval_requested',
             message: text,
-            expires_at: null,
         } as unknown as MessageData);
     }
 

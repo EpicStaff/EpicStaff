@@ -121,4 +121,8 @@ class Migration(migrations.Migration):
             model_name='approvalrequest',
             constraint=models.UniqueConstraint(fields=('session', 'interrupt_id'), name='unique_approval_request_interrupt'),
         ),
+        migrations.AddIndex(
+            model_name='approvalrequest',
+            index=models.Index(condition=models.Q(('expires_at__isnull', False), ('status', 'pending')), fields=['expires_at'], name='approval_request_open_deadline'),
+        ),
     ]

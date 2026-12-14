@@ -27,6 +27,7 @@ from tables.models import Graph, HumanApprovalNode, Session, TransferJob
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.services.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.human_approval_helpers import (
     OPTIONS,
@@ -511,3 +512,76 @@ def test_approver_emails_or_options_that_are_not_strings_are_refused_as_a_bad_fi
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     assert response.json()["errors"], response.content
     assert _row_counts() == before
+
+
+# --- Timeout settings in a file are checked like a flow save --------------------------------
+
+
+@pytest.fixture
+def source_with_a_timeout_route(acme, admin_acme, member_only) -> tuple[Graph, int]:
+    """A flow with a Human approval node and a node a Timeout route in the file can point to."""
+    source, _ = flow_with_start(acme, "Refunds")
+    give_up = python_node(source, "Tell the customer it expired", 1)
+    add_human_node(org_client(admin_acme, acme), source, approver_user_ids=[member_only.id])
+    return source, give_up.id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("timeout_seconds", "message"),
+    [
+        pytest.param(None, "Set how long to wait.", id="enabled-with-null"),
+        pytest.param(59, "Wait at least 1 minute.", id="59-seconds"),
+        pytest.param(2_592_001, "Wait at most 30 days.", id="30-days-and-1-second"),
+    ],
+)
+def test_an_enabled_timeout_outside_1_minute_to_30_days_refuses_the_import_and_writes_nothing(
+    acme, source_with_a_timeout_route, importer_with_use, timeout_seconds, message
+):
+    source, give_up_id = source_with_a_timeout_route
+    send = _flow_file_with(
+        source,
+        None,
+        None,
+        {
+            "timeout_enabled": True,
+            "timeout_seconds": timeout_seconds,
+            "timeout_next_node_id": give_up_id,
+        },
+    )
+    before = _row_counts()
+
+    response = send(org_client(importer_with_use, acme))
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert message in error_text(response.json())
+    assert _row_counts() == before
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("timeout_seconds", [59, -1])
+def test_a_disabled_timeout_imports_with_no_wait_and_no_timeout_route_whatever_the_file_says(
+    acme, source_with_a_timeout_route, importer_with_use, timeout_seconds
+):
+    source, give_up_id = source_with_a_timeout_route
+    send = _flow_file_with(
+        source,
+        None,
+        None,
+        {
+            "timeout_enabled": False,
+            "timeout_seconds": timeout_seconds,
+            "timeout_next_node_id": give_up_id,
+        },
+    )
+    client = org_client(importer_with_use, acme)
+
+    response = send(client)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    imported = Graph.objects.exclude(pk=source.pk).get(name__startswith="Refunds")
+    (imported_node,) = stored_human_nodes(client, imported)
+    assert {
+        field: imported_node.get(field)
+        for field in ("timeout_enabled", "timeout_seconds", "timeout_next_node_id")
+    } == {"timeout_enabled": False, "timeout_seconds": None, "timeout_next_node_id": None}

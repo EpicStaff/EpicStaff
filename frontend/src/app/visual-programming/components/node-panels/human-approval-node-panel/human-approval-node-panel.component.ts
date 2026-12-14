@@ -17,6 +17,14 @@ import { Subscription } from 'rxjs';
 
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
 import { generatePortsForNode } from '../../../core/helpers/helpers';
+import {
+    HUMAN_APPROVAL_DEFAULT_WAIT,
+    HumanApprovalWait,
+    HumanApprovalWaitUnit,
+    isWaitInRange,
+    splitWaitSeconds,
+    waitSeconds,
+} from '../../../core/helpers/human-approval-wait.util';
 import { getHumanApprovalNodeHeight } from '../../../core/helpers/node-size.util';
 import {
     ApproverCandidate,
@@ -156,6 +164,23 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         return options.length < CHOICES_MIN ? `Add at least ${CHOICES_MIN} options.` : null;
     }
 
+    protected get isTimeoutEnabled(): boolean {
+        return this.form.get('timeout_enabled')?.value === true;
+    }
+
+    /**
+     * Like the option checks, it never blocks the panel save; the flow save refuses the wait. A typed fraction gets the
+     * hint too, but a stored wait that loads as one (90 seconds → 1.5 minutes) does not until the amount is edited.
+     */
+    protected get waitHint(): string | null {
+        if (this.isReadOnly() || !this.isTimeoutEnabled) return null;
+        const { timeout_amount: amount, timeout_unit: unit } = this.form.getRawValue();
+        const isTypedFraction = this.form.get('timeout_amount')?.dirty === true && !Number.isInteger(amount);
+        return isTypedFraction || !isWaitInRange(waitSeconds(amount, unit))
+            ? 'Wait between 1 minute and 30 days.'
+            : null;
+    }
+
     protected onSearchInput(event: Event): void {
         this.searchQuery = (event.target as HTMLInputElement).value.trim();
         this.cancelSearchTimer();
@@ -184,6 +209,8 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
 
     protected initializeForm(): FormGroup {
         const node = this.node();
+        const wait: HumanApprovalWait | null =
+            node.data.timeout_seconds != null ? splitWaitSeconds(node.data.timeout_seconds) : null;
         const form = this.fb.group({
             node_name: [node.node_name, this.createNodeNameValidators()],
             message: [node.data.message ?? '', Validators.maxLength(MESSAGE_MAX_LENGTH)],
@@ -192,11 +219,23 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
             allow_multiple_choices: [node.data.allow_multiple_choices ?? false],
             input_map: this.fb.array([]),
             output_variable_path: [node.output_variable_path || ''],
+            timeout_enabled: [node.data.timeout_enabled ?? false],
+            timeout_amount: this.fb.control<number | null>(wait?.amount ?? null),
+            timeout_unit: this.fb.nonNullable.control<HumanApprovalWaitUnit>(
+                wait?.unit ?? HUMAN_APPROVAL_DEFAULT_WAIT.unit
+            ),
         });
-        const choices = form.controls.choices;
+        const { choices, timeout_amount: timeoutAmount, timeout_unit: timeoutUnit } = form.controls;
         form.controls.response_type.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((responseType) => {
             // A Choices form starts with two empty rows to fill in.
             if (responseType === 'choices' && filledChoices(choices.value).length === 0) choices.setValue(['', '']);
+        });
+        form.controls.timeout_enabled.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((enabled) => {
+            // On with no wait yet starts at 1 hour. Off keeps the wait in the form; the node saves no wait while off.
+            if (enabled && timeoutAmount.value === null) {
+                timeoutAmount.setValue(HUMAN_APPROVAL_DEFAULT_WAIT.amount);
+                timeoutUnit.setValue(HUMAN_APPROVAL_DEFAULT_WAIT.unit);
+            }
         });
         this.initializeInputMap(form, node.input_map);
         this.pickedIds.set([...(node.data.approver_user_ids ?? [])]);
@@ -204,12 +243,16 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         return form;
     }
 
-    /** The ports follow the form; `FlowService.updateNode` drops the connections of the ports it no longer has. */
+    /**
+     * The ports follow the form and the Timeout toggle; `FlowService.updateNode` drops the connections of the ports
+     * the node no longer has.
+     */
     protected createUpdatedNode(): HumanApprovalNodeModel {
         const node = this.node();
         const value = this.form.getRawValue();
         const responseType: HumanApprovalResponseType = value.response_type ?? 'boolean';
         const isChoices = responseType === 'choices';
+        const timeoutEnabled = value.timeout_enabled === true;
         const data: HumanApprovalNodeData = {
             ...node.data,
             message: value.message ?? '',
@@ -218,6 +261,8 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
             response_type: responseType,
             choices: isChoices ? filledChoices(value.choices ?? []) : [],
             allow_multiple_choices: isChoices && value.allow_multiple_choices === true,
+            timeout_enabled: timeoutEnabled,
+            timeout_seconds: timeoutEnabled ? waitSeconds(value.timeout_amount, value.timeout_unit) : null,
         };
         return {
             ...node,

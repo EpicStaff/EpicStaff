@@ -190,12 +190,17 @@ export class ApprovalsPageComponent implements OnInit {
             this.toast.error(extractServerMessage(error) ?? `Couldn't save the decision. ${httpFailureReason(error)}`);
             return;
         }
-        const decidedBy = extractErrorContext(error)?.['decided_by_display'];
-        this.toast.warning(
-            typeof decidedBy === 'string' && decidedBy
-                ? `Already decided by ${decidedBy}`
-                : (extractServerMessage(error) ?? 'Already decided')
-        );
+        const context = extractErrorContext(error);
+        if (context?.['status'] === 'timed_out') {
+            this.toast.warning('This request timed out.');
+        } else {
+            const decidedBy = context?.['decided_by_display'];
+            this.toast.warning(
+                typeof decidedBy === 'string' && decidedBy
+                    ? `Already decided by ${decidedBy}`
+                    : (extractServerMessage(error) ?? 'Already decided')
+            );
+        }
         this.removeRow(requestId);
     }
 

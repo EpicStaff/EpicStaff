@@ -10,6 +10,8 @@ MAX_APPROVERS = 20
 MIN_CHOICES = 2
 MAX_CHOICES = 20
 CHOICE_MAX_LENGTH = 200
+MIN_TIMEOUT_SECONDS = 60
+MAX_TIMEOUT_SECONDS = 30 * 24 * 60 * 60
 
 INLINE_SUBFLOW_REFUSAL_CODE = "human_node_in_inline_subflow"
 INLINE_SUBFLOW_REFUSAL_MESSAGE = "A Human approval node cannot run inside an inline subflow."
@@ -29,12 +31,15 @@ class HumanApprovalNodeValidator:
         message: str,
         approver_user_ids: list[int],
         choices: list[str] | None,
+        timeout_enabled: bool,
+        timeout_seconds: int | None,
         routes: dict[str, int | None],
     ) -> list[int]:
         """Return the approver ids without repeats, in the order given.
 
         Args:
             choices: The options of a Choices form; None for the other forms.
+            timeout_seconds: The wait; checked only when `timeout_enabled`.
             routes: Each route field of the node's form and the node id it holds.
 
         Raises:
@@ -77,6 +82,11 @@ class HumanApprovalNodeValidator:
             if choice_error is not None:
                 errors["choices"] = [choice_error]
 
+        if timeout_enabled:
+            timeout_error = self.timeout_error(timeout_seconds)
+            if timeout_error is not None:
+                errors["timeout_seconds"] = [timeout_error]
+
         for field_name, node_id in routes.items():
             if node_id is not None and not self._is_node_of_graph(node_id, graph):
                 errors[field_name] = [other_graph_error(node_id)]
@@ -97,6 +107,17 @@ class HumanApprovalNodeValidator:
             )
         if len({choice.casefold() for choice in choices}) < len(choices):
             return ErrorDetail("Options must be different.", code="duplicate")
+        return None
+
+    @staticmethod
+    def timeout_error(timeout_seconds: int | None) -> ErrorDetail | None:
+        """The problem with the wait of a timeout that is on, or None; import checks it too."""
+        if timeout_seconds is None:
+            return ErrorDetail("Set how long to wait.", code="required")
+        if timeout_seconds < MIN_TIMEOUT_SECONDS:
+            return ErrorDetail("Wait at least 1 minute.", code="min_value")
+        if timeout_seconds > MAX_TIMEOUT_SECONDS:
+            return ErrorDetail("Wait at most 30 days.", code="max_value")
         return None
 
     @staticmethod

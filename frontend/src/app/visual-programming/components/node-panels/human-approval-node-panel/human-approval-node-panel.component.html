@@ -192,6 +192,60 @@
                     [readonly]="isReadOnly()"
                 ></app-custom-input>
             </app-diff-field-mark>
+
+            <app-diff-field-mark [diffField]="'timeout_enabled'">
+                <app-toggle-switch
+                    label="Timeout"
+                    tooltipText="Stop waiting after a set time and continue through the Timeout output."
+                    icon="help-circle"
+                    inputTestId="timeout-enabled"
+                    formControlName="timeout_enabled"
+                />
+            </app-diff-field-mark>
+
+            @if (isTimeoutEnabled) {
+                <app-diff-field-mark [diffField]="'timeout_seconds'">
+                    <div class="wait-for">
+                        <app-tooltip
+                            label="Wait for"
+                            tooltipText="How long approvers have to answer, from 1 minute to 30 days."
+                            icon="help-circle"
+                        />
+                        <div class="wait-for__row">
+                            <input
+                                type="number"
+                                class="wait-for__amount text-body"
+                                data-testid="timeout-amount"
+                                aria-label="Wait for"
+                                min="1"
+                                step="1"
+                                formControlName="timeout_amount"
+                                [attr.aria-describedby]="waitHint ? 'timeout-wait-hint' : null"
+                                [attr.aria-invalid]="waitHint ? true : null"
+                            />
+                            <select
+                                class="wait-for__unit text-body"
+                                data-testid="timeout-unit"
+                                aria-label="Wait unit"
+                                formControlName="timeout_unit"
+                            >
+                                <!-- Static options: they exist before the control writes the loaded unit. -->
+                                <option value="minutes">minutes</option>
+                                <option value="hours">hours</option>
+                                <option value="days">days</option>
+                            </select>
+                        </div>
+                        @if (waitHint) {
+                            <p
+                                id="timeout-wait-hint"
+                                class="text-body-small wait-for__hint"
+                            >
+                                {{ waitHint }}
+                            </p>
+                        }
+                    </div>
+                </app-diff-field-mark>
+            }
         </form>
     </div>
 </div>

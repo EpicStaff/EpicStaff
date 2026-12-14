@@ -9,7 +9,10 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ConfigService } from '../../../../services/config';
 import { FlowModel } from '../../../core/models/flow.model';
 import { NodeModel } from '../../../core/models/node.model';
+import { CustomPortId } from '../../../core/models/port.model';
 import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview.token';
+import { FlowService } from '../../../services/flow.service';
+import { createFlowConnection } from '../../../utils/connection.factory';
 import { MapKeyChange } from '../../../utils/diff';
 import { mapGraphDtoToFlowModel } from '../../../utils/load/map-graph-dto-to-flow-model';
 import { getNodeDiff } from '../../../utils/save/diff';
@@ -26,8 +29,38 @@ const CANDIDATES = [
     { id: 9, name: 'Liam Lee', email: 'liam@example.com' },
 ];
 
-/** A stored Human approval node, loaded the way the editor loads it; no approvers unless given. */
-function loadedHumanNode(listed: typeof CANDIDATES = []): NodeModel {
+/** A second Human approval node, only there to be a route's target. */
+const TARGET_ID = 104;
+
+type HumanNodeFields = Partial<Record<'timeout_enabled' | 'timeout_seconds', unknown>>;
+
+function humanNodeDto(id: number, name: string, listed: typeof CANDIDATES, fields: HumanNodeFields = {}) {
+    return {
+        ...LIVE_AUTHORSHIP,
+        id,
+        uuid: `00000000-0000-4000-8000-000000000${id}`,
+        graph: FLOW_ID,
+        node_number: id - HUMAN_ID + 1,
+        node_name: name,
+        created_at: '2026-01-01T00:00:00Z',
+        metadata: {},
+        input_map: {},
+        output_variable_path: 'variables.approval',
+        message: 'Approve the refund?',
+        approver_user_ids: listed.map((member) => member.id),
+        // Read-only, from the graph GET: the listed members' names for any reader of the flow.
+        approvers: listed,
+        timeout_enabled: false,
+        timeout_seconds: null,
+        approved_next_node_id: null,
+        rejected_next_node_id: null,
+        timeout_next_node_id: null,
+        ...fields,
+    };
+}
+
+/** The flow as the editor loads it: the Human approval node under test and the route target. */
+function loadedFlow(listed: typeof CANDIDATES = [], fields: HumanNodeFields = {}): FlowModel {
     const graph = {
         id: FLOW_ID,
         uuid: 'graph-uuid',
@@ -36,30 +69,16 @@ function loadedHumanNode(listed: typeof CANDIDATES = []): NodeModel {
         save_version: 1,
         edge_list: [],
         human_approval_node_list: [
-            {
-                ...LIVE_AUTHORSHIP,
-                id: HUMAN_ID,
-                uuid: '00000000-0000-4000-8000-000000000103',
-                graph: FLOW_ID,
-                node_number: 1,
-                node_name: 'Refund approval',
-                created_at: '2026-01-01T00:00:00Z',
-                metadata: {},
-                input_map: {},
-                output_variable_path: 'variables.approval',
-                message: 'Approve the refund?',
-                approver_user_ids: listed.map((member) => member.id),
-                // Read-only, from the graph GET: the listed members' names for any reader of the flow.
-                approvers: listed,
-                timeout_enabled: false,
-                timeout_seconds: null,
-                approved_next_node_id: null,
-                rejected_next_node_id: null,
-                timeout_next_node_id: null,
-            },
+            humanNodeDto(HUMAN_ID, 'Refund approval', listed, fields),
+            humanNodeDto(TARGET_ID, 'Ask the manager', [CANDIDATES[1]]),
         ],
     } as unknown as GraphDto;
-    return mapGraphDtoToFlowModel(graph).nodes.find((node) => node.backendId === HUMAN_ID)!;
+    return mapGraphDtoToFlowModel(graph);
+}
+
+/** A stored Human approval node, loaded the way the editor loads it; no approvers unless given. */
+function loadedHumanNode(listed: typeof CANDIDATES = [], fields: HumanNodeFields = {}): NodeModel {
+    return loadedFlow(listed, fields).nodes.find((node) => node.backendId === HUMAN_ID)!;
 }
 
 // Stands in for the input map, whose own dependencies (sessions, code runs) are not under test here.
@@ -323,5 +342,111 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         expect(saved, 'saved node').not.toBeNull();
         expect(saved!.data).toEqual(expect.objectContaining({ response_type: 'choices', choices: ['Refund in full'] }));
         expect(fixture.nativeElement.textContent as string).toContain('at least 2 options');
+    });
+
+    const TIMEOUT_ROLE = 'human-approval-timeout';
+
+    function timeoutToggle(): HTMLInputElement {
+        const toggle = fixture.nativeElement.querySelector(
+            '[data-testid="timeout-enabled"]'
+        ) as HTMLInputElement | null;
+        expect(toggle, 'Timeout toggle').not.toBeNull();
+        return toggle!;
+    }
+
+    function outputRoles(node: NodeModel): string[] {
+        return (node.ports ?? []).filter((port) => port.port_type === 'output').map((port) => port.role);
+    }
+
+    /** The node's entry in the flow save, built from the canvas as the editor builds it. */
+    function savedHumanNode(previous: FlowModel, current: FlowModel): Record<string, unknown> {
+        const payload = buildBulkSavePayload(
+            FLOW_ID,
+            getNodeDiff(previous, current),
+            { toCreate: [], toDelete: [], toUpdate: [] },
+            current,
+            new Map(),
+            1
+        );
+        const entries = payload['human_approval_node_list'] as Record<string, unknown>[];
+        return entries.find((entry) => entry['id'] === HUMAN_ID)!;
+    }
+
+    it('adds the Timeout output when the timeout is on, and drops it, its connection and its settings when off', () => {
+        const loaded = loadedFlow([CANDIDATES[0]]);
+        const human = loaded.nodes.find((node) => node.backendId === HUMAN_ID)!;
+        const target = loaded.nodes.find((node) => node.backendId === TARGET_ID)!;
+        const panel = open(human);
+        // The panel shell hands each saved node to the flow, as here.
+        const flowService = TestBed.inject(FlowService);
+        flowService.setFlow(loaded);
+
+        timeoutToggle().click();
+        fixture.detectChanges();
+        const turnedOn = panel.onSave()!;
+        flowService.updateNode(turnedOn);
+
+        expect(outputRoles(turnedOn)).toContain(TIMEOUT_ROLE);
+        // Turning the timeout on starts with a 1 hour wait.
+        expect(turnedOn.data).toEqual(expect.objectContaining({ timeout_enabled: true, timeout_seconds: 3600 }));
+        flowService.addConnection(
+            createFlowConnection(
+                human.id,
+                target.id,
+                `${human.id}_${TIMEOUT_ROLE}` as CustomPortId,
+                `${target.id}_human-approval-in` as CustomPortId
+            )
+        );
+        expect(savedHumanNode(loaded, flowService.getFlowState())['timeout_next_node_id']).toBe(TARGET_ID);
+        // As if the flow was saved now: turning the timeout off is a change from this state.
+        const savedWithTimeout = flowService.getFlowState();
+
+        timeoutToggle().click();
+        fixture.detectChanges();
+        const turnedOff = panel.onSave()!;
+        flowService.updateNode(turnedOff);
+
+        expect(outputRoles(turnedOff)).not.toContain(TIMEOUT_ROLE);
+        expect(
+            flowService.connections().filter((connection) => connection.sourcePortId === `${human.id}_${TIMEOUT_ROLE}`)
+        ).toEqual([]);
+        expect(savedHumanNode(savedWithTimeout, flowService.getFlowState())).toEqual(
+            expect.objectContaining({ timeout_enabled: false, timeout_seconds: null, timeout_next_node_id: null })
+        );
+    });
+
+    function waitFor(): { amount: HTMLInputElement; unit: HTMLSelectElement } {
+        const amount = fixture.nativeElement.querySelector('[data-testid="timeout-amount"]') as HTMLInputElement | null;
+        const unit = fixture.nativeElement.querySelector('[data-testid="timeout-unit"]') as HTMLSelectElement | null;
+        expect(amount, 'Wait for amount').not.toBeNull();
+        expect(unit, 'Wait for unit').not.toBeNull();
+        return { amount: amount!, unit: unit! };
+    }
+
+    it.each([
+        // The largest unit that divides the wait exactly.
+        [5400, '90', 'minutes'],
+        [7200, '2', 'hours'],
+        [259200, '3', 'days'],
+    ])('shows a stored wait of %i s as %s %s', (seconds, amount, unit) => {
+        open(loadedHumanNode([CANDIDATES[0]], { timeout_enabled: true, timeout_seconds: seconds }));
+
+        const shown = waitFor();
+        expect([shown.amount.value, shown.unit.value]).toEqual([amount, unit]);
+    });
+
+    it('saves a wait of 3 days as 259200 seconds', () => {
+        const panel = open(loadedHumanNode([CANDIDATES[0]], { timeout_enabled: true, timeout_seconds: 3600 }));
+        const { amount, unit } = waitFor();
+
+        unit.value = 'days';
+        unit.dispatchEvent(new Event('change'));
+        amount.value = '3';
+        amount.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+
+        expect(panel.onSave()!.data).toEqual(
+            expect.objectContaining({ timeout_enabled: true, timeout_seconds: 259200 })
+        );
     });
 });

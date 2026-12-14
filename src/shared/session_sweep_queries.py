@@ -43,3 +43,15 @@ WHERE paused_session.status = 'pending'
   )
 ORDER BY approval.id
 """
+
+# Open requests past their deadline. A request stays here until django_app times it out, so
+# it is found again on every sweep; django_app's consumer ignores the repeats. Keep the WHERE
+# in step with the partial index `approval_request_open_deadline`, or Postgres cannot use it.
+EXPIRED_REQUESTS_SQL = """
+SELECT id
+FROM tables_approvalrequest
+WHERE status = 'pending'
+  AND expires_at IS NOT NULL
+  AND expires_at <= now()
+ORDER BY id
+"""

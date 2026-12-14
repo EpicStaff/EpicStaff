@@ -1,5 +1,6 @@
 import { formatClockDuration } from '@shared/utils';
 
+import { formatWaitSeconds } from '../../core/helpers/human-approval-wait.util';
 import { hasNoStorageAccess, STORAGE_GRANT_KINDS, STORAGE_GRANT_LABELS } from '../../core/helpers/storage-grants.util';
 import { HUMAN_APPROVAL_FORM_LABELS, HumanApprovalResponseType } from '../../core/models/human-approval-node.model';
 import { StorageGrants } from '../../core/models/storage-grants.model';
@@ -47,6 +48,11 @@ function storageGrantsText(value: unknown): string {
 /** A Human approval form as its panel select names it: `choices` → `Choices`. */
 function humanApprovalFormLabel(value: unknown): string {
     return HUMAN_APPROVAL_FORM_LABELS[value as HumanApprovalResponseType] ?? String(value);
+}
+
+/** A Human approval wait as the panel shows it: `5400` → `90 minutes`. */
+function humanApprovalWaitLabel(value: unknown): string {
+    return typeof value === 'number' ? formatWaitSeconds(value) : String(value);
 }
 
 export const FIELD_DISPLAY = {
@@ -109,6 +115,8 @@ export const FIELD_DISPLAY = {
     response_type: { label: 'Form', format: humanApprovalFormLabel },
     choices: { label: 'Options' },
     allow_multiple_choices: { label: 'Allow several answers' },
+    timeout_enabled: { label: 'Timeout' },
+    timeout_seconds: { label: 'Wait for', format: humanApprovalWaitLabel },
     condition_groups: { label: 'Condition groups' },
     'condition_groups[]': { label: 'Condition group' },
     'condition_groups[].position': { label: 'Condition group position' },

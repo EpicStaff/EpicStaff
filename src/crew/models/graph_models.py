@@ -112,11 +112,12 @@ class ErrorMessageData:
 
 @dataclass
 class ApprovalRequestedMessageData:
-    """A Human approval node paused the session; `message` is what the approvers see."""
+    """A Human approval node paused the session; `message` is what the approvers see.
+
+    The deadline is not part of it: it lives on the approval request in Django.
+    """
 
     message: str
-    # Set by the Timeout part of the node; None while the request has no deadline.
-    expires_at: str | None = None
     message_type: str = "approval_requested"
 
 

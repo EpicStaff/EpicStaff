@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
@@ -81,6 +83,7 @@ class SessionPauseService:
                     "interrupt_id": pause.interrupt_id,
                 },
             )
+            now = timezone.now()
             request = ApprovalRequest.objects.create(
                 session=session,
                 interrupt_id=pause.interrupt_id,
@@ -92,10 +95,16 @@ class SessionPauseService:
                 response_type=node.response_type,
                 choices=node.choices,
                 allow_multiple_choices=node.allow_multiple_choices,
+                created_at=now,
+                expires_at=(
+                    now + timedelta(seconds=node.timeout_seconds)
+                    if node.timeout_enabled and node.timeout_seconds
+                    else None
+                ),
             )
             ApprovalRecipient.objects.bulk_create(self._recipients(session, request, node))
             Session.objects.filter(pk=session.pk).update(
-                status=Session.SessionStatus.WAIT_FOR_USER, status_updated_at=timezone.now()
+                status=Session.SessionStatus.WAIT_FOR_USER, status_updated_at=now
             )
             account_ids = list(
                 TemporaryStorageAccount.objects.filter(session_id=session.pk).values_list(

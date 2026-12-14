@@ -109,6 +109,15 @@ class ApprovalRequest(models.Model):
                 fields=["session", "interrupt_id"], name="unique_approval_request_interrupt"
             ),
         ]
+        indexes = [
+            # For the expiry sweep: the condition matches EXPIRED_REQUESTS_SQL in
+            # shared/session_sweep_queries.py, so Postgres can use it there.
+            models.Index(
+                fields=["expires_at"],
+                name="approval_request_open_deadline",
+                condition=models.Q(status="pending", expires_at__isnull=False),
+            ),
+        ]
 
 
 class ApprovalRecipient(models.Model):

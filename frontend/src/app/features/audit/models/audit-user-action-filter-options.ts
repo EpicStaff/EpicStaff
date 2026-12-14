@@ -25,6 +25,7 @@ export const USER_ACTION_OPTIONS: AuditEnumOption[] = [
     { value: 'approved', label: 'Approved' },
     { value: 'rejected', label: 'Rejected' },
     { value: 'answered', label: 'Answered' },
+    { value: 'timed_out', label: 'Timed out' },
     { value: 'import_entity', label: 'Import entity' },
 ];
 

@@ -1,5 +1,7 @@
 """Contract of the internal endpoint crew calls when a session reaches a Human approval node."""
 
+from datetime import timedelta
+
 import pytest
 from rest_framework import status
 
@@ -208,6 +210,36 @@ def test_an_open_request_keeps_the_form_the_node_had_at_the_pause(
         OPTIONS,
         True,
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("timeout_fields", "expected_wait"),
+    [
+        pytest.param(
+            {"timeout_enabled": True, "timeout_seconds": 3600},
+            timedelta(hours=1),
+            id="timeout-on-sets-the-deadline",
+        ),
+        pytest.param({"timeout_enabled": False}, None, id="timeout-off-sets-none"),
+    ],
+)
+def test_a_pause_sets_the_deadline_only_when_the_timeout_is_on(
+    system_client, acme, admin_acme, member_only, redis_client_mock, timeout_fields, expected_wait
+):
+    graph, _ = flow_with_start(acme, "Refunds")
+    node = add_human_node(
+        org_client(admin_acme, acme), graph, approver_user_ids=[member_only.id], **timeout_fields
+    )
+    session = running_session(graph)
+
+    assert pause(system_client, session.id, node["id"]).status_code == status.HTTP_201_CREATED
+
+    (request,) = _approval_requests(session)
+    if expected_wait is None:
+        assert request.expires_at is None
+    else:
+        assert request.expires_at == request.created_at + expected_wait
 
 
 @pytest.fixture

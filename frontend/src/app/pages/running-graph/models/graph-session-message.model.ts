@@ -295,7 +295,6 @@ export interface KeyValueMessageData {
 /** A Human approval node paused the session; `message` is what the approvers see. */
 export interface ApprovalRequestedMessageData {
     message: string;
-    expires_at: string | null;
     message_type: MessageType.APPROVAL_REQUESTED;
 }
 

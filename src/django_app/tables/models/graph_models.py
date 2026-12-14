@@ -560,9 +560,10 @@ class HumanApprovalNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDelet
     timeout_next_node_id = models.BigIntegerField(null=True, default=None)
 
     @classmethod
-    def route_fields_of_form(cls, response_type: str) -> tuple[str, ...]:
-        """The route fields a node of this form follows; Timeout belongs to every form."""
-        return (*cls._OUTCOME_ROUTE_FIELDS_BY_FORM[response_type], "timeout_next_node_id")
+    def route_fields_of_form(cls, response_type: str, timeout_enabled: bool) -> tuple[str, ...]:
+        """The route fields a node of this form follows; any form has Timeout while it is on."""
+        outcome_routes = cls._OUTCOME_ROUTE_FIELDS_BY_FORM[response_type]
+        return (*outcome_routes, "timeout_next_node_id") if timeout_enabled else outcome_routes
 
     class Meta:
         default_manager_name = "objects"

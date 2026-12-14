@@ -318,6 +318,98 @@ def test_options_are_stored_without_surrounding_spaces(editor, flow, member_only
     assert node["choices"] == ["Refund", "Store credit"]
 
 
+# --- Timeout --------------------------------------------------------------------------------
+
+TIMEOUT_FIELDS = ("timeout_enabled", "timeout_seconds", "timeout_next_node_id")
+
+
+def _timeout_settings(node: dict) -> dict:
+    return {field: node.get(field) for field in TIMEOUT_FIELDS}
+
+
+@pytest.mark.parametrize(
+    ("sent_enabled", "sent_seconds", "expected_seconds", "expected_route_kept"),
+    [
+        pytest.param(True, 3600, 3600, True, id="enabled-keeps-the-wait-and-the-timeout-route"),
+        # Like other forms' settings, a disabled timeout's values are dropped, not refused,
+        # even when the wait sent would be refused for an enabled timeout.
+        pytest.param(False, 59, None, False, id="disabled-drops-a-too-short-wait-and-the-route"),
+        pytest.param(False, -1, None, False, id="disabled-drops-a-negative-wait-and-the-route"),
+    ],
+)
+@pytest.mark.django_db
+def test_timeout_settings_come_back_from_the_graph(
+    editor, flow, member_only, sent_enabled, sent_seconds, expected_seconds, expected_route_kept
+):
+    give_up = python_node(flow, "Tell the customer it expired", 1)
+
+    response = save_flow(
+        editor,
+        flow,
+        human_approval_node_list=[
+            human_node_payload(
+                flow,
+                approver_user_ids=[member_only.id],
+                timeout_enabled=sent_enabled,
+                timeout_seconds=sent_seconds,
+                timeout_next_node_id=give_up.id,
+            )
+        ],
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (node,) = stored_human_nodes(editor, flow)
+    assert _timeout_settings(node) == {
+        "timeout_enabled": sent_enabled,
+        "timeout_seconds": expected_seconds,
+        "timeout_next_node_id": give_up.id if expected_route_kept else None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("timeout_fields", "code", "message"),
+    [
+        pytest.param({}, "required", "Set how long to wait.", id="enabled-without-seconds"),
+        pytest.param(
+            {"timeout_seconds": None}, "required", "Set how long to wait.", id="enabled-with-null"
+        ),
+        pytest.param(
+            {"timeout_seconds": 59}, "min_value", "Wait at least 1 minute.", id="59-seconds"
+        ),
+        pytest.param(
+            {"timeout_seconds": 2_592_001},
+            "max_value",
+            "Wait at most 30 days.",
+            id="30-days-and-1-second",
+        ),
+    ],
+)
+@pytest.mark.django_db
+def test_an_enabled_timeout_outside_1_minute_to_30_days_refuses_the_save(
+    editor, flow, member_only, timeout_fields, code, message
+):
+    flow.refresh_from_db()
+    save_version_before = flow.save_version
+
+    response = save_flow(
+        editor,
+        flow,
+        human_approval_node_list=[
+            human_node_payload(
+                flow, approver_user_ids=[member_only.id], timeout_enabled=True, **timeout_fields
+            )
+        ],
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert [
+        (item["attr"], item["code"], item["detail"]) for item in response.data["errors"]
+    ] == [("human_approval_node_list.0.timeout_seconds", code, message)]
+    flow.refresh_from_db()
+    assert flow.save_version == save_version_before
+    assert stored_human_nodes(editor, flow) == []
+
+
 @pytest.mark.django_db
 def test_duplicate_approver_ids_are_stored_once(editor, flow, member_only, admin_acme):
     response = save_flow(
