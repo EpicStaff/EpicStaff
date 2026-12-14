@@ -3,11 +3,21 @@ import { ComponentPortal } from '@angular/cdk/portal';
 import { DestroyRef, inject, signal, ViewContainerRef } from '@angular/core';
 
 import { isPathUnder } from '../../core/helpers/variable-path.util';
-import { PickerItem, VarPickerFlatComponent } from './var-picker-flat.component';
+import { CreateProposal, PickerItem, VarPickerFlatComponent } from './var-picker-flat.component';
 
 const VARIABLES_PREFIX = 'variables.';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** What `insert` tells the picker to do next. `void` and `undefined` both mean "close the picker". */
+export interface InsertResult {
+    /**
+     * Keep the picker open after the write and re-filter it to the input's new value: for a
+     * picked container (object or array) the host appends a trailing `.` to the written path so
+     * the user can descend into its children.
+     */
+    keepOpen?: boolean;
+}
 
 /**
  * The rows a picker serves, each with an input that holds a `variables.` path: a value input, or a
@@ -16,13 +26,68 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 export interface VariablePathPickerRows {
     /** What the picker offers a row, e.g. the flow's variables minus those other rows use. */
     itemsFor(rowIndex: number): PickerItem[];
-    /** Puts a picked path into the row's value; `input` is the row input the list is open under. */
-    insert(rowIndex: number, path: string, input: HTMLInputElement): void;
+    /**
+     * Puts a picked path into the row's value; `input` is the row input the list is open under.
+     * Returns `{ keepOpen: true }` when the row wants the picker to stay open and refresh (e.g.
+     * after picking a container, the value becomes `…parent.` so children can be descended into).
+     */
+    insert(rowIndex: number, path: string, input: HTMLInputElement): InsertResult | void;
     /**
      * The variable path in a typed value, e.g. without a `|default`, or the placeholder at the
      * input's caret. The whole value if left out.
      */
     pathOf?(value: string, input: HTMLInputElement): string;
+    /**
+     * Opt-in: what the empty-state `＋ Create "<label>"` button should offer for the current query
+     * (the text after `variables.` typed in the input). Return null to hide the button, e.g. on an
+     * empty or invalid path. When defined together with `create`, the host must be able to actually
+     * write the path — otherwise leave both undefined.
+     */
+    proposeCreate?(rowIndex: number, query: string): CreateProposal | null;
+    /** Writes the path the user accepted from the empty-state Create button; the picker then closes. */
+    create?(rowIndex: number, segments: string[]): void;
+}
+
+/**
+ * Splits `variables.foo.bar[0].baz` into `['foo', 'bar', '0', 'baz']` (the leading `variables`
+ * prefix is dropped). Keys separate on `.`, array indices come from `[n]`. Any token that is not
+ * a key or `[n]` is ignored — well-formed picker paths never hit that path, but it keeps bad
+ * input from blowing up. Empty for `'variables'` and `'variables.'`.
+ */
+export function variablePathToSegments(path: string): string[] {
+    if (!path.startsWith(VARIABLES_PREFIX) && path !== 'variables') return [];
+    const rest = path === 'variables' ? '' : path.slice(VARIABLES_PREFIX.length);
+    if (!rest) return [];
+    const segments: string[] = [];
+    const tokenPattern = /([^.[\]]+)|\[(\d+)\]/g;
+    let match: RegExpExecArray | null;
+    while ((match = tokenPattern.exec(rest)) !== null) {
+        segments.push(match[1] ?? match[2]);
+    }
+    return segments;
+}
+
+/**
+ * Whether the value at `variables.<segments…>` in the start node's state is a container — a
+ * non-null object or an array, including empty `{}` and `[]`. Used by the picker's "pick"
+ * handler to decide whether to append a trailing `.` and keep the overlay open so the user can
+ * descend into children. Returns false when the path does not exist in state.
+ */
+export function isContainerAtPath(state: Record<string, unknown>, segments: string[]): boolean {
+    let current: unknown = state['variables'];
+    for (const segment of segments) {
+        if (Array.isArray(current)) {
+            const index = Number(segment);
+            if (!Number.isInteger(index) || index < 0 || index >= current.length) return false;
+            current = current[index];
+        } else if (isRecord(current) && !Array.isArray(current)) {
+            if (!Object.prototype.hasOwnProperty.call(current, segment)) return false;
+            current = (current as Record<string, unknown>)[segment];
+        } else {
+            return false;
+        }
+    }
+    return current !== null && typeof current === 'object';
 }
 
 /**
@@ -113,6 +178,19 @@ export class VariablePathPicker {
 
     constructor(private readonly rows: VariablePathPickerRows) {
         inject(DestroyRef).onDestroy(() => this.close());
+    }
+
+    /**
+     * Rebuilds the picker's visible items from the host's `itemsFor(rowIndex)`. Called after
+     * a new variable has been added so the fresh path appears without closing the popover.
+     */
+    public refreshItems(): void {
+        const rowIndex = this.openRowIndex();
+        if (rowIndex === null || this.picker === null || this.anchor === null) return;
+        const currentPath = this.pathOf(this.anchor);
+        const query = currentPath.startsWith(VARIABLES_PREFIX) ? currentPath.slice(VARIABLES_PREFIX.length) : '';
+        this.picker.createProposal = this.rows.proposeCreate ? this.rows.proposeCreate(rowIndex, query) : null;
+        this.picker.setItems(this.rows.itemsFor(rowIndex), query);
     }
 
     public isOpenFor(rowIndex: number): boolean {
@@ -208,11 +286,23 @@ export class VariablePathPicker {
             return;
         }
         this.open(rowIndex, input);
-        this.picker?.setFilter(query, byEdit);
+        if (this.picker) {
+            this.picker.createProposal = this.rows.proposeCreate ? this.rows.proposeCreate(rowIndex, query) : null;
+            this.picker.setFilter(query, byEdit);
+        }
     }
 
     private pick(rowIndex: number, path: string): void {
-        if (this.anchor !== null) this.rows.insert(rowIndex, path, this.anchor);
+        if (this.anchor === null) {
+            this.close();
+            return;
+        }
+        const result = this.rows.insert(rowIndex, path, this.anchor);
+        if (result && result.keepOpen) {
+            // The host also updated anchor.value so pathOf/refreshItems see the new path.
+            this.refreshItems();
+            return;
+        }
         this.close();
     }
 
@@ -255,10 +345,14 @@ export class VariablePathPicker {
         this.picker = picker;
         const currentPath = this.pathOf(anchor);
         const query = currentPath.startsWith(VARIABLES_PREFIX) ? currentPath.slice(VARIABLES_PREFIX.length) : '';
+        picker.createProposal = this.rows.proposeCreate ? this.rows.proposeCreate(rowIndex, query) : null;
         picker.setItems(this.rows.itemsFor(rowIndex), query);
 
         this.subscriptions = [
             picker.pathSelected.subscribe((path: string) => this.pick(rowIndex, path)),
+            picker.createRequested.subscribe((segments: string[]) => {
+                this.rows.create?.(rowIndex, segments);
+            }),
             overlayRef.outsidePointerEvents().subscribe((pointerEvent: MouseEvent) => {
                 const target = pointerEvent.target as Node | null;
                 if (this.anchor && target && (target === this.anchor || this.anchor.contains(target))) {

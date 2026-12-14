@@ -45,12 +45,16 @@ import { SidePanelService } from '../../services/side-panel.service';
 import { MapKeyChange } from '../../utils/diff';
 import { DiffFieldMarkComponent } from '../diff-field-mark/diff-field-mark.component';
 import { DiffTooltipSide, sideAwayFrom } from '../diff-field-mark/diff-mark-tooltip.component';
+import { canCreateVariableAtPath } from './create-variable.validator';
 import { InputMapRow, isUnfinishedInputMapRow } from './input-map-rows';
-import { PickerItem } from './var-picker-flat.component';
+import { CreateProposal, PickerItem } from './var-picker-flat.component';
 import {
     buildVariablePickerItems,
+    InsertResult,
+    isContainerAtPath,
     isPlainEnter,
     VariablePathPicker,
+    variablePathToSegments,
     variablesDisplayToFormValue,
     variablesFormValueToDisplay,
     withoutUsedPaths,
@@ -160,15 +164,41 @@ export class InputMapComponent implements OnInit, OnChanges {
     });
     protected readonly variablePicker = new VariablePathPicker({
         itemsFor: (rowIndex) => withoutUsedPaths(this.pickerItems(), this.usedVariablePaths(rowIndex)),
-        insert: (rowIndex, path) => {
+        insert: (rowIndex, path, input): InsertResult | void => {
+            const state = this.flowService.startNodeInitialState();
+            const segments = variablePathToSegments(path);
+            const isContainer = !!state && segments.length > 0 && isContainerAtPath(state, segments);
+            const nextPath = isContainer ? path + '.' : path;
             const valueCtrl = this.pairs.at(rowIndex).get('value');
-            valueCtrl?.setValue(path);
+            valueCtrl?.setValue(nextPath);
             valueCtrl?.markAsDirty();
+            if (isContainer) {
+                input.value = variablesFormValueToDisplay(nextPath);
+                return { keepOpen: true };
+            }
         },
         pathOf: (displayValue: string) => {
             if (!displayValue) return 'variables.';
             if (displayValue.startsWith('.')) return 'variables' + displayValue;
             return 'variables.' + displayValue;
+        },
+        proposeCreate: (_rowIndex, query): CreateProposal | null => {
+            const trimmed = query.trim();
+            if (trimmed === '' || trimmed.endsWith('.')) return null;
+            const segments = trimmed.split('.');
+            const state = this.flowService.startNodeInitialState() ?? {};
+            if (!canCreateVariableAtPath(segments, state)) return null;
+            return { segments, label: trimmed };
+        },
+        create: (rowIndex, segments): void => {
+            const result = this.flowService.addVariableAtPath(segments, null);
+            if (!result.ok) return;
+            const fullPath = 'variables.' + segments.join('.');
+            const valueCtrl = this.pairs.at(rowIndex).get('value');
+            valueCtrl?.setValue(fullPath);
+            valueCtrl?.markAsDirty();
+            this.sidePanelService.triggerAutosave();
+            this.variablePicker.close();
         },
     });
 

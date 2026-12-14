@@ -25,6 +25,15 @@ export interface PickerItem {
     disabled?: boolean;
 }
 
+/**
+ * The "Create <path>" affordance shown in the empty state. `segments` are what to write under
+ * `variables.`, `label` is what the button quotes (the text the user typed after `variables.`).
+ */
+export interface CreateProposal {
+    segments: string[];
+    label: string;
+}
+
 let nextPickerId = 0;
 
 @Component({
@@ -67,7 +76,34 @@ let nextPickerId = 0;
                         </button>
                     }
                 } @else {
-                    <div class="vpf-empty">No matching variables</div>
+                    <!-- Empty-state line sits above the Create row; its divider is the row's border-top. -->
+                    <div
+                        class="vpf-empty-text vpf-empty-text--standalone"
+                        (mousedown)="onEmptyMousedown($event)"
+                    >
+                        No matching variables
+                    </div>
+                }
+                <!--
+                    Rendered whenever the exact typed path does not already exist as a variable and
+                    the validator accepts it (host's proposeCreate returns non-null). Sits below the
+                    filtered matches with a 1 px divider, so the button is reachable even when the
+                    fuzzy filter still has hits — e.g. typing '.object.zxc.we' matches '.aqweas' on
+                    the 'we' substring but the full path is still absent.
+                -->
+                @if (createProposal; as proposal) {
+                    <div
+                        class="vpf-create-row"
+                        (mousedown)="onEmptyMousedown($event)"
+                    >
+                        <button
+                            type="button"
+                            class="vpf-create"
+                            (click)="createRequested.emit(proposal.segments)"
+                        >
+                            ＋ Create "{{ proposal.label }}"
+                        </button>
+                    </div>
                 }
             </div>
         </div>
@@ -92,11 +128,44 @@ let nextPickerId = 0;
                 flex: 1;
             }
 
-            .vpf-empty {
-                padding: 12px;
+            .vpf-empty-text {
                 text-align: center;
                 color: var(--color-text-secondary);
                 font-size: 0.8rem;
+            }
+
+            .vpf-empty-text--standalone {
+                padding: 12px;
+            }
+
+            // Persistent row under the matches list — divider matches other rows' border-bottom.
+            .vpf-create-row {
+                padding: 8px;
+                border-top: 1px solid var(--color-divider-subtle);
+            }
+
+            .vpf-create {
+                display: block;
+                width: 100%;
+                height: 28px;
+                padding: 4px 8px;
+                background: transparent;
+                border: 1px solid var(--color-divider-regular);
+                border-radius: 4px;
+                text-align: left;
+                color: var(--color-text-primary);
+                font-size: 0.75rem;
+                cursor: pointer;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+
+                &:is(:hover, :focus-visible) {
+                    background: var(--color-ghost-btn-active);
+                    border-color: var(--accent-color);
+                    color: var(--color-text-primary-hover);
+                    outline: none;
+                }
             }
 
             .vpf-item {
@@ -158,6 +227,16 @@ export class VarPickerFlatComponent {
     /** Unique per picker, for the host input's aria-controls. */
     readonly listboxId = `vpf-${nextPickerId++}`;
 
+    /**
+     * When set, a `＋ Create "<label>"` row is rendered below the matches list (with a 1 px
+     * divider), independently of whether the list has hits — so a user who types a path that
+     * fuzzy-matches an existing variable (e.g. `.object.zxc.we` matching `.aqweas` on `we`) can
+     * still create it. The host (`VariablePathPicker`) refreshes this each time the filter
+     * changes; a path that fails the creation validator, is empty, or already exists leaves it
+     * null and the button is hidden.
+     */
+    createProposal: CreateProposal | null = null;
+
     private readonly injector = inject(Injector);
     private allItems: PickerItem[] = [];
     // Whether the user has edited the host's input since the list opened (see highlightDefault).
@@ -166,6 +245,8 @@ export class VarPickerFlatComponent {
     filteredItems: PickerItem[] = [];
 
     pathSelected = output<string>();
+    /** Emits the proposed segments when the user clicks the empty-state Create button. */
+    createRequested = output<string[]>();
 
     get hasFilteredItems(): boolean {
         return this.filteredItems.length > 0;
@@ -219,6 +300,19 @@ export class VarPickerFlatComponent {
 
     protected highlight(index: number): void {
         if (!this.filteredItems[index].disabled) this.highlightedIndex.set(index);
+    }
+
+    /**
+     * mousedown on bare chrome (the empty-state text, the Create row's padding) must not steal focus
+     * from the host's input, or its blur closes the overlay before the Create button's click lands.
+     * The button itself is excluded so it still gets the click.
+     */
+    protected onEmptyMousedown(event: MouseEvent): void {
+        const target = event.target as HTMLElement | null;
+        if (!target) return;
+        if (!target.closest('button')) {
+            event.preventDefault();
+        }
     }
 
     /**
