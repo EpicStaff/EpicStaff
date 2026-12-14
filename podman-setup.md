@@ -1,185 +1,165 @@
-# EpicStaff Project — Podman Deployment Guide
+# EpicStaff on Podman
 
-## 1. Clone the Repository
+This guide runs the same `src/docker-compose.yaml` that Docker runs. `podman compose` hands the file
+to Docker Compose v2, which talks to Podman through Podman's Docker-compatible API socket. The compose
+file defines every service, volume, network, limit and hardening setting, so this guide lists no
+services: whatever the compose file starts under Docker, it starts here.
 
-```bash
-git clone https://github.com/EpicStaff/EpicStaff.git
-cd EpicStaff/src
-```
+The steps mirror the README's [Quick Setup](README.md#-quick-setup) and
+[`scripts/install.sh`](scripts/install.sh), with Podman in place of Docker. They give a development
+install for your own machine. For a server, use the production steps in the
+[wiki](https://github.com/EpicStaff/EpicStaff/wiki/How-to-Install-EpicStaff).
 
----
+## 1. Prerequisites
 
-## 2. Environment Configuration
+- A Linux host with cgroup v2 (`stat -fc %T /sys/fs/cgroup` prints `cgroup2fs`).
+- Podman 5.x, with `/etc/subuid` and `/etc/subgid` entries for your user (rootless Podman needs them).
+- Docker Compose v2, 2.24.4 or later, as the `docker-compose` binary. You do not need the Docker
+  engine. Use the binary from your distribution or from the
+  [Compose releases page](https://github.com/docker/compose/releases).
+- Git, and Python 3.12 or 3.13 for the setup tool.
 
-```bash
-# For Windows Users
-# sed -i 's/\r$//' .env
-echo "" >> .env
-echo "DB_NAME=crew" >> .env
+Do not use `podman-compose` (the Python tool) as the provider: the compose file depends on
+`depends_on` conditions (`service_healthy`, `service_completed_successfully`), profiles and
+long-syntax volumes, which Docker Compose v2 handles.
 
-set -a
-source .env
-set +a
+## 2. Connect Docker Compose to Podman
 
-echo $DB_NAME
-# If the correct value is displayed, the setup is fine.
-```
----
-
-## 3. Create Networks and Volumes
-
-```bash
-podman network create backend-network
-podman network create frontend-network
-podman network create mcp-network
-
-podman volume create sandbox_venvs
-podman volume create crew_pgdata
-podman volume create crew_config
-podman volume create opensearch_data
-```
-
----
-
-## 4. Build Images
+Start Podman's API socket and point Compose at it:
 
 ```bash
-podman build -t crewdb -f ./crewdb/Dockerfile.crewdb ./crewdb
-podman build -t django_app -f django_app/Dockerfile.dj .
-podman build -t manager -f ./manager/Dockerfile.man .
-podman build -t knowledge -f ./knowledge/Dockerfile.knowledge ./knowledge
-podman build -t realtime -f ./realtime/Dockerfile.realtime ./realtime
-podman build -t crew -f ./crew/Dockerfile.crew .
-podman build -t sandbox_new -f ./sandbox_new/Dockerfile .
-podman build -t frontend -f ../frontend/Dockerfile.fe ../frontend
+systemctl --user enable --now podman.socket
+export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/podman/podman.sock"
+export PODMAN_COMPOSE_PROVIDER="$(command -v docker-compose)"
+podman compose version   # must print "Docker Compose version v2..."
 ```
 
----
+Put the two `export` lines in your shell profile, so every later `podman compose` uses them.
 
-## 5. Run Containers
+No service in the compose file mounts a container socket. Never add the Podman socket to a service:
+anything running in that container would control every container of your user.
 
-Most containers below get the whole `.env` through `--env-file .env`, so each one holds every secret in it, including credentials of services it never talks to. `src/docker-compose.yaml` gives each service only the variables it needs; for a deployment reachable by others, prefer running that file, or trim each container's variables to the ones its compose service lists.
+## 3. Prepare the host (rootless Podman)
 
-### Redis
+Rootless Podman has limits that Docker does not. Check each before the first start:
+
+- **Ports below 1024.** nginx publishes `NGINX_HTTP_PORT` (80) and `NGINX_HTTPS_PORT` (443). A
+  rootless user cannot bind them unless you lower the limit on the host:
+
+  ```bash
+  echo 'net.ipv4.ip_unprivileged_port_start=80' | sudo tee /etc/sysctl.d/99-epicstaff-podman.conf
+  sudo sysctl --system
+  ```
+
+  Or set both ports to 1024 or higher in `src/.env` (step 4) and include the port in the public
+  URLs.
+- **Resource limits.** Every service sets `mem_limit` and `pids_limit`, and about half set `cpus`.
+  Rootless Podman can apply them only when systemd delegates the `cpu`, `memory` and `pids`
+  controllers to your user. If
+  `cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/cgroup.controllers` does not list all three:
+
+  ```bash
+  sudo mkdir -p /etc/systemd/system/user@.service.d
+  printf '[Service]\nDelegate=cpu cpuset io memory pids\n' | \
+      sudo tee /etc/systemd/system/user@.service.d/delegate.conf
+  sudo systemctl daemon-reload
+  ```
+
+  Then log out and in again.
+- **Healthchecks.** Podman runs healthchecks with systemd timers. Most services wait for another
+  service to be healthy, so on a host without a systemd user session (for example WSL without
+  systemd) `up` waits until it times out.
+- **Keep the stack running.** Rootless containers stop when you log out and do not come back after
+  a reboot unless you allow it:
+
+  ```bash
+  loginctl enable-linger "$USER"
+  systemctl --user enable podman-restart.service
+  ```
+
+- **SELinux** (Fedora, RHEL and similar). The compose file bind-mounts files from `src/` (nginx
+  templates, `redis.conf`, entrypoint scripts) without an SELinux label option. After cloning
+  (step 4), give them a label containers may read:
+
+  ```bash
+  chcon -R -t container_file_t EpicStaff/src
+  ```
+
+## 4. Get the code and write `src/.env`
 
 ```bash
-podman run -d   --name redis   --network backend-network   -p ${REDIS_PORT}:${REDIS_PORT}   -v "$PWD/redis.conf":/usr/local/etc/redis/redis.conf:ro   --health-cmd="redis-cli ping"   --health-interval=5s   --health-timeout=2s   --health-retries=5   --health-start-period=5s   docker.io/library/redis:latest   redis-server /usr/local/etc/redis/redis.conf --port ${REDIS_PORT}
+git clone -b main https://github.com/EpicStaff/EpicStaff.git
+cd EpicStaff
+python3 -m pip install --user pyyaml==6.0.3
+python3 scripts/envtool.py --setup --dev
 ```
 
-Run this from `EpicStaff/src` so `redis.conf` is found. The config file sets the pub/sub output buffer limit (`client-output-buffer-limit pubsub`). Without it Redis uses its much smaller default and can disconnect a slow subscriber when large session events arrive in bursts. The graph message stream also needs Redis 7 or newer.
+On distributions that mark the system Python as externally managed (Debian 12+, Ubuntu 23.04+),
+`pip install --user` is refused. Install PyYAML in a virtual environment instead, without
+`--user`, and run `envtool.py` with that environment active:
+`python3 -m venv .venv && . .venv/bin/activate && pip install pyyaml==6.0.3`.
 
----
+`envtool.py --setup --dev` asks which optional features to turn on and writes `src/.env` with
+development defaults, as the README's install does. `COMPOSE_PROFILES` in that file decides which
+optional services start.
 
-### CrewDB
+**The development defaults are for trying EpicStaff on your own machine only.**
+
+## 5. Create the external volumes and network
+
+The compose file marks a few volumes and one network as `external`, so `podman compose down -v`
+never deletes them. Create them once, with the same names [`scripts/install.sh`](scripts/install.sh)
+uses (put your `INSTANCE_PREFIX` in front of each volume name if you set one).
+
+**If the `crew_pgdata` volume already exists, EpicStaff was installed on this computer before.**
+That database keeps its old passwords and does not accept the new ones in your new `src/.env`.
+To keep the data, start the earlier install with its own `src/.env`. To start from zero, delete
+the old volumes (`sandbox_venvs`, `crew_pgdata`, `media_data`, `opensearch_data`) first. This
+cannot be undone.
 
 ```bash
-POSTGRES_PASSWORD="$DB_PASSWORD" podman run -d   --name crewdb   --network backend-network   -p ${DB_PORT}:${DB_PORT}   -v crew_pgdata:${PGDATA}   -e POSTGRES_USER=${DB_USER}   -e POSTGRES_DB=${DB_NAME}   -e POSTGRES_PASSWORD   -e PGDATA=${PGDATA}   -e DJANGO_DB_USER=${DJANGO_DB_USER}   -e DJANGO_DB_PASSWORD   -e MANAGER_DB_USER=${MANAGER_DB_USER}   -e MANAGER_DB_PASSWORD   -e KNOWLEDGE_DB_USER=${KNOWLEDGE_DB_USER}   -e KNOWLEDGE_DB_PASSWORD   -e REALTIME_DB_USER=${REALTIME_DB_USER}   -e REALTIME_DB_PASSWORD   -e SANDBOX_DB_USER=${SANDBOX_DB_USER}   -e SANDBOX_DB_PASSWORD   -e SANDBOX_DB_SCHEMA=${SANDBOX_DB_SCHEMA}   --health-cmd="bash -c 'pg_isready -U postgres || exit 1 && /usr/local/bin/custom-docker-entrypoint.sh healthcheck-users'"   --health-interval=15s   --health-timeout=10s   --health-retries=10   --health-start-period=15s   crewdb
+for volume in sandbox_venvs crew_pgdata media_data opensearch_data; do
+    podman volume create "$volume"
+done
+podman network inspect mcp-network >/dev/null 2>&1 || podman network create mcp-network
 ```
 
----
+If `up` stops because an external volume or network does not exist, the compose file has gained
+one: create it the same way.
 
-### Django App
+## 6. Build and start
 
 ```bash
-podman run -d   --name django_app   --network backend-network   -p 8000:8000   --env-file .env   -v crew_config:/home/user/root/app/env_config   django_app ./entrypoint.sh
+cd src
+podman compose up --build -d
+podman compose ps
 ```
 
-Debug mode is controlled by `DJANGO_DEBUG`, which reaches the container through `--env-file .env`. `src/.env.example` sets it to `False`; keep it `False` for any deployment reachable by others. It has no fallback in code — if `.env` does not set it, `django_app` fails at startup.
+The first start builds every image and can take a long time. Then open http://localhost (add the
+port if you changed `NGINX_HTTP_PORT`).
 
----
-
-### Manager
+If the build stops because Compose wants `buildx` or Bake, build with Podman's own builder:
 
 ```bash
-podman run -d   --name manager_container   --network backend-network   --env-file .env   -t   -i   manager
+DOCKER_BUILDKIT=0 COMPOSE_BAKE=false podman compose up --build -d
 ```
 
----
+To stop: `podman compose down`. To read a service's log: `podman compose logs <service>`.
 
-### Knowledge
+## 7. What may break under Podman
 
-```bash
-podman run -d   --name knowledge   --network backend-network   --env-file .env   -t   -i   knowledge
-```
+These compose features behave differently under Podman, mostly when it runs rootless. None of them
+has been tried. If a service fails, fix the host; do not remove `cap_drop`, `no-new-privileges`,
+`read_only` or a limit from the compose file to make it start, because they keep user code and
+plugins contained.
 
----
-
-### Realtime
-
-```bash
-podman run -d   --name realtime   --network backend-network   -p 8050:8050   --env-file .env   realtime
-```
-
----
-
-### Crew
-
-```bash
-podman run -d   --name crew   --network backend-network   --network mcp-network   -p 8002:8000   -v crew_config:/home/user/root/app/env_config/   --add-host host.docker.internal:host-gateway   --env-file .env   -t   -i   crew
-```
-
-Crew gets no container socket: it runs code through the sandbox's API and never starts containers. A socket mounted into it would give anything running in crew control over every container of your user.
-
----
-
-### Sandbox
-
-```bash
-podman run -d   --name sandbox_new   --init   --network backend-network   -v sandbox_venvs:${SANDBOX_VENVS_DIR}   --memory 2g   --security-opt no-new-privileges   --cap-drop ALL   --cap-add SETUID   --cap-add SETGID   --cap-add CHOWN   --cap-add DAC_OVERRIDE   --cap-add FOWNER   --cap-add KILL   --env-file .env   sandbox_new ./entrypoint.sh
-```
-
-The sandbox runs user code, so it gets the same hardening as in `src/docker-compose.yaml`: every capability dropped except the few its root parent needs to switch each run to an unprivileged user, chown that run's directories and kill it on timeout, and `no-new-privileges` so user code cannot regain privileges through a setuid binary.
-
----
-
-### OpenSearch (audit trail)
-
-Needed only when `SESSION_AUDIT_TRAIL_ENABLED` or `USER_AUDIT_TRAIL_ENABLED` is `True` in `.env`; with both `False` the container exits at once.
-
-```bash
-OPENSEARCH_INITIAL_ADMIN_PASSWORD="$OPENSEARCH_PASSWORD" podman run -d   --name opensearch   --network backend-network   --init   --ulimit memlock=-1:-1   --ulimit nofile=65536:65536   -v opensearch_data:/usr/share/opensearch/data   -v "$PWD/auditor/opensearch-entrypoint.sh":/opensearch-entrypoint.sh:ro   --tmpfs /usr/share/opensearch/config/tls:uid=1000,gid=1000,mode=0700   -e SESSION_AUDIT_TRAIL_ENABLED=${SESSION_AUDIT_TRAIL_ENABLED}   -e USER_AUDIT_TRAIL_ENABLED=${USER_AUDIT_TRAIL_ENABLED}   -e discovery.type=single-node   -e bootstrap.memory_lock=true   -e OPENSEARCH_JAVA_OPTS="-Xms1g -Xmx1g"   -e OPENSEARCH_INITIAL_ADMIN_PASSWORD   --health-cmd='test -f /tmp/internal-users-synced && curl -s --cacert /usr/share/opensearch/config/tls/root-ca.pem --variable %OPENSEARCH_INITIAL_ADMIN_PASSWORD --expand-user "admin:{{OPENSEARCH_INITIAL_ADMIN_PASSWORD}}" https://localhost:9200/_cluster/health | grep -qE "\"status\":\"(green|yellow)\""'   --health-interval=10s   --health-timeout=5s   --health-retries=30   --health-start-period=300s   --entrypoint /bin/bash   docker.io/opensearchproject/opensearch:2.19.1@sha256:72fe2fc84be8295906b8efca020b46c58ed45c8da60cd9b8b49e1991e38e89a4   /opensearch-entrypoint.sh
-```
-
-Run this from `EpicStaff/src` so the entrypoint script is found. The heap is set in the command because `source .env` cannot read the unquoted `OPENSEARCH_JAVA_OPTS` line; change the heap in the command, not in `.env`. Keep two flags as they are:
-
-- `--tmpfs ...config/tls...`: the entrypoint writes OpenSearch's TLS keys there, in memory only. Without it the container exits with an error naming that directory.
-- no `-p`: OpenSearch must be reachable only from `backend-network`, never from the host.
-
-The first start on a new `opensearch_data` volume takes several minutes: the entrypoint resets the security configuration and restarts OpenSearch once.
-
----
-
-### Frontend
-
-```bash
-podman run -d   --name frontend   --network frontend-network   -p 4200:80   --read-only   --tmpfs /tmp:size=16m   --security-opt no-new-privileges   --cap-drop ALL   --sysctl net.ipv4.ip_unprivileged_port_start=0   -e API_URL=http://localhost:8000/api/   -e REALTIME_API_URL=http://localhost:8050/realtime/   frontend
-```
-
-nginx runs as the image's unprivileged `nginx` user and writes only to `/tmp`, so the root filesystem can be read-only. The `--sysctl` lets that user listen on port 80 inside the container.
-
----
-
-## For Windows users
-Windows Port Forwarding (WSL2)
-
-- Get WSL IP:
-```bash
-hostname -I
-```
-- Run PowerShell as Administrator and execute:
-```bash
-netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=8000 connectaddress=<WSL_IP>
-```
----
-
-# Result 
-```bash
-# Open this URL in your browser
-http://127.0.0.1:4200
-```
----
-
-## Notes
-
-- Ensure all required environment variables are defined in `.env` before starting containers.
-- This configuration assumes Linux environment.
+| Compose feature | Where | Risk |
+|---|---|---|
+| `cap_add: BPF`, `NET_ADMIN` | `es_plugins` (`plugins` profile) | The plugin node loads a cgroup BPF program that stops plugins from binding ports, and does not start without it. Rootless Podman most likely cannot load it. |
+| `cap_add: NET_ADMIN` and an iptables firewall at startup | `sandbox_worker`; `plugins_egress` (`plugins` profile) | Both stop when they cannot install the firewall. Rootless Podman cannot load kernel modules, so the host must already have the netfilter modules the firewall uses. |
+| Landlock | `sandbox_worker` | The worker refuses to run code without Landlock (`SANDBOX_REQUIRE_ISOLATION`). Podman's seccomp profile must allow the Landlock system calls. |
+| `ulimits: memlock: -1` | `opensearch` (`auditor` profile) | A rootless container cannot raise a limit above your user's own hard limit. Raise `memlock` for your user in `/etc/security/limits.d/`, or leave `auditor` out of `COMPOSE_PROFILES`. |
+| `logging: driver: json-file` with `max-size` / `max-file` | every service | Podman maps `json-file` to its own log format. If it ignores the rotation options, logs grow without bound. |
+| `extra_hosts: host.docker.internal:host-gateway` | `crew` | Needs a Podman version that resolves `host-gateway`. |
+| `internal: true` networks, a fixed subnet, network aliases | `plugins-network`, `webhook-network`, `plugins-db-network` | Supported by Podman's netavark network stack, not by the older CNI stack. |
+| Published ports, client addresses | `epicstaff-nginx` | Rootless port forwarding can hide the client's address. Webhook triggers that limit their senders then see one address for every sender (see "Allowed Senders" in the [Webhook User Guide](docs/webhook/Webhook_User_Guide.md)). |
