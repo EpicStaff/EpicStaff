@@ -2,7 +2,7 @@ import { Component, getDebugNode, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 
-import { PickerItem } from './var-picker-flat.component';
+import { PickerItem } from '../../components/input-map/var-picker-flat.component';
 import {
     buildVariablePickerItems,
     VariablePathPicker,
@@ -41,7 +41,9 @@ class RowsHostComponent {
     readonly inserted: [number, string][] = [];
     readonly rows: VariablePathPickerRows = {
         itemsFor: () => this.items,
-        insert: (rowIndex, path) => this.inserted.push([rowIndex, path]),
+        insert: (rowIndex: number, path: string): void => {
+            this.inserted.push([rowIndex, path]);
+        },
     };
     readonly picker = new VariablePathPicker(this.rows);
 }
@@ -196,7 +198,7 @@ describe('VariablePathPicker', () => {
     });
 
     it('filters on the path pathOf finds in the value, when the rows give one', () => {
-        host.rows.pathOf = (value) => value.split('|')[0];
+        host.rows.pathOf = (value: string) => value.split('|')[0];
 
         type(0, 'variables.pl|0');
 
