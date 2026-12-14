@@ -120,6 +120,19 @@ describe('AuditSessionsBrowserComponent saved filter', () => {
         expect(storedAuditFilterKeys()).toEqual([]);
     });
 
+    // Stored JSON can hold any value; a wrong-typed field must not leave the page without its table.
+    it('still runs a stored search whose flow filter is null', () => {
+        localStorage.setItem(
+            auditFilterStorageKey(ORG_ID, ALICE_ID, 'applied')!,
+            JSON.stringify({ searchText: 'alice text', flow: null })
+        );
+        signIn(ALICE_ID);
+
+        const { http } = openPage();
+
+        expect(searchedText(http)).toEqual(textFilter('alice text'));
+    });
+
     // An org switch clears every storage, then reloads the signed-in user while this page is still open.
     it('does not save the filter again when an org switch reloads the user', () => {
         writeStoredAuditFilter(auditFilterStorageKey(ORG_ID, ALICE_ID, 'applied'), {

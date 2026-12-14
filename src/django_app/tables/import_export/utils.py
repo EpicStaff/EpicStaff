@@ -1,6 +1,6 @@
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 from django.conf import settings
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
@@ -147,15 +147,26 @@ def filter_by_name_or_renamed_copy(queryset: QuerySet, name: str | None) -> Quer
     )
 
 
-def create_filters(data: dict) -> tuple[dict, dict]:
-    """Get fields from given data and separate filters for isnull fields and actual values"""
+def create_filters(data: dict, field_names: Iterable[str]) -> tuple[dict, dict]:
+    """Return a reuse lookup's equality and isnull filters for the `field_names` in `data`.
+
+    Only `field_names` become filter keywords; the import file's other keys are
+    ignored. `data` comes from an untrusted file, and any key of it that reached the
+    ORM would be a lookup path of the file's choosing -- one that crosses relations
+    (`llm_configs__connection__base_url__startswith`) into another organization's
+    rows, answered by whether the entry was reused or created. So the caller names
+    the model fields it compares, never the file. Names absent from `data` are left out.
+    """
     filters, null_filters = {}, {}
 
-    for field, value in data.items():
+    for field_name in field_names:
+        if field_name not in data:
+            continue
+        value = data[field_name]
         if value is None:
-            null_filters[f"{field}__isnull"] = True
+            null_filters[f"{field_name}__isnull"] = True
         else:
-            filters[field] = value
+            filters[field_name] = value
 
     return filters, null_filters
 

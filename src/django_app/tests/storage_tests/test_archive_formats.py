@@ -168,3 +168,94 @@ def test_too_many_zip_entries_are_rejected_before_the_directory_is_built(monkeyp
     raw = zip_bytes({f"f{index}.txt": b"" for index in range(10)})
     with pytest.raises(ValueError, match="more than 3 entries"):
         _inspect(raw, "many.zip", max_entries=3)
+
+
+def _zip_with_entry(name: str) -> bytes:
+    return zip_bytes({name: b"x"})
+
+
+def _tar_with_entry(name: str) -> bytes:
+    return _tar_of([(tarfile.TarInfo(name), b"x")], tar_format=tarfile.PAX_FORMAT)
+
+
+@pytest.mark.parametrize("pack", [_zip_with_entry, _tar_with_entry], ids=["zip", "tar"])
+@pytest.mark.parametrize(
+    "name",
+    ["a/" * 600 + "x.txt", "é/" * 400 + "x.txt"],
+    ids=["over-1000-characters", "over-1024-bytes-under-1000-characters"],
+)
+def test_inspect_rejects_an_entry_name_longer_than_a_storage_path_allows(pack, name):
+    with pytest.raises(ValueError, match="Path is longer than"):
+        _inspect(pack(name), "long.zip" if pack is _zip_with_entry else "long.tar.gz")
+
+
+@pytest.mark.parametrize("pack", [_zip_with_entry, _tar_with_entry], ids=["zip", "tar"])
+def test_inspect_accepts_an_entry_name_of_exactly_1000_characters(pack):
+    name = "a/" * 497 + "xy.txt"
+    assert len(name) == 1000
+    filename = "ok.zip" if pack is _zip_with_entry else "ok.tar.gz"
+    assert _inspect(pack(name), filename) == []
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        {"a": b"f", "a/b.txt": b"c"},
+        {"a/b.txt": b"c", "a": b"f"},
+    ],
+    ids=["file-first", "folder-first"],
+)
+def test_inspect_detects_a_file_and_a_folder_with_the_same_name(members):
+    with pytest.raises(ValueError, match="has a file and a folder with the same name"):
+        _inspect(zip_bytes(members))
+
+
+def test_inspect_detects_a_file_with_the_name_of_a_folder_entry():
+    raw = zip_bytes({"a": b"f", "a/": b""})
+    with pytest.raises(ValueError, match="has a file and a folder with the same name"):
+        _inspect(raw)
+
+
+def _zip_of_entries(entries: list[tuple[str, bytes]]) -> bytes:
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in entries:
+            archive.writestr(zipfile.ZipInfo(name), data)
+    return buffer.getvalue()
+
+
+def _tar_of_entries(entries: list[tuple[str, bytes]]) -> bytes:
+    members = []
+    for name, data in entries:
+        if name.endswith("/"):
+            members.append((_typed(name.rstrip("/"), tarfile.DIRTYPE), None))
+        else:
+            members.append((tarfile.TarInfo(name), data))
+    return _tar_of(members)
+
+
+@pytest.mark.parametrize(
+    ("pack", "filename"),
+    [(_zip_of_entries, "a.zip"), (_tar_of_entries, "a.tar.gz")],
+    ids=["zip", "tar"],
+)
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [("a", b"f"), ("a/b/", b"")],
+        [("a/b/", b""), ("a", b"f")],
+    ],
+    ids=["file-first", "folder-first"],
+)
+def test_inspect_detects_a_file_with_the_name_of_an_ancestor_of_an_empty_folder(
+    pack, filename, entries
+):
+    with pytest.raises(ValueError, match="has a file and a folder with the same name"):
+        _inspect(pack(entries), filename)
+
+
+def test_inspect_does_not_confuse_names_sorting_between_a_file_and_its_would_be_folder():
+    raw = zip_bytes(
+        {"a": b"1", "a.txt": b"2", "a-b/c.txt": b"3", "a b/c.txt": b"4", "a0/d.txt": b"5"}
+    )
+    assert _inspect(raw) == []

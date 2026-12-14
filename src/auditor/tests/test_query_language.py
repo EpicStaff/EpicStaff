@@ -238,3 +238,119 @@ def test_computed_field_conditions_are_combined_and_split_from_the_rest():
     assert [duration.matches(value) for value in (5, 10, 50, 100, 200)] == [
         False, False, True, False, False,
     ]
+
+
+def _negated(times: int) -> dict:
+    """A leaf under `times` nested `not`s - an AST `times + 1` levels deep."""
+    node = {"field": "status", "op": "equals", "value": "failed"}
+    for _ in range(times):
+        node = {"op": "not", "child": node}
+    return node
+
+
+def _conjunction_of(leaf_count: int) -> dict:
+    return {
+        "op": "and",
+        "children": [{"field": "status", "op": "equals", "value": "failed"}] * leaf_count,
+    }
+
+
+_FREE_TEXT_A = {"field": "__text__", "op": "contains", "value": "a"}
+
+
+def _negated_free_text(times: int) -> dict:
+    node = _FREE_TEXT_A
+    for _ in range(times):
+        node = {"op": "not", "child": node}
+    return node
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_ast"),
+    [
+        ("not " * 31 + "a", _negated_free_text(31)),
+        # Redundant parentheses add no depth to the tree.
+        ("(" * 10 + "a" + ")" * 10, _FREE_TEXT_A),
+    ],
+    ids=["32-levels-of-not", "10-levels-of-parentheses"],
+)
+def test_query_nested_up_to_the_depth_limit_parses(query, expected_ast):
+    assert parse_query(query) == expected_ast
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "not " * 32 + "a",
+        "not " * 1000 + "a",
+        "(" * 33 + "a" + ")" * 33,
+        "(" * 300 + "a" + ")" * 300,
+    ],
+    ids=["33-levels-of-not", "1000-levels-of-not", "33-parentheses", "300-parentheses"],
+)
+def test_query_nested_past_the_depth_limit_is_a_parse_error(query):
+    """Deep nesting is the caller's mistake (400), never a RecursionError (500)."""
+    with pytest.raises(FilterParseError):
+        parse_query(query)
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        _negated(31),
+        _conjunction_of(1000),
+        {"field": "flow_name", "op": "contains", "value": "x" * 512},
+        {"field": "__text__", "op": "contains", "value": "x" * 512},
+        # The pattern-length cap is for wildcard patterns; an exact match is not one.
+        {"field": "flow_name", "op": "equals", "value": "x" * 5000},
+        {"field": "agent", "op": "in", "value": [f"agent-{i}" for i in range(1000)]},
+    ],
+    ids=[
+        "32-levels-deep",
+        "1000-leaves",
+        "512-character-pattern",
+        "512-character-free-text",
+        "long-exact-match",
+        "1000-values-in-list",
+    ],
+)
+def test_filter_at_its_size_limits_is_accepted(node):
+    validate_filter_node(SESSIONS_FIELDS, node)
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        _negated(32),
+        _conjunction_of(1001),
+        {"field": "flow_name", "op": "contains", "value": "x" * 513},
+        {"field": "flow_name", "op": "not_contains", "value": "x" * 513},
+        {"field": "name", "op": "starts_with", "value": "x" * 513},
+        {"field": "error", "op": "ends_with", "value": "x" * 513},
+        {"field": "input.prompt", "op": "contains", "value": "x" * 513},
+        {"field": "__text__", "op": "contains", "value": "x" * 513},
+        {"field": "agent", "op": "in", "value": [f"agent-{i}" for i in range(1001)]},
+        {"field": "agent", "op": "not_in", "value": [f"agent-{i}" for i in range(1001)]},
+    ],
+    ids=[
+        "33-levels-deep",
+        "1001-leaves",
+        "long-contains",
+        "long-not-contains",
+        "long-starts-with",
+        "long-ends-with",
+        "long-pattern-on-flat-object-path",
+        "long-free-text",
+        "1001-values-in-list",
+        "1001-values-in-not-in-list",
+    ],
+)
+def test_filter_past_its_size_limits_is_rejected(node):
+    with pytest.raises(FilterValidationError):
+        validate_filter_node(SESSIONS_FIELDS, node)
+
+
+def test_filter_nested_thousands_deep_is_a_validation_error():
+    """Never a RecursionError (500)."""
+    with pytest.raises(FilterValidationError):
+        validate_filter_node(SESSIONS_FIELDS, _negated(5000))

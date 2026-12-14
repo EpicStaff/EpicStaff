@@ -37,6 +37,7 @@ from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.services.transfer_jobs.runner import TransferJobRunner
 from tables.serializers.transfer_job_serializers import SESSION_EXPORT_MAX_IDS
 from tables.views import transfer_job_views
+from tests.helpers import streamed_body
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
 
@@ -427,7 +428,7 @@ def test_audit_read_alone_exports_and_downloads_a_preset(
 
     assert response.status_code == 202
     assert download.status_code == 200
-    assert b"".join(download.streaming_content) == b"zip"
+    assert streamed_body(download) == b"zip"
 
 
 @pytest.mark.parametrize(

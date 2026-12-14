@@ -31,12 +31,12 @@ URL is known as soon as the trigger exists.
      It is the same for every webhook trigger on the server.
 
 2. **Find your Path**  
-   - Requests are routed by `WebhookTrigger.path`, not by the node's numeric
-     ID -- there is no trigger/node ID anywhere in the URL. The path is a
-     string you assign when creating the webhook trigger, and it doubles as
-     your only routing secret: it's intentionally unguessable, and should be
-     treated the same way you'd treat a Stripe or GitHub webhook URL (don't
-     share it or log it anywhere public).
+   - Requests are routed by the trigger's `public_id` and `WebhookTrigger.path`, not by
+     the node's numeric ID. The path is a string you type when you create the
+     webhook trigger; EpicStaff does not generate it, so it is only as hard to
+     guess as you make it. The path is not what protects the trigger: the
+     trigger's secret is (see "Inbound Request Authentication" below). Still,
+     don't share the URL or log it anywhere public.
    - You can find the current path -- and the full ready-to-use address, as
      `live_url` -- on the node's webhook trigger details in the graph editor
      or via the API.
@@ -44,7 +44,7 @@ URL is known as soon as the trigger exists.
 3. **Combine them**  
    - Your final public webhook URL has the format:  
      `[Base URL]/webhooks/[trigger id]/[path]`  
-     The trigger id is a 32-character code the trigger gets when it is
+     The trigger id (`public_id`) is a 32-character code the trigger gets when it is
      created; `live_url` already contains it. It never changes, not even when
      you rename the path. It is not a secret -- the trigger's secret still
      authenticates every request. An imported trigger is a new trigger and gets
@@ -85,9 +85,17 @@ By default, requests to your webhook URL must be authenticated:
   either has a configured secret or requests to it are rejected with `401`.
   See the Developer Guide's "Webhook Inbound Authentication" section for
   details.
-- **Telegram triggers** are always auth-protected automatically, with
-  nothing for you to configure -- the secret-token exchange happens entirely
-  between this platform and Telegram when the bot's webhook is registered.
+- **Telegram triggers** also need a secret, and you set it yourself; EpicStaff
+  does not generate one. Before the bot can be registered, open the webhook
+  trigger's dialog, set **Auth Strategy** to **Telegram Node** and pick a
+  secret in **Auth Secret** (through the API: `auth_kind: "telegram"` and
+  `auth_secret_id` on `/api/webhook-triggers/`). The secret must be 32 to 256
+  characters long and use only letters, digits, `_` and `-`. EpicStaff passes
+  it to Telegram when it registers the bot, and Telegram sends it back on
+  every update in the `X-Telegram-Bot-Api-Secret-Token` header. Without a
+  secret the bot cannot be registered (the node's webhook panel says "This
+  webhook trigger has no Telegram secret"; fix it in **Settings > Webhook
+  Triggers**), and the trigger answers `401` to every request.
 
 Online / Offline
 ----------------
