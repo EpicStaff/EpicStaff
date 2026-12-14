@@ -300,7 +300,17 @@ server {
 
     include /etc/nginx/conf.d/plugins-main-${PLUGINS_ENABLED}.snippet;
 
+    # The auditor's ingest route takes events from crew and Django over the compose network only.
     location ~ ^/auditor/api/audit/[^/]+/events/?$ {
+        return 404;
+    }
+
+    # /auditor/ below strips one /auditor, and the auditor (FastAPI, root_path="/auditor") strips
+    # another from a path that still starts with it, so /auditor/auditor/<path> would reach the
+    # auditor's <path> with no location above seeing it: the ingest route too. Both this match and
+    # the URI nginx forwards after the rewrite come from the normalised $uri (decoded, `//` and
+    # `/./` resolved), so no other spelling of the doubled prefix gets past it.
+    location ~ ^/auditor/auditor(/|$) {
         return 404;
     }
 

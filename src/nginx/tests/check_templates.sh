@@ -2619,6 +2619,50 @@ server {
     return 200 "$server_port cookie=[$http_cookie]";
 }
 STUB
+# $1 = path, sent exactly as written (--path-as-is: curl resolves no `/./` or `/../` itself).
+# Empties the stubs' log, asks EpicStaff's server and prints the status; the headers go to
+# /tmp/headers and the body to /tmp/body in the running container.
+ask_main_server() {
+  live sh -c ': > /tmp/stub-upstreams.log
+    curl -s --path-as-is -D /tmp/headers -o /tmp/body -w "%{http_code}" -H "Host: epicstaff.test" \
+      "http://127.0.0.1$1"' request "$1" || true
+}
+# $1 = a request URI as the auditor stub logged it (what nginx forwarded). Succeeds when the
+# auditor would route that request to its ingest endpoint, /api/audit/{domain}/events. The auditor
+# is FastAPI under uvicorn with root_path="/auditor": uvicorn percent-decodes the path once (so
+# %252F arrives as the three characters %2F, never as a slash), Starlette then strips one leading
+# /auditor when a `/` follows it, and the route matches {domain} as any non-empty run without `/`,
+# with an optional trailing slash, or one trailing newline (Python's `$` accepts it). So: drop the
+# query, decode %HH once, strip at most one /auditor, and compare the whole rest with that route.
+reaches_auditor_ingest() {
+  local rest=${1%%\?*} decoded="" byte
+  local ingest_route=$'^/api/audit/[^/]+/events(/|\n)?$'
+  while [[ $rest =~ ^([^%]*)%([0-9A-Fa-f]{2})(.*)$ ]]; do
+    printf -v byte "\\x${BASH_REMATCH[2]}"
+    decoded+=${BASH_REMATCH[1]}$byte
+    rest=${BASH_REMATCH[3]}
+  done
+  decoded+=$rest
+  if [[ $decoded == /auditor/* ]]; then decoded=${decoded#/auditor}; fi
+  [[ $decoded =~ $ingest_route ]]
+}
+# The rule itself, on URIs whose answer is known: the first three reach ingest (an encoded slash
+# is a slash once decoded), the others do not (a double-encoded one is still %2F; a second
+# /auditor is not stripped; a newline that is not last ends no route).
+wrong=""
+for uri in /auditor/api/audit/sessions/events /api/audit/sessions/events%0A \
+  /auditor%2Fapi%2Faudit%2Fsessions%2Fevents; do
+  reaches_auditor_ingest "$uri" || wrong="$wrong [$uri not flagged]"
+done
+for uri in /auditor%252Fapi%252Faudit%252Fsessions%252Fevents /auditor/auditor/api/audit/sessions/events \
+  /auditor/api/audit/sessions/events%0A/ /%2561uditor/api/audit/sessions/events; do
+  if reaches_auditor_ingest "$uri"; then wrong="$wrong [$uri flagged]"; fi
+done
+if [ -z "$wrong" ]; then
+  pass "reaches_auditor_ingest tells the forwarded URIs the auditor routes to ingest from the others"
+else
+  fail "reaches_auditor_ingest:$wrong"
+fi
 for plugins_enabled in false true; do
   set_docker_arguments PLUGINS_ENABLED=$plugins_enabled CHAT_ENABLED=true \
     CHAT_UPSTREAM_URL=http://127.0.0.1:8200 DJANGO_HOST=127.0.0.1 DJANGO_PORT=$live_django_port \
