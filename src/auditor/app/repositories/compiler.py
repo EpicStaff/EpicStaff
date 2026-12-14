@@ -1,15 +1,39 @@
+from collections.abc import Callable
 from typing import Any
 
 from app.domains.base import BaseScopeArgs, FieldCatalog, ScopingPolicy
 from app.filtering.ast import FREE_TEXT_FIELD, FilterError, FilterNode
 
+
+def _escape_wildcard(value: Any) -> str:
+    """Make `*`, `?` and `\\` in a user value match literally inside a wildcard pattern.
+
+    The backslash is escaped first, so the escapes added for `*` and `?` stay single.
+    """
+    return str(value).replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
+
+
+_ANY_ONE_CHARACTER = str.maketrans({"\\": "?", "*": "?"})
+
+
+def _match_any_one_character(value: Any) -> str:
+    """Turn `*`, `?` and `\\` in a user value into `?` for a field of the `wildcard` type.
+
+    That field type ignores backslash escapes: an escaped `*` or `?` matches nothing
+    when the pattern has no other wildcard, and an escaped `\\` never matches. A `?`
+    still finds the character, at the cost of also matching any other one there.
+    """
+    return str(value).translate(_ANY_ONE_CHARACTER)
+
+
+# The builders take the user value already made safe: the `*` they add are real wildcards.
 _WILDCARD_PATTERN_BUILDERS = {
-    "contains": lambda v: f"*{v}*",
-    "not_contains": lambda v: f"*{v}*",
-    "starts_with": lambda v: f"{v}*",
-    "ends_with": lambda v: f"*{v}",
-    "equals": lambda v: f"{v}",
-    "not_equal": lambda v: f"{v}",
+    "contains": lambda literal: f"*{literal}*",
+    "not_contains": lambda literal: f"*{literal}*",
+    "starts_with": lambda literal: f"{literal}*",
+    "ends_with": lambda literal: f"*{literal}",
+    "equals": lambda literal: literal,
+    "not_equal": lambda literal: literal,
 }
 
 _NEGATED_OPS = frozenset({"not_contains", "not_equal", "key_not_equals", "not_in"})
@@ -31,8 +55,10 @@ def _normalize_flattened_path(field: str) -> str:
     return field.lower()
 
 
-def _wildcard_clause(field: str, op: str, value: Any) -> dict:
-    pattern = _WILDCARD_PATTERN_BUILDERS[op](value)
+def _wildcard_clause(
+    field: str, op: str, value: Any, *, make_literal: Callable[[Any], str] = _escape_wildcard
+) -> dict:
+    pattern = _WILDCARD_PATTERN_BUILDERS[op](make_literal(value))
     clause = {"wildcard": {field: {"value": pattern, "case_insensitive": True}}}
     if op in _NEGATED_OPS:
         return {"bool": {"must_not": [clause]}}
@@ -92,7 +118,7 @@ def _compile_structured_leaf(
 ) -> dict:
     field = field.lower()
     if wildcard_subfield is not None and op in _WILDCARD_PATTERN_BUILDERS:
-        return _wildcard_clause(wildcard_subfield, op, value)
+        return _wildcard_clause(wildcard_subfield, op, value, make_literal=_match_any_one_character)
     if op == "equals":
         return {"term": {field: value}}
     if op == "not_equal":
