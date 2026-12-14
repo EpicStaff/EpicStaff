@@ -1,3 +1,20 @@
+from bisect import bisect_left
+from collections.abc import Iterable
+
+
+def names_with_children(candidates: Iterable[str], names: Iterable[str]) -> set[str]:
+    """The candidates that have a name under them: "a" for "a/b.txt".
+    Sorted search, so no parent prefix of any name is ever built."""
+    sorted_names = sorted(names)
+    found = set()
+    for candidate in candidates:
+        prefix = f"{candidate}/"
+        index = bisect_left(sorted_names, prefix)
+        if index < len(sorted_names) and sorted_names[index].startswith(prefix):
+            found.add(candidate)
+    return found
+
+
 DOCUMENT_EXTENSIONS = frozenset(
     {
         # Microsoft Office (OOXML)
