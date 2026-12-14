@@ -1,6 +1,7 @@
 import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { MatTooltip } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
 import {
     AppTableCellDirective,
@@ -13,13 +14,12 @@ import { formatCostUsd, formatTokens } from '@shared/utils';
 import { map, Observable } from 'rxjs';
 
 import { DASHBOARD_SOURCE_KINDS } from '../../constants/dashboard-source-kinds';
+import { TokenUsageKind } from '../../constants/dashboard-token-usage-columns';
 import { DashboardRunType } from '../../models/dashboard-filters.model';
 import { DashboardApiService } from '../../services/dashboard-api.service';
 import { DashboardRange } from '../../utils/dashboard-range.util';
 import { DashboardTokenUsageRow, flowUsageRow, sourceUsageRow } from '../../utils/dashboard-token-usage.util';
 import { DashboardDialogComponent } from '../dashboard-dialog/dashboard-dialog.component';
-
-export type TokenUsageKind = 'flow' | 'source';
 
 export interface TokenUsageDialogData {
     kind: TokenUsageKind;
@@ -33,18 +33,45 @@ interface TokenUsagePage {
     filterItems: { name: string; value: string | number }[];
 }
 
+interface TokenUsageParams {
+    ordering: string;
+    filter: string[];
+    offset: number;
+    drill: DashboardTokenUsageRow | null;
+}
+
 type TokenSortKey = 'sessions' | 'total' | 'cost_usd';
 
 const PAGE_SIZE = 20;
+
+const DEFAULT_SORT: { key: TokenSortKey; descending: boolean } = { key: 'total', descending: true };
 
 const SOURCE_KIND_FILTER_ITEMS = Object.entries(DASHBOARD_SOURCE_KINDS).map(([value, kind]) => ({
     name: kind.label,
     value,
 }));
 
+const DESCRIPTIONS: Record<TokenUsageKind, { top: string; drill: string }> = {
+    flow: {
+        top: 'Tokens and estimated cost of each flow in the selected period. Click a flow to see who started it.',
+        drill: 'Flows this source started in the selected period.',
+    },
+    source: {
+        top: 'Tokens and estimated cost by who started the sessions in the selected period. Click a source to see its flows.',
+        drill: 'Who started this flow in the selected period.',
+    },
+};
+
 @Component({
     selector: 'app-token-usage-dialog',
-    imports: [AppTableComponent, AppTableCellDirective, DashboardDialogComponent, FetchErrorStateComponent, RouterLink],
+    imports: [
+        AppTableComponent,
+        AppTableCellDirective,
+        DashboardDialogComponent,
+        FetchErrorStateComponent,
+        MatTooltip,
+        RouterLink,
+    ],
     templateUrl: './token-usage-dialog.component.html',
     styleUrls: ['./token-usage-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -55,14 +82,31 @@ export class TokenUsageDialogComponent {
 
     protected readonly pageSize = PAGE_SIZE;
     protected readonly page = signal(1);
-    protected readonly sort = signal<{ key: TokenSortKey; descending: boolean }>({ key: 'total', descending: true });
+    protected readonly sort = signal(DEFAULT_SORT);
     private readonly filter = signal<string[]>([]);
+    protected readonly drill = signal<DashboardTokenUsageRow | null>(null);
+
+    protected readonly listKind = computed<TokenUsageKind>(() => {
+        if (!this.drill()) return this.data.kind;
+        return this.data.kind === 'flow' ? 'source' : 'flow';
+    });
+
+    protected readonly title = computed(() => {
+        const title = this.data.kind === 'flow' ? 'Usage by flow' : 'Usage by source';
+        const drill = this.drill();
+        return drill ? `${title}: ${drill.name}` : title;
+    });
+
+    protected readonly description = computed(() =>
+        this.drill() ? DESCRIPTIONS[this.listKind()].drill : DESCRIPTIONS[this.data.kind].top
+    );
 
     protected readonly resource = rxResource({
-        params: () => ({
+        params: (): TokenUsageParams => ({
             ordering: (this.sort().descending ? '-' : '') + this.sort().key,
             filter: this.filter(),
             offset: (this.page() - 1) * PAGE_SIZE,
+            drill: this.drill(),
         }),
         stream: ({ params }) => this.load(params),
     });
@@ -88,7 +132,7 @@ export class TokenUsageDialogComponent {
     );
 
     protected readonly columns = computed<AppTableColumnDef[]>(() => {
-        const isFlow = this.data.kind === 'flow';
+        const isFlow = this.listKind() === 'flow';
         const filterItems = this.lastPage()?.filterItems ?? [];
         const nameFilter = isFlow ? { filterItems, filterSearchable: true, filterServerSide: true } : {};
         const kindColumn: AppTableColumnDef[] = isFlow
@@ -121,23 +165,36 @@ export class TokenUsageDialogComponent {
         this.page.set(1);
     }
 
-    private load({
-        ordering,
-        filter,
-        offset,
-    }: {
-        ordering: string;
-        filter: string[];
-        offset: number;
-    }): Observable<TokenUsagePage> {
-        const { kind, range } = this.data;
-        if (kind === 'flow') {
+    protected drillHint(row: TableRow): string {
+        if (this.drill()) return '';
+        return this.data.kind === 'flow'
+            ? `Click to see who started "${row['name']}" and their token usage`
+            : `Click to see which flows "${row['name']}" started and their token usage`;
+    }
+
+    protected onRowClick({ id }: TableRow): void {
+        if (this.drill()) return;
+        const row = this.lastPage()?.rows.find((item) => item.id === id);
+        if (row) this.showLevel(row);
+    }
+
+    protected showLevel(drill: DashboardTokenUsageRow | null): void {
+        this.drill.set(drill);
+        this.sort.set(DEFAULT_SORT);
+        this.filter.set([]);
+        this.page.set(1);
+    }
+
+    private load({ ordering, filter, offset, drill }: TokenUsageParams): Observable<TokenUsagePage> {
+        const { range } = this.data;
+        if (this.listKind() === 'flow') {
             return this.api
                 .getFlows({
                     range,
                     runType: DashboardRunType.All,
                     ordering: ordering.replace('sessions', 'runs'),
                     graphIds: filter.map(Number),
+                    source: drill?.source,
                     limit: PAGE_SIZE,
                     offset,
                 })
@@ -149,13 +206,22 @@ export class TokenUsageDialogComponent {
                     }))
                 );
         }
-        return this.api.getSources({ range, ordering, sourceKinds: filter, limit: PAGE_SIZE, offset }).pipe(
-            map((page) => ({
-                count: page.count,
-                rows: page.results.map(sourceUsageRow),
-                filterItems: SOURCE_KIND_FILTER_ITEMS,
-            }))
-        );
+        return this.api
+            .getSources({
+                range,
+                ordering,
+                sourceKinds: filter,
+                graphIds: drill?.graphId ? [drill.graphId] : [],
+                limit: PAGE_SIZE,
+                offset,
+            })
+            .pipe(
+                map((page) => ({
+                    count: page.count,
+                    rows: page.results.map(sourceUsageRow),
+                    filterItems: SOURCE_KIND_FILTER_ITEMS,
+                }))
+            );
     }
 
     private sortableColumn(key: TokenSortKey, label: string, width: string): AppTableColumnDef {

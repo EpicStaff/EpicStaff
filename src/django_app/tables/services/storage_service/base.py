@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 
 from tables.services.storage_service.dataclasses import (
     FileInfo,
@@ -157,6 +158,16 @@ class AbstractStorageBackend(ABC):
     @abstractmethod
     def exists(self, path: str) -> bool:
         """Return True if the path exists."""
+
+    @abstractmethod
+    def iter_object(self, path: str, chunk_size: int) -> Iterator[bytes]:
+        """Yield the object at `path` in chunks of at most `chunk_size` bytes.
+
+        Never holds the whole object in memory.
+
+        Raises:
+            FileNotFoundError: No object exists at `path`. Raised when iteration starts.
+        """
 
     @abstractmethod
     def has_any_key(self, prefix: str) -> bool:

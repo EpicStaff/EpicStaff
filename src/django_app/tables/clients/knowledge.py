@@ -51,6 +51,7 @@ class KnowledgeClient:
         strategy: RAGStrategy,
         rag_id: int,
         document_ids: frozenset[int],
+        org_id: int,
         embedding_api_key: str | None,
         llm_api_key: str | None = None,
         embedding_extra_headers: dict[str, str] | None = None,
@@ -67,6 +68,8 @@ class KnowledgeClient:
             url=f"rags/{strategy}/{rag_id}/index/",
             json={
                 "document_ids": list(document_ids),
+                # The organisation the indexing's provider calls are charged to.
+                "org_id": org_id,
                 "embedding_api_key": embedding_api_key,
                 "llm_api_key": llm_api_key,
                 "embedding_extra_headers": embedding_extra_headers or {},

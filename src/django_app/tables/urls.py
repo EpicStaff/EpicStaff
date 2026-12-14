@@ -102,6 +102,7 @@ from tables.views.model_view_sets import (
     WebhookTriggerNodeViewSet,
     WebhookTriggerViewSet,
 )
+from tables.views.organization_spend_views import OrganizationSpendViewSet
 from tables.views.recycle_bin_views import RecycleBinEmptyView, RecycleBinSettingsView
 from tables.views.sse_views import RunSessionSSEView
 from tables.views.storage_views import StorageAPIView
@@ -259,6 +260,11 @@ urlpatterns = [
         "execution-timeout-limits/",
         ExecutionTimeoutLimitsAPIView.as_view(),
         name="execution_timeout_limits",
+    ),
+    path(
+        "organizations/spend/",
+        OrganizationSpendViewSet.as_view({"get": "retrieve", "patch": "partial_update"}),
+        name="organization-spend",
     ),
     path("quickstart/apply/", QuickstartApplyView.as_view(), name="quickstart_apply"),
     path("quickstart/", QuickstartView.as_view(), name="quickstart"),

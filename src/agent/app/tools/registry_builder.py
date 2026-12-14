@@ -113,11 +113,17 @@ class ToolRegistryBuilder:
         mcp_gateway: McpToolGateway | None = None,
         knowledge_client: KnowledgeClient | None = None,
         knowledge_sink: KnowledgeEventSink | None = None,
+        *,
+        org_id: int | None = None,
+        session_id: int | None = None,
     ) -> None:
         self._sandbox = sandbox
         self._mcp_gateway = mcp_gateway
         self._knowledge_client = knowledge_client
         self._knowledge_sink = knowledge_sink
+        # Knowledge searches are charged to the run's organisation and session.
+        self._org_id = org_id
+        self._session_id = session_id
         self._registry = ToolRegistry()
         self._names: set[str] = set()
         self._built = False
@@ -268,6 +274,8 @@ class ToolRegistryBuilder:
             embedder_connection=entry.embedder.config.connection,
             embedder_parameters=entry.embedder.config.parameters,
             embedder_main_secret_argument=entry.embedder.config.main_secret_argument,
+            org_id=self._org_id,
+            session_id=self._session_id,
         )
         spec = ToolSpec(
             name=candidate,
@@ -311,6 +319,8 @@ class ToolRegistryBuilder:
                 llm_main_secret_argument=(
                     entry.llm.config.main_secret_argument if entry.llm else "api_key"
                 ),
+                org_id=self._org_id,
+                session_id=self._session_id,
             )
 
         methods = sorted(targets.keys())

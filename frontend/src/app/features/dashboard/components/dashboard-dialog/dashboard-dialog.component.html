@@ -9,6 +9,20 @@
                 class="dashboard-dialog__title"
                 [id]="titleId"
             >
+                @if (canGoBack()) {
+                    <button
+                        type="button"
+                        class="dashboard-dialog__back"
+                        aria-label="Back"
+                        matTooltip="Back"
+                        (click)="back.emit()"
+                    >
+                        <i
+                            class="ti ti-arrow-left"
+                            aria-hidden="true"
+                        ></i>
+                    </button>
+                }
                 {{ title() }}
                 @if (count() !== null) {
                     <span class="dashboard-dialog__count">{{ count() }}</span>

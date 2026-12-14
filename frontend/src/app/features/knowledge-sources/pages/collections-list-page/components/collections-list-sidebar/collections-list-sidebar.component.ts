@@ -25,6 +25,7 @@ import { filter } from 'rxjs/operators';
 import { TransferExportService } from '../../../../../../core/services/transfer-export.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../../../services/recycle-bin';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { FilesSearchService } from '../../../../../files/services/files-search.service';
 import { RagType } from '../../../../models/base-rag.model';
 import { GetCollectionRequest } from '../../../../models/collection.model';
@@ -117,6 +118,7 @@ export class CollectionsListItemSidebarComponent {
 
     protected readonly ActionCode = ActionCode;
     protected readonly ResourceCode = ResourceCode;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 
     private readonly filesSearchService = inject(FilesSearchService);
     private readonly collectionsStorage = inject(CollectionsStorageService);

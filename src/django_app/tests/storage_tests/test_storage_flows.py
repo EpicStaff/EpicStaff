@@ -7,7 +7,9 @@ patch that mocks StorageFileSync, which would defeat these tests.
 """
 
 import io
+import os
 import zipfile
+from unittest.mock import patch
 
 import pytest
 
@@ -212,3 +214,68 @@ class TestDownloadZipFlow:
     def test_zip_raises_file_not_found_for_unknown_path(self, manager, org, org_user):
         with pytest.raises(FileNotFoundError):
             manager.download_zip(org.id, ["unknown/path"])
+
+
+def _zip_contents(chunks) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(b"".join(chunks))) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+class TestDownloadZipDeduplication:
+    @pytest.mark.parametrize(
+        "paths",
+        [
+            ["folder", "folder"],
+            ["folder", "folder/sub"],
+            ["folder", "folder/a.txt"],
+            ["folder/sub", "folder", "folder/a.txt"],
+        ],
+        ids=["repeated", "nested-folder", "nested-file", "nested-before-parent"],
+    )
+    def test_each_file_appears_once_in_the_zip(self, manager, org, org_user, paths):
+        manager.mkdir(org.id, "folder")
+        manager.mkdir(org.id, "folder/sub")
+        seed_file(manager._backend, org.id, "folder/a.txt", b"A")
+        seed_file(manager._backend, org.id, "folder/sub/b.txt", b"B")
+
+        _, chunks = manager.download_zip(org.id, paths)
+        with zipfile.ZipFile(io.BytesIO(b"".join(chunks))) as archive:
+            names = archive.namelist()
+            contents = {name: archive.read(name) for name in names if not name.endswith("/")}
+
+        assert len(names) == len(set(names))
+        assert sorted(contents.values()) == [b"A", b"B"]
+
+
+class TestDownloadZipStreaming:
+    def test_zip_is_streamed_without_reading_whole_objects(self, manager, org, org_user):
+        payload = os.urandom(3 * 1024 * 1024)
+        seed_file(manager._backend, org.id, "big.bin", payload)
+
+        with patch.object(
+            manager._backend, "download", side_effect=AssertionError("whole-object read")
+        ):
+            _, chunks = manager.download_zip(org.id, ["big.bin"])
+            pieces = list(chunks)
+
+        assert len(pieces) > 1
+        assert _zip_contents(pieces) == {"big.bin": payload}
+
+    def test_too_many_files_is_refused_before_any_storage_read(
+        self, manager, org, org_user, settings
+    ):
+        settings.MAX_ARCHIVE_ENTRIES = 2
+        manager.mkdir(org.id, "folder")
+        for name in ("a.txt", "b.txt", "c.txt"):
+            seed_file(manager._backend, org.id, f"folder/{name}", b"x")
+
+        with (
+            patch.object(manager._backend, "download") as download,
+            patch.object(manager._backend, "iter_object") as iter_object,
+        ):
+            with pytest.raises(ValueError):
+                _, chunks = manager.download_zip(org.id, ["folder"])
+                list(chunks)
+
+        download.assert_not_called()
+        iter_object.assert_not_called()

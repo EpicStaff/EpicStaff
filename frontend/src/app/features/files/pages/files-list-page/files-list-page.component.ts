@@ -20,6 +20,7 @@ import { filter, map, startWith } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { KeyValueTablesPageComponent } from '../../../key-value-tables/pages/key-value-tables-page/key-value-tables-page.component';
 import { CollectionsImportComponent } from '../../../knowledge-sources/components/collections-import/collections-import.component';
 import { canImportStorageToKnowledge } from '../../../knowledge-sources/helpers/storage-import.util';
@@ -205,4 +206,5 @@ export class FilesListPageComponent {
 
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

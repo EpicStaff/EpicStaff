@@ -80,6 +80,7 @@ StorageAPIView (REST endpoints)
 - `upload_stream(path, file)` -- store a readable of unknown size, one part in memory
 - `put_bytes(path, data)` -- store bytes in one request
 - `download(path)` -- download a file
+- `iter_object(path, chunk_size)` -- yield a file in chunks, never whole in memory
 - `download_range(path, first, last)` -- a byte range and its `Content-Range`
 - `unique_key(key, is_folder)` -- the key, or its first free `name (n)` variant
 - `delete(path)` -- delete a file or folder

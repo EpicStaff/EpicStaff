@@ -476,14 +476,16 @@ Packages one or more files and/or folders into a ZIP archive and streams it. Fol
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `paths` | string[] | Yes | Paths to include in the ZIP |
+| `paths` | string[] | Yes | Paths to include in the ZIP (at most 1000) |
 
 **Response:** `200 OK`
 - Content-Type: `application/zip`
 - Header: `Content-Disposition: attachment; filename="download.zip"`
 - Body: Binary ZIP stream
 
-**Error:** `400 Bad Request`
+A file selected more than once (a repeated path, or inside another selected folder) is included once. The archive is built while streaming, so it is never held in memory whole.
+
+**Error:** `400 Bad Request` when `paths` is empty or has more than 1000 entries, a path does not exist, or the selection holds more files than `DJANGO_MAX_ARCHIVE_ENTRIES`.
 ```json
 {"paths": "..."}
 ```

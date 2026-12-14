@@ -12,6 +12,7 @@ from domain.enums import GraphSearchMethodEnum
 from graphrag.config.models.graph_rag_config import GraphRagConfig
 from graphrag.prompts.query.global_search_reduce_system_prompt import NO_DATA_ANSWER
 from graphrag_llm.completion import create_completion
+from src.shared.spend import SpendLimitReached
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +117,9 @@ async def _answer_is_grounded(query: str, answer: str, context, config: GraphRag
     )
     try:
         response = await model.completion_async(messages=prompt, stream=False)
+    except SpendLimitReached:
+        # Not a judge failure: the organisation's limit stops the search.
+        raise
     except Exception:
         logger.exception("Grounding verification failed; allowing answer through")
         return True

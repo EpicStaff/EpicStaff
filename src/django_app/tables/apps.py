@@ -77,11 +77,22 @@ class TablesConfig(AppConfig):
         from tables.services.run_python_code_service import RunPythonCodeService
         from tables.services.schedule_trigger_service import ScheduleTriggerService
         from tables.services.session_manager_service import SessionManagerService
+        from tables.services.spend.run_admission import SpendLimitRunCheck
         from tables.services.telegram_trigger_service import TelegramTriggerService
         from tables.services.webhook_trigger_service import WebhookTriggerService
 
         if "runserver" in sys.argv:
             logger.info(f"{settings.DEBUG=}")
+
+        # The spend job runs only under a web server, never in a migration, a management
+        # command or a test (the same detection as the plugin retention scheduler).
+        argv0 = sys.argv[0] if sys.argv else ""
+        if "runserver" in sys.argv or any(
+            server in argv0 for server in ("gunicorn", "uvicorn", "daphne")
+        ):
+            from tables.services.spend.scheduler import start_spend_job_if_owner
+
+            start_spend_job_if_owner()
 
         redis_service = RedisService()
         converter_service = ConverterService()
@@ -107,6 +118,7 @@ class TablesConfig(AppConfig):
         register_participant(ChatOrganizationDeletion())
         # tables comes before plugins in INSTALLED_APPS, so this check runs before the plugin guard.
         register_run_admission_check(ActiveOrganizationRunCheck())
+        register_run_admission_check(SpendLimitRunCheck())
         register_snapshot_scrubber(VersionSnapshotAuthorshipScrubber())
         register_preference_section("code", CodePreferencesSerializer)
         register_preference_section("lists", ListsPreferencesSerializer)

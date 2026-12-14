@@ -2,6 +2,7 @@ from collections.abc import Awaitable, Callable
 
 from application.tool_manager_service import ToolManagerService
 from domain.models.realtime_tool import RealtimeTool
+from domain.models.realtime_usage import RealtimeUsage
 from domain.ports.i_realtime_agent_client import IRealtimeAgentClient
 from foundation.cryptographer import AbstractCryptographer
 from src.shared.models import RealtimeAgentChatData
@@ -43,10 +44,13 @@ class RealtimeAgentClientFactory:
         tool_manager_service: ToolManagerService,
         on_server_event: Callable[[dict], Awaitable[None]],
         is_twilio: bool = False,
+        on_usage: Callable[[RealtimeUsage], Awaitable[None]] | None = None,
     ) -> IRealtimeAgentClient:
         """
         Construct and return the correct provider adapter.
         Returns a fully built but NOT yet connected client — caller must await connect().
+        `on_usage` receives the usage of every response the provider reports; ElevenLabs
+        reports none, so its calls are not metered.
 
         Raises:
             SecretDecryptionError: `config.rt_api_key` is not a valid transport ciphertext.
@@ -74,6 +78,7 @@ class RealtimeAgentClientFactory:
                 user_id=config.user_id,
             )
             client.is_twilio = is_twilio
+            client.on_usage = on_usage
             return client
 
         if config.rt_provider == "elevenlabs":
@@ -95,6 +100,7 @@ class RealtimeAgentClientFactory:
                 rt_agent_definition_id=config.rt_agent_definition_id,
             )
             client.is_twilio = is_twilio
+            client.on_usage = on_usage
             return client
 
         # Default: OpenAI
@@ -115,4 +121,5 @@ class RealtimeAgentClientFactory:
             base_url=config.rt_base_url,
         )
         client.is_twilio = is_twilio
+        client.on_usage = on_usage
         return client

@@ -1,3 +1,4 @@
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 from rbac.access.gates import HasOrgPermission
 from rbac.identity.authentication import ApiKeyAuthentication, JwtAuthentication
@@ -25,6 +26,7 @@ from dashboard.services.stats import (
     flow_summary,
     flow_totals,
     period_stats,
+    source_filter,
     source_rows,
     source_totals,
     trigger_stats,
@@ -88,7 +90,10 @@ class DashboardFlowsView(DashboardViewSet):
         query.is_valid(raise_exception=True)
         data = query.validated_data
         scope = (self.get_active_org_id(), data["from"], data["to"], data["run_type"])
-        flows = flow_totals(*scope)
+        source = Q()
+        if data.get("source_kind"):
+            source = source_filter(data["source_kind"], data["source_ref"])
+        flows = flow_totals(*scope, source)
         all_flows = list(flows.order_by("graph_name", "graph_id"))
         if data.get("graph_id"):
             flows = flows.filter(graph_id__in=data["graph_id"])
@@ -96,7 +101,7 @@ class DashboardFlowsView(DashboardViewSet):
         page = paginator.paginate_queryset(
             flows.order_by(data["ordering"], "graph_name", "graph_id"), request, self
         )
-        response = paginator.get_paginated_response(flow_rows(page, *scope))
+        response = paginator.get_paginated_response(flow_rows(page, *scope, source))
         response.data["flows"] = [
             {"graph_id": flow["graph_id"], "graph_name": flow["graph_name"]} for flow in all_flows
         ]
@@ -119,6 +124,8 @@ class DashboardSourcesView(DashboardViewSet):
         )
         if data.get("source_kind"):
             sources = sources.filter(source_kind__in=data["source_kind"])
+        if data.get("graph_id"):
+            sources = sources.filter(graph_id__in=data["graph_id"])
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(
             sources.order_by(data["ordering"], "-sessions", "source_kind", "ref"), request, self

@@ -3968,9 +3968,9 @@ The cycle-removal helper in the same component follows [Douglas Crockford's cycl
 
 <!-- BEGIN GENERATED: backend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: 2026-12-03T11:29:34Z UTC -->
-<!-- commit: 29d25d5ba8bb40ac358d45de87c51e6c95591467 -->
-<!-- lock-hashes: agent:d9982077562f806f, auditor:934690caf51a8e58, chat:12069686ce0d3bf2, crew:c5669110eb1b8080, django_app:f8733b5abe2cd1e6, es_plugins:dbaccc6cdbe28892, foundation:6e6167513da91780, knowledge_new:1c034a31d24220fc, manager:513718c9414fe824, plugin_sdk:2f2809aa77721c49, plugins_egress:9a5691273399ac26, realtime:eacb693cf9accb5e, sandbox:b74415d33bd6d42c, sandbox_new:fcff3fa8f80024e5, shared:65c1a59f70ec0dc0, webhook:61f6c555c70983d9 -->
+<!-- generated: 2026-12-11T11:42:18Z UTC -->
+<!-- commit: 27848de3097e94e21a416cd4757c83d12094eac7 -->
+<!-- lock-hashes: agent:4a4b41b07f77bccf, auditor:934690caf51a8e58, chat:12069686ce0d3bf2, crew:c5669110eb1b8080, django_app:f8733b5abe2cd1e6, es_plugins:dbaccc6cdbe28892, foundation:6e6167513da91780, knowledge_new:04c78e90776939ba, manager:513718c9414fe824, plugin_sdk:2f2809aa77721c49, plugins_egress:9a5691273399ac26, realtime:4e9951b1608b53f4, sandbox:b74415d33bd6d42c, sandbox_new:fcff3fa8f80024e5, shared:65c1a59f70ec0dc0, webhook:61f6c555c70983d9 -->
 
 ## Backend (Python)
 

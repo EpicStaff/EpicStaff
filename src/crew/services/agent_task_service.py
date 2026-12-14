@@ -28,6 +28,7 @@ needed, and no consumer group, which would only add ack bookkeeping for a
 single reader.
 """
 
+import copy
 import json
 import time
 import uuid
@@ -47,9 +48,11 @@ from src.shared.models.agent_service import (
     AgentSpec,
     AgentTaskSpec,
     RunType,
+    StopReason,
 )
 from src.shared.models.storage_scope import StorageCredentials
 from src.shared.redis_streams import StreamEnvelope, agent_result_stream
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 
 LIVE_EVENT_TYPES = frozenset(
     {
@@ -121,6 +124,27 @@ class AgentTaskService:
         self.timeout_buffer_s = timeout_buffer_s
         self.poll_block_ms = poll_block_ms
         self.request_key_ttl_s = request_key_ttl_s
+        self.org_id: int | None = None
+        self.session_id: int | None = None
+        self.token_budget: int | None = None
+
+    def for_session(
+        self, *, org_id: int, session_id: int, token_budget: int | None
+    ) -> "AgentTaskService":
+        """Return a copy of this service whose agent requests carry one session's spend scope.
+
+        The agent checks every LLM call of the run against ``token_budget`` and adds its
+        usage to the session's total.
+
+        Args:
+            token_budget: Already resolved: the run's own budget, else ``CREW_TOKEN_BUDGET``;
+                ``None`` means no budget.
+        """
+        session_service = copy.copy(self)
+        session_service.org_id = org_id
+        session_service.session_id = session_id
+        session_service.token_budget = token_budget
+        return session_service
 
     async def run_task(
         self,
@@ -248,7 +272,22 @@ class AgentTaskService:
                         stop_reason = envelope.payload.get("stop_reason")
                         if stop_reason in FAILURE_STOP_REASONS:
                             raise _agent_failure(envelope.payload.get("error"), correlation_id)
+                        self._raise_if_llm_call_refused(envelope.payload)
                         return envelope.payload
+
+    def _raise_if_llm_call_refused(self, result: dict) -> None:
+        """Turn a run the spend ledger stopped into ``TokenBudgetReached`` / ``SpendLimitReached``.
+
+        The agent refused the run's next LLM call; raising stops the session instead of
+        handing the partial answer to the next node. The agent reports a spend-limit stop
+        only by its stop reason, so ``SpendLimitReached`` carries no details.
+        """
+        stop_reason = result.get("stop_reason")
+        if stop_reason == StopReason.TOKEN_BUDGET_REACHED:
+            total_tokens = (result.get("token_usage") or {}).get("total_tokens", 0)
+            raise TokenBudgetReached(self.token_budget, total_tokens)
+        if stop_reason == StopReason.SPEND_LIMIT_REACHED:
+            raise SpendLimitReached()
 
     def _build_agent_spec(
         self,
@@ -309,6 +348,9 @@ class AgentTaskService:
             s3_files=node_data.s3_files,
             payload=payload,
             storage_credentials=storage_credentials,
+            org_id=self.org_id,
+            session_id=self.session_id,
+            token_budget=self.token_budget,
         )
         dumped = request.model_dump(mode="json", exclude={"correlation_id"})
         return json.dumps(dumped)
@@ -347,6 +389,9 @@ class AgentTaskService:
             s3_files=agent_node_data.s3_files,
             payload=payload,
             storage_credentials=storage_credentials,
+            org_id=self.org_id,
+            session_id=self.session_id,
+            token_budget=self.token_budget,
         )
         dumped = request.model_dump(mode="json", exclude={"correlation_id"})
         return json.dumps(dumped)
