@@ -7,8 +7,7 @@ on:
     types: [created]
 
 permissions:
-  actions: write
-  contents: write
+  contents: read
   pull-requests: write
   statuses: write
 
