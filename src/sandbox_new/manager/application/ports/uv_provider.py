@@ -32,6 +32,26 @@ class AbstractUVProvider(abc.ABC):
 
     @classmethod
     @abc.abstractmethod
+    async def resolve(
+        cls,
+        venv_path: Path,
+        *libs: LibraryString,
+        wheelhouse: Path | None = None,
+    ) -> dict[str, str]:
+        """Return the versions `libs` would resolve to now, keyed by canonical name.
+
+        Resolves against the venv's interpreter and installs nothing: the venv, its lock
+        file and its packages stay as the last build left them.
+
+        Args:
+            venv_path: The built venv whose interpreter the resolution is for.
+            libs: One requirement per entry, written as a package index would read it.
+            wheelhouse: A directory of wheels to resolve against as well as the package
+                index, for libraries this installation stores itself.
+        """
+
+    @classmethod
+    @abc.abstractmethod
     async def install_local(cls, venv_path: Path, *packages: str, wheelhouse: Path):
         """Install `packages` into the venv from `wheelhouse` alone, without the network.
 
