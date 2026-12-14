@@ -135,7 +135,7 @@ import { StopReasonBadgeComponent } from '../stop-reason-badge/stop-reason-badge
                         </div>
                     </div>
 
-                    <!-- Schema-validated output (schema_satisfied): parsed JSON view of output.message -->
+                    <!-- Schema-validated output: JSON view of output.structured_output, shown for any stop reason -->
                     @if (getSchemaOutput(); as schemaOutput) {
                         <div class="schema-output-container">
                             <div class="section-heading">
@@ -362,24 +362,18 @@ export class FinishMessageComponent implements OnInit {
         return this.getFinishData()?.output?.stop_reason ?? null;
     }
 
-    // When stop_reason is 'schema_satisfied', output.message is a JSON string (the task had
-    // an output schema) — parse it for a formatted JSON view. Returns null when not applicable
-    // or when the message isn't valid JSON (falls back to the generic Final Output section).
+    // TaskNode / AgentNode finish payloads carry `structured_output` when the task had an
+    // output schema and produced a valid result. It is shown whatever the stop reason is, so a
+    // run that hit a limit after a valid result still gets the JSON view. Returns null when
+    // there is no structured output (the generic Final Output section still renders).
+    // The payload carries no node type, so the key is trusted by its name alone: any node whose
+    // output has an object under `structured_output` gets this view.
     getSchemaOutput(): Record<string, unknown> | unknown[] | null {
-        if (this.getStopReason() !== 'schema_satisfied') return null;
-
-        const message = this.getFinishData()?.output?.message;
-        if (typeof message !== 'string') return null;
-
-        try {
-            const parsed: unknown = JSON.parse(message);
-            if (parsed !== null && typeof parsed === 'object') {
-                return parsed as Record<string, unknown> | unknown[];
-            }
-            return null;
-        } catch {
-            return null;
+        const structuredOutput = this.getFinishData()?.output?.structured_output;
+        if (structuredOutput !== null && typeof structuredOutput === 'object') {
+            return structuredOutput as Record<string, unknown> | unknown[];
         }
+        return null;
     }
 
     // Variables handling
