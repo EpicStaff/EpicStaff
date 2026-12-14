@@ -15,6 +15,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * segments are created as empty objects. The input is never mutated: every object on the
  * written path is a new reference; everything off that path is shared.
  *
+ * New variables are created with the initial value `null`; the user edits the real value
+ * afterwards in the Start-node panel.
+ *
  * Caller is responsible for validating that the path is writable (no scalar parent, no
  * duplicate — see `create-variable.validator.ts`).
  */

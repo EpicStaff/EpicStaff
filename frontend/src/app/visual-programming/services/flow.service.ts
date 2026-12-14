@@ -4,7 +4,7 @@ import { NodeType } from '@shared/models';
 import { Subject } from 'rxjs';
 
 import { GraphDto } from '../../features/flows/models/graph.model';
-import { addVariableAtPath as mergeVariableAtPath } from '../components/input-map/create-variable.merge';
+import { addVariableAtPath as mergeVariableAtPath } from '../core/helpers/create-variable.merge';
 import {
     arePortsCompatible,
     generatePortsForClassificationDecisionTableNode,

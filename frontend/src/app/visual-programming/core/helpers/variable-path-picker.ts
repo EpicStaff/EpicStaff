@@ -2,8 +2,12 @@ import { Overlay, OverlayRef } from '@angular/cdk/overlay';
 import { ComponentPortal } from '@angular/cdk/portal';
 import { DestroyRef, inject, signal, ViewContainerRef } from '@angular/core';
 
-import { isPathUnder } from '../../core/helpers/variable-path.util';
-import { CreateProposal, PickerItem, VarPickerFlatComponent } from './var-picker-flat.component';
+import {
+    CreateProposal,
+    PickerItem,
+    VarPickerFlatComponent,
+} from '../../components/input-map/var-picker-flat.component';
+import { isPathUnder } from './variable-path.util';
 
 const VARIABLES_PREFIX = 'variables.';
 

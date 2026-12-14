@@ -10,6 +10,7 @@ import {
     viewChildren,
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { AppSvgIconComponent } from '@shared/components';
 
 import { isPathUnder } from '../../core/helpers/variable-path.util';
 
@@ -38,7 +39,7 @@ let nextPickerId = 0;
 
 @Component({
     selector: 'app-var-picker-flat',
-    imports: [MatTooltipModule],
+    imports: [MatTooltipModule, AppSvgIconComponent],
     template: `
         <div class="vpf-container">
             <!-- mousedown keeps focus in the host's input, so its blur does not close the list before a click lands. -->
@@ -101,7 +102,11 @@ let nextPickerId = 0;
                             class="vpf-create"
                             (click)="createRequested.emit(proposal.segments)"
                         >
-                            ＋ Create "{{ proposal.label }}"
+                            <app-svg-icon
+                                icon="plus"
+                                size="0.75rem"
+                            />
+                            Create "{{ proposal.label }}"
                         </button>
                     </div>
                 }
@@ -145,7 +150,9 @@ let nextPickerId = 0;
             }
 
             .vpf-create {
-                display: block;
+                display: flex;
+                align-items: center;
+                gap: 4px;
                 width: 100%;
                 height: 28px;
                 padding: 4px 8px;
@@ -154,7 +161,7 @@ let nextPickerId = 0;
                 border-radius: 4px;
                 text-align: left;
                 color: var(--color-text-primary);
-                font-size: 0.75rem;
+                font-size: var(--text-body-small-size);
                 cursor: pointer;
                 overflow: hidden;
                 text-overflow: ellipsis;

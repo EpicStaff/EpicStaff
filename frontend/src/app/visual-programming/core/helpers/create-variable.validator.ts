@@ -17,6 +17,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * `segments` is the proposed path under `variables` (empty list, empty strings and non-identifier
  * segments are all rejected). `state` is the Start node's `initialState` root (its `variables`
  * child may be missing or empty).
+ *
+ * Only Python-identifier-like segments (`^[A-Za-z_][A-Za-z0-9_]*$`) are accepted; array-index
+ * syntax (`foo[0]`) is not supported for creation — existing variables with non-standard names
+ * may be present in state, but cannot be created here.
  */
 export function canCreateVariableAtPath(segments: string[], state: Record<string, unknown>): boolean {
     if (segments.length === 0) return false;
