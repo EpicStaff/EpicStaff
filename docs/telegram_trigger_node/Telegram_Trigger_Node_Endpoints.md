@@ -63,14 +63,29 @@ The bot is registered at `<WEBHOOK_PUBLIC_BASE_URL>/webhooks/<public_id>/<path>/
 
 ### 1.4 Inbound Webhook Authentication
 
-Nothing to configure here: registering (or resyncing) the node's webhook
-automatically provisions/updates the trigger-level `WebhookTriggerAuth` row
-(`kind="telegram"`) that verifies every inbound Telegram update via the
-`X-Telegram-Bot-Api-Secret-Token` header. The secret is auto-generated and
-pushed to Telegram's `setWebhook` as `secret_token` -- it is not directly
-user-settable through this endpoint the way `auth_secret_id`/`auth_kind` are
-exposed on `/api/webhook-triggers/` for generic `WebhookTriggerNode`s. See
-the Webhook Developer Guide's "Webhook Inbound Authentication
+You must set the secret before the node can register; EpicStaff does not
+generate one. The secret lives on the linked webhook trigger, not on this
+endpoint: send `auth_kind: "telegram"` and `auth_secret_id: <secret id>` to
+`/api/webhook-triggers/` (create or `PATCH`). In the UI, this is **Auth
+Strategy** = **Telegram Node** and **Auth Secret** in the webhook trigger
+dialog. The secret value must be 32 to 256 characters long and use only
+letters, digits, `_` and `-`; the API refuses another value with 400 on
+`auth_secret_id`.
+
+Registering (or resyncing) the node's webhook passes that secret to
+Telegram's `setWebhook` as `secret_token`. Telegram sends it back on every
+update in the `X-Telegram-Bot-Api-Secret-Token` header, and the `webhook`
+service checks it against the trigger's `WebhookTriggerAuth` row
+(`kind="telegram"`).
+
+Without a secret the node cannot register. On a node save the refusal ("No
+Telegram secret configured for this webhook trigger") is logged and the save
+still succeeds. A webhook trigger save that registers its nodes again (setting
+the Telegram auth, switching it Online, a new path) names each failed node and
+this reason in `telegram_registration_warning`. `POST .../register-webhook/` answers 409
+with the blocker `no_telegram_secret`, which `webhook-info` also reports. The `webhook`
+service answers 401 to every update on a trigger with no secret. See the
+Webhook Developer Guide's "Webhook Inbound Authentication
 (`WebhookTriggerAuth`)" section for details.
 
 2. Register Webhooks (Global Sync)

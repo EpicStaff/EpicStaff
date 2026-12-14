@@ -42,9 +42,11 @@ works closely with the `WebhookTriggerService`, which gives the trigger's public
 The `register_telegram_trigger` method:
 
 1. Accepts a `TelegramTriggerNode` instance.
-2. Validates that the node has an associated live, online `webhook_trigger` and
-   that `WEBHOOK_PUBLIC_BASE_URL` is a public https address (otherwise it reports
-   a registration blocker such as `public_url_not_https`).
+2. Validates that the node has an associated live, online `webhook_trigger`,
+   that `WEBHOOK_PUBLIC_BASE_URL` is a public https address, and that the
+   trigger has Telegram auth with a valid secret (otherwise it reports a
+   registration blocker such as `public_url_not_https` or `no_telegram_secret`;
+   see section 3).
 3. Uses `WebhookTriggerService().get_public_base_url()` to read the server's
    public address and builds the URL `<address>/webhooks/<public_id>/<path>/`.
 4. Calls the Telegram Bot API `setWebhook` endpoint to register the webhook
@@ -65,16 +67,44 @@ The `handle_telegram_trigger` method:
 3. Webhook Authentication
 -------------------------
 
-Every Telegram webhook is authenticated automatically and mandatorily --
-there is nothing for the API consumer to configure. When
-`register_telegram_trigger` calls Telegram's `setWebhook`, it also generates
-a random secret and stores it on the trigger's `WebhookTriggerAuth` row
-(`kind="telegram"`), passing it to Telegram as the `secret_token` parameter.
-Telegram then echoes that value back on every update as the
-`X-Telegram-Bot-Api-Secret-Token` header, which the `webhook` service
-verifies before the request is ever forwarded to Django. See the Webhook
+Every Telegram webhook is authenticated, and the secret is yours to set.
+EpicStaff does not generate one. Before the node can register, set the
+webhook trigger's auth to Telegram and choose a stored `Secret`:
+
+- **In the UI**: in the **Add Webhook Trigger** / **Edit Webhook Trigger**
+  dialog (from the node's **Webhook Trigger** field or the **Webhook Triggers**
+  settings page), set **Auth Strategy** to **Telegram Node** and pick the
+  secret in **Auth Secret**.
+- **Through the API**: send `auth_kind: "telegram"` and `auth_secret_id: <secret id>`
+  to `/api/webhook-triggers/` (create or `PATCH`). This stores a
+  `WebhookTriggerAuth` row with `kind="telegram"`.
+
+The secret value must be 32 to 256 characters long and use only letters,
+digits, `_` and `-` (Telegram's own rule for `secret_token`). The API refuses
+another value with 400 on `auth_secret_id`. Telegram auth can only be set while
+`WEBHOOK_PUBLIC_BASE_URL` is a public https address.
+
+When `register_telegram_trigger` calls Telegram's `setWebhook`, it passes the
+stored secret as the `secret_token` parameter. Telegram then echoes that value
+back on every update as the `X-Telegram-Bot-Api-Secret-Token` header, which
+the `webhook` service verifies before the request is ever forwarded to Django.
+
+Without a secret, nothing works:
+
+- The node cannot register. On a node save the refusal ("No Telegram secret
+  configured for this webhook trigger") is logged and the save still succeeds.
+  A webhook trigger save that registers its nodes again (setting the Telegram
+  auth, switching it Online, a new path) names each failed node and this reason
+  in `telegram_registration_warning`.
+  `POST /api/telegram-trigger-nodes/{id}/register-webhook/` answers 409 with
+  the blocker `no_telegram_secret`, and `webhook-info` reports the same
+  blocker.
+- The `webhook` service answers 401 to every request on a trigger with no
+  secret, so no flow starts.
+
+See the Webhook
 Developer Guide's "Webhook Inbound Authentication (`WebhookTriggerAuth`)"
 section for the full mechanism. Generic `WebhookTriggerNode`s use the same
-trigger-level model but a different, user-settable strategy
+trigger-level model but a different strategy
 (`kind="webhook"`, `EPICSTAFF_API_KEY` header) -- both are mandatory and
 fail-closed; there is no opt-out for either.
