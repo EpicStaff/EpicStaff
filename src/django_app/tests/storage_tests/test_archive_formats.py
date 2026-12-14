@@ -216,6 +216,44 @@ def test_inspect_detects_a_file_with_the_name_of_a_folder_entry():
         _inspect(raw)
 
 
+def _zip_of_entries(entries: list[tuple[str, bytes]]) -> bytes:
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in entries:
+            archive.writestr(zipfile.ZipInfo(name), data)
+    return buffer.getvalue()
+
+
+def _tar_of_entries(entries: list[tuple[str, bytes]]) -> bytes:
+    members = []
+    for name, data in entries:
+        if name.endswith("/"):
+            members.append((_typed(name.rstrip("/"), tarfile.DIRTYPE), None))
+        else:
+            members.append((tarfile.TarInfo(name), data))
+    return _tar_of(members)
+
+
+@pytest.mark.parametrize(
+    ("pack", "filename"),
+    [(_zip_of_entries, "a.zip"), (_tar_of_entries, "a.tar.gz")],
+    ids=["zip", "tar"],
+)
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [("a", b"f"), ("a/b/", b"")],
+        [("a/b/", b""), ("a", b"f")],
+    ],
+    ids=["file-first", "folder-first"],
+)
+def test_inspect_detects_a_file_with_the_name_of_an_ancestor_of_an_empty_folder(
+    pack, filename, entries
+):
+    with pytest.raises(ValueError, match="has a file and a folder with the same name"):
+        _inspect(pack(entries), filename)
+
+
 def test_inspect_does_not_confuse_names_sorting_between_a_file_and_its_would_be_folder():
     raw = zip_bytes(
         {"a": b"1", "a.txt": b"2", "a-b/c.txt": b"3", "a b/c.txt": b"4", "a0/d.txt": b"5"}

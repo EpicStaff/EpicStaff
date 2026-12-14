@@ -68,8 +68,8 @@ def inspect_archive(
             )
         if not entries:
             raise ValueError(f"Archive '{filename}' is empty")
-        # A file clashes with a folder entry, or with a folder some other file sits in.
-        if clash := sorted((files & dirs) | names_with_children(files, files)):
+        # A file clashes with a folder entry, or with a folder another entry sits in.
+        if clash := sorted((files & dirs) | names_with_children(files, files | dirs)):
             raise ValueError(
                 f"Archive '{filename}' has a file and a folder with the same name: {clash[0]!r}"
             )
