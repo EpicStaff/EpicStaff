@@ -51,3 +51,25 @@ def test_every_copy_of_the_trash_folder_name_matches():
     for relative_path, pattern in copies.items():
         source = (repository_root / relative_path).read_text(encoding="utf-8")
         assert re.search(pattern, source, re.MULTILINE).group(1) == TRASH_DIRECTORY, relative_path
+
+
+@pytest.mark.parametrize(
+    ("path", "message"),
+    [
+        ("a/" * 500 + "x", "longer than 1000 characters"),
+        ("é" * 600, "longer than 1024 bytes"),
+    ],
+    ids=["too-many-characters", "too-many-bytes"],
+)
+def test_a_name_over_the_storage_path_limits_is_refused(path, message):
+    from tables.services.storage_service.path_utils import check_name_length
+
+    with pytest.raises(ValueError, match=message):
+        check_name_length(path)
+
+
+def test_a_name_at_the_storage_path_limits_is_accepted():
+    from tables.services.storage_service.path_utils import check_name_length
+
+    check_name_length("a" * 1000)
+    check_name_length("é" * 512)  # 1024 bytes, 512 characters
