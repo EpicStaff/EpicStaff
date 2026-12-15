@@ -327,8 +327,9 @@ class SessionExportDefinition(ExportJobDefinition):
 class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
     """One classification decision table node, as partial-export JSON or a readable CSV.
 
-    The JSON is `export.json` holding what a partial export of the node holds, so
-    the archive imports into a flow through `partial-import`.
+    The JSON is `export.json` holding what a partial export of the node holds, next
+    to the wheels of the custom libraries its venvs install, so the archive imports
+    into a flow through `partial-import`.
     """
 
     main_entity = TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE
@@ -371,13 +372,16 @@ class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
         )
         if result.has_errors:
             raise TransferJobError("not_found", _partial_export_errors(result.errors))
-        with ExportArchiveWriter() as writer:
-            writer.write_envelope(result.data)
-        return ExportArtifact(path=writer.path, base_name=node.node_name, excluded=result.excluded)
+        return ExportArtifact(
+            path=ArchiveExportFormatStrategy().render_to_file(result),
+            base_name=node.node_name,
+            excluded=result.excluded,
+        )
 
 
 class FlowNodesExportDefinition(ExportJobDefinition):
-    """Nodes picked in the flow editor with their dependencies, as `export.json`.
+    """Nodes picked in the flow editor with their dependencies, as `export.json` next
+    to the wheels of the custom libraries their venvs install.
 
     The archive imports into a flow through `partial-import`. The job's `ids` hold
     the one flow the nodes belong to; the node and edge ids are checked when it runs.
@@ -429,10 +433,8 @@ class FlowNodesExportDefinition(ExportJobDefinition):
         )
         if result.has_errors:
             raise TransferJobError("not_found", _partial_export_errors(result.errors))
-        with ExportArchiveWriter() as writer:
-            writer.write_envelope(result.data)
         return ExportArtifact(
-            path=writer.path,
+            path=ArchiveExportFormatStrategy().render_to_file(result),
             base_name=self.base_name(selected, job.request),
             excluded=result.excluded,
         )

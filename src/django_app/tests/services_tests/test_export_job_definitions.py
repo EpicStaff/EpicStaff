@@ -9,6 +9,7 @@ import csv
 import io
 import json
 import uuid
+from unittest.mock import patch
 
 import fakeredis
 import pytest
@@ -41,6 +42,15 @@ from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.transfer_jobs.job_service import TransferJobService
 from tables.services.transfer_jobs.queue import enqueue_transfer_job
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.import_export_tests.test_custom_library_export import custom_venv
+from tests.import_export_tests.venv_fakes import (
+    LIBRARY_CLIENT,
+    SANDBOX_CLIENT,
+    FakeLibrarySandbox,
+    FakeSandbox,
+    upstream_library,
+    upstream_wheel,
+)
 from tests.transfer_job_helpers import run_job
 
 pytestmark = pytest.mark.django_db
@@ -289,3 +299,125 @@ def test_nodes_of_another_orgs_flow_are_no_export_of_the_active_org(exporter, ac
         )
 
     assert not TransferJob.objects.exists()
+
+
+# --- custom libraries in node exports --------------------------------------------------------
+#
+# A node export imports through partial import, which now reads custom library wheels out
+# of the archive, so it must carry them like a full export does: only the versions a
+# venv's specification matches.
+
+
+@pytest.fixture
+def sandbox():
+    fake = FakeSandbox()
+    with patch(SANDBOX_CLIENT, fake):
+        yield fake
+
+
+@pytest.fixture
+def library_sandbox():
+    fake = FakeLibrarySandbox()
+    with patch(LIBRARY_CLIENT, fake):
+        yield fake
+
+
+@pytest.fixture
+def library_exporter(custom_role_user, acme):
+    """May export flows and read custom libraries, which an export carrying them needs."""
+    return custom_role_user(
+        acme,
+        "library-definitions@example.com",
+        {**FLOW_EXPORT_RIGHTS, ResourceType.CUSTOM_LIBRARIES: Permission.READ},
+    )
+
+
+@pytest.fixture
+def venv_with_library(acme, sandbox, library_sandbox):
+    """A venv of `acme` installing `acme-core==1.0`; the library also has 0.9."""
+    library = upstream_library(library_sandbox, acme, library_id=77)
+    upstream_wheel(library_sandbox, 77, "0.9", wheel_id=500)
+    upstream_wheel(library_sandbox, 77, "1.0", wheel_id=501)
+    venv = custom_venv(sandbox, acme, specification="==1.0", venv_id=4711)
+    return venv, library
+
+
+def _carries_only_version_1_0(exported, library) -> None:
+    member = f"custom_libraries/{library.pk}/acme_core-1.0-py3-none-any.whl"
+    [entry] = exported.envelope[EntityType.CUSTOM_LIBRARY]
+    assert [version["file"] for version in entry["versions"]] == [member]
+    assert exported.members[member] == b"wheel 77 1.0"
+
+
+def test_a_nodes_export_carries_custom_library_wheels(
+    library_exporter, acme, flow, venv_with_library
+):
+    venv, library = venv_with_library
+    node = PythonNode.objects.create(
+        graph=flow, python_code=PythonCode.objects.create(code="# x", venv=venv), node_name="py"
+    )
+    job = _start(
+        library_exporter,
+        acme,
+        TransferJob.MainEntity.FLOW_NODES,
+        ids=[flow.id],
+        python_node_list=[node.id],
+    )
+
+    exported = run_job(job.id)
+
+    assert exported.job.status == TransferJob.Status.COMPLETED, exported.job.error
+    _carries_only_version_1_0(exported, library)
+
+
+def test_a_json_decision_table_export_carries_custom_library_wheels(
+    library_exporter, acme, flow, venv_with_library
+):
+    venv, library = venv_with_library
+    node = ClassificationDecisionTableNode.objects.create(
+        graph=flow,
+        node_name="Router",
+        pre_python_code=PythonCode.objects.create(code="# x", venv=venv),
+    )
+    job = _start(
+        library_exporter,
+        acme,
+        TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE,
+        ids=[node.id],
+        export_format="json",
+    )
+
+    exported = run_job(job.id)
+
+    assert exported.job.status == TransferJob.Status.COMPLETED, exported.job.error
+    _carries_only_version_1_0(exported, library)
+
+
+def test_a_nodes_export_with_a_lost_wheel_file_fails_with_a_message_naming_it(
+    library_exporter, acme, flow, venv_with_library, library_sandbox
+):
+    """What the user reads in the jobs panel: the library and the version, not the
+    generic "The job failed unexpectedly"."""
+    venv, _library = venv_with_library
+    node = PythonNode.objects.create(
+        graph=flow, python_code=PythonCode.objects.create(code="# x", venv=venv), node_name="py"
+    )
+    library_sandbox.missing_files.add(501)
+    job = _start(
+        library_exporter,
+        acme,
+        TransferJob.MainEntity.FLOW_NODES,
+        ids=[flow.id],
+        python_node_list=[node.id],
+    )
+
+    exported = run_job(job.id)
+
+    assert exported.job.status == TransferJob.Status.FAILED
+    assert exported.job.error == {
+        "code": "custom_library_file_missing",
+        "message": (
+            "Version 1.0 of the custom library 'acme-core' has no file in storage, so it "
+            "cannot be exported."
+        ),
+    }
