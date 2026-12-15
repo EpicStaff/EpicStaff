@@ -52,6 +52,7 @@ import {
     DEFAULT_DASHBOARD_DAILY_AT,
     describeRetentionLowerings,
     findRetentionLowerings,
+    instanceDefaultTimezoneLabel,
     rbacErrorMessage,
     RetentionChoice,
     RetentionField,
@@ -190,8 +191,7 @@ export class CreateOrganizationDialogComponent implements OnInit {
 
     protected readonly timezoneDefaultLabel = computed(() => {
         // a new organization has no retention to read the zone from
-        const timezone = this.retention()?.default_timezone ?? this.systemInfo()?.timezone;
-        return timezone ? `Instance default (${timezone})` : 'Instance default';
+        return instanceDefaultTimezoneLabel(this.retention()?.default_timezone ?? this.systemInfo()?.timezone);
     });
 
     protected readonly scheduleLabelId = `${this.retentionLabelIdPrefix}-dashboard-schedule`;

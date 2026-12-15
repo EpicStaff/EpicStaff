@@ -303,6 +303,22 @@ def test_organization_list_carries_effective_retention(client_as, superadmin, ac
     assert config["audit_effective_days"] == 0
 
 
+@pytest.mark.django_db
+def test_organization_list_carries_the_retention_timezone_and_null_when_none_was_chosen(
+    client_as, superadmin, acme, beta
+):
+    store_timezone(acme, "Europe/Kyiv")
+
+    response = client_as(superadmin).get("/api/admin/organizations/")
+
+    assert response.status_code == status.HTTP_200_OK
+    timezone_by_org = {
+        org["id"]: org["config"]["retention_timezone"] for org in response.json()["results"]
+    }
+    assert timezone_by_org[acme.id] == "Europe/Kyiv"
+    assert timezone_by_org[beta.id] is None
+
+
 # ---- audit floor ----
 
 

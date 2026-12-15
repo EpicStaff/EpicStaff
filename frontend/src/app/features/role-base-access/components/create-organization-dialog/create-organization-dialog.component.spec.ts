@@ -59,6 +59,7 @@ const ORGANIZATION: GetOrganizationResponse = {
         sessions_effective_days: 90,
         conversations_effective_days: 90,
         audit_effective_days: 90,
+        retention_timezone: null,
     },
 };
 
