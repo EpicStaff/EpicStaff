@@ -10,7 +10,7 @@ import {
     signal,
     viewChild,
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
     AbstractControl,
     AsyncValidatorFn,
@@ -62,6 +62,8 @@ import { EMPTY, Observable, of, timer } from 'rxjs';
 import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
 import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token';
+import { CreateCustomToolTourActions } from '../../../../features/create-tool-tour/create-tool-tour-actions.service';
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../features/create-tool-tour/create-tool-tour-anchors';
 import { CustomToolsService } from '../../../../features/tools/services/custom-tools/custom-tools.service';
 import { ToolsEventsService } from '../../../../features/tools/services/tools-events.service';
 import { BUILDING_STATUSES, Venv } from '../../../../features/virtual-environments/models/venv.model';
@@ -197,6 +199,9 @@ export class CreateCustomToolDialogComponent {
     private readonly executionTimeoutLimits = inject(ExecutionTimeoutLimitsStorageService);
     private readonly isMac = inject(PLATFORM_IS_MAC);
     private readonly dialogData = inject<CreateCustomToolDialogData | null>(DIALOG_DATA, { optional: true });
+    private readonly tourActions = inject(CreateCustomToolTourActions);
+
+    protected readonly tourAnchors = CREATE_TOOL_TOUR_ANCHORS;
 
     /** Rebound to the forked copy once a built-in tool is saved, so later saves update that copy. */
     public readonly selectedTool = signal<GetPythonCodeToolRequest | null>(this.dialogData?.selectedTool ?? null);
@@ -387,6 +392,58 @@ export class CreateCustomToolDialogComponent {
         }
 
         this.loadExecutionTimeout();
+
+        // Register tour hooks. The facade only reads these when the Create Tool tour is active, so it is safe
+        // to always register. One teardown reverses the whole bundle when this component is destroyed.
+        const userInputRowCount = computed(
+            () => this.tableVariables().filter((v) => v.input_type === 'user_input').length
+        );
+        const firstUserInputRowName = computed<string | null>(() => {
+            const first = this.tableVariables().find((v) => v.input_type === 'user_input');
+            return first ? first.name : null;
+        });
+        const firstUserInputRowChildren = computed(() => {
+            const first = this.tableVariables().find((v) => v.input_type === 'user_input');
+            return Array.isArray(first?.children) ? first.children : [];
+        });
+        const firstChildUserInputRowCount = computed(() => firstUserInputRowChildren().length);
+        const firstChildUserInputRowName = computed<string | null>(() => {
+            const first = firstUserInputRowChildren()[0];
+            return first ? (first.name ?? null) : null;
+        });
+        const firstChildUserInputRowDefaultValue = computed<string | null>(() => {
+            const first = firstUserInputRowChildren()[0];
+            if (!first) return null;
+            const raw = first.default_value;
+            return raw == null ? null : String(raw);
+        });
+        const nameValue = toSignal(this.form.controls.name.valueChanges, {
+            initialValue: this.form.controls.name.value,
+        });
+        // The name control carries an async uniqueness check; while it is PENDING or the control is INVALID the tour
+        // must not let `name` advance. Reflect that by hiding the value from `hasName` until the control settles to
+        // VALID — the tour's Next gate then stays disabled on an in-flight or failed check, matching the inline error.
+        const nameStatus = toSignal(this.form.controls.name.statusChanges, {
+            initialValue: this.form.controls.name.status,
+        });
+        const nameValueWhenValid = computed<string | null>(() =>
+            nameStatus() === 'VALID' ? (nameValue() ?? null) : null
+        );
+        const descriptionValue = toSignal(this.form.controls.description.valueChanges, {
+            initialValue: this.form.controls.description.value,
+        });
+        const teardownTourHandles = this.tourActions.register({
+            dialogCloser: () => this.dialogRef.close(),
+            userInputRowCount,
+            firstUserInputRowName,
+            firstChildUserInputRowCount,
+            firstChildUserInputRowName,
+            firstChildUserInputRowDefaultValue,
+            nameValue: nameValueWhenValid,
+            descriptionValue,
+            parametersTableModeSetter: (on) => this.setParametersTableMode(on),
+        });
+        this.destroyRef.onDestroy(teardownTourHandles);
 
         this.dialogRef.disableClose = true;
         this.dialogRef.backdropClick.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.requestClose());

@@ -575,3 +575,27 @@ def test_org_delete_cascades_the_orgs_default_models_row(
 
     assert not DefaultModels.objects.filter(pk=doomed_defaults.pk).exists()
     assert DefaultModels.objects.get(org=_surviving_org).agent_llm_config_id == surviving_config.pk
+
+
+@pytest.mark.django_db
+def test_org_delete_removes_its_spend_limits_from_redis(
+    actor, populated_org, _surviving_org, django_capture_on_commit_callbacks
+):
+    """A deleted org's limits copy in Redis goes too; another org's stays."""
+    from unittest.mock import patch
+
+    import fakeredis
+
+    from tables.services.redis_service import RedisService
+
+    redis = fakeredis.FakeRedis(server=fakeredis.FakeServer())
+    redis.hset(f"org:{populated_org.pk}:spend:limits", mapping={"day": "50.00"})
+    redis.hset(f"org:{_surviving_org.pk}:spend:limits", mapping={"day": "10.00"})
+
+    with patch.object(RedisService(), "_redis_client", redis), django_capture_on_commit_callbacks(execute=True):
+        OrganizationManagementService().delete_organization(
+            actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
+        )
+
+    assert not redis.exists(f"org:{populated_org.pk}:spend:limits")
+    assert redis.exists(f"org:{_surviving_org.pk}:spend:limits")

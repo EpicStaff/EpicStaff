@@ -91,7 +91,7 @@
         appTableCell="created"
         let-row
     >
-        <span class="cell-text">{{ row['created'] | date: 'mediumDate' }}</span>
+        <span class="cell-text">{{ row['created'] | userDate: 'mediumDate' }}</span>
     </ng-template>
 
     <!-- STATUS -->
@@ -119,6 +119,11 @@
                 <app-edit-button
                     tooltip="Edit organization"
                     (triggered)="onEditOrganization(row)"
+                />
+            } @else {
+                <app-view-button
+                    tooltip="View allowed models"
+                    (triggered)="onViewAllowedModels(row)"
                 />
             }
             @if (showReactivateOrg(row)) {

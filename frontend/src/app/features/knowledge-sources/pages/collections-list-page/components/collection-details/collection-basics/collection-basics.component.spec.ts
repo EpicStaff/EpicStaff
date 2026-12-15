@@ -67,11 +67,18 @@ function render(
     return { fixture, host: fixture.nativeElement as HTMLElement, update, toast };
 }
 
-function menuLabels({ fixture, host }: Rendered): (string | undefined)[] {
+function openMenu({ fixture, host }: Rendered): HTMLElement {
     host.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
     fixture.detectChanges();
-    const items = TestBed.inject(OverlayContainer).getContainerElement().querySelectorAll('[role="menuitem"]');
-    return Array.from(items, (item) => item.textContent?.trim());
+    return TestBed.inject(OverlayContainer).getContainerElement();
+}
+
+function menuItems(rendered: Rendered): HTMLButtonElement[] {
+    return Array.from(openMenu(rendered).querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+}
+
+function menuLabels(rendered: Rendered): (string | undefined)[] {
+    return menuItems(rendered).map((item) => item.textContent?.trim());
 }
 
 function guidance(host: HTMLElement): HTMLTextAreaElement | null {
@@ -107,11 +114,11 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-const EDITOR = [ActionCode.Read, ActionCode.Update, ActionCode.Delete];
+const EDITOR = [ActionCode.Read, ActionCode.Update, ActionCode.Delete, ActionCode.Export];
 const VIEWER = [ActionCode.Read];
 
 describe('CollectionBasicsComponent permissions', () => {
-    it('gives a read-only user no editable fields and no Delete', () => {
+    it('gives a read-only user no editable fields, no Export and no Delete', () => {
         const rendered = render(VIEWER);
 
         expect(guidance(rendered.host)).toBeNull();
@@ -119,8 +126,36 @@ describe('CollectionBasicsComponent permissions', () => {
         expect(menuLabels(rendered)).toEqual(['View details']);
     });
 
-    it('offers Delete to a user who may delete', () => {
-        expect(menuLabels(render(EDITOR))).toEqual(['View details', 'Delete']);
+    it('offers View details, Export and Delete in that order to a user with every action', () => {
+        expect(menuLabels(render(EDITOR))).toEqual(['View details', 'Export', 'Delete']);
+    });
+
+    it('hides Export from a user who may delete but not export', () => {
+        expect(menuLabels(render([ActionCode.Read, ActionCode.Delete]))).toEqual(['View details', 'Delete']);
+    });
+
+    it('hides Delete from a user who may export but not delete', () => {
+        expect(menuLabels(render([ActionCode.Read, ActionCode.Export]))).toEqual(['View details', 'Export']);
+    });
+});
+
+describe('CollectionBasicsComponent export menu item', () => {
+    it('disables Export and shows "Exporting…" while an export of the collection is in flight', () => {
+        const rendered = render(EDITOR);
+        rendered.fixture.componentRef.setInput('exporting', true);
+        rendered.fixture.detectChanges();
+
+        const exportItem = menuItems(rendered)[1];
+        expect(exportItem.textContent?.trim()).toBe('Exporting…');
+        expect(exportItem.getAttribute('aria-disabled')).toBe('true');
+    });
+
+    it('enables Export and labels it "Export" when no export is in flight', () => {
+        const rendered = render(EDITOR);
+
+        const exportItem = menuItems(rendered)[1];
+        expect(exportItem.textContent?.trim()).toBe('Export');
+        expect(exportItem.getAttribute('aria-disabled')).not.toBe('true');
     });
 });
 

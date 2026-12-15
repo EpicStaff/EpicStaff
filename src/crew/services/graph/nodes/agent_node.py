@@ -92,6 +92,7 @@ class AgentNode(BaseNode):
                     "token_usage": task.get("token_usage") or {},
                     "iterations": task.get("iterations"),
                     "tool_invocations": task.get("tool_invocations"),
+                    "stop_reason": task.get("stop_reason"),
                 }
                 for task in (result.get("tasks") or [])
             ],

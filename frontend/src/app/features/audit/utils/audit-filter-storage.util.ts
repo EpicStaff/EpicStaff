@@ -32,7 +32,7 @@ export function readStoredAuditFilter(
         const raw = localStorage.getItem(key);
         const saved: unknown = raw === null ? null : JSON.parse(raw);
         if (typeof saved === 'object' && saved !== null && !Array.isArray(saved)) {
-            return mergeSavedFilterState(saved as Partial<AuditFilterState>);
+            return mergeSavedFilterState(saved);
         }
     } catch {
         // Unreadable or blocked storage falls back to the fallback filter.

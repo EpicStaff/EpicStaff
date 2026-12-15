@@ -2,7 +2,7 @@ import { NodeType } from '@shared/models';
 
 import { ConnectionModel } from '../../core/models/connection.model';
 import { FlowModel } from '../../core/models/flow.model';
-import { NodeModel, StartNodeModel, SubGraphNodeModel } from '../../core/models/node.model';
+import { AgentNodeModel, NodeModel, StartNodeModel, SubGraphNodeModel } from '../../core/models/node.model';
 import { CustomPortId } from '../../core/models/port.model';
 import { extractToSubflow } from './extract-to-subflow';
 
@@ -143,6 +143,49 @@ describe('extractToSubflow', () => {
             [subflowStart.id, copyA.id],
         ]);
         expect(danglingPortIds(subflowModel)).toEqual([]);
+    });
+
+    it("gives a moved agent tasks without the source's ids, keeping their context on the copied tasks", () => {
+        const agent = makeNode('agent', NodeType.AGENT, {
+            data: {
+                tasks: [
+                    {
+                        name: 'Draft',
+                        instructions: 'Write a reply',
+                        output_schema: {},
+                        id: 900,
+                        tempId: 'source-draft',
+                        contextRefs: [],
+                    },
+                    {
+                        name: 'Review',
+                        instructions: 'Check the reply',
+                        output_schema: {},
+                        id: 901,
+                        tempId: 'source-review',
+                        contextRefs: [{ id: 900 }],
+                    },
+                ],
+            } as unknown as NodeModel['data'],
+        });
+        const parentFlow: FlowModel = { nodes: [makeStartNode(), agent], connections: [] };
+
+        const { subflowModel } = extractToSubflow(parentFlow, new Set(['agent']), 'sg-1', 42, 1);
+
+        // The backend refuses task ids of another node for a node it is creating.
+        const [draft, review] = (nodeNamed(subflowModel, 'agent') as AgentNodeModel).data.tasks;
+        expect([draft.id, review.id]).toEqual([undefined, undefined]);
+        expect(review.contextRefs).toEqual([{ tempId: draft.tempId }]);
+        expect([draft, review].map(({ name, instructions }) => [name, instructions])).toEqual([
+            ['Draft', 'Write a reply'],
+            ['Review', 'Check the reply'],
+        ]);
+        // The parent's canvas keeps the source agent until the subflow saves, and goes back to it if a save fails.
+        const sourceTasks = (agent as AgentNodeModel).data.tasks;
+        expect(sourceTasks.map(({ id, contextRefs }) => [id, contextRefs])).toEqual([
+            [900, []],
+            [901, [{ id: 900 }]],
+        ]);
     });
 
     it('makes the subflow node that replaces the selection run inside the parent session', () => {

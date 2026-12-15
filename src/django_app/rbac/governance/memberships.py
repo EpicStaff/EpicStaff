@@ -151,9 +151,30 @@ class MembershipManagementService(CrossOrgResourceService):
 
     @transaction.atomic
     def add_member(self, actor, org_id, email, user_id, role_id):
-        """Link an existing user to `org_id` with `role_id`. Unknown
-        email/user_id → UserNotFoundError (404); already a member →
-        MembershipAlreadyExistsError (400)."""
+        """Link an existing user to `org_id` with `role_id`.
+
+        By design, the target may be any active, non-superadmin account on the
+        deployment, named by email or by `user_id`. It does not have to be in
+        the caller's `list_assignable_users` scope, and the person is not asked
+        to consent. Holding MEMBERSHIPS.CREATE in the org is the whole trust
+        boundary: the org and permission checks run before the user lookup, so
+        only such a holder can probe. Accepted consequences: the caller then
+        sees the member's email and display name, and the distinct error codes
+        reveal whether an email or id is an account, and whether that account
+        is a superadmin or deactivated. See docs/rbac/user_management.md.
+
+        Raises:
+            OrganizationNotFoundError (404): the caller cannot see `org_id`.
+            PermissionDenied (403): no MEMBERSHIPS.CREATE in `org_id`.
+            UserNotFoundError (404): unknown email/user_id.
+            SuperadminNotAssignableError (400): the target is a superadmin.
+            InactiveUserError (400): the target account is deactivated.
+            RoleNotFoundError (404): unknown `role_id`.
+            InvalidRoleAssignmentError (400): Superadmin role or another org's role.
+            PermissionEscalationError (403): the role exceeds the caller's own
+                permissions.
+            MembershipAlreadyExistsError (400): already a member.
+        """
         effective = self._resolve_org_for_add(actor, org_id)
         self.assert_can(effective, Permission.CREATE)
         if not Organization.objects.filter(pk=org_id).exists():
@@ -310,6 +331,8 @@ class MembershipManagementService(CrossOrgResourceService):
 
     @staticmethod
     def _resolve_target_user(email, user_id):
+        # Deployment-wide lookup on purpose: `add_member` may link any account
+        # (see its docstring), so this is not scoped to the caller's orgs.
         UserModel = get_user_model()  # noqa: N806
         if user_id is not None:
             user = UserModel.objects.filter(pk=user_id).first()

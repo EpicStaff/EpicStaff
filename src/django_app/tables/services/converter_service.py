@@ -14,6 +14,7 @@ from ai_models.services.connection_arguments import (
     provider_main_secret_argument,
 )
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
+from ai_models.utils.litellm_model_info import realtime_model_prices
 from django.core.exceptions import ValidationError
 from django.db.models import Prefetch
 from loguru import logger
@@ -59,7 +60,11 @@ from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SystemOneConfig
 from storage_credentials.exceptions import StorageCredentialError, TemporaryCredentialIssueError
 from storage_credentials.resource_names import org_storage_prefix
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.exceptions import ConfigNeedsReviewError, ConfigProviderMissingError
+from tables.exceptions import (
+    ConfigNeedsReviewError,
+    ConfigProviderMissingError,
+    ModelNotAllowedError,
+)
 from tables.models import PythonCode, PythonCodeTool, Secret
 from tables.models.graph_models import (
     AudioTranscriptionNode,
@@ -444,6 +449,7 @@ class ConverterService(metaclass=SingletonMeta):
             memory=False,
             tools=surface_resolution.tools,
             rt_model_name=rt_model_name,
+            rt_model_prices=realtime_model_prices(rt_provider, rt_model_name),
             rt_api_key_secret_id=rt_api_key_secret_id,
             rt_base_url=rt_base_url,
             transcript_model_name=transcript_model_name,
@@ -585,7 +591,7 @@ class ConverterService(metaclass=SingletonMeta):
         if org_id is None and graph_id is not None:
             org_id = self._resolve_authoritative_org_id_for_graph(graph_id)
 
-        variables = python_code_tool.variables or []
+        variables = python_code_tool.declared_variables
         user_defaults = self._get_user_input_defaults(variables)
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
@@ -657,7 +663,7 @@ class ConverterService(metaclass=SingletonMeta):
         if graph_id is not None:
             org_id = self._resolve_authoritative_org_id_for_graph(graph_id)
 
-        variables = python_code_tool.variables or []
+        variables = python_code_tool.declared_variables
         user_defaults = self._get_user_input_defaults(variables)
         global_kwargs = {**user_defaults, **python_configuration}
 
@@ -709,6 +715,7 @@ class ConverterService(metaclass=SingletonMeta):
         Raises:
             ConfigProviderMissingError: The config's model has no provider, because
                 the provider was deleted.
+            ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept.
         """
         if not config or not config.model:
@@ -729,7 +736,8 @@ class ConverterService(metaclass=SingletonMeta):
 
         A broken fallback must not stop a run that works without it, unlike the primary.
         It is dropped when it has no model, its model lost its provider, its settings need
-        review or a secret it references cannot be resolved in `org_id`: its API key, or
+        review, the organization's model policy does not allow its model or a secret it
+        references cannot be resolved in `org_id`: its API key, or
         an `epicstaff_secret(<name>)` marker in its extra headers or connection. The
         secrets are only probed here: the payload keeps the secret id and the markers, and
         `redis_service` resolves them when the run is published.
@@ -758,7 +766,12 @@ class ConverterService(metaclass=SingletonMeta):
                 )
             # Resolves every secret slot exactly as the run's publish will, on a copy.
             secret_resolver.resolve_payload(payload=fallback_llm, org_id=org_id)
-        except (ConfigProviderMissingError, ConfigNeedsReviewError, SecretResolutionError) as error:
+        except (
+            ConfigProviderMissingError,
+            ConfigNeedsReviewError,
+            ModelNotAllowedError,
+            SecretResolutionError,
+        ) as error:
             error_name = type(error).__name__
             logger.warning(
                 "Fallback LLM config {} of {} is unavailable ({}), skipping it.",
@@ -795,11 +808,12 @@ class ConverterService(metaclass=SingletonMeta):
         """Convert an LLMConfig that has a model into its LLMConfigData.
 
         Sends the stored settings that are set, as they are. A model whose provider was
-        deleted (NULL) converts without raising, with no settings and only the connection
-        keys sent before the catalog existed. Issues no query when the caller selected
-        `model__llm_provider`.
+        deleted (NULL) converts with no settings and only the connection keys sent before
+        the catalog existed, unless the organization's model policy does not allow it.
+        Issues no query when the caller selected `model__llm_provider`.
 
         Raises:
+            ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept: a
                 catalog update lowered its limit, dropped the choice or dropped the setting.
         """
@@ -816,6 +830,8 @@ class ConverterService(metaclass=SingletonMeta):
             extra_headers=config.extra_headers,
             input_cost_per_token=config.input_cost_per_token,
             output_cost_per_token=config.output_cost_per_token,
+            cache_read_cost_per_token=config.cache_read_cost_per_token,
+            cache_write_cost_per_token=config.cache_write_cost_per_token,
         )
 
     def convert_embedding_config_to_pydantic(
@@ -829,6 +845,7 @@ class ConverterService(metaclass=SingletonMeta):
         Raises:
             ConfigProviderMissingError: The config has no model, or its model has no
                 provider, because the model or provider was deleted.
+            ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept.
         """
         if not embedding_config:

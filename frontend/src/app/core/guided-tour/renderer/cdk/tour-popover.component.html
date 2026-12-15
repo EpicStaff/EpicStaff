@@ -6,6 +6,7 @@
     tabindex="-1"
     [attr.aria-labelledby]="titleId"
     [attr.aria-describedby]="bodyId"
+    [style.width.px]="content().width"
     [style.max-width.px]="maxSize()?.width"
     [style.max-height.px]="maxSize()?.height"
 >
@@ -18,10 +19,12 @@
             [attr.aria-valuenow]="bar.current"
             [attr.aria-valuetext]="bar.label"
         >
-            <div
-                class="tour-popover__progress-fill"
-                [style.width.%]="bar.percent"
-            ></div>
+            @for (filled of bar.segments; track $index) {
+                <div
+                    class="tour-popover__progress-segment"
+                    [class.tour-popover__progress-segment--filled]="filled"
+                ></div>
+            }
         </div>
     }
 
@@ -51,6 +54,15 @@
                 [width]="media.width"
                 [height]="media.height"
             />
+        }
+
+        @if (progressBar(); as bar) {
+            <div
+                class="tour-popover__progress-counter"
+                aria-hidden="true"
+            >
+                {{ bar.counter }}
+            </div>
         }
 
         <h2
@@ -105,20 +117,38 @@
                     <app-button
                         type="ghost"
                         data-test="tour-popover-skip-button"
+                        [type]="buttons().back ? 'ghost' : 'outline-secondary'"
                         (click)="intent.emit('skip')"
                     >
                         {{ skipLabel }}
                     </app-button>
+                }
+                @if (buttons().skipTo; as skipToLabel) {
+                    @if (!buttons().skipToPrimary) {
+                        <app-button
+                            type="ghost"
+                            (click)="intent.emit('skip-to')"
+                        >
+                            {{ skipToLabel }}
+                        </app-button>
+                    }
                 }
             </div>
             @if (buttons().next; as nextLabel) {
                 <app-button
                     type="primary"
                     data-test="tour-popover-next-button"
-                    [ariaDisabled]="pending()"
+                    [ariaDisabled]="pending() || buttons().nextDisabled"
                     (click)="intent.emit('next')"
                 >
                     {{ nextLabel }}
+                </app-button>
+            } @else if (buttons().skipToPrimary && buttons().skipTo; as primarySkipToLabel) {
+                <app-button
+                    type="primary"
+                    (click)="intent.emit('skip-to')"
+                >
+                    {{ primarySkipToLabel }}
                 </app-button>
             }
         </div>

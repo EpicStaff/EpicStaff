@@ -5,13 +5,15 @@ from typing import Any
 from application.ports.unit_of_work import AbstractUnitOfWork
 from domain.errors import KnowledgeError, RepositoryError
 from loguru import logger
+from src.shared.spend import SpendLimitReached
 
 
 def log_failure(error: Exception, refused: str, failed: str, *args: object) -> None:
     """Log why a run failed: a refusal at WARNING, anything else with its traceback.
 
-    A refusal is a `KnowledgeError` that isn't `server_side`: the caller's input or a
-    resource state refused the run, not a fault of this service. Its traceback is logged
+    A refusal is a `KnowledgeError` that isn't `server_side` or a reached spend limit: the
+    caller's input, a resource state or the organisation's limit refused the run, not a
+    fault of this service. Its traceback is logged
     only when it wraps a library error.
 
     Args:
@@ -22,6 +24,8 @@ def log_failure(error: Exception, refused: str, failed: str, *args: object) -> N
         logger.opt(exception=error if error.__cause__ else None).bind(fields=error.fields).warning(
             refused + ": {} ({})", *args, error, error.code.value
         )
+    elif isinstance(error, SpendLimitReached):
+        logger.warning(refused + ": {} ({})", *args, error, error.period)
     else:
         logger.exception(failed + ": {}", *args, error)
 

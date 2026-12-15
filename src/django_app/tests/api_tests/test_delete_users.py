@@ -90,11 +90,10 @@ def test_the_preview_matches_what_the_delete_does(superadmin, victim):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("query", ["", "?dry_run=maybe"], ids=["no-flag", "unrecognised-value"])
+@pytest.mark.parametrize("query", ["", "?dry_run=false"], ids=["no-flag", "explicit-false"])
 def test_delete_removes_the_user_and_keeps_their_content_without_an_author(
     superadmin, victim, org, django_user_model, query
 ):
-    """Only dry_run=true/1 previews; anything else is a real delete."""
     graph = Graph.objects.create(name="authored", org=org, created_by=victim)
 
     response = as_user(superadmin).delete(url(victim.pk) + query, data=phrase_body(victim), format="json")

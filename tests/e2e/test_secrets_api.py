@@ -18,7 +18,7 @@ import httpx
 import pytest
 
 from fixtures.llm import MOCK_LLM_BASE_URL_IN_STACK
-from helpers.api import ApiClient, assert_error, page_results
+from helpers.api import ApiClient, assert_error, assert_field_error, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.llm_flows import calls_for_model, run_llm_task_flow
 from helpers.mock_llm import CHAT_COMPLETIONS_PATH, MockLlmClient
@@ -94,22 +94,27 @@ def test_secret_is_listed_and_retrieved_without_its_value(superadmin_client: Api
 def test_secret_name_is_unique_in_the_organization(superadmin_client: ApiClient) -> None:
     first = create_secret(superadmin_client, new_secret_value()).json()
     duplicate = create_secret(superadmin_client, new_secret_value(), name=first["name"])
-    envelope = assert_error(duplicate, 400, "invalid")
-    assert "name" in envelope["message"]
+    # The per-organization unique constraint names no single field.
+    assert_error(duplicate, 400, "unique")
 
 
 @pytest.mark.parametrize(
-    "name", ["bad/name", 'bad"quote', "bad(name)", ""], ids=["slash", "quote", "parens", "empty"]
+    ("name", "code"),
+    [
+        ("bad/name", "invalid_secret_name"),
+        ('bad"quote', "invalid_secret_name"),
+        ("bad(name)", "invalid_secret_name"),
+        ("", "blank"),
+    ],
+    ids=["slash", "quote", "parens", "empty"],
 )
-def test_secret_name_with_forbidden_characters_is_refused(superadmin_client: ApiClient, name: str) -> None:
-    envelope = assert_error(create_secret(superadmin_client, new_secret_value(), name=name), 400, "invalid")
-    assert "name" in envelope["message"]
+def test_secret_name_with_forbidden_characters_is_refused(superadmin_client: ApiClient, name: str, code: str) -> None:
+    assert_field_error(create_secret(superadmin_client, new_secret_value(), name=name), 400, "name", code)
 
 
 def test_secret_without_a_value_is_refused(superadmin_client: ApiClient) -> None:
     response = superadmin_client.post("/api/secrets/", json={"name": f"e2e_secret_{unique_suffix()}"}, expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "value" in envelope["message"]
+    assert_field_error(response, 400, "value", "required")
 
 
 def test_other_organization_does_not_see_the_secret(
@@ -158,9 +163,8 @@ def test_blank_or_missing_new_value_is_refused(superadmin_client: ApiClient) -> 
     value = new_secret_value()
     created = create_secret(superadmin_client, value).json()
     path = f"/api/secrets/{created['id']}/value/"
-    for body in ({"value": ""}, {}):
-        envelope = assert_error(superadmin_client.put(path, json=body, expect=None), 400, "invalid")
-        assert "value" in envelope["message"]
+    for body, code in (({"value": ""}, "blank"), ({}, "required")):
+        assert_field_error(superadmin_client.put(path, json=body, expect=None), 400, "value", code)
     assert superadmin_client.get(f"/api/secrets/{created['id']}/").json()["tail"] == value[-4:]
 
 

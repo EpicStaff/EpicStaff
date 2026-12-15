@@ -19,7 +19,7 @@ Contract (src/django_app/agents/services/agent_definition_copy_service.py, `POST
 import pytest
 
 from fixtures.accounts import role_jwt_client
-from helpers.api import ApiClient, assert_error, page_results
+from helpers.api import ApiClient, assert_error, assert_field_error, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.python_tools import connection, create_python_tool, create_surface
 
@@ -145,9 +145,9 @@ def test_an_explicit_name_is_trimmed_and_numbered_only_when_taken(
     assert second["name"] == f"{name} #2"
 
 
-@pytest.mark.parametrize("name", [123, "x" * 256], ids=["number", "too_long"])
-def test_a_malformed_name_is_refused(tools_client: ApiClient, source_agent: dict, name: object) -> None:
-    assert_error(copy_agent(tools_client, source_agent, name=name), 400, "invalid")
+@pytest.mark.parametrize(("name", "code"), [(123, "invalid"), ("x" * 256, "max_length")], ids=["number", "too_long"])
+def test_a_malformed_name_is_refused(tools_client: ApiClient, source_agent: dict, name: object, code: str) -> None:
+    assert_field_error(copy_agent(tools_client, source_agent, name=name), 400, "name", code)
 
 
 # Re-linked and cloned

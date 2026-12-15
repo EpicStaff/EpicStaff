@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 
 from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 from rbac.authorship.policy import resolve_author
 from rest_framework.exceptions import ValidationError
 from src.shared.enums.knowledge_new import RAGStrategy
@@ -726,14 +727,16 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
                     f"{flatten_error_detail(error.detail)}"
                 ) from error
             index_config.save()
+        has_index = entry["artifacts_path"] is not None
         graph_rag = GraphRag.objects.create(
             base_rag_type=base,
             embedder_id=id_mapper.get_or_none(EntityType.EMBEDDING_CONFIG, entry["embedder"]),
             llm_id=id_mapper.get_or_none(EntityType.LLM_CONFIG, entry["llm"]),
             index_config=index_config,
             slot=GraphRag.Slot.A,
+            # The index comes over in the file, so the RAG has a graph to show before any run.
+            indexed_at=timezone.now() if has_index else None,
         )
-        has_index = entry["artifacts_path"] is not None
 
         links = []
         linked_document_ids = set()

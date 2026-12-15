@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, output } from '@angular/cor
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
 
+import { CreateFlowTourActions } from '../../../features/create-flow-tour/create-flow-tour-actions.service';
 import { UndoRedoService } from '../../services/undo-redo.service';
 
 @Component({
@@ -20,13 +21,17 @@ export class FlowActionPanelComponent {
     ];
 
     private readonly undoRedoService = inject(UndoRedoService);
+    private readonly tourActions = inject(CreateFlowTourActions);
 
     readonly canUndo = this.undoRedoService.canUndo;
     readonly canRedo = this.undoRedoService.canRedo;
 
     isActionDisabled(action: string): boolean {
-        if (action === 'undo') return !this.canUndo();
-        if (action === 'redo') return !this.canRedo();
+        // `isActive` (not `nodeDeletionLocked`) so undo/redo stays dead for the whole Create Flow tour: on steps with
+        // no deletion lock (editor-welcome, domain, flow-settings, open-node-palette…) clicking Undo could restore a
+        // node a Back-handler just removed, dropping the user into a canvas state the step does not account for.
+        if (action === 'undo') return !this.canUndo() || this.tourActions.isActive();
+        if (action === 'redo') return !this.canRedo() || this.tourActions.isActive();
         return false;
     }
 

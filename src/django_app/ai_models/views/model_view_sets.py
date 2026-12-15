@@ -15,6 +15,7 @@ from rbac.scoping.mixins import (
     SuperadminWriteMixin,
 )
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import ValidationError as FieldValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from tables.exceptions import InUseRestrictedError
@@ -47,6 +48,7 @@ from ai_models.services.delete_services.embedding_config_delete_service import (
     EmbeddingConfigDeleteService,
 )
 from ai_models.services.delete_services.llm_config_delete_service import LLMConfigDeleteService
+from ai_models.services.model_access import CUSTOM_MODELS_NOT_ALLOWED, ModelAccessService
 
 
 class BasePredefinedRestrictedViewSet(ModelViewSet):
@@ -125,6 +127,39 @@ class BasePredefinedRestrictedViewSet(ModelViewSet):
             ) from None
 
 
+class CustomModelPolicyMixin:
+    """Refuse adding a custom model while the organization does not allow custom models.
+
+    Renaming a custom row or moving it to another provider makes it another model, so
+    it counts as adding one; any other edit, and deleting, stays allowed. Import creates
+    its rows elsewhere and is not refused. Place it before the org mixin, whose
+    `perform_create` does not call `super()`.
+    """
+
+    provider_field: str
+
+    def perform_create(self, serializer):
+        self._refuse_unless_custom_models_allowed(self.get_active_org_id(), "name")
+        super().perform_create(serializer)
+
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        changed = [
+            field
+            for field in ("name", self.provider_field)
+            if field in serializer.validated_data
+            and serializer.validated_data[field] != getattr(instance, field)
+        ]
+        if changed:
+            self._refuse_unless_custom_models_allowed(instance.org_id, changed[0])
+        super().perform_update(serializer)
+
+    @staticmethod
+    def _refuse_unless_custom_models_allowed(org_id: int, field: str) -> None:
+        if not ModelAccessService().custom_models_allowed(org_id):
+            raise FieldValidationError({field: [CUSTOM_MODELS_NOT_ALLOWED]})
+
+
 @extend_schema_view(bulk_delete=extend_schema(**LLM_CONFIG_BULK_DELETE_POST))
 class LLMConfigReadWriteViewSet(
     SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, BulkDeleteActionMixin, ModelViewSet
@@ -178,11 +213,12 @@ class LLMModelReadWriteViewSet(
     # configs: the secret check gates that.
     # Built-in protection runs before the secret check: a built-in model is immutable
     # (403) whatever the caller holds, and the secret check counts the configs of every
-    # org that uses it. Both mixins hand every perform_* they override on to super(), so
+    # org that uses it. These mixins hand every perform_* they override on to super(), so
     # the hybrid org mixin after them still runs: it scopes get_queryset and stamps the
     # org on create.
     BuiltInWriteProtectedMixin,
     SecretUseCheckedViewSetMixin,
+    CustomModelPolicyMixin,
     OrgScopedHybridViewSetMixin,
     BasePredefinedRestrictedViewSet,
 ):
@@ -196,6 +232,7 @@ class LLMModelReadWriteViewSet(
     # force created rows into the org's custom, non-predefined subset (also
     # preserves BasePredefinedRestrictedViewSet's "no creating predefined" rule)
     custom_create_values = {"is_custom": True, "predefined": False}
+    provider_field = "llm_provider"
     queryset = LLMModel.objects.select_related("llm_provider").prefetch_related(
         "tags", *authorship_prefetches(last_edit=False)
     )
@@ -208,6 +245,7 @@ class EmbeddingModelReadWriteViewSet(
     # As LLMModelReadWriteViewSet: renaming a model can move the secrets of its configs.
     BuiltInWriteProtectedMixin,
     SecretUseCheckedViewSetMixin,
+    CustomModelPolicyMixin,
     OrgScopedHybridViewSetMixin,
     BasePredefinedRestrictedViewSet,
 ):
@@ -221,6 +259,7 @@ class EmbeddingModelReadWriteViewSet(
     # force created rows into the org's custom, non-predefined subset (also
     # preserves BasePredefinedRestrictedViewSet's "no creating predefined" rule)
     custom_create_values = {"is_custom": True, "predefined": False}
+    provider_field = "embedding_provider"
     queryset = EmbeddingModel.objects.select_related("embedding_provider").prefetch_related(
         "tags", *authorship_prefetches(last_edit=False)
     )

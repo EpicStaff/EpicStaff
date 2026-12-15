@@ -33,12 +33,22 @@ export enum MessageType {
     KEY_VALUE = 'key_value',
 }
 
-export type FinishStopReason = 'completed' | 'schema_satisfied' | 'max_iter_reached';
+export type FinishStopReason =
+    | 'completed'
+    | 'schema_satisfied'
+    | 'max_iter_reached'
+    | 'max_tool_calls_reached'
+    | 'max_consecutive_failures'
+    | 'timeout'
+    | 'llm_error'
+    | 'spend_limit_reached'
+    | 'token_budget_reached';
 
 export interface FinishOutputTokenUsage {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
+    cache_write_prompt_tokens?: number;
 }
 
 export interface FinishOutput {
@@ -329,7 +339,7 @@ export interface NodeStreamTaskFinishData {
     task: NodeStreamTaskRef;
     message: string;
     iterations?: number;
-    stop_reason?: string;
+    stop_reason?: FinishStopReason;
     token_usage?: Record<string, number>;
     tool_invocations?: number;
     truncated?: boolean;

@@ -129,7 +129,7 @@ class TestFlowRecycleBin:
         response = acme_admin_client.post(f"{FLOWS_URL}{graph.pk}/restore/")
 
         assert response.status_code == 200, response.content
-        assert response.json() == {"id": graph.pk, "name": "Comeback", "renamed_from": None, "links_restored": False}
+        assert response.json() == {"id": graph.pk, "name": "Comeback", "renamed_from": None, "links_restored": False, "created_flow": None}
         assert acme_admin_client.get(f"{FLOWS_URL}{graph.pk}/").status_code == 200
         assert TaskNode.objects.filter(graph=graph).count() == 1
         assert _bin(acme_admin_client, FLOWS_URL) == []
@@ -147,6 +147,7 @@ class TestFlowRecycleBin:
             "name": "Report #2",
             "renamed_from": "Report",
             "links_restored": False,
+            "created_flow": None,
         }
 
     def test_purge_removes_the_flow_for_good(self, acme_admin_client, superadmin_in_acme, acme):
@@ -208,9 +209,10 @@ class TestEveryBinResource:
     def test_delete_list_restore_delete_purge(self, case, acme_admin_client, superadmin_in_acme, acme):
         name = f"Lifecycle {case.key}"
         row = case.make(acme, name)
+        row_url = f"{case.rows_url}{row.pk}/"
         detail_url = f"{case.url}{row.pk}/"
 
-        assert acme_admin_client.delete(detail_url).status_code == case.delete_status
+        assert acme_admin_client.delete(row_url).status_code == case.delete_status
         entries = _bin(acme_admin_client, case.url)
         assert [entry["id"] for entry in entries] == [row.pk]
 
@@ -221,11 +223,12 @@ class TestEveryBinResource:
             "name": name,
             "renamed_from": None,
             "links_restored": case.links_restored,
+            "created_flow": None,
         }
-        assert acme_admin_client.get(detail_url).status_code == 200
+        assert acme_admin_client.get(row_url).status_code == 200
         assert _bin(acme_admin_client, case.url) == []
 
-        assert acme_admin_client.delete(detail_url).status_code == case.delete_status
+        assert acme_admin_client.delete(row_url).status_code == case.delete_status
         purged = superadmin_in_acme.delete(f"{detail_url}purge/")
         assert purged.status_code == 204, purged.content
         assert not case.model.all_objects.filter(pk=row.pk).exists()
@@ -474,7 +477,10 @@ class TestOwnedSurfaces:
         agent, surface = self._agent_with_surface(acme)
         assert acme_admin_client.delete(f"{AGENTS_URL}{agent.pk}/").status_code == 204
 
-        assert [entry["id"] for entry in _bin(acme_admin_client, SURFACES_URL)] == [surface.pk]
+        entries = _bin(acme_admin_client, SURFACES_URL)
+        assert [entry["id"] for entry in entries] == [surface.pk]
+        # The owner agent is named by id even while it is in the bin.
+        assert entries[0]["owner_id"] == agent.pk
         response = acme_admin_client.post(f"{SURFACES_URL}{surface.pk}/restore/")
 
         assert response.status_code == 200, response.content
@@ -771,6 +777,7 @@ class TestKeyValueTableBin:
             "name": "Prices #2",
             "renamed_from": "Prices",
             "links_restored": False,
+            "created_flow": None,
         }
 
     def test_flows_lose_the_deleted_table(self, acme_admin_client, acme):

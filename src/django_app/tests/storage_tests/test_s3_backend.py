@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
 
+from tables.exceptions import RangeNotSatisfiable
 from tables.services.storage_service import s3_backend as s3_backend_module
 from tables.services.storage_service.base import SourceCleanupError, StorageUnreachable
 from tables.services.storage_service.dataclasses import FileInfo
@@ -259,6 +260,76 @@ class TestDeleteKeys:
 
         with pytest.raises(RuntimeError, match="dest/a.txt"):
             backend.delete_keys(["dest/a.txt"])
+
+
+class TestOpenObject:
+    def test_a_whole_object_streams_in_chunks_with_its_length(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        stream = backend.open_object("f.bin")
+
+        assert b"".join(stream.chunks) == b"0123456789"
+        assert stream.content_length == 10
+        assert stream.content_range is None
+
+    def test_a_range_streams_only_that_part_with_its_content_range(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        stream = backend.open_object("f.bin", 2, 5)
+
+        assert b"".join(stream.chunks) == b"2345"
+        assert stream.content_length == 4
+        assert stream.content_range == "bytes 2-5/10"
+
+    def test_an_open_ended_range_runs_to_the_end(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        stream = backend.open_object("f.bin", 7, None)
+
+        assert b"".join(stream.chunks) == b"789"
+        assert stream.content_range == "bytes 7-9/10"
+
+    def test_a_missing_object_raises_when_opened_not_when_iterated(self, backend):
+        with pytest.raises(FileNotFoundError):
+            backend.open_object("ghost.bin")
+
+    def test_an_unsatisfiable_range_raises_when_opened_with_the_object_size(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        with pytest.raises(RangeNotSatisfiable) as caught:
+            backend.open_object("f.bin", 99, None)
+
+        assert caught.value.headers == {"Content-Range": "bytes */10"}
+
+    def test_another_storage_error_propagates_when_opened(self, backend, client, monkeypatch):
+        error = client_error("InternalError", 500, "GetObject")
+
+        def _fail(**_kwargs):
+            raise error
+
+        monkeypatch.setattr(client, "get_object", _fail)
+
+        with pytest.raises(ClientError) as caught:
+            backend.open_object("f.bin")
+        assert caught.value is error
+
+    def test_the_body_is_closed_once_the_chunks_are_consumed(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        stream = backend.open_object("f.bin")
+        list(stream.chunks)
+
+        assert [body.closed for body in client.bodies] == [True]
+
+
+    def test_closing_unconsumed_chunks_closes_the_body_and_ends_the_stream(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        stream = backend.open_object("f.bin")
+        stream.chunks.close()
+
+        assert [body.closed for body in client.bodies] == [True]
+        assert list(stream.chunks) == []
 
 
 class TestHeadFile:

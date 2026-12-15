@@ -22,7 +22,7 @@ from tables.exceptions import (
 )
 from tables.import_export.enums import EntityType
 from tables.import_export.strategies.nodes.node_maps import NODE_RELATIONS
-from tables.models import Graph, PythonCode, WebhookTrigger
+from tables.models import Graph, GraphVersion, PythonCode, WebhookTrigger
 from tables.services.graph_bulk_save_service.registry import (
     TRIGGER_NODE_LIST_KEYS,
     TRIGGER_NODE_MODELS,
@@ -134,6 +134,10 @@ class TriggerNodeInspector:
         to it, as updating it would. One EXISTS query per trigger node type, plus
         `has_any_attached_to_webhook_trigger` for a webhook trigger.
         """
+        # A version binned with its flow shares the flow's batch, but restoring it brings
+        # back only the version: no node.
+        if isinstance(root, GraphVersion):
+            return False
         batch = root.soft_delete_batch
         # A root binned before batches existed can't be restored (NotInRecycleBinError),
         # and filtering on a null batch would match every such row.

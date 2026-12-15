@@ -21,10 +21,12 @@ import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, DefaultConfigOption, LlmConfigSelection, ResourceCode, USE_DEFAULT_CONFIG } from '@shared/models';
 import { of, Subject } from 'rxjs';
 
+import { GuidedTourService } from '../../../../core/guided-tour';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-tour-actions.service';
 import { StorageTreeFacade } from '../../../files/services/storage-tree-facade.service';
 import { AgentDefinition } from '../../models/agent-definition.model';
 import { Surface } from '../../models/surface.model';
@@ -131,6 +133,7 @@ function render(
             { provide: ConfirmationDialogService, useValue: {} },
             // The breadcrumb group picker reads the org's groups.
             { provide: AgentGroupsStorageService, useValue: { labelTree: signal([]), loadLabels: () => of([]) } },
+            { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
         ],
     });
     // Only the editor header is under test: the explorer and editor panes stay unrendered custom elements.
@@ -429,6 +432,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
                     },
                 },
                 { provide: ProfileService, useValue: { currentUserSignal: signal({ id: 7 }) } },
+                { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
             ],
         });
         TestBed.overrideComponent(AgentDefinitionsPageComponent, {
@@ -1076,5 +1080,25 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
 
         expect(descriptionInput(fixture).value).toBe('');
         expect(fixture.componentInstance.canDeactivate()).toBe(true);
+    });
+});
+
+describe('AgentDefinitionsPageComponent Create Agent tour draft discarder', () => {
+    it('cancels an in-progress draft when the tour fires its draft discarder, and does nothing without one', () => {
+        const { fixture } = render(true);
+        const store = fixture.debugElement.injector.get(AgentsPageStore);
+        const cancelDraft = vi.fn();
+        Object.assign(store, { cancelDraft });
+        const tourActions = TestBed.inject(CreateAgentTourActions);
+
+        // `render(true)` passes permission grants, not drafting state; the stub store's `isDraftingAgent` defaults
+        // to false, so no draft is open and the tour's call must be a no-op.
+        tourActions.discardDraftAgent();
+        expect(cancelDraft).not.toHaveBeenCalled();
+
+        (store.isDraftingAgent as WritableSignal<boolean>).set(true);
+        tourActions.discardDraftAgent();
+
+        expect(cancelDraft).toHaveBeenCalledTimes(1);
     });
 });

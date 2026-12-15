@@ -15,7 +15,7 @@ client-side with the label ids a preset holds, so no test here asks the server t
 
 import pytest
 
-from helpers.api import ApiClient, assert_error, page_results
+from helpers.api import ApiClient, assert_error, assert_field_error, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.mcp_tools import create_mcp_tool
 from helpers.python_tools import create_python_tool, create_surface
@@ -107,8 +107,7 @@ def test_agent_groups_are_flat(tools_client: ApiClient) -> None:
     group = create_label(tools_client, AGENT_LABELS)
     body = {"name": f"e2e-{unique_suffix()}", "parent": group["id"]}
     response = tools_client.post(AGENT_LABELS, json=body, expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "nested" in envelope["message"]
+    assert_field_error(response, 400, "parent", "invalid")
 
 
 # Tool labels on tools
@@ -142,7 +141,8 @@ def test_a_flow_label_cannot_be_attached_to_a_tool(tools_client: ApiClient) -> N
         },
         expect=None,
     )
-    assert_error(response, 400, "invalid")
+    # A label of another tree is refused like a missing one.
+    assert_field_error(response, 400, "labels", "does_not_exist")
 
 
 def test_renaming_a_label_keeps_it_attached(tools_client: ApiClient) -> None:
@@ -239,8 +239,7 @@ def test_an_agents_own_surface_cannot_be_grouped(tools_client: ApiClient, tool_a
         json={"name": f"e2e-owned-{unique_suffix()}", "owner_agent": tool_agent["id"], "group": group["id"]},
         expect=None,
     )
-    envelope = assert_error(response, 400, "surface_invalid")
-    assert "group" in envelope["message"]
+    assert_field_error(response, 400, "group", "surface_invalid")
 
 
 def test_a_tool_label_is_not_an_agent_group(tools_client: ApiClient) -> None:
@@ -250,7 +249,7 @@ def test_a_tool_label_is_not_an_agent_group(tools_client: ApiClient) -> None:
         json={"name": f"e2e-grouped-agent-{unique_suffix()}", "group": tool_label["id"]},
         expect=None,
     )
-    assert_error(response, 400, "invalid")
+    assert_field_error(response, 400, "group", "does_not_exist")
 
 
 # Filter presets
@@ -292,8 +291,7 @@ def test_preset_name_is_unique_per_author(tools_client: ApiClient, preset_api: t
     path, base_filter = preset_api
     body = preset_body(base_filter)
     tools_client.post(path, json=body, expect=201)
-    envelope = assert_error(tools_client.post(path, json=body, expect=None), 400, "invalid")
-    assert "name" in envelope["message"]
+    assert_field_error(tools_client.post(path, json=body, expect=None), 400, "name", "invalid")
 
 
 @pytest.mark.parametrize(
@@ -308,8 +306,7 @@ def test_preset_body_shape_is_validated(
     response = tools_client.post(
         path, json={"name": f"e2e-preset-{unique_suffix()}", "filter_body": filter_body}, expect=None
     )
-    envelope = assert_error(response, 400, "invalid")
-    assert "filter_body" in envelope["message"]
+    assert_field_error(response, 400, "filter_body", "invalid")
 
 
 def test_preset_is_private_to_its_author(
@@ -345,7 +342,7 @@ def test_a_label_of_another_organization_cannot_be_a_parent(
 ) -> None:
     foreign = create_label(other_org_superadmin_client, base)
     response = tools_client.post(base, json={"name": f"e2e-{unique_suffix()}", "parent": foreign["id"]}, expect=None)
-    assert_error(response, 400, "invalid")
+    assert_field_error(response, 400, "parent", "does_not_exist")
 
 
 def test_other_organizations_preset_is_not_visible(

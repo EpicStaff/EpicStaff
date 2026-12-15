@@ -18,7 +18,7 @@ import pytest
 
 from fixtures.graph_rag import GraphCollection
 from fixtures.llm import Quickstart
-from helpers.api import ApiClient
+from helpers.api import ApiClient, assert_field_error
 from helpers.knowledge import (
     NaiveCollection,
     create_naive_collection,
@@ -203,7 +203,7 @@ def test_estimate_refuses_unsaved_settings_that_break_a_chunking_rule(
         expect=400,
     )
 
-    assert "chunk_overlap" in {error["field"] for error in response.json()["errors"]}
+    assert_field_error(response, 400, "document_configs.0.chunk_overlap", "invalid_chunk_parameters")
 
 
 def test_estimate_refuses_settings_for_a_document_that_is_not_selected(
@@ -234,7 +234,7 @@ def test_estimate_is_not_available_for_graph_rag(
         expect=400,
     )
 
-    assert "GraphRAG" in response.json()["error"]
+    assert_field_error(response, 400, "rag_type", "estimate_not_available")
 
 
 def test_estimate_of_a_rag_that_does_not_exist_is_404(user_client: ApiClient) -> None:

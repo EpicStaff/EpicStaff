@@ -7,8 +7,8 @@ export const CREATE_AGENT_TOUR_ANCHORS = {
     sidenavAgents: 'create-agent-sidenav-agents',
     addAgent: 'create-agent-add-agent',
     /**
-     * The name field of a draft only. Clicking Create agent replaces the agent on screen with the draft one render later;
-     * the tour must not take the outgoing agent's name field for the draft's.
+     * The name field — the same input before and after creation, so back-navigating to the name step from later steps
+     * still finds its target. The draft's input is the same element, re-bound to the created agent once it is saved.
      */
     agentName: 'create-agent-name',
     /**

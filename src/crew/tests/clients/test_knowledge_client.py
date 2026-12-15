@@ -27,6 +27,8 @@ async def _search(client: KnowledgeClient, **overrides):
         "timeout": 5.0,
         "embedding_api_key": "sk-emb",
         "llm_api_key": None,
+        "org_id": 4,
+        "session_id": 9,
     }
     return await client.search_with_usage(**{**arguments, **overrides})
 
@@ -98,6 +100,8 @@ async def test_search_with_usage_returns_the_embedding_usage_knowledge_new_repor
         timeout=5.0,
         embedding_api_key="sk-emb",
         llm_api_key=None,
+        org_id=4,
+        session_id=9,
     )
 
     assert outcome.result == []
@@ -118,6 +122,8 @@ async def test_search_with_usage_defaults_to_no_usage_for_a_response_without_it(
         timeout=5.0,
         embedding_api_key="sk-emb",
         llm_api_key=None,
+        org_id=4,
+        session_id=9,
     )
 
     assert outcome.result == "an answer"

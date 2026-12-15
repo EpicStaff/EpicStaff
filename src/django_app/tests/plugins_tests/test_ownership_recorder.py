@@ -54,6 +54,7 @@ NOT_OWNABLE_MODELS = {
     "tables.FlowFilterPreset": "a person's own saved filter; refused to plugin credentials",
     "tables.ToolFilterPreset": "a person's own saved filter; refused to plugin credentials",
     "ai_models.DefaultModels": "the organization's one settings row, created with the organization",
+    "ai_models.OrganizationModelPolicy": "the organization's one model allowlist settings row, not a resource of its own",
     "tables.Label": "a node of a shared label tree: the organization's own labels and flows hang under it, as under a storage folder",
     "tables.PythonCodeResult": "a run's result, written by the sandbox callback; its key is text",
     "tables.PythonCodeToolConfig": "a configuration of one Python tool, deleted with the tool: not a root",

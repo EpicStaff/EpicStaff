@@ -45,6 +45,7 @@ class KnowledgeErrorCode(StrEnum):
     FILE_TEXT_EXTRACTION_FAILED = "file_text_extraction_failed"
     CHUNKING_FAILED = "chunking_failed"
     EMBEDDING_FAILED = "embedding_failed"
+    EMBEDDER_RATE_LIMIT = "embedder_rate_limit"
     SECRET_DECRYPT_FAILED = "secret_decrypt_failed"
     REPOSITORY_FAILED = "repository_failed"
     NO_CHUNKS_PRODUCED = "no_chunks_produced"
@@ -68,6 +69,7 @@ class KnowledgeErrorCode(StrEnum):
     DOCUMENT_CONTENT_MISSING = "document_content_missing"
     CONTENT_STORAGE_UNAVAILABLE = "content_storage_unavailable"
     ALL_DOCUMENTS_FAILED = "all_documents_failed"
+    SPEND_LIMIT_REACHED = "spend_limit_reached"
     UNEXPECTED_ERROR = "unexpected_error"
 
 

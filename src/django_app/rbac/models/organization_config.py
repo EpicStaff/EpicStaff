@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
 from src.shared.retention import DataType, effective_retention_days
@@ -25,6 +27,10 @@ class OrganizationConfig(models.Model):
     03:30; null means the instance timezone (settings.TIME_ZONE). Only the retention
     validation service gates its value.
 
+    Spend limits: the `spend_limit_*_usd` columns cap the organization's LLM spend per UTC
+    calendar period; null means no limit. They are copied to the Redis hash the spend ledger
+    checks (`tables.services.spend.limits`), so a change takes effect only once copied.
+
     The manager service's nightly purge reads `retention_sessions_days`,
     `retention_conversations_days` and `retention_timezone` directly through SQLAlchemy and
     applies `src.shared.retention.effective_retention_days`, so renaming the table or those
@@ -35,6 +41,12 @@ class OrganizationConfig(models.Model):
         DataType.SESSIONS: "retention_sessions_days",
         DataType.CONVERSATIONS: "retention_conversations_days",
         DataType.AUDIT: "retention_audit_days",
+    }
+    SPEND_LIMIT_FIELD_BY_PERIOD = {
+        "day": "spend_limit_day_usd",
+        "week": "spend_limit_week_usd",
+        "month": "spend_limit_month_usd",
+        "year": "spend_limit_year_usd",
     }
 
     org = models.OneToOneField(
@@ -57,6 +69,18 @@ class OrganizationConfig(models.Model):
         null=True,
         blank=True,
         related_name="+",
+    )
+    spend_limit_day_usd = models.DecimalField(
+        max_digits=11, decimal_places=2, null=True, blank=True
+    )
+    spend_limit_week_usd = models.DecimalField(
+        max_digits=11, decimal_places=2, null=True, blank=True
+    )
+    spend_limit_month_usd = models.DecimalField(
+        max_digits=11, decimal_places=2, null=True, blank=True
+    )
+    spend_limit_year_usd = models.DecimalField(
+        max_digits=11, decimal_places=2, null=True, blank=True
     )
     dashboard_refresh_minutes = models.PositiveIntegerField(null=True, blank=True)
     dashboard_refresh_daily_at = models.TimeField(null=True, blank=True)
@@ -81,3 +105,10 @@ class OrganizationConfig(models.Model):
         return effective_retention_days(
             self.chosen_retention_days(data_type), settings.RETENTION_POLICY.rules[data_type]
         )
+
+    def spend_limits(self) -> dict[str, Decimal | None]:
+        """Return the USD limit of each spend period, shortest first; None means no limit."""
+        return {
+            period: getattr(self, field)
+            for period, field in self.SPEND_LIMIT_FIELD_BY_PERIOD.items()
+        }

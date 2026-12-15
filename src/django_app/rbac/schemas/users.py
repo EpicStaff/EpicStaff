@@ -179,7 +179,10 @@ USERS_DESTROY_DELETE = {
             name="dry_run",
             type=OpenApiTypes.BOOL,
             location=OpenApiParameter.QUERY,
-            description="If true, report what would be deleted and delete nothing.",
+            description=(
+                "If true, report what would be deleted and delete nothing. A value "
+                "that is not a boolean, a blank or a repeated dry_run is rejected with 400."
+            ),
         )
     ],
     "responses": {
@@ -188,7 +191,7 @@ USERS_DESTROY_DELETE = {
             description=(
                 "cannot_delete_self, last_superadmin, "
                 "invalid_verification_phrase (phrase missing or not matching), "
-                "or invalid (malformed body or non-string phrase)"
+                "or invalid (malformed dry_run, malformed body or non-string phrase)"
             )
         ),
         403: _WRITE_FORBIDDEN_403,

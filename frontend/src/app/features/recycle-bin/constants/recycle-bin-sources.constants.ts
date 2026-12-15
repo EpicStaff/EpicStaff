@@ -4,6 +4,7 @@ import { GetStorageRecycleBinEntryResponse, RecycleBinSourceDefinitions } from '
 export const RECYCLE_BIN_SOURCES: RecycleBinSourceDefinitions = {
     storage: { path: 'storage/' },
     flow: { path: 'graphs/', kind: 'Flow', pluralKind: 'Flows' },
+    flow_version: { path: 'flow-versions-bin/', kind: 'Flow version', pluralKind: 'Flow versions' },
     agent: { path: 'agent-definitions/', kind: 'Agent', pluralKind: 'Agents' },
     surface: { path: 'surfaces/', kind: 'Surface', pluralKind: 'Surfaces' },
     python_tool: { path: 'python-code-tool/', kind: 'Python tool', pluralKind: 'Python tools' },

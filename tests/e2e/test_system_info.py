@@ -11,7 +11,7 @@ import pytest
 
 from helpers.api import ApiClient
 
-FEATURE_KEYS = {"chats", "plugins", "session_audit", "user_audit"}
+FEATURE_KEYS = {"chats", "dashboard", "plugins", "session_audit", "user_audit"}
 BUILD_KEYS = {"version", "git_ref", "git_sha", "commit_date"}
 
 

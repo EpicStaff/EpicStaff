@@ -4,6 +4,7 @@ import { formatDurationMs } from '@shared/utils';
 
 import {
     AgentNodeStreamMessageData,
+    FinishStopReason,
     GraphMessage,
     MessageType,
     NodeStreamLlmFallbackData,
@@ -15,6 +16,7 @@ import {
 } from '../../../../models/graph-session-message.model';
 import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe';
 import { formatLlmFallback } from '../../helper_functions/llm-fallback';
+import { StopReasonBadgeComponent } from '../stop-reason-badge/stop-reason-badge.component';
 
 type NodeStreamMessageData = TaskNodeStreamMessageData | AgentNodeStreamMessageData;
 type NodeStreamType = MessageType.TASK_NODE_STREAM | MessageType.AGENT_NODE_STREAM;
@@ -32,7 +34,7 @@ interface NodeStreamTaskGroup {
     notices: string[];
     toolSteps: NodeStreamToolStep[];
     message: string | null;
-    stopReason: string | null;
+    stopReason: FinishStopReason | null;
     iterations: number | null;
     toolInvocations: number | null;
     tokenUsage: Record<string, number> | null;
@@ -47,7 +49,7 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
 
 @Component({
     selector: 'app-node-stream-message',
-    imports: [AppSvgIconComponent, RuntimeNodeLabelPipe],
+    imports: [AppSvgIconComponent, RuntimeNodeLabelPipe, StopReasonBadgeComponent],
     changeDetection: ChangeDetectionStrategy.OnPush,
     template: `
         <div
@@ -116,6 +118,9 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
                                                 size="0.85rem"
                                             />
                                             {{ group.taskName }}
+                                            @if (group.stopReason; as stopReason) {
+                                                <app-stop-reason-badge [stopReason]="stopReason" />
+                                            }
                                         </div>
                                     }
                                     @for (notice of group.notices; track $index) {

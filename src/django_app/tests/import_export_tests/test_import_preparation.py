@@ -397,6 +397,45 @@ class TestToolEntries:
         with pytest.raises(ValidationError):
             prepare_import_data({EntityType.MCP_TOOL: [_mcp_tool(**overrides)]})
 
+    def test_a_rejected_tool_is_named_by_its_name_not_its_file_id(self):
+        # The id is the one inside the export file: it means nothing to the user.
+        entry = {
+            **_python_code(entrypoint="run-tool"),
+            "id": 50,
+            "name": "bad_entrypoint_tool",
+        }
+
+        with pytest.raises(ValidationError) as exc:
+            prepare_import_data({EntityType.PYTHON_CODE_TOOL: [entry]})
+
+        [message] = exc.value.detail["detail"]
+        assert "'bad_entrypoint_tool'" in message
+        assert "entrypoint" in message
+        assert "PythonCodeTool 50" not in message
+
+    @pytest.mark.parametrize(
+        "name_override",
+        [
+            pytest.param({"name": ""}, id="blank name"),
+            pytest.param({"name": 5}, id="name not text"),
+        ],
+    )
+    def test_a_rejected_tool_without_a_usable_name_is_named_by_its_file_id(
+        self, name_override
+    ):
+        entry = {**_python_code(entrypoint="run-tool"), "id": 50, **name_override}
+
+        with pytest.raises(ValidationError) as exc:
+            prepare_import_data({EntityType.PYTHON_CODE_TOOL: [entry]})
+
+        messages = exc.value.detail["detail"]
+        assert messages
+        # The id label is followed by " python_code:" or, for an entry-level field, ":".
+        assert all(
+            str(message).startswith(("PythonCodeTool 50 ", "PythonCodeTool 50:"))
+            for message in messages
+        ), messages
+
     def test_every_bad_entry_is_listed(self):
         with pytest.raises(ValidationError) as exc:
             prepare_import_data(

@@ -6,12 +6,14 @@ retrieved context to an empty string, so fabricated content never reaches the ag
 """
 
 import logging
+import string
 
 import pandas as pd
 from domain.enums import GraphSearchMethodEnum
 from graphrag.config.models.graph_rag_config import GraphRagConfig
 from graphrag.prompts.query.global_search_reduce_system_prompt import NO_DATA_ANSWER
 from graphrag_llm.completion import create_completion
+from src.shared.spend import SpendLimitReached
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +22,8 @@ ENFORCE_GROUNDING = True
 
 _GROUNDED = "GROUNDED"
 _NOT_GROUNDED = "NOT_GROUNDED"
+# Markdown and quoting a judge commonly wraps its token in; stripped from the ends only.
+_VERDICT_DECORATION = string.whitespace + ".*`'\""
 
 _VERIFIER_PROMPT = """You are a strict grounding verifier for a knowledge-base assistant.
 
@@ -94,6 +98,16 @@ def _serialize_context(context_data) -> str:
     return "\n\n".join(parts)
 
 
+def _normalize_verdict_line(content: str) -> str:
+    """Return the reply's first line, upper-cased and stripped of markdown and quotes.
+
+    Only the first line is read and the caller compares it exactly: a substring match
+    would accept "NOT GROUNDED", "UNGROUNDED" or a token buried in later reasoning.
+    """
+    first_line = content.strip().split("\n", 1)[0]
+    return first_line.upper().strip(_VERDICT_DECORATION)
+
+
 async def _answer_is_grounded(query: str, answer: str, context, config: GraphRagConfig) -> bool:
     """Ask the LLM judge whether `answer` is supported by `context`.
 
@@ -116,17 +130,22 @@ async def _answer_is_grounded(query: str, answer: str, context, config: GraphRag
     )
     try:
         response = await model.completion_async(messages=prompt, stream=False)
+    except SpendLimitReached:
+        # Not a judge failure: the organisation's limit stops the search.
+        raise
     except Exception:
         logger.exception("Grounding verification failed; allowing answer through")
         return True
 
-    verdict = (response.content or "").strip().upper()
-    if _NOT_GROUNDED in verdict:
-        return False
-    if _GROUNDED in verdict:
+    content = response.content or ""
+    verdict = _normalize_verdict_line(content)
+    if verdict == _GROUNDED:
         return True
-    # Unparseable verdict → refuse rather than pass possibly-fabricated content.
-    logger.warning("Grounding verifier returned an unparseable verdict: %r", verdict)
+    if verdict == _NOT_GROUNDED:
+        return False
+    # Unparseable verdict → refuse rather than pass possibly-fabricated content. Only the
+    # length is logged: a judge ignoring the format may echo the query or the context.
+    logger.warning("Grounding verifier returned an unparseable verdict (%d chars)", len(content))
     return False
 
 

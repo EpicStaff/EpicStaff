@@ -3,6 +3,7 @@ import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
 
 export type RecycleBinTabKey =
     | 'flows'
+    | 'flow-versions'
     | 'agents'
     | 'surfaces'
     | 'tools'
@@ -16,6 +17,7 @@ export type RecycleBinTabKey =
 /** One backend bin endpoint family; every one has a paged list and `{ids}` bulk bodies. */
 export type RecycleBinSourceKey =
     | 'flow'
+    | 'flow_version'
     | 'agent'
     | 'surface'
     | 'python_tool'
@@ -61,6 +63,19 @@ export interface RecycleBinTabDefinition {
     pluralNoun: string;
     /** A column with each row's `contentsTotal` (a flow's nodes, an agent's own surfaces). */
     countColumn?: { label: string };
+    /**
+     * Content kinds counted and listed apart from the count column, each in its own column right after it
+     * and under its own heading in the opened row (a flow's versions, apart from its nodes). The count
+     * column then counts only the rest.
+     */
+    contentGroups?: readonly RecycleBinContentGroup[];
+}
+
+/** A kind of content shown apart: its own column and its own list (see RecycleBinTabDefinition.contentGroups). */
+export interface RecycleBinContentGroup {
+    kind: RecycleBinContentKind;
+    /** Column title and list heading: "Versions". */
+    label: string;
 }
 
 export type CanFunction = (resource: ResourceCode, action: ActionCode) => boolean;
@@ -91,6 +106,13 @@ export interface GetRecycleBinHiddenContentsResponse {
     count: number;
 }
 
+/** How many contents of one kind an item holds. */
+export interface GetRecycleBinContentsCountResponse {
+    /** Same values as GetRecycleBinContentResponse.kind. */
+    kind: string;
+    count: number;
+}
+
 /**
  * `notice` is text the UI highlights (the item won't come back quite as it was); `user` is a person
  * ("Created by", "Deleted by").
@@ -99,7 +121,8 @@ export type RecycleBinDetailFormat = 'text' | 'date' | 'size' | 'notice' | 'user
 
 /**
  * One line of basic info. Every field of the tab is sent, in a fixed order, and long text whole; every tab
- * starts with "Created by" and "Deleted by".
+ * starts with "Created by" and "Deleted by", except one whose items record no author (flow versions), which
+ * starts with "Deleted by" only.
  */
 export type GetRecycleBinDetailResponse =
     | {
@@ -127,10 +150,17 @@ export interface GetRecycleBinEntryResponse {
     hidden_contents: GetRecycleBinHiddenContentsResponse[];
     /** Every content, hidden ones included. */
     contents_total: number;
+    /** How many contents of each kind, hidden ones included: one per kind present; they add up to `contents_total`. */
+    contents_counts: GetRecycleBinContentsCountResponse[];
+    /** The item's owner is in the bin too (a surface's agent, a version's flow); false for items without one. */
+    owner_in_bin: boolean;
+    /** The owner's id (a version's flow, a surface's agent); null for items without one. */
+    owner_id: number | null;
 }
 
 /** Content kinds of the non-flow sources. */
 export type RecycleBinContentKind =
+    | 'flow_version'
     | 'surface'
     | 'python_tool'
     | 'mcp_tool'
@@ -159,6 +189,8 @@ export interface RestoreRecycleBinItemResponse {
     renamed_from: string | null;
     /** Whether everything that used the item is connected again (it kept its links in the bin). */
     links_restored: boolean;
+    /** The flow a flow version came back in because its own flow is in the bin; null otherwise. */
+    created_flow: RecycleBinCreatedFlow | null;
 }
 
 // View models (camelCase)
@@ -187,6 +219,15 @@ export interface RecycleBinItem {
      * `hiddenContentsCount` when the list was capped.
      */
     contentsTotal: number;
+    /**
+     * How many contents of each kind, hidden ones included (`kind` as in `contents`: a flow's are mostly node
+     * types). From the list only: "Show all" keeps them.
+     */
+    contentsCounts: { kind: string; count: number }[];
+    /** The owner is in the bin too, so the item comes back without it (a version: as a new flow). */
+    ownerInBin: boolean;
+    /** The owner's id (a version's flow, a surface's agent); null for items without one. */
+    ownerId: number | null;
 }
 
 /** A detail with its value already in the type its format needs; the table formats it for display. */
@@ -208,6 +249,14 @@ export interface RecycleBinRestoreOutcome {
     renamedFrom: string | null;
     /** Everything that used it is connected again; otherwise it came back without its links. */
     linksRestored: boolean;
+    /** The new flow a flow version came back in, its own flow being in the bin; null otherwise. */
+    createdFlow: RecycleBinCreatedFlow | null;
+}
+
+/** A flow a restore made (same shape in the API and the view model). */
+export interface RecycleBinCreatedFlow {
+    id: number;
+    name: string;
 }
 
 export type RecycleBinLoadStatus = 'loading' | 'loaded' | 'error';

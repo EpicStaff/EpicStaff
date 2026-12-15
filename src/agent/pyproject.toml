@@ -20,6 +20,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "fakeredis==2.32.0",
     "pytest-asyncio==1.4.0",
     "pytest==9.0.3",
 ]

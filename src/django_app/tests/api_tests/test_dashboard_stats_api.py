@@ -308,3 +308,42 @@ def test_flows_sorted_by_tokens(client_as, admin_acme, acme):
     flows = _get_flows(client_as(admin_acme), acme, ordering="-total").data["results"]
 
     assert [flow["graph_id"] for flow in flows] == [2, 1]
+
+
+def _starters_of_two_flows(org):
+    webhook = {"source_kind": "trigger", "source_ref": "", "trigger_type": "webhook"}
+    _stat(org, date(2026, 11, 3), "end", 4, graph_id=1, total_tokens=40, **webhook)
+    _stat(org, date(2026, 11, 3), "end", 2, graph_id=2, graph_name="Billing", total_tokens=20, **webhook)
+    _stat(org, date(2026, 11, 3), "end", 3, graph_id=1, source_ref="7", total_tokens=30)
+    _stat(org, date(2026, 11, 3), "end", 1, graph_id=2, graph_name="Billing", source_ref="8")
+
+
+def test_flows_of_one_trigger_type(client_as, admin_acme, acme):
+    _starters_of_two_flows(acme)
+
+    data = _get_flows(
+        client_as(admin_acme), acme, source_kind="trigger", source_ref="webhook"
+    ).data
+
+    assert [(flow["graph_id"], flow["runs"]) for flow in data["results"]] == [(1, 4), (2, 2)]
+    assert data["results"][0]["tokens"]["total"] == 40
+
+
+def test_flows_of_one_user(client_as, admin_acme, acme):
+    _starters_of_two_flows(acme)
+
+    data = _get_flows(client_as(admin_acme), acme, source_kind="user", source_ref="7").data
+
+    assert [(flow["graph_id"], flow["runs"]) for flow in data["results"]] == [(1, 3)]
+    assert [flow["graph_id"] for flow in data["flows"]] == [1]
+
+
+def test_sources_of_one_flow(client_as, admin_acme, acme):
+    _starters_of_two_flows(acme)
+
+    sources = _get_sources(client_as(admin_acme), acme, graph_id=[2], ordering="-sessions").data
+
+    assert [(s["source_ref"], s["sessions"]) for s in sources["results"]] == [
+        ("webhook", 2),
+        ("8", 1),
+    ]

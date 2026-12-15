@@ -15,6 +15,7 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
+    AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
     CustomInputComponent,
@@ -57,6 +58,7 @@ import {
     toRetentionChoice,
     USE_DEFAULT_RETENTION,
 } from '../../utils';
+import { AllowedModelsSectionComponent } from '../allowed-models-section/allowed-models-section.component';
 import { OrgMembersEditorComponent } from './org-members-editor/org-members-editor.component';
 
 type RetentionUnit = 'unlimited' | 'years' | 'months' | 'days';
@@ -89,6 +91,8 @@ const RETENTION_COLUMNS: RetentionColumnConfig[] = [
     templateUrl: './create-organization-dialog.component.html',
     styleUrls: ['./create-organization-dialog.component.scss'],
     imports: [
+        AllowedModelsSectionComponent,
+        AppSvgIconComponent,
         ButtonComponent,
         CustomInputComponent,
         EnterSubmitDirective,
@@ -119,8 +123,12 @@ export class CreateOrganizationDialogComponent implements OnInit {
 
     readonly isEditMode = !!this.dialogData;
     readonly organizationId = this.dialogData?.id ?? null;
+    // the saved name, not the field being edited
+    protected readonly organizationName = this.dialogData?.name ?? '';
 
     private membersEditor = viewChild(OrgMembersEditorComponent);
+    // edit mode only, like retention
+    private allowedModelsSection = viewChild(AllowedModelsSectionComponent);
 
     orgNameControl = new FormControl(this.dialogData?.name ?? '', [
         notWhitespaceValidator(),
@@ -137,6 +145,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
     readonly retentionAmount = signal(splitRetentionDays(this.savedRetentionDays).amount);
     protected readonly timezoneLabelId = `${this.retentionLabelIdPrefix}-timezone`;
     protected readonly auditVisibilityLabelId = `${this.retentionLabelIdPrefix}-audit-visibility`;
+    protected readonly additionalSettingsId = `${this.retentionLabelIdPrefix}-additional-settings`;
+    protected readonly isAdditionalSettingsExpanded = signal(false);
     readonly retentionUnitItems: SelectItem<RetentionUnit>[] = [
         { name: 'Unlimited', value: 'unlimited' },
         { name: 'Years', value: 'years' },
@@ -248,6 +258,10 @@ export class CreateOrganizationDialogComponent implements OnInit {
         }
     }
 
+    protected toggleAdditionalSettings(): void {
+        this.isAdditionalSettingsExpanded.update((isExpanded) => !isExpanded);
+    }
+
     onCancel(): void {
         this.dialogRef.close();
     }
@@ -314,6 +328,10 @@ export class CreateOrganizationDialogComponent implements OnInit {
                         map((isRetentionSaveFailed) => ({ org, isRetentionSaveFailed }))
                     );
                 }),
+                // before the members, like retention: a failure stops the chain while a retry is still safe
+                switchMap((saved) =>
+                    (this.allowedModelsSection()?.commit(saved.org.id) ?? of(null)).pipe(map(() => saved))
+                ),
                 switchMap(({ org, isRetentionSaveFailed }) =>
                     (this.membersEditor()?.commit(org.id) ?? of(0)).pipe(
                         map((failures) => ({ failures, isRetentionSaveFailed }))
@@ -369,6 +387,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
                 if (isShownInline) {
                     this.retentionErrorsRef.setErrors([...retentionErrors, ...timezoneErrors]);
                     this.scheduleErrorsRef.setErrors(scheduleErrors);
+                    // the errors sit in Additional settings, which the user may have collapsed
+                    this.isAdditionalSettingsExpanded.set(true);
                     return EMPTY;
                 }
                 return throwError(() => err);

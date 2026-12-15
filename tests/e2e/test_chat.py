@@ -13,7 +13,7 @@ visitor client come from `fixtures/chat.py`; the helpers from `helpers/chat.py`.
 
 import pytest
 
-from helpers.api import BASE_URL, ApiClient
+from helpers.api import BASE_URL, ApiClient, assert_error
 from helpers.bootstrap import unique_suffix
 from helpers.chat import (
     ECHO_PREFIX,
@@ -90,8 +90,8 @@ def test_ended_conversation_takes_no_more_messages(visitor_client: ApiClient, de
         ended = conversation.post(f"{PUBLIC_API}/conversations/{conversation_id}/end", expect=200).json()
         assert ended["status"] == "closed", ended
         refused = conversation.post(
-            f"{PUBLIC_API}/conversations/{conversation_id}/messages", json={"content": "still there?"}, expect=409
-        ).json()
-        assert refused["errors"][0]["code"] == "conversation_closed", refused
+            f"{PUBLIC_API}/conversations/{conversation_id}/messages", json={"content": "still there?"}, expect=None
+        )
+        assert_error(refused, 409, "conversation_closed")
     finally:
         conversation.close()

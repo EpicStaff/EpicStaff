@@ -1,5 +1,4 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
-import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     ChangeDetectionStrategy,
@@ -28,8 +27,10 @@ import {
     StopButtonComponent,
     TableColumnPickerComponent,
     TableRow,
+    ViewButtonComponent,
 } from '@shared/components';
 import { ActionCode, GetOrganizationResponse, ResourceCode } from '@shared/models';
+import { UserDatePipe } from '@shared/pipes';
 import { escapeHtml } from '@shared/utils';
 import { combineLatest, debounceTime, EMPTY, finalize } from 'rxjs';
 import { catchError, distinctUntilChanged, filter, switchMap, tap } from 'rxjs/operators';
@@ -38,6 +39,11 @@ import { CurrentUserRefreshService } from '../../../../../services/auth/current-
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../services/notifications';
 import { AdminsCellComponent } from '../../../components/admins-cell/admins-cell.component';
+import {
+    ALLOWED_MODELS_VIEW_DIALOG_TITLE_ID,
+    AllowedModelsViewDialogComponent,
+    AllowedModelsViewDialogData,
+} from '../../../components/allowed-models-view-dialog/allowed-models-view-dialog.component';
 import { CreateOrganizationDialogComponent } from '../../../components/create-organization-dialog/create-organization-dialog.component';
 import { OrgAvatarComponent } from '../../../components/org-avatar/org-avatar.component';
 import { StatusBadgeComponent } from '../../../components/status-badge/status-badge.component';
@@ -70,7 +76,8 @@ const STATUS_ITEMS: SelectItem[] = [
         EditButtonComponent,
         ActivateButtonComponent,
         DeleteButtonComponent,
-        DatePipe,
+        ViewButtonComponent,
+        UserDatePipe,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -184,6 +191,14 @@ export class OrganizationsTabComponent {
             data: org,
         });
         this.refreshOnClose(ref);
+    }
+
+    onViewAllowedModels(row: TableRow): void {
+        this.dialog.open<void, AllowedModelsViewDialogData>(AllowedModelsViewDialogComponent, {
+            width: '560px',
+            ariaLabelledBy: ALLOWED_MODELS_VIEW_DIALOG_TITLE_ID,
+            data: { organizationId: row['id'] as number, organizationName: row['name'] as string },
+        });
     }
 
     private refreshOnClose(ref: DialogRef<unknown, CreateOrganizationDialogComponent>): void {

@@ -30,7 +30,10 @@ from tables.serializers.model_serializers.llm_serializers import (
     system_one_model_error,
 )
 from tables.validators.extra_headers_validator import validate_extra_headers
-from tables.validators.token_price_validator import validate_token_prices_set_together
+from tables.validators.token_price_validator import (
+    validate_cache_prices_need_base_prices,
+    validate_token_prices_set_together,
+)
 
 
 class BaseConfigImportSerializer(serializers.ModelSerializer):
@@ -80,9 +83,8 @@ class LLMConfigImportSerializer(BaseConfigImportSerializer):
 
     class Meta(BaseConfigImportSerializer.Meta):
         model = LLMConfig
-        # Keep created_at out of the export: BaseConfigStrategy.find_existing filters on
-        # every exported key, and an equivalent config created by an earlier import has
-        # its own creation time, so re-imports would stop matching it and duplicate it.
+        # Keep created_at out of the export: it is the source system's creation time,
+        # which the config an import creates never has.
         exclude = [*BaseConfigImportSerializer.Meta.exclude, "created_at"]
         extra_kwargs = {"extra_headers": {"validators": [validate_extra_headers]}}
 
@@ -90,6 +92,12 @@ class LLMConfigImportSerializer(BaseConfigImportSerializer):
         attrs = super().validate(attrs)
         validate_token_prices_set_together(
             attrs.get("input_cost_per_token"), attrs.get("output_cost_per_token")
+        )
+        validate_cache_prices_need_base_prices(
+            attrs.get("input_cost_per_token"),
+            attrs.get("output_cost_per_token"),
+            attrs.get("cache_read_cost_per_token"),
+            attrs.get("cache_write_cost_per_token"),
         )
         return attrs
 
@@ -104,9 +112,8 @@ class EmbeddingConfigImportSerializer(BaseConfigImportSerializer):
 
     class Meta(BaseConfigImportSerializer.Meta):
         model = EmbeddingConfig
-        # Keep created_at out of the export: BaseConfigStrategy.find_existing filters on
-        # every exported key, and an equivalent config created by an earlier import has
-        # its own creation time, so re-imports would stop matching it and duplicate it.
+        # Keep created_at out of the export: it is the source system's creation time,
+        # which the config an import creates never has.
         exclude = [*BaseConfigImportSerializer.Meta.exclude, "created_at"]
         extra_kwargs = {"extra_headers": {"validators": [validate_extra_headers]}}
 

@@ -19,6 +19,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     DecisionTableNode,
     FileExtractorNode,
+    GraphVersion,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -45,6 +46,9 @@ class ContentSource:
 
     `resource_type` is the RBAC resource the rows are: a user without READ on it gets
     only how many there are (the entry's `hidden_contents`), never their names.
+    `in_contents_filter` False leaves the rows out of the list's `contents` filter: the tab
+    shows them in a column of their own (a flow's versions, apart from its nodes). A
+    restore brings them back all the same, so `contents_total` still counts them.
     """
 
     model: type[Model]
@@ -52,6 +56,7 @@ class ContentSource:
     name_field: str
     kind: str
     resource_type: ResourceType
+    in_contents_filter: bool = True
 
 
 def _detail_text(text) -> str | None:
@@ -127,6 +132,14 @@ class HiddenContents:
 
 
 @dataclass(frozen=True)
+class ContentCount:
+    """How many contents of one kind a restore brings back, hidden ones included."""
+
+    kind: str
+    count: int
+
+
+@dataclass(frozen=True)
 class BinDetail:
     """One line of basic info about a bin entry. `format` tells the UI how to show `value`."""
 
@@ -154,12 +167,22 @@ class BinPresentation:
             resource with nothing inside.
         named_contents: False to count the contents (contents_total) but never
             name them, e.g. a table's keys, which can be private data.
+        binned_owner_notice: The "Comes back as" line of an entry whose owner is in
+            the bin (BinResource.owner_field): how a restore brings it back then.
     """
 
     detail_fields: tuple[DetailField, ...]
     extra_details: ExtraDetails | None = None
     content_sources: tuple[ContentSource, ...] = ()
     named_contents: bool = True
+    binned_owner_notice: str = (
+        "Shared. Its owner is in the recycle bin. Restore the owner to get it back as its own."
+    )
+
+    @property
+    def contents_filter_sources(self) -> tuple[ContentSource, ...]:
+        """The content sources the list's `contents` filter counts."""
+        return tuple(source for source in self.content_sources if source.in_contents_filter)
 
 
 # Backend node model -> frontend NodeType value
@@ -386,10 +409,28 @@ def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
                 DetailField("Last changed", ("updated_at",), "date"),
             ),
             extra_details=_flow_trigger_details,
-            content_sources=tuple(
-                ContentSource(model, "graph_id", "node_name", node_type, ResourceType.FLOWS)
-                for model, node_type in FLOW_BIN_NODE_TYPES.items()
+            content_sources=(
+                *(
+                    ContentSource(model, "graph_id", "node_name", node_type, ResourceType.FLOWS)
+                    for model, node_type in FLOW_BIN_NODE_TYPES.items()
+                ),
+                ContentSource(
+                    GraphVersion,
+                    "graph_id",
+                    "name",
+                    RecycleBinSource.FLOW_VERSION,
+                    ResourceType.FLOWS,
+                    in_contents_filter=False,
+                ),
             ),
+        ),
+        RecycleBinSource.FLOW_VERSION: BinPresentation(
+            detail_fields=(
+                DetailField("Flow", ("graph__name",), names=ResourceType.FLOWS),
+                DetailField("Description", ("description",)),
+                DetailField("Created", ("created_at",), "date"),
+            ),
+            binned_owner_notice="A new flow. Its flow is in the recycle bin.",
         ),
         # Agents have no created/updated columns.
         RecycleBinSource.AGENT: BinPresentation(

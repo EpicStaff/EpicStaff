@@ -32,10 +32,7 @@ export class GraphRagTabbedViewComponent {
      */
     readonly pendingOpenIn = signal<GraphRagPendingOpenIn | null>(null);
 
-    readonly showTabs = computed(() => {
-        const usage = this.collectionsStorage.getRagIndexingUsage(this.ragId(), 'graph');
-        return usage?.last_run != null || usage?.total != null;
-    });
+    readonly showTabs = computed(() => this.collectionsStorage.isGraphRagIndexed(this.ragId()));
 
     onTabChange(tab: GraphRagTab): void {
         this.pendingOpenIn.set(null);

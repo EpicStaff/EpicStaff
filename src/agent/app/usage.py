@@ -31,6 +31,7 @@ class TokenUsageAccumulator:
     completion_tokens: int = 0
     total_tokens: int = 0
     cached_prompt_tokens: int = 0
+    cache_write_prompt_tokens: int = 0
     total_cost_usd: float = 0.0
     _consumed: TokenUsage = field(default_factory=TokenUsage, init=False, repr=False)
 
@@ -45,6 +46,7 @@ class TokenUsageAccumulator:
             )
         )
         self.cached_prompt_tokens += int(usage.get("cached_prompt_tokens", 0))
+        self.cache_write_prompt_tokens += int(usage.get("cache_write_prompt_tokens", 0))
         self.total_cost_usd += float(usage.get("total_cost_usd", 0.0))
 
     def to_token_usage(self) -> TokenUsage:
@@ -54,6 +56,7 @@ class TokenUsageAccumulator:
             completion_tokens=self.completion_tokens,
             total_tokens=self.total_tokens,
             cached_prompt_tokens=self.cached_prompt_tokens,
+            cache_write_prompt_tokens=self.cache_write_prompt_tokens,
             total_cost_usd=self.total_cost_usd,
         )
 
@@ -71,6 +74,8 @@ class TokenUsageAccumulator:
             "total_tokens": current.total_tokens - self._consumed.total_tokens,
             "cached_prompt_tokens": current.cached_prompt_tokens
             - self._consumed.cached_prompt_tokens,
+            "cache_write_prompt_tokens": current.cache_write_prompt_tokens
+            - self._consumed.cache_write_prompt_tokens,
             "total_cost_usd": current.total_cost_usd - self._consumed.total_cost_usd,
         }
         self._consumed = current

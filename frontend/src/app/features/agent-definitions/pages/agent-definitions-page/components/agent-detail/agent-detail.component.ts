@@ -37,8 +37,11 @@ import {
 import { DefaultModelsStorageService, FullLLMConfigService } from '@shared/services';
 import { catchError, EMPTY, forkJoin, of } from 'rxjs';
 
+import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../services/notifications';
+import { CREATE_AGENT_TOUR_KEY } from '../../../../../create-agent-tour/create-agent-tour.definition';
+import { CreateAgentTourActions } from '../../../../../create-agent-tour/create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { StorageDragService } from '../../../../../files/services/storage-drag.service';
 import { AgentDefinition, AgentInstruction, AgentSurfacePlace } from '../../../../models/agent-definition.model';
@@ -139,6 +142,8 @@ export class AgentDetailComponent implements OnInit {
     private readonly realtimeApi = inject(RealtimeAgentDefinitionsApiService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly llmConfigService = inject(FullLLMConfigService);
+    private readonly createAgentTourActions = inject(CreateAgentTourActions);
+    private readonly guidedTourService = inject(GuidedTourService);
 
     agent = input<AgentDefinition | null>(null);
     isCreating = input<boolean>(false);
@@ -148,6 +153,11 @@ export class AgentDetailComponent implements OnInit {
     createdFromDraft = input<boolean>(false);
     saving = input<boolean>(false);
     surfaces = input<Surface[]>([]);
+    /**
+     * Every agent in the org, used to detect a duplicate name on the draft (same list already loaded on the Agents
+     * page — no extra request). Empty by default so unit tests not standing up the page see no collisions.
+     */
+    existingAgents = input<AgentDefinition[]>([]);
     saveErrorTick = input<number>(0);
     surfaceSaveError = input<SurfaceSaveError | null>(null);
     surfaceCreateErrorTick = input<number>(0);
@@ -188,6 +198,14 @@ export class AgentDetailComponent implements OnInit {
             this.permissionService.can(ResourceCode.Agents, ActionCode.Update)
         );
     });
+
+    /**
+     * True while the Create Agent tour is running: the instructions list suppresses side effects (opening the doc
+     * preview, auto-opening the new instruction's rename) so the tour's target stays on screen.
+     */
+    protected readonly createAgentTourActive = computed<boolean>(
+        () => this.guidedTourService.activeTour()?.key === CREATE_AGENT_TOUR_KEY
+    );
 
     readonly form = this.fb.nonNullable.group({
         name: ['', [Validators.required, Validators.maxLength(255)]],
@@ -243,6 +261,16 @@ export class AgentDetailComponent implements OnInit {
     });
     protected readonly showNameRequired = computed<boolean>(() => this.nameRequested() && !this.nameValue().trim());
 
+    protected readonly isNameDuplicate = computed<boolean>(() => {
+        const trimmed = this.nameValue().trim();
+        if (!trimmed) return false;
+        const lowered = trimmed.toLowerCase();
+        const ownId = this.agent()?.id ?? null;
+        return this.existingAgents().some(
+            (candidate) => candidate.id !== ownId && candidate.name.toLowerCase() === lowered
+        );
+    });
+
     /** Bumped by `requireName()` to focus the name again; each new draft focuses it once on its own. */
     private readonly nameFocusRequest = signal<number>(0);
     private focusedNameRequest: string | null = null;
@@ -258,6 +286,18 @@ export class AgentDetailComponent implements OnInit {
         if (this.focusedNameRequest === request) return;
         this.focusedNameRequest = request;
         input.focus();
+    });
+
+    /**
+     * Registers the draft Name input with the Create Agent tour so its `name` step's Next can trigger the same blur
+     * that a user who clicked outside the field would. Re-runs when the input appears or goes away, and the previous
+     * registration is reversed first.
+     */
+    private readonly registerAgentNameBlurrerForTour = afterRenderEffect((onCleanup) => {
+        const input = this.agentNameInput()?.nativeElement;
+        if (!input || !this.isCreating()) return;
+        const unregister = this.createAgentTourActions.registerAgentNameBlurrer(() => input.blur());
+        onCleanup(unregister);
     });
 
     constructor() {
@@ -330,6 +370,18 @@ export class AgentDetailComponent implements OnInit {
                 this.form.enable({ emitEvent: false });
             }
         });
+
+        effect(() => {
+            if (!this.isCreating()) {
+                this.createAgentTourActions.setAgentNameState(null);
+                return;
+            }
+            this.createAgentTourActions.setAgentNameState({
+                hasName: this.nameValue().trim().length > 0,
+                isDuplicate: this.isNameDuplicate(),
+            });
+        });
+        this.destroyRef.onDestroy(() => this.createAgentTourActions.setAgentNameState(null));
     }
 
     ngOnInit(): void {
@@ -378,10 +430,22 @@ export class AgentDetailComponent implements OnInit {
         this.persist(false);
     }
 
-    /** Whether the form can be saved as it is: editable, and named (or keeping the saved name) within the limit. */
+    /**
+     * Whether the form can be saved as it is: editable, named (or keeping the saved name) within the limit, and — only
+     * when creating — not holding a name that already belongs to another agent in the org. For an existing agent, a
+     * duplicate name is handled in `sendSave()` by keeping the previously-saved name in the payload: edits to other
+     * fields still autosave, and the duplicate inline error stays visible under the Name field. Blocking a duplicate
+     * draft client-side spares a rejected server round-trip, and keeps the guided-tour `name` step from stalling on a
+     * failed create.
+     */
     canSave(): boolean {
         const name = this.form.controls.name;
-        return !this.readOnly() && !name.hasError('maxlength') && !!(name.value.trim() || this.savedSnapshot.name);
+        return (
+            !this.readOnly() &&
+            !name.hasError('maxlength') &&
+            !!(name.value.trim() || this.savedSnapshot.name) &&
+            !(this.isCreating() && this.isNameDuplicate())
+        );
     }
 
     /**
@@ -442,7 +506,11 @@ export class AgentDetailComponent implements OnInit {
         if (!this.canSave()) return;
 
         const v = this.form.getRawValue();
-        const effectiveName = v.name.trim() || this.savedSnapshot.name;
+        // For an existing agent whose typed name collides with another in the org, keep the previously-saved name in the
+        // payload so edits to other fields still autosave (the duplicate name would be rejected by the server). The
+        // inline `.field__error` under the Name field stays visible so the user sees why the name itself didn't save.
+        const keepSavedName = !this.isCreating() && this.isNameDuplicate();
+        const effectiveName = keepSavedName ? this.savedSnapshot.name : v.name.trim() || this.savedSnapshot.name;
 
         const a = this.agent();
         const creating = a?.id == null;
@@ -620,10 +688,13 @@ export class AgentDetailComponent implements OnInit {
 
     private emitAgentSave(a: AgentDefinition, result: AgentAdditionalSettingsResult): void {
         const v = this.form.getRawValue();
-        this.savedSnapshot = { ...v, name: v.name.trim() || a.name };
+        // Same rule as `sendSave()`: when the typed name collides with another agent, keep the previously-saved name
+        // so the Additional Settings save doesn't PATCH a duplicate the server would reject.
+        const effectiveName = this.isNameDuplicate() ? a.name : v.name.trim() || a.name;
+        this.savedSnapshot = { ...v, name: effectiveName };
         this.save.emit({
             id: a.id,
-            name: v.name.trim() || a.name,
+            name: effectiveName,
             description: v.description ?? '',
             ...fromLlmConfigSelection(v.llm_config),
             fallback_llm_config: v.fallback_llm_config,

@@ -41,6 +41,9 @@ USER_MESSAGE_TEMPLATES: Mapping[KnowledgeErrorCode, str] = {
     KnowledgeErrorCode.FILE_TEXT_EXTRACTION_FAILED: "The text couldn't be extracted from the file.",
     KnowledgeErrorCode.CHUNKING_FAILED: "The text couldn't be split into chunks.",
     KnowledgeErrorCode.EMBEDDING_FAILED: "The text couldn't be embedded.",
+    KnowledgeErrorCode.EMBEDDER_RATE_LIMIT: (
+        "The embedding provider's rate limit was reached. Try again later."
+    ),
     KnowledgeErrorCode.SECRET_DECRYPT_FAILED: "The {field} couldn't be decrypted.",
     KnowledgeErrorCode.NO_CHUNKS_PRODUCED: "The document produced no chunks.",
     KnowledgeErrorCode.EMBEDDING_CONFIG_NOT_FOUND: (
@@ -63,6 +66,8 @@ USER_MESSAGE_TEMPLATES: Mapping[KnowledgeErrorCode, str] = {
     KnowledgeErrorCode.INVALID_CHUNKING_CONFIG: "The chunking settings aren't valid: {reason}.",
     KnowledgeErrorCode.GRAPH_ARTIFACTS_NOT_READY: "The graph files aren't ready yet.",
     KnowledgeErrorCode.ALL_DOCUMENTS_FAILED: "Failed to index all documents.",
+    # The limit, the spend and the reset stay out: the text is stored, so it would go stale.
+    KnowledgeErrorCode.SPEND_LIMIT_REACHED: "Spend limit reached",
     # The error names the document or its storage key for the log; the user text names neither.
     KnowledgeErrorCode.DOCUMENT_CONTENT_MISSING: "The document's file is missing from storage.",
     KnowledgeErrorCode.CONTENT_STORAGE_UNAVAILABLE: (

@@ -15,7 +15,8 @@
             <tr>
                 <th>RAG type</th>
                 <th class="knowledge-card__num">Collections</th>
-                <th class="knowledge-card__num">Tokens</th>
+                <th class="knowledge-card__num">LLM tokens</th>
+                <th class="knowledge-card__num">Embedding tokens</th>
                 <th class="knowledge-card__num">Cost</th>
             </tr>
         </thead>
@@ -31,7 +32,8 @@
                         {{ type.label }}
                     </td>
                     <td class="knowledge-card__num">{{ row.collections }}</td>
-                    <td class="knowledge-card__num">{{ formatTokens(knowledgeTokens(row)) }}</td>
+                    <td class="knowledge-card__num">{{ formatTokens(llmTokens(row)) }}</td>
+                    <td class="knowledge-card__num">{{ formatTokens(row.embedding_tokens) }}</td>
                     <td
                         class="knowledge-card__num"
                         [class.knowledge-card__unknown]="row.unknown_cost_count"

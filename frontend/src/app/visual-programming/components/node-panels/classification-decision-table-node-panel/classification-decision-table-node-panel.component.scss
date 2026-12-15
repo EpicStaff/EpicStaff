@@ -78,6 +78,13 @@
     min-width: 0;
 }
 
+// Laid out like the Default LLM field.
+.fallback-llm-field {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
 // Tab row
 .tabs-row {
     display: flex;
