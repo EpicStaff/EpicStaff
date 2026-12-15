@@ -69,6 +69,7 @@ class LibraryRetrieveSchema(Schema):
     description: str | None = None
     specification: str
     version: str | None = None
+    available_version: str | None = None
     is_custom: bool = False
 
     @classmethod
@@ -78,6 +79,7 @@ class LibraryRetrieveSchema(Schema):
             description=library.description,
             specification=library.specification,
             version=library.version,
+            available_version=library.available_version,
             is_custom=library.is_custom,
         )
 
