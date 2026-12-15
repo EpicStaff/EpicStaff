@@ -62,8 +62,7 @@ class Migration(migrations.Migration):
             field=models.UUIDField(editable=False, null=True),
         ),
         # gen_random_uuid() is built into PostgreSQL 13 and later. crewdb runs
-        # PostgreSQL 15 (ankane/pgvector v0.5.1), and Django 5.1 supports nothing
-        # older than 13.
+        # PostgreSQL 15, and Django 5.1 supports nothing older than 13.
         migrations.RunSQL(
             "UPDATE tables_webhooktrigger SET legacy_path_route = true, public_id = gen_random_uuid()",
             migrations.RunSQL.noop,
