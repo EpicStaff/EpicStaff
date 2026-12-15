@@ -63,6 +63,8 @@ class StopReason(StrEnum):
 
     COMPLETED = "completed"  # agent returned a final answer, stopped calling tools
     MAX_ITER_REACHED = "max_iter_reached"
+    # Structured output matches the schema and the run ended on its own. A run cut off by a
+    # limit keeps that limit's reason even when its output was enforced to the schema.
     SCHEMA_SATISFIED = "schema_satisfied"
     LLM_ERROR = "llm_error"
     TIMEOUT = "timeout"

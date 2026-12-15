@@ -55,15 +55,17 @@ def _with_enforcement(result: LoopResult, enforcement: EnforcementResult) -> Loo
     }
     if enforcement.refused_stop_reason is not None:
         return result.model_copy(update={**update, "stop_reason": enforcement.refused_stop_reason})
+    # Only a loop that ended on its own counts as a clean finish. A loop cut off by a
+    # limit keeps that reason: the schema-shaped answer was forced out of unfinished work.
     return result.model_copy(
         update={
             **update,
             "final_text": json.dumps(enforcement.parsed),
             "structured_output": enforcement.parsed,
             "stop_reason": (
-                result.stop_reason
-                if result.stop_reason == StopReason.MAX_CONSECUTIVE_FAILURES.value
-                else StopReason.SCHEMA_SATISFIED.value
+                StopReason.SCHEMA_SATISFIED.value
+                if result.stop_reason == StopReason.COMPLETED.value
+                else result.stop_reason
             ),
         }
     )
@@ -102,6 +104,13 @@ async def run_task_through_loop(
       use its final text as-is when it is JSON that already matches the
       schema (unless the loop hit max_iter); otherwise enforce it and fold
       the enforcer's usage into the plain loop's result.
+    - with an ``output_schema``, the final text and structured output are the
+      schema-valid answer (the loop's own, or the enforcer's). The stop_reason
+      becomes ``schema_satisfied`` only when the plain loop ended on its own
+      (``completed``) or no plain loop ran; a loop cut off by a limit
+      (``max_iter_reached``, ``max_tool_calls_reached``,
+      ``max_consecutive_failures``) keeps its own stop_reason, so the caller can
+      tell the work was not finished.
 
     ``max_iter_fn`` / ``schema_max_retries_fn`` are injected (defaulting to
     the module-level settings loaders) so callers can pass their own

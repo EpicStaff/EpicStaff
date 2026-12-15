@@ -56,6 +56,8 @@ export interface FinishOutput {
     iterations?: number;
     tool_invocations?: number;
     token_usage?: FinishOutputTokenUsage;
+    /** TaskNode/AgentNode only: the schema-validated result when the task had an output schema, else null. */
+    structured_output?: unknown;
     [key: string]: unknown;
 }
 
