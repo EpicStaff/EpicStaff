@@ -6,12 +6,15 @@ import {
     computed,
     DestroyRef,
     effect,
+    ElementRef,
+    HostListener,
     Inject,
     inject,
     linkedSignal,
     OnDestroy,
     OnInit,
     signal,
+    ViewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -23,6 +26,7 @@ import {
     InputNumberComponent,
     PaginationControlsComponent,
     SearchComponent,
+    StopButtonComponent,
 } from '@shared/components';
 import {
     MAX_TABLE_PAGE_SIZE,
@@ -46,6 +50,7 @@ import {
     switchMap,
     takeUntil,
 } from 'rxjs';
+import { GraphMessagesComponent } from 'src/app/pages/running-graph/components/graph-messages/graph-messages.component';
 
 import { ExportFormat } from '../../../../core/models/transfer-job.model';
 import { TransferExportService } from '../../../../core/services/transfer-export.service';
@@ -77,10 +82,14 @@ import { SessionRef } from './trigger-display.constants';
         ActionDropdownButtonComponent,
         InputNumberComponent,
         HasPermissionDirective,
+        StopButtonComponent,
+        GraphMessagesComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class FlowSessionsListComponent implements OnInit, OnDestroy {
+    @ViewChild('bodyRef') bodyRef!: ElementRef<HTMLElement>;
+
     public flow!: GraphDto;
     public sessions = signal<GraphSessionLight[]>([]);
     public isLoaded = signal<boolean>(false);
@@ -109,6 +118,13 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
     });
     private reloadTrigger = signal(0);
     public selectedIds = signal<Set<number>>(new Set());
+    public previewSessionId = signal<number | null>(null);
+    public previewSession = computed(() => this.sessions().find((s) => s.id === this.previewSessionId()) ?? null);
+    public isPanelOpen = signal(false);
+    public rightPanelWidth = signal(35);
+    private isResizing = false;
+    private resizeStartX = 0;
+    private resizeStartWidth = 0;
     public isExporting = signal(false);
     public isDeleting = signal(false);
     private cancelLoad$ = new Subject<void>();
@@ -338,6 +354,42 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
                 console.error('Failed to stop session', err);
             },
         });
+    }
+
+    public onPreviewSession(sessionId: number | null): void {
+        this.previewSessionId.set(sessionId);
+        this.isPanelOpen.set(sessionId !== null);
+    }
+
+    public togglePanel(): void {
+        if (this.isPanelOpen()) {
+            this.previewSessionId.set(null);
+        }
+        this.isPanelOpen.update((open) => !open);
+    }
+
+    public canStopSession(status: GraphSessionStatus): boolean {
+        return !isTerminalSessionStatus(status);
+    }
+
+    public startResize(event: MouseEvent): void {
+        event.preventDefault();
+        this.isResizing = true;
+        this.resizeStartX = event.clientX;
+        this.resizeStartWidth = this.rightPanelWidth();
+    }
+
+    @HostListener('document:mousemove', ['$event'])
+    public onMouseMove(event: MouseEvent): void {
+        if (!this.isResizing) return;
+        const containerWidth = this.bodyRef.nativeElement.getBoundingClientRect().width;
+        const dxPercent = ((this.resizeStartX - event.clientX) / containerWidth) * 100;
+        this.rightPanelWidth.set(Math.min(60, Math.max(15, this.resizeStartWidth + dxPercent)));
+    }
+
+    @HostListener('document:mouseup')
+    public onMouseUp(): void {
+        this.isResizing = false;
     }
 
     onPageChange(page: number) {
