@@ -1224,25 +1224,22 @@ put the wildcard certificate on that proxy. Then set `NGINX_SSL_MODE=off` and
 [SSL](../../setup/ssl.md#behind-a-load-balancer) describes, and let the proxy pass the header on.
 
 List the proxy in `NGINX_TRUSTED_PROXIES`, as [SSL](../../setup/ssl.md#behind-a-load-balancer)
-describes, and have it set `X-Forwarded-Proto` on every request. nginx believes that header only
-from the addresses listed there; without them, Django and the plugin backends are told every
-request came over plain HTTP. Trust only your proxy's own addresses. The plugins network gains
-nothing from this setting, whatever you list: EpicStaff's own site and the plugin hosts refuse it
-before any request is proxied, and the internal API listener always tells Django nginx's own
-scheme.
-
-nginx then sees the proxy's address as every client's. The rate limit of a public path is counted
-per client address, so all clients share one count, and one busy client can use up a public
-path's rate for everyone. To count each client, set `NGINX_REAL_IP_ENABLED=true` and have the
-proxy append the client's address to `X-Forwarded-For`. nginx then takes the client's address
-from that header on requests from the addresses in `NGINX_TRUSTED_PROXIES`, as
-[SSL: real client addresses](../../setup/ssl.md#real-client-addresses) describes.
+describes. Have it set `X-Forwarded-Proto` on every request and append the client's address to
+`X-Forwarded-For`. nginx believes both headers only from the addresses listed there. Without
+them, Django and the plugin backends are told every request came over plain HTTP, and nginx sees
+the proxy's address as every client's: the rate limit of a public path is counted per client
+address, so one busy client could use up a public path's rate for everyone. With the proxy
+listed, nginx takes the client's address from `X-Forwarded-For`, as
+[SSL: real client addresses](../../setup/ssl.md#real-client-addresses) describes. The plugins
+network gains nothing from this setting, whatever you list: EpicStaff's own site and the plugin
+hosts refuse it before any request is proxied, and the internal API listener always tells Django
+nginx's own scheme.
 
 Trust only your proxy's own addresses. Never list a range that overlaps `PLUGINS_NETWORK_SUBNET`
 (such as `10.0.0.0/8`): a plugin backend could then send any address in `X-Forwarded-For` and
-spread its requests over made-up addresses. With plugins on and `NGINX_REAL_IP_ENABLED=true`,
-nginx refuses to start with such a range. Whether a caller is on the plugins network always
-follows the address its connection comes from, never an address in `X-Forwarded-For`.
+spread its requests over made-up addresses. With plugins on, nginx refuses to start with such a
+range. Whether a caller is on the plugins network always follows the address its connection
+comes from, never an address in `X-Forwarded-For`.
 
 The `epicstaff-nginx` service sets the `net.ipv4.tcp_tw_reuse` sysctl for its own container (no
 extra privileges). It lets nginx reuse closed connections' local ports, so a busy proxied route
