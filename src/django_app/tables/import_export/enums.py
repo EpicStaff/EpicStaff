@@ -14,6 +14,7 @@ class EntityType(StrEnum):
     ELEVENLABS_REALTIME_CONFIG = "ElevenLabsRealtimeConfig"
     GEMINI_REALTIME_CONFIG = "GeminiRealtimeConfig"
     SYSTEM_ONE_CONFIG = "SystemOneConfig"
+    CUSTOM_LIBRARY = "CustomLibrary"
     VENV = "Venv"
     PYTHON_CODE_TOOL = "PythonCodeTool"
     MCP_TOOL = "MCPTool"

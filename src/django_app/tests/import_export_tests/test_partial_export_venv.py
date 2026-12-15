@@ -11,7 +11,6 @@ The environment lives in the sandbox service, replaced here by the `sandbox` fix
 import json
 
 import pytest
-from rest_framework.exceptions import ValidationError
 
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
@@ -26,7 +25,7 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
-from tests.import_export_tests.venv_fakes import upstream_venv
+from tests.import_export_tests.venv_fakes import upstream_library, upstream_venv, upstream_wheel
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -105,11 +104,13 @@ def test_the_environment_the_node_runs_in_travels_with_it(
 
 
 @pytest.mark.django_db
-def test_a_node_whose_environment_uses_a_stored_package_is_not_exported(
-    acme, acme_graph, sandbox
+def test_a_node_environment_keeps_its_custom_library_marking(
+    acme, acme_graph, sandbox, library_sandbox
 ):
-    """Copying the node out would carry the name of a package only this organization
-    holds, and the pasting side would resolve it against a package index."""
+    """Without the marking the pasting side would resolve the name against a package
+    index, which may answer with someone else's package."""
+    upstream_library(library_sandbox, acme, library_id=77)
+    upstream_wheel(library_sandbox, 77, "1.0", wheel_id=501)
     binding = upstream_venv(
         sandbox,
         acme,
@@ -117,10 +118,10 @@ def test_a_node_whose_environment_uses_a_stored_package_is_not_exported(
         venv_id=4711,
     )
 
-    with pytest.raises(ValidationError) as refusal:
-        export_node(EntityType.PYTHON_NODE, _python_node(acme_graph, binding), acme)
+    result = export_node(EntityType.PYTHON_NODE, _python_node(acme_graph, binding), acme)
 
-    assert "acme-core" in str(refusal.value.detail)
+    [venv] = result.data[EntityType.VENV]
+    assert venv["libs"] == [{"name": "acme-core", "specification": ">=1.0", "is_custom": True}]
 
 
 @pytest.mark.django_db

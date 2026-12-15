@@ -11,6 +11,9 @@ from tables.import_export.export_tabular_projections._csv_helpers import _neutra
 from tables.import_export.export_tabular_projections.base import TabularProjection
 from tables.import_export.registry import entity_registry
 
+# Entities whose files travel as archive members next to export.json.
+ARCHIVE_MEMBER_ENTITY_TYPES = (EntityType.SOURCE_COLLECTION, EntityType.CUSTOM_LIBRARY)
+
 
 class ArchiveExportFormatStrategy:
     """Write an export as a zip archive: `export.json` plus the files it names.
@@ -25,13 +28,14 @@ class ArchiveExportFormatStrategy:
         The caller owns the file from then on and deletes it. Nothing is left
         behind when writing fails.
         """
-        strategy = entity_registry.get_strategy(EntityType.SOURCE_COLLECTION)
         with ExportArchiveWriter() as writer:
             writer.write_envelope(result.data)
             # The files follow the serialized entries, so the archive holds exactly
             # what export.json names.
-            for entry in result.data.get(EntityType.SOURCE_COLLECTION, []):
-                strategy.write_archive_members(entry, writer)
+            for entity_type in ARCHIVE_MEMBER_ENTITY_TYPES:
+                strategy = entity_registry.get_strategy(entity_type)
+                for entry in result.data.get(entity_type, []):
+                    strategy.write_archive_members(entry, writer)
         return writer.path
 
 

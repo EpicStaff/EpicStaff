@@ -11,6 +11,8 @@ factory and stamps `created_by` on the rows it creates. Not walked here:
 - `Venv`: the environment itself lives in the sandbox service, so this walk cannot
   export or import one without it; its binding's authorship is covered in
   `test_venv_import_export.py`, where that service is faked;
+- `CustomLibrary`: the same, and it imports only from an archive; covered in
+  `test_custom_library_import.py`;
 - tag strategies: tag models record no author.
 
 Each case exports a source authored in `beta` and imports it into `acme`; org-scoped
@@ -65,7 +67,7 @@ NODE_ENTITY_TYPES = frozenset(NODE_TYPE_TO_ENTITY_TYPE.values())
 # build; its authorship is tested in test_source_collection_import.py.
 EXPORT_ONLY_ENTITY_TYPES = frozenset({EntityType.SESSION, EntityType.SOURCE_COLLECTION})
 # Needs the sandbox service to export or import at all; covered separately.
-OUT_OF_PROCESS_ENTITY_TYPES = frozenset({EntityType.VENV})
+OUT_OF_PROCESS_ENTITY_TYPES = frozenset({EntityType.VENV, EntityType.CUSTOM_LIBRARY})
 
 # Source factories take (org, author, provider) and return the row to export.
 SourceFactory = Callable[..., Model]

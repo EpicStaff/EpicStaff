@@ -2,7 +2,7 @@ from collections import defaultdict, deque
 
 from django.db import transaction
 from loguru import logger
-from proxies.sandbox.services import VenvService
+from proxies.sandbox.services import CustomLibraryService, VenvService
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
@@ -80,6 +80,8 @@ class ImportService:
         # Venvs are created in the sandbox service, which the transaction does not
         # cover; a rollback has to undo them by hand.
         created_venv_ids: list[int] = []
+        # Custom libraries too; removed after the venvs that install them.
+        created_custom_library_ids: list[str] = []
         # Graph indexes are restored in the knowledge service, outside the transaction.
         created_graph_rag_ids: list[int] = []
         # Document files are written to object storage, outside the transaction.
@@ -116,6 +118,7 @@ class ImportService:
                             effective_permissions=effective_permissions,
                             created_resources=created_resources,
                             created_venv_ids=created_venv_ids,
+                            created_custom_library_ids=created_custom_library_ids,
                             created_graph_rag_ids=created_graph_rag_ids,
                             created_object_keys=created_object_keys,
                             archive=archive,
@@ -131,6 +134,7 @@ class ImportService:
                 record_last_edits(created_resources, user)
         except Exception as error:
             VenvService().remove_upstream(created_venv_ids)
+            CustomLibraryService().remove_upstream(created_custom_library_ids)
             remove_restored_graph_indexes(created_graph_rag_ids)
             DocumentContentStorage.delete(created_object_keys)
             if isinstance(error, ArchiveLimitExceeded):
@@ -189,7 +193,12 @@ class ImportService:
         kwargs["user"] = user
 
         instance = strategy.import_entity(
-            entity_data, id_mapper, is_main, settings=settings, **kwargs
+            entity_data,
+            id_mapper,
+            is_main,
+            settings=settings,
+            effective_permissions=effective_permissions,
+            **kwargs,
         )
         if instance is None:
             return denied

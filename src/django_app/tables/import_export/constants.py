@@ -2,7 +2,7 @@ import re
 
 from tables.import_export.enums import EntityType, NodeType
 
-IMPORT_VERSION = 7
+IMPORT_VERSION = 8
 # The first version an export can be a zip archive; an import job takes nothing older.
 ARCHIVE_IMPORT_VERSION = 6
 
@@ -35,7 +35,9 @@ NODE_ENTITY_TYPES = frozenset(EntityType(node_type) for node_type in NodeType)
 
 # Entities will be imported from top to bottom based on this list
 DEPENDENCY_ORDER = (
-    # First: the code entities below carry a venv id that must already be mapped.
+    # First: a venv installs custom libraries by name, so they must exist before it.
+    EntityType.CUSTOM_LIBRARY,
+    # Then: the code entities below carry a venv id that must already be mapped.
     EntityType.VENV,
     EntityType.LABEL,
     EntityType.AGENT_TAG,

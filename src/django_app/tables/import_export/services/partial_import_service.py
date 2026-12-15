@@ -3,13 +3,14 @@ from dataclasses import dataclass
 
 from django.db import transaction
 from loguru import logger
-from proxies.sandbox.services import VenvService
+from proxies.sandbox.services import CustomLibraryService, VenvService
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from tables.import_export.archive import ImportArchive
 from tables.import_export.constants import DEPENDENCY_ORDER, NODE_ENTITY_TYPES, NODE_MAPPING_KEY
 from tables.import_export.default_model_choices import resolve_default_model_choices
 from tables.import_export.enums import EntityType
@@ -66,6 +67,7 @@ class PartialImportService:
         user=None,
         effective_permissions=None,
         serializer_context: dict | None = None,
+        archive: ImportArchive | None = None,
     ) -> PartialImportResult:
         """Create the file's dependencies and return its nodes and edges unsaved.
 
@@ -81,6 +83,8 @@ class PartialImportService:
                 nodes) are skipped.
             serializer_context: Context for the read serializers rendering
                 `content`, normally the view's serializer context.
+            archive: The uploaded `.zip`, open, when the file is one; strategies read
+                the files it carries (custom library wheels) from it.
 
         Raises:
             ValidationError: The file's version is not a whole number, is newer than
@@ -111,6 +115,8 @@ class PartialImportService:
         # Venvs are created in the sandbox service, which the transaction does not
         # cover; a rollback has to undo them by hand.
         created_venv_ids: list[int] = []
+        # Custom libraries too; removed after the venvs that install them.
+        created_custom_library_ids: list[str] = []
 
         try:
             with transaction.atomic():
@@ -123,6 +129,8 @@ class PartialImportService:
                     user=user,
                     effective_permissions=effective_permissions,
                     created_venv_ids=created_venv_ids,
+                    created_custom_library_ids=created_custom_library_ids,
+                    archive=archive,
                 )
                 record_last_edits(created_dependencies, user)
 
@@ -157,6 +165,7 @@ class PartialImportService:
                     transaction.set_rollback(True)
         except Exception:
             VenvService().remove_upstream(created_venv_ids)
+            CustomLibraryService().remove_upstream(created_custom_library_ids)
             raise
 
         return PartialImportResult(id_mapper=id_mapper, content=content)
@@ -187,6 +196,8 @@ class PartialImportService:
         user=None,
         effective_permissions=None,
         created_venv_ids: list[int] | None = None,
+        created_custom_library_ids: list[str] | None = None,
+        archive: ImportArchive | None = None,
     ) -> list[LastEditTrackedModel]:
         """Import all non-node, non-graph entity types in dependency order.
 
@@ -235,7 +246,10 @@ class PartialImportService:
                     is_main=False,
                     org_id=org_id,
                     user=user,
+                    effective_permissions=effective_permissions,
                     created_venv_ids=created_venv_ids,
+                    created_custom_library_ids=created_custom_library_ids,
+                    archive=archive,
                 )
                 if instance is not None:
                     id_mapper.map(entity_type, old_id, instance.id, was_created)

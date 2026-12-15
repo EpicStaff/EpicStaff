@@ -44,6 +44,7 @@ ENTITY_RESOURCE_MAP: dict[EntityType, ResourceType] = {
     EntityType.LLM_CONFIG_TAG: ResourceType.LLM_CONFIGS,
     EntityType.LLM_MODEL_TAG: ResourceType.LLM_CONFIGS,
     EntityType.EMBEDDING_MODEL_TAG: ResourceType.LLM_CONFIGS,
+    EntityType.CUSTOM_LIBRARY: ResourceType.CUSTOM_LIBRARIES,
     EntityType.VENV: ResourceType.VENVS,
     EntityType.PYTHON_CODE_TOOL: ResourceType.TOOLS,
     EntityType.MCP_TOOL: ResourceType.TOOLS,
@@ -112,6 +113,10 @@ class ExportAccessPolicy:
         if resource is None:
             return True
         return self._effective_permissions.can(resource, Permission.EXPORT)
+
+    def can_read(self, resource: ResourceType) -> bool:
+        """Whether the caller may read `resource` in the organization."""
+        return self._effective_permissions.can(resource, Permission.READ)
 
     def can_reveal_names(self, entity_type: EntityType) -> bool:
         """Whether the caller may see the names of excluded entities of this type."""
