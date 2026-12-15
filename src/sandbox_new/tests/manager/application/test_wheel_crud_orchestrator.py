@@ -20,6 +20,7 @@ from manager.domain.errors import (
     UnsupportedUploadError,
     WheelNameMismatchError,
     WheelInUseError,
+    WheelFileMissingError,
     WheelNotBuiltError,
     WheelNotFoundError,
     WheelSourceAlreadyUploadedError,
@@ -106,6 +107,19 @@ async def test_download_refuses_a_wheel_whose_bytes_are_not_stored_yet(
     )[0]
 
     with pytest.raises(WheelNotBuiltError):
+        await orchestrator.download_wheel(library.id, wheel.id)
+
+
+async def test_download_refuses_a_built_wheel_whose_file_is_gone_from_the_store(
+    orchestrator, file_storage, library
+):
+    """The row says the wheel was built, but the object store lost the file (its
+    storage was reset, say): the caller is told which of the two is wrong, not a bare
+    server error."""
+    wheel = await orchestrator.upload(library.id, upload(WHEEL_NAME))
+    del file_storage.objects[wheel.wheel_key]
+
+    with pytest.raises(WheelFileMissingError):
         await orchestrator.download_wheel(library.id, wheel.id)
 
 
