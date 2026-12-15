@@ -5,6 +5,8 @@ import {
     computed,
     ElementRef,
     EventEmitter,
+    inject,
+    Injector,
     Input,
     input,
     NgZone,
@@ -24,6 +26,7 @@ import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import { from, of, Subject, Subscription } from 'rxjs';
 import { catchError, debounceTime, distinctUntilChanged, switchMap } from 'rxjs/operators';
 
+import { followCodeEditorPreferences } from '../../../../services/code-editor-preferences.util';
 import { ToastService } from '../../../../services/notifications';
 import type { RuffDiagnostic } from '../../../../shared/ruff-linter/models/ruff-result.model';
 import { RuffDiagnosticsService } from '../../../../shared/ruff-linter/services/ruff-diagnostics.service';
@@ -62,6 +65,22 @@ export class CodeEditorComponent implements OnChanges, OnDestroy {
     /** Label and tooltip of the expand icon; a host whose expand does something else (e.g. swaps panes) names it. */
     public readonly expandLabel = input('Expand editor');
     /**
+     * Whether the default header shows the editor's own Copy and Expand buttons. A host that draws its header buttons
+     * itself, in the `editorHeaderActions` slot, turns them off and calls `copyCode()`. The slot is in the default
+     * header only: with `compactHeader` or no header, projected buttons do not show.
+     */
+    public readonly ownHeaderActions = input(true);
+    /**
+     * The default header's title in place of `Python3 (entrypoint "main")`, for a host whose code is not a tool's
+     * entrypoint. Unset (null): that default title.
+     */
+    public readonly headerTitle = input<string | null>(null);
+    /** A line under `headerTitle`, saying what the code is for. */
+    public readonly headerHint = input<string | null>(null);
+    /** Ids of the title and the hint, for a host whose field is named and described by them. */
+    public readonly headerTitleId = input<string | null>(null);
+    public readonly headerHintId = input<string | null>(null);
+    /**
      * Renders the header like the JSON editor's (muted entrypoint subtitle, small bare action icons), for a
      * host that shows this editor next to a JSON editor. Off: the default header with bordered icon buttons.
      */
@@ -91,6 +110,7 @@ export class CodeEditorComponent implements OnChanges, OnDestroy {
     private readonly lintCode$ = new Subject<string>();
     private lintSubscription: Subscription | null = null;
     private containerResizeObserver: ResizeObserver | null = null;
+    private readonly injector = inject(Injector);
 
     public editorLoaded = false;
 
@@ -158,6 +178,7 @@ export class CodeEditorComponent implements OnChanges, OnDestroy {
                 wordWrapBreakBeforeCharacters: '}])',
                 readOnly: this.readOnly,
             });
+            followCodeEditorPreferences(this.monacoEditor, this.injector);
         }
 
         this.registerSecretCompletions();
@@ -237,6 +258,11 @@ export class CodeEditorComponent implements OnChanges, OnDestroy {
     protected onAction(): void {
         if (this.isActionDisabled()) return;
         this.action.emit();
+    }
+
+    /** Moves the focus into the editor; does nothing until the editor has loaded. */
+    public focus(): void {
+        this.monacoEditor?.focus();
     }
 
     public copyCode(): void {

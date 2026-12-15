@@ -654,6 +654,27 @@ async def test_final_text_left_over_from_an_unfinished_tool_loop_is_enforced():
     assert emitter.finals[0].structured_output == {"y": 7}
 
 
+@pytest.mark.parametrize(
+    "limit_stop_reason",
+    ["max_tool_calls_reached", "max_iter_reached", "max_consecutive_failures"],
+)
+async def test_loop_stopped_on_a_limit_keeps_its_stop_reason_after_enforcement(limit_stop_reason):
+    """A schema-shaped answer forced out of a cut-off run must not be reported as a clean finish."""
+    emitter = FakeEmitter()
+    loop = FinalTextThenAnswerLoop(
+        "Partial summary.", answer_args={"y": 7}, stop_reason=limit_stop_reason
+    )
+    runner = _runner(resolver=FakeResolverWithTools(), loop=loop)
+
+    await runner.execute(_request({"task_instructions": "Do Y", "output_schema": Y_SCHEMA}), emitter, is_cancelled=never_cancelled)
+
+    assert emitter.errors == []
+    final = emitter.finals[0]
+    assert final.stop_reason == limit_stop_reason
+    assert final.structured_output == {"y": 7}
+    assert json.loads(final.final_text) == {"y": 7}
+
+
 # ---------------------------------------------------------------------------
 # Tests: logging redaction
 # ---------------------------------------------------------------------------

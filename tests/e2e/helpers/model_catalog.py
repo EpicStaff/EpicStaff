@@ -2,7 +2,7 @@
 
 import httpx
 
-from helpers.api import ApiClient, describe_response
+from helpers.api import ApiClient, assert_field_error, error_items
 
 LLM_KIND = "llm"
 EMBEDDING_KIND = "embedding"
@@ -25,21 +25,19 @@ def catalog_schemas(client: ApiClient, kind: str, provider: str, model: str) -> 
     ).json()
 
 
-def assert_config_rejected(response: httpx.Response, *fields: str) -> dict:
+def assert_config_rejected(response: httpx.Response, *fields: str) -> list[dict]:
     """Assert a catalog validation 400 that names every dotted `field` (e.g. `parameters.temperature`).
 
-    ConfigValidationError renders the `{status_code, code, message, errors}` envelope with one
-    `errors` entry per message; the message text starts with the part and the field name.
+    ConfigValidationError gives one error per message, each with code `invalid` and the dotted
+    field as `attr`. Returns the errors, for `error_reasons`.
     """
-    assert response.status_code == 400, describe_response(response)
-    envelope = response.json()
-    assert envelope["code"] == CONFIG_VALIDATION_CODE, describe_response(response)
-    error_fields = {entry["field"] for entry in envelope.get("errors", [])}
+    errors = error_items(response, 400)
     for field in fields:
-        assert field in error_fields, f"{field!r} not named in errors {sorted(error_fields)}"
-        assert field.split(".")[-1] in envelope["message"], describe_response(response)
-    return envelope
+        assert_field_error(response, 400, field, CONFIG_VALIDATION_CODE)
+    return errors
 
 
-def error_reasons(envelope: dict, field: str) -> list[str]:
-    return [entry["reason"] for entry in envelope["errors"] if entry["field"] == field]
+def error_reasons(errors: list[dict], field: str) -> list[str]:
+    """The messages the catalog check gives for `field`: the only thing that tells an unknown
+    key from a missing one, since both carry the code `invalid`."""
+    return [error["detail"] for error in errors if error["attr"] == field]

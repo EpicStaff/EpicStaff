@@ -1,6 +1,7 @@
 <div
     class="create-custom-tool-dialog"
     data-test="custom-tool-dialog"
+    [attr.data-tour]="tourAnchors.dialog"
     (appEnterSubmit)="submit()"
     [appEnterSubmitDisabled]="isSaving()"
 >
@@ -66,6 +67,7 @@
                         type="button"
                         [disabled]="isSaving()"
                         [attr.aria-label]="isEditMode() ? 'Save changes' : 'Create tool'"
+                        [attr.data-tour]="tourAnchors.saveButton"
                         matTooltip="Save"
                         (click)="submit()"
                     >
@@ -98,23 +100,28 @@
                             <p class="readonly-field__value">{{ form.controls.name.value }}</p>
                         </div>
                     } @else {
-                        <!-- A new tool's dialog opens with the focus here, its first field. -->
-                        <app-custom-input
-                            [autofocus]="true"
-                            data-test="custom-tool-name-input"
-                            label="Name"
-                            [required]="true"
-                            tooltipText="A unique, descriptive name for your custom tool."
-                            formControlName="name"
-                            placeholder="Enter tool name..."
-                        ></app-custom-input>
-                        @if (form.controls.name.touched) {
-                            <app-validation-errors [control]="form.controls.name" />
-                        }
+                        <div [attr.data-tour]="tourAnchors.nameField">
+                            <!-- A new tool's dialog opens with the focus here, its first field. -->
+                            <app-custom-input
+                                [autofocus]="true"
+                                data-test="custom-tool-name-input"
+                                label="Name"
+                                [required]="true"
+                                tooltipText="A unique, descriptive name for your custom tool."
+                                formControlName="name"
+                                placeholder="Enter tool name..."
+                            ></app-custom-input>
+                            @if (form.controls.name.touched) {
+                                <app-validation-errors [control]="form.controls.name" />
+                            }
+                        </div>
                     }
                 </div>
 
-                <div class="form-section description-section">
+                <div
+                    class="form-section description-section"
+                    [attr.data-tour]="tourAnchors.descriptionToggle"
+                >
                     <div class="section-header">
                         <button
                             type="button"
@@ -266,7 +273,10 @@
                                 </span>
                             }
                         </div>
-                        <div class="parameters-mode-switch">
+                        <div
+                            class="parameters-mode-switch"
+                            [attr.data-tour]="tourAnchors.tableToggle"
+                        >
                             <span>Table mode</span>
                             <app-toggle-switch
                                 ariaLabel="Table mode"
@@ -304,6 +314,7 @@
                         <div
                             class="editor-card"
                             [class.has-inline]="jsonSectionExpanded()"
+                            [attr.data-tour]="tourAnchors.jsonEditor"
                         >
                             <div class="editor-card-header">
                                 <div class="editor-card-title">
@@ -377,6 +388,7 @@
                                     <app-json-editor
                                         [showHeader]="false"
                                         [editorOptions]="jsonEditorOptions()"
+                                        [followsEditorPreferences]="true"
                                         [fullHeight]="true"
                                         [jsonSchema]="toolVariablesSchema"
                                         [extraValidate]="objectDefaultMarkers"
@@ -406,6 +418,7 @@
                 <section
                     class="editor-pane"
                     aria-label="Editor"
+                    [attr.data-tour]="activeEditor() === ActiveEditor.Python ? tourAnchors.pythonEditor : null"
                 >
                     <div class="editor-pane-header">
                         <span class="editor-pane-title">
@@ -479,6 +492,7 @@
                             <app-json-editor
                                 [showHeader]="false"
                                 [editorOptions]="jsonEditorOptions()"
+                                [followsEditorPreferences]="true"
                                 [jsonData]="form.controls.variablesJson.value"
                                 [fullHeight]="true"
                                 [jsonSchema]="toolVariablesSchema"

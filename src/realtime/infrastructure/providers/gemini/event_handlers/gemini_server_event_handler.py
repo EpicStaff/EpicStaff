@@ -5,6 +5,8 @@ import json
 import uuid
 
 from core import config
+from domain.models.realtime_usage import RealtimeUsage
+from google.genai import types
 from loguru import logger
 
 from infrastructure.persistence.database import save_realtime_session_item_to_db
@@ -32,6 +34,40 @@ def _carries_only_audio(response) -> bool:
         and part.inline_data.data
         and (part.inline_data.mime_type or "").startswith("audio/")
         for part in content.model_turn.parts
+    )
+
+
+def _audio_tokens(details: list[types.ModalityTokenCount] | None) -> int:
+    return sum(
+        detail.token_count or 0
+        for detail in details or []
+        if detail.modality == types.MediaModality.AUDIO
+    )
+
+
+def _turn_usage(usage: types.UsageMetadata) -> RealtimeUsage:
+    """Split Gemini's usage metadata into text, audio and cached token counts.
+
+    `prompt_token_count` includes the cached tokens. Tokens of any modality other than
+    audio, tool-use prompt tokens and thinking tokens are counted as text.
+    """
+    audio_input = _audio_tokens(usage.prompt_tokens_details)
+    text_input = (
+        (usage.prompt_token_count or 0) + (usage.tool_use_prompt_token_count or 0) - audio_input
+    )
+    cached = usage.cached_content_token_count or 0
+    cached_audio = _audio_tokens(usage.cache_tokens_details)
+    cached_text = cached - cached_audio
+    audio_output = _audio_tokens(usage.response_tokens_details)
+    return RealtimeUsage(
+        text_input_tokens=text_input - cached_text,
+        audio_input_tokens=audio_input - cached_audio,
+        cached_text_input_tokens=cached_text,
+        cached_audio_input_tokens=cached_audio,
+        text_output_tokens=(usage.response_token_count or 0)
+        + (usage.thoughts_token_count or 0)
+        - audio_output,
+        audio_output_tokens=audio_output,
     )
 
 
@@ -157,6 +193,10 @@ class GeminiServerEventHandler:
                     org_id=self.client.org_id,
                     user_id=self.client.user_id,
                 )
+
+            # Last: reporting usage can end the call once the message is recorded.
+            if response.usage_metadata is not None:
+                await self.client.report_usage(_turn_usage(response.usage_metadata))
         except Exception as e:
             logger.exception(f"Gemini server event handler error: {e}")
 

@@ -24,7 +24,7 @@ tables/graph_versioning/services.py `GraphVersioningService`):
 import json
 import pytest
 
-from helpers.api import ApiClient, assert_error, page_results
+from helpers.api import ApiClient, assert_error, assert_field_error, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.flow_edits import get_graph, node_numbers, python_node_item, python_nodes_by_name, save_flow
 from helpers.flows import (
@@ -105,8 +105,8 @@ def test_a_version_is_created_listed_read_and_renamed(
 
 
 def test_a_version_needs_a_name_and_a_flow(user_client: ApiClient, flow: CreatedFlow) -> None:
-    assert_error(user_client.post(VERSIONS, json={"graph_id": flow.graph_id}, expect=None), 400, "invalid")
-    assert_error(user_client.post(VERSIONS, json={"name": "no flow"}, expect=None), 400, "invalid")
+    assert_field_error(user_client.post(VERSIONS, json={"graph_id": flow.graph_id}, expect=None), 400, "name", "required")
+    assert_field_error(user_client.post(VERSIONS, json={"name": "no flow"}, expect=None), 400, "graph_id", "required")
     assert versions_of(user_client, flow.graph_id) == []
 
 
@@ -242,8 +242,8 @@ def test_restore_from_a_stale_save_version_is_refused_and_changes_nothing(
     ).json()
 
     stale = restore(user_client, version, flow.saved["save_version"], backup=True, expect=None)
-    envelope = assert_error(stale, 409, CONFLICT_CODE)
-    assert f"current_version: {edited['save_version']}" in envelope["message"]
+    error = assert_error(stale, 409, CONFLICT_CODE)
+    assert error["context"]["current_version"] == edited["save_version"]
     unchanged = get_graph(user_client, graph_id)
     assert unchanged["save_version"] == edited["save_version"]
     assert set(python_nodes_by_name(unchanged)) == {PYTHON_NODE_NAME, "added_later"}
@@ -251,7 +251,7 @@ def test_restore_from_a_stale_save_version_is_refused_and_changes_nothing(
     assert [row["id"] for row in versions_of(user_client, graph_id)] == [version["id"]]
 
     missing = user_client.post(f"{VERSIONS}{version['id']}/restore/", json={}, expect=None)
-    assert_error(missing, 400, "invalid")
+    assert_field_error(missing, 400, "save_version", "required")
 
 
 # Create a flow from a version

@@ -38,17 +38,19 @@ class CatalogRepository:
         """Return the repository of the committed `catalog.json`, loaded once per process."""
         return cls(Catalog.from_json(_CATALOG_PATH.read_text()))
 
-    def providers(self, kind: ModelKind) -> list[ProviderSpec]:
+    def providers(self, kind: ModelKind, include_deprecated: bool = False) -> list[ProviderSpec]:
         """Return the providers a user can pick for `kind`, recommended first, then by label.
 
         A provider is offered when it runs `kind` and has a model of that kind to offer,
-        or takes custom model names.
+        or takes custom model names. A model past its deprecation date counts only with
+        `include_deprecated`.
         """
+        models = self._all_models if include_deprecated else self._offered_models
         offered = [
             provider
             for provider in self._catalog.providers.values()
             if kind in provider.kinds
-            and (provider.custom_models or any(self._offered_models(kind, provider.name)))
+            and (provider.custom_models or any(models(kind, provider.name)))
         ]
         return sorted(
             offered, key=lambda provider: (not provider.recommended, provider.label.casefold())

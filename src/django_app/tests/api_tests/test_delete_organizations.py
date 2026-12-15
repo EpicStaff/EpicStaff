@@ -111,9 +111,8 @@ def test_the_preview_matches_what_the_delete_does(superadmin, doomed_org, surviv
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("query", ["", "?dry_run=maybe"], ids=["no-flag", "unrecognised-value"])
+@pytest.mark.parametrize("query", ["", "?dry_run=false"], ids=["no-flag", "explicit-false"])
 def test_delete_removes_the_org_and_its_content_and_nothing_else(superadmin, doomed_org, surviving_org, query):
-    """Only dry_run=true/1 previews; anything else is a real delete."""
     keeper = Graph.objects.create(name="keeper", org=surviving_org)
 
     response = as_user(superadmin).delete(url(doomed_org.pk) + query, data=phrase_body(doomed_org), format="json")

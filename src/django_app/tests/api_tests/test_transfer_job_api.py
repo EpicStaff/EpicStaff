@@ -18,6 +18,7 @@ from tables.models.knowledge_models import SourceCollection
 from tables.services.transfer_jobs import job_service
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.views import transfer_job_views
+from tests.helpers import streamed_body
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
 
@@ -310,7 +311,7 @@ def test_a_completed_export_downloads_as_a_zip_stream(client_in, exporter, acme,
     assert response.streaming
     assert response["Content-Type"] == "application/zip"
     assert 'filename="flow_support.zip"' in response["Content-Disposition"]
-    assert b"".join(response.streaming_content) == archive
+    assert streamed_body(response) == archive
 
 
 @pytest.mark.parametrize(
@@ -426,7 +427,7 @@ def test_a_ticket_downloads_once_without_any_credentials(
     second = api_client.get(url)
 
     assert first.status_code == 200
-    assert b"".join(first.streaming_content) == b"zip bytes"
+    assert streamed_body(first) == b"zip bytes"
     assert second.status_code == 404
 
 

@@ -33,6 +33,20 @@
     @include editor-header.editor-header();
 
     .left-section {
+        // A host's title with its hint under it (`headerTitle`, `headerHint`).
+        .editor-title__text {
+            display: inline-flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .editor-hint {
+            font-size: var(--text-body-small-size);
+            font-weight: var(--text-body-small-weight);
+            line-height: var(--text-body-small-line-height);
+            color: var(--color-text-secondary);
+        }
+
         .python-icon {
             margin-right: 0.5rem;
             color: var(--gold-475);

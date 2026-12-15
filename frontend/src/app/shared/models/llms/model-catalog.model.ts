@@ -10,6 +10,8 @@ export interface CatalogProvider {
     recommended: boolean;
     /** A model name the catalog does not know may be typed for this provider. */
     custom_models: boolean;
+    /** The provider takes custom models and the organization allows them. */
+    custom_models_allowed: boolean;
     /** The name of the config's main secret field, e.g. "Private key" where the secret is a PEM key. */
     main_secret_label: string;
     /** What the main secret field's secret must hold. */
@@ -60,6 +62,8 @@ export interface CatalogConfigFields {
     needs_review: boolean;
     /** Read-only: why `needs_review` is set. */
     review_reasons: string[];
+    /** Read-only: the organization's allowed models include this config's model. A config without a model is allowed. */
+    model_allowed: boolean;
 }
 
 /**

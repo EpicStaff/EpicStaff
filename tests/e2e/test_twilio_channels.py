@@ -108,15 +108,17 @@ def test_channel_cannot_point_at_another_organizations_agent(
     response = superadmin_client.post(
         CHANNELS, json=channel_body(realtime_agent_definition=foreign_agent["agent_definition"]), expect=None
     )
-    assert_field_refused(response, "realtime_agent_definition")
+    assert_field_refused(response, "realtime_agent_definition", "does_not_exist")
 
 
 @pytest.mark.parametrize(
-    "body", [{"name": ""}, {"name": "n" * 251}, {"channel_type": "carrier-pigeon"}], ids=["blank", "too-long", "type"]
+    ("body", "code"),
+    [({"name": ""}, "blank"), ({"name": "n" * 251}, "max_length"), ({"channel_type": "carrier-pigeon"}, "invalid_choice")],
+    ids=["blank", "too-long", "type"],
 )
-def test_channel_fields_are_validated(superadmin_client: ApiClient, body: dict) -> None:
+def test_channel_fields_are_validated(superadmin_client: ApiClient, body: dict, code: str) -> None:
     refused = superadmin_client.post(CHANNELS, json={**channel_body(), **body}, expect=None)
-    assert_field_refused(refused, next(iter(body)))
+    assert_field_refused(refused, next(iter(body)), code)
 
 
 def test_deleted_channel_is_gone(superadmin_client: ApiClient, channel: dict) -> None:
@@ -195,7 +197,7 @@ def test_twilio_settings_need_channel_account_and_token(
 ) -> None:
     body = twilio_body(channel["id"], token_secret_id)
     del body[missing]
-    assert_field_refused(superadmin_client.post(TWILIO_CHANNELS, json=body, expect=None), missing)
+    assert_field_refused(superadmin_client.post(TWILIO_CHANNELS, json=body, expect=None), missing, "required")
 
 
 def test_twilio_token_must_be_a_secret_of_the_organization(
@@ -203,14 +205,14 @@ def test_twilio_token_must_be_a_secret_of_the_organization(
 ) -> None:
     for secret_id in (other_org_token_secret_id, 2_000_000_000):
         response = superadmin_client.post(TWILIO_CHANNELS, json=twilio_body(channel["id"], secret_id), expect=None)
-        assert_field_refused(response, "auth_token_secret_id")
+        assert_field_refused(response, "auth_token_secret_id", "does_not_exist")
 
 
 def test_phone_number_must_be_e164(superadmin_client: ApiClient, channel: dict, token_secret_id: int) -> None:
     response = superadmin_client.post(
         TWILIO_CHANNELS, json=twilio_body(channel["id"], token_secret_id, phone_number="555-1234"), expect=None
     )
-    assert_field_refused(response, "phone_number")
+    assert_field_refused(response, "phone_number", "invalid")
     assert_error(superadmin_client.get(f"{TWILIO_CHANNELS}{channel['id']}/", expect=None), 404, "not_found")
 
 
@@ -218,7 +220,7 @@ def test_phone_number_is_refused_for_a_malformed_account_sid_before_twilio_is_as
     superadmin_client: ApiClient, channel: dict, token_secret_id: int
 ) -> None:
     body = twilio_body(channel["id"], token_secret_id, phone_number=PHONE_NUMBER, account_sid="not-a-twilio-sid")
-    assert_field_refused(superadmin_client.post(TWILIO_CHANNELS, json=body, expect=None), "account_sid")
+    assert_field_refused(superadmin_client.post(TWILIO_CHANNELS, json=body, expect=None), "account_sid", "invalid")
     assert_error(superadmin_client.get(f"{TWILIO_CHANNELS}{channel['id']}/", expect=None), 404, "not_found")
 
 

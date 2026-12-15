@@ -26,6 +26,7 @@ import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
+import { ButtonComponent } from '../buttons/button/button.component';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 
 /**
@@ -93,6 +94,7 @@ let nextSelectId = 0;
         AppSvgIconComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
+        ButtonComponent,
     ],
     templateUrl: './select.component.html',
     styleUrls: ['./select.component.scss'],
@@ -170,10 +172,26 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
      */
     ariaLabelledby = input<string | null>(null);
     /**
+     * `data-tour` anchor placed on the trigger button itself. Use when a tour's `clicksTarget` must programmatically
+     * open the dropdown — `target.click()` runs on the anchor, and the trigger button carries the `(click)="toggle()"`
+     * handler.
+     */
+    triggerDataAnchor = input<string | null>(null);
+    /**
      * Stable `data-tour` anchor for the dropdown panel. The panel renders in a CDK overlay outside this host, so an
      * attribute on the host cannot reach it.
      */
     dropdownDataAnchor = input<string | null>(null);
+    /**
+     * The text of a button under the open list that empties the value (writes and emits `null`), for a picker whose
+     * empty value is not an option of its own. Disabled while nothing is picked. `null` (the default): no button.
+     */
+    clearLabel = input<string | null>(null);
+    /**
+     * Per-option `data-tour` anchor, returned per item. A tour can spotlight one specific option inside the open
+     * dropdown panel, so the shield punches a hole over just that option while covering the others.
+     */
+    optionDataAnchorFor = input<((item: SelectItem) => string | null) | null>(null);
 
     changed = output<unknown>();
     opened = output<void>();
@@ -234,6 +252,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     });
     private controlDisabled = signal(false);
     isDisabled = computed(() => this.controlDisabled() || this.locked());
+    protected readonly hasValue = computed(() => this.selectedValue() !== null && this.selectedValue() !== undefined);
 
     selectedItem = computed(() => {
         const value = this.selectedValue();
@@ -330,7 +349,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
             positionStrategy,
             scrollStrategy: this.overlay.scrollStrategies.reposition(),
             hasBackdrop: true,
-            backdropClass: 'transparent-backdrop',
+            backdropClass: 'cdk-overlay-transparent-backdrop',
             panelClass: this.panelClass() || undefined,
             minWidth: triggerWidth,
             maxWidth: Math.max(triggerWidth, minWidth),
@@ -380,6 +399,18 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
         this.selectedValue.set(item.value);
         this.changed.emit(item.value);
         this.close();
+    }
+
+    /** Empties the value, as the `clearLabel` button under the list does. */
+    protected clear(): void {
+        if (this.isDisabled() || this.readonly() || !this.hasValue()) return;
+        this.onChange(null);
+        this.onTouched();
+        this.selectedValue.set(null);
+        this.changed.emit(null);
+        this.close();
+        // The panel and the button in it are gone; the focus goes back to the trigger it opened from.
+        this.triggerBtn?.nativeElement.focus();
     }
 
     protected commitCustomValue() {

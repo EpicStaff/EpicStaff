@@ -1,4 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, NgZone, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { ConfirmationDialogService } from '@shared/components';
@@ -8,6 +9,7 @@ import { map, of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { GraphVersionDto } from '../../models/graph.model';
 import { CreateGraphWarningsService } from '../../services/create-graph-warnings.service';
 import { FlowsApiService } from '../../services/flows-api.service';
@@ -17,6 +19,15 @@ const VERSIONS: GraphVersionDto[] = [
     { id: 1, graph_id: 7, name: 'First', description: '', created_at: '2026-09-01T10:00:00Z' },
     { id: 2, graph_id: 7, name: 'Second', description: 'Second description', created_at: '2026-09-02T10:00:00Z' },
 ];
+
+/** The flow editor hosts the panel inside an OnPush view; this stands in for it. */
+@Component({
+    selector: 'app-on-push-panel-host',
+    imports: [VersionHistoryPanelComponent],
+    changeDetection: ChangeDetectionStrategy.OnPush,
+    template: '<app-version-history-panel [graphId]="7" />',
+})
+class OnPushPanelHostComponent {}
 
 function deletedResponse(ids: number[]): BulkDeleteResponse {
     return {
@@ -99,6 +110,7 @@ describe('VersionHistoryPanelComponent', () => {
                     useValue: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } as unknown as ToastService,
                 },
                 { provide: Router, useValue: { navigate } as unknown as Router },
+                { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(14) } },
                 {
                     provide: CreateGraphWarningsService,
                     useValue: { setPending: vi.fn() } as unknown as CreateGraphWarningsService,
@@ -265,5 +277,89 @@ describe('VersionHistoryPanelComponent', () => {
         fixture.detectChanges();
 
         expect(cardNames()).toEqual(['Second']);
+    });
+
+    describe('inside an OnPush parent, as in the flow editor', () => {
+        let hostFixture: ComponentFixture<OnPushPanelHostComponent>;
+
+        function hostCards(): HTMLElement[] {
+            return Array.from(hostFixture.nativeElement.querySelectorAll('.version-card'));
+        }
+
+        /** A response arrives the way HttpClient delivers it in the app: inside the Angular zone. */
+        function respond<T>(response: Subject<T>, value: T): void {
+            TestBed.inject(NgZone).run(() => {
+                response.next(value);
+                response.complete();
+            });
+        }
+
+        /** What the app does after an async event: let change detection run from the root, marking nothing. */
+        async function settle(): Promise<void> {
+            await hostFixture.whenStable();
+            hostFixture.detectChanges();
+        }
+
+        it('shows the versions once the request answers, not the loading text', async () => {
+            const versionsResponse = new Subject<GraphVersionDto[]>();
+            getGraphVersions.mockReturnValue(versionsResponse);
+            hostFixture = TestBed.createComponent(OnPushPanelHostComponent);
+            await settle();
+            expect(hostFixture.nativeElement.textContent).toContain('Loading versions...');
+
+            respond(versionsResponse, VERSIONS);
+            await settle();
+
+            expect(hostFixture.nativeElement.textContent).not.toContain('Loading versions...');
+            expect(hostCards().map((card) => card.querySelector('.version-name')?.textContent?.trim())).toEqual([
+                'First',
+                'Second',
+            ]);
+        });
+
+        it('shows the new name on the card once the rename is saved', async () => {
+            const renameResponse = new Subject<GraphVersionDto>();
+            updateGraphVersion.mockReturnValue(renameResponse);
+            hostFixture = TestBed.createComponent(OnPushPanelHostComponent);
+            await settle();
+
+            hostCards()[0]
+                .querySelector('.version-name')!
+                .dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }));
+            await settle();
+            const input = hostCards()[0].querySelector<HTMLInputElement>('.version-edit-input')!;
+            input.value = 'Renamed';
+            input.dispatchEvent(new Event('input'));
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            await settle();
+
+            respond(renameResponse, { ...VERSIONS[0], name: 'Renamed' });
+            await settle();
+
+            expect(hostCards()[0].querySelector('.version-edit-input')).toBeNull();
+            expect(hostCards()[0].querySelector('.version-name')?.textContent?.trim()).toBe('Renamed');
+        });
+
+        it('removes the card once a delete from its menu goes through', async () => {
+            const deleteResponse = new Subject<BulkDeleteResponse>();
+            bulkDeleteGraphVersions.mockReturnValue(deleteResponse);
+            hostFixture = TestBed.createComponent(OnPushPanelHostComponent);
+            await settle();
+
+            hostCards()[1].querySelector<HTMLButtonElement>('.version-menu button')!.click();
+            await settle();
+            const deleteItem = Array.from(
+                document.querySelectorAll<HTMLButtonElement>('.action-dropdown-panel__item')
+            ).find((button) => button.textContent?.trim() === 'Delete');
+            deleteItem!.click();
+            await settle();
+
+            respond(deleteResponse, deletedResponse([2]));
+            await settle();
+
+            expect(hostCards().map((card) => card.querySelector('.version-name')?.textContent?.trim())).toEqual([
+                'First',
+            ]);
+        });
     });
 });

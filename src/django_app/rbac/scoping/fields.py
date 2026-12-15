@@ -237,19 +237,23 @@ class OrgScopedUniqueTogetherValidator:
             validators = [OrgScopedUniqueTogetherValidator(
                 queryset=PythonCodeToolConfig.objects.all(),
                 fields=["tool", "name"],
+                error_field="name",
                 message="A config with this name already exists for this tool.",
             )]
 
     ``fields`` are serializer field names (their model ``source`` is used for the
-    lookup). Skipped when the request/active org or the full field set is absent.
+    lookup). ``error_field`` is the field the error is raised on, so a form can show
+    it there: the one whose value the user chooses. Skipped when the request/active
+    org or the full field set is absent.
     """
 
     message = "The fields must make a unique set."
     requires_context = True
 
-    def __init__(self, queryset, fields, message=None):
+    def __init__(self, queryset, fields, *, error_field, message=None):
         self.queryset = queryset
         self.fields = list(fields)
+        self.error_field = error_field
         self.message = message or self.message
 
     def __call__(self, attrs, serializer):
@@ -272,4 +276,4 @@ class OrgScopedUniqueTogetherValidator:
         if instance is not None:
             queryset = queryset.exclude(pk=instance.pk)
         if queryset.exists():
-            raise serializers.ValidationError(self.message, code="unique")
+            raise serializers.ValidationError({self.error_field: [self.message]}, code="unique")

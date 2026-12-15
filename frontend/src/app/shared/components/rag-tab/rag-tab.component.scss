@@ -58,8 +58,8 @@
     background: var(--color-input-background);
     font-size: 0.875rem;
 
-    &--error {
-        color: var(--color-ks-status-failed);
+    &--warning {
+        color: var(--color-warning);
     }
 
     &__spinner {

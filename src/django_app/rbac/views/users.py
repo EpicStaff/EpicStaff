@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from tables.models.user import User
+from utils.dry_run import DryRunQuerySerializer
 
 from rbac.access.gates import IsSuperadmin
 from rbac.governance.users import UserManagementService
@@ -141,7 +142,9 @@ class UserAdminViewSet(CrossOrgAdminViewSet):
     @extend_schema(**USERS_DESTROY_DELETE)
     def destroy(self, request, pk=None):
         """Permanently delete a user account, or preview the deletion."""
-        if self._is_truthy(request.query_params.get("dry_run")):
+        query = DryRunQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        if query.validated_data["dry_run"]:
             report = self._service.preview_delete(actor=request.user, target_user_id=int(pk))
         else:
             report = self._service.delete_user(
@@ -152,7 +155,3 @@ class UserAdminViewSet(CrossOrgAdminViewSet):
                 ),
             )
         return Response(UserDeleteReportSerializer(dataclasses.asdict(report)).data)
-
-    @staticmethod
-    def _is_truthy(raw):
-        return str(raw).strip().lower() in ("true", "1") if raw is not None else False

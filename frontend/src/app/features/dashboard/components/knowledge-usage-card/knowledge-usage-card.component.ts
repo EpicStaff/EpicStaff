@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { formatCostUsd, formatTokens } from '@shared/utils';
 
-import { DASHBOARD_RAG_TYPES, knowledgeTokens } from '../../constants/dashboard-rag-types';
+import { DASHBOARD_RAG_TYPES, llmTokens } from '../../constants/dashboard-rag-types';
 import { DashboardKnowledgeUsage } from '../../models/dashboard-report.model';
 
 @Component({
@@ -14,7 +14,7 @@ export class KnowledgeUsageCardComponent {
     readonly usage = input.required<DashboardKnowledgeUsage[]>();
 
     protected readonly ragTypes = DASHBOARD_RAG_TYPES;
-    protected readonly knowledgeTokens = knowledgeTokens;
+    protected readonly llmTokens = llmTokens;
     protected readonly formatTokens = formatTokens;
     protected readonly formatCost = (cost: string) => formatCostUsd(Number(cost));
 }

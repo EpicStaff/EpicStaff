@@ -10,11 +10,12 @@ from httpx import ASGITransport, AsyncClient
 from app.controllers.export_routes import build_export_router
 from app.core import settings
 from app.domains.sessions.domain import SESSIONS
+from app.domains.user_actions.domain import USER_ACTIONS
 from app.main import register_exception_handlers
 from app.services.export_job_service import ExportJobService
 from src.shared.audit.export_jobs import JOB_KEY_PREFIX
-from src.shared.models import SessionAuditEvent
-from tests._auth import auth
+from src.shared.models import SessionAuditEvent, UserAction, UserActionEvent
+from tests._auth import ORG_CREATED_AT, auth
 from tests._fakes import InMemoryFakeRepository
 
 pytestmark = pytest.mark.asyncio
@@ -121,6 +122,35 @@ async def test_another_callers_job_looks_like_it_does_not_exist(service, method,
     assert (service.export_dir / f"{job_id}.json").exists()
 
 
+@pytest.mark.parametrize(
+    "created_at",
+    [ORG_CREATED_AT - 1, "not-a-number"],
+    ids=["created-before-the-organization", "non-numeric-creation-time"],
+)
+async def test_job_of_a_deleted_organization_with_the_same_id_looks_like_it_does_not_exist(
+    service, created_at
+):
+    """Same user id and org id as the caller, but the job is older than the caller's
+    organization: it belongs to a deleted organization the id was reused from."""
+    completed_job_id = await service.export()
+    await service.jobs.create_job(
+        domain=SESSIONS.name, job_id="job-pending", org_id=7, user_id=42,
+        ttl_seconds=3600, format="json",
+    )
+    for job_id in (completed_job_id, "job-pending"):
+        await service.redis_client.hset(f"{JOB_KEY_PREFIX}{job_id}", "created_at", created_at)
+
+    download = await service.download(completed_job_id)
+    status = await service.download("job-pending")
+    deletion = await service.client.delete(f"{EXPORT_PATH}/{completed_job_id}")
+    listing = await service.client.get(EXPORT_PATH)
+
+    assert (download.status_code, status.status_code, deletion.status_code) == (404, 404, 404)
+    assert (service.export_dir / f"{completed_job_id}.json").exists()
+    assert listing.status_code == 200
+    assert listing.json() == []
+
+
 async def test_unknown_job_is_404(service):
     response = await service.download("does-not-exist")
 
@@ -185,6 +215,58 @@ async def test_conflicting_filters_and_query_is_rejected(service):
     )
 
     assert response.status_code == 422
+
+
+async def test_export_writes_dates_in_the_requested_time_zone(service):
+    service.store([_event(event_time=datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc))])
+
+    job_id = await service.export({"time_zone": "Europe/Kiev"})
+    [row] = json.loads((await service.download(job_id)).content)
+
+    assert row["event_time"] == "2026-07-01T15:00:00+03:00"
+
+
+@pytest.mark.parametrize("time_zone", ["Mars/Base", "europe/kyiv", "../../etc/passwd"])
+async def test_export_rejects_unknown_time_zone(service, time_zone):
+    response = await service.client.post(
+        EXPORT_PATH, json={"format": "csv", "time_zone": time_zone}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["type"] == "client_error"
+    assert [error["attr"] for error in response.json()["errors"]] == ["time_zone"]
+    assert (await service.client.get(EXPORT_PATH)).json() == []
+
+
+async def test_user_actions_export_writes_dates_in_the_requested_time_zone(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "AUDITOR_EXPORT_DATA_DIR", str(tmp_path))
+    app = FastAPI()
+    app.include_router(build_export_router(USER_ACTIONS))
+    action = UserActionEvent(
+        id="ua-1",
+        org_id=7,
+        event_time=datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc),
+        actor_user_id=42,
+        actor_email="user@example.com",
+        action=UserAction.CREATED,
+    )
+    app.state.repositories = {USER_ACTIONS.name: InMemoryFakeRepository([action])}
+    redis_client = FakeAsyncRedis(decode_responses=True)
+    app.state.export_job_service = ExportJobService(redis_client)
+    export_path = f"/api/audit/{USER_ACTIONS.name}/export"
+    headers = auth(AUDIT=None, USER_AUDIT=["export"])
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test", headers=headers
+    ) as client:
+        # Europe/Kiev, the zone's old name, is still accepted on this domain's request model.
+        started = await client.post(export_path, json={"format": "json", "time_zone": "Europe/Kiev"})
+        download = await client.get(f"{export_path}/{started.json()['job_id']}")
+    await redis_client.aclose()
+
+    assert download.status_code == 200
+    [row] = json.loads(download.content)
+    assert row["event_time"] == "2026-07-01T15:00:00+03:00"
 
 
 async def test_job_list_shows_only_the_callers_jobs_and_no_internals(service):

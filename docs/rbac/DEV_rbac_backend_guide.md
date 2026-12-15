@@ -118,6 +118,11 @@ class Permission(IntFlag):
 | `flows` | Start and stop runs; write trigger nodes (§5.3) | `get_runnable_graph`, `get_accessible_session`, `trigger_node_access` |
 | `chats` | Operator support work: claim, release, reply, test conversation | the chat service, through the effective-permissions endpoint |
 
+On `files` and `knowledge_sources`, `EXPORT` gates download and the bulk ZIP (storage
+`download-zip`; several `document_ids` on knowledge `download`). Single-file preview, and the
+knowledge `content` text, return the same data inline and need only `READ`, by design: a role
+that can read a file can view it.
+
 ### 2.2 Built-in roles (declared in `rbac/access/builtin_roles.json`)
 
 The four built-in roles — name, description and every permission they hold — are declared in

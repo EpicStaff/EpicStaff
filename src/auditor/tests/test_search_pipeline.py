@@ -2,11 +2,15 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.domains.base import BaseScopeArgs
 from app.domains.sessions.domain import SESSIONS
 from app.domains.sessions.schemas import SessionSearchRequest
 from app.services.search_pipeline import SearchPipeline
 from src.shared.models import SessionAuditEvent
+from tests._auth import DEFAULT_CLAIMS
 from tests._fakes import InMemoryFakeRepository
+
+SCOPE = BaseScopeArgs.from_claims(DEFAULT_CLAIMS)
 
 
 def _make_event(id_: str) -> SessionAuditEvent:
@@ -42,7 +46,7 @@ async def test_scan_all_does_not_stop_on_an_empty_page_with_a_follow_up_cursor()
     )
 
     collected = []
-    async for page in pipeline.scan(repository, None, None, org_id=7, retention_days=0):
+    async for page in pipeline.scan(repository, None, None, scope=SCOPE):
         collected.extend(page)
 
     assert [e.id for e in collected] == ["e1", "e2", "e3"]
@@ -99,8 +103,7 @@ async def test_match_scope_expansion_flags_only_the_rows_the_filter_matched(body
         InMemoryFakeRepository(_tree_events()),
         request.resolve_filter_node(),
         request.match_scope,
-        org_id=7,
-        retention_days=0,
+        scope=SCOPE,
         cursor=None,
         size=request.size,
     )

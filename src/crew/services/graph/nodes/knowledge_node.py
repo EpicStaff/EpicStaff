@@ -93,6 +93,7 @@ class KnowledgeNode(BaseNode):
         llm_main_secret_argument: str = "api_key",
         custom_session_message_writer: CustomSessionMessageWriter | None = None,
         continue_on_search_error: bool = False,
+        org_id: int | None = None,
     ):
         super().__init__(
             session_id=session_id,
@@ -118,6 +119,7 @@ class KnowledgeNode(BaseNode):
         self.embedder_main_secret_argument = embedder_main_secret_argument
         self.llm_main_secret_argument = llm_main_secret_argument
         self.continue_on_search_error = continue_on_search_error
+        self.org_id = org_id
 
     def _build_query(self, input_: Any) -> str:
         """Interpolate mapped variables into the template (`{name}`, `{name[key]}`).
@@ -184,7 +186,10 @@ class KnowledgeNode(BaseNode):
                 session_id=self.session_id,
                 node_name=self.node_name,
                 execution_order=execution_order,
+                org_id=self.org_id,
             )
+        # SpendLimitReached is none of these: it stops the session, even when
+        # `continue_on_search_error` is set.
         except (ClientError, TimeoutError, RuntimeError, ValueError) as error:
             # The switch skips only a knowledge service that is unreachable, timed out,
             # failing (5xx), busy (408, 429) or whose RAG is not ready yet (409). Any other

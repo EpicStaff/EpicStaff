@@ -17,6 +17,7 @@ from tables.services.code_run_targets import CODE_RUN_TARGETS
 from tables.services.delete_services.usage import SkipReason
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.validators.trigger_payload_validator import validate_trigger_payload
+from utils.dry_run import DryRunQuerySerializer
 
 
 class ToolUsageSerializer(serializers.Serializer):
@@ -211,7 +212,7 @@ class ProcessRagIndexingEstimateSerializer(ProcessRagIndexingSerializer):
         return attrs
 
 
-class BulkDeleteQuerySerializer(serializers.Serializer):
+class BulkDeleteQuerySerializer(DryRunQuerySerializer):
     dry_run = serializers.BooleanField(
         default=False,
         help_text=(
@@ -222,14 +223,6 @@ class BulkDeleteQuerySerializer(serializers.Serializer):
             "repeated `dry_run` is rejected with 400 too."
         ),
     )
-
-    def to_internal_value(self, data):
-        # A QueryDict reads a blank `?dry_run` as absent and a repeated one as its
-        # last value; either would turn the caller's preview into a real delete.
-        values = data.getlist("dry_run")
-        if len(values) > 1 or values == [""]:
-            raise serializers.ValidationError({"dry_run": ["Pass dry_run once, as true or false."]})
-        return super().to_internal_value(data)
 
 
 class BulkDeleteRequestSerializer(serializers.Serializer):

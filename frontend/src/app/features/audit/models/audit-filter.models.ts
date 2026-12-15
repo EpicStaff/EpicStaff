@@ -156,7 +156,7 @@ export const EMPTY_AUDIT_FILTER: AuditFilterState = {
 };
 
 // Shared, so an unset catalog field hands the Builder the same empty value on every change detection.
-const EMPTY_SELECTION: AuditValuesFilter = { op: 'in', values: [] };
+export const EMPTY_SELECTION: AuditValuesFilter = { op: 'in', values: [] };
 const EMPTY_TEXT_CONDITIONS = new Map<AuditFilterOp, AuditConditionGroup[]>();
 
 export function catalogSelection(state: AuditFilterState, field: string): AuditValuesFilter {

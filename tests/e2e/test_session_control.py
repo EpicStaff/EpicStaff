@@ -16,15 +16,15 @@ finishes: its session has no `finish` message for it and no `graph_end`.
 
 Error. A Python node that raises ends the session with `error`. The sandbox returns only the
 exception's text (`str(error)`, no traceback) as the node's stderr, and that text is the node's
-own, user-facing error message. The session's `status_data.error`, in contrast, is a fixed
-sentence plus a random reference that ties it to crew's log line (shared/public_error.py): the
-raw error text never reaches the session's status.
+error card (`message_data.error`, code `python_code_failed`): the code's own failure, shown as
+written. The session's `status_data` gets no `error` of its own for a failure the node's card
+already reports (crew adds the fixed `flow_failed` fact only for a failure outside any node), so
+the error text is not repeated in the session's status.
 
 The sleeping node keeps its sandbox slot until its sleep ends, even after the session is over;
 the sleep is short enough not to hold up later tests.
 """
 
-import re
 import time
 
 import pytest
@@ -55,7 +55,6 @@ MESSAGES_TIMEOUT_SECONDS = 30
 SLEEP_CODE = "import time\n\n\ndef main(seconds):\n    time.sleep(seconds)\n    return {'slept': seconds}\n"
 RAISING_MESSAGE = "e2e deliberate failure"
 RAISING_CODE = f"def main():\n    raise ValueError({RAISING_MESSAGE!r})\n"
-PUBLIC_SESSION_ERROR = re.compile(r"Session execution failed \(reference: [0-9a-f]{12}\)")
 NODE_NAME = "e2e_control"
 
 
@@ -157,10 +156,9 @@ def test_a_raising_node_ends_the_session_with_a_sanitized_error(user_client: Api
     status = wait_for_session_status(user_client, session_id, STATUS_TIMEOUT_SECONDS)
     assert status == "error", session_diagnostics(user_client, session_id)
 
-    # The session carries the fixed sentence and a reference, never the exception text.
+    # The node's card reports the failure: the session's status adds no error of its own.
     session = user_client.get(f"/api/sessions/{session_id}/").json()
-    error = session["status_data"]["error"]
-    assert PUBLIC_SESSION_ERROR.fullmatch(error), error
+    assert "error" not in session["status_data"], session["status_data"]
     assert RAISING_MESSAGE not in str(session["status_data"])
     assert "Traceback" not in str(session["status_data"])
     assert session["finished_at"] is not None
@@ -174,6 +172,8 @@ def test_a_raising_node_ends_the_session_with_a_sanitized_error(user_client: Api
     assert RAISING_MESSAGE in execution["stderr"]
     assert "Traceback" not in execution["stderr"]
     [error_message] = messages_of_type(messages, "error", node_name)
-    assert RAISING_MESSAGE in error_message["message_data"]["details"]
-    assert "Traceback" not in error_message["message_data"]["details"]
+    card = error_message["message_data"]["error"]
+    assert card["code"] == "python_code_failed", card
+    assert RAISING_MESSAGE in card["detail"]
+    assert "Traceback" not in card["detail"]
     assert_node_never_finished(flow, messages)

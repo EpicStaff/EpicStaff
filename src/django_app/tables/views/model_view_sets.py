@@ -91,6 +91,7 @@ from tables.filters import (
     WebhookTriggerFilter,
 )
 from tables.graph_collab.notifications import GraphEditNotifier
+from tables.graph_versioning.recreate_access import assert_user_may_create_flow_from
 from tables.graph_versioning.serializers import (
     GraphVersionCreateSerializer,
     GraphVersionPreviewResponseSerializer,
@@ -395,7 +396,11 @@ from tables.views.mixins import (
     ToolUsageActionsMixin,
     TriggerNodeUsePermissionMixin,
 )
-from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
+from tables.views.recycle_bin_mixins import (
+    RECYCLE_BIN_ACTION_MAP,
+    RecycleBinActionsMixin,
+    RecycleBinDestroyMixin,
+)
 from tables.views.secret_use import (
     SecretUseCheckedViewSetMixin,
 )
@@ -1115,7 +1120,14 @@ class GraphLightViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
     ),
     bulk_delete=extend_schema(**GRAPH_VERSION_BULK_DELETE_POST),
 )
-class GraphVersionViewSet(OrgScopedChildViewSetMixin, BulkDeleteActionMixin, viewsets.ModelViewSet):
+class GraphVersionViewSet(
+    OrgScopedChildViewSetMixin,
+    BulkDeleteActionMixin,
+    # A DELETE records who binned the version. The bin's own actions are on
+    # FlowVersionRecycleBinViewSet: `restore` here rolls the flow back to the version.
+    RecycleBinDestroyMixin,
+    viewsets.ModelViewSet,
+):
     # Names the served model for user-action and plugin-activity records (`model_of`); never
     # queried, every action reads through its own lookup.
     queryset = GraphVersion.objects.none()
@@ -1203,8 +1215,7 @@ class GraphVersionViewSet(OrgScopedChildViewSetMixin, BulkDeleteActionMixin, vie
         expected_save_version = input_serializer.validated_data["save_version"]
 
         version = self.get_object()
-        self._check_trigger_nodes_may_be_recreated(request, version)
-        self._check_secret_code_may_be_recreated(request, version)
+        assert_user_may_create_flow_from(request.user, version)
         backup = request.query_params.get("backup", "").lower() == "true"
         # The restore writes the version's flow name back onto this same instance.
         previous_flow_name = version.graph.name
@@ -1242,8 +1253,7 @@ class GraphVersionViewSet(OrgScopedChildViewSetMixin, BulkDeleteActionMixin, vie
     @action(detail=True, methods=["post"], url_path="create-graph")
     def create_graph(self, request, *args, **kwargs):
         version = self.get_object()
-        self._check_trigger_nodes_may_be_recreated(request, version)
-        self._check_secret_code_may_be_recreated(request, version)
+        assert_user_may_create_flow_from(request.user, version)
         result = GraphVersioningService().create_graph_from_version(version, user=request.user)
         record_user_action(
             action=UserAction.CREATED,
@@ -1251,22 +1261,6 @@ class GraphVersionViewSet(OrgScopedChildViewSetMixin, BulkDeleteActionMixin, vie
             target=Graph.objects.only(*fields_to_describe(Graph)).get(pk=result["graph_id"]),
         )
         return Response(result, status=status.HTTP_201_CREATED)
-
-    @staticmethod
-    def _check_trigger_nodes_may_be_recreated(request, version: GraphVersion) -> None:
-        # The stored snapshot, before any conversion: trigger node types and the
-        # `nodes` layout are the same in every snapshot version.
-        if TriggerNodeInspector.has_any_in_flow_entry(version.snapshot or {}):
-            trigger_node_access.assert_user_may_recreate(request.user, version.graph.org_id)
-
-    @staticmethod
-    def _check_secret_code_may_be_recreated(request, version: GraphVersion) -> None:
-        # The restored code is the caller's own, and reads the secrets it declares, now or
-        # once a purged one is recreated. Snapshot names may not resolve, so no secrets are
-        # passed: the restore itself drops and warns about each secret a plugin's service
-        # account may not reference (`restore_secret_declarations`).
-        if SecretCodeInspector.snapshot_declares_any(version.snapshot or {}):
-            secret_code_access.assert_user_may_recreate(request.user, version.graph.org_id)
 
     @action(detail=True, methods=["get"], url_path="preview")
     def preview(self, request, *args, **kwargs):

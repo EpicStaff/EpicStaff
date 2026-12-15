@@ -183,6 +183,18 @@ class CatalogModelResolver:
         return self._repository.model(kind, provider_row.name, row.name) == catalog_model
 
 
+def catalog_names(model: LLMModel | EmbeddingModel | None) -> tuple[str, str]:
+    """Return the provider row's name and the model row's name, as the catalog looks them up.
+
+    The provider name is empty when the row has no provider; both are empty without a model. Reads the
+    provider foreign key, so select it with the row to avoid a query per call.
+    """
+    if model is None:
+        return "", ""
+    provider = getattr(model, _PROVIDER_FIELDS[type(model)])
+    return (provider.name if provider else ""), model.name
+
+
 def _stored_name_forms(model_name: str, catalog_model) -> set[str]:
     """Return every name a row of this model may be stored under (bare or provider-prefixed)."""
     if catalog_model is None:

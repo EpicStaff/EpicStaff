@@ -32,7 +32,7 @@ export function restoreFlowPresetState(body: Record<string, unknown>): FlowsFilt
         mapped.includedFlowIds = body['includedFlowIds'] as number[] | null;
     if ('includedLabelIds' in body && (Array.isArray(body['includedLabelIds']) || body['includedLabelIds'] === null))
         mapped.includedLabelIds = body['includedLabelIds'] as number[] | null;
-    if ('customConditions' in body && (Array.isArray(body['customConditions']) || body['customConditions'] === null))
+    if ('customConditions' in body && Array.isArray(body['customConditions']))
         mapped.customConditions = body['customConditions'] as FlowsFilterState['customConditions'];
 
     return { ...EMPTY_FLOWS_FILTER, ...mapped };

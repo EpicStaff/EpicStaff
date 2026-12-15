@@ -66,6 +66,7 @@ export class AgentInstructionsListComponent {
     readonly serverError = input<string | null>(null);
     readonly isCreating = input<boolean>(false);
     readonly readOnly = input<boolean>(false);
+    readonly suppressSideEffects = input<boolean>(false);
 
     readonly instructionListChange = output<AgentInstruction[]>();
     readonly openInstruction = output<{ index: number; edit: boolean }>();
@@ -184,11 +185,18 @@ export class AgentInstructionsListComponent {
             });
     }
 
+    /** The row's name button: opens the doc preview, unless side effects are suppressed (e.g. a tour is active). */
+    onOpenInstruction(index: number): void {
+        if (this.suppressSideEffects()) return;
+        this.openInstruction.emit({ index, edit: false });
+    }
+
     onCreateMarkdown(): void {
         const list = this.rows();
         this.commit([...list, { name: nextDefaultInstructionName(list), content: '' }]);
-        // While drafting, the parent creates the agent and opens the new doc instead.
-        if (this.isCreating()) return;
+        // While drafting, the parent creates the agent and opens the new doc instead. When side effects are suppressed
+        // (e.g. a tour is active), skip auto-opening the new doc so the caller's target stays on screen.
+        if (this.isCreating() || this.suppressSideEffects()) return;
         this.startRename(list.length);
         this.openAfterRenameIndex = list.length;
     }

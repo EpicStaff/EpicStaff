@@ -99,10 +99,17 @@ class StorageUsageResponseSerializer(serializers.Serializer):
     agents = StorageUsageKindSerializer()
 
 
+MAX_DOWNLOAD_ZIP_PATHS = 1000
+
+
 class StorageDownloadZipSerializer(serializers.Serializer):
     paths = serializers.ListField(
         child=serializers.CharField(),
         allow_empty=False,
+        max_length=MAX_DOWNLOAD_ZIP_PATHS,
+        error_messages={
+            "max_length": f"Select at most {MAX_DOWNLOAD_ZIP_PATHS} paths per download."
+        },
         help_text="List of file paths to include in the zip",
     )
 
@@ -304,6 +311,13 @@ class StorageMkdirResponseSerializer(serializers.Serializer):
 class StorageUploadLimitsResponseSerializer(serializers.Serializer):
     max_file_size = serializers.IntegerField(
         allow_null=True, help_text="Max bytes of one file; null = unlimited"
+    )
+    max_knowledge_file_size = serializers.IntegerField(
+        allow_null=True,
+        help_text=(
+            "Max bytes of one knowledge-document upload (source-collections upload path); "
+            "null = unlimited"
+        ),
     )
     max_archive_size = serializers.IntegerField(help_text="Max compressed bytes of one archive")
     free_bytes = serializers.IntegerField(

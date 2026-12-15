@@ -1,6 +1,7 @@
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.response import Response
+from utils.dry_run import DryRunQuerySerializer
 
 from rbac.governance.roles import RoleManagementService
 from rbac.models import Role
@@ -120,12 +121,10 @@ class RoleAdminViewSet(CrossOrgAdminViewSet):
 
     @extend_schema(**ROLES_DESTROY_DELETE)
     def destroy(self, request, pk=None):
-        if self._is_truthy(request.query_params.get("dry_run")):
+        query = DryRunQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        if query.validated_data["dry_run"]:
             preview = self._service.preview_delete(actor=request.user, role_id=pk)
             return Response(preview, status=status.HTTP_200_OK)
         reassigned = self._service.delete_role(actor=request.user, role_id=pk)
         return Response({"reassigned_count": reassigned}, status=status.HTTP_200_OK)
-
-    @staticmethod
-    def _is_truthy(raw):
-        return str(raw).strip().lower() in ("true", "1") if raw is not None else False

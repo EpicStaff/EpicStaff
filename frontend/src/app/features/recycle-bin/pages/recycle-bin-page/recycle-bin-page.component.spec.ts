@@ -106,7 +106,8 @@ describe('RecycleBinPageComponent', () => {
             harness.routeNativeElement?.querySelectorAll('app-route-tabs .route-tab') ?? [],
             (tab) => tab.textContent?.trim()
         );
-        expect(tabLabels).toEqual(['Flows', 'Files']);
+        // Flow versions share the Flows permission.
+        expect(tabLabels).toEqual(['Flows', 'Flow versions', 'Files']);
     });
 
     it('falls back to the default route without any readable tab', async () => {

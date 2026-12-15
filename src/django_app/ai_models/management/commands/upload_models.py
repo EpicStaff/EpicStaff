@@ -2,14 +2,22 @@ from collections import defaultdict
 from pathlib import Path
 
 from django.core.management.base import BaseCommand
-from django.db import models
+from django.db import models, transaction
 from tables.management.commands.helpers import load_json_from_file
 from tables.management.commands.upload_tools import upload_tools
 from tables.models import DefaultRealtimeAgentConfig, RealtimeModel, RealtimeTranscriptionModel
 
 from ai_models.domain.specs import ModelKind, ProviderSpec
-from ai_models.models import EmbeddingModel, EmbeddingModelTag, LLMModel, LLMModelTag, Provider
+from ai_models.models import (
+    EmbeddingModel,
+    EmbeddingModelTag,
+    LLMModel,
+    LLMModelTag,
+    OrganizationModelPolicy,
+    Provider,
+)
 from ai_models.repository import CatalogRepository
+from ai_models.services.model_access import LIST_FIELD as POLICY_LIST_FIELD
 
 
 class Command(BaseCommand):
@@ -120,6 +128,8 @@ def _upload_catalog_models(
     the way LiteLLM looks its name up and keeps its stored name and id; a new row takes
     the catalog's name. A built-in row the catalog does not list is hidden, never
     deleted, because configs may use it. Rows an organization owns are never touched.
+    Entries of models the catalog no longer lists are removed from every organization's
+    model policy.
     """
     repository = CatalogRepository.default()
     recommended_tag, _ = tag_class.objects.get_or_create(
@@ -157,10 +167,50 @@ def _upload_catalog_models(
     seeded_ids = [row_id for _, row_id in seeded]
     builtin_rows.filter(pk__in=seeded_ids).update(predefined=True, is_visible=True)
     builtin_rows.exclude(pk__in=seeded_ids).update(is_visible=False)
+    _prune_model_policies(kind)
 
     tagged_models = getattr(recommended_tag, tag_relation)
     tagged_models.add(*(row_id for recommended, row_id in seeded if recommended))
     tagged_models.remove(*(row_id for recommended, row_id in seeded if not recommended))
+
+
+def _prune_model_policies(kind: ModelKind) -> None:
+    """Remove the entries of `kind` the catalog no longer lists from every policy's enabled list.
+
+    A deprecated model is still listed, so its entries stay. A kept entry is rewritten to
+    the catalog's canonical provider and model name, once, because the access check
+    compares canonical names exactly and a catalog update may change the canonical form.
+    A null list stays null, and a model that returns to the catalog later is not put back.
+    Each policy is re-read under a row lock so a concurrent edit is not overwritten. A
+    system change: no audit record.
+    """
+    repository = CatalogRepository.default()
+    field = POLICY_LIST_FIELD[kind]
+    for policy_id in OrganizationModelPolicy.objects.values_list("pk", flat=True):
+        with transaction.atomic():
+            policy = OrganizationModelPolicy.objects.select_for_update().get(pk=policy_id)
+            entries = getattr(policy, field)
+            if entries is None:
+                continue
+            kept = _canonical_entries(repository, kind, entries)
+            if kept != entries:
+                setattr(policy, field, kept)
+                policy.save(update_fields=[field])
+
+
+def _canonical_entries(
+    repository: CatalogRepository, kind: ModelKind, entries: list[dict]
+) -> list[dict]:
+    """Return the entries the catalog still lists, in canonical form, without duplicates."""
+    kept: list[dict] = []
+    for entry in entries:
+        model = repository.model(kind, entry["provider"], entry["model"])
+        if model is None:
+            continue
+        canonical = {"provider": model.provider, "model": model.name}
+        if canonical not in kept:
+            kept.append(canonical)
+    return kept
 
 
 def upload_realtime_agent_models():

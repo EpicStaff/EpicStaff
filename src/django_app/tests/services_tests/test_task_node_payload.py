@@ -412,6 +412,26 @@ class TestAgentDefinitionFallbackLLM:
         assert "sk-plaintext-fallback" not in data.model_dump_json()
 
     @pytest.mark.django_db
+    def test_blocked_fallback_is_dropped_with_warning(
+        self, graph, task_node, agent_with_fallback, org
+    ):
+        from ai_models.models import OrganizationModelPolicy
+
+        # The primary's gpt-4o stays allowed; the fallback's gpt-3.5-turbo is not.
+        OrganizationModelPolicy.objects.create(
+            org=org, enabled_llm_models=[{"provider": "openai", "model": "gpt-4o"}]
+        )
+
+        data = self.agent_data_for_run(graph, task_node, agent_with_fallback)
+
+        assert data.fallback_llm is None
+        assert data.fallback_llm_warning == (
+            'Fallback LLM config "Key B" is unavailable (ModelNotAllowedError)'
+            " and was skipped."
+        )
+        assert data.llm is not None
+
+    @pytest.mark.django_db
     @pytest.mark.parametrize(
         ("break_fallback", "reason"),
         [

@@ -137,12 +137,19 @@ def test_config_is_deleted_by_a_role_that_may_delete(
 
 @provider_parameters
 @pytest.mark.parametrize(
-    "body",
-    [{}, {"custom_name": ""}, {"custom_name": None}, {"custom_name": "n" * 251}],
+    ("body", "code"),
+    [
+        ({}, "required"),
+        ({"custom_name": ""}, "blank"),
+        ({"custom_name": None}, "null"),
+        ({"custom_name": "n" * 251}, "max_length"),
+    ],
     ids=["missing", "blank", "null", "too-long"],
 )
-def test_config_name_is_required_and_bounded(user_client: ApiClient, provider: RealtimeProvider, body: dict) -> None:
-    assert_field_refused(user_client.post(provider.path, json=body, expect=None), "custom_name")
+def test_config_name_is_required_and_bounded(
+    user_client: ApiClient, provider: RealtimeProvider, body: dict, code: str
+) -> None:
+    assert_field_refused(user_client.post(provider.path, json=body, expect=None), "custom_name", code)
 
 
 @provider_parameters
@@ -150,13 +157,13 @@ def test_provider_field_the_serializer_refuses_is_named(user_client: ApiClient, 
     response = user_client.post(
         provider.path, json=config_body(**{provider.invalid_field: provider.invalid_value}), expect=None
     )
-    assert_field_refused(response, provider.invalid_field)
+    assert_field_refused(response, provider.invalid_field, provider.invalid_code)
     # An update is checked the same way and leaves the config as it was.
     created = create_config(user_client, provider)
     refused = user_client.patch(
         detail_path(provider, created), json={provider.invalid_field: provider.invalid_value}, expect=None
     )
-    assert_field_refused(refused, provider.invalid_field)
+    assert_field_refused(refused, provider.invalid_field, provider.invalid_code)
     assert essentials(user_client.get(detail_path(provider, created)).json()) == essentials(created)
 
 
@@ -166,13 +173,15 @@ def test_name_is_unique_per_organization(
 ) -> None:
     created = create_config(user_client, provider)
     assert_field_refused(
-        user_client.post(provider.path, json={"custom_name": created["custom_name"]}, expect=None), "custom_name"
+        user_client.post(provider.path, json={"custom_name": created["custom_name"]}, expect=None),
+        "custom_name",
+        "unique",
     )
     other = create_config(user_client, provider)
     renamed_onto_taken = user_client.patch(
         detail_path(provider, other), json={"custom_name": created["custom_name"]}, expect=None
     )
-    assert_field_refused(renamed_onto_taken, "custom_name")
+    assert_field_refused(renamed_onto_taken, "custom_name", "unique")
     # Saving a config under its own name is not a clash.
     user_client.patch(detail_path(provider, created), json={"custom_name": created["custom_name"]})
     # Another organization may use the same name: nothing in the database forbids it.
@@ -186,7 +195,7 @@ def test_openai_transcription_model_must_be_a_catalog_model(user_client: ApiClie
     response = user_client.post(
         OPENAI.path, json=config_body(transcription_model_name="no-such-transcription-model"), expect=None
     )
-    assert_field_refused(response, "transcription_model_name")
+    assert_field_refused(response, "transcription_model_name", "invalid")
 
 
 def test_openai_config_keeps_its_base_url_and_prompt(user_client: ApiClient) -> None:
@@ -216,7 +225,7 @@ def test_config_is_bound_to_a_secret_by_a_role_with_secrets_use(
 @provider_parameters
 def test_unknown_secret_is_refused(user_client: ApiClient, provider: RealtimeProvider) -> None:
     response = user_client.post(provider.path, json=config_body(api_key_secret_id=2_000_000_000), expect=None)
-    assert_field_refused(response, "api_key_secret_id")
+    assert_field_refused(response, "api_key_secret_id", "does_not_exist")
 
 
 @provider_parameters
@@ -225,13 +234,13 @@ def test_secret_of_another_organization_is_refused_like_an_unknown_one(
 ) -> None:
     foreign = user_client.post(provider.path, json=config_body(api_key_secret_id=other_org_secret_id), expect=None)
     unknown = user_client.post(provider.path, json=config_body(api_key_secret_id=2_000_000_000), expect=None)
-    assert_field_refused(foreign, "api_key_secret_id")
-    assert re.sub(r"\d", "", foreign.json()["message"]) == re.sub(r"\d", "", unknown.json()["message"])
+    foreign_error = assert_field_refused(foreign, "api_key_secret_id", "does_not_exist")
+    unknown_error = assert_field_refused(unknown, "api_key_secret_id", "does_not_exist")
+    assert re.sub(r"\d", "", foreign_error["detail"]) == re.sub(r"\d", "", unknown_error["detail"])
 
 
 def assert_secret_use_refused(response, field: str) -> None:
-    envelope = assert_error(response, 400, "invalid")
-    assert field in envelope["message"], envelope
+    assert_field_refused(response, field, "invalid")
 
 
 @provider_parameters
@@ -359,7 +368,7 @@ def test_agent_names_at_most_one_provider_config(user_client: ApiClient) -> None
     response = user_client.patch(
         f"/api/realtime-agent-definitions/{agent['agent_definition']}/", json=two_configs, expect=None
     )
-    envelope = assert_error(response, 400, "invalid")
-    assert "at most one provider config" in envelope["message"], envelope
+    # A rule of the whole definition: it names no single field.
+    assert assert_error(response, 400, "invalid")["attr"] is None
     stored = user_client.get(f"/api/realtime-agent-definitions/{agent['agent_definition']}/").json()
     assert [stored[field] for field in configs] == [None, None, None]

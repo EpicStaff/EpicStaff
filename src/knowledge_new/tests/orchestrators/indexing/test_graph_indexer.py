@@ -15,6 +15,7 @@ from domain.errors import (
     ContentStorageUnavailableError,
     DocumentContentMissingError,
     DocumentNotFoundError,
+    EmbeddingError,
     GraphRagConfigNotFoundError,
     InvalidChunkingConfigError,
     RagNotFoundError,
@@ -22,6 +23,11 @@ from domain.errors import (
 )
 from domain.models import EmbeddingConfig, GraphDocument, GraphPricingConfig, IndexingFailure, Rag
 from domain.usage import IndexingRunUsage
+from graphrag.config.models.graph_rag_config import GraphRagConfig
+from graphrag_llm.config import ModelConfig
+from graphrag_llm.types import LLMEmbeddingResponse
+from infrastructure.graphrag import vector_stores
+from infrastructure.graphrag.vector_stores import create_vector_store_config
 from loguru import logger
 from tests.fakes.document_content_reader import FakeDocumentContentReader
 from tests.orchestrators.conftest import CRYPTOGRAPHER, seal, sealed_marker
@@ -40,27 +46,94 @@ def _new_rag(rag_id: int = 1) -> Rag:
     return Rag(id=rag_id, status=IndexStatusEnum.NEW, indexing_document_ids=set())
 
 
+def _embedding_model() -> ModelConfig:
+    return ModelConfig(
+        model_provider="openai", model="text-embedding-3-small", api_key="set-by-request"
+    )
+
+
+def _completion_model() -> ModelConfig:
+    return ModelConfig(model_provider="openai", model="gpt-4o", api_key="set-by-request")
+
+
+def _graphrag_config() -> GraphRagConfig:
+    """A real GraphRagConfig shaped as the repository loads it, before a request reaches it.
+
+    graphrag's own validator fills `vector_store.index_schema` with one schema per embedded
+    field, each sized from the stored vector store config.
+    """
+    return GraphRagConfig(
+        completion_models={"default_completion_model": _completion_model()},
+        embedding_models={"default_embedding_model": _embedding_model()},
+        vector_store=create_vector_store_config(rag_id=1, subdir="a"),
+    )
+
+
+class _FakeEmbeddingModel:
+    """Stands in for a graphrag_llm embedding model: every vector it returns has `size` floats.
+
+    Given an `error`, every call raises it instead, as a provider that refuses the call.
+    """
+
+    def __init__(self, model_config: ModelConfig, size: int, error: Exception | None = None):
+        self.model_config = model_config
+        self._size = size
+        self._error = error
+
+    async def embedding_async(self, *, input: list[str], **kwargs) -> LLMEmbeddingResponse:
+        if self._error is not None:
+            raise self._error
+        return LLMEmbeddingResponse(
+            object="list",
+            model=self.model_config.model,
+            data=[
+                {"object": "embedding", "index": index, "embedding": [0.5] * self._size}
+                for index, _ in enumerate(input)
+            ],
+            usage={"prompt_tokens": len(input), "total_tokens": len(input)},
+        )
+
+
+def _embedding_provider_returning(
+    monkeypatch, size: int, error: Exception | None = None
+) -> list[_FakeEmbeddingModel]:
+    """Make the embedding models the vector store is sized from return `size`-long vectors.
+
+    Given an `error`, the models raise it instead. Returns the models created, so a test can
+    see which model config was asked.
+    """
+    created: list[_FakeEmbeddingModel] = []
+
+    def create_embedding(model_config: ModelConfig, *args, **kwargs) -> _FakeEmbeddingModel:
+        created.append(_FakeEmbeddingModel(model_config, size, error))
+        return created[-1]
+
+    monkeypatch.setattr(vector_stores, "create_embedding", create_embedding)
+    return created
+
+
+@pytest.fixture(autouse=True)
+def _embedding_provider(monkeypatch) -> None:
+    """No test in this file reaches a real embedding provider."""
+    _embedding_provider_returning(monkeypatch, 1536)
+
+
 def _make_config(
     *,
     input_storage=None,
     output_storage=None,
     update_output_storage=None,
-    vector_store=None,
     chunk_size: int = 1200,
     chunk_overlap: int = 100,
 ) -> types.SimpleNamespace:
     """Build a fake GraphRagConfig-like object with real models, as the repository loads it."""
-    from graphrag_llm.config import ModelConfig
-
-    embedding_model = ModelConfig(
-        model_provider="openai", model="text-embedding-3-small", api_key="set-by-request"
-    )
-    completion_model = ModelConfig(model_provider="openai", model="gpt-4o", api_key="set-by-request")
+    embedding_model = _embedding_model()
+    completion_model = _completion_model()
     return types.SimpleNamespace(
         input_storage=input_storage,
         output_storage=output_storage,
         update_output_storage=update_output_storage,
-        vector_store=vector_store,
+        vector_store=_graphrag_config().vector_store,
         chunking=types.SimpleNamespace(size=chunk_size, overlap=chunk_overlap),
         embedding_models={"default_embedding_model": embedding_model},
         completion_models={"default_completion_model": completion_model},
@@ -254,6 +327,81 @@ async def test_index_builds_the_graph_from_the_documents_and_completes_the_rag(m
     assert row_ids == {"1", "2"}
     row_texts = set(df["text"].tolist())
     assert row_texts == {"first document text", "second document text"}
+
+
+@pytest.mark.parametrize("embedding_size", [768, 1024])
+async def test_the_vector_store_is_sized_to_the_vectors_the_embedding_model_returns(
+    monkeypatch, embedding_size
+):
+    """A model whose vectors are not the stored size must not fail graphrag's vector load."""
+    probed_models = _embedding_provider_returning(monkeypatch, embedding_size)
+    config = _graphrag_config()
+    repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
+    sizes_seen_by_build_index: list[tuple[int, dict[str, int]]] = []
+
+    async def fake_build_index(*, config, **kwargs):
+        # Copied now: graphrag creates the vector tables during build_index, so the sizes
+        # it sees when called are the ones that count, not what the config holds afterwards.
+        vector_store = config.vector_store
+        sizes_seen_by_build_index.append(
+            (
+                vector_store.vector_size,
+                {name: schema.vector_size for name, schema in vector_store.index_schema.items()},
+            )
+        )
+        return [_result("generate_text_embeddings")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(frozenset({7}))
+    )
+
+    assert sizes_seen_by_build_index == [
+        (
+            embedding_size,
+            {
+                "text_unit_text": embedding_size,
+                "community_full_content": embedding_size,
+                "entity_description": embedding_size,
+            },
+        )
+    ]
+    # The size is asked of the model with the request's key, as graphrag will call it.
+    assert {model.model_config.api_key for model in probed_models} == {"sk-test"}
+
+
+@pytest.mark.parametrize(
+    ("probe_size", "probe_error"),
+    [
+        (1536, Exception("Incorrect API key provided: sk-test")),
+        (0, None),
+    ],
+    ids=["probe-call-raises", "probe-returns-empty-vector"],
+)
+async def test_an_embedding_model_that_cannot_be_sized_fails_the_rag_without_the_key(
+    monkeypatch, probe_size, probe_error
+):
+    _embedding_provider_returning(monkeypatch, probe_size, probe_error)
+    rag = _new_rag()
+    repo = FakeGraphRagRepo(rag=rag, config=_graphrag_config(), documents=[_text_document(7)])
+    build_index_calls = []
+
+    async def fake_build_index(**kwargs):
+        build_index_calls.append(kwargs)
+        return [_result("generate_text_embeddings")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    with pytest.raises(EmbeddingError):
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+            _make_request(frozenset({7}))
+        )
+
+    assert build_index_calls == []
+    assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
+    assert rag.failure.code == KnowledgeErrorCode.EMBEDDING_FAILED
+    assert "sk-test" not in repr(rag.failure.fields)
 
 
 async def test_reindex_claims_its_documents_and_reads_every_file_in_one_transaction(
@@ -886,13 +1034,11 @@ async def test_secret_that_cannot_be_decrypted_fails_the_rag_without_its_value(
 
 def _metered_config() -> types.SimpleNamespace:
     """A config whose models are real graphrag_llm models answering from litellm's mock."""
-    from graphrag_llm.config import ModelConfig
-
     return types.SimpleNamespace(
         input_storage=None,
         output_storage=None,
         update_output_storage=None,
-        vector_store=None,
+        vector_store=_graphrag_config().vector_store,
         chunking=types.SimpleNamespace(size=1200, overlap=100),
         embedding_models={
             "default_embedding_model": ModelConfig(
@@ -1002,7 +1148,7 @@ async def test_failed_run_records_usage_consumed_before_the_failure(monkeypatch)
 
     (run,) = repo.usage_runs
     assert run.llm_input_tokens > 0
-    assert repo.rag_status_log[-1] == IndexStatusEnum.FAILED
+    assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
 
 
 async def test_concurrent_runs_keep_their_usage_apart(monkeypatch):

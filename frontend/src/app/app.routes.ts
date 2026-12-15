@@ -491,6 +491,16 @@ export const routes: Routes = [
                                 data: { permission: [ResourceCode.ApiKeys, ActionCode.Read] },
                             },
                             {
+                                // The active organization's limits, so the active organization's permission, not any org's.
+                                path: 'spending-limits',
+                                loadComponent: () =>
+                                    import('./features/spending/spending-limits-tab/spending-limits-tab.component').then(
+                                        (m) => m.SpendingLimitsTabComponent
+                                    ),
+                                canActivate: [permissionGuard],
+                                data: { permission: [ResourceCode.Organizations, ActionCode.Update] },
+                            },
+                            {
                                 path: 'plugins',
                                 canActivate: [pluginsEnabledGuard, superAdminGuard],
                                 children: [
@@ -537,6 +547,48 @@ export const routes: Routes = [
                                     import('./features/role-base-access/pages/profile-page/api-keys-tab/profile-api-keys-tab.component').then(
                                         (m) => m.ProfileApiKeysTabComponent
                                     ),
+                            },
+                            {
+                                path: 'settings',
+                                loadComponent: () =>
+                                    import('./features/role-base-access/pages/profile-page/settings-tab/settings-tab.component').then(
+                                        (m) => m.SettingsTabComponent
+                                    ),
+                                children: [
+                                    {
+                                        path: '',
+                                        redirectTo: 'general',
+                                        pathMatch: 'full',
+                                    },
+                                    {
+                                        path: 'general',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/general/general-section.component').then(
+                                                (m) => m.GeneralSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'flow-editor',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/flow-editor/flow-editor-section.component').then(
+                                                (m) => m.FlowEditorSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'shortcuts',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/shortcuts/shortcuts-section.component').then(
+                                                (m) => m.ShortcutsSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'code',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/code/code-section.component').then(
+                                                (m) => m.CodeSectionComponent
+                                            ),
+                                    },
+                                ],
                             },
                         ],
                     },

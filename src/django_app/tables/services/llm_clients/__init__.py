@@ -78,7 +78,8 @@ def get_llm_client(
     ``extra_headers``) has a shape LLMConfigData rejects,
     ``SecretMarkerNotReferenceableError`` when a marker names a secret
     ``principal`` may not reference, ``ConfigNeedsReviewError`` when a stored
-    setting is one the model does not accept, and ``SecretResolutionError`` when
+    setting is one the model does not accept, ``ModelNotAllowedError`` when the
+    organization's model policy does not allow the model, and ``SecretResolutionError`` when
     a secret cannot be resolved.
     """
     model = llm_config.model

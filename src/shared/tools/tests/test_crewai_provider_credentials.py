@@ -121,28 +121,6 @@ def _fake_qdrant(monkeypatch, calls: ProviderCalls):
     )
 
 
-def _fake_couchbase(monkeypatch, calls: ProviderCalls):
-    class Cluster:
-        def __init__(self, connection_string, authenticator):
-            calls.record("couchbase", connection_string, *authenticator)
-
-        def bucket(self, name):
-            # The tool's embed() is a stub that raises before scope.search runs, so the scope is never used.
-            return SimpleNamespace(scope=lambda name: None)
-
-    _module(monkeypatch, "couchbase")
-    _module(monkeypatch, "couchbase.search", SearchRequest=SimpleNamespace(create=lambda request: request))
-    _module(monkeypatch, "couchbase.cluster", Cluster=Cluster)
-    _module(monkeypatch, "couchbase.options", SearchOptions=SimpleNamespace)
-    _module(monkeypatch, "couchbase.auth", PasswordAuthenticator=lambda username, password: (username, password))
-    _module(
-        monkeypatch,
-        "couchbase.vector_search",
-        VectorQuery=lambda *args: args,
-        VectorSearch=SimpleNamespace(from_vector_query=lambda query: query),
-    )
-
-
 def _fake_mongodb(monkeypatch, calls: ProviderCalls):
     _fake_openai(monkeypatch, calls)
 
@@ -219,20 +197,6 @@ CASES = [
             query="vectors", collection_name="docs", qdrant_url=AGENT_VALUE, openai_api_key=AGENT_VALUE
         ),
         [("qdrant", "https://qdrant.internal", SECRET), ("openai", SECRET)],
-    ),
-    CredentialCase(
-        "crewai_couchbase_tool",
-        {"connection_string": "couchbase://db.internal", "username": "reader", "password": SECRET},
-        _fake_couchbase,
-        lambda tool: tool.main(
-            query="vectors",
-            bucket_name="bucket",
-            scope_name="scope",
-            collection_name="docs",
-            index_name="index",
-            password=AGENT_VALUE,
-        ),
-        [("couchbase", "couchbase://db.internal", "reader", SECRET)],
     ),
     CredentialCase(
         "crewai_mongodb_vector_search_tool",

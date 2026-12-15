@@ -7,7 +7,7 @@ import {
 } from '../models/audit-filter.models';
 import { SESSION_FIELD_CATALOG } from '../models/audit-filter-options';
 import { USER_ACTION_FIELD_CATALOG } from '../models/audit-user-action-filter-options';
-import { buildPresetBody, restorePresetState } from './audit-preset-body.util';
+import { buildPresetBody, mergeSavedFilterState, restorePresetState } from './audit-preset-body.util';
 
 describe('audit preset body', () => {
     it('stores a sessions search as its request plus the panel state', () => {
@@ -140,5 +140,87 @@ describe('user actions preset body', () => {
         expect(restored?.selections).toEqual({ action: { op: 'in', values: ['deleted'] } });
         expect(restored?.idFilters).toEqual({});
         expect(Object.keys(restored?.textConditions ?? {})).toEqual(['target_name']);
+    });
+});
+
+// A preset made through the API or an import, or a filter left in localStorage, can hold any JSON: the server
+// only checks that the panel state is an object. A wrong-typed field must not reach the panel or the chips.
+describe('saved filter state with wrong-typed fields', () => {
+    it.each<[string, Record<string, unknown>, keyof AuditFilterState, unknown]>([
+        ['a null flow', { flow: null }, 'flow', { op: 'in', values: [] }],
+        ['a numeric search text', { searchText: 5 }, 'searchText', ''],
+        ['kinds given as a string', { kinds: 'event' }, 'kinds', []],
+        ['a numeric start date', { dateFrom: 3 }, 'dateFrom', null],
+        ['a null condition group list', { task: null }, 'task', EMPTY_AUDIT_FILTER.task],
+        ['selections given as a list', { selections: [] }, 'selections', undefined],
+        ['text conditions given as a string', { textConditions: 'x' }, 'textConditions', undefined],
+        ['flow values that are null', { flow: { op: 'not_in', values: null } }, 'flow', { op: 'not_in', values: [] }],
+        [
+            'an agent operator that is a number',
+            { agent: { op: 5, values: ['7'] } },
+            'agent',
+            { op: 'in', values: ['7'] },
+        ],
+        ['a numeric token value', { tokens: { op: 'lt', value: 7 } }, 'tokens', { op: 'lt', value: '' }],
+        [
+            'an ID range start that is null',
+            { id: { mode: 'range', from: null, to: '9', value: '', values: [] } },
+            'id',
+            { mode: 'range', from: '', to: '9', value: '', values: [] },
+        ],
+        [
+            'match scope switches given as strings',
+            { matchScope: { children: 'yes', rowsBeforeEnabled: true, rowsBefore: '5', fullSessionHistory: true } },
+            'matchScope',
+            { children: false, rowsBeforeEnabled: true, rowsBefore: 1, fullSessionHistory: true },
+        ],
+        [
+            'a picked list entry with no operator or values',
+            { selections: { action: {} } },
+            'selections',
+            { action: { op: 'in', values: [] } },
+        ],
+        [
+            'a picked list entry that is not an object, keeping its valid neighbour',
+            { selections: { action: 'x', target_type: { op: 'not_in', values: ['flow'] } } },
+            'selections',
+            { target_type: { op: 'not_in', values: ['flow'] } },
+        ],
+        ['a text condition entry that is null', { textConditions: { target_name: null } }, 'textConditions', {}],
+        [
+            'an ID filter entry with missing and wrong-typed fields',
+            { idFilters: { number: { mode: 'range', from: 5 } } },
+            'idFilters',
+            { number: { mode: 'range', from: '', to: '', value: '', values: [] } },
+        ],
+    ])('falls back to the default for %s', (_case, saved, field, expected) => {
+        const restored = mergeSavedFilterState(saved as Partial<AuditFilterState>);
+
+        expect(restored[field]).toEqual(expected);
+    });
+
+    it('keeps every field of a well-formed saved state', () => {
+        const saved: AuditFilterState = {
+            ...EMPTY_AUDIT_FILTER,
+            searchText: 'billing',
+            kinds: ['event'],
+            dateFrom: '2026-11-01T00:00:00Z',
+            flow: { op: 'not_in', values: ['12'] },
+            id: { mode: 'range', from: '5', to: '9', value: '', values: [] },
+            tokens: { op: 'gte', value: '100' },
+            matchScope: { children: true, rowsBeforeEnabled: true, rowsBefore: 4, fullSessionHistory: true },
+            selections: { action: { op: 'in', values: ['deleted'] } },
+            idFilters: { number: { ...EMPTY_AUDIT_FILTER.id, value: '3' } },
+            textConditions: {
+                target_name: [
+                    {
+                        ...createAuditConditionGroup(['contains']),
+                        conditions: [{ ...createAuditCondition(['contains']), value: 'Invoice' }],
+                    },
+                ],
+            },
+        };
+
+        expect(mergeSavedFilterState(saved)).toEqual(saved);
     });
 });

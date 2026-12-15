@@ -17,7 +17,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
-import { SelectComponent } from '../select/select.component';
+import { SelectComponent, SelectItem } from '../select/select.component';
 import { TableColumnDef, TableRow } from './dynamic-table.models';
 
 @Component({
@@ -78,6 +78,59 @@ export class DynamicTableComponent implements OnInit {
     // Optional callback to provide extra row-aware validators for a cell. Useful when one column's
     // validators depend on another column's value (e.g. default_value validation depending on type).
     getCellExtraValidators = input<((row: TableRow, colKey: string) => ValidatorFn[]) | null>(null);
+
+    /**
+     * Optional callback that returns a `data-tour` anchor for a cell, or null for cells not part of any tour. Lets
+     * callers (e.g. the Create Tool tour spotlighting the first user-input row's Name/Type/Desc/Required cells) anchor
+     * specific cells without the table knowing anything about those tours.
+     */
+    getCellTourAnchor = input<((row: TableRow, colKey: string, rowIndex: number) => string | null) | null>(null);
+
+    /**
+     * Optional `data-tour` anchor for a select cell's dropdown panel. The panel renders in a CDK overlay, so the
+     * attribute must flow in via `app-select.dropdownDataAnchor`.
+     */
+    getCellDropdownTourAnchor = input<((row: TableRow, colKey: string, rowIndex: number) => string | null) | null>(
+        null
+    );
+
+    /**
+     * Optional `data-tour` anchor for a specific option inside a select cell's dropdown. The callback gets the row,
+     * column key, the select item and the row index, so the tour can spotlight one option (e.g. the 'object' type)
+     * for just the first row of a given section.
+     */
+    getCellOptionTourAnchor = input<
+        ((row: TableRow, colKey: string, item: SelectItem, rowIndex: number) => string | null) | null
+    >(null);
+
+    /**
+     * Curries `getCellOptionTourAnchor` into the per-item shape `app-select.optionDataAnchorFor` expects, bound to
+     * this specific row/column/rowIndex. Null when the caller hasn't provided a callback, so `app-select` adds no
+     * `data-tour` attribute by default.
+     */
+    getCellOptionTourAnchorFn(
+        row: TableRow,
+        colKey: string,
+        rowIndex: number
+    ): ((item: SelectItem) => string | null) | null {
+        const cb = this.getCellOptionTourAnchor();
+        if (!cb) return null;
+        return (item: SelectItem) => cb(row, colKey, item, rowIndex);
+    }
+
+    /**
+     * True when a cell renders an element that owns the tour anchor itself (an app-select trigger button, a navigate
+     * button) — the `<td>` then suppresses the anchor so a `clicksTarget` tour click lands on the clickable element
+     * instead of the wrapping cell, which has no click handler.
+     */
+    isCellTourAnchorOnOwnElement(col: TableColumnDef, row: TableRow): boolean {
+        if (col.type === 'select') return true;
+        if (col.type === 'input' && this.navigateCellKey() === col.key) {
+            const navigable = this.rowNavigable();
+            return navigable ? navigable(row) : false;
+        }
+        return false;
+    }
 
     /** Stable id for the row tbody `cdkDropList` (cross-list drag). Column header list uses a different id. */
     rowDropListId = input<string | null>(null);

@@ -4,6 +4,7 @@ from importlib import import_module
 from importlib.metadata import distributions
 from typing import Literal
 
+from bootstrap.di import close_spend_redis
 from infrastructure.naive.chunkers.strategies.token_chunker import load_token_encoding
 from infrastructure.processing_run import (
     create_process_pool,
@@ -57,6 +58,9 @@ def close_process_pool():
         set_process_pool(None)
         process_pool.stop()
         process_pool.join()
+
+
+on_shutdown(close_spend_redis)
 
 
 @on_startup

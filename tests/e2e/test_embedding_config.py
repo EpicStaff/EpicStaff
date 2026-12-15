@@ -18,7 +18,7 @@ import pytest
 
 from fixtures.knowledge import CHUNKING, INDEXING_TIMEOUT_SECONDS, IN_PROGRESS_RAG_STATUSES, RAG_POLL_INTERVAL_SECONDS
 from fixtures.llm import MOCK_LLM_BASE_URL_IN_STACK, Quickstart
-from helpers.api import ApiClient, assert_error, page_results
+from helpers.api import ApiClient, assert_error, assert_field_error, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.mock_llm import EMBEDDINGS_PATH, MockLlmClient
 from helpers.model_catalog import (
@@ -105,16 +105,16 @@ def test_unknown_embedding_parameter_is_refused(user_client: ApiClient) -> None:
     response = post_embedding_config(
         user_client, embedding_config_body(TEXT_EMBEDDING_3_SMALL, parameters={"temperature": 0.5})
     )
-    envelope = assert_config_rejected(response, "parameters.temperature")
-    assert error_reasons(envelope, "parameters.temperature") == [UNKNOWN_KEY_REASON]
+    errors = assert_config_rejected(response, "parameters.temperature")
+    assert error_reasons(errors, "parameters.temperature") == [UNKNOWN_KEY_REASON]
 
 
 def test_unknown_embedding_connection_field_is_refused(user_client: ApiClient) -> None:
     response = post_embedding_config(
         user_client, embedding_config_body(TEXT_EMBEDDING_3_SMALL, connection={"bogus_field": "x"})
     )
-    envelope = assert_config_rejected(response, "connection.bogus_field")
-    assert error_reasons(envelope, "connection.bogus_field") == [UNKNOWN_KEY_REASON]
+    errors = assert_config_rejected(response, "connection.bogus_field")
+    assert error_reasons(errors, "connection.bogus_field") == [UNKNOWN_KEY_REASON]
 
 
 def test_embedding_connection_is_stored_as_sent(user_client: ApiClient) -> None:
@@ -127,22 +127,20 @@ def test_embedding_connection_is_stored_as_sent(user_client: ApiClient) -> None:
 
 def test_embedding_config_refuses_flat_fields_the_catalog_replaced(user_client: ApiClient) -> None:
     response = post_embedding_config(user_client, embedding_config_body(TEXT_EMBEDDING_3_SMALL, base_url="x"))
-    envelope = assert_error(response, 400, "invalid")
-    assert "base_url" in envelope["message"]
+    assert_field_error(response, 400, "base_url", "invalid")
 
 
 def test_invalid_embedding_extra_headers_are_refused(user_client: ApiClient) -> None:
     response = post_embedding_config(
         user_client, embedding_config_body(TEXT_EMBEDDING_3_SMALL, extra_headers={"Bad Header": "x"})
     )
-    envelope = assert_error(response, 400, "invalid")
-    assert "extra_headers" in envelope["message"]
+    assert_field_error(response, 400, "extra_headers", "invalid")
 
 
 def test_embedding_config_name_is_unique_in_the_organization(user_client: ApiClient) -> None:
     body = embedding_config_body(TEXT_EMBEDDING_3_SMALL)
     user_client.post("/api/embedding-configs/", json=body, expect=201)
-    assert_error(post_embedding_config(user_client, body), 400, "invalid")
+    assert_field_error(post_embedding_config(user_client, body), 400, "custom_name", "unique")
 
 
 # Update and delete

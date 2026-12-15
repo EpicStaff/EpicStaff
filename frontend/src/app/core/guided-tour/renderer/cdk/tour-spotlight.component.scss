@@ -18,6 +18,14 @@
     pointer-events: auto;
 }
 
+// Non-interactive step: the main dim has the hole cut out, so the target renders at its native brightness. This
+// transparent patch sits over the hole and swallows clicks (`pointer-events: fill`) — the user can see what the step
+// points at, but can't interact with it.
+.tour-spotlight__hole-shield {
+    fill: transparent;
+    pointer-events: fill;
+}
+
 @media (prefers-reduced-motion: no-preference) {
     .tour-spotlight {
         animation: tour-spotlight-enter 200ms ease-out;

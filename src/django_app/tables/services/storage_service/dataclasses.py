@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from typing import Literal
 
@@ -81,9 +82,22 @@ class BinPurgeGrant:
 
 @dataclass(frozen=True, slots=True)
 class FileDownload:
-    """Result of download(); content_range is set only when a part of the file was read."""
+    """Result of download(): the whole file's bytes."""
 
     content: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectStream:
+    """An opened object, or a byte range of it, ready to be sent without buffering it whole.
+
+    `content_length` is the byte count `chunks` yields; `content_range` ("bytes 2-5/10") is
+    set only when a range was read. `chunks` holds the storage connection open until it is
+    exhausted or closed.
+    """
+
+    chunks: Iterator[bytes]
+    content_length: int
     content_range: str | None = None
 
 

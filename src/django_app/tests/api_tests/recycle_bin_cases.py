@@ -21,6 +21,7 @@ from tables.models import (
     TaskNode,
     WebhookTrigger,
 )
+from tables.graph_versioning.services import GraphVersioningService
 from tables.models.mcp_models import McpTool
 from tables.services.recycle_bin.registry import bin_resources
 from tables.services.secrets.secret_service import secret_service
@@ -31,10 +32,17 @@ PYTHON_TOOLS_URL = "/api/python-code-tool/"
 AGENTS_URL = "/api/agent-definitions/"
 SURFACES_URL = "/api/surfaces/"
 KEY_VALUE_TABLES_URL = "/api/key-value-tables/"
+FLOW_VERSIONS_BIN_URL = "/api/flow-versions-bin/"
+FLOW_VERSIONS_URL = "/api/graph-versions/"
 
 
 def make_flow(org: Organization, name: str) -> Model:
     return Graph.objects.create(org=org, name=name)
+
+
+def make_flow_version(org: Organization, name: str) -> Model:
+    flow = Graph.objects.create(org=org, name=f"{name} flow")
+    return GraphVersioningService().save_version(flow, name=name)
 
 
 def make_python_tool(org: Organization, name: str) -> Model:
@@ -105,14 +113,24 @@ def add_collection_contents(collection: SourceCollection) -> None:
 @dataclass(frozen=True)
 class BinCase:
     key: str
+    # Where the bin actions live: `recycle-bin/`, `<pk>/restore/`, `<pk>/purge/`.
     url: str
     delete_status: int
     make: Callable[[Organization, str], Model]
+    # Where a row is read and deleted, when that isn't `url`: a flow version's bin
+    # actions have a viewset of their own, as `graph-versions/<pk>/restore/` rolls back.
+    # Read it through `rows_url`.
+    separate_rows_url: str | None = None
     # What used the item is connected again on restore: it kept its links in the bin.
     links_restored: bool = False
     # Gives a row something its restore brings back (its contents_total); None for a
     # resource with nothing inside.
     add_contents: Callable[[Model], None] | None = None
+
+    @property
+    def rows_url(self) -> str:
+        """Where a row is read and deleted: `separate_rows_url`, else the bin's `url`."""
+        return self.separate_rows_url or self.url
 
     @property
     def model(self) -> type[Model]:
@@ -125,6 +143,7 @@ class BinCase:
 
 CASES = [
     BinCase("flow", FLOWS_URL, 204, make_flow, add_contents=add_flow_contents),
+    BinCase("flow_version", FLOW_VERSIONS_BIN_URL, 204, make_flow_version, separate_rows_url=FLOW_VERSIONS_URL),
     BinCase("python_tool", PYTHON_TOOLS_URL, 204, make_python_tool),
     BinCase("mcp_tool", "/api/mcp-tools/", 204, make_mcp_tool),
     BinCase("agent", AGENTS_URL, 204, make_agent, add_contents=add_agent_contents),

@@ -29,7 +29,7 @@ from tables.views import transfer_import_upload_view
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
-from tests.error_envelope import error_codes
+from tests.error_envelope import error_codes, error_text
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.django_db(transaction=True)]
 
@@ -221,6 +221,37 @@ async def test_a_refused_archive_leaves_no_job_no_stored_archive_and_no_temp_fil
     assert error_codes(response.json()) == [code], response.json()
     assert enqueued == []
     await _no_job_left(backend, temp_files)
+
+
+SYNC_IMPORT_HINT = "Import a .json export with the import/ endpoint."
+
+
+@pytest.mark.parametrize("path", [FLOWS, AGENTS])
+async def test_a_non_zip_body_points_flows_and_agents_to_the_sync_import(
+    custom_role_user, acme, backend, enqueued, temp_files, path
+):
+    user = await sync_to_async(_user)(custom_role_user, acme)
+
+    response = await _post(path, user, acme, b'{"main_entity": "Flow"}')
+
+    assert response.status_code == 400, response.text
+    assert error_codes(response.json()) == ["invalid_archive"]
+    assert SYNC_IMPORT_HINT in error_text(response.json())
+
+
+async def test_a_non_zip_body_on_the_collection_route_asks_for_a_zip_export(
+    custom_role_user, acme, backend, enqueued, temp_files
+):
+    # Collections have no synchronous import/ endpoint to point to: it answers 405.
+    user = await sync_to_async(_user)(custom_role_user, acme)
+
+    response = await _post(COLLECTIONS, user, acme, b'{"main_entity": "SourceCollection"}')
+
+    assert response.status_code == 400, response.text
+    assert error_codes(response.json()) == ["invalid_archive"]
+    message = error_text(response.json())
+    assert "import/" not in message
+    assert ".zip export" in message
 
 
 @override_settings(MAX_KNOWLEDGE_ARCHIVE_SIZE=100)

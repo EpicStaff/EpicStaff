@@ -1,4 +1,4 @@
-import { DatePipe, formatDate, NgTemplateOutlet } from '@angular/common';
+import { NgTemplateOutlet } from '@angular/common';
 import {
     afterNextRender,
     Component,
@@ -35,8 +35,10 @@ import {
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { UserSummary } from '@shared/models';
-import { getRelativeTime } from '@shared/utils';
+import { UserDatePipe } from '@shared/pipes';
+import { formatInZone, getRelativeTime } from '@shared/utils';
 
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { FileSizePipe } from '../../../../shared/pipes/file-size.pipe';
 import {
     RECYCLE_BIN_CONTENT_LABELS,
@@ -45,6 +47,7 @@ import {
 import { RECYCLE_BIN_DATE_FORMAT } from '../../constants/recycle-bin-dates.constants';
 import { RECYCLE_BIN_SHOW_ALL_LIMIT } from '../../constants/recycle-bin-sources.constants';
 import {
+    RecycleBinContentGroup,
     RecycleBinDetail,
     RecycleBinFilterOption,
     RecycleBinItem,
@@ -61,7 +64,7 @@ import {
     INITIAL_COLUMN_DIRECTIONS,
     kindFilterNarrows,
 } from '../../utils/recycle-bin-query.util';
-import { isExpandableItem, unlistedContentsCount } from '../../utils/recycle-bin-rows.util';
+import { isExpandableItem, RecycleBinRowContents, rowContents } from '../../utils/recycle-bin-rows.util';
 import { purgeDate, timeLeftLabel } from '../../utils/recycle-bin-time.util';
 
 // Widths follow the Secrets list (name flexes, the rest 128px, actions 96px).
@@ -81,7 +84,7 @@ const UNKNOWN_USER = 'Unknown';
 @Component({
     selector: 'app-recycle-bin-table',
     imports: [
-        DatePipe,
+        UserDatePipe,
         NgTemplateOutlet,
         ActivateButtonComponent,
         AppSvgIconComponent,
@@ -127,6 +130,11 @@ export class RecycleBinTableComponent {
     readonly loadingContentKeys = input<ReadonlySet<string>>(new Set());
     /** Title of the count column (each row's `contentsTotal`); `null` hides the column. */
     readonly countLabel = input<string | null>(null);
+    /**
+     * Kinds counted apart from the count column, each in a column right after it and in its own list when a
+     * row opens (a flow's versions). Only with a count column.
+     */
+    readonly contentGroups = input<readonly RecycleBinContentGroup[]>([]);
     /** The chosen count range of the count column's filter; `null` for all. */
     readonly countFilter = input<string | null>(null);
     /** Options of the Kind column's filter; empty hides the filter. */
@@ -187,11 +195,20 @@ export class RecycleBinTableComponent {
     });
 
     protected readonly showActions = computed(() => this.canRestore() || this.canPurge());
+    /** The content groups in effect: they split the count column, so a tab without one has none. */
+    protected readonly groups = computed(() => (this.countLabel() === null ? [] : this.contentGroups()));
+    /** Each row's counts and content lists, by key; built once per list, so the lists keep their inputs. */
+    private readonly contentsByKey = computed(() => {
+        const groups = this.groups();
+        const countLabel = this.countLabel() ?? '';
+        return new Map(this.items().map((item) => [item.key, rowContents(item, groups, countLabel)]));
+    });
     protected readonly gridTemplateColumns = computed(() =>
         [
             ...(this.selectable() ? [CHECKBOX_COLUMN] : []),
             NAME_COLUMN,
             ...(this.countLabel() ? [DATA_COLUMN] : []),
+            ...this.groups().map(() => DATA_COLUMN),
             ...(this.showKind() ? [this.kindSwitch() ? KIND_SWITCH_COLUMN : DATA_COLUMN] : []),
             DATA_COLUMN,
             DATA_COLUMN,
@@ -269,10 +286,10 @@ export class RecycleBinTableComponent {
     protected readonly contentLabels = RECYCLE_BIN_CONTENT_LABELS;
     protected readonly contentVisuals = RECYCLE_BIN_CONTENT_VISUALS;
     protected readonly showAllLimit = RECYCLE_BIN_SHOW_ALL_LIMIT;
-    protected readonly moreCount = unlistedContentsCount;
     protected readonly unknownUser = UNKNOWN_USER;
 
     private readonly locale = inject(LOCALE_ID);
+    private readonly displayZone = inject(UserPreferencesService).displayZone;
     private readonly injector = inject(Injector);
 
     /**
@@ -313,6 +330,12 @@ export class RecycleBinTableComponent {
     protected contentFilterGroup(item: RecycleBinItem): ((content: NodeListItem) => string) | null {
         if (item.source === 'storage') return storageFormatGroup;
         return item.source === 'collection' ? documentFormatGroup : null;
+    }
+
+    /** The row's count column, group columns and content lists. */
+    protected contentsOf(item: RecycleBinItem): RecycleBinRowContents {
+        // Every shown item has an entry; the fallback only types `Map.get` without a non-null assertion.
+        return this.contentsByKey().get(item.key) ?? rowContents(item, this.groups(), this.countLabel() ?? '');
     }
 
     protected isLoadingContents(item: RecycleBinItem): boolean {
@@ -403,6 +426,11 @@ export class RecycleBinTableComponent {
     protected purgeTitle(item: RecycleBinItem): string {
         const retentionDays = this.retentionDays();
         if (retentionDays === null) return '';
-        return `Deleted for good on ${formatDate(purgeDate(item.deletedAt, retentionDays), this.dateFormat, this.locale)}`;
+        return `Deleted for good on ${formatInZone(
+            purgeDate(item.deletedAt, retentionDays),
+            this.dateFormat,
+            this.locale,
+            this.displayZone()
+        )}`;
     }
 }

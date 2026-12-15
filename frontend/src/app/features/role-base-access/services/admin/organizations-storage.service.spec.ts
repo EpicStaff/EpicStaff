@@ -45,6 +45,27 @@ describe('OrganizationsStorageService', () => {
         return source;
     }
 
+    /**
+     * Answers list requests like the backend with a page size capped at two, whatever page size is asked for:
+     * each page names the next one until the last.
+     */
+    function answerInPagesOfTwo(organizations: GetOrganizationResponse[]): void {
+        const pageCount = Math.ceil(organizations.length / 2);
+        let pending = http.match((request) => request.url === LIST_URL);
+        while (pending.length) {
+            for (const request of pending) {
+                const page = Number(request.request.params.get('page') ?? '1');
+                request.flush({
+                    count: organizations.length,
+                    next: page < pageCount ? `${LIST_URL}?page=${page + 1}` : null,
+                    previous: page > 1 ? `${LIST_URL}?page=${page - 1}` : null,
+                    results: organizations.slice((page - 1) * 2, page * 2),
+                });
+            }
+            pending = http.match((request) => request.url === LIST_URL);
+        }
+    }
+
     beforeEach(() => {
         TestBed.configureTestingModule({
             providers: [
@@ -69,6 +90,14 @@ describe('OrganizationsStorageService', () => {
         expect(names(all)).toEqual(['Alpha', 'Beta']);
         expect(names(cached)).toEqual(['Alpha', 'Beta']);
         expect(names(storage.listedOrganizations())).toEqual(['Alpha']);
+    });
+
+    it('loads every page of organizations into the unfiltered list', async () => {
+        const loaded = firstValueFrom(storage.getOrganizations());
+        answerInPagesOfTwo([ALPHA, BETA, organization(3, 'Gamma')]);
+
+        expect(names(await loaded)).toEqual(['Alpha', 'Beta', 'Gamma']);
+        expect(names(storage.organizations())).toEqual(['Alpha', 'Beta', 'Gamma']);
     });
 
     it('shows a deactivation in both lists', async () => {

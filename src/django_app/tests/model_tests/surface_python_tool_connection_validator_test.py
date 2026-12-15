@@ -129,6 +129,34 @@ class TestConnectionSettings:
         SurfaceValidator.validate_python_tools([{"python_tool": database_tool, "mode": "deny"}])
 
 
+@pytest.fixture
+def schema_shaped_tool(org):
+    """A tool holding an args JSON schema instead of a list of variables, as an API
+    create or an import of an old export can leave it."""
+    return PythonCodeTool.objects.create(
+        org=org,
+        name="Schema Shaped",
+        description="test",
+        python_code=PythonCode.objects.create(code="def main(): pass"),
+        variables={"properties": {"text": {"type": "string"}}, "required": ["text"]},
+    )
+
+
+@pytest.mark.django_db
+class TestToolWhoseVariablesAreNotAList:
+    def test_connection_without_settings_is_valid(self, schema_shaped_tool):
+        SurfaceValidator.validate_python_tools(
+            [{"python_tool": schema_shaped_tool, "mode": "allow", "settings": {}}]
+        )
+
+    def test_the_tool_declares_no_settings(self, schema_shaped_tool):
+        errors = _errors(
+            [{"python_tool": schema_shaped_tool, "mode": "allow", "settings": {"text": "x"}}]
+        )
+
+        assert "text" in str(errors[0]["settings"])
+
+
 @pytest.mark.django_db
 class TestConnectionNames:
     def test_same_tool_twice_without_names_is_rejected(self, database_tool):

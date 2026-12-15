@@ -20,7 +20,12 @@ def _datetime_bound(bound: str) -> datetime:
     days_ago = _DAYS_AGO.fullmatch(bound)
     if days_ago:
         return datetime.now(timezone.utc) - timedelta(days=int(days_ago.group(1)))
-    return datetime.fromisoformat(bound)
+    return _as_utc(datetime.fromisoformat(bound))
+
+
+def _as_utc(moment: datetime) -> datetime:
+    # OpenSearch reads a date without an offset as UTC.
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
 def _range_matches(event: SessionAuditEvent, clause: dict) -> bool:
@@ -31,6 +36,7 @@ def _range_matches(event: SessionAuditEvent, clause: dict) -> bool:
     for op, bound in bounds.items():
         # Datetime fields arrive as isoformat strings or "now-{days}d" in the clause.
         if isinstance(actual, datetime):
+            actual = _as_utc(actual)
             bound = _datetime_bound(bound)
         if not _RANGE_OPERATORS[op](actual, bound):
             return False
