@@ -299,10 +299,12 @@ class BaseNodePayloadService:
     def _build_naive_search_config_entry(
         self, collection_id: int, naive_config
     ) -> SearchConfigEntry | None:
-        naive_rag = RagLookupService.latest_rag(NaiveRag, collection_id, pk_field="naive_rag_id")
+        naive_rag = RagLookupService.searchable_rag(
+            NaiveRag, collection_id, pk_field="naive_rag_id"
+        )
         if naive_rag is None:
             logger.warning(
-                "No NaiveRag found for collection {}, skipping naive search config.",
+                "No searchable NaiveRag for collection {}, skipping naive search config.",
                 collection_id,
             )
             return None
@@ -326,10 +328,12 @@ class BaseNodePayloadService:
     def _build_graph_search_config_entries(
         self, collection_id: int, knowledge: CombinedSurfaceKnowledgeData
     ) -> list[SearchConfigEntry]:
-        graph_rag = RagLookupService.latest_rag(GraphRag, collection_id, pk_field="graph_rag_id")
+        graph_rag = RagLookupService.searchable_rag(
+            GraphRag, collection_id, pk_field="graph_rag_id"
+        )
         if graph_rag is None:
             logger.warning(
-                "No GraphRag found for collection {}, skipping graph search config.",
+                "No searchable GraphRag for collection {}, skipping graph search config.",
                 collection_id,
             )
             return []
