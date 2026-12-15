@@ -34,6 +34,7 @@ from graphrag.query.structured_search.global_search.search import GlobalSearch
 from graphrag_cache import CacheConfig
 from graphrag_llm.completion import create_completion
 from infrastructure.database.mappers.stored_failure import stored_error_message
+from infrastructure.task_register import TaskRegister
 from litestar import Litestar
 from litestar.di import Provide
 from presentation.rest.controllers.rag import RagController
@@ -80,15 +81,17 @@ def _answering(model_config, mock_response: str):
     return model_config
 
 
-class _TaskRegister(AbstractTaskRegister):
+class _TaskRegister(TaskRegister):
+    """The service's register, keeping the runs it starts so the test can await them."""
+
     def __init__(self):
+        super().__init__()
         self.tasks: list[asyncio.Task] = []
 
-    def register(self, key: str, task: asyncio.Task):
+    def start(self, key, work):
+        task = super().start(key, work)
         self.tasks.append(task)
-
-    def cancel(self, key: str) -> bool:
-        return False
+        return task
 
 
 class _IndexUnitOfWork(FakeUoW, AbstractUnitOfWork):

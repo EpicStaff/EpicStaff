@@ -242,26 +242,22 @@ class RealtimeSurfaceService:
         logger.warning("Collection {} has no usable RAG search config, skipping.", collection_id)
         return RealtimeKnowledgeResolution()
 
-    def _rag_lookup_latest(
-        self, rag: NaiveRag | GraphRag, rag_cls, rag_status_cls, collection_id: int
-    ) -> bool:
-        if rag is None or rag.rag_status != rag_status_cls.COMPLETED:
-            logger.warning(
-                "No completed {} for collection {}, skipping.",
-                rag_cls.__name__,
-                collection_id,
-            )
-            return False
-        return True
+    @staticmethod
+    def _log_no_searchable_rag(rag_cls, collection_id: int) -> None:
+        logger.warning(
+            "No searchable {} for collection {}, skipping.",
+            rag_cls.__name__,
+            collection_id,
+        )
 
     def _resolve_naive_rag(
         self, collection_id: int, naive_config: dict
     ) -> RealtimeKnowledgeResolution:
-        naive_rag = RagLookupService.latest_rag(NaiveRag, collection_id, pk_field="naive_rag_id")
-        is_valid = self._rag_lookup_latest(
-            naive_rag, NaiveRag, NaiveRag.NaiveRagStatus, collection_id
+        naive_rag = RagLookupService.searchable_rag(
+            NaiveRag, collection_id, pk_field="naive_rag_id"
         )
-        if not is_valid:
+        if naive_rag is None:
+            self._log_no_searchable_rag(NaiveRag, collection_id)
             return RealtimeKnowledgeResolution()
 
         rag_type_id = f"naive:{naive_rag.naive_rag_id}"
@@ -297,11 +293,11 @@ class RealtimeSurfaceService:
     def _resolve_graph_rag(
         self, collection_id: int, knowledge: dict
     ) -> RealtimeKnowledgeResolution:
-        graph_rag = RagLookupService.latest_rag(GraphRag, collection_id, pk_field="graph_rag_id")
-        is_valid = self._rag_lookup_latest(
-            graph_rag, GraphRag, GraphRag.GraphRagStatus, collection_id
+        graph_rag = RagLookupService.searchable_rag(
+            GraphRag, collection_id, pk_field="graph_rag_id"
         )
-        if not is_valid:
+        if graph_rag is None:
+            self._log_no_searchable_rag(GraphRag, collection_id)
             return RealtimeKnowledgeResolution()
 
         rag_type_id = f"graph:{graph_rag.graph_rag_id}"

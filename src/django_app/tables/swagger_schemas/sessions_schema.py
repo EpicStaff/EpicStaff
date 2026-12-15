@@ -603,7 +603,29 @@ SESSION_WARNINGS_GET = {
         "RAG whose index is outdated. Keys: `node_id`, `node_name`, `node_type`, `flow_id`, "
         "`flow_name` (the flow the node is in), `collection_id`, `collection_name`, "
         "`rag_type` (`naive` or `graph`), `rag_id`, `outdated_reasons` (reason code to "
-        "detail).\n\n"
+        "detail).\n"
+        "- `knowledge_rag_not_searched`: a node of the flow or of one of its subflows has a "
+        "knowledge collection it does not search in this run, because no RAG of the "
+        "collection of a searched type has an index to search. A naive RAG has one once any "
+        "of its documents is embedded, whatever its status; a graph RAG once a build of it "
+        "has finished. So a RAG is not searched while it has no index at all (never indexed, "
+        "or its first indexing is running, failed or was cancelled before it indexed "
+        "anything); a graph RAG that has an index is also not searched while it is being "
+        "indexed again, or once all its indexed documents were removed. A RAG that has an "
+        "index and whose indexing failed, was cancelled or (naive only) is running is "
+        "searched, with `knowledge_rag_searched_with_previous_index`. Keys: `node_id`, "
+        "`node_name`, `node_type`, `flow_id`, `flow_name`, `collection_id`, "
+        "`collection_name`, `rag_type`, `rag_id` and "
+        "`rag_status` (the status of the RAG the run skips).\n"
+        "- `knowledge_rag_searched_with_previous_index`: a node of the flow or of one of its "
+        "subflows searches a RAG whose last indexing did not finish (`rag_status` is "
+        "`failed`, `cancelled` or `processing`), so it is searched in the index it has so "
+        "far: the one an earlier indexing built or, for a naive RAG, the documents already "
+        "embedded, even by the unfinished indexing itself. Results may be incomplete or out "
+        "of date. Same keys as "
+        "`knowledge_rag_not_searched`.\n"
+        "A RAG gets at most one of `knowledge_rag_outdated`, `knowledge_rag_not_searched` and "
+        "`knowledge_rag_searched_with_previous_index` per node.\n\n"
         "`collection_name` and `flow_name` are null when the name could not be looked up. "
         "An entry may also be a plain string: a warning about the run's variables, as "
         "earlier versions recorded them. Show a string as it is."
@@ -649,6 +671,45 @@ SESSION_WARNINGS_GET = {
                                     "by 'Look up policy' in flow 'Lookup subflow', is "
                                     "outdated (Indexed document was deleted). Re-index it so "
                                     "that searches use the current documents."
+                                ),
+                            },
+                            {
+                                "type": "knowledge_rag_not_searched",
+                                "node_id": 12,
+                                "node_name": "Answer question",
+                                "node_type": "TaskNode",
+                                "flow_id": 8,
+                                "flow_name": "Support flow",
+                                "collection_id": 5,
+                                "collection_name": "Release notes",
+                                "rag_type": "naive",
+                                "rag_id": 11,
+                                "rag_status": "failed",
+                                "reason": (
+                                    "The Naive RAG of knowledge collection 'Release notes', "
+                                    "used by 'Answer question', is not searched in this run: "
+                                    "its indexing failed. Index it again so that the run "
+                                    "can search it."
+                                ),
+                            },
+                            {
+                                "type": "knowledge_rag_searched_with_previous_index",
+                                "node_id": 14,
+                                "node_name": "Summarize",
+                                "node_type": "AgentNode",
+                                "flow_id": 8,
+                                "flow_name": "Support flow",
+                                "collection_id": 6,
+                                "collection_name": "Product guide",
+                                "rag_type": "naive",
+                                "rag_id": 12,
+                                "rag_status": "cancelled",
+                                "reason": (
+                                    "The Naive RAG of knowledge collection 'Product guide', "
+                                    "used by 'Summarize', is searched in the index it has so "
+                                    "far, as its last indexing was cancelled. Results may "
+                                    "be incomplete or out of date. Index it again so that "
+                                    "searches use the current documents."
                                 ),
                             },
                         ]
