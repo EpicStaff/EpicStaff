@@ -7,9 +7,9 @@
 #
 # X-Real-IP is the sender, $remote_addr, which the webhook service checks a trigger's allowed
 # senders against, and never a header of the caller's: the dash spelling is set here, the
-# underscore ones are blanked. $remote_addr follows NGINX_REAL_IP_ENABLED like every other route's
-# (real-ip-true.snippet): the client's address behind a proxy in NGINX_TRUSTED_PROXIES with it on,
-# the proxy's with it off.
+# underscore ones are blanked. $remote_addr is set like every other route's (the real-IP lines of
+# default.conf.template): behind a proxy in NGINX_TRUSTED_PROXIES, the last address of its
+# X-Forwarded-For that is not itself listed; otherwise the address the connection comes from.
 
 location ^~ /webhooks/ {
     proxy_pass http://webhook_server;

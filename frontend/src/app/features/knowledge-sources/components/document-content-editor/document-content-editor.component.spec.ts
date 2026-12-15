@@ -7,10 +7,22 @@ import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
-import { MAX_DOCUMENT_SIZE } from '../../constants/constants';
+import { StorageUploadLimits } from '../../../files/models/storage.models';
+import { StorageApiService } from '../../../files/services/storage-api.service';
 import { DisplayedListDocument, DocumentDetail, DocumentText } from '../../models/document.model';
 import { DocumentsApiService } from '../../services/documents-api.service';
 import { DocumentContentEditorComponent } from './document-content-editor.component';
+
+const KNOWLEDGE_SIZE_LIMIT = 16;
+
+const UPLOAD_LIMITS: StorageUploadLimits = {
+    max_file_size: 1024,
+    max_knowledge_file_size: KNOWLEDGE_SIZE_LIMIT,
+    max_archive_size: 1024,
+    free_bytes: 10 * 1024,
+    archive_suffixes: ['.zip'],
+    document_extensions: ['.docx'],
+};
 
 const TEXT_DOCUMENT: DisplayedListDocument = {
     document_id: 5,
@@ -42,6 +54,8 @@ interface Setup {
     confirmResult?: boolean | 'close';
     scopeResult?: ConfirmationResultWithOptions | 'close';
     sharedWith?: string[];
+    /** Limits not loaded yet: the server is authoritative, the client skips its size check. */
+    uploadLimits?: StorageUploadLimits | null;
 }
 
 async function settle(fixture: ComponentFixture<DocumentContentEditorComponent>): Promise<void> {
@@ -71,12 +85,18 @@ async function render(document: DisplayedListDocument, bytes: BlobPart, setup: S
     const confirmWithOptions = vi.fn<ConfirmationDialogService['confirmWithOptions']>(() =>
         of(setup.scopeResult ?? { confirmed: true, checked: false })
     );
+    const storageApi = {
+        getUploadLimits: vi.fn<StorageApiService['getUploadLimits']>(() =>
+            of(setup.uploadLimits === undefined ? UPLOAD_LIMITS : setup.uploadLimits)
+        ),
+    };
     TestBed.configureTestingModule({
         providers: [
             { provide: DocumentsApiService, useValue: api },
             { provide: ToastService, useValue: toast },
             { provide: ConfirmationDialogService, useValue: { confirm, confirmWithOptions } },
             { provide: PermissionsService, useValue: { can: () => setup.canUpdate ?? true } },
+            { provide: StorageApiService, useValue: storageApi },
         ],
     });
     TestBed.overrideComponent(DocumentContentEditorComponent, { set: { imports: [], schemas: [NO_ERRORS_SCHEMA] } });
@@ -218,11 +238,22 @@ describe('DocumentContentEditorComponent', () => {
             const { click, type, api, toast } = await render(TEXT_DOCUMENT, 'old text');
 
             click('Edit');
-            type('a'.repeat(MAX_DOCUMENT_SIZE + 1));
+            type('a'.repeat(KNOWLEDGE_SIZE_LIMIT + 1));
             click('Save');
 
             expect(api.updateDocumentContent).not.toHaveBeenCalled();
             expect(toast.error).toHaveBeenCalled();
+        });
+
+        it('does not block the save on size when the upload limits have not loaded', async () => {
+            const { click, type, api } = await render(TEXT_DOCUMENT, 'old text', { uploadLimits: null });
+
+            click('Edit');
+            type('a'.repeat(KNOWLEDGE_SIZE_LIMIT + 1));
+            click('Save');
+
+            // The client defers to the server; it does not reject on size here.
+            expect(api.updateDocumentContent).toHaveBeenCalled();
         });
 
         it.each([

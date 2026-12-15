@@ -341,10 +341,10 @@ registry serves the new values with the next set it applies.
 
 **Where the sender address comes from.** Outside requests reach the service only through
 nginx, which sends its `$remote_addr` in `X-Real-IP` (`public-routes.snippet.template`) and
-never passes a caller's own `X-Real-IP` on. On EpicStaff's server that address follows
-`NGINX_REAL_IP_ENABLED` like every other route's: the connection's address, or, with the switch
-on and the connection from a proxy in `NGINX_TRUSTED_PROXIES`, the last address of its
-`X-Forwarded-For`. For a `list`
+never passes a caller's own `X-Real-IP` on. On EpicStaff's server that address is set like
+every other route's: the connection's address, or, with the connection from a proxy in
+`NGINX_TRUSTED_PROXIES`, the last address of its `X-Forwarded-For` that is not itself listed
+there. For a `list`
 trigger the service first requires that the request's TCP peer is nginx, i.e. one of the
 addresses `WEBHOOK_TRUSTED_PROXY_HOST` resolves to (`TrustedProxyResolver` in
 `app/services/sender_check.py`), and only then judges the sender named in `X-Real-IP`. A
@@ -366,8 +366,8 @@ own proxy's host name; the service does not start without it.
 **Limits -- what the check can and cannot tell.**
 
 - The check uses the address nginx reports. Behind a load balancer or reverse proxy it is
-  only correct with `NGINX_REAL_IP_ENABLED=true`, that proxy listed in `NGINX_TRUSTED_PROXIES`,
-  and the proxy appending the client address to `X-Forwarded-For`
+  only correct with that proxy listed in `NGINX_TRUSTED_PROXIES` and appending the client
+  address to `X-Forwarded-For`
   (`docs/setup/ssl.md`, "Real client addresses"); otherwise every sender looks like that
   proxy, and a list refuses everyone (or, if the proxy's address is listed, accepts everyone).
 - Where Docker relays a published port through its own proxy (Docker Desktop, rootless
@@ -390,7 +390,7 @@ Auth is configured once per `WebhookTrigger`, not per node. Each
 `WebhookTrigger` can carry one `WebhookTriggerAuth` row
 (`tables.models.webhook_models.WebhookTriggerAuth`, a one-to-one on
 `trigger`) that gates every inbound request on that trigger's
-routes (`/webhooks/{public_id}/{path}`, and `/webhooks/{path}` while it has the legacy route). There are three fixed strategies
+routes (`/webhooks/{public_id}/{path}`, and `/webhooks/{path}` while it has the legacy route). There are two fixed strategies
 (`WebhookTriggerAuthKind`), each with a code-constant header name
 (`WebhookTriggerAuth.HEADER_NAMES`):
 
@@ -400,11 +400,18 @@ routes (`/webhooks/{public_id}/{path}`, and `/webhooks/{path}` while it has the 
   in that header) via `WebhookTriggerService.set_trigger_auth_secret`.
 - **`telegram`** -- `TelegramTriggerNode`s. Header:
   `X-Telegram-Bot-Api-Secret-Token`. Also user-settable via
-  `set_trigger_auth_secret`, but in practice it is normally auto-provisioned
-  and kept in sync by `TelegramTriggerService.register_telegram_trigger`
-  (which passes the resolved plaintext to Telegram's `setWebhook` as
-  `secret_token`); Telegram echoes it back on every update, and the
-  `webhook` service compares it against the stored secret. The URL given to
+  `set_trigger_auth_secret`, and only that way: nothing generates the
+  secret. A user must send `auth_kind="telegram"` and point
+  `auth_secret_id` at a `Secret` before the node can register.
+  `TelegramTriggerService.register_telegram_trigger` passes the resolved
+  plaintext to Telegram's `setWebhook` as `secret_token`; Telegram echoes it
+  back on every update, and the `webhook` service compares it against the
+  stored secret. With no auth row, or an auth row with no secret,
+  `register_telegram_trigger` raises a 400
+  (`TelegramRegistrationPreconditionError`, "No Telegram secret configured
+  for this webhook trigger"); `POST .../register-webhook/` answers 409 with
+  the blocker `no_telegram_secret`; and the `webhook` service answers 401 to
+  every request on the trigger. The URL given to
   `setWebhook` is `<WEBHOOK_PUBLIC_BASE_URL>/webhooks/<public_id>/<path>/`. A bot
   registered at the old `<WEBHOOK_PUBLIC_BASE_URL>/webhooks/<path>/` keeps receiving through the
   legacy route; the node's webhook info then reports `is_match: false`, and
@@ -417,7 +424,7 @@ Twilio voice channels use no webhook trigger and no trigger auth: their calls go
 
 For both user-settable kinds, the resolved plaintext secret must be at
 least `AUTH_SECRET_MIN_LENGTH = 32` characters
-(`webhook_trigger_service.AUTH_SECRET_MIN_LENGTH`); `telegram` additionally
+(`tables/validators/trigger_auth_secret_validator.py`); `telegram` additionally
 runs `validate_telegram_secret_token` (1-256 chars, `[A-Za-z0-9_-]` only) on
 top of the length check. `set_trigger_auth_secret` also enforces: a trigger's
 `kind` can't be changed once set (must delete/recreate the auth row to

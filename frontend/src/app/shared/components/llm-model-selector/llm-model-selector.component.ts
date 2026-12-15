@@ -285,7 +285,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                         <!-- The trigger button shows the reasons in its own tooltip; only the read-only view needs one here. -->
                         <app-svg-icon
                             class="review-icon"
-                            icon="alert-triangle"
+                            icon="alert-circle"
                             size="16px"
                             matTooltipClass="multiline-tooltip"
                             [matTooltip]="selectedReviewText()"
@@ -427,7 +427,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
             }
 
             .review-icon {
-                color: var(--color-ks-status-warning);
+                color: var(--color-warning);
             }
 
             .placeholder-text {

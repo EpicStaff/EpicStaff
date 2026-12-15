@@ -16,9 +16,9 @@ from tables.import_export.utils import (
 from tables.models import McpTool
 
 # Scalar fields compared for reuse, next to the rename-aware name match. An
-# explicit allowlist, not create_filters over the whole exported dict: legacy
-# files carry created_at/updated_at (and the source org), which a re-created
-# tool never matches.
+# explicit allowlist, not every exported key: legacy files carry
+# created_at/updated_at (and the source org), which a re-created tool never
+# matches.
 COMPARED_FIELDS = ("transport", "tool_name", "timeout", "init_timeout")
 
 
@@ -83,7 +83,8 @@ class McpToolStrategy(EntityImportExportStrategy):
         # Every compared value is a stored column, so SQL decides and at most one
         # row is loaded.
         filters, null_filters = create_filters(
-            compared_values(McpTool, self.serializer_class, data, COMPARED_FIELDS)
+            compared_values(McpTool, self.serializer_class, data, COMPARED_FIELDS),
+            COMPARED_FIELDS,
         )
         return filter_by_name_or_renamed_copy(
             McpTool.objects.filter(**filters, **null_filters).filter(self.get_org_scope_q(org_id)),

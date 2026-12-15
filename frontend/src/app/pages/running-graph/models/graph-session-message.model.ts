@@ -27,13 +27,21 @@ export enum MessageType {
     CONDITION_GROUP = 'condition_group',
     CLASSIFICATION_PROMPT = 'classification_prompt',
     CONDITION_GROUP_MANIPULATION = 'condition_group_manipulation',
-    FINDINGS = 'findings',
     TASK_NODE_STREAM = 'task_node_stream',
     AGENT_NODE_STREAM = 'agent_node_stream',
     KEY_VALUE = 'key_value',
 }
 
-export type FinishStopReason = 'completed' | 'schema_satisfied' | 'max_iter_reached';
+export type FinishStopReason =
+    | 'completed'
+    | 'schema_satisfied'
+    | 'max_iter_reached'
+    | 'max_tool_calls_reached'
+    | 'max_consecutive_failures'
+    | 'timeout'
+    | 'llm_error'
+    | 'spend_limit_reached'
+    | 'token_budget_reached';
 
 export interface FinishOutputTokenUsage {
     prompt_tokens: number;
@@ -48,6 +56,8 @@ export interface FinishOutput {
     iterations?: number;
     tool_invocations?: number;
     token_usage?: FinishOutputTokenUsage;
+    /** TaskNode/AgentNode only: the schema-validated result when the task had an output schema, else null. */
+    structured_output?: unknown;
     [key: string]: unknown;
 }
 
@@ -240,28 +250,6 @@ export interface ConditionGroupManipulationMessageData {
     message_type: MessageType.CONDITION_GROUP_MANIPULATION;
 }
 
-export type FindingSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
-
-export interface Finding {
-    title: string;
-    severity: FindingSeverity;
-    category: string | null;
-    file: string | null;
-    line: number | null;
-    detail: string | null;
-}
-
-export interface FindingsMessageData {
-    title: string | null;
-    summary: string | null;
-    findings: Finding[];
-    total_submitted: number;
-    total_returned: number;
-    truncated: boolean;
-    message: string;
-    message_type: MessageType.FINDINGS;
-}
-
 export type KeyValueMessageMode = KeyValueMode;
 
 // read: `path` is the target variable and `found` is set.
@@ -330,7 +318,7 @@ export interface NodeStreamTaskFinishData {
     task: NodeStreamTaskRef;
     message: string;
     iterations?: number;
-    stop_reason?: string;
+    stop_reason?: FinishStopReason;
     token_usage?: Record<string, number>;
     tool_invocations?: number;
     truncated?: boolean;
@@ -388,7 +376,6 @@ export type MessageData =
     | ConditionGroupMessageData
     | ClassificationPromptMessageData
     | ConditionGroupManipulationMessageData
-    | FindingsMessageData
     | TaskNodeStreamMessageData
     | AgentNodeStreamMessageData
     | KeyValueMessageData;

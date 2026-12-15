@@ -22,6 +22,14 @@ def check_new_name(path: str) -> None:
         raise ValueError(f"Name is longer than {MAX_SEGMENT_BYTES} bytes: {path!r}")
 
 
+def check_name_length(path: str) -> None:
+    """Reject a path longer than the StorageFile row (characters) or an S3 key (bytes)."""
+    if len(path) > MAX_PATH_CHARS:
+        raise ValueError(f"Path is longer than {MAX_PATH_CHARS} characters: {path!r}")
+    if len(path.encode()) > MAX_KEY_BYTES:
+        raise ValueError(f"Path is longer than {MAX_KEY_BYTES} bytes: {path!r}")
+
+
 def check_path_length(org_id: int, path: str, *, is_folder: bool = False) -> None:
     """Reject a new path too long for its storage key (bytes) or StorageFile row (characters)."""
     marker = 1 if is_folder else 0

@@ -64,7 +64,7 @@ Django
   ├─ GET/POST/PATCH /realtime-channels/  — RealtimeChannel CRUD
   ├─ GET/POST/PATCH /twilio-channels/    — TwilioChannel CRUD
   ├─ GET/POST/PATCH /openai|elevenlabs|gemini-realtime-configs/
-  ├─ GET  /twilio/phone-numbers/         — proxy to Twilio REST API
+  ├─ GET  /twilio-channels/phone-numbers/ — proxy to Twilio REST API
   ├─ POST /twilio/configure-webhook/     — sets VoiceUrl on a Twilio number
   └─ POST /init-realtime/               — creates session, publishes to Redis
 ```
@@ -267,16 +267,30 @@ only verifies the signature of Twilio's inbound requests and is never sent anywh
 
 ---
 
-### `GET /twilio/phone-numbers/`
+### `GET /twilio-channels/phone-numbers/`
 
-Proxies the Twilio REST API to list incoming phone numbers. Credentials passed via request headers: `X-Twilio-Account-Sid`, `X-Twilio-Auth-Token`.
+Proxies the Twilio REST API to list up to 100 incoming phone numbers of a Twilio account. Permission: `Voice: READ`.
+
+Query parameters:
+
+| Parameter | Description |
+|---|---|
+| `sid` | Twilio Account SID |
+| `auth_token_secret_id` | Id of a `Secret` of the active organization that holds the Twilio auth token |
+
+The server reads the auth token from the `Secret`; the client never sends the token itself.
 
 **Response:**
 ```json
 { "results": [ { "sid": "PN...", "phone_number": "+15551234567", "friendly_name": "...", "voice_url": "" } ] }
 ```
 
-`400` if headers are missing; `502` on upstream Twilio error.
+Errors:
+- `400` when `sid` or `auth_token_secret_id` is missing. The body names each missing parameter.
+- `400` when `sid` is not a valid Twilio Account SID.
+- `400` when `auth_token_secret_id` is not a secret of the active organization. An id of another organization gets the same answer as an unknown id.
+- `400` when Twilio answers with an error status (for example, the SID and the auth token do not match; a Twilio server error also gives 400).
+- `502` when Twilio cannot be reached or the call fails for another reason.
 
 ---
 
@@ -513,6 +527,6 @@ Note: the channel write path relies on the **60s TTL** expiry.
 | Stale channel after edit | Per-channel cache has 60s TTL. Restart the service or wait it out |
 | Pydantic error in `redis_listener` | A required `RealtimeAgentChatData` field (`rt_model_name`, `rt_api_key`) was null. Ensure the provider config has both set |
 | Recordings or end metadata missing | `VoiceCallService` POSTs with `connection_key`; a refused recording is logged at error level and dropped. A missing `RealtimeAgentChat` row returns 400 on the recording and 404 on `end`: confirm the chat row exists. A 400 on `file` means the WAV was over the size limit or not a WAV |
-| Phone numbers not loading in dialog | `account_sid` and `auth_token` must both be present. Numbers are fetched lazily — open the dropdown to trigger. Cache resets when credentials change |
+| Phone numbers not loading in dialog | Account SID and Auth Token must both be set: the dialog sends them as `sid` and `auth_token_secret_id` to `GET /twilio-channels/phone-numbers/`, and the secret must belong to the active organization. Numbers are fetched lazily — open the dropdown to trigger. Cache resets when credentials change |
 | Browser WS closes with `1011` | `connection_key` not found in `ConnectionRepository` — Redis snapshot never arrived. Check Redis connectivity and that `init-realtime` returned `201` before opening the WS |
 

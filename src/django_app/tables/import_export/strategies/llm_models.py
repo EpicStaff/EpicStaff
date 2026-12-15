@@ -1,5 +1,3 @@
-from copy import deepcopy
-
 from ai_models.models import EmbeddingModel, LLMModel, Provider
 from django.db.models import Q
 from rbac.authorship import resolve_author
@@ -23,6 +21,11 @@ class BaseProviderModelStrategy(EntityImportExportStrategy):
     serializer_class = None
     tag_entity = None
     provider_field = "provider"
+    # The columns a reuse lookup compares, next to the provider name: every column the
+    # export carries besides the id, tags and provider. `org` is the source
+    # organization's id: a custom model is reused only where that id equals the
+    # importing organization's, so an import into another organization creates a copy.
+    compared_fields: tuple[str, ...]
 
     def get_instance(self, entity_id: int):
         return self.model_class.objects.filter(id=entity_id).first()
@@ -75,19 +78,14 @@ class BaseProviderModelStrategy(EntityImportExportStrategy):
         return self.serializer_class(instance).data
 
     def find_existing(self, data, id_mapper, org_id: int | None = None):
-        data_copy = deepcopy(data)
-        data_copy.pop("id", None)
-        provider_name = data_copy.pop("provider_name", None)
-        data_copy.pop("tags", None)
-
-        filters, null_filters = create_filters(data_copy)
+        filters, null_filters = create_filters(data, self.compared_fields)
         provider_filter_field = f"{self.provider_field}__name"
 
         return (
             self.model_class.objects.filter(
                 **filters,
                 **null_filters,
-                **{provider_filter_field: provider_name},
+                **{provider_filter_field: data.get("provider_name")},
             )
             .filter(self.get_org_scope_q(org_id))
             .first()
@@ -109,6 +107,7 @@ class LLMModelStrategy(BaseProviderModelStrategy):
     model_class = LLMModel
     serializer_class = LLMModelImportSerializer
     provider_field = "llm_provider"
+    compared_fields = ("name", "predefined", "description", "is_visible", "is_custom", "org")
 
 
 class EmbeddingModelStrategy(BaseProviderModelStrategy):
@@ -117,3 +116,4 @@ class EmbeddingModelStrategy(BaseProviderModelStrategy):
     model_class = EmbeddingModel
     serializer_class = EmbeddingModelImportSerializer
     provider_field = "embedding_provider"
+    compared_fields = ("name", "predefined", "is_visible", "is_custom", "org")

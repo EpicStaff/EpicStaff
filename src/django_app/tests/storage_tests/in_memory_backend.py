@@ -133,12 +133,34 @@ class InMemoryStorageBackend(AbstractStorageBackend):
             raise FileNotFoundError(f"File does not exist: {path}")
         return self._objects[full_path][0]
 
-    def download_range(self, path: str, first: int, last: int | None) -> tuple[bytes, str]:
-        data = self.download(path)
-        if first >= len(data):
-            raise RangeNotSatisfiable(len(data))
-        last = len(data) - 1 if last is None else min(last, len(data) - 1)
-        return data[first : last + 1], f"bytes {first}-{last}/{len(data)}"
+    def iter_object(self, path: str, chunk_size: int):
+        full_path = self._full_path(path)
+        if full_path not in self._objects:
+            raise FileNotFoundError(f"File does not exist: {path}")
+        data = self._objects[full_path][0]
+        for start in range(0, len(data), chunk_size):
+            yield data[start : start + chunk_size]
+
+    def open_object(self, path: str, first: int | None = None, last: int | None = None):
+        # Imported here so the fake still loads before ObjectStream exists.
+        from tables.services.storage_service.dataclasses import ObjectStream
+
+        full_path = self._full_path(path)
+        if full_path not in self._objects:
+            raise FileNotFoundError(f"File does not exist: {path}")
+        data = self._objects[full_path][0]
+        content_range = None
+        if first is not None:
+            if first >= len(data):
+                raise RangeNotSatisfiable(len(data))
+            last = len(data) - 1 if last is None else min(last, len(data) - 1)
+            content_range = f"bytes {first}-{last}/{len(data)}"
+            data = data[first : last + 1]
+        return ObjectStream(
+            chunks=iter([data[start : start + 1024 * 1024] for start in range(0, len(data), 1024 * 1024)]),
+            content_length=len(data),
+            content_range=content_range,
+        )
 
     def delete(self, path: str) -> None:
         full_path = self._full_path(path)
@@ -576,6 +598,14 @@ class _Paginator:
             }
 
 
+class FakeS3Body(io.BytesIO):
+    """A boto StreamingBody stand-in: readable in chunks, and records being closed."""
+
+    def iter_chunks(self, chunk_size):
+        while chunk := self.read(chunk_size):
+            yield chunk
+
+
 class FakeS3Client:
     """The slice of the boto3 S3 client that S3StorageBackend uses, over a dict."""
 
@@ -587,6 +617,7 @@ class FakeS3Client:
         self.delete_error: BaseException | None = None
         self.delete_batches: list[list[str]] = []
         self.head_calls: list[str] = []
+        self.bodies: list[FakeS3Body] = []
         self.puts: list[bytes] = []
         self.parts: dict[int, bytes] = {}
         self.completed: list[dict] | None = None
@@ -637,14 +668,20 @@ class FakeS3Client:
         if Key not in self.objects:
             raise client_error("NoSuchKey", 404, "GetObject")
         body = self.objects[Key]
-        response = {"Body": io.BytesIO(body)}
+        response = {"Body": FakeS3Body(body), "ContentLength": len(body)}
         if Range is not None:
             first, _, last = Range.removeprefix("bytes=").partition("-")
             first, last = int(first), int(last) if last else len(body) - 1
             if first >= len(body):
                 raise client_error("InvalidRange", 416, "GetObject")
             last = min(last, len(body) - 1)
-            response = {"Body": io.BytesIO(body[first : last + 1]), "ContentRange": f"bytes {first}-{last}/{len(body)}"}
+            part = body[first : last + 1]
+            response = {
+                "Body": FakeS3Body(part),
+                "ContentLength": len(part),
+                "ContentRange": f"bytes {first}-{last}/{len(body)}",
+            }
+        self.bodies.append(response["Body"])
         return response
 
     def get_paginator(self, name):

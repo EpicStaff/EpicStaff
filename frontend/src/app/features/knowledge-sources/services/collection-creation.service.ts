@@ -9,6 +9,7 @@ import { StorageImportCandidate } from '../models/document.model';
 import { CollectionsStorageService } from './collections-storage.service';
 import { DocumentsStorageService } from './documents-storage.service';
 import { FileListService } from './files-list.service';
+import { UploadLimitsStorageService } from './upload-limits-storage.service';
 
 /**
  * Starts a new knowledge collection: creates an empty one, selects it and opens the Create New Collection
@@ -30,6 +31,7 @@ export class CollectionCreationService {
     private readonly documentsStorage = inject(DocumentsStorageService);
     private readonly fileListService = inject(FileListService);
     private readonly toastService = inject(ToastService);
+    private readonly uploadLimitsStorage = inject(UploadLimitsStorageService);
 
     createCollection(): void {
         this.start(() => undefined);
@@ -49,8 +51,10 @@ export class CollectionCreationService {
 
     /** Same-name files are added once; files of a type or size a collection does not take are skipped. */
     createCollectionFromFiles(files: FileList): void {
+        // Null means "limits not loaded yet" — the client skips the size check and the server is authoritative.
+        const maxFileBytes = this.uploadLimitsStorage.maxKnowledgeFileBytes();
         const unique = this.fileListService.filterDuplicatesByName(files, []);
-        const toUpload = this.fileListService.filterValidFiles(unique);
+        const toUpload = this.fileListService.filterValidFiles(unique, maxFileBytes);
         if (toUpload.length === 0) {
             this.toastService.error('None of the dropped files could be added: unsupported type or too large');
             return;
@@ -60,7 +64,11 @@ export class CollectionCreationService {
             this.toastService.warning(`${skippedCount} file(s) skipped: unsupported type or too large`);
         }
         this.start((collectionId) => {
-            const placeholders = this.fileListService.transformFilesToDisplayedDocuments(toUpload, collectionId);
+            const placeholders = this.fileListService.transformFilesToDisplayedDocuments(
+                toUpload,
+                collectionId,
+                maxFileBytes
+            );
             this.documentsStorage.uploadDocuments(collectionId, toUpload, placeholders).subscribe();
         });
     }

@@ -3,11 +3,16 @@
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from src.shared.audit.token import AUDIT_TOKEN_ISSUER
+from src.shared.audit.token import AUDIT_TOKEN_ISSUER, AUDIT_TOKEN_ORG_CREATED_AT_CLAIM
+
+# 2020-01-01T00:00:00Z: earlier than every event the tests store, except in the tests
+# about events older than the organization.
+ORG_CREATED_AT = 1577836800.0
 
 DEFAULT_CLAIMS = {
     "user_id": 42,
     "org_id": 7,
+    AUDIT_TOKEN_ORG_CREATED_AT_CLAIM: ORG_CREATED_AT,
     "retention_days": 0,
     "AUDIT": ["read", "export"],
 }

@@ -13,6 +13,14 @@ own `app/domains/<name>/docs.py` sibling rather than a growing pile of
 domain-specific constants here.
 """
 
+from app.filtering.ast import (
+    MAX_FILTER_DEPTH,
+    MAX_FILTER_LEAVES,
+    MAX_LIST_VALUES,
+    MAX_PATTERN_VALUE_LENGTH,
+    MAX_QUERY_LENGTH,
+)
+
 # --- app/main.py ------------------------------------------------------
 #
 # Tag order here is the order the groups appear in /docs. Each description
@@ -28,8 +36,9 @@ OPENAPI_TAGS = [
             "JWT from django_app's `POST /api/audit/token/`, which requires `read` "
             "in the claim named after the domain's resource (e.g. "
             '`"AUDIT": ["read"]`). Results are always scoped to '
-            "the token's `org_id` and clipped to its `retention_days` window; "
-            "neither can be widened by any request parameter."
+            "the token's `org_id`, never older than its `org_created_at` (the "
+            "organization's creation time) and clipped to its `retention_days` "
+            "window; none of them can be widened by any request parameter."
         ),
     },
     {
@@ -97,7 +106,15 @@ see the per-op pairs in this request's own `openapi_examples`):
     input : order1234 and output : Greetings
     status != "completed" and duration >= 60
     text: "timeout"
-"""
+""" + (
+    "\n`*` and `?` in a value match literally - they are not wildcards.\n\n"
+    f"Limits (past them the request answers `400`, or `422` for the query length): "
+    f"the query is at most {MAX_QUERY_LENGTH} characters; `(` and `not` nest at most "
+    f"{MAX_FILTER_DEPTH - 1} levels; a `:`, `!:`, `starts with` or `ends with` value, "
+    f"free text included, is at most {MAX_PATTERN_VALUE_LENGTH} characters; an `in` / "
+    f"`not in` list holds at most {MAX_LIST_VALUES} values; a query holds at most "
+    f"{MAX_FILTER_LEAVES} conditions.\n"
+)
 
 CURSOR_FIELD_DESCRIPTION = "Opaque pagination cursor from a previous response's `next_cursor`."
 SIZE_FIELD_DESCRIPTION = "Max rows per page (1-1000)."
@@ -109,8 +126,9 @@ TIME_ZONE_FIELD_DESCRIPTION = (
 )
 
 VALUES_DESCRIPTION = """
-Distinct values of `{{field}}` recorded for the token's `org_id` within its
-`retention_days` window, sorted ascending, empty values left out. Meant for
+Distinct values of `{{field}}` recorded for the token's `org_id` since its
+`org_created_at` and within its `retention_days` window, sorted ascending,
+empty values left out. Meant for
 filter option lists, so it is always exactly what the data holds.
 
 Listable fields: {fields}. Any other field answers `404`. At most {limit}

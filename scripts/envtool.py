@@ -1376,8 +1376,10 @@ def create_env_file(
             steps.append("Put the TLS certificate in src/nginx/certs (see docs/setup/ssl.md).")
         if serving_mode == "proxy-tls":
             steps += [
-                "If your load balancer adds X-Forwarded-For, set DJANGO_NUM_PROXIES=2 in the",
-                "file; otherwise login throttling treats every user as the balancer.",
+                "List your load balancer in NGINX_TRUSTED_PROXIES in the file. The load",
+                "balancer must set X-Forwarded-Proto and append the client's address to",
+                "X-Forwarded-For (docs/setup/ssl.md). Otherwise links are http:// and",
+                "every visitor shares one login rate limit.",
             ]
         plugins_parent = plugin_zone_parent(overrides.get("PLUGINS_HOST_TEMPLATE", ""))
         if enabled["PLUGINS_ENABLED"] and not plugins_parent.endswith(".localhost"):
