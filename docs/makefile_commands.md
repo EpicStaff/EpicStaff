@@ -257,7 +257,7 @@ docker compose -f docker-compose.yaml --env-file ./.env down             # stop
 ### External volumes and network
 
 The compose file declares `sandbox_venvs`, `crew_pgdata`, `media_data`,
-`opensearch_data`, `rustfs_data` and `mcp-network` as `external: true`, so Compose will
+`opensearch_data`, `storage_data` and `mcp-network` as `external: true`, so Compose will
 not create them. Create them once per machine (with your `INSTANCE_PREFIX` in front of each
 volume name if you set one):
 
@@ -266,16 +266,16 @@ docker volume create sandbox_venvs
 docker volume create crew_pgdata
 docker volume create media_data
 docker volume create opensearch_data
-docker volume create rustfs_data
+docker volume create storage_data
 docker network create mcp-network
 ```
 
 `docker compose down -v` does **not** delete the external volumes: the main database
 (`crew_pgdata`), uploaded media (`media_data`), sandbox environments (`sandbox_venvs`),
-the audit index (`opensearch_data`) and the storage service's files (`rustfs_data`:
+the audit index (`opensearch_data`) and the storage service's files (`storage_data`:
 Storage files, knowledge collection documents, avatars and uploaded plugin packages).
 Remove one explicitly with `docker volume rm <name>` (and recreate it) if you want it
-fresh. Reset `crew_pgdata` and `rustfs_data` together: the database lists the stored files,
+fresh. Reset `crew_pgdata` and `storage_data` together: the database lists the stored files,
 so a new database leaves the old files orphaned and new files leave the database pointing
 at files that are gone.
 
@@ -293,47 +293,11 @@ want to keep:
 
 Use plain `docker compose down` to stop the stack and keep all of them.
 
-#### Upgrade step: move stored files to the external `rustfs_data`
-
-You need this step once when `docker volume ls --filter name=rustfs_data` lists
-`<project>_rustfs_data` but not `<INSTANCE_PREFIX>rustfs_data` (releases up to v1.7.x and
-`developer` checkouts from before this change). There `rustfs_data` was a volume of the
-Compose project, so Docker named it `<project>_rustfs_data`: `src_rustfs_data` for a stack
-started from `src/`, or `<COMPOSE_PROJECT_NAME>_rustfs_data` if `src/.env` sets one. Now the
-stack mounts the external volume `<INSTANCE_PREFIX>rustfs_data` (`rustfs_data` with no
-prefix) instead. Copy the files over **before** the first start of the new version. If you
-skip it, `docker compose up` stops because `rustfs_data` does not exist; if you only create
-the volume, the stack starts on an empty one, and Storage and knowledge collections list
-files that cannot be opened.
-
-Stop the old stack with plain `docker compose down` (never `-v`: on the old version that
-deletes the old volume), update, then copy. `docker volume ls --filter name=rustfs_data`
-lists every volume with that name in it; the old one is `<project>_rustfs_data`, where the
-project is the folder you started EpicStaff from (`src`) or your `COMPOSE_PROJECT_NAME`. The
-commands below use `src_rustfs_data` and an empty `INSTANCE_PREFIX`, so replace either name
-if yours differs:
-
-```bash
-docker volume create rustfs_data
-docker run --rm -v src_rustfs_data:/from:ro -v rustfs_data:/to python:3.12.10-slim@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5d1805692d11588db cp -a /from/. /to/
-cd src
-docker compose up -d
-```
-
-The same commands work in PowerShell. `cp -a` keeps the owner, permissions and timestamps
-of every file. If the copy prints an error, the old stack was probably still running: stop
-it, run `docker volume rm rustfs_data` and `docker volume create rustfs_data`, and copy
-again.
-
-Copy only into an empty volume. Copying into a volume the new version has already used
-merges the two without a message, and where the same file exists in both, the old copy
-replaces the newer one. If the new version already started without the copy and nothing was
-uploaded since, stop it with `docker compose down`, run `docker volume rm rustfs_data`, then
-the steps above. If files were uploaded since, download them from Storage first and upload
-them again after the copy.
-
-The old volume stays as it was; once Storage files and knowledge documents open again,
-remove it with `docker volume rm src_rustfs_data`.
+**Coming from a version that kept the stored files in the project volume** (releases up to
+v1.7.x and earlier `developer` checkouts): if `docker volume ls` lists `<project>_rustfs_data`
+(`src_rustfs_data` by default) but no `storage_data`, copy the files into the new volume before
+the first start. The commands are in step 5 of
+[Upgrading to a newer release](../.github/release-bundle/INSTALL.md#upgrading-to-a-newer-release).
 
 ### `src/.env`
 

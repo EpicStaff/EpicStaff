@@ -63,6 +63,6 @@ volumes:
   opensearch_data:
     external: false
     name: e2e_opensearch_data
-  rustfs_data:
+  storage_data:
     external: false
-    name: e2e_rustfs_data
+    name: e2e_storage_data

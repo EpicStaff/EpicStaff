@@ -26,7 +26,7 @@ host; nothing from the suite is shipped in a service image.
 - **Real stack.** `src/docker-compose.yaml` plus the override `tests/e2e/docker-compose.e2e.yaml`,
   started under its own compose project (`-p epicstaff-e2e`).
 - **Isolated data.** The override turns the five volumes the main file declares as external
-  (`crew_pgdata`, `sandbox_venvs`, `media_data`, `opensearch_data`, `rustfs_data`) into
+  (`crew_pgdata`, `sandbox_venvs`, `media_data`, `opensearch_data`, `storage_data`) into
   project-local `e2e_*` volumes. `down -v` removes them, and an e2e run never touches the dev
   database or stored files.
 - **Mock LLM.** The override adds `mock-llm` (`tests/e2e/mock_llm/server.py`, stdlib only, run

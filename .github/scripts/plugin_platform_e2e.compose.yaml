@@ -1,7 +1,7 @@
 # For .github/scripts/plugin_platform_e2e.sh only, on top of src/docker-compose.yaml. That file
 # declares five volumes external. Here they become volumes of the run's own Compose project,
 # created empty and removed by its `down -v`, so a run needs none of them to exist on a CI
-# runner. Only rustfs_data gets a name of its own: the other four keep the base file's fixed
+# runner. Only storage_data gets a name of its own: the other four keep the base file's fixed
 # names (crew_pgdata, media_data, sandbox_venvs, opensearch_data), so on a machine that has them
 # a run mounts them and its `down -v` deletes them. Run it only where those volumes do not
 # exist, such as CI.
@@ -14,6 +14,6 @@ volumes:
     external: false
   opensearch_data:
     external: false
-  rustfs_data:
+  storage_data:
     external: false
-    name: plugin_e2e_rustfs_data
+    name: plugin_e2e_storage_data
