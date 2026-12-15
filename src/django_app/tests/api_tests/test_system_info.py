@@ -24,6 +24,7 @@ def member_client(client_as, member_only):
     PLUGINS_ENABLED=False,
     SESSION_AUDIT_TRAIL_ENABLED=True,
     USER_AUDIT_TRAIL_ENABLED=False,
+    TIME_ZONE="Europe/Kyiv",
 )
 def test_a_member_reads_build_identity_and_feature_flags(member_client):
     response = member_client.get(reverse(URL_NAME))
@@ -35,6 +36,7 @@ def test_a_member_reads_build_identity_and_feature_flags(member_client):
         "git_sha": "3f9c2a1e" + "0" * 32,
         "commit_date": "2026-11-24T14:02:00+02:00",
         "import_version": IMPORT_VERSION,
+        "timezone": "Europe/Kyiv",
         "features": {
             "chats": True,
             "dashboard": False,

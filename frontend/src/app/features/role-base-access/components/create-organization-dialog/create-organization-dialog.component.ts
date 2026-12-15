@@ -41,6 +41,7 @@ import { catchError, EMPTY, filter, finalize, map, Observable, of, switchMap, ta
 
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ToastService } from '../../../../services/notifications';
+import { SystemInfoService } from '../../../about/services/system-info.service';
 import { AdminOrganizationsService } from '../../services/admin/organizations.service';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import {
@@ -118,6 +119,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
     // retention is per-organization dialog state, not part of the organization list the storage caches
     private organizationsApi = inject(AdminOrganizationsService);
     private profileService = inject(ProfileService);
+    // loaded by the sidenav
+    private readonly systemInfo = inject(SystemInfoService).systemInfo;
     private dialogData = inject<GetOrganizationResponse>(DIALOG_DATA, { optional: true });
     private readonly retentionLabelIdPrefix = `organization-retention-label-${nextDialogId++}`;
 
@@ -186,8 +189,9 @@ export class CreateOrganizationDialogComponent implements OnInit {
     });
 
     protected readonly timezoneDefaultLabel = computed(() => {
-        const retention = this.retention();
-        return retention ? `Instance default (${retention.default_timezone})` : 'Instance default';
+        // a new organization has no retention to read the zone from
+        const timezone = this.retention()?.default_timezone ?? this.systemInfo()?.timezone;
+        return timezone ? `Instance default (${timezone})` : 'Instance default';
     });
 
     protected readonly scheduleLabelId = `${this.retentionLabelIdPrefix}-dashboard-schedule`;

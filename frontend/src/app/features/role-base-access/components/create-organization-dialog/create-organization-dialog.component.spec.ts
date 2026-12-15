@@ -12,6 +12,8 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { SystemInfo } from '../../../about/models/system-info.model';
+import { SystemInfoService } from '../../../about/services/system-info.service';
 import { OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AdminUserService } from '../../services/admin/admin-user.service';
 import { RolesService } from '../../services/admin/roles.service';
@@ -663,8 +665,8 @@ describe('CreateOrganizationDialogComponent creating an organization', () => {
         settle();
     }
 
-    it('offers the instance default and sends no retention request when no zone is picked', () => {
-        expect(element.querySelector('app-timezone-selector .tz-selector__text')!.textContent).toContain(
+    it('offers the plain instance default and sends no retention request when no zone is picked', () => {
+        expect(element.querySelector('app-timezone-selector .tz-selector__text')!.textContent!.trim()).toBe(
             'Instance default'
         );
 
@@ -672,6 +674,25 @@ describe('CreateOrganizationDialogComponent creating an organization', () => {
 
         http.expectNone((request) => request.url.endsWith('/retention/'));
         expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('names the installation timezone on the instance default option once system info is loaded', () => {
+        TestBed.inject(SystemInfoService).load();
+        http.match((request) => !request.url.endsWith('system-info/')).forEach((request) => request.flush(null));
+        http.expectOne((request) => request.url.endsWith('system-info/')).flush({
+            version: null,
+            git_ref: null,
+            git_sha: null,
+            commit_date: null,
+            import_version: 6,
+            timezone: 'Europe/Kyiv',
+            features: { chats: true, plugins: false, session_audit: true, user_audit: false },
+        } satisfies SystemInfo);
+        settle();
+
+        expect(element.querySelector('app-timezone-selector .tz-selector__text')!.textContent!.trim()).toBe(
+            'Instance default (Europe/Kyiv)'
+        );
     });
 
     it('saves a picked zone for the new organization after it is created', () => {
