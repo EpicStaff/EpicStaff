@@ -13,8 +13,8 @@ from services.audit_export_cleanup_service import (
     ExportCleanupService,
     build_export_redis_client,
 )
-from services.plugin_market_sync_tick_service import PluginMarketSyncTickService
 from services.dashboard_build_service import DashboardBuildService
+from services.plugin_market_sync_tick_service import PluginMarketSyncTickService
 from services.recycle_bin_purge_service import RecycleBinPurgeService
 from services.redis_service import RedisService
 from services.retention_service import RetentionService
