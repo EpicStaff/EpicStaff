@@ -27,7 +27,6 @@ export enum MessageType {
     CONDITION_GROUP = 'condition_group',
     CLASSIFICATION_PROMPT = 'classification_prompt',
     CONDITION_GROUP_MANIPULATION = 'condition_group_manipulation',
-    FINDINGS = 'findings',
     TASK_NODE_STREAM = 'task_node_stream',
     AGENT_NODE_STREAM = 'agent_node_stream',
     KEY_VALUE = 'key_value',
@@ -249,28 +248,6 @@ export interface ConditionGroupManipulationMessageData {
     message_type: MessageType.CONDITION_GROUP_MANIPULATION;
 }
 
-export type FindingSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
-
-export interface Finding {
-    title: string;
-    severity: FindingSeverity;
-    category: string | null;
-    file: string | null;
-    line: number | null;
-    detail: string | null;
-}
-
-export interface FindingsMessageData {
-    title: string | null;
-    summary: string | null;
-    findings: Finding[];
-    total_submitted: number;
-    total_returned: number;
-    truncated: boolean;
-    message: string;
-    message_type: MessageType.FINDINGS;
-}
-
 export type KeyValueMessageMode = KeyValueMode;
 
 // read: `path` is the target variable and `found` is set.
@@ -397,7 +374,6 @@ export type MessageData =
     | ConditionGroupMessageData
     | ClassificationPromptMessageData
     | ConditionGroupManipulationMessageData
-    | FindingsMessageData
     | TaskNodeStreamMessageData
     | AgentNodeStreamMessageData
     | KeyValueMessageData;
