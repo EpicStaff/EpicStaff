@@ -2,6 +2,8 @@ from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..litellm_environment_references import reject_environment_references
+
 # Every level litellm knows, weakest first; the order is the one the UI lists them in.
 # Which levels a given model accepts is decided per model in django_app
 # (ai_models.utils.litellm_model_info.reasoning_support).
@@ -59,6 +61,10 @@ class LLMConfigData(BaseModel):
         `deployment_id` is left out: it only names the model of an Azure config
         (`litellm_call_model`), and litellm sends any call carrying it to Azure.
         Holds the resolved secrets: never log it or put it in an error message.
+
+        Raises:
+            EnvironmentReferenceError: A value starts with `os.environ/` or `oidc/`, which
+                litellm would resolve from the environment of the calling service.
         """
         return _connection_kwargs(self.connection, self.main_secret_argument, self.api_key)
 
@@ -74,6 +80,7 @@ def _connection_kwargs(
     }
     if api_key:
         kwargs[main_secret_argument] = api_key
+    reject_environment_references(kwargs)
     return kwargs
 
 
@@ -96,6 +103,10 @@ class EmbedderConfigData(BaseModel):
         `deployment_id` is left out: it only names the model of an Azure config
         (`litellm_call_model`), and litellm sends any call carrying it to Azure.
         Holds the resolved secrets: never log it or put it in an error message.
+
+        Raises:
+            EnvironmentReferenceError: A value starts with `os.environ/` or `oidc/`, which
+                litellm would resolve from the environment of the calling service.
         """
         return _connection_kwargs(self.connection, self.main_secret_argument, self.api_key)
 
