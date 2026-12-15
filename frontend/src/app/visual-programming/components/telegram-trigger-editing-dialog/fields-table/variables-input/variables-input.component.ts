@@ -3,9 +3,10 @@ import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 
 import { VARIABLE_PREFIX } from '../../../../core/constants/telegram-field-variable-path-prefix';
+import { canCreateVariableAtPath } from '../../../../core/helpers/create-variable.validator';
+import { buildVariablePickerItems, VariablePathPicker } from '../../../../core/helpers/variable-path-picker';
 import { FlowService } from '../../../../services/flow.service';
-import { PickerItem } from '../../../input-map/var-picker-flat.component';
-import { buildVariablePickerItems, VariablePathPicker } from '../../../input-map/variable-path-picker';
+import { CreateProposal, PickerItem } from '../../../input-map/var-picker-flat.component';
 
 /** The row index this single-input picker always uses; the component holds exactly one row. */
 const SINGLE_ROW_INDEX = 0;
@@ -40,6 +41,20 @@ export class VariablesInputComponent {
             this.updatedValue.emit(path);
         },
         pathOf: (rawValue: string) => rawValue,
+        proposeCreate: (_rowIndex, query): CreateProposal | null => {
+            const trimmed = query.trim();
+            if (trimmed === '' || trimmed.endsWith('.')) return null;
+            const segments = trimmed.split('.');
+            const state = this.flowService.startNodeInitialState();
+            if (!canCreateVariableAtPath(segments, state)) return null;
+            return { segments, label: trimmed };
+        },
+        create: (_rowIndex, segments): void => {
+            const result = this.flowService.addVariableAtPath(segments, null);
+            if (!result.ok) return;
+            this.updatedValue.emit(VARIABLE_PREFIX + segments.join('.'));
+            this.variablePicker.close();
+        },
     });
 
     readonly hasError = computed(() => {
