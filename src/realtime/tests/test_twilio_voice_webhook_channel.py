@@ -213,10 +213,6 @@ async def test_signed_calls_filling_a_channels_quota_never_drop_another_channels
     assert isolated_stream_token_repository.consume(newest, bound_key=CHANNEL_TOKEN) is True
 
 
-def _legacy_only_channel():
-    return {"realtime_agent": 42, "realtime_agent_definition": None, "twilio": {"auth_token": seal(AUTH_TOKEN)}}
-
-
 def _channel_without_auth_token():
     channel = _twilio_channel(voice_url=VOICE_URL)
     channel["twilio"]["auth_token"] = None
@@ -226,6 +222,12 @@ def _channel_without_auth_token():
 def _channel_with_undecryptable_auth_token():
     channel = _twilio_channel(voice_url=VOICE_URL)
     channel["twilio"]["auth_token"] = AUTH_TOKEN
+    return channel
+
+
+def _channel_without_agent_definition():
+    channel = _twilio_channel(voice_url=VOICE_URL)
+    channel["realtime_agent_definition"] = None
     return channel
 
 
@@ -247,12 +249,11 @@ def _channel_with_undecryptable_auth_token():
             {"base_url": f"https://{PUBLIC_HOST}"},
             503, "Twilio auth not configured",
         ),
-        # Django no longer accepts the removed legacy staff agent as a destination.
-        (_legacy_only_channel, {}, 404, re.compile(r"(?i)legacy.*42|42.*legacy")),
+        # A correctly signed call to a channel with no agent has nowhere to go.
+        # The detail is free text for humans (None = status only).
+        (_channel_without_agent_definition, {"base_url": f"https://{PUBLIC_HOST}"}, 404, None),
     ],
-    ids=[
-        "bad-signature", "no-auth-token", "undecryptable-auth-token", "legacy-agent-only",
-    ],
+    ids=["bad-signature", "no-auth-token", "undecryptable-auth-token", "no-agent-definition"],
 )
 async def test_call_is_refused_without_twiml(
     resolve_channel, isolated_stream_token_repository, channel, request_kwargs, status, detail
@@ -270,9 +271,7 @@ async def test_call_is_refused_without_twiml(
         await twilio_voice_webhook_channel(CHANNEL_TOKEN, request=_fake_request(**request_kwargs))
 
     assert refused.value.status_code == status
-    if isinstance(detail, re.Pattern):
-        assert detail.search(refused.value.detail)
-    else:
+    if detail is not None:
         assert refused.value.detail == detail
     assert isolated_stream_token_repository.consume(pending_token, bound_key=CHANNEL_TOKEN) is True
 

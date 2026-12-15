@@ -27,6 +27,7 @@ import {
     IMPORT_WITHOUT_SUMMARY_MESSAGE,
     TransferJobsService,
 } from '../../../../core/services/transfer-jobs.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { ImportResultDialogComponent } from '../../../flows/components/import-result-dialog/import-result-dialog.component';
 import { ImportReviewDialogComponent } from '../../../flows/components/import-review-dialog/import-review-dialog.component';
@@ -70,6 +71,7 @@ export class CollectionsImportComponent {
     private readonly collectionsStorageService = inject(CollectionsStorageService);
     private readonly transferJobs = inject(TransferJobsService);
     private readonly importedEntityStorages = inject(ImportedEntityStoragesService);
+    private readonly configService = inject(ConfigService);
 
     importCollections(): void {
         if (this.isImporting()) return;
@@ -144,7 +146,9 @@ export class CollectionsImportComponent {
             // On the dialog itself, not its first button: Enter imports from there.
             autoFocus: 'dialog',
             data: {
-                importResult: buildPreviewImportResult(fileData),
+                importResult: buildPreviewImportResult(fileData, {
+                    isRealtimeEnabled: this.configService.isRealtimeEnabled,
+                }),
                 reviewItems,
                 importFn,
             },

@@ -2932,6 +2932,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -2959,6 +2960,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -2980,6 +2982,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3003,6 +3006,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3033,6 +3037,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3060,6 +3065,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3087,6 +3093,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3110,6 +3117,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3131,6 +3139,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3154,6 +3163,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3178,6 +3188,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3202,6 +3213,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3227,6 +3239,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3250,6 +3263,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3273,6 +3287,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3301,6 +3316,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3328,6 +3344,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3349,6 +3366,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3372,6 +3390,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3396,6 +3415,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3426,6 +3446,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3454,6 +3475,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9325,6 +9347,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9352,6 +9375,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9373,6 +9397,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9403,6 +9428,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9424,6 +9450,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9448,6 +9475,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9473,6 +9501,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9496,6 +9525,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9524,6 +9554,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9551,6 +9582,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9578,6 +9610,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9601,6 +9634,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9625,6 +9659,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9655,6 +9690,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9683,6 +9719,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -11976,6 +12013,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -12006,6 +12044,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -12028,6 +12067,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12051,6 +12091,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12095,6 +12136,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12122,6 +12164,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12143,6 +12186,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12166,6 +12210,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12196,6 +12241,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12238,6 +12284,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12259,6 +12306,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12282,6 +12330,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12305,6 +12354,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12328,6 +12378,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12352,6 +12403,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12377,6 +12429,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12400,6 +12453,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12428,6 +12482,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12455,6 +12510,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12476,6 +12532,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12499,6 +12556,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12523,6 +12581,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12553,6 +12612,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12581,6 +12641,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12729,6 +12790,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12750,6 +12812,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12780,6 +12843,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12801,6 +12865,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12826,6 +12891,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12849,6 +12915,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12877,6 +12944,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12904,6 +12972,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12925,6 +12994,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12949,6 +13019,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12979,6 +13050,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13007,6 +13079,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13034,6 +13107,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13055,6 +13129,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13085,6 +13160,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13106,6 +13182,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13130,6 +13207,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13155,6 +13233,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13178,6 +13257,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13206,6 +13286,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13233,6 +13314,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13254,6 +13336,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13278,6 +13361,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13308,6 +13392,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13336,6 +13421,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14017,6 +14103,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14044,6 +14131,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14065,6 +14153,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14095,6 +14184,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14116,6 +14206,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14140,6 +14231,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14165,6 +14257,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14188,6 +14281,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14216,6 +14310,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14243,6 +14338,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14264,6 +14360,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14288,6 +14385,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14318,6 +14416,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14346,6 +14445,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -16911,6 +17011,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -17140,6 +17241,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -17170,6 +17272,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -17192,6 +17295,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17236,6 +17340,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17263,6 +17368,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17284,6 +17390,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17314,6 +17421,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17335,6 +17443,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17358,6 +17467,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17381,6 +17491,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17405,6 +17516,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17430,6 +17542,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17453,6 +17566,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17481,6 +17595,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17508,6 +17623,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17529,6 +17645,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17552,6 +17669,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17576,6 +17694,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17606,6 +17725,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17634,6 +17754,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17762,6 +17883,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17789,6 +17911,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17810,6 +17933,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17840,6 +17964,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17867,6 +17992,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17888,6 +18014,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17912,6 +18039,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17937,6 +18065,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17960,6 +18089,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17988,6 +18118,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18015,6 +18146,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18036,6 +18168,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18059,6 +18192,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18083,6 +18217,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18113,6 +18248,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18141,6 +18277,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18621,6 +18758,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18651,6 +18789,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18675,6 +18814,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18698,6 +18838,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18726,6 +18867,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18753,6 +18895,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18774,6 +18917,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18798,6 +18942,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18828,6 +18973,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18856,6 +19002,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19752,6 +19899,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19780,6 +19928,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19803,6 +19952,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19831,6 +19981,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19858,6 +20009,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19879,6 +20031,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -19909,6 +20062,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19937,6 +20091,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20198,6 +20353,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -20220,6 +20376,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20264,6 +20421,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20291,6 +20449,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20312,6 +20471,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20342,6 +20502,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20369,6 +20530,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20396,6 +20558,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20417,6 +20580,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20440,6 +20604,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20463,6 +20628,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20486,6 +20652,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20510,6 +20677,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20535,6 +20703,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20558,6 +20727,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20586,6 +20756,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20613,6 +20784,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20634,6 +20806,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20657,6 +20830,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20681,6 +20855,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20711,6 +20886,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20739,6 +20915,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -21484,6 +21661,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -21514,6 +21692,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -21541,6 +21720,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -21569,6 +21749,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -22087,6 +22268,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -22114,6 +22296,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -22142,6 +22325,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65332,6 +65516,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65359,6 +65544,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65386,6 +65572,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65413,6 +65600,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65434,6 +65622,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65457,6 +65646,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65487,6 +65677,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65515,6 +65706,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65536,6 +65728,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65559,6 +65752,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65583,6 +65777,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65607,6 +65802,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65632,6 +65828,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65655,6 +65852,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65678,6 +65876,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65701,6 +65900,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65729,6 +65929,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65756,6 +65957,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65783,6 +65985,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65811,6 +66014,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65832,6 +66036,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65855,6 +66060,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65879,6 +66085,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65903,6 +66110,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65933,6 +66141,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65961,6 +66170,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65989,6 +66199,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -66017,6 +66228,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -71714,6 +71926,21 @@
     }
   },
   "parameters": {
+    "cache_control": {
+      "control": "toggle",
+      "default": null,
+      "draft": false,
+      "group": "advanced",
+      "help_text": "Reuse the unchanged start of prompts for 5 minutes. The first request costs 25% more on input; repeats within 5 minutes cost about 10% of the input price.",
+      "label": "Prompt caching",
+      "limit_from": null,
+      "maximum": null,
+      "minimum": null,
+      "options": [],
+      "overrides": {},
+      "step": null,
+      "value_type": "boolean"
+    },
     "context_length_exceeded_behavior": {
       "control": "select",
       "default": null,

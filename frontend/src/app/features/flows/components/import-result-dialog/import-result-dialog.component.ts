@@ -22,6 +22,8 @@ import { DEFAULT_ENTITY_ICON, ENTITY_ICONS, ENTITY_TYPE_LABELS } from '@shared/c
 
 import {
     EntityTypeResult,
+    importEntityResult,
+    importEntityResults,
     ImportResult,
     ImportResultDialogData,
     ImportResultItem,
@@ -68,31 +70,29 @@ export class ImportResultDialogComponent implements AfterViewInit {
         'LLMModel',
         'LLMConfig',
         'SourceCollection',
-        'RealtimeModel',
-        'RealtimeConfig',
     ];
 
     // Computed signals for dynamic UI
     public totalItemsCount = computed(() => {
         let total = 0;
-        Object.entries(this.importResult).forEach(([key, result]) => {
-            if (result && !this.HIDDEN_ENTITY_TYPES.has(key)) total += result.total;
+        importEntityResults(this.importResult).forEach(([key, result]) => {
+            if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.total;
         });
         return total;
     });
 
     public totalCreatedCount = computed(() => {
         let total = 0;
-        Object.entries(this.importResult).forEach(([key, result]) => {
-            if (result && !this.HIDDEN_ENTITY_TYPES.has(key)) total += result.created.count;
+        importEntityResults(this.importResult).forEach(([key, result]) => {
+            if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.created.count;
         });
         return total;
     });
 
     public totalReusedCount = computed(() => {
         let total = 0;
-        Object.entries(this.importResult).forEach(([key, result]) => {
-            if (result && !this.HIDDEN_ENTITY_TYPES.has(key)) total += result.reused.count;
+        importEntityResults(this.importResult).forEach(([key, result]) => {
+            if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.reused.count;
         });
         return total;
     });
@@ -101,7 +101,9 @@ export class ImportResultDialogComponent implements AfterViewInit {
     public allReused = computed(() => this.totalCreatedCount() === 0 && this.totalReusedCount() > 0);
 
     public entityTypes = computed(() => {
-        const keys = Object.keys(this.importResult).filter((k) => !this.HIDDEN_ENTITY_TYPES.has(k));
+        const keys = importEntityResults(this.importResult)
+            .map(([key]) => key)
+            .filter((k) => !this.HIDDEN_ENTITY_TYPES.has(k));
         return keys.sort((a, b) => {
             const ai = this.ENTITY_TYPE_ORDER.indexOf(a);
             const bi = this.ENTITY_TYPE_ORDER.indexOf(b);
@@ -114,6 +116,21 @@ export class ImportResultDialogComponent implements AfterViewInit {
 
     public visibleEntityTypes = computed(() => {
         return this.entityTypes().filter((et) => this.getEntityTypeCount(et) > 0);
+    });
+
+    /**
+     * What the server left out of the import because voice is off on it, as "<count> <entity type>" per type in
+     * file order; null when it left nothing out.
+     */
+    public skippedSummary = computed<string | null>(() => {
+        const countByType = new Map<string, number>();
+        for (const entry of this.importResult.skipped ?? []) {
+            countByType.set(entry.entity_type, (countByType.get(entry.entity_type) ?? 0) + 1);
+        }
+        if (countByType.size === 0) return null;
+        return [...countByType]
+            .map(([entityType, count]) => `${count} ${this.getEntityTypeLabel(entityType)}`)
+            .join(', ');
     });
 
     constructor(
@@ -158,14 +175,14 @@ export class ImportResultDialogComponent implements AfterViewInit {
      * Get total count for entity type
      */
     public getEntityTypeCount(entityType: string): number {
-        return this.importResult[entityType]?.total || 0;
+        return importEntityResult(this.importResult, entityType)?.total || 0;
     }
 
     /**
      * Get entity type result
      */
     public getEntityTypeResult(entityType: string): EntityTypeResult | undefined {
-        return this.importResult[entityType];
+        return importEntityResult(this.importResult, entityType);
     }
 
     /**
@@ -329,11 +346,6 @@ export class ImportResultDialogComponent implements AfterViewInit {
         ],
         PythonCodeTool: [{ field: 'description', label: 'Description' }],
         MCPTool: [{ field: 'description', label: 'Description' }],
-        RealtimeModel: [
-            { field: 'provider_name', label: 'Provider' },
-            { field: 'is_custom', label: 'Custom' },
-        ],
-        RealtimeConfig: [{ field: 'custom_name', label: 'Model Configuration Name' }],
     };
 
     public getEntityFields(entityType: string, item: ImportResultItem): { label: string; value: string }[] {

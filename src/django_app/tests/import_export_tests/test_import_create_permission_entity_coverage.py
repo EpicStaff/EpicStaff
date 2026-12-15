@@ -27,7 +27,7 @@ from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
 from tables.import_export.enums import EntityType
 from tables.models import Graph, StartNode, SystemOneConfig
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
@@ -143,7 +143,7 @@ def flows_only_importer(django_user_model, acme):
 
 
 @pytest.fixture
-def flow_file_carrying(beta, export_service, openai_realtime_builtin_model):
+def flow_file_carrying(beta, export_service):
     """Factory: a flow export from `beta` that also carries one entity of the case's type."""
 
     def _build(case: CarriedEntityCase):

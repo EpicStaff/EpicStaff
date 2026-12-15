@@ -67,11 +67,6 @@ upstream frontend_server {
     server ${FRONTEND_HOST}:${FRONTEND_PORT} resolve;
 }
 
-upstream realtime_server {
-    zone realtime_server 64k;
-    server ${REALTIME_HOST}:${REALTIME_PORT} resolve;
-}
-
 # keepalive 0: as for backend_server; Uvicorn closes idle connections after 5 s.
 # WEBHOOK_HOST is webhook-upstream in the stack (src/docker-compose.yaml), the webhook service's
 # name on webhook-network alone: nginx then always connects from its address there, the one the
@@ -90,7 +85,8 @@ upstream storage_server {
 
 # Docker's embedded DNS. The upstreams above re-resolve through it (`resolve`), so a
 # recreated container's new IP is picked up without restarting nginx; the
-# /auditor/ location also resolves the auditor through it at request time.
+# /auditor/ location, and the realtime and chat snippets, also resolve their upstream through it
+# at request time.
 resolver 127.0.0.11 valid=10s ipv6=off;
 
 # Every location that proxies must include strip-underscore-forwarding-headers.snippet:
@@ -290,21 +286,11 @@ server {
         proxy_set_header X-Forwarded-Proto $forwarded_proto;
     }
 
-    # /webhooks/ and /voice/: the routes outside services call (public-routes.snippet).
+    # /webhooks/: the route outside services call (public-routes.snippet). /voice/, the other
+    # one, is in the realtime snippet with /realtime/.
     include /etc/nginx/conf.d/public-routes.snippet;
 
-    location /realtime/ {
-        proxy_pass http://realtime_server;
-        include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
-        include /etc/nginx/conf.d/cookie-free-upstream.snippet;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $forwarded_proto;
-    }
+    include /etc/nginx/conf.d/realtime-${REALTIME_ENABLED}.snippet;
 
     include /etc/nginx/conf.d/chat-${CHAT_ENABLED}.snippet;
 

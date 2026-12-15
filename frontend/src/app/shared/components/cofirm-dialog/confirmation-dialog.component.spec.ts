@@ -36,6 +36,34 @@ function query(fixture: ComponentFixture<ConfirmationDialogComponent>, selector:
 }
 
 describe('ConfirmationDialogComponent', () => {
+    it('keeps a long breakdown collapsed until asked, then shows each value in place of its count', () => {
+        const items = Array.from({ length: 20 }, (_, index) => ({
+            label: `library-${index}`,
+            count: 1,
+            value: `1.0.${index} → 1.1.${index}`,
+        }));
+        const fixture = render({ ...BASE_DATA, type: 'warning', breakdown: { title: 'Libraries to update', items } });
+
+        expect(query(fixture, '.breakdown-total')?.textContent?.trim()).toBe('20');
+        expect(query(fixture, '.grid-collapsible.expanded')).toBeNull();
+        query(fixture, '.breakdown-header')!.click();
+        fixture.detectChanges();
+
+        expect(query(fixture, '.grid-collapsible.expanded')).not.toBeNull();
+        const values = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.breakdown-item-count'));
+        expect(values).toHaveLength(20);
+        expect(values[3].textContent?.trim()).toBe('1.0.3 → 1.1.3');
+    });
+
+    it('shows the count of a breakdown item that has no value', () => {
+        const fixture = render({
+            ...BASE_DATA,
+            breakdown: { title: 'Flows', items: [{ label: 'flows', count: 4 }] },
+        });
+
+        expect(query(fixture, '.breakdown-item-count')?.textContent?.trim()).toBe('4');
+    });
+
     it.each([
         ['.cancel-button', { action: 'cancel' }],
         ['app-icon-button.close-button', { action: 'close' }],

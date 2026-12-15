@@ -1,7 +1,7 @@
 import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
 import { Component, computed, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, formatAuthorshipTimestamp } from '@shared/components';
+import { AppSvgIconComponent, CheckboxComponent, formatAuthorshipTimestamp } from '@shared/components';
 import {
     OverflowBadgeDirective,
     OverflowItemDirective,
@@ -10,8 +10,11 @@ import {
 } from '@shared/directives';
 
 import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
-import { Venv, VenvLib, VenvLibUpdate } from '../../models/venv.model';
+import { BUILDING_STATUSES, Venv, VenvLib, VenvLibUpdate } from '../../models/venv.model';
 import { VenvStatusBadgeComponent } from '../venv-status-badge/venv-status-badge.component';
+
+// The hover hint lists this many updates at most, so a venv with many of them keeps a readable hint.
+const MAX_HINT_UPDATES = 10;
 
 interface VenvCardMeta {
     lead: string;
@@ -25,6 +28,7 @@ interface VenvCardMeta {
         OverlayModule,
         MatTooltipModule,
         AppSvgIconComponent,
+        CheckboxComponent,
         OverflowItemsDirective,
         OverflowItemDirective,
         OverflowBadgeDirective,
@@ -38,11 +42,18 @@ export class VenvCardComponent {
     readonly venv = input.required<Venv>();
     readonly canEdit = input<boolean>(false);
     readonly canDelete = input<boolean>(false);
+    /** While the list picks venvs for a bulk action: a click on the card selects it instead of opening it. */
+    readonly selectionMode = input<boolean>(false);
+    readonly selected = input<boolean>(false);
 
     readonly editRequested = output<void>();
     readonly deleteRequested = output<void>();
     /** The state the star was clicked into, not the one it had. */
     readonly favoriteChange = output<boolean>();
+    /** The state the card was clicked into, not the one it had. */
+    readonly selectedChange = output<boolean>();
+    /** The names of the libraries to update to the version the update check found for them. */
+    readonly updateRequested = output<ReadonlySet<string>>();
 
     private readonly nameButton = viewChild<ElementRef<HTMLButtonElement>>('nameButton');
     private readonly favoriteButton = viewChild.required<ElementRef<HTMLButtonElement>>('favoriteButton');
@@ -50,12 +61,36 @@ export class VenvCardComponent {
     protected readonly hiddenLibsOpen = signal(false);
     protected readonly updatesOpen = signal(false);
 
+    protected readonly selectLabel = computed(() => `Select ${this.venv().name}`);
     protected readonly favoriteLabel = computed(() =>
         this.venv().is_favorite ? 'Remove from favorites' : 'Add to favorites'
     );
 
-    protected readonly updates = computed<VenvLibUpdate[]>(() => []);
+    protected readonly updates = computed<VenvLibUpdate[]>(() =>
+        this.venv().libs.flatMap((lib) =>
+            lib.available_version
+                ? [{ name: lib.name, installedVersion: lib.version ?? '', availableVersion: lib.available_version }]
+                : []
+        )
+    );
+    protected readonly hintUpdates = computed(() => this.updates().slice(0, MAX_HINT_UPDATES));
+    protected readonly hiddenUpdatesCount = computed(() => this.updates().length - this.hintUpdates().length);
+    protected readonly updatesHeader = computed(() => {
+        const count = this.updates().length;
+        return count === 1 ? '1 update available:' : `${count} updates available:`;
+    });
     protected readonly updatableLibNames = computed(() => new Set(this.updates().map((update) => update.name)));
+    // An update is a change of the libraries: it needs the same rights, and a venv still building finishes first.
+    protected readonly canUpdateLibraries = computed(
+        () => this.canEdit() && !this.venv().libs_lock && !BUILDING_STATUSES.has(this.venv().status)
+    );
+    // What a click on the arrow does, or why it does nothing; nothing to say to a viewer who may not edit.
+    protected readonly updatesHint = computed(() => {
+        if (!this.canEdit()) return null;
+        if (this.venv().libs_lock) return 'The libraries are locked, so they cannot be updated.';
+        if (BUILDING_STATUSES.has(this.venv().status)) return 'Wait for the build to finish to update.';
+        return this.updates().length === 1 ? 'Click to update it.' : 'Click to update them all.';
+    });
 
     protected readonly meta = computed<VenvCardMeta | null>(() => {
         const venv = this.venv();
@@ -93,8 +128,18 @@ export class VenvCardComponent {
 
     /** The whole card opens the venv, so the row carries the action the pencil used to. */
     onCardClick(): void {
+        if (this.selectionMode()) {
+            this.selectedChange.emit(!this.selected());
+            return;
+        }
         if (!this.canEdit()) return;
         this.editRequested.emit();
+    }
+
+    requestUpdateAll(): void {
+        if (!this.canUpdateLibraries()) return;
+        this.updatesOpen.set(false);
+        this.updateRequested.emit(this.updatableLibNames());
     }
 
     onToggleFavorite(): void {

@@ -10,13 +10,10 @@ from rest_framework.test import APIClient
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from ai_models.models import EmbeddingModel, LLMModel, Provider
-from tables.models.llm_models import RealtimeModel, RealtimeTranscriptionModel
 
 REGISTRIES = [
     ("llm-models", "llm_provider", LLMModel),
     ("embedding-models", "embedding_provider", EmbeddingModel),
-    ("realtime-models", "provider", RealtimeModel),
-    ("realtime-transcription-models", "provider", RealtimeTranscriptionModel),
 ]
 
 

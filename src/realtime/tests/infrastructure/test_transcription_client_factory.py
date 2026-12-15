@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -72,3 +73,41 @@ def test_an_undecryptable_transcript_api_key_fails_naming_the_field_only():
         TranscriptionClientFactory(TRANSPORT_CRYPTOGRAPHER).create(config=config, on_server_event=AsyncMock(), buffer=None)
 
     assert str(failure.value) == "transcript_api_key could not be decrypted"
+
+
+class _RecordingTranscriptionSocket:
+    """Stands in for the OpenAI transcription socket; records every event sent to it."""
+
+    def __init__(self):
+        self.sent_events: list[dict] = []
+
+    async def send(self, message: str) -> None:
+        self.sent_events.append(json.loads(message))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("transcript_model_name", "expected_model"),
+    [("whisper-1", "whisper-1"), (None, "gpt-4o-mini-transcribe")],
+    ids=["configured", "not-configured"],
+)
+async def test_the_transcription_session_uses_the_configured_model(
+    monkeypatch, transcript_model_name, expected_model
+):
+    socket = _RecordingTranscriptionSocket()
+
+    async def open_socket(url, **kwargs):
+        return socket
+
+    monkeypatch.setattr(
+        "infrastructure.transcription.openai_realtime_transcription_client.websockets.connect", open_socket
+    )
+    config = _make_config(transcript_model_name=transcript_model_name)
+    client = TranscriptionClientFactory(TRANSPORT_CRYPTOGRAPHER).create(
+        config=config, on_server_event=AsyncMock(), buffer=None
+    )
+
+    await client.connect()
+
+    [session_update] = socket.sent_events
+    assert session_update["session"]["audio"]["input"]["transcription"]["model"] == expected_model

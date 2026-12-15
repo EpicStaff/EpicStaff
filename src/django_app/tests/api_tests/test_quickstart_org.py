@@ -2,7 +2,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from ai_models.models import DefaultModels, EmbeddingConfig, LLMConfig, Provider
-from tables.models.realtime_models import GeminiRealtimeConfig, OpenAIRealtimeConfig
+from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
 from tables.services.quickstart_service import QuickstartService

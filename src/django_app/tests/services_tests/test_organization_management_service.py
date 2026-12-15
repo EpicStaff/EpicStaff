@@ -247,7 +247,7 @@ def test_org_delete_sweeps_conversation_recordings_and_purges_their_files(
 
     from django.core.files.uploadedfile import SimpleUploadedFile
 
-    from tables.models.realtime_models import (
+    from realtime.models import (
         ConversationRecording,
         OpenAIRealtimeConfig,
         RealtimeAgentChat,
@@ -416,7 +416,7 @@ def test_a_recording_that_cannot_be_deleted_refuses_the_delete(
     from django.core.files.uploadedfile import SimpleUploadedFile
 
     from tables.exceptions import OrganizationStoragePurgeError
-    from tables.models.realtime_models import (
+    from realtime.models import (
         ConversationRecording,
         OpenAIRealtimeConfig,
         RealtimeAgentChat,

@@ -16,7 +16,11 @@ from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
-from tables.models.realtime_models import ElevenLabsRealtimeConfig, OpenAIRealtimeConfig, RealtimeAgentDefinition
+from realtime.models import (
+    ElevenLabsRealtimeConfig,
+    OpenAIRealtimeConfig,
+    RealtimeAgentDefinition,
+)
 from tests.error_envelope import error_text
 
 pytestmark = pytest.mark.django_db

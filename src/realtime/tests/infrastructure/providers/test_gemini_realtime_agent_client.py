@@ -122,7 +122,11 @@ async def _caller_audio(client, pcm_24k: bytes) -> None:
     await client.process_message({"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm_24k).decode()})
 
 
-@pytest.mark.parametrize(("voice", "expected_voice"), [("Kore", "Kore"), ("bogus", "Puck")])
+@pytest.mark.parametrize(
+    ("voice", "expected_voice"),
+    [("Kore", "Kore"), ("Sulafat", "Sulafat"), ("alloy", "Puck"), ("", "Puck"), ("bogus", "Puck")],
+    ids=["catalog-voice", "last-catalog-voice", "openai-voice-falls-back", "blank-falls-back", "unknown-falls-back"],
+)
 async def test_connect_configures_voice_instructions_and_tools(live, voice, expected_voice):
     client = _client(live, voice=voice, rt_tools=[_tool("search", "search the web"), _tool("b")])
 

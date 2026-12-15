@@ -73,6 +73,13 @@ else
   else
     plugins_enabled=false
   fi
+  # Read by the same rule as nginx (src/nginx/docker-entrypoint.d/15-normalize-realtime-enabled.envsh),
+  # so the UI offers the voice pages exactly when nginx routes /realtime/ and /voice/.
+  if env_bool REALTIME_ENABLED false; then
+    realtime_enabled=true
+  else
+    realtime_enabled=false
+  fi
   if env_bool DASHBOARD_ENABLED true; then
     dashboard_enabled=true
   else
@@ -85,6 +92,7 @@ else
   "auditorUrl": "${AUDITOR_API_URL}",
   "isChatEnabled": ${chat_enabled},
   "chatApiUrl": "${CHAT_API_URL:-/chat/}",
+  "isRealtimeEnabled": ${realtime_enabled},
   "isSessionAuditEnabled": ${session_audit_enabled},
   "isUserAuditEnabled": ${user_audit_enabled},
   "isPluginsEnabled": ${plugins_enabled},

@@ -20,10 +20,11 @@ from storage_credentials.exceptions import (
     OrgStorageCredentialMissingError,
     TemporaryCredentialIssueError,
 )
+from realtime.models import RealtimeAgentChat
 from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services.org_credential_store import org_credential_store
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import Graph, PythonCodeResult, RealtimeAgentChat, Secret, Session
+from tables.models import Graph, PythonCodeResult, Secret, Session
 
 GATEWAY = "storage_credentials.services.session_credential_service.StorageAdminGateway"
 BUCKET = settings.STORAGE_BUCKET_NAME

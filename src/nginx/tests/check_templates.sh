@@ -24,9 +24,13 @@
 #     http level only, one set_real_ip_from per entry with X-Forwarded-For as the header and
 #     recursion on, or no real-IP directive for none; that a leftover NGINX_REAL_IP_ENABLED is not
 #     read; and that a conf.d file with real-IP lines of its own next to a listed proxy stops nginx;
-#   - every combination of CHAT_ENABLED, PLUGINS_ENABLED and NGINX_SSL_MODE, with throwaway
-#     self-signed certificates, and every pair of NGINX_SSL_MODE and NGINX_HSTS_ENABLED among
-#     them; with the plugins flag off nothing plugin-related may be rendered;
+#   - every combination of CHAT_ENABLED (REALTIME_ENABLED following it), PLUGINS_ENABLED and
+#     NGINX_SSL_MODE, with throwaway self-signed certificates, and every pair of NGINX_SSL_MODE
+#     and NGINX_HSTS_ENABLED among them; with the plugins flag off nothing plugin-related may be
+#     rendered;
+#   - REALTIME_ENABLED, read like every other boolean (a value that is not one stops nginx with
+#     64): on, /realtime/, /voice/ and /voice/stream proxy to the realtime service; off, nothing
+#     proxies to it and, live, the three are nginx's 404;
 #   - in each, that Strict-Transport-Security follows NGINX_HSTS_ENABLED alone, whatever
 #     NGINX_SSL_MODE: every location of EpicStaff's own server and of the plugin hosts' sends it
 #     with the flag true, none with it false;
@@ -69,7 +73,8 @@
 #     client address, from a trusted proxy only, is the last X-Forwarded-For entry that is not
 #     itself trusted (the leftmost when all are), and the last entry of the X-Forwarded-For the
 #     upstreams get; and that an address in it never makes a caller one of the plugins network;
-#   - a webhook's sender, the X-Real-IP of the public routes (/webhooks/ and /voice/): rendered,
+#   - a webhook's sender, the X-Real-IP of the public routes (/webhooks/, and /voice/ with
+#     REALTIME_ENABLED on): rendered,
 #     the only real-IP lines are the http level's; live, the address every other route of
 #     EpicStaff's server is told (the connection's, or from a proxy in NGINX_TRUSTED_PROXIES the
 #     client of its X-Forwarded-For), from webhook-network and from any other network nginx is on,
@@ -163,7 +168,7 @@ fail() {
 stack_environment=(
   NGINX_SERVER_NAME=epicstaff.test NGINX_SSL_MODE=off NGINX_HSTS_ENABLED=true NGINX_TRUSTED_PROXIES=none
   DJANGO_HOST=django DJANGO_PORT=8000 DJANGO_SGI_WORKERS=1 FRONTEND_HOST=frontend FRONTEND_PORT=80
-  REALTIME_HOST=realtime REALTIME_PORT=8050 WEBHOOK_HOST=webhook WEBHOOK_PORT=8009
+  REALTIME_HOST=realtime REALTIME_PORT=8050 REALTIME_ENABLED=false WEBHOOK_HOST=webhook WEBHOOK_PORT=8009
   AUDITOR_HOST=auditor AUDITOR_PORT=8010 CHAT_ENABLED=false CHAT_UPSTREAM_URL=http://chat:8200
   PLUGINS_ENABLED=false PLUGINS_DEV_MODE=false "PLUGINS_HOST_TEMPLATE={id}.plugins.epicstaff.test"
   PLUGINS_MAX_PACKAGE_MB=300 PLUGINS_MAX_REQUEST_BODY_MB=20 PLUGINS_GATEWAY_SECRET="$gateway_secret"
@@ -1046,6 +1051,30 @@ expect_refused "NGINX_HSTS_ENABLED=maybe is refused" "NGINX_HSTS_ENABLED='maybe'
 expect_refused "an unset NGINX_HSTS_ENABLED is refused" "environment variable NGINX_HSTS_ENABLED is not set" \
   unset:NGINX_HSTS_ENABLED
 
+# REALTIME_ENABLED (15-normalize-realtime-enabled.envsh) is read like every other boolean and names
+# the realtime snippet: on, the voice routes proxy to the realtime service; off, /realtime/ and
+# /voice/ (/voice/stream with it) are nginx's 404 and nothing proxies to the realtime service.
+if expect_valid "REALTIME_ENABLED=Yes is accepted" REALTIME_ENABLED=Yes; then
+  for location in "^~ /voice/" "/voice/stream" "/realtime/"; do
+    expect_location_directive "REALTIME_ENABLED=Yes is read as true: [$location] proxies to the realtime service" \
+      "$location" 'proxy_pass $realtime_upstream'
+  done
+fi
+if expect_valid "REALTIME_ENABLED=false is accepted" REALTIME_ENABLED=false; then
+  for location in "^~ /realtime/" "^~ /voice/"; do
+    expect_location_directive "REALTIME_ENABLED=false: [$location] answers 404" "$location" "return 404"
+  done
+  if has_directive '$realtime_upstream' || has_directive 'location /voice/stream'; then
+    fail "REALTIME_ENABLED=false still renders a location that proxies to the realtime service"
+  else
+    pass "REALTIME_ENABLED=false renders no location that proxies to the realtime service"
+  fi
+fi
+expect_refused "REALTIME_ENABLED=maybe is refused" "REALTIME_ENABLED='maybe' is not a boolean" \
+  REALTIME_ENABLED=maybe
+expect_refused "an unset REALTIME_ENABLED is refused" "environment variable REALTIME_ENABLED is not set" \
+  unset:REALTIME_ENABLED
+
 # The import-job routes cap their body at DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE, which Django reads as a
 # byte size (src/shared/humanize.py); 19-derive-knowledge-archive-size.envsh renders it in bytes
 # and refuses what Django would refuse, and none and 0 (no cap, to nginx).
@@ -1478,9 +1507,12 @@ hsts_for() {
 
 for chat_enabled in false true; do for ssl_mode in off on; do
   hsts_enabled=$(hsts_for "$chat_enabled" "$ssl_mode")
-  flags="CHAT_ENABLED=$chat_enabled NGINX_SSL_MODE=$ssl_mode NGINX_HSTS_ENABLED=$hsts_enabled"
+  # The voice routes follow the chat flag: both are rendered off and on with every check below.
+  realtime_enabled=$chat_enabled
+  flags="CHAT_ENABLED=$chat_enabled REALTIME_ENABLED=$realtime_enabled NGINX_SSL_MODE=$ssl_mode NGINX_HSTS_ENABLED=$hsts_enabled"
   if expect_valid "nginx -t: PLUGINS_ENABLED=false $flags" PLUGINS_ENABLED=false \
-    NGINX_SSL_MODE=$ssl_mode CHAT_ENABLED=$chat_enabled NGINX_HSTS_ENABLED="$hsts_enabled"; then
+    NGINX_SSL_MODE=$ssl_mode CHAT_ENABLED=$chat_enabled REALTIME_ENABLED=$realtime_enabled \
+    NGINX_HSTS_ENABLED="$hsts_enabled"; then
     expect_hsts_rule "PLUGINS_ENABLED=false $flags: Strict-Transport-Security follows NGINX_HSTS_ENABLED" \
       "$hsts_enabled" false
     expect_only_django_cookies "PLUGINS_ENABLED=false $flags: only Django gets and sets cookies"
@@ -1509,7 +1541,8 @@ for chat_enabled in false true; do for ssl_mode in off on; do
   fi
 
   if expect_valid "nginx -t: PLUGINS_ENABLED=true $flags" PLUGINS_ENABLED=true \
-    NGINX_SSL_MODE=$ssl_mode CHAT_ENABLED=$chat_enabled NGINX_HSTS_ENABLED="$hsts_enabled"; then
+    NGINX_SSL_MODE=$ssl_mode CHAT_ENABLED=$chat_enabled REALTIME_ENABLED=$realtime_enabled \
+    NGINX_HSTS_ENABLED="$hsts_enabled"; then
     expect_hsts_rule "PLUGINS_ENABLED=true $flags: Strict-Transport-Security follows NGINX_HSTS_ENABLED on EpicStaff's server and the plugin hosts" \
       "$hsts_enabled" true
     expect_only_django_cookies "PLUGINS_ENABLED=true $flags: only Django gets and sets cookies"
@@ -1698,14 +1731,15 @@ flatten_configuration_lines_missing() { # $1 = location
 # The development server's page and its unreachable answer follow NGINX_HSTS_ENABLED too.
 for chat_enabled in false true; do for ssl_mode in off on; do
   hsts_enabled=$(hsts_for "$chat_enabled" "$ssl_mode")
-  flags="CHAT_ENABLED=$chat_enabled NGINX_SSL_MODE=$ssl_mode NGINX_HSTS_ENABLED=$hsts_enabled PLUGINS_DEV_MODE=true"
+  realtime_enabled=$chat_enabled
+  flags="CHAT_ENABLED=$chat_enabled REALTIME_ENABLED=$realtime_enabled NGINX_SSL_MODE=$ssl_mode NGINX_HSTS_ENABLED=$hsts_enabled PLUGINS_DEV_MODE=true"
   scheme=http
   if [ "$ssl_mode" = on ]; then
     scheme=https
   fi
   if expect_valid "nginx -t: PLUGINS_ENABLED=true $flags" PLUGINS_ENABLED=true PLUGINS_DEV_MODE=true \
-    NGINX_SSL_MODE=$ssl_mode CHAT_ENABLED=$chat_enabled NGINX_HSTS_ENABLED="$hsts_enabled" \
-    "PLUGINS_HOST_TEMPLATE={id}.plugins.epicstaff.localhost" "DJANGO_FRONTEND_BASE_URL=$scheme://epicstaff.localhost" \
+    NGINX_SSL_MODE=$ssl_mode CHAT_ENABLED=$chat_enabled REALTIME_ENABLED=$realtime_enabled \
+    NGINX_HSTS_ENABLED="$hsts_enabled" "PLUGINS_HOST_TEMPLATE={id}.plugins.epicstaff.localhost" "DJANGO_FRONTEND_BASE_URL=$scheme://epicstaff.localhost" \
     "$loopback_marker"; then
     expect_hsts_rule "PLUGINS_ENABLED=true $flags: Strict-Transport-Security follows NGINX_HSTS_ENABLED on EpicStaff's server and the plugin hosts" \
       "$hsts_enabled" true
@@ -1878,7 +1912,7 @@ fi
 
 # The check itself, on a configuration with chat and plugins on, from which rules are deleted:
 #   - every Cookie, Set-Cookie and Clear-Site-Data rule: it must name exactly EpicStaff's own
-#     non-Django locations, the chat snippet's included, and not the plugin host's /api/
+#     non-Django locations, the chat and realtime snippets' included, and not the plugin host's /api/
 #     (another server, which hides Set-Cookie and clears Cookie too);
 #   - only the X-Frame-Options line of cookie-free-upstream.snippet: exactly the same locations
 #     lose it, and Django's still inherit the server's (nginx's inheritance, modelled right).
@@ -1887,9 +1921,9 @@ non_django_locations=$(LC_ALL=C sort << 'LOCATIONS'
 / -> http://frontend_server
 = /chat -> http://frontend_server
 ^~ /webhooks/ -> http://webhook_server
-^~ /voice/ -> http://realtime_server
-/voice/stream -> http://realtime_server
-/realtime/ -> http://realtime_server
+^~ /voice/ -> $realtime_upstream
+/voice/stream -> $realtime_upstream
+/realtime/ -> $realtime_upstream
 /chat/ -> $chat_upstream
 /auditor/ -> $auditor_upstream
 /media/avatars/ -> http://storage_server/epicstaff/system/avatars/
@@ -1904,8 +1938,8 @@ expected_violations() {
     printf '%s\n' "$non_django_locations" | sed "s/\$/: $problem/"
   done | LC_ALL=C sort
 }
-if expect_valid "nginx -t: CHAT_ENABLED=true PLUGINS_ENABLED=true, for the cookie check's self-test" \
-  CHAT_ENABLED=true PLUGINS_ENABLED=true; then
+if expect_valid "nginx -t: CHAT_ENABLED=true REALTIME_ENABLED=true PLUGINS_ENABLED=true, for the cookie check's self-test" \
+  CHAT_ENABLED=true REALTIME_ENABLED=true PLUGINS_ENABLED=true; then
   grep -vF -e 'proxy_set_header Cookie "";' -e 'proxy_hide_header Set-Cookie;' \
     -e 'proxy_hide_header Clear-Site-Data;' "$work_dir/out" > "$work_dir/out-without-cookie-rules"
   found=$(sorted_violations "$work_dir/out-without-cookie-rules")
@@ -2698,7 +2732,7 @@ else
   fail "reaches_auditor_ingest:$wrong"
 fi
 for plugins_enabled in false true; do
-  set_docker_arguments PLUGINS_ENABLED=$plugins_enabled CHAT_ENABLED=true \
+  set_docker_arguments PLUGINS_ENABLED=$plugins_enabled CHAT_ENABLED=true REALTIME_ENABLED=true \
     CHAT_UPSTREAM_URL=http://127.0.0.1:8200 DJANGO_HOST=127.0.0.1 DJANGO_PORT=$live_django_port \
     FRONTEND_HOST=127.0.0.1 FRONTEND_PORT=8001 WEBHOOK_HOST=127.0.0.1 WEBHOOK_PORT=8009 \
     AUDITOR_HOST=127.0.0.1 AUDITOR_PORT=8010 REALTIME_HOST=127.0.0.1 REALTIME_PORT=8050
@@ -2809,7 +2843,7 @@ for plugins_enabled in false true; do
   live_container=""
 done
 
-# X-Forwarded-Proto, live, with chat and plugins on: every upstream is a stub on 127.0.0.1 that
+# X-Forwarded-Proto, live, with chat, voice and plugins on: every upstream is a stub on 127.0.0.1 that
 # answers with the X-Forwarded-Proto, X-Real-IP and X-Forwarded-For it received, asked from inside
 # the container, so from 127.0.0.1:
 #   - NGINX_TRUSTED_PROXIES=127.0.0.0/8, as for a load balancer in front of nginx: every upstream
@@ -2884,7 +2918,7 @@ start_forwarded_proto_container() {
   while [ $# -gt 0 ] && [ "$1" != -- ]; do overrides+=("$1"); shift; done
   [ $# -gt 0 ] && shift
   extra=("$@")
-  set_docker_arguments PLUGINS_ENABLED=true CHAT_ENABLED=true \
+  set_docker_arguments PLUGINS_ENABLED=true CHAT_ENABLED=true REALTIME_ENABLED=true \
     CHAT_UPSTREAM_URL=http://127.0.0.1:8200 DJANGO_HOST=127.0.0.1 DJANGO_PORT=$live_django_port \
     FRONTEND_HOST=127.0.0.1 FRONTEND_PORT=8001 WEBHOOK_HOST=127.0.0.1 WEBHOOK_PORT=8009 \
     AUDITOR_HOST=127.0.0.1 AUDITOR_PORT=8010 REALTIME_HOST=127.0.0.1 REALTIME_PORT=8050 "${overrides[@]}"
@@ -3006,6 +3040,21 @@ if [ "$main_status" = 301 ]; then
   pass "live, NGINX_SSL_MODE=on: EpicStaff's server redirects http /webhooks/x ($main_status)"
 else
   fail "live, NGINX_SSL_MODE=on: EpicStaff's server on http answered $main_status for /webhooks/x, not 301"
+fi
+stop_forwarded_proto_container
+
+# REALTIME_ENABLED=false, live: the voice routes are nginx's 404. Every stub answers 200, so a
+# request that reached the realtime service or fell through to the SPA would show it.
+start_forwarded_proto_container NGINX_TRUSTED_PROXIES=none REALTIME_ENABLED=false
+wrong=""
+for path in /realtime/x /voice/x /voice/stream; do
+  status=$(live curl -s -o /dev/null -w '%{http_code}' -H "Host: epicstaff.test" "http://127.0.0.1$path" || true)
+  [ "$status" = 404 ] || wrong="$wrong [$path: $status]"
+done
+if [ -z "$wrong" ]; then
+  pass "live, REALTIME_ENABLED=false: /realtime/x, /voice/x and /voice/stream are nginx's 404"
+else
+  fail "live, REALTIME_ENABLED=false: the voice routes must be nginx's 404:$wrong"
 fi
 stop_forwarded_proto_container
 

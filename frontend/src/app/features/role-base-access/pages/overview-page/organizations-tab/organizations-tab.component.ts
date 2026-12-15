@@ -38,6 +38,7 @@ import { catchError, distinctUntilChanged, filter, switchMap, tap } from 'rxjs/o
 import { CurrentUserRefreshService } from '../../../../../services/auth/current-user-refresh.service';
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../services/notifications';
+import { SystemInfoService } from '../../../../about/services/system-info.service';
 import { AdminsCellComponent } from '../../../components/admins-cell/admins-cell.component';
 import {
     ALLOWED_MODELS_VIEW_DIALOG_TITLE_ID,
@@ -49,7 +50,12 @@ import { OrgAvatarComponent } from '../../../components/org-avatar/org-avatar.co
 import { StatusBadgeComponent } from '../../../components/status-badge/status-badge.component';
 import { OrganizationsStorageService } from '../../../services/admin/organizations-storage.service';
 import { HardDeleteFlowService } from '../../../services/hard-delete-flow.service';
-import { buildOrganizationDeleteContent, formatRetentionDays, rbacErrorMessage } from '../../../utils';
+import {
+    buildOrganizationDeleteContent,
+    formatRetentionDays,
+    instanceDefaultTimezoneLabel,
+    rbacErrorMessage,
+} from '../../../utils';
 
 const MISSING_VALUE = '—';
 
@@ -96,6 +102,8 @@ export class OrganizationsTabComponent {
     private permissionsService = inject(PermissionsService);
     private hardDeleteFlow = inject(HardDeleteFlowService);
     private currentUserRefresh = inject(CurrentUserRefreshService);
+    // loaded by the sidenav
+    private readonly systemInfo = inject(SystemInfoService).systemInfo;
 
     searchTerm = linkedSignal(() => this.search() ?? '');
     statusFilter = signal<boolean[]>([]);
@@ -112,6 +120,7 @@ export class OrganizationsTabComponent {
         { key: 'sessions', label: 'Sessions', width: 'minmax(120px, 1fr)', headerGroup: 'Retention' },
         { key: 'auditEvents', label: 'Audit Events', width: 'minmax(140px, 1fr)', headerGroup: 'Retention' },
         { key: 'conversations', label: 'Conversations', width: 'minmax(150px, 1fr)', headerGroup: 'Retention' },
+        { key: 'retentionTimezone', label: 'Timezone', width: 'minmax(190px, 1fr)', headerGroup: 'Retention' },
         { key: 'created', label: 'Created', width: 'minmax(120px, 1.5fr)' },
         {
             key: 'status',
@@ -316,6 +325,9 @@ export class OrganizationsTabComponent {
             sessions: retention(config?.sessions_effective_days),
             auditEvents: retention(config?.audit_effective_days),
             conversations: retention(config?.conversations_effective_days),
+            retentionTimezone: config
+                ? (config.retention_timezone ?? instanceDefaultTimezoneLabel(this.systemInfo()?.timezone))
+                : MISSING_VALUE,
             auditVisibility: retention(config?.audit_retention_days),
             created: org.created_at,
             status: org.is_active ? 'active' : 'deactivated',

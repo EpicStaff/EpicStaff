@@ -10,6 +10,7 @@ function systemInfo(overrides: Partial<SystemInfo> = {}): SystemInfo {
         git_sha: SHA,
         commit_date: '2026-11-24T08:00:00Z',
         import_version: 6,
+        timezone: 'UTC',
         features: { chats: true, plugins: false, session_audit: true, user_audit: false },
         ...overrides,
     };

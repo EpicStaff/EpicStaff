@@ -16,12 +16,11 @@ from src.shared.models import UserAction
 from tables.models import Graph, Secret
 from tables.models.graph_models import TelegramTriggerNode
 from tables.models.webhook_models import (
-    RealtimeChannel,
-    TwilioChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
 )
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.redis_service import RedisService
 from tables.services.secrets import secret_encryption, secret_resolver, secret_service
 from tables.services.telegram_trigger_service import (

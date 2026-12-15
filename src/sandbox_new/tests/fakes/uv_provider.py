@@ -36,6 +36,10 @@ class FakeUVProvider(AbstractUVProvider):
         self.fail_install_local: Exception | None = None
         self.fail_build_wheel: Exception | None = None
         self.resolved_versions: dict[str, str] = {}
+        self.resolve_calls: list[tuple[Path, tuple[LibraryString, ...]]] = []
+        self.resolve_wheelhouse_contents: list[list[str]] = []
+        self.resolve_result: dict[str, str] = {}
+        self.fail_resolve: Exception | None = None
         self.built_wheel_name = "fake_library-1.0.0-py3-none-any.whl"
 
     async def init_venv(self, venv_path: Path) -> None:
@@ -66,6 +70,21 @@ class FakeUVProvider(AbstractUVProvider):
 
     def read_resolved_versions(self, venv_path: Path) -> dict[str, str]:
         return dict(self.resolved_versions)
+
+    async def resolve(
+        self,
+        venv_path: Path,
+        *libs: LibraryString,
+        wheelhouse: Path | None = None,
+    ) -> dict[str, str]:
+        self.resolve_calls.append((venv_path, libs))
+        # Read now for the same reason as in `apply`: the wheelhouse is temporary.
+        self.resolve_wheelhouse_contents.append(
+            sorted(path.name for path in wheelhouse.iterdir()) if wheelhouse else []
+        )
+        if self.fail_resolve is not None:
+            raise self.fail_resolve
+        return dict(self.resolve_result)
 
     async def install_local(self, venv_path: Path, *packages: str, wheelhouse: Path) -> None:
         self.install_local_calls.append((venv_path, packages))

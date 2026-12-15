@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 from agents.models import AgentDefinition
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
-from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentDefinition
+from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 
 
 @pytest.fixture

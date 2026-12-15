@@ -16,7 +16,12 @@ from rest_framework import status
 from agents.models import AgentDefinition
 from rbac.models import Organization
 from storage_credentials.models import TemporaryStorageAccount
-from tables.models import OpenAIRealtimeConfig, RealtimeAgentChat, RealtimeAgentDefinition, Secret
+from tables.models import Secret
+from realtime.models import (
+    OpenAIRealtimeConfig,
+    RealtimeAgentChat,
+    RealtimeAgentDefinition,
+)
 
 from .test_run_code_storage_credentials import GATEWAY_PATH, ORG_CREDENTIALS_PATH, FakeStorageGateway
 

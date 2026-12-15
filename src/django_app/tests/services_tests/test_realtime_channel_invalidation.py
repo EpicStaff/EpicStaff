@@ -1,16 +1,18 @@
-"""Coverage for the `post_save`/`post_delete` signal receivers on
-`RealtimeChannel` (`realtime_channel_post_save_handler` /
-`realtime_channel_post_delete_handler` in `webhook_signals.py`) --
-publishing to `realtime_channels:invalidate` so `realtime`'s per-channel
-config cache (`_channel_cache`, TTL 60s) doesn't keep serving a channel
-Django just changed (e.g. `is_enabled` toggled off) or removed entirely."""
+"""Every change to a voice channel, or to its Twilio settings, publishes the channel's token
+on the `realtime` service's invalidation channel, so its per-channel config cache
+(`_channel_cache`, TTL 60s) doesn't keep serving a channel Django just changed (e.g.
+`is_enabled` toggled off) or removed entirely.
 
-from unittest import mock
+The test reads the message off the Redis client rather than patching the publisher, so it
+holds wherever the publishing code lives."""
+
+import json
 
 import pytest
+from django.conf import settings
 
 from rbac.models import Organization
-from tables.models.webhook_models import RealtimeChannel, TwilioChannel
+from realtime.models import RealtimeChannel, TwilioChannel
 
 
 @pytest.fixture
@@ -27,6 +29,14 @@ def _disable(channel):
     channel.save()
 
 
+def _invalidated_tokens(redis_client_mock) -> list[str]:
+    return [
+        json.loads(call.args[1])["token"]
+        for call in redis_client_mock.publish.call_args_list
+        if call.args and call.args[0] == settings.REALTIME_CHANNELS_INVALIDATE_CHANNEL
+    ]
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "change",
@@ -34,31 +44,31 @@ def _disable(channel):
     ids=["create", "update", "delete"],
 )
 def test_every_channel_change_tells_realtime_to_drop_its_cached_config(
-    org, django_capture_on_commit_callbacks, change
+    org, django_capture_on_commit_callbacks, redis_client_mock, change
 ):
     channel = _create(org)
     token = channel.token
-    with mock.patch("tables.signals.webhook_signals.RedisService") as redis_service, \
-            django_capture_on_commit_callbacks(execute=True):
+    redis_client_mock.publish.reset_mock()
+    with django_capture_on_commit_callbacks(execute=True):
         changed = change(org, channel)
 
     expected_token = changed.token if isinstance(changed, RealtimeChannel) else token
-    redis_service.return_value.publish_channel_invalidation.assert_called_once_with(expected_token)
+    assert _invalidated_tokens(redis_client_mock) == [str(expected_token)]
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("change", ["save", "delete"])
 def test_a_twilio_settings_change_tells_realtime_to_drop_the_channels_cached_config(
-    org, django_capture_on_commit_callbacks, change
+    org, django_capture_on_commit_callbacks, redis_client_mock, change
 ):
     channel = _create(org)
     twilio = TwilioChannel.objects.create(channel=channel, account_sid="AC1")
-    with mock.patch("tables.signals.webhook_signals.RedisService") as redis_service, \
-            django_capture_on_commit_callbacks(execute=True):
+    redis_client_mock.publish.reset_mock()
+    with django_capture_on_commit_callbacks(execute=True):
         if change == "save":
             twilio.phone_number = "+15551234567"
             twilio.save()
         else:
             twilio.delete()
 
-    redis_service.return_value.publish_channel_invalidation.assert_called_once_with(channel.token)
+    assert _invalidated_tokens(redis_client_mock) == [str(channel.token)]

@@ -16,7 +16,7 @@ from rest_framework import status
 
 from rbac.authorship import record_last_edit
 from rbac.models import OrganizationUser, ResourceLastEdit
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,

@@ -115,6 +115,7 @@ FEATURES = (
     Feature(
         "Plugins", "PLUGINS_ENABLED", "plugins", ("es_plugins", "plugins_db", "plugins_egress"), ()
     ),
+    Feature("Voice", "REALTIME_ENABLED", "realtime", ("realtime",), ("REALTIME_LOG_LEVEL",)),
 )
 # Default none in every target: django_app, nginx, es_plugins and plugins_db refuse none while
 # plugins are on, so the wizard generates them even for local files.
@@ -260,7 +261,7 @@ FIXED_LIMITS = {
     "volume-permissions": (64, 64, None),
     "webhook": (128, 128, None),
     "manager": (128, 128, None),
-    "realtime": (256, 256, None),
+    "realtime": (256, 256, "realtime"),
     "mailpit": (128, 64, "dev"),
     "auditor": (512, 256, "auditor"),
     "chatdb": (512, 512, "chat"),

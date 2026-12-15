@@ -12,11 +12,13 @@ from plugins.runs.run_guard import PluginRunGuard
 from rest_framework.test import APIClient
 from tables.models import (
     Graph,
+    Session,
+    StorageFile,
+)
+from realtime.models import (
     OpenAIRealtimeConfig,
     RealtimeAgentDefinition,
     RealtimeChannel,
-    Session,
-    StorageFile,
 )
 from ai_models.models import DefaultModels
 from tables.models.graph_models import PythonNode, ScheduleTriggerNode, TelegramTriggerNode, WebhookTriggerNode

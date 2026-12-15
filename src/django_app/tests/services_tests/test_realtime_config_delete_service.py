@@ -9,14 +9,14 @@ import pytest
 from agents.models import AgentDefinition
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
 )
-from tables.services.delete_services import (
+from realtime.services.realtime_config_delete_service import (
     ElevenLabsRealtimeConfigDeleteService,
     GeminiRealtimeConfigDeleteService,
     OpenAIRealtimeConfigDeleteService,

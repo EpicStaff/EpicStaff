@@ -8,9 +8,9 @@ import {
     SelectItem,
     VoiceSelectorComponent,
 } from '@shared/components';
-import { RealtimeVoice } from '@shared/services';
+import { RealtimeVoice, RealtimeVoicesMap } from '@shared/services';
 
-export type RealtimeProvider = 'openai' | 'elevenlabs' | 'gemini';
+import { catalogVoices, REALTIME_PROVIDERS, RealtimeProvider } from '../../../../../../../utils/realtime-provider.util';
 
 @Component({
     selector: 'app-voice-tab',
@@ -32,21 +32,20 @@ export class VoiceTabComponent {
     openaiConfigItems = input<SelectItem[]>([]);
     elevenLabsConfigItems = input<SelectItem[]>([]);
     geminiConfigItems = input<SelectItem[]>([]);
-    voicesMap = input.required<Record<string, RealtimeVoice[]>>();
+    /** The voice catalog by provider; null until it loads. */
+    voicesMap = input.required<Partial<RealtimeVoicesMap> | null>();
+    /** The voice catalog could not be loaded. */
+    voicesError = input(false);
+    /** That the provider does not offer the selected voice, shown under the picker; null when it does. */
+    unofferedVoiceMessage = input<string | null>(null);
+    /** The message blocks Save (shown as an error); otherwise the voice is untouched and it is only a warning. */
+    unofferedVoiceBlocksSave = input(false);
 
     providerChange = output<RealtimeProvider>();
 
-    readonly providers: SelectItem<RealtimeProvider>[] = [
-        { value: 'openai', name: 'OpenAI' },
-        { value: 'elevenlabs', name: 'ElevenLabs' },
-        { value: 'gemini', name: 'Gemini' },
-    ];
+    readonly providers = REALTIME_PROVIDERS;
 
-    availableVoices = computed<RealtimeVoice[]>(() => {
-        const provider = this.activeProvider();
-        if (!provider || provider === 'elevenlabs') return [];
-        return this.voicesMap()[provider] ?? [];
-    });
+    availableVoices = computed<RealtimeVoice[]>(() => catalogVoices(this.activeProvider(), this.voicesMap()));
 
     onProviderSelect(provider: unknown): void {
         this.providerChange.emit(provider as RealtimeProvider);
