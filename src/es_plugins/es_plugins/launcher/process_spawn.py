@@ -21,17 +21,30 @@ In the child, before `execve`, in this order:
 
 A failure in the child is written to a close-on-exec pipe, so the caller gets the reason
 instead of a process that silently exited with 127.
+
+The caller waits for that pipe to close only until a deadline. Between the user switch and
+`execve` the child already runs as the target UID, so any process of that UID may stop it
+(`kill(-1, SIGSTOP)`); it would then never close the pipe, and the launcher, which answers one
+request at a time, would wait forever. A child still short of `execve` at the deadline, or when
+the wait is interrupted, is killed and reaped, and the spawn fails. The launcher holds no
+`CAP_KILL`: a child that has already switched user is killed by a signalling helper
+(`kill_by_uid.signal_uid`), which takes every process of that UID with it; only a process of the
+UID can have stopped the child. A helper that does not finish leaves the child unreaped, for the
+next kill of the UID and the launcher's loop.
 """
 
 import ctypes
 import fcntl
 import os
 import resource
+import select
 import signal
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from es_plugins.launcher.kill_by_uid import signal_uid
 from es_plugins.launcher.plugin_seccomp import install_filter
 
 PR_SET_NO_NEW_PRIVS = 38
@@ -40,6 +53,9 @@ CHILD_FAILURE_EXIT_CODE = 127
 LISTEN_FD = 3
 # Python ignores these; an ignored signal stays ignored across execve.
 _SIGNALS_TO_RESTORE = (signal.SIGPIPE, signal.SIGXFSZ)
+# The child needs milliseconds from fork to execve; the margin is for a loaded node. Past it the
+# child is taken as stopped, and the launcher's loop is held up by no more than this.
+EXEC_TIMEOUT_SECONDS = 5.0
 
 _libc = ctypes.CDLL(None, use_errno=True)
 
@@ -68,11 +84,13 @@ class SpawnSpec:
     """A seccomp program (`plugin_seccomp.plugin_filter`) the process runs under; None for none."""
 
 
-def spawn_process(spec: SpawnSpec) -> int:
+def spawn_process(spec: SpawnSpec, *, timeout_seconds: float = EXEC_TIMEOUT_SECONDS) -> int:
     """Fork and exec `spec`; return the child's pid once `execve` has succeeded.
 
     Raises:
-        SpawnError: A step in the child failed; the child has exited and been reaped.
+        SpawnError: A step in the child failed, or the child had not reached `execve` within
+            `timeout_seconds` and was killed. The child has exited and been reaped, unless the
+            message says it could not be killed yet.
     """
     error_read, error_write = os.pipe2(os.O_CLOEXEC)
     if error_write <= LISTEN_FD:
@@ -85,14 +103,58 @@ def spawn_process(spec: SpawnSpec) -> int:
         os.close(error_read)
         _become_child(spec, error_write)
     os.close(error_write)
-    error = b""
-    while chunk := os.read(error_read, 4096):
-        error += chunk
-    os.close(error_read)
+    try:
+        error, closed = _read_until_closed(error_read, time.monotonic() + timeout_seconds)
+    except BaseException:
+        _kill_unstarted_child(pid, spec.uid)
+        raise
+    finally:
+        os.close(error_read)
+    if closed:
+        if error:
+            os.waitpid(pid, 0)
+            raise SpawnError(error.decode(errors="replace"))
+        return pid
+    reason = f"execve: the process did not reach it within {timeout_seconds:g} s"
     if error:
-        os.waitpid(pid, 0)
-        raise SpawnError(error.decode(errors="replace"))
-    return pid
+        reason = (
+            f"{error.decode(errors='replace')} (then it did not exit within {timeout_seconds:g} s)"
+        )
+    if not _kill_unstarted_child(pid, spec.uid):
+        reason += f"; it could not be killed yet and is left to the next kill of UID {spec.uid}"
+    raise SpawnError(reason)
+
+
+def _read_until_closed(descriptor: int, deadline: float) -> tuple[bytes, bool]:
+    """Read `descriptor` until its last writer closes it or the deadline passes; return what was
+    read and whether it was closed.
+
+    `poll` is retried after a signal by Python itself (PEP 475), with the time left.
+    """
+    poller = select.poll()
+    poller.register(descriptor, select.POLLIN)
+    received = b""
+    while (left := deadline - time.monotonic()) > 0:
+        if not poller.poll(left * 1000):
+            continue
+        chunk = os.read(descriptor, 4096)
+        if not chunk:
+            return received, True
+        received += chunk
+    return received, False
+
+
+def _kill_unstarted_child(pid: int, uid: int) -> bool:
+    """SIGKILL the child and reap it; return False when the signalling helper did not finish, so
+    the child is neither confirmed killed nor reaped."""
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except PermissionError:
+        # It has switched to `uid`, and the launcher has no CAP_KILL (see the module docstring).
+        if not signal_uid(uid, signal.SIGKILL):
+            return False
+    os.waitpid(pid, 0)
+    return True
 
 
 def _become_child(spec: SpawnSpec, error_write: int) -> None:
