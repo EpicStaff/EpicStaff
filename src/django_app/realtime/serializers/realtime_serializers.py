@@ -1,8 +1,6 @@
 from contextlib import contextmanager
 
 from agents.models.agent_models import AgentDefinition
-from ai_models.domain.specs import ModelKind
-from ai_models.repository import CatalogRepository
 from django.conf import settings
 from django.core.validators import RegexValidator
 from rbac.authorship import (
@@ -34,6 +32,7 @@ from realtime.models import (
     RealtimeSessionItem,
     TwilioChannel,
 )
+from realtime.services.realtime_transcription_models import OPENAI_REALTIME_TRANSCRIPTION_MODELS
 from realtime.services.twilio_service import (
     PhoneNumberClaimRefusal,
     TwilioNoAnswerError,
@@ -158,9 +157,92 @@ class RealtimeAgentChatSerializer(serializers.ModelSerializer):
         fields = "__all__"
 
 
+EMPTY_TRANSCRIPTION_MODEL_NAME_MESSAGE = (
+    "Enter a transcription model name, or leave it unset to use the default model."
+)
+
+
+class OpenAIRealtimeTranscriptionModelNameValidationMixin(serializers.Serializer):
+    """Transcription model check for serializers backed by `OpenAIRealtimeConfig`.
+
+    The check reads the name and the server kind the save will store. The server kind is
+    OpenAI itself when the effective `base_url` is unset (NULL or ""), else the config's
+    own OpenAI-compatible server; the effective `base_url` is the incoming value, else the
+    stored one. The name is the incoming value; when the request leaves it out but sends
+    `base_url`, the stored name is checked instead, because changing the server kind can
+    turn a stored name into one the new server refuses.
+
+    In order, the first matching rule decides:
+
+    1. The name is not in the request, and neither is `base_url` or it is a CREATE:
+       no check.
+    2. The name is None: accepted, the realtime service uses its default model.
+    3. UPDATE, the name equals the stored one and the server kind is unchanged: accepted,
+       so a stored model that is no longer allowed never blocks editing the rest of the
+       config.
+    4. The name is "": refused.
+    5. Own server: any other name is accepted, that server may serve other models.
+    6. OpenAI itself: only `OPENAI_REALTIME_TRANSCRIPTION_MODELS` is accepted.
+
+    Errors are keyed by `transcription_model_name`. The check runs in `validate()`
+    because it reads two fields.
+    """
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if "transcription_model_name" in attrs:
+            model_name = attrs["transcription_model_name"]
+        elif "base_url" in attrs and self.instance is not None:
+            model_name = self.instance.transcription_model_name
+        else:
+            return attrs
+        self._validate_transcription_model_name(
+            model_name, uses_own_server=bool(self._effective_base_url(attrs))
+        )
+        return attrs
+
+    def _effective_base_url(self, attrs) -> str | None:
+        if "base_url" in attrs:
+            return attrs["base_url"]
+        if self.instance is not None:
+            return self.instance.base_url
+        return None
+
+    def _keeps_stored_model(self, model_name: str, uses_own_server: bool) -> bool:
+        # An unset base_url is stored as NULL or "": both mean OpenAI itself.
+        return (
+            self.instance is not None
+            and model_name == self.instance.transcription_model_name
+            and uses_own_server == bool(self.instance.base_url)
+        )
+
+    def _validate_transcription_model_name(
+        self, model_name: str | None, *, uses_own_server: bool
+    ) -> None:
+        if model_name is None or self._keeps_stored_model(model_name, uses_own_server):
+            return
+        if not model_name:
+            raise serializers.ValidationError(
+                {"transcription_model_name": EMPTY_TRANSCRIPTION_MODEL_NAME_MESSAGE}
+            )
+        if uses_own_server:
+            return
+        if model_name not in OPENAI_REALTIME_TRANSCRIPTION_MODELS:
+            raise serializers.ValidationError(
+                {
+                    "transcription_model_name": (
+                        f"'{model_name}' is not a transcription model a voice session "
+                        f"supports. Choose one of: "
+                        f"{', '.join(OPENAI_REALTIME_TRANSCRIPTION_MODELS)}."
+                    )
+                }
+            )
+
+
 class OpenAIRealtimeConfigSerializer(
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
+    OpenAIRealtimeTranscriptionModelNameValidationMixin,
     serializers.ModelSerializer,
 ):
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
@@ -202,15 +284,6 @@ class OpenAIRealtimeConfigSerializer(
             "created_at",
         ]
         read_only_fields = ["org", "created_by", "created_at"]
-
-    def validate_transcription_model_name(self, value):
-        # An unchanged stored name is kept, so a model that left the catalog never
-        # blocks editing the rest of the config.
-        if value is None or (self.instance and value == self.instance.transcription_model_name):
-            return value
-        if CatalogRepository.default().model(ModelKind.TRANSCRIPTION, "openai", value) is None:
-            raise serializers.ValidationError(f"'{value}' is not an OpenAI transcription model.")
-        return value
 
 
 class ElevenLabsRealtimeConfigSerializer(

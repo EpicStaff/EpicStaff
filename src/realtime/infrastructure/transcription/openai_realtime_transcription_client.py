@@ -14,6 +14,7 @@ from infrastructure.transcription.event_handlers.transcription_client_event_hand
 from infrastructure.transcription.event_handlers.transcription_server_event_handler import (
     TranscriptionServerEventHandler,
 )
+from infrastructure.transcription.transcription_model import DEFAULT_TRANSCRIPTION_MODEL
 
 
 class OpenaiRealtimeTranscriptionClient(ITranscriptionClient):
@@ -22,7 +23,7 @@ class OpenaiRealtimeTranscriptionClient(ITranscriptionClient):
         api_key: str,
         connection_key: str,
         on_server_event: Callable[[dict], Awaitable[None]] | None = None,
-        model: str = "whisper-1",
+        model: str = DEFAULT_TRANSCRIPTION_MODEL,
         language: str | None = None,
         voice_recognition_prompt: str | None = None,
         buffer: ChatSummarizedBuffer = None,

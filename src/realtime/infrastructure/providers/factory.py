@@ -18,6 +18,7 @@ from infrastructure.providers.openai.openai_realtime_agent_client import (
     OpenaiRealtimeAgentClient,
     TurnDetectionMode,
 )
+from infrastructure.transcription.transcription_model import transcription_model_name
 
 _DEFAULT_LLM = "gemini-2.5-flash"
 
@@ -94,6 +95,7 @@ class RealtimeAgentClientFactory:
                 instructions=instructions,
                 temperature=config.temperature,
                 llm_model=llm_model,
+                tts_model=config.rt_model_name,
                 language=config.language,
                 org_id=config.org_id,
                 user_id=config.user_id,
@@ -119,6 +121,7 @@ class RealtimeAgentClientFactory:
             org_id=config.org_id,
             user_id=config.user_id,
             base_url=config.rt_base_url,
+            transcription_model=transcription_model_name(config),
         )
         client.is_twilio = is_twilio
         client.on_usage = on_usage

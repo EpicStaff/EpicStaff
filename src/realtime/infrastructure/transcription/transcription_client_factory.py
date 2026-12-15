@@ -11,8 +11,7 @@ from utils.transport_secrets import decrypt_transport_secret
 from infrastructure.transcription.openai_realtime_transcription_client import (
     OpenaiRealtimeTranscriptionClient,
 )
-
-DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
+from infrastructure.transcription.transcription_model import transcription_model_name
 
 
 class TranscriptionClientFactory(ITranscriptionClientFactory):
@@ -41,7 +40,7 @@ class TranscriptionClientFactory(ITranscriptionClientFactory):
             ),
             connection_key=config.connection_key,
             on_server_event=on_server_event,
-            model=config.transcript_model_name or DEFAULT_TRANSCRIPTION_MODEL,
+            model=transcription_model_name(config),
             language=config.language,
             voice_recognition_prompt=config.voice_recognition_prompt,
             buffer=buffer,

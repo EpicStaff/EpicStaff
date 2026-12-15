@@ -24,6 +24,7 @@ from infrastructure.providers.openai.event_handlers.agent_server_event_handler i
     HIDDEN_ITEM_ID_SUFFIX_LENGTH,
     ServerEventHandler,
 )
+from infrastructure.transcription.transcription_model import DEFAULT_TRANSCRIPTION_MODEL
 
 # Read at import, so an image missing the catalog fails at start, not on the first call.
 _OPENAI_VOICE_IDS = voice_ids("openai")
@@ -55,6 +56,7 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
         org_id: int | None = None,
         user_id: int | None = None,
         base_url: str | None = None,
+        transcription_model: str = DEFAULT_TRANSCRIPTION_MODEL,
     ):
         super().__init__(
             api_key=api_key,
@@ -79,6 +81,7 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
         self.turn_detection_mode = turn_detection_mode
         self.input_audio_format = input_audio_format
         self.output_audio_format = output_audio_format
+        self.transcription_model = transcription_model
 
         self.server_event_handler = ServerEventHandler(self)
         self.client_event_handler = ClientEventHandler(self)
@@ -136,15 +139,14 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
         return {"type": "audio/pcm", "rate": 24000}
 
     async def update_session(self, config: dict[str, Any]) -> None:
-        """
-        Update session configuration using the GA `session` object shape.
+        """Update session configuration using the GA `session` object shape.
+
+        The input transcription model is always the configured one: a `config` cannot
+        replace it, so a browser `session.update` never overrides the voice configuration.
         """
         voice = config.get("voice") or self.voice
         turn_detection = config.get("turn_detection")
         tool_choice = config.get("tool_choice", "auto")
-        input_audio_transcription = config.get(
-            "input_audio_transcription", {"model": "gpt-4o-mini-transcribe"}
-        )
         raw_modalities = config.get("output_modalities", config.get("modalities", ["audio"]))
         # GA only supports ['text'] or ['audio'], not both combined
         output_modalities = ["audio"] if "audio" in raw_modalities else raw_modalities
@@ -160,7 +162,7 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
                 "input": {
                     "format": self._ga_audio_format(input_audio_format),
                     "turn_detection": turn_detection,
-                    "transcription": input_audio_transcription,
+                    "transcription": {"model": self.transcription_model},
                     **(
                         {}
                         if input_audio_format in ("g711_ulaw", "g711_alaw")
