@@ -49,6 +49,8 @@ const MICROPHONE_SWITCH_FAILED_MESSAGE = 'Could not open the selected microphone
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ChatControlsComponent implements OnInit {
+    /** The floating bar itself: the host has no height, the bar inside is positioned absolutely over the chat. */
+    readonly controlsBar = viewChild.required<ElementRef<HTMLElement>>('controlsBar');
     // Each control set replaces the other, and keyboard mode adds the message field: the focus follows to the new
     // set instead of falling to the page.
     private readonly startSpeakingButton = viewChild<ElementRef<HTMLButtonElement>>('startSpeakingButton');
