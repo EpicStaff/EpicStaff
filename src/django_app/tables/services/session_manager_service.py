@@ -63,7 +63,7 @@ from tables.models.session_models import (
 from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService, secret_names_prefetch
 from tables.services.outdated_knowledge_warning_service import (
-    OutdatedKnowledgeWarning,
+    KnowledgeRagWarning,
     OutdatedKnowledgeWarningService,
 )
 from tables.services.persistent_variables_service import PersistentVariablesService
@@ -476,7 +476,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         # the caller, and each step is isolated so a failing one drops only its own warnings.
         # The run's own warnings come as they are; each knowledge warning is a dict with a
         # `type` and the human-readable `reason` the UI shows.
-        warnings: list[str | KnowledgeSearchConfigWarning | OutdatedKnowledgeWarning] = list(
+        warnings: list[str | KnowledgeSearchConfigWarning | KnowledgeRagWarning] = list(
             run_warnings
         )
         # Loaded once for both knowledge checks: combining surfaces is the costly part.
@@ -500,7 +500,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             warnings += (
                 self._run_warning_step(
                     session,
-                    "build the outdated knowledge warnings",
+                    "build the knowledge RAG warnings",
                     lambda: self.outdated_knowledge_warning_service.build_warnings(
                         graph, subflow_ids, node_surfaces
                     ),

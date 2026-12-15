@@ -23,7 +23,7 @@ For provider-specific audio routing and adapter internals see [realtime-provider
 
 ## Overview
 
-The voice feature allows a `RealtimeAgent` to answer inbound phone calls routed through Twilio and to hold live voice conversations in the browser. When a user calls the configured Twilio phone number:
+The voice feature allows an agent definition with realtime settings (`RealtimeAgentDefinition`) to answer inbound phone calls routed through Twilio and to hold live voice conversations in the browser. When a user calls the configured Twilio phone number:
 
 1. Twilio sends a webhook `POST /voice/{channel_token}` to the realtime service.
 2. The realtime service returns TwiML directing Twilio to open a MediaStream WebSocket at `/voice/{channel_token}/stream`.
@@ -64,7 +64,7 @@ Django
   ├─ GET/POST/PATCH /realtime-channels/  — RealtimeChannel CRUD
   ├─ GET/POST/PATCH /twilio-channels/    — TwilioChannel CRUD
   ├─ GET/POST/PATCH /openai|elevenlabs|gemini-realtime-configs/
-  ├─ GET  /twilio/phone-numbers/         — proxy to Twilio REST API
+  ├─ GET  /twilio-channels/phone-numbers/ — proxy to Twilio REST API
   ├─ POST /twilio/configure-webhook/     — sets VoiceUrl on a Twilio number
   └─ POST /init-realtime/               — creates session, publishes to Redis
 ```
@@ -81,17 +81,17 @@ Django
 | Twilio phone number | Must support inbound voice |
 | Public https address | `WEBHOOK_PUBLIC_BASE_URL` set to a public https address that reaches EpicStaff's nginx, so Twilio can call `/voice/` |
 | Provider config | `OpenAIRealtimeConfig`, `ElevenLabsRealtimeConfig`, or `GeminiRealtimeConfig` with `api_key` and `model_name` |
-| `RealtimeAgent` | Must have exactly one provider config FK set |
+| `RealtimeAgentDefinition` | Must have exactly one provider config FK set |
 
 ### Step-by-step
 
 1. **Create a provider config** — in the configure-models UI open the realtime config dialog, pick a provider (OpenAI / ElevenLabs / Gemini), set `api_key` and `model_name`. Saved to `/<provider>-realtime-configs/`.
 
-2. **Attach the config to a `RealtimeAgent`** — set exactly one of `openai_config` / `elevenlabs_config` / `gemini_config` on the `RealtimeAgent`. Also set `voice`, and optionally `wake_word` / `stop_prompt`.
+2. **Attach the config to a `RealtimeAgentDefinition`** — set exactly one of `openai_config` / `elevenlabs_config` / `gemini_config` on the agent definition's realtime settings (`/realtime-agent-definitions/`). Also set `voice`, and optionally `wake_word` / `stop_prompt`.
 
 3. **Set the public address** — `WEBHOOK_PUBLIC_BASE_URL` must be a public https address, or configure webhook is refused and the channel reports why in `voice_url_error`. Required for Twilio calls to reach the realtime service.
 
-4. **Add a channel** — in the Voice & Channel Settings section click Add Channel: set a name, `channel_type = twilio`, assign the `realtime_agent`, and enter Twilio credentials (`account_sid`, `auth_token_secret_id` referencing a `Secret`, `phone_number`). The server generates the `token`; the channel's address is `voice_url` (`{WEBHOOK_PUBLIC_BASE_URL}/voice/{token}`). A channel uses no webhook trigger.
+4. **Add a channel** — in the Voice & Channel Settings section click Add Channel: set a name, `channel_type = twilio`, assign the `realtime_agent_definition`, and enter Twilio credentials (`account_sid`, `auth_token_secret_id` referencing a `Secret`, `phone_number`). The server generates the `token`; the channel's address is `voice_url` (`{WEBHOOK_PUBLIC_BASE_URL}/voice/{token}`). A channel uses no webhook trigger.
 
 5. **Configure the webhook** — the dialog calls `POST /twilio/configure-webhook/` on save, which sets the Twilio number's `VoiceUrl` to `{WEBHOOK_PUBLIC_BASE_URL}/voice/{token}`. Can also be set manually in the Twilio console.
 
@@ -104,8 +104,8 @@ Django
 ## Data Model
 
 Model files:
-- `src/django_app/tables/models/webhook_models.py` — `RealtimeChannel`, `TwilioChannel`
-- `src/django_app/tables/models/realtime_models.py` — provider configs, `RealtimeAgent`, `RealtimeAgentChat`, `ConversationRecording`
+- `src/django_app/realtime/models/channel_models.py` — `RealtimeChannel`, `TwilioChannel`
+- `src/django_app/realtime/models/realtime_models.py` — provider configs, `RealtimeAgentDefinition`, `RealtimeAgentChat`, `ConversationRecording`
 
 ### `RealtimeChannel` (`db_table = "realtime_channel"`)
 
@@ -114,8 +114,8 @@ Model files:
 | `name` | CharField(250) | Display name |
 | `channel_type` | CharField(50) choices | `"twilio"` (default). Future: whatsapp, telegram |
 | `token` | UUIDField | Auto-generated UUID, unique, not editable. Used in all webhook URLs |
-| `realtime_agent` | FK → `RealtimeAgent` | `SET_NULL` nullable. The agent that handles calls on this channel |
-| `is_active` | BooleanField | default `True` |
+| `realtime_agent_definition` | FK → `RealtimeAgentDefinition` | `SET_NULL` nullable. The agent that handles calls on this channel |
+| `is_enabled` | BooleanField | default `True` |
 
 ### `TwilioChannel` (`db_table = "twilio_channel"`)
 
@@ -159,23 +159,23 @@ The address Twilio calls is not stored: `RealtimeChannel.voice_url` builds it as
 | `model_name` | `"gemini-3.1-flash-live-preview"` |
 | `voice_recognition_prompt` | null |
 
-### `RealtimeAgent` (`db_table = "realtime_agent"`)
+### `RealtimeAgentDefinition` (`db_table = "realtime_agent_definition"`)
 
 | Field | Notes |
 |---|---|
-| `agent` | OneToOneField → `Agent`, `primary_key=True`, `related_name="realtime_agent"` |
-| `wake_word` | null; defaults to `agent.role` or `"agent"` on save |
+| `agent_definition` | OneToOneField → `agents.AgentDefinition`, `primary_key=True`, `related_name="realtime_agent"` |
+| `wake_word` | null; defaults to `agent_definition.name` or `"agent"` on save |
 | `stop_prompt` | default `"stop"` |
 | `voice` | default `"alloy"` |
 | `openai_config` | FK → `OpenAIRealtimeConfig`, nullable |
 | `elevenlabs_config` | FK → `ElevenLabsRealtimeConfig`, nullable |
 | `gemini_config` | FK → `GeminiRealtimeConfig`, nullable |
 
-**At most one** provider config FK may be set — enforced in `clean()` and `RealtimeAgentWriteSerializer.validate()`. Helpers: `active_provider_config` → returns the non-null config; `provider_name` → `"openai"` / `"elevenlabs"` / `"gemini"` / `None`.
+**At most one** provider config FK may be set — enforced in `clean()`. Helpers: `active_provider_config` → returns the non-null config; `provider_name` → `"openai"` / `"elevenlabs"` / `"gemini"` / `None`.
 
 ### `RealtimeAgentChat` — session snapshot
 
-Created once per call/conversation; captures the agent's config at session start so later edits don't affect a live call. Key fields: `rt_agent` (FK, SET_NULL), `connection_key` (TextField), `created_at`, `ended_at`, `duration_seconds`, `end_reason` (`completed` / `error` / `cancelled` / `timeout`), `wake_word` / `stop_prompt` / `voice`, `language` / `voice_recognition_prompt`, `input_audio_format` / `output_audio_format` (`pcm16` / `g711_ulaw` / `g711_alaw`, default `pcm16`), and nullable FK snapshots `openai_config` / `elevenlabs_config` / `gemini_config`.
+Created once per call/conversation; captures the agent's config at session start so later edits don't affect a live call. Key fields: `rt_agent_definition` (FK, SET_NULL), `connection_key` (TextField), `created_at`, `ended_at`, `duration_seconds`, `end_reason` (`completed` / `error` / `cancelled` / `timeout`), `wake_word` / `stop_prompt` / `voice`, `language` / `voice_recognition_prompt`, `input_audio_format` / `output_audio_format` (`pcm16` / `g711_ulaw` / `g711_alaw`, default `pcm16`), and nullable FK snapshots `openai_config` / `elevenlabs_config` / `gemini_config`.
 
 ### `ConversationRecording`
 
@@ -191,19 +191,19 @@ Created once per call/conversation; captures the agent's config at session start
 
 Only the realtime service creates recordings: `POST /conversation-recordings/` requires the SYSTEM API key, and any other caller (a JWT session or a USER API key) gets 403. The file must be a WAV of at most `MAX_VOICE_RECORDING_SIZE` (default `22mb`), or the API answers 400. realtime reads the same variable and caps each call direction's audio at that size less the 44-byte WAV header (`MAX_RECORDING_AUDIO_BYTES` in `src/realtime/core/config.py`), so its file always fits. At the default, that is about 48 minutes of 8 kHz µ-law audio per direction.
 
-The file lives on django_app's media volume exactly as long as its row: deleting a recording, directly or through its chat, removes the file once the deletion commits (`tables/signals/conversation_recording_signals.py`). An organization delete removes its recordings' files inside its transaction, before any row goes, and is refused if one cannot be deleted (`TablesOrganizationDeletion._purge_storage`). No URL serves the media volume, not even with `DJANGO_DEBUG` on.
+The file lives on django_app's media volume exactly as long as its row: deleting a recording, directly or through its chat, removes the file once the deletion commits (`realtime/signals.py`). An organization delete removes its recordings' files inside its transaction, before any row goes, and is refused if one cannot be deleted (`RealtimeOrganizationDeletion.sweep` in `realtime/services/organization_deletion.py`). No URL serves the media volume, not even with `DJANGO_DEBUG` on.
 
 ---
 
 ## Django Backend API
 
-Base path: `/api/`. Router in `src/django_app/tables/urls.py`; viewsets in `views/model_view_sets.py`; serializers in `serializers/model_serializers.py`.
+Base path: `/api/`. Router in `src/django_app/realtime/urls.py`; viewsets in `realtime/views.py`; serializers in `realtime/serializers/realtime_serializers.py`.
 
 ### `GET|POST|PATCH|PUT|DELETE /realtime-channels/`
 
 Full `ModelViewSet`. Permission: `IsAuthenticatedOrApiKey`. Queryset: `RealtimeChannel.objects.select_related("twilio")`.
 
-Filterable: `realtime_agent`, `channel_type`, `is_active`, `token`. The `?token=` filter is how the FastAPI service resolves a channel.
+Filterable: `realtime_agent_definition`, `channel_type`, `is_enabled`, `token`. The `?token=` filter is how the FastAPI service resolves a channel.
 
 Read serializer expands `twilio` inline (`_TwilioChannelReadSerializer`), with the read-only `voice_url` and `voice_url_error`. The realtime service's by-token lookup (`lookup-by-token`) returns the same two fields under `twilio`.
 
@@ -214,8 +214,8 @@ Example response item:
   "name": "Support line",
   "channel_type": "twilio",
   "token": "f2c1...uuid",
-  "realtime_agent": 7,
-  "is_active": true,
+  "realtime_agent_definition": 7,
+  "is_enabled": true,
   "twilio": {
     "channel": 12,
     "account_sid": "AC...",
@@ -227,7 +227,7 @@ Example response item:
 }
 ```
 
-Create request: `{ "name", "channel_type": "twilio", "realtime_agent": <id|null>, "is_active": true }`. `token` is server-generated.
+Create request: `{ "name", "channel_type": "twilio", "realtime_agent_definition": <id|null>, "is_enabled": true }`. `token` is server-generated.
 
 ---
 
@@ -267,16 +267,30 @@ only verifies the signature of Twilio's inbound requests and is never sent anywh
 
 ---
 
-### `GET /twilio/phone-numbers/`
+### `GET /twilio-channels/phone-numbers/`
 
-Proxies the Twilio REST API to list incoming phone numbers. Credentials passed via request headers: `X-Twilio-Account-Sid`, `X-Twilio-Auth-Token`.
+Proxies the Twilio REST API to list up to 100 incoming phone numbers of a Twilio account. Permission: `Voice: READ`.
+
+Query parameters:
+
+| Parameter | Description |
+|---|---|
+| `sid` | Twilio Account SID |
+| `auth_token_secret_id` | Id of a `Secret` of the active organization that holds the Twilio auth token |
+
+The server reads the auth token from the `Secret`; the client never sends the token itself.
 
 **Response:**
 ```json
 { "results": [ { "sid": "PN...", "phone_number": "+15551234567", "friendly_name": "...", "voice_url": "" } ] }
 ```
 
-`400` if headers are missing; `502` on upstream Twilio error.
+Errors:
+- `400` when `sid` or `auth_token_secret_id` is missing. The body names each missing parameter.
+- `400` when `sid` is not a valid Twilio Account SID.
+- `400` when `auth_token_secret_id` is not a secret of the active organization. An id of another organization gets the same answer as an unknown id.
+- `400` when Twilio answers with an error status (for example, the SID and the auth token do not match; a Twilio server error also gives 400).
+- `502` when Twilio cannot be reached or the call fails for another reason.
 
 ---
 
@@ -305,11 +319,11 @@ Bootstraps a realtime session. Used by both the browser path and the Twilio stre
 
 **Request:**
 ```json
-{ "agent_id": <int, required>, "config": { ...optional overrides... } }
+{ "agent_definition_id": <int, required>, "config": { ...optional overrides... } }
 ```
 
-Flow (in `RealtimeService.init_realtime`):
-1. Load `RealtimeAgent`, validate an `active_provider_config` exists.
+Flow (in `RealtimeService.init_realtime_agent_definition`):
+1. Load `RealtimeAgentDefinition`, validate an `active_provider_config` exists.
 2. Generate `connection_key` (uuid4), persist `RealtimeAgentChat` snapshot.
 3. Build `RealtimeAgentChatData` via `ConverterService.convert_rt_agent_chat_to_pydantic()`.
 4. Apply any `config` overrides (the Twilio path overrides `input_audio_format` / `output_audio_format` to `g711_ulaw`).
@@ -334,7 +348,7 @@ Called by Twilio on an inbound call.
 **Security:** Requests are validated using Twilio's `X-Twilio-Signature` header and the auth token resolved from `TwilioChannel.auth_token_secret`. Invalid signature → `403`. No auth token configured → `503` (fail closed). The URL for validation is the scheme and host of the channel's `voice_url` plus the request's path and query.
 
 Flow:
-1. `get_channel_config(token)` fetches `GET /realtime-channels/?token={token}` from Django (60s cache). No `realtime_agent` in the result → `404`.
+1. `get_channel_config(token)` fetches `GET /realtime-channels/?token={token}` from Django (60s cache). No `realtime_agent_definition` in the result → `404`.
 2. Computes the MediaStream WS URL as `wss://{host of voice_url}/voice/{token}/stream` from the channel's `voice_url` only. No `voice_url` → `503`.
 3. Mints a single-use `stream_token` (`StreamTokenRepository.mint(bound_key=channel_token)`) and returns TwiML embedding it in a nested `<Parameter>`:
    ```xml
@@ -364,9 +378,9 @@ This closes what was previously an unauthenticated WebSocket route: before this 
 
 Twilio opens this WebSocket immediately after the TwiML response.
 
-1. Resolve `(agent_id, channel)` from token; close if no agent.
+1. Resolve `(agent_definition_id, channel)` from token; close if no agent definition.
 2. Accept the WebSocket, read the first Twilio frames (`connected` → `start`) to capture `streamSid`, then validate `stream_token` as described above — closing the connection here if it's missing, invalid, expired, or already used.
-3. **POST `/init-realtime/`** with `{ "agent_id", "config": { "input_audio_format": "g711_ulaw", "output_audio_format": "g711_ulaw" } }` → receives `connection_key`.
+3. **POST `/init-realtime/`** with `{ "agent_definition_id", "config": { "input_audio_format": "g711_ulaw", "output_audio_format": "g711_ulaw" } }` → receives `connection_key`.
 4. **Poll `ConnectionRepository`** up to 20× at 0.1s (≈2s) for the `RealtimeAgentChatData` delivered via Redis. Close WS if it never arrives.
 5. Instantiate `VoiceCallService` and call `execute()`.
 
@@ -503,16 +517,16 @@ Note: the channel write path relies on the **60s TTL** expiry.
 
 | Symptom | Likely cause |
 |---|---|
-| Call returns 404 at `/voice/{token}` | Channel has no `realtime_agent` assigned, or token is wrong. Check `GET /realtime-channels/?token=...` |
+| Call returns 404 at `/voice/{token}` | Channel has no `realtime_agent_definition` assigned, or token is wrong. Check `GET /realtime-channels/?token=...` |
 | 403 Invalid Twilio signature | The `Secret` referenced by `TwilioChannel.auth_token_secret` doesn't match the Twilio account's actual auth token; or Twilio calls a host other than the one in `WEBHOOK_PUBLIC_BASE_URL` (for example an old address). Run configure webhook again so the `VoiceUrl` in Twilio matches exactly |
 | 503 at `/voice/{token}` | The channel has no `voice_url`: `WEBHOOK_PUBLIC_BASE_URL` is empty |
 | Stream connects then drops after ~2s | `VoiceCallService` polled `ConnectionRepository` and never found the snapshot. Check that `redis_listener` is running (`redis_listener: connected to Redis` on startup), and that `init-realtime` succeeded. The agent must have a provider config |
 | Stream WS closes immediately after `start` | `stream_token` missing/invalid/expired/already consumed. TTL is only `STREAM_TOKEN_TTL_SECONDS` (120s default) — a long delay between the TwiML response and Twilio opening the Media Stream WS, or a retried/duplicated call to the TwiML webhook, can exhaust it before the stream connects |
-| `init-realtime` returns 400 | `RealtimeAgent` has no `active_provider_config`, or `agent_id` is invalid |
+| `init-realtime` returns 400 | `RealtimeAgentDefinition` has no `active_provider_config`, or `agent_definition_id` is invalid |
 | Garbled phone audio | `input_audio_format` / `output_audio_format` not `g711_ulaw` on the Twilio path. The stream handler forces these via the `init-realtime` `config` override |
 | Stale channel after edit | Per-channel cache has 60s TTL. Restart the service or wait it out |
 | Pydantic error in `redis_listener` | A required `RealtimeAgentChatData` field (`rt_model_name`, `rt_api_key`) was null. Ensure the provider config has both set |
 | Recordings or end metadata missing | `VoiceCallService` POSTs with `connection_key`; a refused recording is logged at error level and dropped. A missing `RealtimeAgentChat` row returns 400 on the recording and 404 on `end`: confirm the chat row exists. A 400 on `file` means the WAV was over the size limit or not a WAV |
-| Phone numbers not loading in dialog | `account_sid` and `auth_token` must both be present. Numbers are fetched lazily — open the dropdown to trigger. Cache resets when credentials change |
+| Phone numbers not loading in dialog | Account SID and Auth Token must both be set: the dialog sends them as `sid` and `auth_token_secret_id` to `GET /twilio-channels/phone-numbers/`, and the secret must belong to the active organization. Numbers are fetched lazily — open the dropdown to trigger. Cache resets when credentials change |
 | Browser WS closes with `1011` | `connection_key` not found in `ConnectionRepository` — Redis snapshot never arrived. Check Redis connectivity and that `init-realtime` returned `201` before opening the WS |
 

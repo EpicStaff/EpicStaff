@@ -28,7 +28,7 @@ def client():
 
 @pytest.fixture
 def handler(client):
-    return TranscriptionClientEventHandler(client, buffer=MagicMock())
+    return TranscriptionClientEventHandler(client)
 
 
 @pytest.mark.asyncio

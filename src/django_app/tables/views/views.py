@@ -3,13 +3,10 @@ import time
 from collections import defaultdict
 from typing import ClassVar
 
-from agents.models import AgentDefinition
 from ai_models.serializers.default_config_serializers import DefaultModelsSerializer
 from django.conf import settings
-from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
-from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -75,7 +72,6 @@ from tables.serializers.quickstart_serializers import (
 )
 from tables.serializers.serializers import (
     BulkIdsSerializer,
-    InitRealtimeSerializer,
     NotifyEmailSerializer,
     ProcessRagIndexingEstimateSerializer,
     ProcessRagIndexingSerializer,
@@ -95,13 +91,9 @@ from tables.services.knowledge_services.indexing_service import IndexingService
 from tables.services.knowledge_services.naive_rag_service import NaiveRagService
 from tables.services.notification_email_sender import NotificationEmailSender
 from tables.services.quickstart_service import QuickstartService
-from tables.services.realtime_service import RealtimeService
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import (
     RunAdmissionRefusedError,
-    RunKind,
-    RunSubject,
-    assert_run_admitted,
 )
 from tables.services.run_python_code_service import RunPythonCodeService
 from tables.services.secrets import SecretResolver
@@ -137,7 +129,6 @@ from tables.swagger_schemas.python_code_schemas import RUN_PYTHON_CODE_POST
 from tables.swagger_schemas.python_node_test_mode_schema import (
     LAST_TEST_INPUT_SWAGGER as _LAST_TEST_INPUT_SWAGGER,
 )
-from tables.swagger_schemas.realtime_schemas import INIT_REALTIME_POST
 from tables.swagger_schemas.sessions_schema import (
     GET_UPDATES_GET,
     RUN_SESSION_POST,
@@ -171,7 +162,6 @@ converter_service = ConverterService()
 session_manager_service = SessionManagerService()
 session_test_run_service = SessionTestRunService(session_manager_service=session_manager_service)
 run_python_code_service = RunPythonCodeService()
-realtime_service = RealtimeService()
 quickstart_service = QuickstartService()
 notification_email_sender = NotificationEmailSender()
 
@@ -669,121 +659,6 @@ class RunPythonCodeAPIView(APIView):
         )
 
 
-class InitRealtimeAPIView(APIView):
-    # A realtime session is a person's voice conversation; plugins have no part in it.
-    permission_classes = [IsAuthenticated, DenyPluginCredential]
-    _org_context = OrgContextService()
-
-    @extend_schema(**INIT_REALTIME_POST)
-    @not_a_user_change
-    def post(self, request):
-        logger.info("Received POST request to start a new session.")
-
-        serializer = InitRealtimeSerializer(data=request.data)
-        if not serializer.is_valid():
-            logger.warning(f"Invalid data received in request: {serializer.errors}")
-            raise ValidationError(serializer.errors)
-
-        agent_definition_id = serializer.validated_data["agent_definition_id"]
-        config = serializer.validated_data.get("config", {})
-        # Visibility only, no behavior change: `config` is the dict that gets
-        # setattr-merged onto `RealtimeAgentChatData` in RealtimeService
-        # (see realtime_service.py's _apply_config_overrides). connection_key
-        # doesn't exist yet at this point, so correlate by
-        # agent_definition_id — logged so a future occurrence of a
-        # null-org_id (or any other unexpected-field) session can be traced
-        # back to exactly what config payload the caller sent.
-        logger.info(
-            "init-realtime: agent_definition_id={} config={}",
-            agent_definition_id,
-            config,
-        )
-
-        if isinstance(request.auth, ApiKey) and request.auth.key_type == ApiKey.KeyType.SYSTEM:
-            # Trusted internal caller (realtime's Twilio MediaStream bridge, see
-            # _voice_stream_handler) has no end-user session and therefore no
-            # X-Organization-Id to send. It already resolved the agent definition
-            # server-side (via RealtimeChannelViewSet.lookup_by_token, itself
-            # scoped by the channel's own org), so org is derived here from the
-            # definition's own `org` FK instead of requiring a header —
-            # same approach as lookup_by_token. This branch never runs for a
-            # JWT/user session: request.auth is only an ApiKey instance for
-            # API-key-authenticated requests (see ApiKeyAuthentication).
-            #
-            # Restricted to key_type=SYSTEM:
-            # a self-issued key_type=USER ApiKey must NOT hit this bypass — it
-            # would let any org member start a realtime session on ANY org's
-            # agent (org is derived here from the definition's own row, with no
-            # ownership/membership check). A USER-type key instead falls
-            # through to the else branch below, which resolves org from
-            # X-Organization-Id / the key owner's membership and enforces
-            # AGENTS.READ normally — same as a JWT session.
-            agent_definition = AgentDefinition.objects.filter(pk=agent_definition_id).first()
-            if agent_definition is None:
-                raise ValidationError(
-                    {
-                        "agent_definition_id": f'Invalid pk "{agent_definition_id}" - object does not exist.'
-                    }
-                )
-            org_id = agent_definition.org_id
-            # Twilio's MediaStream bridge has no end-user session (see comment
-            # above) — created_by/user_id stays None for these sessions.
-            user_id = None
-        else:
-            # Org isolation: starting a realtime session is a read/use of an
-            # agent, so require AGENTS.READ and reject an agent_definition_id
-            # outside the active org (rejected like a missing id — existence
-            # never leaks).
-            org_id = self._org_context.resolve(
-                request=request, view_kwargs=getattr(self, "kwargs", {})
-            )
-            assert_org_permission(
-                user=request.user,
-                org_id=org_id,
-                resource_type=ResourceType.AGENTS,
-                action=Permission.READ,
-            )
-            # Browser /chats flow: a real authenticated user (JWT session or
-            # USER-type ApiKey) is making this request — attribute the
-            # resulting RealtimeSessionItem rows to them via created_by.
-            user_id = request.user.id if getattr(request.user, "is_authenticated", False) else None
-
-        if not AgentDefinition.objects.filter(pk=agent_definition_id, org_id=org_id).exists():
-            raise ValidationError(
-                {
-                    "agent_definition_id": f'Invalid pk "{agent_definition_id}" - object does not exist.'
-                }
-            )
-        assert_run_admitted(RunSubject(RunKind.REALTIME, agent_definition_id, org_id))
-
-        try:
-            connection_key = realtime_service.init_realtime_agent_definition(
-                agent_definition_id=agent_definition_id,
-                config=config,
-                user_id=user_id,
-                org_id=org_id,
-            )
-        except Http404 as error:
-            # The agent is the caller's own, but it has no realtime part to start.
-            raise ValidationError(
-                {"agent_definition_id": ["This agent has no realtime configuration."]},
-                code="realtime_agent_not_configured",
-            ) from error
-        except DjangoValidationError as error:
-            # The realtime part has no usable provider config: the caller's to fix. The
-            # service's text names internal models and ids, so it goes to the log only.
-            logger.warning(
-                "Realtime agent {} has no usable provider config: {}",
-                agent_definition_id,
-                error.messages,
-            )
-            raise ValidationError(
-                {"agent_definition_id": ["This agent has no voice provider set up."]},
-                code="realtime_agent_not_configured",
-            ) from error
-        return Response(data={"connection_key": connection_key}, status=status.HTTP_201_CREATED)
-
-
 class QuickstartView(APIView):
     """
     API endpoint for managing quickstart configurations.
@@ -1015,6 +890,7 @@ class ProcessRagIndexingView(RagOrgLookupMixin, OrgScopedServiceViewSetMixin, AP
                 strategy=RAGStrategy(rag_type),
                 rag_id=rag_id,
                 document_ids=frozenset(document_config_ids),
+                org_id=org_id,
                 embedding_api_key=embedding_api_key,
                 llm_api_key=llm_api_key,
                 embedding_extra_headers=embedding_extra_headers,

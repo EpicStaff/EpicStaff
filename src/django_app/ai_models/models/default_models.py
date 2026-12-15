@@ -6,7 +6,7 @@ class DefaultModels(OrgScopedModel):
     """Per-organization row that stores the default model configuration of each role.
 
     The AI Models page shows the agent, Flow Assistant, Classification Decision Table and
-    embedding defaults; voice and transcription are kept but not shown.
+    embedding defaults.
     """
 
     agent_llm_config = models.ForeignKey(
@@ -40,22 +40,6 @@ class DefaultModels(OrgScopedModel):
         blank=True,
         default=None,
         related_name="default_models_embedding",
-    )
-    voice_llm_config = models.ForeignKey(
-        "tables.RealtimeConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="default_models_voice_llm",
-    )
-    transcription_llm_config = models.ForeignKey(
-        "tables.RealtimeTranscriptionConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="default_models_transcription_llm",
     )
 
     class Meta(OrgScopedModel.Meta):

@@ -18,16 +18,17 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { BlobPreviewComponent, ButtonComponent, ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { escapeHtml, extractErrorCode, extractHttpErrorMessage } from '@shared/utils';
+import { escapeHtml, extractErrorCode, extractHttpErrorMessage, formatFileSize } from '@shared/utils';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import { filter, finalize, map, Observable, of, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
-import { EDITABLE_FILE_TYPES, MAX_DOCUMENT_SIZE } from '../../constants/constants';
+import { EDITABLE_FILE_TYPES } from '../../constants/constants';
 import { DisplayedListDocument, DocumentContentScope, DocumentText } from '../../models/document.model';
 import { DocumentsApiService } from '../../services/documents-api.service';
+import { UploadLimitsStorageService } from '../../services/upload-limits-storage.service';
 
 type EditorMode = 'preview' | 'edit';
 
@@ -92,6 +93,7 @@ export class DocumentContentEditorComponent {
     private readonly confirmation = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly injector = inject(Injector);
+    private readonly uploadLimitsStorage = inject(UploadLimitsStorageService);
 
     constructor() {
         // A new file (another document, or this one reloaded) leaves edit mode and is checked afresh.
@@ -157,8 +159,10 @@ export class DocumentContentEditorComponent {
         const opened = this.opened();
         const documentId = this.document()?.document_id;
         if (!opened || !documentId || this.isSaving()) return;
-        if (new TextEncoder().encode(this.draft()).length > MAX_DOCUMENT_SIZE) {
-            this.toast.error(`The text is larger than ${MAX_DOCUMENT_SIZE / (1024 * 1024)} MB`);
+        const maxFileBytes = this.uploadLimitsStorage.maxKnowledgeFileBytes();
+        // Fail safe when the limits are not loaded: let the server reject rather than block here.
+        if (maxFileBytes !== null && new TextEncoder().encode(this.draft()).length > maxFileBytes) {
+            this.toast.error(`The text is larger than ${formatFileSize(maxFileBytes, 'auto')}`);
             return;
         }
         const contentHash = opened.content_hash;

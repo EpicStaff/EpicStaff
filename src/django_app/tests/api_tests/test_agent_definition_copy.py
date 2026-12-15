@@ -24,7 +24,7 @@ from rbac.models import ResourceLastEdit
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Label, McpTool, SourceCollection, StorageFile
 from ai_models.models import LLMConfig
-from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentDefinition
+from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tests.fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -218,7 +218,6 @@ class TestAgentFields:
             max_iter=20,
             max_rpm=40,
             max_execution_time=900,
-            prompt_caching_enabled=True,
             max_retry_limit=5,
             default_temperature=1.3,
             max_tool_calls=50,
@@ -241,7 +240,6 @@ class TestAgentFields:
             "max_iter": new_agent.max_iter,
             "max_rpm": new_agent.max_rpm,
             "max_execution_time": new_agent.max_execution_time,
-            "prompt_caching_enabled": new_agent.prompt_caching_enabled,
             "max_retry_limit": new_agent.max_retry_limit,
             "default_temperature": new_agent.default_temperature,
             "max_tool_calls": new_agent.max_tool_calls,
@@ -258,7 +256,6 @@ class TestAgentFields:
             "max_iter": 20,
             "max_rpm": 40,
             "max_execution_time": 900,
-            "prompt_caching_enabled": True,
             "max_retry_limit": 5,
             "default_temperature": 1.3,
             "max_tool_calls": 50,

@@ -79,8 +79,9 @@ StorageAPIView (REST endpoints)
 - `upload_chunks(path, chunks, size_guard, before_commit)` -- store an async stream as multipart parts of `part_size`; `before_commit` runs before the object becomes visible and aborts it by raising
 - `upload_stream(path, file)` -- store a readable of unknown size, one part in memory
 - `put_bytes(path, data)` -- store bytes in one request
-- `download(path)` -- download a file
-- `download_range(path, first, last)` -- a byte range and its `Content-Range`
+- `download(path)` -- the whole file as bytes, for server-side readers
+- `iter_object(path, chunk_size)` -- yield a file in chunks, never whole in memory
+- `open_object(path, first, last)` -- open a file, or a byte range of it, as an `ObjectStream` (chunks, `content_length`, `content_range`); raises `FileNotFoundError` / `RangeNotSatisfiable` when called, not while iterating. A view streaming these chunks must wrap them in `tables.utils.streaming.async_chunks`: on ASGI Django buffers a sync iterator whole before sending the first byte
 - `unique_key(key, is_folder)` -- the key, or its first free `name (n)` variant
 - `delete(path)` -- delete a file or folder
 - `mkdir(path)` -- create a folder
@@ -465,7 +466,7 @@ calls the storage backend itself.
 
 The storage server is a core service — it starts with every `docker compose up`. No profiles are needed.
 
-- **`storage`** — RustFS (`rustfs/rustfs:1.0.4`, pinned by digest), volume: `rustfs_data`.
+- **`storage`** — RustFS (`rustfs/rustfs:1.0.4`, pinned by digest), volume: `storage_data`. The volume is external, like `crew_pgdata`, so `docker compose down -v` keeps the stored files the database points at; create it once before the first start. When `docker volume ls` lists the old project volume `src_rustfs_data` but not `<INSTANCE_PREFIX>storage_data` (releases up to v1.7.x and `developer` checkouts from before this change), the stored files need a one-time copy: see step 5 of [Upgrading to a newer release](../../.github/release-bundle/INSTALL.md#upgrading-to-a-newer-release).
 - **`storage-init`** — one-shot container (`curlimages/curl:8.23.0`, pinned by digest) that creates the bucket with a SigV4-signed `curl` request; restarts on failure until successful
 
 The `django_app` and `knowledge_new` services depend on `storage` being healthy before starting.

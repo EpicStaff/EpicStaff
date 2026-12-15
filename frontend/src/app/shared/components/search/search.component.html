@@ -15,17 +15,17 @@
         type="text"
         class="search__input"
         [ngClass]="'search__input--' + mod()"
-        [class.search__input--with-clear]="!!searchTerm()"
+        [class.search__input--with-clear]="!!fieldText()"
         [placeholder]="placeholder()"
         [attr.aria-label]="ariaLabel()"
         [attr.maxlength]="maxLength()"
         [matTooltip]="hint()"
-        [ngModel]="searchTerm()"
-        (ngModelChange)="onSearchTermChange($event)"
+        [ngModel]="fieldText()"
+        (ngModelChange)="onFieldTextChange($event)"
         [ngModelOptions]="{ standalone: true }"
     />
 
-    @if (searchTerm()) {
+    @if (fieldText()) {
         <button
             type="button"
             class="search__clear-btn"

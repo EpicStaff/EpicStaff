@@ -33,7 +33,9 @@ import {
     EMPTY,
     filter,
     finalize,
+    forkJoin,
     map,
+    of,
     repeat,
     skip,
     Subscription,
@@ -48,6 +50,7 @@ import { VenvCardComponent } from '../../components/venv-card/venv-card.componen
 import { VenvDialogComponent, VenvDialogData } from '../../components/venv-dialog/venv-dialog.component';
 import { BUILDING_STATUSES, Venv, VenvListQuery, VenvSortOrder } from '../../models/venv.model';
 import { VenvsApiService } from '../../services/venvs-api.service';
+import { librariesWithUpdates, updatableLibraryNames } from '../../utils/libraries-with-updates';
 import { CustomLibrariesListPageComponent } from '../custom-libraries-list-page/custom-libraries-list-page.component';
 import { VenvsFilterMenuComponent, VenvsFilterState } from './components/venvs-filter-menu/venvs-filter-menu.component';
 import { VENVS_SORT_MENU_ITEMS, VenvsSortMenuComponent } from './components/venvs-sort-menu/venvs-sort-menu.component';
@@ -57,6 +60,13 @@ import { VENVS_SORT_MENU_ITEMS, VenvsSortMenuComponent } from './components/venv
 export type VenvsPageTab = 'venvs' | 'custom-libraries';
 
 const POLL_INTERVAL_MS = 2_000;
+// Written in ASD-STE100 Simplified Technical English: short sentences, one idea each.
+const REBUILD_NOTE =
+    'The environment builds again after the update. Code in it waits until the build is complete. ' +
+    'If the build fails, the code fails.';
+const BULK_REBUILD_NOTE =
+    'Each environment builds again after the update. Code in an environment waits until its build is complete. ' +
+    'If a build fails, the code in that environment fails.';
 // Long enough that typing a word is one request, short enough to feel immediate.
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -91,6 +101,11 @@ export class VenvsListPageComponent implements OnInit {
     // A delete is on its way (confirmation, delete): a second request for any venv is ignored
     // until it ends, so a double click cannot open two dialogs or send two deletes.
     readonly deletePending = signal(false);
+    // A library update is on its way (confirmation, save): a second one is ignored until it ends.
+    readonly updatePending = signal(false);
+    // Picking venvs to update their libraries together.
+    readonly selectionMode = signal(false);
+    readonly selectedIds = signal<ReadonlySet<number>>(new Set());
 
     // Opens with the sort the user last chose here.
     readonly sortOrder = signal<VenvSortOrder>(
@@ -128,6 +143,27 @@ export class VenvsListPageComponent implements OnInit {
         if (order === 'default') return 'Sort';
         return VENVS_SORT_MENU_ITEMS.find((item) => item.value === order)?.label ?? 'Sort';
     });
+
+    // Only what is on screen counts: a venv selected and then filtered away is not switched.
+    readonly selectedVenvIds = computed(() =>
+        this.venvs()
+            .filter((venv) => this.selectedIds().has(venv.id))
+            .map((venv) => venv.id)
+    );
+    readonly allSelected = computed(
+        () => this.venvs().length > 0 && this.selectedVenvIds().length === this.venvs().length
+    );
+    readonly selectionLabel = computed(() => `${this.selectedVenvIds().length} selected`);
+    // The selected venvs a bulk update covers: those with updates whose libraries may change now.
+    readonly updatableSelectedVenvs = computed(() =>
+        this.venvs().filter(
+            (venv) =>
+                this.selectedIds().has(venv.id) &&
+                !venv.libs_lock &&
+                !BUILDING_STATUSES.has(venv.status) &&
+                venv.libs.some((lib) => lib.available_version)
+        )
+    );
 
     readonly canUpdate = computed(() => this.permissions.can(ResourceCode.Venvs, ActionCode.Update));
     readonly canDelete = computed(() => this.permissions.can(ResourceCode.Venvs, ActionCode.Delete));
@@ -184,6 +220,7 @@ export class VenvsListPageComponent implements OnInit {
     selectTab(tab: VenvsPageTab): void {
         if (this.activeTab() === tab) return;
         this.activeTab.set(tab);
+        this.endSelection();
         // Nothing behind the custom libraries tab reads venv statuses, so the poll does not keep
         // running there; coming back reloads the list and starts it again if a build is under way.
         if (tab === 'venvs') {
@@ -266,6 +303,137 @@ export class VenvsListPageComponent implements OnInit {
                     this.toastService.error(extractHttpErrorMessage(error));
                 },
             });
+    }
+
+    /** Updates these libraries of the venv to the versions the update check found, by rebuilding it. */
+    onUpdateLibraries(venv: Venv, names: ReadonlySet<string>): void {
+        if (this.updatePending() || !names.size) return;
+        this.updatePending.set(true);
+        const updates = venv.libs.filter((lib) => names.has(lib.name) && lib.available_version);
+        const venvName = `<strong>${escapeHtml(venv.name)}</strong>`;
+        const [single] = updates;
+        // One library is named in the question; more go to a collapsed list, so the dialog keeps its size.
+        const question =
+            updates.length === 1
+                ? `Update <strong>${escapeHtml(single.name)}</strong> to ${escapeHtml(single.available_version ?? '')} in ${venvName}?`
+                : `Update ${updates.length} libraries in ${venvName}?`;
+        this.confirmationDialogService
+            .confirm({
+                title: 'Update libraries',
+                message: `${question}<br><br>${REBUILD_NOTE}`,
+                breakdown:
+                    updates.length > 1
+                        ? {
+                              title: 'Libraries to update',
+                              items: updates.map((lib) => ({
+                                  label: lib.name,
+                                  count: 1,
+                                  value: `${lib.version ?? ''} → ${lib.available_version ?? ''}`,
+                              })),
+                          }
+                        : undefined,
+                confirmText: 'Update',
+                cancelText: 'Cancel',
+                type: 'warning',
+            })
+            .pipe(
+                filter((confirmed) => confirmed === true),
+                switchMap(() => this.venvsApi.updateVenv(venv.id, { libs: librariesWithUpdates(venv, names) })),
+                finalize(() => this.updatePending.set(false)),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe({
+                next: (updated) => {
+                    this.toastService.success(`Virtual environment "${updated.name}" is being rebuilt`);
+                    this.loadVenvs();
+                },
+                error: (error: HttpErrorResponse) => this.toastService.error(extractHttpErrorMessage(error)),
+            });
+    }
+
+    /** Updates every library with an update in each selected venv to the version the check found: one
+     *  confirmation, one rebuild per venv. */
+    updateSelectedVenvs(): void {
+        const venvs = this.updatableSelectedVenvs();
+        if (!venvs.length || this.updatePending()) return;
+        this.updatePending.set(true);
+        const noun = venvs.length === 1 ? 'virtual environment' : 'virtual environments';
+        this.confirmationDialogService
+            .confirm({
+                title: 'Update libraries',
+                message:
+                    `Update the libraries in ${venvs.length} ${noun}? ` +
+                    `Each library gets the version that the last check found.<br><br>${BULK_REBUILD_NOTE}`,
+                breakdown: {
+                    title: 'Libraries to update',
+                    items: venvs.map((venv) => ({ label: venv.name, count: updatableLibraryNames(venv).size })),
+                },
+                confirmText: 'Update',
+                cancelText: 'Cancel',
+                type: 'warning',
+            })
+            .pipe(
+                filter((confirmed) => confirmed === true),
+                // One venv refusing the change must not stop the others.
+                switchMap(() =>
+                    forkJoin(
+                        venvs.map((venv) =>
+                            this.venvsApi
+                                .updateVenv(venv.id, {
+                                    libs: librariesWithUpdates(venv, updatableLibraryNames(venv)),
+                                })
+                                .pipe(
+                                    map(() => true),
+                                    catchError(() => of(false))
+                                )
+                        )
+                    )
+                ),
+                finalize(() => this.updatePending.set(false)),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe((results) => {
+                const updated = results.filter(Boolean).length;
+                const failed = results.length - updated;
+                if (updated) {
+                    this.toastService.success(
+                        updated === 1
+                            ? '1 virtual environment is being rebuilt'
+                            : `${updated} virtual environments are being rebuilt`
+                    );
+                }
+                if (failed) {
+                    this.toastService.error(
+                        failed === 1
+                            ? '1 virtual environment could not be updated'
+                            : `${failed} virtual environments could not be updated`
+                    );
+                }
+                this.endSelection();
+                this.loadVenvs();
+            });
+    }
+
+    startSelection(): void {
+        this.selectionMode.set(true);
+    }
+
+    endSelection(): void {
+        this.selectionMode.set(false);
+        this.selectedIds.set(new Set());
+    }
+
+    onSelectedChange(venv: Venv, selected: boolean): void {
+        this.selectedIds.update((ids) => {
+            const next = new Set(ids);
+            if (selected) next.add(venv.id);
+            else next.delete(venv.id);
+            return next;
+        });
+    }
+
+    toggleSelectAll(): void {
+        this.selectedIds.set(this.allSelected() ? new Set() : new Set(this.venvs().map((venv) => venv.id)));
     }
 
     onCreate(): void {

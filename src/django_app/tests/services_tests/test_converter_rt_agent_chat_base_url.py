@@ -6,7 +6,7 @@ hardcoded `api.openai.com` host. It is populated from the active
 
 `convert_rt_agent_chat_to_pydantic` (staff `RealtimeAgent`) was removed
 along with the `RealtimeAgent` conversion path (`AgentDefinition` is used
-instead) -- `convert_rt_agent_definition_chat_to_pydantic`
+instead) -- `RealtimeChatConverter.convert`
 (`RealtimeAgentDefinition`) is the sole surviving build site, covered below.
 """
 
@@ -17,7 +17,7 @@ from ai_models.domain.catalog import Catalog
 from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
 from tests.ai_models_tests.factories import make_model, make_parameter, make_provider
-from tables.models.realtime_models import (
+from realtime.models import (
     OpenAIRealtimeConfig,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
@@ -25,13 +25,14 @@ from tables.models.realtime_models import (
 from tables.models.secret_models import Secret
 from tables.exceptions import ConfigNeedsReviewError
 from tables.services.converter_service import ConverterService
+from realtime.services.chat_converter import RealtimeChatConverter
 from tables.services.secrets import secret_encryption
 from tests.fixtures import *  # noqa: F401,F403 — wikipedia_agent, default_org, etc.
 
 
 @pytest.fixture
-def converter() -> ConverterService:
-    return ConverterService()
+def converter() -> RealtimeChatConverter:
+    return RealtimeChatConverter(ConverterService())
 
 
 def _api_key_secret(org, name: str, text: str = "sk-test-key") -> Secret:
@@ -42,7 +43,12 @@ def _api_key_secret(org, name: str, text: str = "sk-test-key") -> Secret:
 
 
 def _chat(
-    org, llm_config, name: str, base_url: str | None = None, default_temperature: float | None = None
+    org,
+    llm_config,
+    name: str,
+    base_url: str | None = None,
+    default_temperature: float | None = None,
+    model_name: str = "gpt-4o-realtime-preview",
 ) -> RealtimeAgentChat:
     agent_definition = AgentDefinition.objects.create(
         org=org,
@@ -54,7 +60,7 @@ def _chat(
     config = OpenAIRealtimeConfig.objects.create(
         custom_name=name,
         org=org,
-        model_name="gpt-4o-realtime-preview",
+        model_name=model_name,
         base_url=base_url,
         api_key_secret=_api_key_secret(org, f"{name}-api-key"),
     )
@@ -71,25 +77,56 @@ def _chat(
 @pytest.mark.parametrize(
     "base_url", ["https://my-proxy.internal", None], ids=["override", "default"]
 )
-def test_convert_rt_agent_definition_chat_to_pydantic_carries_rt_base_url(
+def test_realtime_chat_converter_carries_rt_base_url(
     converter, default_org, llm_config, base_url
 ):
     chat = _chat(default_org, llm_config, "voice-agent-base-url", base_url=base_url)
 
-    data = converter.convert_rt_agent_definition_chat_to_pydantic(chat)
+    data = converter.convert(chat)
 
     assert data.rt_base_url == base_url
 
 
 @pytest.mark.django_db
-def test_convert_rt_agent_definition_chat_to_pydantic_carries_rt_agent_definition_id(
+@pytest.mark.parametrize(
+    ("model_name", "expected_prices"),
+    [
+        (
+            # The pinned litellm's price entry for gpt-realtime.
+            "gpt-realtime",
+            {
+                "input_cost_per_token": 4e-06,
+                "output_cost_per_token": 1.6e-05,
+                "input_cost_per_audio_token": 3.2e-05,
+                "output_cost_per_audio_token": 6.4e-05,
+                "cache_read_input_token_cost": 4e-07,
+                "cache_read_input_audio_token_cost": 4e-07,
+            },
+        ),
+        ("voice-model-litellm-does-not-know", {}),
+    ],
+    ids=["known-model", "unknown-model"],
+)
+def test_realtime_chat_converter_carries_the_voice_model_prices(
+    converter, default_org, llm_config, model_name, expected_prices
+):
+    # The realtime service prices each voice response from these, without litellm of its own.
+    chat = _chat(default_org, llm_config, "voice-agent-prices", model_name=model_name)
+
+    data = converter.convert(chat)
+
+    assert data.rt_model_prices == expected_prices
+
+
+@pytest.mark.django_db
+def test_realtime_chat_converter_carries_rt_agent_definition_id(
     converter, default_org, llm_config
 ):
     # The realtime service names the remote ElevenLabs agent after this id, so two
     # configurations must reach it with different ids.
     chat = _chat(default_org, llm_config, "voice-agent-id")
 
-    data = converter.convert_rt_agent_definition_chat_to_pydantic(chat)
+    data = converter.convert(chat)
 
     assert data.rt_agent_definition_id == chat.rt_agent_definition.pk
 
@@ -110,7 +147,7 @@ def test_convert_rt_agent_definition_chat_to_pydantic_carries_rt_agent_definitio
         "nothing-set-uses-system-default",
     ],
 )
-def test_convert_rt_agent_definition_chat_to_pydantic_takes_temperature_from_llm_config(
+def test_realtime_chat_converter_takes_temperature_from_llm_config(
     converter,
     default_org,
     llm_config,
@@ -134,13 +171,13 @@ def test_convert_rt_agent_definition_chat_to_pydantic_takes_temperature_from_llm
         default_temperature=agent_temperature,
     )
 
-    data = converter.convert_rt_agent_definition_chat_to_pydantic(chat)
+    data = converter.convert(chat)
 
     assert data.temperature == expected_temperature
 
 
 @pytest.mark.django_db
-def test_convert_rt_agent_definition_chat_to_pydantic_refuses_a_temperature_the_model_does_not_take(
+def test_realtime_chat_converter_refuses_a_temperature_the_model_does_not_take(
     converter, default_org, llm_config, monkeypatch
 ):
     # A catalog update took temperature away from the model after the config stored it.
@@ -164,7 +201,7 @@ def test_convert_rt_agent_definition_chat_to_pydantic_refuses_a_temperature_the_
     )
 
     with pytest.raises(ConfigNeedsReviewError) as refusal:
-        converter.convert_rt_agent_definition_chat_to_pydantic(chat)
+        converter.convert(chat)
 
     (problem,) = refusal.value.problems
     assert problem.startswith("temperature:")
@@ -198,7 +235,7 @@ def test_agent_temperature_read_gives_model_not_allowed(converter, default_org, 
     )
 
     with pytest.raises(ModelNotAllowedError) as refusal:
-        converter.convert_rt_agent_definition_chat_to_pydantic(chat)
+        converter.convert(chat)
 
     assert str(refusal.value.detail) == (
         f"LLM config '{llm_config.custom_name}' uses model 'gpt-4o'. Model is not allowed in "

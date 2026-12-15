@@ -28,7 +28,7 @@ from infrastructure.graphrag.model_access import (
     completion_call_arguments,
 )
 from infrastructure.graphrag.storages import create_storage_config
-from infrastructure.graphrag.usage_metrics import track_usage
+from infrastructure.graphrag.usage_metrics import GraphSpend, track_usage
 from infrastructure.graphrag.vector_stores import (
     create_vector_store_config,
     match_vector_size_to_embedding_model,
@@ -51,22 +51,31 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         async with self.uow:
             rag = await self._get_rag_under_uow(command.rag_id, for_update=True)
             documents = await self._get_documents_under_uow(rag.id, command.document_ids)
-            if rag.status == IndexStatusEnum.COMPLETED:
-                if self._has_indexed_document(documents):
-                    logger.debug("REINDEX")
+            if rag.status == IndexStatusEnum.COMPLETED and not self._has_indexed_document(
+                documents
+            ):
+                # Only new documents: graphrag adds them to the index the RAG has.
+                is_update_run = True
+            else:
+                if rag.status == IndexStatusEnum.COMPLETED:
                     documents += await self.uow.graph_rag_repo.get_indexed_documents_excluding(
                         rag_id=rag.id, ids=command.document_ids
                     )
+                # A full run replaces every table of the slot it builds in. While the RAG
+                # has an index, whatever its status, the run builds in the other slot and
+                # switches to it only once it finishes, so a failed or cancelled run leaves
+                # the index and `indexed_at` as they were.
+                if rag.indexed_at is not None:
                     target_slot = SlotEnum.A if rag.slot == SlotEnum.B else SlotEnum.B
                     self.state["target_slot"] = target_slot
-                else:
-                    is_update_run = True
+                logger.debug("Full index run of RAG(id={}) into slot {}.", rag.id, target_slot)
             secrets = open_sealed_secrets(command, self.cryptographer)
             config = await self._get_config_under_uow(rag.id, target_slot)
             # graphrag chunks with these settings as stored; every chunk also costs an
             # entity-extraction LLM call, so a small step must never reach build_index.
             check_graph_chunking_limits(config.chunking.size, config.chunking.overlap)
             text_documents = await self._read_texts(documents)
+            spend = await self._graph_spend_under_uow(rag.id)
             # What the build is made from: an edit cannot replace these files until it ends.
             self.state["indexed_content_hashes"] = {
                 document.id: document.content_hash for document in documents
@@ -74,6 +83,12 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
             rag.mark_as_processing(command.document_ids)
             await self.uow.graph_rag_repo.update_rag(rag)
             await self.uow.commit()
+
+        if target_slot is not None:
+            # The other slot may still hold what an earlier run left there (a crash, or a
+            # clear that failed): graphrag would load its state from that output, and any
+            # file this run does not rewrite would end up in the index it switches to.
+            await self._clear_slot_storage(rag.id, target_slot)
 
         embedding_model = config.embedding_models["default_embedding_model"]
         completion_model = config.completion_models["default_completion_model"]
@@ -102,7 +117,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
 
         input_documents = pandas.DataFrame(data=[asdict(d) for d in text_documents])
         input_documents["human_readable_id"] = input_documents.index
-        with track_usage(config) as usage:
+        with track_usage(config, spend) as usage:
             self.state["usage"] = usage
             await match_vector_size_to_embedding_model(config, embedding_model)
             results = await build_index(
@@ -110,6 +125,15 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
                 input_documents=input_documents,
                 is_update_run=is_update_run,
             )
+
+        # graphrag may swallow a refusal and finish the workflow with empty output, so
+        # the refusal is checked before an empty error list is taken as success. The RAG
+        # then names the limit rather than the workflows the limit failed.
+        if spend is not None and spend.refusal is not None:
+            await self._update_status_of_documents(
+                rag.id, command.document_ids, status=DocumentStatusEnum.FAILED
+            )
+            raise spend.refusal
 
         errors = {r.workflow: r.error for r in results if r.error is not None}
         if errors:
@@ -134,6 +158,8 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         logger.info("Finished indexing in RAG(id={}, status={}).", rag.id, rag.status.value)
 
     async def on_cancel(self, command: RunIndex):
+        if self.state.get("finished"):
+            return
         rag: Rag | None = self.state.get("rag")
         target_slot: SlotEnum | None = self.state.get("target_slot")
 
@@ -146,6 +172,8 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
                 await self._clear_slot_storage(rag.id, target_slot)
 
     async def on_error(self, command: RunIndex, error: Exception):
+        if self.state.get("finished"):
+            return
         rag: Rag | None = self.state.get("rag")
         target_slot: SlotEnum | None = self.state.get("target_slot")
 
@@ -178,8 +206,11 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         raised: the index already succeeded or failed on its own terms.
         """
         tally = self.state.pop("usage", None)
+        spend: GraphSpend | None = self.state.pop("spend", None)
         if tally is None or tally.is_empty:
             return
+        if spend is not None:
+            await spend.record(tally)
         try:
             async with self.uow:
                 pricing = await self.uow.graph_rag_repo.get_pricing_config(rag_id=rag_id)
@@ -195,12 +226,34 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         except RepositoryError as error:
             logger.warning("Could not store indexing usage of RAG(id={}): {}", rag_id, error)
 
-    @staticmethod
-    def _cost_usd(tally: UsageTally, pricing: GraphPricingConfig | None) -> float | None:
-        """None when the RAG's pricing config is gone or a model has no price."""
-        if pricing is None:
+    async def _graph_spend_under_uow(self, rag_id: int) -> GraphSpend | None:
+        """Charge the run to the organisation as it goes; None for an unmetered run.
+
+        An unpriced model, or a pricing config that is gone, counts as $0.
+        """
+        if self.spend_meter is None:
             return None
-        return sum_costs(
+        pricing = await self.uow.graph_rag_repo.get_pricing_config(rag_id=rag_id)
+        spend = GraphSpend(
+            self.spend_meter,
+            lambda tally: sum(cost or 0.0 for cost in self._component_costs(tally, pricing)),
+        )
+        self.state["spend"] = spend
+        return spend
+
+    @classmethod
+    def _cost_usd(cls, tally: UsageTally, pricing: GraphPricingConfig | None) -> float | None:
+        """None when the RAG's pricing config is gone or a model has no price."""
+        return sum_costs(*cls._component_costs(tally, pricing))
+
+    @staticmethod
+    def _component_costs(
+        tally: UsageTally, pricing: GraphPricingConfig | None
+    ) -> tuple[float | None, float | None]:
+        """Return the embedding and the LLM cost of `tally`; each is None when unpriced."""
+        if pricing is None:
+            return None, None
+        return (
             embedding_cost(
                 qualified_model_name(pricing.embedding.provider, pricing.embedding.model),
                 tally.embedding_tokens,
@@ -312,14 +365,32 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
 
             if target_slot:
                 rag.slot = target_slot
+                # The target now holds the finished index and is the slot the RAG is saved
+                # with, so `on_error` and `on_cancel` must not clear it: not when the old
+                # slot fails to clear below, nor when the run is cancelled before the commit.
+                del self.state["target_slot"]
             # build_index succeeded, so the RAG's slot now holds an index it can show.
             rag.indexed_at = utcnow()
 
             await self.uow.graph_rag_repo.update_rag(rag=rag)
             await self.uow.commit()
+            # The run is finished: a cancel or error from here on (closing the unit of
+            # work, clearing the old slot) must not relabel the RAG or touch its slots.
+            self.state["finished"] = True
 
         if target_slot:
-            await self._clear_slot_storage(rag.id, old_slot)
+            try:
+                await self._clear_slot_storage(rag.id, old_slot)
+            except Exception as error:  # the run succeeded: its index is saved and searched
+                # Leftovers in the old slot cost storage only: it is the next rebuild's
+                # target, and that run clears it before it builds.
+                logger.warning(
+                    "Could not clear slot {} of graph RAG {} after switching to slot {}: {!r}",
+                    old_slot,
+                    rag.id,
+                    target_slot,
+                    error,
+                )
 
     @staticmethod
     def _swap_slot_for_config(target_slot: SlotEnum, rag_id: int, config: GraphRagConfig):

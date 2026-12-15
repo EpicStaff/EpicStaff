@@ -51,6 +51,9 @@
                 {{ likelySkippedCount() }} file(s) may be skipped: unsupported type or too large.
             </p>
         }
+        @if (uploadLimitsHint(); as hint) {
+            <p class="hint">{{ hint }}</p>
+        }
     </div>
 
     <div class="footer">

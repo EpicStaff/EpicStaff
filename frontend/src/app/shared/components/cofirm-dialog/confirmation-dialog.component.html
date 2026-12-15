@@ -14,7 +14,7 @@
             <span class="dialog-icon">
                 @if (data.type === 'danger') {
                     <app-svg-icon
-                        icon="warning"
+                        icon="alert-triangle"
                         width="20.8px"
                         height="18.29px"
                     />
@@ -83,7 +83,7 @@
                         @for (item of breakdown.items; track item.label) {
                             <li class="breakdown-item">
                                 <span class="breakdown-item-label">{{ item.label }}</span>
-                                <span class="breakdown-item-count">{{ item.count }}</span>
+                                <span class="breakdown-item-count">{{ item.value ?? item.count }}</span>
                             </li>
                         }
                     </ul>

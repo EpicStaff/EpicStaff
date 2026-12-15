@@ -2,7 +2,7 @@
 the model catalog."""
 
 import pytest
-from tables.models.realtime_models import OpenAIRealtimeConfig
+from realtime.models import OpenAIRealtimeConfig
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

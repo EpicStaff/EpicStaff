@@ -23,7 +23,7 @@ const UNREADABLE_WARNING_TEXT = 'A warning was reported without a description.';
                     </div>
                     <div class="icon-container">
                         <app-svg-icon
-                            icon="alert-triangle"
+                            icon="alert-circle"
                             size="1rem"
                         />
                     </div>
@@ -75,7 +75,7 @@ const UNREADABLE_WARNING_TEXT = 'A warning was reported without a description.';
                 border-radius: 8px;
                 padding: 1rem 1.25rem;
                 box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-                border-left: 4px solid #f56a00;
+                border-left: 4px solid var(--color-warning);
                 margin-bottom: 1rem;
             }
 
@@ -92,7 +92,7 @@ const UNREADABLE_WARNING_TEXT = 'A warning was reported without a description.';
                 align-items: center;
 
                 i {
-                    color: #f56a00;
+                    color: var(--color-warning);
                     font-size: 1.1rem;
                     transition: transform 0.3s ease;
                 }
@@ -112,7 +112,7 @@ const UNREADABLE_WARNING_TEXT = 'A warning was reported without a description.';
                 width: 32px;
                 height: 32px;
                 border-radius: 50%;
-                background-color: #f56a00;
+                background-color: var(--color-warning);
                 display: flex;
                 align-items: center;
                 justify-content: center;
@@ -146,7 +146,7 @@ const UNREADABLE_WARNING_TEXT = 'A warning was reported without a description.';
             }
 
             .warning-bullet {
-                color: #f56a00;
+                color: var(--color-warning);
                 font-weight: var(--text-body-medium-weight);
                 font-size: var(--text-body-medium-size);
                 flex-shrink: 0;

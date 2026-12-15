@@ -8,6 +8,7 @@ from foundation.base import Entity, ValueObject
 from packaging.requirements import Requirement
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
 from pydantic import Field, field_validator, model_validator
 
 from manager.domain.enums import JobStatus, VenvStatus, WheelStatus
@@ -52,6 +53,37 @@ def _failure(error: Exception) -> tuple[str, str | None]:
     return error.code, str(error) if error.message_is_for_users else None
 
 
+def _pins_one_version(specifiers: SpecifierSet) -> bool:
+    """Whether `specifiers` allow a single version only, so there is nothing to update to.
+
+    `==1.2.*` allows every release of 1.2, so only an exact `==` clause on its own counts.
+    """
+    clauses = list(specifiers)
+    return (
+        len(clauses) == 1 and clauses[0].operator == "==" and not clauses[0].version.endswith(".*")
+    )
+
+
+def _is_update(specification: str, version: str | None, available_version: str) -> bool:
+    """Whether `available_version` is one the library may be updated to.
+
+    It must lie inside the specification and be newer than the installed `version`, by
+    PEP 440 ordering. A specification or version that does not parse is no update: the
+    field validators refuse it themselves.
+    """
+    try:
+        specifiers = SpecifierSet(specification)
+        available = Version(available_version)
+        installed = None if version is None else Version(version)
+    except (InvalidSpecifier, InvalidVersion):
+        return False
+    if _pins_one_version(specifiers):
+        return False
+    if not specifiers.contains(available, prereleases=True):
+        return False
+    return installed is None or available > installed
+
+
 class Library(ValueObject):
     """A package a venv declares, resolved from the index or from a custom library.
 
@@ -65,7 +97,28 @@ class Library(ValueObject):
     description: str | None = None
     specification: str = ""
     version: str | None = Field(default=None, pattern=VERSION_PATTERN)
+    # The version an update would install: what resolving all of the venv's libraries
+    # by their specifications alone picked for this one. Kept only while it is an update
+    # the specification allows (see `drop_unavailable_update`).
+    available_version: str | None = Field(default=None, pattern=VERSION_PATTERN)
     is_custom: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_unavailable_update(cls, data: Any) -> Any:
+        """Forget an available version the library can no longer be updated to.
+
+        Dropped rather than refused: a narrowed specification or a build that installed
+        the version makes a stored one stale, and a stale value must not keep the venv
+        from being read. Runs before the fields because a library is frozen.
+        """
+        if not isinstance(data, dict) or data.get("available_version") is None:
+            return data
+        if _is_update(
+            data.get("specification", ""), data.get("version"), data["available_version"]
+        ):
+            return data
+        return {**data, "available_version": None}
 
     @field_validator("name")
     @classmethod
@@ -146,10 +199,24 @@ class Library(ValueObject):
         return self.name.partition("[")[0]
 
     @property
+    def is_exactly_pinned(self) -> bool:
+        """Whether the specification allows one version only, so no update is looked for."""
+        return _pins_one_version(SpecifierSet(self.specification))
+
+    @property
     def requirement(self) -> LibraryString:
         if self.version is not None:
             return f"{self.name}=={self.version}"
+        return self.unpinned_requirement
+
+    @property
+    def unpinned_requirement(self) -> LibraryString:
+        """The requirement by the specification alone, without the installed version."""
         return f"{self.name}{self.specification}"
+
+    def with_available_version(self, value: str | None, /) -> "Library":
+        """This library with `value` as the version an update would install."""
+        return Library(**{**self.model_dump(), "available_version": value})
 
     def with_resolved_version(self, value: str, /) -> "Library":
         """This library as the build resolved it: the installed version, and a
@@ -266,11 +333,44 @@ class Venv(Entity):
         self.name = value
 
     def set_libs(self, value: list[Library], /):
-        self.libs = value
+        """Replace the libraries, keeping what the update check found for each package.
+
+        A client sends the whole list back without the available versions, which only
+        the check writes, so each package takes the one stored for it. A library drops
+        one its new specification no longer allows, or that is no longer an update, by
+        itself (see `Library.drop_unavailable_update`).
+        """
+        found = {library.distribution_name: library.available_version for library in self.libs}
+        self.libs = [
+            library.with_available_version(found.get(library.distribution_name))
+            if library.available_version is None
+            else library
+            for library in value
+        ]
         self.mark_as_declared()
 
     def set_scope(self, value: str, /):
         self.scope = value
+
+    @property
+    def is_checkable(self) -> bool:
+        """Whether the update check looks for updates of this venv now.
+
+        Only a built venv a client declared: a system venv is pinned on purpose, and one
+        still building or failed has no installed versions to compare against.
+        """
+        return self.system_key is None and self.status is VenvStatus.COMPLETED
+
+    def record_available_versions(self, versions: dict[str, str], /):
+        """Record what an update of every library would install, keyed by canonical name.
+
+        A library `versions` does not name keeps none. A lock pins the package, not its
+        extras, so `requests[socks]` is looked up as `requests`.
+        """
+        self.libs = [
+            library.with_available_version(versions.get(library.distribution_name))
+            for library in self.libs
+        ]
 
     def apply_resolved_versions(self, versions: dict[str, str], /):
         """Record what the build installed, keyed by canonical name.

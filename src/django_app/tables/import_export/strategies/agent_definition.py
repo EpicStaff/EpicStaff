@@ -3,7 +3,6 @@ from collections import Counter, defaultdict
 from copy import deepcopy
 
 from agents.models import AgentDefaultSurface, AgentDefinition
-from agents.services.prompt_caching import agent_prompt_caching_available
 from ai_models.models import LLMConfig
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db.models import Q
@@ -33,9 +32,9 @@ from tables.import_export.utils import (
 )
 
 # Scalar fields compared for reuse, next to the rename-aware name match, the
-# llm configs and the owned/default surfaces. Explicit allowlist (not
-# create_filters over the whole dict) so the comparison stays self-documenting
-# and immune to serializer/field additions.
+# llm configs and the owned/default surfaces. Explicit allowlist (not every
+# exported key) so the comparison stays self-documenting and immune to
+# serializer/field additions.
 COMPARED_FIELDS = (
     "description",
     "use_default_llm_config",
@@ -44,7 +43,6 @@ COMPARED_FIELDS = (
     "max_iter",
     "max_rpm",
     "max_execution_time",
-    "prompt_caching_enabled",
     "max_retry_limit",
     "default_temperature",
     "max_tool_calls",
@@ -279,7 +277,8 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         filters, null_filters = create_filters(
             compared_values(
                 AgentDefinition, self.serializer_class, normalized_data, COMPARED_FIELDS
-            )
+            ),
+            COMPARED_FIELDS,
         )
 
         new_llm_config_id = id_mapper.get_or_none(EntityType.LLM_CONFIG, data.get("llm_config"))
@@ -296,22 +295,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
             null_filters["fallback_llm_config_id__isnull"] = True
         else:
             filters["fallback_llm_config_id"] = new_fallback_llm_config_id
-
-        # Compare what create_entity would store for these configs.
-        if filters.get("prompt_caching_enabled"):
-            uses_default = filters["use_default_llm_config"]
-            configs_by_id = LLMConfig.objects.select_related("model__llm_provider").in_bulk(
-                [new_llm_config_id, new_fallback_llm_config_id]
-            )
-            # Only an agent on the default reads the organization it would be created in.
-            organization = resolve_import_organization(org_id) if uses_default else None
-            if not agent_prompt_caching_available(
-                configs_by_id.get(new_llm_config_id),
-                configs_by_id.get(new_fallback_llm_config_id),
-                use_default_llm_config=uses_default,
-                org_id=organization.id if organization else None,
-            ):
-                filters["prompt_caching_enabled"] = False
 
         # SQL narrows on stored columns; whether the owned and default surfaces
         # match is decided in Python.
@@ -466,20 +449,10 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         if not has_primary or new_fallback_llm_config_id == new_llm_config_id:
             new_fallback_llm_config_id = None
 
-        configs_with_models = LLMConfig.objects.select_related("model__llm_provider")
-        agent_definition.llm_config = configs_with_models.filter(id=new_llm_config_id).first()
-        agent_definition.fallback_llm_config = configs_with_models.filter(
+        agent_definition.llm_config = LLMConfig.objects.filter(id=new_llm_config_id).first()
+        agent_definition.fallback_llm_config = LLMConfig.objects.filter(
             id=new_fallback_llm_config_id
         ).first()
-        # The configs resolved here, and the target organization's default, may run other
-        # models than in the source organization.
-        if agent_definition.prompt_caching_enabled and not agent_prompt_caching_available(
-            agent_definition.llm_config,
-            agent_definition.fallback_llm_config,
-            use_default_llm_config=agent_definition.use_default_llm_config,
-            org_id=agent_definition.org_id,
-        ):
-            agent_definition.prompt_caching_enabled = False
         agent_definition.save()
 
     def _assign_default_surfaces(

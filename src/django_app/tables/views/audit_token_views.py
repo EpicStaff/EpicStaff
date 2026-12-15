@@ -5,14 +5,15 @@ from django.conf import settings
 from drf_spectacular.utils import extend_schema
 from rbac.access.org_context import OrgContextService
 from rbac.access.resolver import PermissionResolver
+from rbac.exceptions import OrganizationNotFoundError
 from rbac.identity.authentication import ApiKeyAuthentication, JwtAuthentication
-from rbac.models import OrganizationConfig
+from rbac.models import Organization, OrganizationConfig
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from src.shared.audit.token import AUDIT_TOKEN_ISSUER
+from src.shared.audit.token import AUDIT_TOKEN_ISSUER, AUDIT_TOKEN_ORG_CREATED_AT_CLAIM
 from tables.swagger_schemas.audit_schemas import AUDIT_TOKEN_CREATE
 
 
@@ -65,11 +66,19 @@ class AuditTokenView(APIView):
             except OrganizationConfig.DoesNotExist:
                 retention_days = 0
 
+        # The org was resolved above, but it can be deleted before this read.
+        org_created_at = (
+            Organization.objects.filter(pk=org_id).values_list("created_at", flat=True).first()
+        )
+        if org_created_at is None:
+            raise OrganizationNotFoundError()
+
         now = datetime.now(UTC)
         payload = {
             "iss": AUDIT_TOKEN_ISSUER,
             "user_id": request.user.id,
             "org_id": org_id,
+            AUDIT_TOKEN_ORG_CREATED_AT_CLAIM: org_created_at.timestamp(),
             ResourceType.AUDIT.name: session_actions,
             ResourceType.USER_AUDIT.name: user_action_actions,
             "retention_days": retention_days,

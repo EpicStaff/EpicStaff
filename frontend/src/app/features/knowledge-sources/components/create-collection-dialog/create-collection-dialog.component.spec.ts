@@ -303,7 +303,11 @@ describe('CreateCollectionDialogComponent indexing confirmation', () => {
 
         clickButton('Index selected');
 
-        expect(TestBed.inject(ToastService).error).toHaveBeenCalledWith('document_ids: Unknown document.');
+        const toastError = vi.mocked(TestBed.inject(ToastService).error);
+        expect(toastError).toHaveBeenCalledOnce();
+        const [message, , , options] = toastError.mock.calls[0];
+        expect(message).toBe('document_ids: Unknown document.');
+        expect(options?.fullText ?? false).toBe(false);
     });
 });
 
@@ -369,8 +373,6 @@ describe('CreateCollectionDialogComponent the Embedder on "Select RAG"', () => {
                 flow_assistant_llm_config: null,
                 cdt_llm_config: null,
                 embedding_config: DEFAULT_EMBEDDER_ID,
-                voice_llm_config: null,
-                transcription_llm_config: null,
             });
         }
         fixture.detectChanges();

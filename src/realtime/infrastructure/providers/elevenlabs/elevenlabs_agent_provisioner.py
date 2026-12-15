@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 import httpx
 from domain.models.realtime_tool import RealtimeTool
 from loguru import logger
+from src.shared.realtime_voices import voice_ids
 from utils.singleton_meta import SingletonMeta
 
 from infrastructure.messaging.redis_service import RedisService
@@ -21,19 +22,21 @@ _TTS_MODEL_MULTILINGUAL = "eleven_flash_v2_5"
 # Part of the content hash. Change it whenever the agent payload changes shape without
 # its inputs changing, so agents cached under the previous shape are re-provisioned.
 _AGENT_PAYLOAD_SHAPE = "prompt.tool_ids"
-_OPENAI_VOICE_NAMES = {
-    "alloy",
-    "ash",
-    "ballad",
-    "coral",
-    "echo",
-    "fable",
-    "onyx",
-    "nova",
-    "sage",
-    "shimmer",
-    "verse",
-}
+_DEFAULT_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"  # Rachel
+# Voice names of the other providers, lowercased. A definition switched to ElevenLabs
+# keeps the OpenAI or Gemini voice it held, and ElevenLabs rejects such a name as a
+# tts.voice_id, so these get the default voice. `fable`, `onyx` and `nova` are older
+# OpenAI voices, no longer in the catalog, that existing definitions may still hold.
+_NON_ELEVENLABS_VOICE_NAMES = frozenset(
+    voice.lower() for voice in voice_ids("openai") | voice_ids("gemini") | {"fable", "onyx", "nova"}
+)
+
+
+def _elevenlabs_voice_id(voice: str | None) -> str:
+    """Return `voice`, or the default voice when it is empty or another provider's voice."""
+    if not voice or voice.lower() in _NON_ELEVENLABS_VOICE_NAMES:
+        return _DEFAULT_VOICE_ID
+    return voice
 
 
 def remote_agent_name(org_id: int, rt_agent_definition_id: int) -> str:
@@ -255,7 +258,7 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
             temperature: The agent LLM's temperature. None is left out of the payload, so a
                 new agent gets the ElevenLabs default and an existing one keeps its value.
         """
-        voice = voice or "21m00Tcm4TlvDq8ikWAM"  # default to Rachel if empty/None
+        voice = _elevenlabs_voice_id(voice)
         logger.info(
             f"EL Provisioner: get_or_create_agent | agent_name={agent_name!r} | voice_id={voice!r} | llm={llm_model!r} | language={language!r} | temperature={temperature!r}"
         )
@@ -390,8 +393,7 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
         An unset temperature is left out rather than sent as null: ElevenLabs reads
         `prompt.temperature: null` as "send no temperature to the LLM at all".
         """
-        default_voice_id = "21m00Tcm4TlvDq8ikWAM"  # Rachel
-        voice_id = voice if voice and voice.lower() not in _OPENAI_VOICE_NAMES else default_voice_id
+        voice_id = _elevenlabs_voice_id(voice)
 
         tts_model = _TTS_MODEL_EN if not language or language == "en" else _TTS_MODEL_MULTILINGUAL
 

@@ -37,6 +37,9 @@ class AgentContext:
         tool_choice: dict | None = None,
         *,
         is_cancelled: CancellationCheck,
+        org_id: int | None = None,
+        session_id: int | None = None,
+        token_budget: int | None = None,
     ) -> None:
         self.agent = agent
         self.attachments = attachments
@@ -44,6 +47,9 @@ class AgentContext:
         self.messages: list[dict] = messages if messages is not None else []
         self.tool_choice = tool_choice
         self.is_cancelled = is_cancelled
+        self.org_id = org_id
+        self.session_id = session_id
+        self.token_budget = token_budget
         self.active_llm: LLMData = agent.llm
         self.on_fallback = False
 

@@ -368,9 +368,10 @@ export PLUGINS_MAX_PACKAGE_MB=${PLUGINS_MAX_PACKAGE_MB:-300}
 # Set by the run whatever the shell holds: images under the run's own tag (never :latest), only
 # the plugins profile, a plugins subnet apart from a developer's stack and the labs, and
 # development mode off until the development leg, which adds the development compose file that
-# mode needs (nginx and django_app refuse it without that file).
+# mode needs (nginx and django_app refuse it without that file). Voice is off: its service is not
+# in the plugins profile.
 export IMAGE_TAG="e2e-$run_id" COMPOSE_PROFILES=plugins PLUGINS_NETWORK_SUBNET=10.235.252.0/24 \
-  PLUGINS_DEV_MODE=false
+  PLUGINS_DEV_MODE=false REALTIME_ENABLED=false
 # Random for every run, and never printed.
 for name in PLUGINS_GATEWAY_SECRET PLUGINS_NODE_KEY PLUGINS_DB_SUPERUSER_PASSWORD \
   PLUGINS_DB_ADMIN_PASSWORD PLUGINS_DB_BACKUP_PASSWORD; do
@@ -475,7 +476,7 @@ if ! compose build "${built_services[@]}" > "$work/build.log" 2>&1; then
 fi
 compose up -d --no-build "${stack_services[@]}"
 wait_healthy django_app 900
-# epicstaff-nginx last, without its other dependency (realtime, which nothing here uses).
+# epicstaff-nginx last, once django_app is healthy; its dependencies are all up already.
 compose up -d --no-build --no-deps epicstaff-nginx
 wait_for 120 curl -sf -o /dev/null "$epicstaff_url/" || fail_run "EpicStaff does not answer at $epicstaff_url"
 wait_healthy plugins_db 300

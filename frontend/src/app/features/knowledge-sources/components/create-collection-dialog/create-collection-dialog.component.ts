@@ -23,7 +23,7 @@ import {
     StepperComponent,
 } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { extractFieldErrors, extractServerMessage } from '@shared/utils';
+import { extractFieldErrors, extractServerMessage, isSpendLimitRefusal } from '@shared/utils';
 import { EMPTY, filter, Observable, of } from 'rxjs';
 import { catchError, finalize, map, switchMap } from 'rxjs/operators';
 
@@ -358,7 +358,14 @@ export class CreateCollectionDialogComponent {
                                 componentInstance.setServerValidationErrors?.(fieldErrors);
                                 return of(false);
                             }
-                            this.toastService.error(extractServerMessage(err) ?? 'Indexing failed');
+                            this.toastService.error(
+                                extractServerMessage(err) ?? 'Indexing failed',
+                                undefined,
+                                undefined,
+                                {
+                                    fullText: isSpendLimitRefusal(err),
+                                }
+                            );
                             return of(false);
                         })
                     )

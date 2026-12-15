@@ -5,6 +5,7 @@ from concurrent.futures import Executor, Future
 from io import BytesIO
 from typing import Callable
 
+from asgiref.sync import async_to_sync
 from django.db import connection
 
 from tables.models.graph_models import Edge, EndNode, Graph, StartNode
@@ -81,3 +82,18 @@ def _unrestricted_export_policy():
 
 
 UNRESTRICTED_EXPORT_POLICY = _unrestricted_export_policy()
+
+
+def streamed_chunks(response) -> list[bytes]:
+    """The chunks of a streaming response, collected the way a server sends them.
+
+    Views stream through an async iterator, which the sync test client leaves unread."""
+
+    async def collect():
+        return [chunk async for chunk in response]
+
+    return async_to_sync(collect)()
+
+
+def streamed_body(response) -> bytes:
+    return b"".join(streamed_chunks(response))

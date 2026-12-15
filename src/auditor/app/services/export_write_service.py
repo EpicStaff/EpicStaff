@@ -9,6 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.core import settings
+from app.domains.base import BaseScopeArgs
 from app.repositories.base import AuditRepository
 from app.services.export_job_service import ExportJobService
 from app.services.search_pipeline import SearchPipeline
@@ -76,16 +77,18 @@ class ExportWriteService:
     async def run_export(
         job_id: str,
         body: BaseModel,
-        claims: dict,
+        scope: BaseScopeArgs,
         pipeline: SearchPipeline,
         repository: AuditRepository,
         job_service: ExportJobService,
     ) -> None:
+        """Write every event matching `body` within `scope` to the job's export file.
+
+        `scope` is the one taken from the token that started the export, so the
+        file holds exactly what that caller could read when they asked for it.
+        """
         file_path: str | None = None
         try:
-            org_id = claims["org_id"]
-            retention_days = claims["retention_days"]
-
             filter_node = body.resolve_filter_node()
             zone = ZoneInfo(body.time_zone) if body.time_zone else None
 
@@ -112,8 +115,7 @@ class ExportWriteService:
                     repository,
                     filter_node,
                     getattr(body, "match_scope", None),
-                    org_id=org_id,
-                    retention_days=retention_days,
+                    scope=scope,
                 ):
                     new_rows = [e for e in page if e.id not in seen_ids]
                     if not new_rows:

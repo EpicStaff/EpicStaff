@@ -56,7 +56,6 @@ The copy system duplicates entities within the application. Each copyable entity
 
 - All scalar config fields are duplicated.
 - Tool relationships (`AgentConfiguredTools`, `AgentPythonCodeTools`, `AgentMcpTools`, etc.) are **re-linked** to the same tool objects — tools are not cloned.
-- `RealtimeAgent` is fully duplicated if present; the absence is handled silently.
 
 ### Crew — `CrewCopyService`
 

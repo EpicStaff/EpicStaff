@@ -9,6 +9,7 @@ import { isLikelyUnsupportedDocument } from '../../helpers/storage-import.util';
 import { ImportFromStorageResponse, StorageImportCandidate } from '../../models/document.model';
 import { CollectionsStorageService } from '../../services/collections-storage.service';
 import { DocumentsStorageService } from '../../services/documents-storage.service';
+import { UploadLimitsStorageService } from '../../services/upload-limits-storage.service';
 
 /** Pass as the dialog's `ariaLabelledBy` so screen readers announce the title. */
 export const ADD_TO_COLLECTION_DIALOG_TITLE_ID = 'add-to-collection-dialog-title';
@@ -28,6 +29,7 @@ export class AddToCollectionDialogComponent implements OnInit {
     protected readonly selectedCollectionId = signal<number | null>(null);
     protected readonly isSubmitting = signal<boolean>(false);
     protected readonly loadFailed = signal<boolean>(false);
+
     protected readonly isLoading = computed(() => !this.collectionsStorage.isCollectionsLoaded() && !this.loadFailed());
     protected readonly collectionItems = computed<SelectItem[]>(() =>
         this.collectionsStorage.collections().map((collection) => ({
@@ -38,8 +40,14 @@ export class AddToCollectionDialogComponent implements OnInit {
     protected readonly itemsLabel = computed(() =>
         this.data.items.length === 1 ? `"${this.data.items[0].name}"` : `${this.data.items.length} items`
     );
-    protected readonly likelySkippedCount = computed(() => this.data.items.filter(isLikelyUnsupportedDocument).length);
-
+    /** One-line size-cap hint for the user; null when the limits are unknown. */
+    protected readonly uploadLimitsHint = computed(() => this.uploadLimitsStorage.knowledgeUploadLimitHint());
+    protected readonly likelySkippedCount = computed(
+        () =>
+            this.data.items.filter((item) =>
+                isLikelyUnsupportedDocument(item, this.uploadLimitsStorage.maxKnowledgeFileBytes())
+            ).length
+    );
     protected readonly canSubmit = computed(() => this.selectedCollectionId() != null && !this.isSubmitting());
 
     protected readonly titleId = ADD_TO_COLLECTION_DIALOG_TITLE_ID;
@@ -48,6 +56,7 @@ export class AddToCollectionDialogComponent implements OnInit {
     private readonly dialogRef = inject<DialogRef<ImportFromStorageResponse>>(DialogRef);
     private readonly collectionsStorage = inject(CollectionsStorageService);
     private readonly documentsStorage = inject(DocumentsStorageService);
+    private readonly uploadLimitsStorage = inject(UploadLimitsStorageService);
     private readonly destroyRef = inject(DestroyRef);
 
     ngOnInit(): void {

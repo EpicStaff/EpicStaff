@@ -9,6 +9,9 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
+    // Never taller than the window: a long breakdown scrolls inside the dialog instead.
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
 }
 
 .dialog-header {
@@ -315,6 +318,13 @@
     justify-content: flex-end;
     gap: 8px;
     margin-top: 0;
+    // Stays at the bottom while the dialog scrolls, so the buttons are always on screen. It covers the
+    // container's bottom padding with the container's own background.
+    position: sticky;
+    bottom: -24px;
+    margin-bottom: -24px;
+    padding-bottom: 24px;
+    background: inherit;
 }
 
 .button {

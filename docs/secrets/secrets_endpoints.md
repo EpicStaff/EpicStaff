@@ -268,7 +268,6 @@ Secrets are selected by **id**, never by sending a plaintext key. Two shapes:
 | --- | --- |
 | `/api/llm-configs/` | `api_key_secret_id` |
 | `/api/embedding-configs/` | `api_key_secret_id` |
-| `/api/realtime-model-configs/`, `/api/realtime-transcription-model-configs/` | `api_key_secret_id` |
 | `/api/openai-realtime-configs/` | `api_key_secret_id`, `transcription_api_key_secret_id` |
 | `/api/elevenlabs-realtime-configs/`, `/api/gemini-realtime-configs/` | `api_key_secret_id` |
 | `/api/mcp-tools/` | `auth_secret_id` |

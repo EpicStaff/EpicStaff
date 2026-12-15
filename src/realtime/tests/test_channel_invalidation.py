@@ -21,8 +21,8 @@ TOKEN = "chan-tok-under-test"
 async def test_invalidation_message_evicts_only_the_targeted_cache_entry():
     from api.main import _channel_cache, _handle_channel_invalidation_message
 
-    _channel_cache[TOKEN] = ({"realtime_agent": 1}, 12345.0)
-    _channel_cache["other-token"] = ({"realtime_agent": 2}, 12345.0)
+    _channel_cache[TOKEN] = ({"realtime_agent_definition": 1}, 12345.0)
+    _channel_cache["other-token"] = ({"realtime_agent_definition": 2}, 12345.0)
 
     _handle_channel_invalidation_message(json.dumps({"token": TOKEN}))
 
@@ -34,7 +34,7 @@ async def test_invalidation_message_evicts_only_the_targeted_cache_entry():
 async def test_invalidation_logs_token_fingerprint_not_the_channel_token(captured_log_messages):
     from api.main import _channel_cache, _handle_channel_invalidation_message
 
-    _channel_cache[TOKEN] = ({"realtime_agent": 1}, 12345.0)
+    _channel_cache[TOKEN] = ({"realtime_agent_definition": 1}, 12345.0)
 
     _handle_channel_invalidation_message(json.dumps({"token": TOKEN}))
 
@@ -57,8 +57,8 @@ async def test_evicted_entry_is_refetched_from_django_not_served_stale(monkeypat
     from api.main import _channel_cache, _handle_channel_invalidation_message
     import api.main as main
 
-    stale_payload = {"realtime_agent": 1, "stale": True}
-    fresh_payload = {"realtime_agent": 1, "stale": False}
+    stale_payload = {"realtime_agent_definition": 1, "stale": True}
+    fresh_payload = {"realtime_agent_definition": 1, "stale": False}
     _channel_cache[TOKEN] = (stale_payload, main.asyncio.get_event_loop().time())
 
     _handle_channel_invalidation_message(json.dumps({"token": TOKEN}))

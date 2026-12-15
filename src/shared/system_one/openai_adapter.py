@@ -14,6 +14,7 @@ from src.shared.models.system_one import (
     SystemOneQuestion,
     SystemOneResult,
 )
+from src.shared.spend import SpendSource, acheck, arecord
 from src.shared.system_one.base import SystemOneError
 from src.shared.system_one.constants import (
     OPENAI_DECISIONS_MODELS,
@@ -151,6 +152,10 @@ class OpenAIDecisionsAdapter:
         config: SystemOneConfigData,
         state: dict[str, Any],
         questions: dict[str, SystemOneQuestion],
+        redis=None,
+        org_id: int | None = None,
+        session_id: int | None = None,
+        token_budget: int | None = None,
     ) -> tuple[SystemOneResult, TokenUsage]:
         # A key httpx cannot put in a header raises an error whose text quotes the key.
         api_key = (config.api_key or "").strip()
@@ -166,6 +171,8 @@ class OpenAIDecisionsAdapter:
                 _convert_question(name, question) for name, question in questions.items()
             ],
         }
+        if redis is not None:
+            await acheck(redis, org_id=org_id, session_id=session_id, token_budget=token_budget)
         failure: SystemOneError | None = None
         try:
             # The httpx timeout applies per phase (connect/read/write/pool), not as a total
@@ -199,10 +206,6 @@ class OpenAIDecisionsAdapter:
         if failure:
             raise failure
 
-        # OpenAI refuses every question at once on harmful input, so one refusal fails the entry.
-        if any(answer.type == "refusal" for answer in parsed.answers):
-            raise SystemOneError("OpenAI declined to answer.")
-
         model_version = (
             parsed.model if parsed.model in OPENAI_DECISIONS_MODELS else config.model_name
         )
@@ -218,6 +221,19 @@ class OpenAIDecisionsAdapter:
                 prompt_tokens * OPENAI_INPUT_PRICE_USD_PER_TOKEN[config.model_name], 10
             ),
         )
+        if redis is not None:
+            await arecord(
+                redis,
+                org_id=org_id,
+                usage=usage,
+                source=SpendSource.CLASSIFICATION,
+                session_id=session_id,
+            )
+        # Checked after recording: a refused call is still billed.
+        # OpenAI refuses every question at once on harmful input, so one refusal fails the entry.
+        if any(answer.type == "refusal" for answer in parsed.answers):
+            raise SystemOneError("OpenAI declined to answer.")
+
         result = SystemOneResult(
             answers={answer.name: _convert_answer(answer) for answer in parsed.answers},
             provider=OPENAI_PROVIDER,

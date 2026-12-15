@@ -336,6 +336,7 @@ class FeatureProfilesTest(unittest.TestCase):
                 "SESSION_AUDIT_TRAIL_ENABLED": True,
                 "USER_AUDIT_TRAIL_ENABLED": True,
                 "PLUGINS_ENABLED": False,
+                "REALTIME_ENABLED": False,
             },
             "mcp,dev,chat",
             local=True,
@@ -347,6 +348,7 @@ class FeatureProfilesTest(unittest.TestCase):
                 "SESSION_AUDIT_TRAIL_ENABLED": "true",
                 "USER_AUDIT_TRAIL_ENABLED": "true",
                 "PLUGINS_ENABLED": "false",
+                "REALTIME_ENABLED": "false",
                 "COMPOSE_PROFILES": "mcp,dev,auditor",
             },
         )
@@ -358,8 +360,9 @@ class FeatureProfilesTest(unittest.TestCase):
                 "SESSION_AUDIT_TRAIL_ENABLED": False,
                 "USER_AUDIT_TRAIL_ENABLED": False,
                 "PLUGINS_ENABLED": False,
+                "REALTIME_ENABLED": False,
             },
-            "chat,auditor,plugins",
+            "chat,auditor,plugins,realtime",
             local=False,
         )
         self.assertEqual(values["COMPOSE_PROFILES"], "none")
@@ -371,6 +374,7 @@ class FeatureProfilesTest(unittest.TestCase):
                 "SESSION_AUDIT_TRAIL_ENABLED": False,
                 "USER_AUDIT_TRAIL_ENABLED": False,
                 "PLUGINS_ENABLED": False,
+                "REALTIME_ENABLED": False,
             },
             "dev,auditor",
             local=False,
@@ -384,11 +388,12 @@ class FeatureProfilesTest(unittest.TestCase):
                 "SESSION_AUDIT_TRAIL_ENABLED": False,
                 "USER_AUDIT_TRAIL_ENABLED": False,
                 "PLUGINS_ENABLED": True,
+                "REALTIME_ENABLED": True,
             },
             "none",
             local=True,
         )
-        self.assertEqual(values["COMPOSE_PROFILES"], "dev,chat,plugins")
+        self.assertEqual(values["COMPOSE_PROFILES"], "dev,chat,plugins,realtime")
 
     def test_auditor_profile_on_when_either_audit_switch_on(self):
         for session, user in ((True, False), (False, True), (True, True)):
@@ -398,6 +403,7 @@ class FeatureProfilesTest(unittest.TestCase):
                     "SESSION_AUDIT_TRAIL_ENABLED": session,
                     "USER_AUDIT_TRAIL_ENABLED": user,
                     "PLUGINS_ENABLED": False,
+                    "REALTIME_ENABLED": False,
                 },
                 "none",
                 local=False,
@@ -614,11 +620,22 @@ class SchemaCoverageTest(unittest.TestCase):
 
 
 # Production: Conversations on, the rest off, advanced settings declined.
-DECLINE_ADVANCED_ANSWERS = ["https://es.example.com", "1", "y", "n", "n", "n", "v1", "1", "n"]
+DECLINE_ADVANCED_ANSWERS = ["https://es.example.com", "1", "y", "n", "n", "n", "n", "v1", "1", "n"]
 NO_FEATURES_DECLINE_ADVANCED_ANSWERS = [
-    "https://es.example.com", "1", "n", "n", "n", "n", "v1", "1", "n"
+    "https://es.example.com", "1", "n", "n", "n", "n", "n", "v1", "1", "n"
 ]  # fmt: skip
-NO_FEATURES_ADVANCED_ANSWERS = ["https://es.example.com", "1", "n", "n", "n", "n", "v1", "1", "y"]
+NO_FEATURES_ADVANCED_ANSWERS = [
+    "https://es.example.com",
+    "1",
+    "n",
+    "n",
+    "n",
+    "n",
+    "n",
+    "v1",
+    "1",
+    "y",
+]
 
 
 class SetupWizardTest(unittest.TestCase):
@@ -641,7 +658,7 @@ class SetupWizardTest(unittest.TestCase):
         return envtool.read_env_values(self.env_file.read_text(encoding="utf-8")), output.getvalue()
 
     def test_local_new_file_asks_only_features(self):
-        values, _ = self.run_setup("dev", ["n", "y", "y", ""])
+        values, _ = self.run_setup("dev", ["n", "y", "y", "", "n"])
         self.assertEqual(values["CHAT_ENABLED"], "false")
         self.assertEqual(values["SESSION_AUDIT_TRAIL_ENABLED"], "true")
         self.assertEqual(values["USER_AUDIT_TRAIL_ENABLED"], "true")
@@ -652,7 +669,7 @@ class SetupWizardTest(unittest.TestCase):
             self.assertRegex(values[name], r"^[A-Za-z0-9]{32,}$", name)
 
     def test_local_plugins_use_the_localhost_host_django_accepts(self):
-        values, output = self.run_setup("dev", ["n", "y", "y", "y"])
+        values, output = self.run_setup("dev", ["n", "y", "y", "y", "n"])
         self.assertEqual(values["COMPOSE_PROFILES"], "dev,auditor,plugins")
         self.assertEqual(values["DJANGO_FRONTEND_BASE_URL"], "http://epicstaff.localhost")
         self.assertEqual(values["NGINX_SERVER_NAME"], "epicstaff.localhost")
@@ -660,7 +677,7 @@ class SetupWizardTest(unittest.TestCase):
 
     def test_production_with_plugins_suggests_a_flat_template_that_enter_accepts(self):
         values, output = self.run_setup(
-            "prod", ["https://es.example.com", "1", "n", "n", "n", "y", "", "v1", "1", "n"]
+            "prod", ["https://es.example.com", "1", "n", "n", "n", "y", "n", "", "v1", "1", "n"]
         )
         self.assertEqual(values["PLUGINS_ENABLED"], "true")
         self.assertEqual(values["COMPOSE_PROFILES"], "plugins")
@@ -675,7 +692,7 @@ class SetupWizardTest(unittest.TestCase):
         values, output = self.run_setup(
             "prod",
             [
-                "https://es.example.com", "1", "n", "n", "n", "y",
+                "https://es.example.com", "1", "n", "n", "n", "y", "n",
                 "{id}.plugins.invalid", "plugins.example.com", "{id}.example.com",
                 "{id}-app.example.net", "{ID}.Plugins.Example.com.", "v1", "1", "n",
             ],
@@ -691,7 +708,7 @@ class SetupWizardTest(unittest.TestCase):
         for public_url in ("http://10.0.0.5", "http://es.example.com"):
             self.env_file.unlink(missing_ok=True)
             values, output = self.run_setup(
-                "prod", [public_url, "3", "n", "n", "n", "y", "v1", "1", "n"]
+                "prod", [public_url, "3", "n", "n", "n", "y", "n", "v1", "1", "n"]
             )
             self.assertEqual(values["PLUGINS_ENABLED"], "false", public_url)
             self.assertNotIn("plugins", values["COMPOSE_PROFILES"])
@@ -701,7 +718,7 @@ class SetupWizardTest(unittest.TestCase):
         values, output = self.run_setup(
             "prod",
             [
-                "http://es.localhost", "3", "n", "n", "n", "y",
+                "http://es.localhost", "3", "n", "n", "n", "y", "n",
                 "{id}-app.example.com", "", "v1", "1", "n",
             ],
         )  # fmt: skip
@@ -717,9 +734,9 @@ class SetupWizardTest(unittest.TestCase):
         )
         self.env_file.write_text(text, encoding="utf-8")
         # The dev template default is valid, so it is not asked again.
-        values, _ = self.run_setup("dev", ["1", "", "", "", "y"])
+        values, _ = self.run_setup("dev", ["1", "", "", "", "y", ""])
         self.assertEqual(values["PLUGINS_ENABLED"], "true")
-        self.assertEqual(values["COMPOSE_PROFILES"], "dev,chat,auditor,plugins")
+        self.assertEqual(values["COMPOSE_PROFILES"], "dev,chat,auditor,plugins,realtime")
         self.assertEqual(values["PLUGINS_HOST_TEMPLATE"], "{id}.plugins.epicstaff.localhost")
         self.assertEqual(values["DJANGO_FRONTEND_BASE_URL"], "http://epicstaff.localhost")
         self.assertEqual(values["PLUGINS_DB_ADMIN_PASSWORD"], "keepme123")
@@ -734,7 +751,7 @@ class SetupWizardTest(unittest.TestCase):
     def test_production_new_file(self):
         values, output = self.run_setup(
             "prod",
-            ["https://es.example.com", "1", "y", "n", "n", "n", "latest", "v1.3.0", "3", "n"],
+            ["https://es.example.com", "1", "y", "n", "n", "n", "n", "latest", "v1.3.0", "3", "n"],
         )
         self.assertNotRegex(
             self.env_file.read_text(encoding="utf-8"), r"(?m)^# \w+=<enter your value>$"
@@ -754,31 +771,43 @@ class SetupWizardTest(unittest.TestCase):
         self.assertIn("src/nginx/certs", output)
 
     def test_wizard_files_are_private(self):
-        self.run_setup("prod", ["https://es.example.com", "1", "n", "n", "n", "n", "v1", "1", "n"])
+        self.run_setup(
+            "prod", ["https://es.example.com", "1", "n", "n", "n", "n", "n", "v1", "1", "n"]
+        )
         self.assertEqual(self.env_file.stat().st_mode & 0o777, 0o600)
 
     def test_wizard_header_warns_against_plain_regeneration(self):
-        self.run_setup("prod", ["https://es.example.com", "1", "n", "n", "n", "n", "v1", "1", "n"])
+        self.run_setup(
+            "prod", ["https://es.example.com", "1", "n", "n", "n", "n", "n", "v1", "1", "n"]
+        )
         header = self.env_file.read_text(encoding="utf-8").split("\n# Deploy\n")[0]
         self.assertIn("envtool.py --setup", header)
         self.assertIn("overwrites this file", header)
         self.assertNotIn("Regenerate it with", header)
 
-    def test_proxy_in_front_points_at_the_proxy_count(self):
-        _, behind_proxy = self.run_setup(
-            "prod", ["https://es.example.com", "2", "n", "n", "n", "n", "v1", "1", "n"]
+    def test_proxy_in_front_points_at_the_trusted_proxies_not_the_proxy_count(self):
+        # Behind a load balancer the client address comes from nginx's real-IP module, which is on
+        # whenever NGINX_TRUSTED_PROXIES lists an address: there is no switch to generate. Raising
+        # DJANGO_NUM_PROXIES instead would let a direct caller choose its own throttle identity.
+        proxy_values, behind_proxy = self.run_setup(
+            "prod", ["https://es.example.com", "2", "n", "n", "n", "n", "n", "v1", "1", "n"]
         )
-        self.assertIn("DJANGO_NUM_PROXIES", behind_proxy)
+        # The wizard does not know the load balancer's address, so it leaves nginx trusting no
+        # proxy: without the hint every visitor would share the balancer's address.
+        self.assertEqual(proxy_values["NGINX_TRUSTED_PROXIES"], "none")
+        self.assertNotIn("NGINX_REAL_IP_ENABLED", proxy_values)
+        self.assertIn("NGINX_TRUSTED_PROXIES", behind_proxy)
+        self.assertNotIn("DJANGO_NUM_PROXIES", behind_proxy)
         self.env_file.unlink()
         _, nginx_tls = self.run_setup(
-            "prod", ["https://es.example.com", "1", "n", "n", "n", "n", "v1", "1", "n"]
+            "prod", ["https://es.example.com", "1", "n", "n", "n", "n", "n", "v1", "1", "n"]
         )
         self.assertNotIn("DJANGO_NUM_PROXIES", nginx_tls)
 
     def test_production_advanced_settings(self):
         values, _ = self.run_setup(
             "prod",
-            ["https://es.example.com", "1", "y", "n", "n", "n", "v1", "1", "y", "3", "3", "1"],
+            ["https://es.example.com", "1", "y", "n", "n", "n", "n", "v1", "1", "y", "3", "3", "1"],
         )
         self.assertEqual(values["DJANGO_SGI_WORKERS"], "6")
         self.assertEqual(values["DJANGO_DB_POOL_MAX_SIZE"], "15")
@@ -809,7 +838,7 @@ class SetupWizardTest(unittest.TestCase):
     def test_advanced_settings_keep_the_detected_size_on_enter_and_take_another_choice(self):
         self.cpu_count.return_value = 4
         # Advanced settings opened: server size, then code time limit 30 minutes, logging INFO.
-        opened = ["https://es.example.com", "1", "n", "n", "n", "n", "v1", "1", "y"]
+        opened = ["https://es.example.com", "1", "n", "n", "n", "n", "n", "v1", "1", "y"]
         kept, _ = self.run_setup("prod", [*opened, "", "2", "2"])
         self.assertEqual(kept["DJANGO_SGI_WORKERS"], "3")
         self.env_file.unlink()
@@ -825,7 +854,7 @@ class SetupWizardTest(unittest.TestCase):
 
     def test_local_setup_ignores_the_cpu_count(self):
         self.cpu_count.return_value = 16
-        values, output = self.run_setup("dev", ["n", "y", "y", ""])
+        values, output = self.run_setup("dev", ["n", "y", "y", "", "n"])
         self.assertEqual(values["DJANGO_SGI_WORKERS"], "1")
         self.assertNotIn("CPUs", output)
 
@@ -850,7 +879,7 @@ class SetupWizardTest(unittest.TestCase):
     def test_verbose_logging_reminds_to_switch_back(self):
         _, created = self.run_setup(
             "prod",
-            ["https://es.example.com", "1", "n", "n", "n", "n", "v1", "1", "y", "1", "2", "1"],
+            ["https://es.example.com", "1", "n", "n", "n", "n", "n", "v1", "1", "y", "1", "2", "1"],
         )
         self.assertIn("back to INFO", created)
         # Tune lists "Keep current" first, so DEBUG is 2 and WARNING is 4.
@@ -888,7 +917,7 @@ class SetupWizardTest(unittest.TestCase):
 
     def test_scheme_mismatch_reasks_the_serving_mode(self):
         values, _ = self.run_setup(
-            "prod", ["http://10.0.0.5", "1", "3", "n", "n", "n", "n", "v1", "1", "n"]
+            "prod", ["http://10.0.0.5", "1", "3", "n", "n", "n", "n", "n", "v1", "1", "n"]
         )
         self.assertEqual(values["NGINX_SSL_MODE"], "off")
         self.assertEqual(values["NGINX_HSTS_ENABLED"], "false")
@@ -896,7 +925,7 @@ class SetupWizardTest(unittest.TestCase):
     def test_change_features_rewrites_only_feature_lines(self):
         envtool.main(["--dev", "--env-file", str(self.env_file)])
         original = self.env_file.read_text(encoding="utf-8").splitlines()
-        _, output = self.run_setup("dev", ["1", "n", "y", "y", ""])
+        _, output = self.run_setup("dev", ["1", "n", "y", "y", "", ""])
         changed = set(self.env_file.read_text(encoding="utf-8").splitlines()) - set(original)
         self.assertEqual(
             changed,
@@ -904,7 +933,7 @@ class SetupWizardTest(unittest.TestCase):
                 "CHAT_ENABLED=false",
                 "SESSION_AUDIT_TRAIL_ENABLED=true",
                 "USER_AUDIT_TRAIL_ENABLED=true",
-                "COMPOSE_PROFILES=dev,auditor",
+                "COMPOSE_PROFILES=dev,auditor,realtime",
             },
         )
         self.assertIn("docker compose stop chat chatdb", output)
@@ -912,20 +941,24 @@ class SetupWizardTest(unittest.TestCase):
 
     def production_file_from_an_earlier_release(self, base_domain: str) -> None:
         """A production file of a release that named the plugin hosts by PLUGINS_BASE_DOMAIN."""
-        self.run_setup("prod", ["https://es.example.com", "1", "n", "n", "n", "n", "v1", "1", "n"])
+        self.run_setup(
+            "prod", ["https://es.example.com", "1", "n", "n", "n", "n", "n", "v1", "1", "n"]
+        )
         text = self.env_file.read_text(encoding="utf-8")
         text = re.sub(r"(?m)^PLUGINS_HOST_TEMPLATE=.*$", f"PLUGINS_BASE_DOMAIN={base_domain}", text)
         self.env_file.write_text(text, encoding="utf-8")
 
     def test_turning_plugins_on_keeps_the_hosts_of_an_earlier_plugins_base_domain(self):
         self.production_file_from_an_earlier_release("plugins.example.com")
-        values, _ = self.run_setup("prod", ["1", "n", "n", "n", "y"])
+        values, _ = self.run_setup("prod", ["1", "n", "n", "n", "y", "n"])
         self.assertEqual(values["PLUGINS_ENABLED"], "true")
         self.assertEqual(values["PLUGINS_HOST_TEMPLATE"], "{id}.plugins.example.com")
 
     def test_turning_plugins_on_asks_for_a_template_when_the_old_one_is_not_valid(self):
         self.production_file_from_an_earlier_release("plugins.invalid")
-        values, output = self.run_setup("prod", ["1", "n", "n", "n", "y", "app-{id}.example.com"])
+        values, output = self.run_setup(
+            "prod", ["1", "n", "n", "n", "y", "n", "app-{id}.example.com"]
+        )
         self.assertIn("Enter for {id}-app.example.com", output)
         self.assertEqual(values["PLUGINS_HOST_TEMPLATE"], "app-{id}.example.com")
 
@@ -942,7 +975,7 @@ class SetupWizardTest(unittest.TestCase):
         )
         values, output = self.run_setup(
             "prod",
-            ["4", "n", "y", "https://es.example.com", "2", "n", "n", "n", "n", "v1", "1", "n"],
+            ["4", "n", "y", "https://es.example.com", "2", "n", "n", "n", "n", "n", "v1", "1", "n"],
         )
         self.assertEqual(values["REDIS_PASSWORD"], "keepme123")
         self.assertEqual(values["CHAT_DB_USER"], "chat")
@@ -954,7 +987,7 @@ class SetupWizardTest(unittest.TestCase):
         self.env_file.write_text('DB_PASSWORD="root_password"  # dev\n', encoding="utf-8")
         values, output = self.run_setup(
             "prod",
-            ["4", "n", "y", "https://es.example.com", "2", "n", "n", "n", "n", "v1", "1", "n"],
+            ["4", "n", "y", "https://es.example.com", "2", "n", "n", "n", "n", "n", "v1", "1", "n"],
         )
         self.assertNotIn("root_password", values["DB_PASSWORD"])
         self.assertIn("DB_PASSWORD", output)
@@ -965,7 +998,7 @@ class SetupWizardTest(unittest.TestCase):
         self.env_file.write_text(
             text.replace("\nCHAT_ENABLED=true\n", '\nCHAT_ENABLED="true" # on\n'), encoding="utf-8"
         )
-        _, output = self.run_setup("dev", ["1", "", "", "", ""])
+        _, output = self.run_setup("dev", ["1", "", "", "", "", ""])
         self.assertNotIn("out of sync", output)
         self.assertNotIn("docker compose stop", output)
 
@@ -979,13 +1012,13 @@ class SetupWizardTest(unittest.TestCase):
     def test_auditor_services_stop_only_when_both_audit_switches_off(self):
         self.dev_file_with()
         # Conversations kept; the session switch goes off while the user switch stays on.
-        _, output = self.run_setup("dev", ["1", "", "n", "", ""])
+        _, output = self.run_setup("dev", ["1", "", "n", "", "", ""])
         self.assertNotIn("stop auditor", output)
         self.assertIn(
             "auditor", envtool.read_env_values(self.env_file.read_text())["COMPOSE_PROFILES"]
         )
         # Now the user switch goes off too.
-        _, output = self.run_setup("dev", ["1", "", "", "n", ""])
+        _, output = self.run_setup("dev", ["1", "", "", "n", "", ""])
         self.assertEqual(output.count("docker compose stop auditor opensearch"), 1)
         self.assertNotIn(
             "auditor", envtool.read_env_values(self.env_file.read_text())["COMPOSE_PROFILES"]
@@ -994,18 +1027,19 @@ class SetupWizardTest(unittest.TestCase):
     def test_out_of_sync_check_with_two_flags_on_one_profile(self):
         # One flag on keeps the shared profile legitimately on.
         self.dev_file_with(SESSION_AUDIT_TRAIL_ENABLED="false")
-        _, output = self.run_setup("dev", ["1", "", "", "", ""])
+        _, output = self.run_setup("dev", ["1", "", "", "", "", ""])
         self.assertNotIn("out of sync", output)
         # Both flags off but the profile still on is a real mismatch.
         self.dev_file_with(SESSION_AUDIT_TRAIL_ENABLED="false", USER_AUDIT_TRAIL_ENABLED="false")
-        _, output = self.run_setup("dev", ["1", "", "", "", ""])
+        _, output = self.run_setup("dev", ["1", "", "", "", "", ""])
         self.assertIn("out of sync", output)
 
     def test_start_over_keeps_a_private_backup_of_the_old_file(self):
         original = "DB_PASSWORD=keepme123\nDB_NAME=custom_db\n"
         self.env_file.write_text(original, encoding="utf-8")
         self.run_setup(
-            "prod", ["4", "y", "https://es.example.com", "2", "n", "n", "n", "n", "v1", "1", "n"]
+            "prod",
+            ["4", "y", "https://es.example.com", "2", "n", "n", "n", "n", "n", "v1", "1", "n"],
         )
         backup = self.env_file.with_name(".env.backup.env")
         self.assertEqual(backup.read_text(encoding="utf-8"), original)
@@ -1020,7 +1054,7 @@ class SetupWizardTest(unittest.TestCase):
         )
         values, output = self.run_setup(
             "prod",
-            ["4", "n", "y", "https://es.example.com", "2", "n", "n", "n", "n", "v1", "1", "n"],
+            ["4", "n", "y", "https://es.example.com", "2", "n", "n", "n", "n", "n", "v1", "1", "n"],
         )
         self.assertNotEqual(values["DJANGO_API_KEY"], "epicstaff_realtime_api_key")
         self.assertNotEqual(values["AUDIT_JWT_SECRET"], "keepme123")
@@ -1065,10 +1099,10 @@ class SetupWizardTest(unittest.TestCase):
         values, output = self.run_setup(
             "prod",
             [
-                "https://es.example.com", "1", "y", "y", "y", "y", "{id}-app.example.com", "v1",
+                "https://es.example.com", "1", "y", "y", "y", "y", "n", "{id}-app.example.com", "v1",
                 "1", "n",
                 "",  # Continue anyway? Enter takes the default No.
-                "n", "n", "n", "n", "n",  # features again, all off; advanced declined
+                "n", "n", "n", "n", "n", "n",  # features again, all off; advanced declined
             ],
         )  # fmt: skip
         self.assertIn("Memory limits do not fit", output)
@@ -1084,7 +1118,7 @@ class SetupWizardTest(unittest.TestCase):
 
     def test_first_setup_too_small_and_continued_keeps_the_features(self):
         self.memory_mb.return_value = 4096
-        answers = ["https://es.example.com", "1", "y", "y", "n", "n", "v1", "1", "n", "y"]
+        answers = ["https://es.example.com", "1", "y", "y", "n", "n", "n", "v1", "1", "n", "y"]
         values, output = self.run_setup("prod", answers)
         self.assertEqual(values["COMPOSE_PROFILES"], "chat,auditor")
         self.assertIn("OPENSEARCH_MEMORY", output)
@@ -1105,13 +1139,13 @@ class SetupWizardTest(unittest.TestCase):
         self.assertNotIn("Memory limits of the containers?", output)
         self.assertIn("Memory limits:", output.split("EpicStaff setup")[-1])
         self.assertEqual(values["DJANGO_MEMORY"], "1536m")
-        self.assertEqual(values["CREW_MEMORY"], "832m")
+        self.assertEqual(values["CREW_MEMORY"], "896m")
 
     def test_first_setup_advanced_size_too_big_warns(self):
         self.memory_mb.return_value = 6144
         # Large on 6 GiB: No re-asks the features and the size question.
         answers = [*NO_FEATURES_ADVANCED_ANSWERS, "3", "2", "2", "n"]
-        answers += ["n", "n", "n", "n", "y", "1", "2", "2"]
+        answers += ["n", "n", "n", "n", "n", "y", "1", "2", "2"]
         values, output = self.run_setup("prod", answers)
         self.assertIn("Memory limits do not fit", output)
         self.assertEqual(values["DJANGO_SGI_WORKERS"], "1")
@@ -1135,7 +1169,7 @@ class SetupWizardTest(unittest.TestCase):
         original = set(self.env_file.read_text(encoding="utf-8").splitlines())
         _, output = self.run_setup("prod", ["2", "1", "1", "1", ""])
         changed = set(self.env_file.read_text(encoding="utf-8").splitlines()) - original
-        self.assertIn("CREW_MEMORY=1792m", changed)
+        self.assertIn("CREW_MEMORY=1856m", changed)
         self.assertEqual(
             {line.split("=")[0] for line in changed if not line.split("=")[0].endswith("_MEMORY")},
             set(),
@@ -1146,30 +1180,30 @@ class SetupWizardTest(unittest.TestCase):
         self.memory_mb.return_value = 8192
         self.prod_file_with(DJANGO_SGI_WORKERS="1", CHAT_WORKERS="1")
         # Chat and both audit trails on, No to Continue anyway, then chat alone.
-        answers = ["1", "y", "y", "y", "n", "", "y", "n", "n", "n"]
+        answers = ["1", "y", "y", "y", "n", "n", "", "y", "n", "n", "n", "n"]
         values, output = self.run_setup("prod", answers)
         self.assertIn("Memory limits do not fit", output)
         self.assertEqual(values["SESSION_AUDIT_TRAIL_ENABLED"], "false")
         self.assertEqual(values["COMPOSE_PROFILES"], "chat")
         self.assertEqual(values["CHAT_MEMORY"], "768m")
         self.assertEqual(values["DJANGO_MEMORY"], "1536m")
-        self.assertEqual(values["CREW_MEMORY"], "576m")
+        self.assertEqual(values["CREW_MEMORY"], "640m")
         self.assertIn("Memory limits:", output.split("EpicStaff setup")[-1])
 
     def test_change_features_fits_the_chat_and_auditor_services_it_turns_on(self):
         self.memory_mb.return_value = 16384
         self.prod_file_with(DJANGO_SGI_WORKERS="1", CHAT_WORKERS="2")
-        values, output = self.run_setup("prod", ["1", "y", "y", "n", "n"])
+        values, output = self.run_setup("prod", ["1", "y", "y", "n", "n", "n"])
         self.assertNotIn("Memory limits do not fit", output)
         self.assertEqual(values["COMPOSE_PROFILES"], "chat,auditor")
         self.assertEqual(values["CHAT_MEMORY"], "1024m")
-        self.assertEqual(values["OPENSEARCH_MEMORY"], "1600m")
+        self.assertEqual(values["OPENSEARCH_MEMORY"], "1664m")
 
     def test_tune_too_small_and_declined_asks_again_and_writes_only_the_new_answers(self):
         self.memory_mb.return_value = 6144
         # Tune: Large, five minutes, keep logging, fit memory, No; then Small and keep the rest.
         declined = ["2", "4", "2", "1", "", ""]
-        for memory_answer, crew_memory in (("2", "1g"), ("", "384m")):
+        for memory_answer, crew_memory in (("2", "1g"), ("", "512m")):
             with self.subTest(memory=memory_answer or "fit"):
                 self.prod_file_with(DJANGO_SGI_WORKERS="3", DJANGO_MEMORY="2560m", CREW_MEMORY="1g")
                 values, output = self.run_setup("prod", [*declined, "2", "1", "1", memory_answer])
@@ -1191,7 +1225,7 @@ class SetupWizardTest(unittest.TestCase):
     def test_change_features_that_change_nothing_keep_hand_edited_memory(self):
         self.memory_mb.return_value = 4096  # too small: a refit would warn
         self.prod_file_with(CREW_MEMORY="1234m")
-        values, output = self.run_setup("prod", ["1", "", "", "", ""])
+        values, output = self.run_setup("prod", ["1", "", "", "", "", ""])
         self.assertEqual(values["CREW_MEMORY"], "1234m")
         self.assertNotIn("Memory limits", output)
 
@@ -1199,7 +1233,7 @@ class SetupWizardTest(unittest.TestCase):
         self.memory_mb.return_value = 1024
         envtool.main(["--dev", "--env-file", str(self.env_file)])
         original = set(self.env_file.read_text(encoding="utf-8").splitlines())
-        _, output = self.run_setup("dev", ["1", "y", "y", "y", ""])
+        _, output = self.run_setup("dev", ["1", "y", "y", "y", "", ""])
         changed = set(self.env_file.read_text(encoding="utf-8").splitlines()) - original
         self.assertNotIn("Memory limits do not fit", output)
         self.assertNotIn("Memory", output)
@@ -1207,11 +1241,42 @@ class SetupWizardTest(unittest.TestCase):
 
     def test_dev_setup_writes_dev_defaults_and_asks_nothing_new(self):
         self.memory_mb.return_value = 1024
-        values, output = self.run_setup("dev", ["n", "y", "y", ""])
+        values, output = self.run_setup("dev", ["n", "y", "y", "", "n"])
         defaults = envtool.target_defaults(self.schema, "dev")
         for name in ("DJANGO_MEMORY", "CREW_MEMORY", "OPENSEARCH_MEMORY"):
             self.assertEqual(values[name], str(defaults[name]), name)
         self.assertNotIn("Memory", output)
+
+    # Voice is on only when REALTIME_ENABLED is true and the realtime profile runs its
+    # service, so every way envtool writes the file sets the two together.
+    def test_dev_file_turns_voice_on_with_its_profile(self):
+        envtool.main(["--dev", "--env-file", str(self.env_file)])
+        values = envtool.read_env_values(self.env_file.read_text(encoding="utf-8"))
+        self.assertEqual(values.get("REALTIME_ENABLED"), "true")
+        self.assertIn("realtime", envtool.parse_profiles(values["COMPOSE_PROFILES"]))
+
+    def test_production_defaults_leave_voice_off_without_its_profile(self):
+        defaults = envtool.target_defaults(self.schema, "prod")
+        self.assertEqual(defaults.get("REALTIME_ENABLED"), "false")
+        self.assertNotIn("realtime", envtool.parse_profiles(str(defaults["COMPOSE_PROFILES"])))
+
+    def test_wizard_writes_the_voice_flag_and_its_profile_together(self):
+        def answer_only_voice(voice_answer):
+            def answer(prompt):
+                if not prompt.startswith("Enable "):
+                    raise AssertionError(f"unexpected question: {prompt}")
+                return voice_answer if prompt.startswith("Enable voice?") else "n"
+
+            return answer
+
+        for voice_answer, flag, has_profile in (("y", "true", True), ("n", "false", False)):
+            with self.subTest(voice=voice_answer):
+                self.env_file.unlink(missing_ok=True)
+                values, _ = self.run_setup("dev", answer_only_voice(voice_answer))
+                self.assertEqual(values.get("REALTIME_ENABLED"), flag)
+                self.assertEqual(
+                    "realtime" in envtool.parse_profiles(values["COMPOSE_PROFILES"]), has_profile
+                )
 
     def test_interrupt_writes_nothing(self):
         with self.assertRaises(SystemExit):
@@ -1232,6 +1297,7 @@ ALL_ON = {
     "SESSION_AUDIT_TRAIL_ENABLED": True,
     "USER_AUDIT_TRAIL_ENABLED": True,
     "PLUGINS_ENABLED": True,
+    "REALTIME_ENABLED": True,
 }
 
 # Most crewdb connections held outside django_app's web servers:
@@ -1302,15 +1368,17 @@ class AdvancedSettingsTest(unittest.TestCase):
             "SESSION_AUDIT_TRAIL_ENABLED": False,
             "USER_AUDIT_TRAIL_ENABLED": False,
             "PLUGINS_ENABLED": False,
+            "REALTIME_ENABLED": False,
         }
         values = envtool.advanced_values("large", "30m", "DEBUG", all_off, real_schema())
-        for name in ("CHAT_WORKERS", "CHAT_LOG_LEVEL", "AUDITOR_LOG_LEVEL"):
+        for name in ("CHAT_WORKERS", "CHAT_LOG_LEVEL", "AUDITOR_LOG_LEVEL", "REALTIME_LOG_LEVEL"):
             self.assertNotIn(name, values)
         self.assertEqual(values["DJANGO_SGI_WORKERS"], "6")
         self.assertEqual(values["DJANGO_LOG_LEVEL"], "DEBUG")
         values = envtool.advanced_values("large", "30m", "DEBUG", ALL_ON, real_schema())
         self.assertEqual(values["CHAT_WORKERS"], "4")
         self.assertEqual(values["AUDITOR_LOG_LEVEL"], "DEBUG")
+        self.assertEqual(values["REALTIME_LOG_LEVEL"], "DEBUG")
 
     def test_offered_log_levels_are_accepted_by_every_service(self):
         # Django accepts stdlib names plus BENCH (settings/logging.py); auditor and webhook hand
@@ -1353,7 +1421,7 @@ class TerminalOutputTest(unittest.TestCase):
 
     def test_terminal_clears_the_screen_per_question_and_shows_the_answers_so_far(self):
         output = self.run_setup(["n", "y", "y", "y", ""], {}, FakeTerminal())
-        self.assertEqual(output.count("\x1b[2J"), 5)
+        self.assertEqual(output.count("\x1b[2J"), 6)
         self.assertIn("\x1b[32m", output)
         final_screen = ANSI_CODE.sub("", output.split("\x1b[2J\x1b[H")[-1])
         self.assertIn("EpicStaff setup", final_screen)
@@ -1468,7 +1536,8 @@ class MemoryFitTests(unittest.TestCase):
             self.assertEqual(int(fit.values.get(limit.variable, "0m")[:-1]) % 64, 0)
 
     def test_a_6gb_host_fits_at_small_size(self):
-        # 6144 - 1024 reserve - 960 fixed - 1536 Django = 2624 left; floors need 2560.
+        # 6144 - 1024 reserve - 704 fixed - 1536 Django = 2880 left; floors need 2560.
+        # realtime's fixed 256m counts only with its profile, off here.
         fit = envtool.fit_memory_limits(6144, [], {"DJANGO_SGI_WORKERS": "1"})
         self.assertTrue(fit.fits)
         self.assertLessEqual(fit.total_mb, 6144 - 1024)
@@ -1477,7 +1546,7 @@ class MemoryFitTests(unittest.TestCase):
             for limit in envtool.MEMORY_LIMITS
             if limit.profile is None
         )
-        self.assertEqual(fit.total_mb - scaled, 960 + 1536)  # one-shot containers not counted
+        self.assertEqual(fit.total_mb - scaled, 704 + 1536)  # one-shot containers not counted
 
     def test_too_small_when_the_floors_do_not_fit(self):
         # 6 GiB at Medium: 3 Django workers leave 1600 for floors that need 2560.

@@ -14,7 +14,7 @@ def _empty_to_none(value: str) -> str | None:
 
 
 class SystemInfoView(APIView):
-    """GET /api/system-info/ — build identity and feature switches.
+    """GET /api/system-info/ — build identity, timezone and feature switches.
 
     Describes the whole installation, so it is deliberately not org-scoped and has no
     role gate. It returns only the documented keys, never other settings.
@@ -31,10 +31,12 @@ class SystemInfoView(APIView):
             "git_sha": _empty_to_none(settings.EPICSTAFF_GIT_SHA),
             "commit_date": _empty_to_none(settings.EPICSTAFF_COMMIT_DATE),
             "import_version": IMPORT_VERSION,
+            "timezone": settings.TIME_ZONE,
             "features": {
                 "chats": settings.CHAT_ENABLED,
                 "dashboard": settings.DASHBOARD_ENABLED,
                 "plugins": settings.PLUGINS_ENABLED,
+                "realtime": settings.REALTIME_ENABLED,
                 "session_audit": settings.SESSION_AUDIT_TRAIL_ENABLED,
                 "user_audit": settings.USER_AUDIT_TRAIL_ENABLED,
             },

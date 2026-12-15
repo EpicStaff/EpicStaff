@@ -18,9 +18,9 @@ import pytest
 from django.db import IntegrityError
 from django.db.models.signals import pre_save
 from rbac.models.enums import Permission, ResourceType
-from tables.models.webhook_models import RealtimeChannel, TwilioChannel
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import secret_service
-from tables.services.twilio_service import TwilioService
+from realtime.services.twilio_service import TwilioService
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
 from tests.error_envelope import details_by_attr, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -94,7 +94,7 @@ def _acme_account(*numbers: str) -> FakeTwilio:
 
 def _twilio(fake_or_error):
     """Patch Twilio's HTTP boundary with a fake account or an error it raises."""
-    return mock.patch("tables.services.twilio_service._twilio_request", side_effect=fake_or_error)
+    return mock.patch("realtime.services.twilio_service._twilio_request", side_effect=fake_or_error)
 
 
 def _field_error(response, expected_field: str) -> str:

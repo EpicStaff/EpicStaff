@@ -10,6 +10,7 @@ from ..models.knowledge import (
     RagSearchConfig,
 )
 from ..models.knowledge_new import FoundChunk, SearchConfig, SearchOutcome, SearchUsage
+from ..spend import spend_refusal
 from .target import KnowledgeSearchTarget
 
 _SEARCH_CONFIG = TypeAdapter(SearchConfig)
@@ -60,13 +61,21 @@ class KnowledgeClient:
     async def search_with_usage(
         self, target: KnowledgeSearchTarget, query: str, *, timeout: float
     ) -> SearchOutcome:
-        """Search like `search`, also returning the embedding usage knowledge_new reports."""
+        """Search like `search`, also returning the embedding usage knowledge_new reports.
+
+        Raises:
+            SpendLimitReached: knowledge_new refused the search at the organisation's
+                spend limit.
+            httpx.HTTPStatusError: knowledge_new answered with any other non-2xx status.
+        """
         assert self._client is not None, "KnowledgeClient.start() must be called before search()"
 
         response = await self._client.post(
             f"rags/{target.rag_type}/{target.rag_id}/search/",
             json={
                 "query": query,
+                "org_id": target.org_id,
+                "session_id": target.session_id,
                 "search_config": _to_search_config(target.search_config),
                 "embedding_api_key": target.embedder_api_key,
                 "llm_api_key": target.llm_api_key,
@@ -81,6 +90,9 @@ class KnowledgeClient:
             },
             timeout=timeout,
         )
+        refusal = spend_refusal(response)
+        if refusal is not None:
+            raise refusal
         response.raise_for_status()
         body = response.json()
         return SearchOutcome(

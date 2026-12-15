@@ -8,8 +8,11 @@ import litellm
 import pytest
 from litellm.llms.github_copilot.authenticator import Authenticator
 
+from src.shared.models.ai_providers import LLMConfigData
+
 from src.shared.litellm_model_names import (
     litellm_call_model,
+    litellm_generation_kwargs,
     litellm_lookup_name,
     litellm_model_capability,
     litellm_needs_cache_markers,
@@ -69,6 +72,23 @@ def test_lookup_name(provider_name, model_name, expected):
         ("azure", " azure/text-embedding-3-small ", "", "azure/text-embedding-3-small"),
         # A deployment id means nothing outside Azure.
         ("groq", "llama-3.1-8b-instant", "ignored", "groq/llama-3.1-8b-instant"),
+        # Claude on Bedrock goes through the Invoke route, the only one that takes cache_control.
+        (
+            "bedrock",
+            "anthropic.claude-sonnet-4-5-20250929-v1:0",
+            None,
+            "bedrock/invoke/anthropic.claude-sonnet-4-5-20250929-v1:0",
+        ),
+        ("bedrock", "us.anthropic.claude-opus-4-7", None, "bedrock/invoke/us.anthropic.claude-opus-4-7"),
+        (
+            "bedrock",
+            "bedrock/anthropic.claude-haiku-4-5-20251001-v1:0",
+            None,
+            "bedrock/invoke/anthropic.claude-haiku-4-5-20251001-v1:0",
+        ),
+        # Every other Bedrock model, embeddings included, keeps litellm's default route.
+        ("bedrock", "meta.llama3-3-70b-instruct-v1:0", None, "bedrock/meta.llama3-3-70b-instruct-v1:0"),
+        ("bedrock", "amazon.titan-embed-text-v2:0", None, "bedrock/amazon.titan-embed-text-v2:0"),
     ],
 )
 def test_call_model(provider_name, model_name, deployment_id, expected):
@@ -173,3 +193,30 @@ def test_needs_cache_markers_follows_litellm(monkeypatch, model, expected):
     litellm_needs_cache_markers.cache_clear()
 
     assert litellm_needs_cache_markers(model) is expected
+
+
+def test_capability_checks_answer_for_the_model_not_the_bedrock_route():
+    litellm_refuses_sampling.cache_clear()
+    litellm_needs_cache_markers.cache_clear()
+
+    def answers(model):
+        return (
+            litellm_refuses_sampling(model),
+            litellm_needs_cache_markers(model),
+            litellm_model_capability(model, "supports_prompt_caching"),
+        )
+
+    invoke_answers = answers("bedrock/invoke/us.anthropic.claude-opus-4-7")
+
+    assert invoke_answers == answers("bedrock/us.anthropic.claude-opus-4-7")
+    assert invoke_answers[0] is True
+
+
+def test_opus_4_7_on_bedrock_is_sent_no_sampling_settings():
+    litellm_refuses_sampling.cache_clear()
+    config = LLMConfigData(model="us.anthropic.claude-opus-4-7", parameters={"temperature": 0.5, "top_p": 0.9})
+
+    kwargs = litellm_generation_kwargs(config, model=litellm_call_model("bedrock", "us.anthropic.claude-opus-4-7"))
+
+    assert "temperature" not in kwargs
+    assert "top_p" not in kwargs

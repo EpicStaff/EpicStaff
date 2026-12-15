@@ -7,7 +7,7 @@ the validator's rules run on OpenAI only."""
 
 import pytest
 
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,

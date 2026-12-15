@@ -1,0 +1,60 @@
+# REALTIME_ENABLED=true: the voice routes of the realtime service, included in EpicStaff's own
+# server (default.conf.template). The realtime service runs only under the realtime compose
+# profile, so it is proxied through a variable (resolved per request, like /auditor/) rather than
+# a static upstream that would stop nginx when the container is absent: a request then gets 502
+# and nothing else is affected.
+#
+# /voice/ is a route outside services call on EpicStaff's public address, like those in
+# public-routes.snippet: the Twilio call webhook and its MediaStream WebSocket. X-Real-IP is the
+# sender, $remote_addr, never a header of the caller's (see public-routes.snippet).
+#
+# No location passes EpicStaff's cookies on or lets the realtime service set one: only Django
+# reads and sets them (cookie-free-upstream.snippet).
+
+location ^~ /voice/ {
+    set $realtime_upstream http://${REALTIME_HOST}:${REALTIME_PORT};
+    proxy_pass $realtime_upstream;
+    include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
+    include /etc/nginx/conf.d/cookie-free-upstream.snippet;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location /voice/stream {
+    set $realtime_upstream http://${REALTIME_HOST}:${REALTIME_PORT};
+    proxy_pass $realtime_upstream;
+    include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
+    include /etc/nginx/conf.d/cookie-free-upstream.snippet;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location /realtime/ {
+    set $realtime_upstream http://${REALTIME_HOST}:${REALTIME_PORT};
+    proxy_pass $realtime_upstream;
+    include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
+    include /etc/nginx/conf.d/cookie-free-upstream.snippet;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
+}

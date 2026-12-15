@@ -33,6 +33,7 @@ import {
     PROFILE_URL,
 } from '../../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../../services/config';
+import { SystemInfoService } from '../../../../about/services/system-info.service';
 import { AllowedModelsViewDialogComponent } from '../../../components/allowed-models-view-dialog/allowed-models-view-dialog.component';
 import { provideRoleBaseAccessStorages } from '../../../role-base-access.providers';
 import { OrganizationsTabComponent } from './organizations-tab.component';
@@ -273,6 +274,39 @@ describe('OrganizationsTabComponent membership changes', () => {
 
         expect(organizationsInMenu()).toEqual(['A', 'B']);
         expect(TestBed.inject(ActiveOrgService).activeOrgId()).toBe(ORGANIZATION_A.id);
+    });
+
+    it("shows each organization's retention timezone, naming the instance zone where none was chosen", async () => {
+        TestBed.inject(SystemInfoService).load();
+        http.expectOne(`${API_URL}system-info/`).flush({
+            version: null,
+            git_ref: null,
+            git_sha: null,
+            commit_date: null,
+            import_version: 6,
+            timezone: 'Europe/Kyiv',
+            features: { chats: true, plugins: false, session_audit: true, user_audit: false },
+        });
+        http.expectOne('/version.json').flush({});
+        const config = {
+            audit_retention_days: 0,
+            sessions_effective_days: 30,
+            conversations_effective_days: 90,
+            audit_effective_days: 365,
+        };
+
+        await render([
+            { ...listed(ORGANIZATION_A, true), config: { ...config, retention_timezone: 'America/Chicago' } },
+            { ...listed(ORGANIZATION_B, true), config: { ...config, retention_timezone: null } },
+            listed(ACME, true),
+        ]);
+
+        // the cells of a row, in column order: members, sessions, audit events, conversations, timezone
+        const timezoneOf = (name: string): string | undefined =>
+            rowOf(name)!.querySelectorAll('.cell-text')[4]?.textContent?.trim();
+        expect(timezoneOf('A')).toBe('America/Chicago');
+        expect(timezoneOf('B')).toBe('Instance default (Europe/Kyiv)');
+        expect(timezoneOf('Acme')).toBe('—');
     });
 
     describe('viewing the allowed models of an organization the user cannot edit', () => {

@@ -3,7 +3,6 @@ from django.db import IntegrityError, transaction
 from rest_framework.test import APIClient
 
 from ai_models.models import EmbeddingModel, LLMModel, Provider
-from tables.models.llm_models import RealtimeModel, RealtimeTranscriptionModel
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 
@@ -54,8 +53,6 @@ def client_admin_b(db, django_user_model, org_b, role_admin):
 _REGISTRIES = [
     ("llm-models", "llm_provider", LLMModel),
     ("embedding-models", "embedding_provider", EmbeddingModel),
-    ("realtime-models", "provider", RealtimeModel),
-    ("realtime-transcription-models", "provider", RealtimeTranscriptionModel),
 ]
 
 

@@ -260,6 +260,13 @@ parameters:
     help_text: Special tokens typed in user content are never read as real special tokens, which guards against prompt injection. On by default where the model supports it; Truncate prompt to is not applied while it is on.
     group: advanced
     default: null
+  cache_control:
+    value_type: boolean
+    control: toggle
+    label: Prompt caching
+    help_text: Reuse the unchanged start of prompts for 5 minutes. The first request costs 25% more on input; repeats within 5 minutes cost about 10% of the input price.
+    group: advanced
+    default: null
   task_type:
     value_type: choice
     control: select
@@ -344,7 +351,6 @@ hidden:
   # Would break runs or bypass a rule.
   - ignore_eos  # Fireworks: ignores the end token and generates until max_tokens; benchmarking only
   - max_retries  # retries belong to the agent's retry policy and each agent's max_retry_limit
-  - cache_control  # marks single message and tool blocks for caching; nothing to attach it to on a config
   - context_management  # Anthropic server-side compaction; changes the history the agent loop keeps
   # A decision, not tuning.
   - store  # OpenAI keeps prompts and answers for 30 days; a data retention policy, not offered

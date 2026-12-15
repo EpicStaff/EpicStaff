@@ -5,6 +5,7 @@ import { ActionCode, ResourceCode } from '@shared/models';
 import { authGuard } from './core/guards/auth.guard';
 import { bootstrapGuard } from './core/guards/bootstrap.guard';
 import { guestGuard } from './core/guards/guest.guard';
+import { realtimeEnabledGuard } from './core/guards/realtime-enabled.guard';
 import { onboardingGuard, resourceGuard, unassignedGuard } from './core/guards/resource.guard';
 import {
     pluginActivityPermissionGuard,
@@ -294,6 +295,7 @@ export const routes: Routes = [
                     },
                     {
                         path: 'chats',
+                        canActivate: [realtimeEnabledGuard],
                         loadComponent: () =>
                             import('./pages/chats-page/chats-page.component').then((m) => m.ChatsPageComponent),
                     },
@@ -400,7 +402,7 @@ export const routes: Routes = [
                                     import('./features/configure-models/components/voice-settings-section/voice-settings-section.component').then(
                                         (m) => m.VoiceSettingsSectionComponent
                                     ),
-                                canActivate: [permissionGuard],
+                                canActivate: [realtimeEnabledGuard, permissionGuard],
                                 data: { permission: [ResourceCode.Voice, ActionCode.Read] },
                             },
                             {
@@ -489,6 +491,16 @@ export const routes: Routes = [
                                     ),
                                 canActivate: [workspacePermissionGuard],
                                 data: { permission: [ResourceCode.ApiKeys, ActionCode.Read] },
+                            },
+                            {
+                                // The active organization's limits, so the active organization's permission, not any org's.
+                                path: 'spending-limits',
+                                loadComponent: () =>
+                                    import('./features/spending/spending-limits-tab/spending-limits-tab.component').then(
+                                        (m) => m.SpendingLimitsTabComponent
+                                    ),
+                                canActivate: [permissionGuard],
+                                data: { permission: [ResourceCode.Organizations, ActionCode.Update] },
                             },
                             {
                                 path: 'plugins',

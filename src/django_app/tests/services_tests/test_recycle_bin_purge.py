@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from agents.models import AgentDefinition, Surface
 from rbac.models import Organization
+from realtime.models import RealtimeChannel, TwilioChannel
 from src.shared.enums.knowledge_new import RAGStrategy
 from tables.clients.errors import ClientNotAvailableError, ClientResourceNotFoundError
 from tables.exceptions import NotInRecycleBinError
@@ -195,6 +196,26 @@ class TestPurgeExpired:
         PurgeService.purge_expired()
 
         assert not PythonCodeTool.all_objects.filter(pk=tool.pk).exists()
+
+    def test_with_realtime_off_an_expired_voice_channel_still_goes_with_its_number(
+        self, default_org, settings
+    ):
+        """Voice off hides the bin, but must not keep a channel and its number past retention."""
+        settings.REALTIME_ENABLED = False
+        channel = RealtimeChannel.objects.create(org=default_org, name="Support line")
+        TwilioChannel.objects.create(channel=channel, phone_number="+15550001111")
+        channel.delete()
+        batch = RealtimeChannel.all_objects.get(pk=channel.pk).soft_delete_batch
+        for model in (RealtimeChannel, TwilioChannel):
+            model.all_objects.filter(soft_delete_batch=batch).update(
+                soft_deleted_at=timezone.now() - timedelta(days=8)
+            )
+
+        result = PurgeService.purge_expired()
+
+        assert result["realtime.RealtimeChannel"] == 1
+        assert not RealtimeChannel.all_objects.filter(pk=channel.pk).exists()
+        assert not TwilioChannel.all_objects.filter(pk=channel.pk).exists()
 
     def test_an_expired_storage_batch_goes_with_its_trash_objects(self, storage_org, storage_manager):
         seed_file(storage_manager._backend, storage_org.id, "docs/a.txt", b"a")

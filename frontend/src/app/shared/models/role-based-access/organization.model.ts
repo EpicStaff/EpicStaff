@@ -21,6 +21,8 @@ export interface OrganizationConfig {
     sessions_effective_days: number;
     conversations_effective_days: number;
     audit_effective_days: number;
+    /** IANA zone of the nightly purge; `null` is the instance timezone. */
+    retention_timezone: string | null;
 }
 
 export interface UpdateOrganizationRequest {

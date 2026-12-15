@@ -574,9 +574,10 @@ async def test_remembered_outputs_are_prepended_to_the_next_tasks_instructions(r
     [
         (
             [{"name": "task_a", "order": 0, "final_text": "A done", "token_usage": {"total_tokens": 10},
-              "iterations": 2, "tool_invocations": 1, "stop_reason": "completed"}],
+              "iterations": 2, "tool_invocations": 1, "stop_reason": "max_iter_reached"}],
             [{"name": "task_a", "order": 0, "message": "A done", "structured_output": None,
-              "token_usage": {"total_tokens": 10}, "iterations": 2, "tool_invocations": 1}],
+              "token_usage": {"total_tokens": 10}, "iterations": 2, "tool_invocations": 1,
+              "stop_reason": "max_iter_reached"}],
         ),
         # An agent service that predates per-task results sends no "tasks" key.
         (None, []),

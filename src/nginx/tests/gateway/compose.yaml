@@ -45,7 +45,6 @@ services:
       # The load balancer only (lb, x-load-balancer-address), after an address nothing connects
       # from: a list, as an operator may write one.
       NGINX_TRUSTED_PROXIES: 192.0.2.10, 10.235.251.250
-      NGINX_REAL_IP_ENABLED: "false"
       DJANGO_HOST: decision
       # One server: nginx sends Django's requests to its own port, DJANGO_PORT + 1, where the
       # stand-in decision service listens (8000).
@@ -55,6 +54,7 @@ services:
       FRONTEND_PORT: "80"
       REALTIME_HOST: realtime
       REALTIME_PORT: "8050"
+      REALTIME_ENABLED: "false"
       WEBHOOK_HOST: webhook
       WEBHOOK_PORT: "8009"
       AUDITOR_HOST: auditor
@@ -83,6 +83,12 @@ services:
       - type: bind
         source: ../../docker-entrypoint.d/15-normalize-chat-enabled.envsh
         target: /docker-entrypoint.d/15-normalize-chat-enabled.envsh
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../../docker-entrypoint.d/15-normalize-realtime-enabled.envsh
+        target: /docker-entrypoint.d/15-normalize-realtime-enabled.envsh
         read_only: true
         bind:
           create_host_path: false

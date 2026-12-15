@@ -85,6 +85,19 @@
         color: var(--color-text-secondary);
     }
 
+    &__libs-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    &__version-cell {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
     &__libs-table {
         border: 1px solid var(--color-table-border);
         border-radius: 10px;

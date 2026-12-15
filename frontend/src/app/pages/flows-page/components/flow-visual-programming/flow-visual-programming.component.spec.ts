@@ -883,6 +883,50 @@ describe('FlowVisualProgrammingComponent', () => {
 
             expect(runGraph['runGraph']).toHaveBeenCalledTimes(1);
         });
+
+        it.each([
+            {
+                refusal: 'a reached spend limit',
+                status: 429,
+                code: 'spend_limit_reached',
+                detail: 'Daily spend limit of $100.00 reached. Resets 2026-12-09 00:00 UTC.',
+                shownInFull: true,
+            },
+            {
+                refusal: 'a rate limit that is not a spend limit',
+                status: 429,
+                code: 'throttled',
+                detail: 'Request was throttled. Expected available in 30 seconds.',
+                shownInFull: false,
+            },
+            {
+                refusal: 'any other refusal',
+                status: 400,
+                code: 'invalid',
+                detail: 'The flow has no start node.',
+                shownInFull: false,
+            },
+        ])(
+            'shows the server reason for $refusal of a run, in full: $shownInFull',
+            ({ status, code, detail, shownInFull }) => {
+                runGraph['runGraph'].mockReturnValue(
+                    throwError(
+                        () =>
+                            new HttpErrorResponse({
+                                status,
+                                error: { type: 'client_error', errors: [{ code, detail, attr: null }] },
+                            })
+                    )
+                );
+
+                press(CTRL_ENTER);
+
+                expect(toast['error']).toHaveBeenCalledOnce();
+                const [message, , , options] = toast['error'].mock.calls[0];
+                expect(message).toContain(detail);
+                expect(options?.fullText ?? false).toBe(shownInFull);
+            }
+        );
     });
 
     describe('Stop session key', () => {
@@ -1741,11 +1785,16 @@ describe('FlowVisualProgrammingComponent', () => {
                     isActive: false,
                     nextRunDateTime: '2026-10-14T09:00:00',
                     currentRuns: savedSchedule.current_runs + 1,
+                    // A run-once start missed while the scheduler was down: the backend switched the schedule off.
+                    missedRunAt: '2026-10-13T09:00:00',
                 });
             });
 
             it('is not an unsaved change', () => {
-                expect(nodeOfType<ScheduleTriggerNodeModel>(NodeType.SCHEDULE_TRIGGER).data.isActive).toBe(false);
+                const schedule = nodeOfType<ScheduleTriggerNodeModel>(NodeType.SCHEDULE_TRIGGER);
+                expect(schedule.data.isActive).toBe(false);
+                expect(schedule.data.missedRunAt).toBe('2026-10-13T09:00:00');
+                expect(component.hasUnsavedChangesSignal()).toBe(false);
                 expect(header().saveStatus() === 'unsaved').toBe(false);
             });
 

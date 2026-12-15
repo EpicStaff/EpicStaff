@@ -16,7 +16,7 @@ import uuid
 from collections.abc import AsyncIterator
 
 import litellm
-from litellm.types.utils import CostPerToken, Usage
+from litellm.types.utils import Usage
 from loguru import logger
 
 from app.llm.client import LLMChunk, LLMClient, ToolCallFragment
@@ -24,6 +24,14 @@ from app.llm.retry import RetryPolicy
 from app.llm.router_pool import CONNECTION_KEY, RouterPool, get_router_pool
 from app.logging_utils import redact
 from shared.bench_log import BENCH_LEVEL
+from shared.spend import custom_price_cost
+
+_PRICE_KEYS = (
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "cache_read_cost_per_token",
+    "cache_write_cost_per_token",
+)
 
 # The token prices are cost-only: litellm's completion call would take them as
 # custom pricing and register them in its process-wide price map.
@@ -34,8 +42,7 @@ _STRIPPED_MODEL_CONFIG_KEYS = frozenset(
         CONNECTION_KEY,
         "max_retry_limit",
         "max_rpm",
-        "input_cost_per_token",
-        "output_cost_per_token",
+        *_PRICE_KEYS,
     }
 )
 
@@ -73,27 +80,45 @@ async def _bench_llm_span(
         )
 
 
-def _cached_prompt_tokens(data: dict) -> int:
-    """Extract prompt-cache READ tokens from a normalized usage dict.
-
-    OpenAI-style: nested under ``prompt_tokens_details.cached_tokens``, which
-    may still be an object (dict/SimpleNamespace/pydantic model) depending on
-    how the caller normalized ``usage``. Anthropic-style responses expose a
-    top-level ``cache_read_input_tokens`` fallback instead.
-    """
+def _prompt_tokens_details(data: dict) -> dict:
+    """Return ``prompt_tokens_details`` as a dict; it may still be an object
+    (SimpleNamespace/pydantic model) depending on how the caller normalized ``usage``."""
     details = data.get("prompt_tokens_details")
 
     if details is not None and not isinstance(details, dict):
         details = details.model_dump() if hasattr(details, "model_dump") else vars(details)
 
-    if details:
-        cached = details.get("cached_tokens")
+    return details or {}
 
-        if cached:
-            return int(cached)
+
+def _cached_prompt_tokens(data: dict) -> int:
+    """Extract prompt-cache READ tokens from a normalized usage dict.
+
+    OpenAI-style: nested under ``prompt_tokens_details.cached_tokens``.
+    Anthropic-style responses expose a top-level ``cache_read_input_tokens``
+    fallback instead.
+    """
+    cached = _prompt_tokens_details(data).get("cached_tokens")
+
+    if cached:
+        return int(cached)
 
     # Anthropic-style top-level fallback when details are absent.
     return int(data.get("cache_read_input_tokens") or 0)
+
+
+def _cache_write_prompt_tokens(data: dict) -> int:
+    """Extract prompt-cache WRITE tokens: Anthropic's top-level
+    ``cache_creation_input_tokens``, else ``prompt_tokens_details.cache_creation_tokens``.
+
+    litellm already counts them inside ``prompt_tokens``, as it does cache reads.
+    """
+    cache_write = data.get("cache_creation_input_tokens")
+
+    if cache_write is None:
+        cache_write = _prompt_tokens_details(data).get("cache_creation_tokens")
+
+    return int(cache_write or 0)
 
 
 def _usage_dict(usage) -> dict:
@@ -113,6 +138,7 @@ def _usage_dict(usage) -> dict:
         "completion_tokens": completion,
         "total_tokens": total,
         "cached_prompt_tokens": _cached_prompt_tokens(data),
+        "cache_write_prompt_tokens": _cache_write_prompt_tokens(data),
     }
 
 
@@ -144,49 +170,33 @@ def _as_litellm_usage(usage) -> Usage:
     return Usage(**data)
 
 
-def _custom_cost_per_token(model_config: dict) -> CostPerToken | None:
-    """Return the config's own token prices, or None when it does not set both."""
-    input_cost = model_config.get("input_cost_per_token")
-    output_cost = model_config.get("output_cost_per_token")
-
-    if input_cost is None or output_cost is None:
+def _custom_prices(model_config: dict) -> dict | None:
+    """Return the config's own token prices, or None when it does not set both base prices."""
+    if (
+        model_config.get("input_cost_per_token") is None
+        or model_config.get("output_cost_per_token") is None
+    ):
         return None
 
-    return CostPerToken(input_cost_per_token=input_cost, output_cost_per_token=output_cost)
+    return {key: model_config.get(key) for key in _PRICE_KEYS}
 
 
-def _usage_cost_usd(model: str, usage, custom_cost_per_token: CostPerToken | None = None) -> float:
-    """Best-effort USD cost for the provider's raw usage (Usage / dict / SimpleNamespace).
+def _usage_cost_usd(model: str, usage) -> float:
+    """Best-effort USD cost for the provider's raw usage from litellm's price map.
 
-    With ``custom_cost_per_token`` the config's own prices are used and the
-    model is not looked up. Cached prompt tokens are then billed at the input
-    price: litellm's normalized ``prompt_tokens`` already includes them, and
-    passing ``cache_read_input_tokens`` as well would make litellm count them
-    a second time.
-
-    Otherwise litellm's price map is used, fed the provider's original
-    ``usage`` so cache reads and cache writes (including the 5m/1h split)
-    are priced at their own rates. ``model`` must be the real
+    litellm is fed the provider's original ``usage`` (Usage / dict /
+    SimpleNamespace) so cache reads and cache writes (including the 5m/1h
+    split) are priced at their own rates. ``model`` must be the real
     ``provider/model`` string, NOT the Router's synthetic hash model name —
     litellm's price map only recognizes real model identifiers. Unmapped or
     self-hosted models raise inside litellm; swallowed to 0.0 since cost is a
     display-only value, never billing truth.
     """
     try:
-        litellm_usage = _as_litellm_usage(usage)
-
-        if custom_cost_per_token is not None:
-            prompt_cost, completion_cost = litellm.cost_per_token(
-                model=model,
-                prompt_tokens=litellm_usage.prompt_tokens,
-                completion_tokens=litellm_usage.completion_tokens,
-                custom_cost_per_token=custom_cost_per_token,
-            )
-        else:
-            prompt_cost, completion_cost = litellm.cost_per_token(
-                model=model,
-                usage_object=litellm_usage,
-            )
+        prompt_cost, completion_cost = litellm.cost_per_token(
+            model=model,
+            usage_object=_as_litellm_usage(usage),
+        )
         return prompt_cost + completion_cost
 
     except Exception as error:
@@ -199,16 +209,18 @@ def _synthetic_call_id() -> str:
     return f"call_{uuid.uuid4().hex[:8]}"
 
 
-def _usage_chunk(usage, model: str, custom_cost_per_token: CostPerToken | None = None) -> LLMChunk:
+def _usage_chunk(usage, model: str, custom_prices: dict | None = None) -> LLMChunk:
     usage_data = _usage_dict(usage)
-    usage_data["total_cost_usd"] = _usage_cost_usd(model, usage, custom_cost_per_token)
+    usage_data["total_cost_usd"] = (
+        _usage_cost_usd(model, usage)
+        if custom_prices is None
+        else custom_price_cost(usage_data, custom_prices)
+    )
     logger.debug("litellm usage={}", usage_data)
     return LLMChunk(usage=usage_data)
 
 
-def _response_chunks(
-    response, model: str, custom_cost_per_token: CostPerToken | None = None
-) -> list[LLMChunk]:
+def _response_chunks(response, model: str, custom_prices: dict | None = None) -> list[LLMChunk]:
     """Split a non-streamed response into the chunks the stream path would yield."""
     chunks: list[LLMChunk] = []
     finish_reason = None
@@ -235,7 +247,7 @@ def _response_chunks(
     usage = getattr(response, "usage", None)
 
     if usage:
-        chunks.append(_usage_chunk(usage, model, custom_cost_per_token))
+        chunks.append(_usage_chunk(usage, model, custom_prices))
 
     if finish_reason:
         logger.debug("litellm finish_reason={}", finish_reason)
@@ -323,7 +335,7 @@ class LiteLLMClient(LLMClient):
             retry = retry.with_max_retries(runtime_max_retries)
 
         extra_kwargs = _kwargs_for_acompletion(model_config)
-        custom_cost_per_token = _custom_cost_per_token(model_config)
+        custom_prices = _custom_prices(model_config)
 
         if stream:
             extra_kwargs["stream_options"] = {"include_usage": True}
@@ -354,7 +366,7 @@ class LiteLLMClient(LLMClient):
         response = await retry.aretry(_call)
 
         if not stream:
-            for chunk in _response_chunks(response, model_config["model"], custom_cost_per_token):
+            for chunk in _response_chunks(response, model_config["model"], custom_prices):
                 yield chunk
             return
 
@@ -365,7 +377,7 @@ class LiteLLMClient(LLMClient):
             usage = getattr(chunk, "usage", None)
 
             if usage:
-                yield _usage_chunk(usage, model_config["model"], custom_cost_per_token)
+                yield _usage_chunk(usage, model_config["model"], custom_prices)
 
             choices = chunk.choices or []
 

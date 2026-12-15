@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 
-import { FILE_TYPES, MAX_DOCUMENT_SIZE } from '../constants/constants';
+import { FILE_TYPES } from '../constants/constants';
 import { DisplayedListDocument } from '../models/document.model';
 
 @Injectable({
@@ -9,18 +9,24 @@ import { DisplayedListDocument } from '../models/document.model';
 export class FileListService {
     private readonly allowedTypes = FILE_TYPES;
 
-    filterValidFiles(files: File[]): File[] {
+    filterValidFiles(files: File[], maxFileBytes: number | null): File[] {
         return files.filter((file) => {
             const type = file.name.split('.').pop();
-            return !!type && this.allowedTypes.includes(type) && file.size < MAX_DOCUMENT_SIZE;
+            const isAllowedType = !!type && this.allowedTypes.includes(type);
+            const isAcceptableSize = maxFileBytes === null || file.size < maxFileBytes;
+            return isAllowedType && isAcceptableSize;
         });
     }
 
-    transformFilesToDisplayedDocuments(files: File[], collectionId: number): DisplayedListDocument[] {
+    transformFilesToDisplayedDocuments(
+        files: File[],
+        collectionId: number,
+        maxFileBytes: number | null
+    ): DisplayedListDocument[] {
         return files.map((file: File) => {
             const type = file.name.split('.').pop();
             const isValidType = !!type && this.allowedTypes.includes(type);
-            const isValidSize = file.size < MAX_DOCUMENT_SIZE;
+            const isValidSize = maxFileBytes === null || file.size < maxFileBytes;
 
             return {
                 file_name: file.name,

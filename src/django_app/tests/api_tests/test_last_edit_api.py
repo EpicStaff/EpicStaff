@@ -19,10 +19,10 @@ from tables.import_export.services.export_service import ExportService
 from tables.models import (
     GraphNote,
     Label,
-    OpenAIRealtimeConfig,
     StorageFile,
     WebhookTrigger,
 )
+from realtime.models import OpenAIRealtimeConfig
 from ai_models.models import EmbeddingConfig
 from tables.models.graph_models import ConditionGroup, DecisionTableNode, Edge, PythonNode
 from tables.models.knowledge_models import SourceCollection

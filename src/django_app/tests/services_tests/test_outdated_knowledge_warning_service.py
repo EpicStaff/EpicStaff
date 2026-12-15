@@ -1,7 +1,11 @@
-"""OutdatedKnowledgeWarningService: a run that searches an outdated RAG gets a session warning.
+"""OutdatedKnowledgeWarningService: the knowledge warnings a started session carries.
+
+A node searching a collection whose RAG it cannot search, searches in an earlier index, or
+searches while it is outdated gets one session warning per RAG. Which RAG a run searches is
+pinned by the payload tests (test_task_node_payload.py); these pin the warning each gets.
 
 Application layer: the service runs against the real test DB; only the run_session tail
-(SessionData build + Redis publish) is stubbed in the session-start test.
+(SessionData build + Redis publish) is stubbed in the session-start tests.
 """
 
 from __future__ import annotations
@@ -37,11 +41,17 @@ from tables.services.outdated_knowledge_warning_service import (
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
 from tests.fixtures import embedding_config, embedding_model, openai_provider  # noqa: F401
+from tests.knowledge_index import index_graph_rag, index_naive_rag
 from tests.rbac_cross_org_fixtures import acme, beta  # noqa: F401
 
 OUTDATED = "outdated"
 COMPLETED = "completed"
+FAILED = "failed"
 DELETED_DOCUMENT_REASON = {"indexed_document_deleted": "Indexed document was deleted."}
+
+OUTDATED_WARNING = "knowledge_rag_outdated"
+NOT_SEARCHED_WARNING = "knowledge_rag_not_searched"
+PREVIOUS_INDEX_WARNING = "knowledge_rag_searched_with_previous_index"
 
 
 @pytest.fixture
@@ -69,28 +79,43 @@ def agent_node(graph):
     return AgentNode.objects.create(graph=graph, node_name="Researcher")
 
 
-def _naive_rag(collection, *, rag_status, embedder=None, outdated_reasons=None) -> NaiveRag:
+def _naive_rag(
+    collection, *, rag_status, embedder=None, outdated_reasons=None, indexed=False
+) -> NaiveRag:
+    """A naive RAG; `indexed` gives it the stored embeddings a run searches."""
     rag_type = BaseRagType.objects.create(
         source_collection=collection, rag_type=BaseRagType.RagType.NAIVE
     )
-    return NaiveRag.objects.create(
+    rag = NaiveRag.objects.create(
         base_rag_type=rag_type,
         rag_status=rag_status,
         embedder=embedder,
         outdated_reasons=outdated_reasons or {},
     )
+    if indexed:
+        index_naive_rag(rag)
+    return rag
 
 
-def _graph_rag(collection, *, rag_status, embedder=None, outdated_reasons=None) -> GraphRag:
+def _graph_rag(
+    collection, *, rag_status, embedder=None, outdated_reasons=None, indexed=False
+) -> GraphRag:
+    """A graph RAG; `indexed` gives it the finished index (`indexed_at`) a run searches."""
     rag_type = BaseRagType.objects.create(
         source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
     )
-    return GraphRag.objects.create(
+    rag = GraphRag.objects.create(
         base_rag_type=rag_type,
         rag_status=rag_status,
         embedder=embedder,
         outdated_reasons=outdated_reasons or {},
     )
+    if indexed:
+        index_graph_rag(rag)
+    return rag
+
+
+_RAG_BUILDERS = {"naive": _naive_rag, "graph": _graph_rag}
 
 
 def _attach_naive_search(surface, collection) -> None:
@@ -98,10 +123,18 @@ def _attach_naive_search(surface, collection) -> None:
     SurfaceNaiveSearchConfig.objects.create(surface_knowledge=knowledge)
 
 
+def _attach_search(surface, collection, rag_type: str) -> None:
+    knowledge = SurfaceKnowledge.objects.create(surface=surface, collection=collection)
+    if rag_type == "naive":
+        SurfaceNaiveSearchConfig.objects.create(surface_knowledge=knowledge)
+    else:
+        SurfaceGraphBasicSearchConfig.objects.create(surface_knowledge=knowledge)
+
+
 def _outdated_warning(*, node, flow, flow_name, collection, rag_type, rag, outdated_reasons) -> dict:
     """The warning for `node` searching the outdated `rag`, without its human-readable `reason`."""
     return {
-        "type": "knowledge_rag_outdated",
+        "type": OUTDATED_WARNING,
         "node_id": node.pk,
         "node_name": node.node_name,
         "node_type": type(node).__name__,
@@ -112,6 +145,23 @@ def _outdated_warning(*, node, flow, flow_name, collection, rag_type, rag, outda
         "rag_type": rag_type,
         "rag_id": rag.pk,
         "outdated_reasons": outdated_reasons,
+    }
+
+
+def _rag_status_warning(warning_type, *, node, flow, collection, rag_type, rag) -> dict:
+    """A not-searched or previous-index warning for `node` and `rag`, without its `reason`."""
+    return {
+        "type": warning_type,
+        "node_id": node.pk,
+        "node_name": node.node_name,
+        "node_type": type(node).__name__,
+        "flow_id": flow.pk,
+        "flow_name": flow.name,
+        "collection_id": collection.pk,
+        "collection_name": collection.collection_name,
+        "rag_type": rag_type,
+        "rag_id": rag.pk,
+        "rag_status": rag.rag_status,
     }
 
 
@@ -127,8 +177,107 @@ def _build_warnings(graph, subflow_ids=()) -> list[dict]:
     return OutdatedKnowledgeWarningService().build_warnings(graph, subflow_ids, node_surfaces)
 
 
+# (rag status, has a usable index, warning type or None, what the reason says, if pinned).
+# The not-searched reason names why by status; the brief pins those texts.
+_NAIVE_CASES = [
+    ("completed", True, None, None),
+    ("partial", True, None, None),
+    ("outdated", True, OUTDATED_WARNING, None),
+    ("processing", True, PREVIOUS_INDEX_WARNING, None),
+    ("failed", True, PREVIOUS_INDEX_WARNING, None),
+    ("cancelled", True, PREVIOUS_INDEX_WARNING, None),
+    ("new", False, NOT_SEARCHED_WARNING, "it has no indexed documents"),
+    ("processing", False, NOT_SEARCHED_WARNING, "it is being indexed"),
+    ("failed", False, NOT_SEARCHED_WARNING, "its indexing failed"),
+    ("cancelled", False, NOT_SEARCHED_WARNING, "its indexing was cancelled"),
+    ("outdated", False, NOT_SEARCHED_WARNING, "it has no index to search"),
+    # Its status says completed, but it has nothing to search.
+    ("completed", False, NOT_SEARCHED_WARNING, "it has no index to search"),
+]
+_GRAPH_CASES = [
+    ("completed", True, None, None),
+    ("outdated", True, OUTDATED_WARNING, None),
+    ("failed", True, PREVIOUS_INDEX_WARNING, None),
+    ("cancelled", True, PREVIOUS_INDEX_WARNING, None),
+    # A graph being indexed may be rewriting the slot it is searched in; a new one had all
+    # its indexed documents removed. Neither is searched, whatever its `indexed_at`.
+    ("processing", True, NOT_SEARCHED_WARNING, "it is being indexed"),
+    ("new", True, NOT_SEARCHED_WARNING, "it has no indexed documents"),
+    ("processing", False, NOT_SEARCHED_WARNING, "it is being indexed"),
+    ("failed", False, NOT_SEARCHED_WARNING, "its indexing failed"),
+    ("cancelled", False, NOT_SEARCHED_WARNING, "its indexing was cancelled"),
+    ("outdated", False, NOT_SEARCHED_WARNING, "it has no index to search"),
+    ("completed", False, NOT_SEARCHED_WARNING, "it has no index to search"),
+]
+_SURFACE_CASES = [
+    pytest.param(
+        rag_type,
+        *case,
+        id=f"{rag_type}-{case[0]}-{'indexed' if case[1] else 'unindexed'}",
+    )
+    for rag_type, cases in (("naive", _NAIVE_CASES), ("graph", _GRAPH_CASES))
+    for case in cases
+]
+
+
 @pytest.mark.django_db
 class TestOutdatedKnowledgeWarningService:
+    @pytest.mark.parametrize(
+        ("rag_type", "rag_status", "indexed", "expected_type", "reason_says"), _SURFACE_CASES
+    )
+    def test_surface_collection_gets_one_warning_chosen_by_its_index_and_status(
+        self,
+        graph,
+        task_node,
+        surface,
+        collection,
+        embedding_config,
+        rag_type,
+        rag_status,
+        indexed,
+        expected_type,
+        reason_says,
+    ):
+        rag = _RAG_BUILDERS[rag_type](
+            collection,
+            rag_status=rag_status,
+            embedder=embedding_config,
+            outdated_reasons=DELETED_DOCUMENT_REASON if rag_status == OUTDATED else None,
+            indexed=indexed,
+        )
+        _attach_search(surface, collection, rag_type)
+        task_node.surface_list.set([surface])
+
+        warnings = _build_warnings(graph)
+
+        if expected_type is None:
+            assert warnings == []
+        elif expected_type == OUTDATED_WARNING:
+            assert _without_reason(warnings) == [
+                _outdated_warning(
+                    node=task_node,
+                    flow=graph,
+                    flow_name="Support flow",
+                    collection=collection,
+                    rag_type=rag_type,
+                    rag=rag,
+                    outdated_reasons=DELETED_DOCUMENT_REASON,
+                )
+            ]
+        else:
+            assert _without_reason(warnings) == [
+                _rag_status_warning(
+                    expected_type,
+                    node=task_node,
+                    flow=graph,
+                    collection=collection,
+                    rag_type=rag_type,
+                    rag=rag,
+                )
+            ]
+        if reason_says is not None:
+            assert reason_says in warnings[0]["reason"]
+
     def test_task_node_searching_an_outdated_naive_rag_is_warned_with_its_reasons(
         self, graph, task_node, surface, collection, embedding_config
     ):
@@ -140,6 +289,7 @@ class TestOutdatedKnowledgeWarningService:
                 "indexed_document_deleted": "Indexed document was deleted.",
                 "changed_embedding_config": "Embedding config was changed.",
             },
+            indexed=True,
         )
         _attach_naive_search(surface, collection)
         task_node.surface_list.set([surface])
@@ -167,6 +317,7 @@ class TestOutdatedKnowledgeWarningService:
             rag_status=OUTDATED,
             embedder=embedding_config,
             outdated_reasons=DELETED_DOCUMENT_REASON,
+            indexed=True,
         )
         inline_surface = AgentInlineSurface.objects.create(agent_node=agent_node)
         knowledge = AgentInlineSurfaceKnowledge.objects.create(
@@ -189,6 +340,7 @@ class TestOutdatedKnowledgeWarningService:
     def test_knowledge_node_naming_an_outdated_rag_is_warned_without_reasons_when_none_recorded(
         self, graph, collection
     ):
+        # Without an index: a knowledge node searches the RAG it names, whatever its index.
         rag = _graph_rag(collection, rag_status=OUTDATED)
         knowledge_node = KnowledgeNode.objects.create(
             graph=graph,
@@ -210,53 +362,49 @@ class TestOutdatedKnowledgeWarningService:
             )
         ]
 
-    @pytest.mark.parametrize("rag_status", ["processing", COMPLETED])
-    def test_rag_that_is_not_outdated_is_not_warned(
-        self, graph, task_node, surface, collection, embedding_config, rag_status
+    @pytest.mark.parametrize("rag_type", ["naive", "graph"])
+    @pytest.mark.parametrize("rag_status", ["new", "processing", FAILED, "cancelled"])
+    def test_knowledge_node_gets_only_the_outdated_warning(
+        self, graph, collection, rag_type, rag_status
     ):
-        _naive_rag(collection, rag_status=rag_status, embedder=embedding_config)
-        _attach_naive_search(surface, collection)
-        task_node.surface_list.set([surface])
+        rag = _RAG_BUILDERS[rag_type](collection, rag_status=rag_status)
+        KnowledgeNode.objects.create(
+            graph=graph,
+            node_name="Look up policy",
+            source_collection=collection,
+            rag_type=rag_type,
+            rag_id=rag.pk,
+        )
 
         assert _build_warnings(graph) == []
 
-    def test_outdated_rag_is_not_warned_when_the_run_searches_a_completed_one_of_the_collection(
+    def test_run_is_warned_about_the_rag_it_searches_not_the_collections_unindexed_one(
         self, graph, task_node, surface, collection, embedding_config
     ):
+        searched = _naive_rag(
+            collection, rag_status=OUTDATED, embedder=embedding_config, indexed=True
+        )
         _naive_rag(collection, rag_status=COMPLETED, embedder=embedding_config)
-        _naive_rag(collection, rag_status=OUTDATED, embedder=embedding_config)
         _attach_naive_search(surface, collection)
         task_node.surface_list.set([surface])
 
-        assert _build_warnings(graph) == []
-
-    @pytest.mark.parametrize(
-        ("older_status", "newer_status", "expected_warning_count"),
-        [(OUTDATED, "failed", 0), ("failed", OUTDATED, 1)],
-    )
-    def test_without_a_completed_rag_the_run_searches_the_newest_one(
-        self,
-        graph,
-        task_node,
-        surface,
-        collection,
-        embedding_config,
-        older_status,
-        newer_status,
-        expected_warning_count,
-    ):
-        _naive_rag(collection, rag_status=older_status, embedder=embedding_config)
-        _naive_rag(collection, rag_status=newer_status, embedder=embedding_config)
-        _attach_naive_search(surface, collection)
-        task_node.surface_list.set([surface])
-
-        assert len(_build_warnings(graph)) == expected_warning_count
+        assert _without_reason(_build_warnings(graph)) == [
+            _outdated_warning(
+                node=task_node,
+                flow=graph,
+                flow_name="Support flow",
+                collection=collection,
+                rag_type="naive",
+                rag=searched,
+                outdated_reasons={},
+            )
+        ]
 
     def test_outdated_graph_rag_is_not_warned_when_the_surface_only_searches_naive(
         self, graph, task_node, surface, collection, embedding_config
     ):
-        _naive_rag(collection, rag_status=COMPLETED, embedder=embedding_config)
-        _graph_rag(collection, rag_status=OUTDATED, embedder=embedding_config)
+        _naive_rag(collection, rag_status=COMPLETED, embedder=embedding_config, indexed=True)
+        _graph_rag(collection, rag_status=OUTDATED, embedder=embedding_config, indexed=True)
         _attach_naive_search(surface, collection)
         task_node.surface_list.set([surface])
 
@@ -265,7 +413,7 @@ class TestOutdatedKnowledgeWarningService:
     def test_outdated_rag_without_embedder_is_not_warned_as_the_run_skips_it(
         self, graph, task_node, surface, collection
     ):
-        _naive_rag(collection, rag_status=OUTDATED)
+        _naive_rag(collection, rag_status=OUTDATED, indexed=True)
         _attach_naive_search(surface, collection)
         task_node.surface_list.set([surface])
 
@@ -285,10 +433,13 @@ class TestOutdatedKnowledgeWarningService:
 
         assert _build_warnings(graph) == []
 
+    @pytest.mark.parametrize(
+        ("rag_status", "indexed"), [(OUTDATED, True), (FAILED, True), (FAILED, False)]
+    )
     def test_one_collection_reached_through_two_surfaces_of_one_node_is_warned_once(
-        self, acme, graph, task_node, surface, collection, embedding_config
+        self, acme, graph, task_node, surface, collection, embedding_config, rag_status, indexed
     ):
-        _naive_rag(collection, rag_status=OUTDATED, embedder=embedding_config)
+        _naive_rag(collection, rag_status=rag_status, embedder=embedding_config, indexed=indexed)
         second_surface = Surface.objects.create(org=acme, name="Second", instructions="")
         _attach_naive_search(surface, collection)
         _attach_naive_search(second_surface, collection)
@@ -303,11 +454,13 @@ class TestOutdatedKnowledgeWarningService:
 
         assert len(warnings) == 1
 
-    def test_each_node_and_each_outdated_rag_it_searches_is_warned_separately(
+    def test_each_node_and_each_rag_it_searches_is_warned_separately(
         self, graph, task_node, agent_node, surface, collection, embedding_config
     ):
-        naive_rag = _naive_rag(collection, rag_status=OUTDATED, embedder=embedding_config)
-        graph_rag = _graph_rag(collection, rag_status=OUTDATED, embedder=embedding_config)
+        naive_rag = _naive_rag(collection, rag_status=FAILED, embedder=embedding_config)
+        graph_rag = _graph_rag(
+            collection, rag_status=OUTDATED, embedder=embedding_config, indexed=True
+        )
         knowledge = SurfaceKnowledge.objects.create(surface=surface, collection=collection)
         SurfaceNaiveSearchConfig.objects.create(surface_knowledge=knowledge)
         SurfaceGraphBasicSearchConfig.objects.create(surface_knowledge=knowledge)
@@ -316,20 +469,46 @@ class TestOutdatedKnowledgeWarningService:
 
         warnings = _build_warnings(graph)
 
-        assert sorted((warning["node_id"], warning["rag_type"], warning["rag_id"]) for warning in warnings) == sorted(
+        assert sorted(
+            (warning["node_id"], warning["type"], warning["rag_id"]) for warning in warnings
+        ) == sorted(
             [
-                (task_node.pk, "graph", graph_rag.pk),
-                (agent_node.pk, "graph", graph_rag.pk),
-                (task_node.pk, "naive", naive_rag.pk),
-                (agent_node.pk, "naive", naive_rag.pk),
+                (task_node.pk, OUTDATED_WARNING, graph_rag.pk),
+                (agent_node.pk, OUTDATED_WARNING, graph_rag.pk),
+                (task_node.pk, NOT_SEARCHED_WARNING, naive_rag.pk),
+                (agent_node.pk, NOT_SEARCHED_WARNING, naive_rag.pk),
             ]
         )
+
+    @pytest.mark.parametrize(
+        ("rag_status", "indexed", "expected_type"),
+        [
+            (OUTDATED, True, OUTDATED_WARNING),
+            (FAILED, True, PREVIOUS_INDEX_WARNING),
+            (FAILED, False, NOT_SEARCHED_WARNING),
+        ],
+    )
+    def test_collection_of_another_organization_is_named_by_its_id(
+        self, beta, graph, task_node, surface, embedding_config, rag_status, indexed, expected_type
+    ):
+        beta_collection = SourceCollection.objects.create(org=beta, collection_name="Beta secrets")
+        _naive_rag(beta_collection, rag_status=rag_status, embedder=embedding_config, indexed=indexed)
+        _attach_naive_search(surface, beta_collection)
+        task_node.surface_list.set([surface])
+
+        (warning,) = _build_warnings(graph)
+
+        assert warning["type"] == expected_type
+        assert warning["collection_id"] == beta_collection.pk
+        assert warning["collection_name"] is None
+        assert f"'#{beta_collection.pk}'" in warning["reason"]
+        assert "Beta secrets" not in warning["reason"]
 
     def test_node_of_a_subflow_binned_after_its_surfaces_were_loaded_is_warned_with_the_flow_id(
         self, acme, graph, surface, collection, embedding_config
     ):
         subflow = Graph.objects.create(name="Lookup subflow", org=acme)
-        rag = _naive_rag(collection, rag_status=OUTDATED, embedder=embedding_config)
+        rag = _naive_rag(collection, rag_status=OUTDATED, embedder=embedding_config, indexed=True)
         _attach_naive_search(surface, collection)
         subflow_task_node = TaskNode.objects.create(graph=subflow, node_name="Answer question")
         subflow_task_node.surface_list.set([surface])
@@ -439,5 +618,34 @@ def test_run_session_stores_the_outdated_knowledge_warning_of_a_subflow(
             rag_type="naive",
             rag=rag,
             outdated_reasons={"indexed_document_deleted": "Indexed document was deleted."},
+        )
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("indexed", "expected_type"),
+    [(False, NOT_SEARCHED_WARNING), (True, PREVIOUS_INDEX_WARNING)],
+)
+def test_run_session_stores_the_rag_status_warning_of_a_surface_collection(
+    mocker, acme, graph, task_node, surface, collection, embedding_config, indexed, expected_type
+):
+    rag = _naive_rag(collection, rag_status=FAILED, embedder=embedding_config, indexed=indexed)
+    _attach_naive_search(surface, collection)
+    task_node.surface_list.set([surface])
+    session_manager = _session_manager_reaching_subflows(mocker, acme, [])
+
+    session_id = session_manager.run_session(
+        graph_id=graph.pk, variables={}, user=None, trigger=TriggerSpec.manual()
+    )
+
+    assert _without_reason(SessionWarningMessage.objects.get(session_id=session_id).messages) == [
+        _rag_status_warning(
+            expected_type,
+            node=task_node,
+            flow=graph,
+            collection=collection,
+            rag_type="naive",
+            rag=rag,
         )
     ]

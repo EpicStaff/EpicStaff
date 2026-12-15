@@ -3,8 +3,9 @@ import { HttpRequest, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router, Routes } from '@angular/router';
+import { ConfirmationDialogService } from '@shared/components';
 import { ResourceCode } from '@shared/models';
-import { NEVER } from 'rxjs';
+import { NEVER, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
@@ -20,7 +21,16 @@ const SEARCH_DEBOUNCE_MS = 300;
 const POLL_INTERVAL_MS = 2_000;
 
 function venv(id: number, name: string, status: VenvStatus = 'completed'): Venv {
-    return { id, name, libs: [], status, error: null, owner: null, created_at: null, is_favorite: false };
+    return {
+        id,
+        name,
+        libs: [],
+        status,
+        error: null,
+        owner: null,
+        created_at: null,
+        is_favorite: false,
+    };
 }
 
 function page(venvs: Venv[]) {
@@ -152,12 +162,13 @@ describe('VenvsListPageComponent', () => {
         host.querySelector<HTMLElement>('.venv-card__icon-btn[aria-label="Add to favorites"]')!.click();
         fixture.detectChanges();
 
-        expect(host.querySelector('.venv-card__icon-btn--accent')).not.toBeNull();
+        expect(host.querySelector('.venv-card__icon-btn--accent[aria-label="Remove from favorites"]')).not.toBeNull();
         const request = http.expectOne({ method: 'POST', url: `${API_URL}venvs/1/favorite/` });
         request.flush(null, { status: 500, statusText: 'Server Error' });
         fixture.detectChanges();
 
-        expect(host.querySelector('.venv-card__icon-btn--accent')).toBeNull();
+        expect(host.querySelector('.venv-card__icon-btn[aria-label="Add to favorites"]')).not.toBeNull();
+        expect(host.querySelector('.venv-card__icon-btn--accent[aria-label$="favorites"]')).toBeNull();
     });
 
     it('keeps polling a building venv through the same search', () => {
@@ -171,6 +182,208 @@ describe('VenvsListPageComponent', () => {
 
         // A poll without the search would answer with every venv and undo the narrowing.
         expect(answerList([venv(1, 'alpha', 'completed')]).params.get('search')).toBe('alp');
+    });
+
+    function click(selector: string): void {
+        host.querySelector<HTMLElement>(selector)!.click();
+        fixture.detectChanges();
+    }
+
+    it('updates only the venvs I pick, then reloads the list', () => {
+        vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(true));
+        answerList([
+            venvWithUpdate(1, 'alpha', 'pandas'),
+            venvWithUpdate(2, 'beta', 'numpy'),
+            venvWithUpdate(3, 'gamma', 'six'),
+        ]);
+
+        click('[data-test="venvs-select-button"]');
+        const cards = host.querySelectorAll<HTMLElement>('.venv-card');
+        cards[0].click();
+        cards[2].click();
+        fixture.detectChanges();
+        click('[data-test="venvs-update-libraries-button"] button');
+
+        http.expectOne(`${API_URL}venvs/1/`).flush(venv(1, 'alpha', 'declared'));
+        http.expectOne(`${API_URL}venvs/3/`).flush(venv(3, 'gamma', 'declared'));
+        http.expectNone(`${API_URL}venvs/2/`);
+        fixture.detectChanges();
+        answerList([venv(1, 'alpha', 'declared'), venvWithUpdate(2, 'beta', 'numpy'), venv(3, 'gamma', 'declared')]);
+        expect(host.querySelector('[data-test="venvs-selection-bar"]')).toBeNull();
+    });
+
+    function updatableVenv(): Venv {
+        return {
+            ...venv(1, 'alpha'),
+            libs: [
+                {
+                    name: 'pandas',
+                    specification: '>=2.0',
+                    version: '2.1.0',
+                    available_version: '2.2.0',
+                    description: null,
+                    is_custom: false,
+                },
+                { name: 'numpy', specification: '>=1.0', version: '2.0.0', description: null, is_custom: false },
+            ],
+        };
+    }
+
+    function updateFromCard(): void {
+        click('[data-test="venv-card-updates-button"]');
+    }
+
+    it('rebuilds the venv with its updates at the found versions once I confirm, then reloads the list', () => {
+        vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(true));
+        answerList([updatableVenv()]);
+
+        updateFromCard();
+
+        const request = http.expectOne(`${API_URL}venvs/1/`);
+        expect(request.request.method).toBe('PATCH');
+        expect(request.request.body).toEqual({
+            libs: [
+                { name: 'pandas', specification: '>=2.0', version: '2.2.0', description: null, is_custom: false },
+                { name: 'numpy', specification: '>=1.0', version: '2.0.0', description: null, is_custom: false },
+            ],
+        });
+        request.flush({ ...updatableVenv(), status: 'declared' });
+        answerList([{ ...updatableVenv(), status: 'declared' }]);
+    });
+
+    it('lists several libraries of one venv in a collapsed breakdown, not in the message', () => {
+        const confirm = vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(false));
+        const libs = Array.from({ length: 20 }, (_, index) => ({
+            name: `library-${index}`,
+            specification: '>=1.0',
+            version: '1.0.0',
+            available_version: `1.${index + 1}.0`,
+            description: null,
+            is_custom: false,
+        }));
+        answerList([{ ...venv(1, 'alpha'), libs }]);
+
+        updateFromCard();
+
+        const [options] = confirm.mock.calls[0];
+        expect(options.message).toContain('Update 20 libraries in <strong>alpha</strong>?');
+        expect(options.message).not.toContain('library-0');
+        expect(options.breakdown?.items).toHaveLength(20);
+        expect(options.breakdown?.items[0]).toEqual({ label: 'library-0', count: 1, value: '1.0.0 → 1.1.0' });
+    });
+
+    it('names a single library in the message, with no breakdown', () => {
+        const confirm = vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(false));
+        answerList([updatableVenv()]);
+
+        updateFromCard();
+
+        const [options] = confirm.mock.calls[0];
+        expect(options.message).toContain('Update <strong>pandas</strong> to 2.2.0 in <strong>alpha</strong>?');
+        expect(options.breakdown).toBeUndefined();
+    });
+
+    it('sends nothing when I decline the update', () => {
+        vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(false));
+        answerList([updatableVenv()]);
+
+        updateFromCard();
+
+        http.expectNone(`${API_URL}venvs/1/`);
+    });
+
+    function venvWithUpdate(id: number, name: string, lib: string): Venv {
+        return {
+            ...venv(id, name),
+            libs: [
+                {
+                    name: lib,
+                    specification: '>=1.0',
+                    version: '1.0.0',
+                    available_version: '1.2.0',
+                    description: null,
+                    is_custom: false,
+                },
+            ],
+        };
+    }
+
+    function updateSelected(): void {
+        click('[data-test="venvs-select-button"]');
+        click('[data-test="venvs-select-all-button"] button');
+        click('[data-test="venvs-update-libraries-button"] button');
+    }
+
+    it('updates every picked venv that has updates, one rebuild each, and skips the others', () => {
+        const toast = TestBed.inject(ToastService);
+        vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(true));
+        answerList([venvWithUpdate(1, 'alpha', 'pandas'), venvWithUpdate(2, 'beta', 'numpy'), venv(3, 'gamma')]);
+
+        updateSelected();
+
+        const first = http.expectOne(`${API_URL}venvs/1/`);
+        const second = http.expectOne(`${API_URL}venvs/2/`);
+        http.expectNone(`${API_URL}venvs/3/`);
+        expect(first.request.body).toEqual({
+            libs: [{ name: 'pandas', specification: '>=1.0', version: '1.2.0', description: null, is_custom: false }],
+        });
+        expect(second.request.body).toEqual({
+            libs: [{ name: 'numpy', specification: '>=1.0', version: '1.2.0', description: null, is_custom: false }],
+        });
+        first.flush(venv(1, 'alpha', 'declared'));
+        second.flush(venv(2, 'beta', 'declared'));
+        fixture.detectChanges();
+        expect(toast.success).toHaveBeenCalledWith('2 virtual environments are being rebuilt');
+        answerList([venv(1, 'alpha', 'declared'), venv(2, 'beta', 'declared'), venv(3, 'gamma')]);
+    });
+
+    it('lists each picked venv and its number of updates in the breakdown', () => {
+        const confirm = vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(false));
+        answerList([venvWithUpdate(1, 'alpha', 'pandas'), venvWithUpdate(2, 'beta', 'numpy')]);
+
+        updateSelected();
+
+        const [options] = confirm.mock.calls[0];
+        expect(options.breakdown?.items).toEqual([
+            { label: 'alpha', count: 1 },
+            { label: 'beta', count: 1 },
+        ]);
+    });
+
+    it('updates the other venvs when one refuses the change', () => {
+        const toast = TestBed.inject(ToastService);
+        vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(true));
+        answerList([venvWithUpdate(1, 'alpha', 'pandas'), venvWithUpdate(2, 'beta', 'numpy')]);
+
+        updateSelected();
+
+        http.expectOne(`${API_URL}venvs/1/`).flush({ detail: 'locked' }, { status: 400, statusText: 'Bad Request' });
+        http.expectOne(`${API_URL}venvs/2/`).flush(venv(2, 'beta', 'declared'));
+        fixture.detectChanges();
+        expect(toast.success).toHaveBeenCalledWith('1 virtual environment is being rebuilt');
+        expect(toast.error).toHaveBeenCalledWith('1 virtual environment could not be updated');
+        answerList([venv(1, 'alpha'), venv(2, 'beta', 'declared')]);
+    });
+
+    it('offers no bulk update when no picked venv has one', () => {
+        answerList([venv(1, 'alpha')]);
+
+        click('[data-test="venvs-select-button"]');
+        click('[data-test="venvs-select-all-button"] button');
+
+        expect(
+            host.querySelector<HTMLButtonElement>('[data-test="venvs-update-libraries-button"] button')!.disabled
+        ).toBe(true);
+    });
+
+    it('keeps Update libraries off until a venv is picked', () => {
+        answerList([venvWithUpdate(1, 'alpha', 'pandas')]);
+
+        click('[data-test="venvs-select-button"]');
+
+        expect(
+            host.querySelector<HTMLButtonElement>('[data-test="venvs-update-libraries-button"] button')!.disabled
+        ).toBe(true);
     });
 });
 

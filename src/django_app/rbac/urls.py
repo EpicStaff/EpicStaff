@@ -24,7 +24,10 @@ from rbac.views.auth import (
 )
 from rbac.views.memberships import MembershipAdminViewSet
 from rbac.views.organization_retention import OrganizationRetentionAdminViewSet
-from rbac.views.organizations import OrganizationAdminViewSet, OrganizationSelfServiceViewSet
+from rbac.views.organizations import (
+    OrganizationAdminViewSet,
+    OrganizationSelfServiceViewSet,
+)
 from rbac.views.permissions import (
     MyOrgsPermissionsView,
     MyPermissionsView,
