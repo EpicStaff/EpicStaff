@@ -1,6 +1,5 @@
-import os
-
 from rest_framework import serializers
+from src.shared.epicstaff_storage.path_safety import effective_extension
 
 from tables.constants.upload_limits import UploadLimits, default_upload_limits
 from tables.exceptions import StorageQuotaExceeded
@@ -73,15 +72,15 @@ class FileValidator:
         self._limits = limits or default_upload_limits()
 
     def is_executable_filename(self, filename: str) -> bool:
-        return os.path.splitext(filename)[1].lower() in self.BLOCKED_EXTENSIONS
+        return effective_extension(filename) in self.BLOCKED_EXTENSIONS
 
     def is_unsupported_archive(self, filename: str) -> bool:
-        return os.path.splitext(filename)[1].lower() in self.BLOCKED_ARCHIVE_EXTENSIONS
+        return effective_extension(filename) in self.BLOCKED_ARCHIVE_EXTENSIONS
 
     def _name_problem(self, filename: str, size: int | None) -> str | None:
         """Why this name/size may not be uploaded, or None when it may."""
         if self.is_unsupported_archive(filename):
-            ext = os.path.splitext(filename)[1].lower()
+            ext = effective_extension(filename)
             return f"'{ext}' archives are not supported. Use ZIP or TAR instead."
         if self.is_executable_filename(filename):
             return f"'{filename}' has a blocked executable extension"

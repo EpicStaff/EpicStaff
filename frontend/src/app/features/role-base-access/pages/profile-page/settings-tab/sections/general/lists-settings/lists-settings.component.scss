@@ -1,0 +1,16 @@
+@use '../../../settings-section/settings-layout' as layout;
+
+:host {
+    display: block;
+}
+
+.lists-settings__title {
+    @include layout.group-title;
+    margin: 0 0 layout.$group-title-gap;
+}
+
+// In place of a picker with nothing to pick: where to save a preset, styled as the row hints, in the picker's box.
+.lists-settings__no-presets {
+    @include layout.row-hint;
+    margin: 0;
+}

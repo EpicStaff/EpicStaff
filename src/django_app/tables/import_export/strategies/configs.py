@@ -3,7 +3,7 @@ from copy import deepcopy
 from ai_models.domain.specs import ModelKind
 from ai_models.models import EmbeddingConfig, LLMConfig
 from ai_models.services.config_validation import ConfigValidationService
-from django.db.models import Q
+from django.db.models import Field, Q
 from rbac.authorship import resolve_author
 from rest_framework.exceptions import ValidationError
 
@@ -134,55 +134,51 @@ class BaseConfigStrategy(EntityImportExportStrategy):
 
     def find_existing(self, data, id_mapper, org_id: int | None = None):
         data_copy = deepcopy(data)
-        data_copy.pop("id", None)
-        data_copy.pop("tags", None)
-        data_copy.pop("org", None)
-
         fk_filters = self.resolve_fk_filters(data_copy, id_mapper)
-        filters, null_filters = create_filters(self._known_fields_only(data_copy))
+        compared_fields = self._compared_fields()
+        filters, null_filters = create_filters(data_copy, [field.name for field in compared_fields])
 
         return (
             self.config_model.objects.filter(
                 **filters,
                 **null_filters,
                 **fk_filters,
-                **self._defaults_for_missing_fields(data_copy),
+                **self._defaults_for_missing_fields(data_copy, compared_fields),
             )
             .filter(self.get_org_scope_q(org_id))
             .first()
         )
 
-    def _known_fields_only(self, data: dict) -> dict:
-        # A file from a newer version can carry fields this version does not have;
-        # filtering on them would raise FieldError.
-        concrete_field_names = {
-            name
-            for field in self.config_model._meta.concrete_fields
-            for name in (field.name, field.attname)
-        }
-        return {name: value for name, value in data.items() if name in concrete_field_names}
+    def _compared_fields(self) -> list[Field]:
+        """Return the config's columns a reuse lookup compares: those the import stores.
 
-    def _defaults_for_missing_fields(self, data: dict) -> dict:
+        The config's own non-relation columns the import serializer writes. The model
+        is matched by resolve_fk_filters; org, secret and author are not compared, and
+        neither is a key the file carries beyond these (created_at, a column of a newer
+        version, a lookup path).
+        """
+        writable_field_names = {
+            name for name, field in self.serializer_class().fields.items() if not field.read_only
+        }
+        return [
+            field
+            for field in self.config_model._meta.concrete_fields
+            if not field.primary_key
+            and not field.is_relation
+            and field.name in writable_field_names
+        ]
+
+    def _defaults_for_missing_fields(self, data: dict, compared_fields: list[Field]) -> dict:
         """Filter missing imported fields on the value create_entity would store for them.
 
         A file from an older version lacks fields added since. Its config is created
         with each such field's model default, so only a config holding those defaults
         is equivalent. Without this an older file would reuse a config whose newer
         settings (e.g. a reasoning effort) differ from what the file describes.
-        Fields the import serializer does not write (created_at, secrets) are not
-        part of the comparison.
         """
-        writable_field_names = {
-            name for name, field in self.serializer_class().fields.items() if not field.read_only
-        }
         filters = {}
-        for field in self.config_model._meta.concrete_fields:
-            if (
-                field.primary_key
-                or field.is_relation
-                or field.name in data
-                or field.name not in writable_field_names
-            ):
+        for field in compared_fields:
+            if field.name in data:
                 continue
             default = field.get_default()
             if default is None:

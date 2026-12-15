@@ -12,6 +12,15 @@ consumers, not part of the customer-facing SDK surface.
 import posixpath
 
 
+def effective_extension(path: str) -> str:
+    """Return the lowercase extension a file ends up with once saved, such as ``.exe``.
+
+    Windows drops trailing dots and spaces when it creates a file, so ``tool.exe.``
+    becomes ``tool.exe``. Extension blocklists must compare this value, not the raw one.
+    """
+    return posixpath.splitext(path.rstrip(". "))[1].lower()
+
+
 def sanitize_storage_path(
     path: str, *, allow_empty: bool, allow_leading_slash: bool = False
 ) -> str:

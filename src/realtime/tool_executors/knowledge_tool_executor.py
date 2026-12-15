@@ -36,6 +36,7 @@ class KnowledgeSearchToolExecutor(BaseToolExecutor):
         rag_llm_parameters: dict[str, Any] | None = None,
         rag_embedder_main_secret_argument: str = "api_key",
         rag_llm_main_secret_argument: str = "api_key",
+        org_id: int | None = None,
     ):
         super().__init__(tool_name="knowledge_tool")
         self.rag_embedder_api_key = rag_embedder_api_key
@@ -49,6 +50,8 @@ class KnowledgeSearchToolExecutor(BaseToolExecutor):
         self.rag_embedder_main_secret_argument = rag_embedder_main_secret_argument
         self.rag_llm_main_secret_argument = rag_llm_main_secret_argument
         self.knowledge_collection_id = knowledge_collection_id
+        # The organisation the search's provider calls are charged to.
+        self.org_id = org_id
         self.knowledge_client = knowledge_client
         self._realtime_model = self._gen_knowledge_realtime_tool_model()
         self.rag_type, self.rag_id = self._parse_rag_type_id(rag_type_id)
@@ -74,6 +77,7 @@ class KnowledgeSearchToolExecutor(BaseToolExecutor):
             llm_parameters=self.rag_llm_parameters,
             embedder_main_secret_argument=self.rag_embedder_main_secret_argument,
             llm_main_secret_argument=self.rag_llm_main_secret_argument,
+            org_id=self.org_id,
         )
 
         try:

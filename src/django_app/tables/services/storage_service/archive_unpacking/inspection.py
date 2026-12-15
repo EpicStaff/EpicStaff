@@ -6,6 +6,7 @@ import zlib
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from tables.exceptions import StorageQuotaExceeded
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
+from tables.services.storage_service.archive_unpacking.names import names_with_children
 from tables.services.storage_service.archive_unpacking.safe_readers import (
     SUPPORTED_ZIP_COMPRESSION,
     UnsafeTarHeader,
@@ -13,7 +14,7 @@ from tables.services.storage_service.archive_unpacking.safe_readers import (
     open_tar,
     zip_entry_count,
 )
-from tables.services.storage_service.path_utils import check_new_name
+from tables.services.storage_service.path_utils import check_name_length, check_new_name
 
 # Bytes with one of these signatures that fail to parse are a broken archive, not a plain file.
 _ARCHIVE_SIGNATURES = (b"PK\x03\x04", b"\x1f\x8b", b"\xfd7zXZ\x00")
@@ -51,6 +52,7 @@ def inspect_archive(
                 raise ArchiveLimitExceeded(f"Archive contains more than {max_entries} entries")
             safe_name = sanitize_storage_path(name, allow_empty=False)
             check_new_name(safe_name)
+            check_name_length(safe_name)
             if is_dir:
                 dirs.add(safe_name)
                 continue
@@ -66,20 +68,14 @@ def inspect_archive(
             )
         if not entries:
             raise ValueError(f"Archive '{filename}' is empty")
-        folders = dirs | {parent for f in files for parent in _parents(f)}
-        if clash := sorted(files & folders):
+        # A file clashes with a folder entry, or with a folder another entry sits in.
+        if clash := sorted((files & dirs) | names_with_children(files, files | dirs)):
             raise ValueError(
                 f"Archive '{filename}' has a file and a folder with the same name: {clash[0]!r}"
             )
         return sorted(dirs)
     finally:
         file_object.seek(pos)
-
-
-def _parents(path: str) -> list[str]:
-    """ "a/b/c.txt" -> ["a", "a/b"]."""
-    parts = path.split("/")
-    return ["/".join(parts[:i]) for i in range(1, len(parts))]
 
 
 def _has_archive_signature(file_object) -> bool:

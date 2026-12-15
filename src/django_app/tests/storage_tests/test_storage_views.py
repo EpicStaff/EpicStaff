@@ -2,6 +2,7 @@
 replaced, by the in-memory backend (contract-tested in test_storage_backend_contract.py)."""
 
 import io
+import os
 import zipfile
 from unittest.mock import patch
 
@@ -24,6 +25,7 @@ from django.utils import timezone
 from tables.models import AgentNode, Graph, GraphStorageFile, StorageFile, TaskNode
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
+from tests.helpers import streamed_body, streamed_chunks
 from tests.error_envelope import details_by_attr, error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
@@ -52,7 +54,7 @@ def _exists(store, org, path):
 
 
 def _body(resp) -> bytes:
-    return b"".join(resp.streaming_content) if resp.streaming else resp.content
+    return streamed_body(resp) if resp.streaming else resp.content
 
 
 def test_list_returns_the_folders_files(auth_client, put):
@@ -143,6 +145,75 @@ def test_download(auth_client, put, path, range_header, expected_status, expecte
         assert resp["Content-Range"] == content_range
 
 
+STREAMED_SIZE = 3 * 1024 * 1024
+
+
+def _fail_if_read_whole(*_args, **_kwargs):
+    raise AssertionError("the endpoint must stream, not read the whole object into memory")
+
+
+@pytest.mark.parametrize("endpoint", ["download", "preview"])
+def test_a_large_file_is_streamed_in_chunks_without_reading_it_whole(auth_client, put, store, endpoint):
+    payload = os.urandom(STREAMED_SIZE)
+    put("big.bin", payload)
+
+    with patch.object(InMemoryStorageBackend, "download", _fail_if_read_whole):
+        resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "big.bin"})
+        chunks = streamed_chunks(resp)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.streaming is True
+    assert len(chunks) > 1
+    assert b"".join(chunks) == payload
+    assert resp["Content-Length"] == str(STREAMED_SIZE)
+
+
+@pytest.mark.parametrize("endpoint", ["download", "preview"])
+def test_a_range_of_a_large_file_is_streamed_as_partial_content(auth_client, put, store, endpoint):
+    payload = os.urandom(STREAMED_SIZE)
+    put("big.bin", payload)
+
+    with patch.object(InMemoryStorageBackend, "download", _fail_if_read_whole):
+        resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "big.bin"}, HTTP_RANGE="bytes=0-99")
+        body = streamed_body(resp)
+
+    assert resp.status_code == status.HTTP_206_PARTIAL_CONTENT
+    assert resp.streaming is True
+    assert body == payload[:100]
+    assert resp["Content-Range"] == f"bytes 0-99/{STREAMED_SIZE}"
+    assert resp["Content-Length"] == "100"
+
+
+@pytest.mark.parametrize("endpoint", ["download", "preview"])
+def test_a_range_past_the_end_is_refused_before_any_streaming(auth_client, put, endpoint):
+    put("f.txt", b"file content")
+
+    resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "f.txt"}, HTTP_RANGE="bytes=99-")
+
+    assert resp.status_code == status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE
+    assert resp["Content-Range"] == "bytes */12"
+    assert resp.streaming is False
+
+
+@pytest.mark.parametrize("endpoint", ["download", "preview"])
+def test_a_file_row_whose_object_is_gone_is_a_404_not_a_cut_off_200(auth_client, put, store, default_org, endpoint):
+    put("f.txt", b"file content")
+    store.delete(f"org_{default_org.id}/f.txt")
+
+    resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "f.txt"})
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+    assert resp.streaming is False
+
+
+@pytest.mark.parametrize("endpoint", ["download", "preview"])
+def test_a_path_without_a_file_row_is_a_404(auth_client, endpoint):
+    resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": "ghost.txt"})
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+    assert resp.streaming is False
+
+
 @pytest.mark.parametrize(
     ("range_header", "expected_status", "expected_body", "content_range"),
     [(None, 200, b"file content", None), ("bytes=0-3", 206, b"file", "bytes 0-3/12")],
@@ -189,6 +260,86 @@ def test_download_zip_packs_the_folder(auth_client, put):
     archive = zipfile.ZipFile(io.BytesIO(_body(resp)))
     files = {name: archive.read(name) for name in archive.namelist() if not name.endswith("/")}
     assert sorted(files.values()) == [b"A", b"B"]
+
+
+def test_download_zip_is_a_streaming_zip_response(auth_client, put):
+    put("folder/a.txt", b"A")
+
+    resp = auth_client.post("/api/storage/download-zip/", {"paths": ["folder"]}, format="json")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.streaming is True
+    assert resp["Content-Type"] == "application/zip"
+    assert resp["Content-Disposition"] == 'attachment; filename="folder.zip"'
+    archive = zipfile.ZipFile(io.BytesIO(streamed_body(resp)))
+    assert archive.read("a.txt") == b"A"
+
+
+def test_download_zip_with_repeated_and_nested_paths_has_each_file_once(auth_client, put):
+    put("folder/a.txt", b"A")
+    put("folder/sub/b.txt", b"B")
+
+    resp = auth_client.post(
+        "/api/storage/download-zip/",
+        {"paths": ["folder", "folder", "folder/sub", "folder/a.txt"]},
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    names = zipfile.ZipFile(io.BytesIO(_body(resp))).namelist()
+    assert sorted(name for name in names if not name.endswith("/")) == [
+        "folder/a.txt",
+        "folder/sub/b.txt",
+    ]
+
+
+def test_download_zip_of_a_missing_path_is_a_400_on_paths_before_streaming(auth_client):
+    resp = auth_client.post("/api/storage/download-zip/", {"paths": ["ghost"]}, format="json")
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert resp.streaming is False
+    assert "paths" in details_by_attr(resp.json())
+
+
+def test_download_zip_with_more_than_1000_paths_is_a_400_on_the_cap(auth_client, put):
+    put("a.txt", b"A")
+
+    resp = auth_client.post(
+        "/api/storage/download-zip/", {"paths": ["a.txt"] * 1001}, format="json"
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    details = details_by_attr(resp.json())["paths"]
+    assert any("1000" in detail for detail in details)
+
+
+def test_download_zip_accepts_exactly_1000_paths(auth_client, put):
+    put("a.txt", b"A")
+
+    resp = auth_client.post(
+        "/api/storage/download-zip/", {"paths": ["a.txt"] * 1000}, format="json"
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert zipfile.ZipFile(io.BytesIO(_body(resp))).namelist() == ["a.txt"]
+
+
+def test_download_zip_over_the_entry_limit_is_a_400_and_reads_no_object(
+    auth_client, put, store, settings
+):
+    settings.MAX_ARCHIVE_ENTRIES = 2
+    for name in ("a.txt", "b.txt", "c.txt"):
+        put(f"folder/{name}")
+
+    with (
+        patch.object(store, "download") as download,
+        patch.object(store, "iter_object") as iter_object,
+    ):
+        resp = auth_client.post("/api/storage/download-zip/", {"paths": ["folder"]}, format="json")
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    download.assert_not_called()
+    iter_object.assert_not_called()
 
 
 @pytest.mark.parametrize(

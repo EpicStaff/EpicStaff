@@ -33,9 +33,9 @@ from tables.import_export.utils import (
 )
 
 # Scalar fields compared for reuse, next to the rename-aware name match, the
-# llm configs and the owned/default surfaces. Explicit allowlist (not
-# create_filters over the whole dict) so the comparison stays self-documenting
-# and immune to serializer/field additions.
+# llm configs and the owned/default surfaces. Explicit allowlist (not every
+# exported key) so the comparison stays self-documenting and immune to
+# serializer/field additions.
 COMPARED_FIELDS = (
     "description",
     "use_default_llm_config",
@@ -279,7 +279,8 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         filters, null_filters = create_filters(
             compared_values(
                 AgentDefinition, self.serializer_class, normalized_data, COMPARED_FIELDS
-            )
+            ),
+            COMPARED_FIELDS,
         )
 
         new_llm_config_id = id_mapper.get_or_none(EntityType.LLM_CONFIG, data.get("llm_config"))

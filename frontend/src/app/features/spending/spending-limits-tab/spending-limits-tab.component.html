@@ -1,0 +1,92 @@
+<section class="spending">
+    <header class="spending__header">
+        <div class="spending__heading">
+            <h3 class="spending__title text-h3">Spending limits</h3>
+            <app-help-tooltip
+                ariaLabel="About cost accuracy"
+                text="Costs are estimates from token counts and model prices. They are close to your provider's bill but not exact."
+            />
+        </div>
+        @if (!loadFailed() && spend() !== null) {
+            <app-button
+                type="primary"
+                [disabled]="isSaving() || form.pristine || form.invalid"
+                (click)="save()"
+                >Save</app-button
+            >
+        }
+    </header>
+
+    @if (loadFailed()) {
+        <app-fetch-error-state
+            title="Couldn't load spending limits"
+            [busy]="isLoading()"
+            (retry)="load()"
+        />
+    } @else if (spend() === null) {
+        <app-loading-spinner size="sm" />
+    } @else {
+        <div
+            class="spending__rows"
+            [formGroup]="form"
+        >
+            @for (row of rows(); track row.period) {
+                <div class="spending__row">
+                    <span class="spending__period text-body-medium">{{ row.label }}</span>
+                    <app-input-number
+                        class="spending__limit"
+                        mod="small"
+                        label="Limit (USD)"
+                        placeholder="No limit"
+                        [ariaLabel]="row.label + ' limit (USD)'"
+                        [min]="0"
+                        [allowDecimal]="true"
+                        [fractionDigits]="2"
+                        [formControlName]="row.period"
+                        [invalid]="!!fieldErrors()[row.period]"
+                        [errorMessage]="fieldErrors()[row.period] ?? ''"
+                    />
+                    <app-button
+                        class="spending__no-limit"
+                        type="ghost"
+                        mod="small"
+                        [ariaLabel]="'No ' + row.lowercaseLabel + ' limit'"
+                        [disabled]="form.controls[row.period].value === null"
+                        (click)="clearLimit(row.period)"
+                        >No limit</app-button
+                    >
+                    <div class="spending__usage text-body-small">
+                        <span>
+                            Spent {{ row.spent_usd | currency: 'USD' }}
+                            @if (row.limit_usd === null) {
+                                · no limit
+                            } @else {
+                                of {{ row.limit_usd | currency: 'USD' }}
+                            }
+                        </span>
+                        <span class="spending__muted"
+                            >Resets {{ row.resets_at | date: 'MMM d, HH:mm' : 'UTC' }} UTC</span
+                        >
+                    </div>
+                    @if (limitOrderWarnings()[row.period]; as limitOrderWarning) {
+                        <app-warning-note>{{ limitOrderWarning }}</app-warning-note>
+                    }
+                    @if (row.state === 'warning') {
+                        <app-warning-note
+                            >{{ row.usedPercent }}% of the {{ row.lowercaseLabel }} limit used</app-warning-note
+                        >
+                    } @else if (row.state === 'reached') {
+                        <p class="spending__reached">
+                            Limit reached. New work is blocked until
+                            {{ row.resets_at | date: 'MMM d, HH:mm' : 'UTC' }} UTC
+                        </p>
+                    }
+                </div>
+            }
+        </div>
+
+        <p class="spending__note text-body-small">
+            Models without a known price count as $0. Set token prices for them in AI Models.
+        </p>
+    }
+</section>

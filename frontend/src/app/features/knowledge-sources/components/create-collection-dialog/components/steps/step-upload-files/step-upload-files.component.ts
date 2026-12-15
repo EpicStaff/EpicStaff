@@ -1,4 +1,4 @@
-import { DOCUMENT, UpperCasePipe } from '@angular/common';
+import { DOCUMENT } from '@angular/common';
 import {
     afterNextRender,
     AfterViewInit,
@@ -38,6 +38,7 @@ import {
 } from 'rxjs';
 
 import { ToastService } from '../../../../../../../services/notifications';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { COLLECTION_DESCRIPTION_MAX_LENGTH, FILE_TYPES } from '../../../../../constants/constants';
 import { CreateCollectionDtoResponse } from '../../../../../models/collection.model';
 import { DisplayedListDocument } from '../../../../../models/document.model';
@@ -45,6 +46,7 @@ import { CollectionsStorageService } from '../../../../../services/collections-s
 import { DocumentsApiService } from '../../../../../services/documents-api.service';
 import { DocumentsStorageService } from '../../../../../services/documents-storage.service';
 import { FileListService } from '../../../../../services/files-list.service';
+import { UploadLimitsStorageService } from '../../../../../services/upload-limits-storage.service';
 import { DocumentContentEditorComponent } from '../../../../document-content-editor/document-content-editor.component';
 import { FilesListComponent } from './files-list/files-list.component';
 
@@ -63,7 +65,6 @@ interface PreviewState {
         FileUploaderComponent,
         FilesListComponent,
         DocumentContentEditorComponent,
-        UpperCasePipe,
         ValidationErrorsComponent,
         HasPermissionDirective,
     ],
@@ -76,6 +77,10 @@ export class StepUploadFilesComponent implements OnInit, AfterViewInit {
     private documentsApiService = inject(DocumentsApiService);
     private fileListService = inject(FileListService);
     private readonly toastService = inject(ToastService);
+    private readonly uploadLimitsStorage = inject(UploadLimitsStorageService);
+
+    /** One-line size-cap hint for the drop area; null when the limits are unknown. */
+    protected readonly uploadLimitsHint = this.uploadLimitsStorage.knowledgeUploadLimitHint;
 
     collectionName: FormControl = new FormControl('', [
         Validators.required,
@@ -265,14 +270,19 @@ export class StepUploadFilesComponent implements OnInit, AfterViewInit {
 
     onFilesUpload(files: FileList): void {
         const collectionId = this.collection().collection_id;
+        const maxFileBytes = this.uploadLimitsStorage.maxKnowledgeFileBytes();
         // 1: filter duplicates by file name
         const filteredByName = this.fileListService.filterDuplicatesByName(files, this.documents());
         // 2: transform File[] to DisplayedListDocument[]
-        const transformed = this.fileListService.transformFilesToDisplayedDocuments(filteredByName, collectionId);
+        const transformed = this.fileListService.transformFilesToDisplayedDocuments(
+            filteredByName,
+            collectionId,
+            maxFileBytes
+        );
         // 3: display both valid and invalid files
         this.documents.update((d) => [...d, ...transformed]);
         // 4: filter valid files for upload to backend
-        const toUpload = this.fileListService.filterValidFiles(filteredByName);
+        const toUpload = this.fileListService.filterValidFiles(filteredByName, maxFileBytes);
         if (!toUpload.length) {
             return;
         }
@@ -284,4 +294,5 @@ export class StepUploadFilesComponent implements OnInit, AfterViewInit {
     protected readonly FILE_TYPES = FILE_TYPES;
     protected readonly ActionCode = ActionCode;
     protected readonly ResourceCode = ResourceCode;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

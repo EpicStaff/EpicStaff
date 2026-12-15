@@ -6,7 +6,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from ai_models.models import LLMConfig
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
+from src.shared.spend import SpendSource, record
 from tables.constants.cdt_explanation_limits import (
     MAX_EXPLANATION_TEXT_LENGTH,
     MAX_GENERATED_BY_LENGTH,
@@ -29,6 +30,7 @@ from tables.services.llm_clients.base import (
     TokenEvent,
     UnsupportedLLMProviderError,
 )
+from tables.services.redis_service import RedisService
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 
@@ -81,7 +83,7 @@ class CdtExplainService:
             raise CdtExplainLLMConfigInvalidError(str(exc)) from exc
 
         batches = list(self._batches(blocks))
-        texts, batch_errors = async_to_sync(self._run_batches)(client, table, batches)
+        texts, batch_errors = async_to_sync(self._run_batches)(client, table, batches, org_id)
 
         if len(batch_errors) == len(batches):
             # Before the key check: a slow keyless model (Ollama, vLLM) would otherwise be
@@ -149,7 +151,7 @@ class CdtExplainService:
                 yield items[start : start + BATCH_SIZE]
 
     async def _run_batches(
-        self, client, table: dict, batches: list[list[dict]]
+        self, client, table: dict, batches: list[list[dict]], org_id: int
     ) -> tuple[dict[str, str], list[BaseException]]:
         semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
         loop = asyncio.get_running_loop()
@@ -162,7 +164,7 @@ class CdtExplainService:
             # the provider stream when its own limit runs out, not when it is cancelled.
             try:
                 return await self._explain_batch(
-                    client, table, batch, time_limit_seconds=deadline - loop.time()
+                    client, table, batch, org_id, time_limit_seconds=deadline - loop.time()
                 )
             finally:
                 semaphore.release()
@@ -188,7 +190,7 @@ class CdtExplainService:
         return texts, errors
 
     async def _explain_batch(
-        self, client, table: dict, batch: list[dict], *, time_limit_seconds: float
+        self, client, table: dict, batch: list[dict], org_id: int, *, time_limit_seconds: float
     ) -> dict[str, str]:
         messages = [
             {"role": "system", "content": build_system_prompt(b["block"] for b in batch)},
@@ -200,6 +202,17 @@ class CdtExplainService:
             messages, [], time_limit_seconds=time_limit_seconds
         ):
             if isinstance(event, DoneEvent):
+                if event.usage is not None:
+                    # Counted as flow assistant spend, as explanations have no source of their own.
+                    # The sync client: `explain` is sync and reaches here through async_to_sync,
+                    # which outside ASGI runs each call in a new event loop, and a pooled async
+                    # connection cannot cross loops.
+                    await sync_to_async(record)(
+                        RedisService().redis_client,
+                        org_id=org_id,
+                        usage=event.usage,
+                        source=SpendSource.FLOW_ASSISTANT,
+                    )
                 break
             if isinstance(event, TokenEvent):
                 chunks.append(event.content)

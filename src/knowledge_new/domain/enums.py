@@ -69,6 +69,7 @@ class KnowledgeErrorCode(StrEnum):
     DOCUMENT_CONTENT_MISSING = "document_content_missing"
     CONTENT_STORAGE_UNAVAILABLE = "content_storage_unavailable"
     ALL_DOCUMENTS_FAILED = "all_documents_failed"
+    SPEND_LIMIT_REACHED = "spend_limit_reached"
     UNEXPECTED_ERROR = "unexpected_error"
 
 

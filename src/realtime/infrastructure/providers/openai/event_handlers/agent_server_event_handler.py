@@ -2,6 +2,7 @@ import json
 from collections.abc import Callable, Coroutine
 from typing import Any, ClassVar
 
+from domain.models.realtime_usage import RealtimeUsage
 from loguru import logger
 
 from infrastructure.persistence.database import save_realtime_session_item_to_db
@@ -11,6 +12,37 @@ from infrastructure.persistence.database import save_realtime_session_item_to_db
 # `conversation.item.create` reusing an id already seen in that session.
 HIDDEN_ITEM_ID_PREFIX = "dont_show_it"
 HIDDEN_ITEM_ID_SUFFIX_LENGTH = 16
+
+
+def _response_usage(usage: dict[str, Any]) -> RealtimeUsage:
+    """Split a `response.done` usage block into text, audio and cached token counts.
+
+    `text_tokens` and `audio_tokens` include the cached ones. Without a cached-token
+    split, the cached tokens are counted as text first.
+    """
+    input_details = usage.get("input_token_details") or {}
+    output_details = usage.get("output_token_details") or {}
+    audio_input = input_details.get("audio_tokens", 0)
+    text_input = input_details.get("text_tokens", usage.get("input_tokens", 0) - audio_input)
+    cached = input_details.get("cached_tokens", 0)
+    cached_details = input_details.get("cached_tokens_details")
+    if cached_details:
+        cached_text = cached_details.get("text_tokens", 0)
+        cached_audio = cached_details.get("audio_tokens", 0)
+    else:
+        cached_text = min(cached, text_input)
+        cached_audio = cached - cached_text
+    audio_output = output_details.get("audio_tokens", 0)
+    return RealtimeUsage(
+        text_input_tokens=text_input - cached_text,
+        audio_input_tokens=audio_input - cached_audio,
+        cached_text_input_tokens=cached_text,
+        cached_audio_input_tokens=cached_audio,
+        text_output_tokens=output_details.get(
+            "text_tokens", usage.get("output_tokens", 0) - audio_output
+        ),
+        audio_output_tokens=audio_output,
+    )
 
 
 class ServerEventHandler:
@@ -37,7 +69,7 @@ class ServerEventHandler:
             "response.output_item.done": self.default_handler,
             "response.content_part.added": self.default_handler,
             "response.content_part.done": self.default_handler,
-            "response.done": self.default_handler,
+            "response.done": self.handle_response_done,
             "response.output_audio.delta": self.default_handler,
             "response.output_audio.done": self.default_handler,
             "response.output_audio_transcript.delta": self.default_handler,
@@ -127,6 +159,12 @@ class ServerEventHandler:
     async def handle_transcription_failed(self, data: dict[str, Any]) -> None:
         logger.error(f"Input audio transcription failed: {data}")
         await self.default_handler(data)
+
+    async def handle_response_done(self, data: dict[str, Any]) -> None:
+        await self.default_handler(data)
+        usage = (data.get("response") or {}).get("usage")
+        if usage:
+            await self.client.report_usage(_response_usage(usage))
 
     async def handle_function_call_delta(self, data: dict[str, Any]) -> None:
         pass

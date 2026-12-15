@@ -32,8 +32,10 @@ that:
 
 1. Waits until the target database accepts connections.
 2. Creates the django role (`create_django_user`) and creates the `vector` extension:
-   pgvector 0.5.1 is not a trusted extension, so the django role could not. Trusted ones such
+   pgvector is not a trusted extension, so the django role could not. Trusted ones such
    as `pg_trgm` its migrations create themselves. `DJANGO_DB_USER` must differ from `DB_USER`.
+   Then runs `ALTER EXTENSION vector UPDATE`, which brings a database created by an older image
+   to the pgvector version the current image ships (see [Base image](#base-image)).
 3. Moves every object in `public` a superuser owns to the django role
    (`transfer_public_objects_to_django_user`): tables (their indexes and owned sequences
    follow), other sequences, views, routines and types. Extension members stay. Earlier
@@ -63,6 +65,39 @@ image upgrade does not remove them, and they would keep granting privileges from
 of the old matrix on every `CREATE TABLE`. crewdb drops them on every start, as the superuser
 that created them. The cleanup is temporary: it can be deleted once every deployment has
 started at least once on a release that contains it.
+
+## Base image
+
+crewdb is built on the official `pgvector/pgvector` image, pinned by version and digest in
+`src/crewdb/Dockerfile.crewdb`: PostgreSQL 15 on Debian bookworm. Releases up to this change
+used `ankane/pgvector:v0.5.1`, which is the same PostgreSQL major on the same Debian release
+(glibc 2.36, ICU 72), so an existing `crew_pgdata` volume starts unchanged: no dump and restore,
+no reindex, no collation version warning.
+
+What an existing install sees on the first start of the new image:
+
+- PostgreSQL moves from 15.4 to the image's 15.x minor; a minor upgrade needs nothing.
+- The `vector` extension is updated in place (0.5.1 to the image's version) by the setup step
+  above, before crewdb reports healthy, so django_app never runs against the old version.
+  Existing vectors keep their values. The schema has no approximate (`ivfflat` or `hnsw`)
+  index today, so there is nothing to rebuild: vector search is an exact ordering by distance.
+  If an `hnsw` index is ever added, parallel index builds need the container's `--shm-size`
+  (`shm_size` in compose) to be at least `maintenance_work_mem`, as pgvector's Docker notes say.
+- Rolling crewdb back across a pgvector version is not supported: pgvector has no downgrade
+  scripts, so the database keeps the newer extension version. An older image that still runs
+  the update step stops at it with `extension "vector" has no update path from version "X" to
+  version "Y"` (X the version in the volume, Y the older one the image ships): the setup runs
+  psql with `ON_ERROR_STOP=1` under `set -e`, logs `setup stopped on the error above; crewdb will
+  not report healthy`, never writes the healthcheck flag, so crewdb never reports healthy and
+  django_app, which waits for a healthy crewdb, does not start. An image from before this
+  change has no update step and starts, but SQL objects that only the newer library implements
+  (the `halfvec` and `sparsevec` types, for one) fail with `could not find function ... in file
+  vector.so`. Either way, restore the volume from a backup instead.
+
+Changing the PostgreSQL major or the Debian release is a different upgrade: PostgreSQL refuses
+to start on a data directory of another major (it needs `pg_upgrade` or a dump and restore),
+and another glibc or ICU changes collation versions, so text indexes must be rebuilt. Keep the
+`-pg15-bookworm` suffix of the tag when bumping pgvector.
 
 ## django_app: table grants
 

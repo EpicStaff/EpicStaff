@@ -538,7 +538,6 @@ services:
       GRAPH_RAG_SEARCH_TIMEOUT: ${GRAPH_RAG_SEARCH_TIMEOUT:?}
       KNOWLEDGE_HOST: ${KNOWLEDGE_HOST:?}
       KNOWLEDGE_PORT: ${KNOWLEDGE_PORT:?}
-      CREW_LLM_HEADERS: ${CREW_LLM_HEADERS:?}
       CREW_REMEMBERED_OUTPUTS_TTL: ${CREW_REMEMBERED_OUTPUTS_TTL:?}
       AGENT_REQUEST_STREAM: ${AGENT_REQUEST_STREAM:?}
       AGENT_RESULT_STREAM: ${AGENT_RESULT_STREAM:?}
@@ -645,7 +644,7 @@ services:
       RUSTFS_ADDRESS: ":${STORAGE_PORT:?}"
       RUSTFS_CONSOLE_ENABLE: "false"
     volumes:
-      - rustfs_data:/data
+      - storage_data:/data
     networks:
       - backend-network
       - sandbox-worker-network
@@ -790,10 +789,9 @@ services:
       NGINX_SERVER_NAME: ${NGINX_SERVER_NAME:?}
       NGINX_SSL_MODE: ${NGINX_SSL_MODE:?}
       NGINX_HSTS_ENABLED: ${NGINX_HSTS_ENABLED:?}
-      # The load balancer whose X-Forwarded-Proto nginx passes on, or none.
+      # The load balancer whose X-Forwarded-Proto nginx passes on, and whose X-Forwarded-For
+      # gives the client's address, or none.
       NGINX_TRUSTED_PROXIES: ${NGINX_TRUSTED_PROXIES:?}
-      # Client addresses from that load balancer's X-Forwarded-For.
-      NGINX_REAL_IP_ENABLED: ${NGINX_REAL_IP_ENABLED:?}
       DJANGO_HOST: ${DJANGO_HOST:?}
       DJANGO_PORT: ${DJANGO_PORT:?}
       # django_app's server count: one upstream server per server's own port, DJANGO_PORT + 1 up.
@@ -1121,10 +1119,12 @@ services:
         condition: service_healthy
       django_app:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       storage:
         condition: service_healthy
     environment:
-      <<: [*docker-env, *database-env, *storage-env, *communication-env, *secrets-transport-env]
+      <<: [*docker-env, *database-env, *redis-env, *storage-env, *communication-env, *secrets-transport-env]
       KNOWLEDGE_HOST: ${KNOWLEDGE_HOST:?}
       KNOWLEDGE_PORT: ${KNOWLEDGE_PORT:?}
       KNOWLEDGE_DEBUG: ${KNOWLEDGE_DEBUG:?}
@@ -1218,7 +1218,7 @@ services:
   chatdb:
     mem_limit: 512m
     pids_limit: 512
-    # Same major as crewdb (ankane/pgvector v0.5.1 is Postgres 15); no extensions needed here.
+    # Same PostgreSQL major as crewdb (15); no extensions needed here.
     image: postgres:15@sha256:c961aa287d8698297cb26cdfadfbe9fd2cbaf77e53cfffe9636e8d8a1e4d842c
     container_name: ${INSTANCE_PREFIX?}chatdb
     profiles: ["chat"]
@@ -1578,9 +1578,13 @@ volumes:
   opensearch_data:
     external: true
     name: ${INSTANCE_PREFIX?}opensearch_data
+  # The storage service's files (Storage, knowledge documents, avatars, plugin packages).
+  # crew_pgdata points at them, so they outlive a `down -v` like the database does.
+  storage_data:
+    external: true
+    name: ${INSTANCE_PREFIX?}storage_data
   redis_data: {}
   code_instances: {}
-  rustfs_data: {}
   auditor_data: {}
   chat_pgdata: {}
   plugin_spa: {}

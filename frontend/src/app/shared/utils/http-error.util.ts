@@ -79,6 +79,18 @@ export function extractErrorCode(error: unknown): string | null {
     return code && code !== UNKNOWN_ERROR_CODE ? code : null;
 }
 
+/**
+ * Whether the server refused to start the work because the organization reached a spending limit. Its message names
+ * the limit and when it resets, so a toast saying it shows it in full (`ToastOptions.fullText`).
+ */
+export function isSpendLimitRefusal(error: unknown): boolean {
+    return (
+        error instanceof HttpErrorResponse &&
+        error.status === HttpStatus.TooManyRequests &&
+        extractApiErrors(error).some(({ code }) => code === SPEND_LIMIT_REACHED_CODE)
+    );
+}
+
 /** The structured data of the first error a failed request reports; null when it carries none. */
 export function extractErrorContext(error: unknown): Record<string, unknown> | null {
     return firstApiError(error)?.context ?? null;
@@ -108,6 +120,7 @@ const HTML_DOCUMENT = /^\s*<(!doctype|html)/i;
 const VALIDATION_STATUSES: number[] = [HttpStatus.BadRequest, HttpStatus.UnprocessableEntity];
 /** The code of an error that names none, as the envelope itself puts it. */
 const UNKNOWN_ERROR_CODE = 'unknown';
+const SPEND_LIMIT_REACHED_CODE = 'spend_limit_reached';
 // Keys DRF and Django name a whole-form error with; an error under one belongs to no single field.
 const NON_FIELD_KEYS: ReadonlySet<string> = new Set(['non_field_errors', '__all__']);
 

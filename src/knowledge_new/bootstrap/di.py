@@ -1,3 +1,4 @@
+import functools
 from collections.abc import Callable
 
 import settings
@@ -8,12 +9,17 @@ from infrastructure.document_content_reader import S3DocumentContentReader
 from infrastructure.graphrag.artifact_store import S3ArtifactStore
 from infrastructure.graphrag.s3_bucket import open_bucket
 from litestar.di import Provide
+from redis.asyncio import Redis
 
 __all__ = ["get_dependencies"]
 
 from infrastructure.task_register import TaskRegister
 
 _dependencies: dict[str, Provide] = {}
+
+# The ledger is read before every model call: a Redis that stops answering must fail the
+# call, not hang the request.
+REDIS_SOCKET_TIMEOUT_SECONDS = 5
 
 
 def get_dependencies() -> dict[str, Provide]:
@@ -67,6 +73,31 @@ def artifact_store() -> S3ArtifactStore:
 @register(use_cache=True, sync_to_thread=False)
 def content_reader() -> S3DocumentContentReader:
     return S3DocumentContentReader(_knowledge_bucket())
+
+
+@register(use_cache=True, sync_to_thread=False)
+def redis() -> Redis:
+    """The spend ledger's connection: knowledge_new keeps nothing else in Redis."""
+    return spend_redis()
+
+
+@functools.cache
+def spend_redis() -> Redis:
+    """Return the process's one ledger connection, closed on shutdown by `close_spend_redis`."""
+    return Redis(
+        host=settings.REDIS_HOST,
+        port=settings.REDIS_PORT,
+        password=settings.REDIS_PASSWORD,
+        decode_responses=True,
+        socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+        socket_connect_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+    )
+
+
+async def close_spend_redis() -> None:
+    """Close the ledger connection, if this process ever opened one."""
+    if spend_redis.cache_info().currsize:
+        await spend_redis().aclose()
 
 
 @register(use_cache=True, sync_to_thread=False)

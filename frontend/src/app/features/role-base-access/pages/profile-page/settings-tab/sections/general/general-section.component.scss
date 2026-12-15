@@ -1,0 +1,10 @@
+@use '../../settings-section/settings-layout' as layout;
+
+:host {
+    display: block;
+}
+
+// A group under its own title, apart from the timezone rows above it.
+.general-section__lists {
+    margin-top: layout.$group-gap;
+}

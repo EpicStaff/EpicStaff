@@ -257,7 +257,6 @@
                                     [readonly]="!canEditSecrets() || preStorageGrantLock() !== null"
                                     [names]="preSecretNames()"
                                     [tooltipText]="preSecretsTooltip()"
-                                    panelWidth="346px"
                                     [diffField]="'pre_computation.secret_names'"
                                     (valueChange)="onPreSecretsChange($event)"
                                 />
@@ -362,7 +361,6 @@
                                     [readonly]="!canEditSecrets() || postStorageGrantLock() !== null"
                                     [names]="postSecretNames()"
                                     [tooltipText]="postSecretsTooltip()"
-                                    panelWidth="346px"
                                     [diffField]="'post_computation.secret_names'"
                                     (valueChange)="onPostSecretsChange($event)"
                                 />

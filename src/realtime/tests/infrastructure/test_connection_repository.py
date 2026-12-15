@@ -7,9 +7,10 @@ from src.shared.models import RealtimeAgentChatData
 
 
 @pytest.fixture(autouse=True)
-def reset_singleton():
-    """Each test gets a fresh ConnectionRepository; other singletons are left alone."""
-    SingletonMeta._instances.pop(ConnectionRepository, None)
+def reset_singleton(monkeypatch):
+    """Each test gets a fresh ConnectionRepository; the app's registered one is restored after it."""
+    # The post-yield pop drops this test's instance before the delitem's undo restores the original.
+    monkeypatch.delitem(SingletonMeta._instances, ConnectionRepository, raising=False)
     yield
     SingletonMeta._instances.pop(ConnectionRepository, None)
 

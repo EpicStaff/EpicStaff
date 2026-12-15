@@ -220,9 +220,7 @@ class BaseDeleteService(ABC):
         Revisit this the moment a PROTECT lands on any of them.
 
         A recycle-bin root (last-edit tracked) goes through move_to_recycle_bin,
-        the same call a single DELETE makes, so the deleter is recorded. A
-        soft-delete root outside the bin (GraphVersion) is soft-deleted with
-        nothing to record.
+        the same call a single DELETE makes, so the deleter is recorded.
 
         ImproperlyConfigured is deliberately NOT caught: it means a broken FK
         declaration, which is a bug to surface, not a row to skip.

@@ -34,7 +34,7 @@ def acme_graph(acme):
 
 
 def _create_version(graph, name, created_at):
-    version = GraphVersion.objects.create(graph=graph, name=name, snapshot={})
+    version = GraphVersion.objects.create(graph=graph, org_id=graph.org_id, name=name, snapshot={})
     # created_at is auto_now_add, so the timestamp is set after the insert.
     GraphVersion.all_objects.filter(pk=version.pk).update(created_at=created_at)
     return version

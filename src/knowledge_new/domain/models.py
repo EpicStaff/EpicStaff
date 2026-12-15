@@ -27,6 +27,7 @@ from src.shared.models.knowledge_new import (
     SearchResponse,
     SearchUsage,
 )
+from src.shared.spend import SpendLimitReached
 
 __all__ = [
     "CancelRequest",
@@ -72,6 +73,8 @@ class IndexingFailure(ValueObject):
         """
         if isinstance(error, KnowledgeError):
             return cls(code=error.code, fields=error.fields)
+        if isinstance(error, SpendLimitReached):
+            return cls(code=KnowledgeErrorCode.SPEND_LIMIT_REACHED)
         return cls(code=KnowledgeErrorCode.UNEXPECTED_ERROR)
 
 
@@ -81,7 +84,8 @@ class Rag(Entity):
     `failure` is the failure recorded in this run. `error_message` is the text already
     stored for an earlier one, loaded as is: the domain only clears it. `indexed_at` is
     when a run last finished building an index the RAG can show; a failed or cancelled
-    run keeps the earlier one.
+    run keeps the earlier one, as a graph RAG that has an index rebuilds it in its other
+    slot.
     """
 
     status: IndexStatusEnum

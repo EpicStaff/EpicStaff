@@ -80,8 +80,11 @@ ALTER ROLE "${django_user}" NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NO
 GRANT USAGE, CREATE ON SCHEMA public TO "${django_user}";
 GRANT CREATE ON DATABASE "${TARGET_DB}" TO "${django_user}";
 
--- pgvector 0.5.1 is not a trusted extension: only a superuser can create it.
+-- pgvector is not a trusted extension: only a superuser can create it.
 CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;
+-- A database created by an older image keeps that image's extension version until it is
+-- updated: brings it to the version this image ships, and does nothing when it is already there.
+ALTER EXTENSION vector UPDATE;
 EOF
     echo "[django] Role ready: ${django_user}"
 }

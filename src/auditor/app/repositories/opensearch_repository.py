@@ -91,7 +91,8 @@ class OpenSearchAuditRepository(AuditRepository[T]):
         size: int = 50,
     ) -> tuple[list[T], str | None]:
         """`query` is a fully-compiled OpenSearch query clause (see
-        compiler.py) - org_id/retention_days/the AST are already baked in.
+        compiler.py) - the scope (org_id, org_created_at, retention_days) and
+        the AST are already baked in.
         The sort order always comes from the domain's IndexSpec.sort_keys."""
         return await self._execute(query, cursor=cursor, size=size)
 

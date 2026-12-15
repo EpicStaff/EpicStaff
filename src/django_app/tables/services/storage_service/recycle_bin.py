@@ -11,6 +11,7 @@ from django.db import router, transaction
 from django.db.models import (
     BigIntegerField,
     Case,
+    Count,
     Exists,
     OuterRef,
     Q,
@@ -36,7 +37,12 @@ from tables.services.recycle_bin.authorship import BinEntryAuthorship, authorshi
 from tables.services.recycle_bin.bin_contents_service import CONTENTS_LIMIT, SHOW_ALL_LIMIT
 from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.bulk_results import BulkFailure, BulkPurgeResult, BulkRestoreResult
-from tables.services.recycle_bin.presentation import BinContent, BinDetail, HiddenContents
+from tables.services.recycle_bin.presentation import (
+    BinContent,
+    BinDetail,
+    ContentCount,
+    HiddenContents,
+)
 from tables.services.recycle_bin.restore_service import RestoreResult
 from tables.services.storage_service.dataclasses import PurgedBinEntry
 from tables.services.storage_service.db_sync import _ancestor_paths, _name_of, _parent_of
@@ -90,6 +96,10 @@ class StorageRecycleBinEntry:
     # Always empty: a folder holds only files, which the user already may read to see this bin.
     hidden_contents: list[HiddenContents] = field(default_factory=list)
     contents_total: int = 0
+    contents_counts: list[ContentCount] = field(default_factory=list)
+    # A storage entry has no owner.
+    owner_in_bin: bool = False
+    owner_id: int | None = None
 
 
 class StorageRecycleBinService:
@@ -180,8 +190,8 @@ class StorageRecycleBinService:
             updated_at,
             _created_by_id,
         ) in rows:
-            contents, total = (
-                cls._folder_contents(org_id, path, batch) if item_type == "folder" else ([], 0)
+            contents, counts = (
+                cls._folder_contents(org_id, path, batch) if item_type == "folder" else ([], [])
             )
             entries.append(
                 StorageRecycleBinEntry(
@@ -203,7 +213,8 @@ class StorageRecycleBinService:
                         ),
                     ],
                     contents=contents,
-                    contents_total=total,
+                    contents_total=sum(count.count for count in counts),
+                    contents_counts=counts,
                 )
             )
         return entries
@@ -256,13 +267,17 @@ class StorageRecycleBinService:
             raise NotInRecycleBinError()
         if row.item_type != "folder":
             return [], 0
-        return cls._folder_contents(org_id, row.path, row.soft_delete_batch, limit=SHOW_ALL_LIMIT)
+        contents, counts = cls._folder_contents(
+            org_id, row.path, row.soft_delete_batch, limit=SHOW_ALL_LIMIT
+        )
+        return contents, sum(count.count for count in counts)
 
     @staticmethod
     def _folder_contents(
         org_id: int, folder_path: str, batch: uuid.UUID, limit: int | None = CONTENTS_LIMIT
-    ) -> tuple[list[BinContent], int]:
-        """The rows deleted with the folder, under its path (at most `limit`, None for all).
+    ) -> tuple[list[BinContent], list[ContentCount]]:
+        """The rows deleted with the folder, under its path (at most `limit`, None for all),
+        and how many there are of each kind: files first, then folders.
 
         Two queries per folder on the page. Scoped to the org as well as the batch: a batch
         id never crosses orgs, but nothing here should rest on that.
@@ -276,7 +291,14 @@ class StorageRecycleBinService:
         contents = [
             BinContent(name=path[len(folder_path) :], kind=item_type) for path, item_type in named
         ]
-        return contents, rows.count()
+        # Files first, then folders: item_type sorts alphabetically, and "file" < "folder".
+        counts = [
+            ContentCount(kind=item_type, count=count)
+            for item_type, count in rows.order_by("item_type")
+            .values_list("item_type")
+            .annotate(count=Count("pk"))
+        ]
+        return contents, counts
 
     def restore_many(self, org_id: int, row_ids: list[int] | None) -> BulkRestoreResult:
         """Restore each id in order, or every binned row of the org when `row_ids` is None.

@@ -13,19 +13,20 @@ function visibleKeys(can: CanFunction): string[] {
 }
 
 describe('visibleRecycleBinTabs', () => {
-    it.each([
-        [ResourceCode.Flows, 'flows'],
-        [ResourceCode.Agents, 'agents'],
-        [ResourceCode.Surfaces, 'surfaces'],
-        [ResourceCode.Tools, 'tools'],
-        [ResourceCode.Files, 'files'],
-        [ResourceCode.KnowledgeSources, 'knowledge-sources'],
-        [ResourceCode.KeyValueTables, 'key-value-tables'],
-        [ResourceCode.Secrets, 'secrets'],
-        [ResourceCode.Voice, 'voice-channels'],
-        [ResourceCode.Webhooks, 'webhook-triggers'],
-    ])('shows a tab only with READ on its resource (%s)', (resource, key) => {
-        expect(visibleKeys(canFrom([[resource, ActionCode.Read]]))).toEqual([key]);
+    it.each<[ResourceCode, string[]]>([
+        // Flow versions sit right after Flows and share its permission.
+        [ResourceCode.Flows, ['flows', 'flow-versions']],
+        [ResourceCode.Agents, ['agents']],
+        [ResourceCode.Surfaces, ['surfaces']],
+        [ResourceCode.Tools, ['tools']],
+        [ResourceCode.Files, ['files']],
+        [ResourceCode.KnowledgeSources, ['knowledge-sources']],
+        [ResourceCode.KeyValueTables, ['key-value-tables']],
+        [ResourceCode.Secrets, ['secrets']],
+        [ResourceCode.Voice, ['voice-channels']],
+        [ResourceCode.Webhooks, ['webhook-triggers']],
+    ])('shows tabs only with READ on their resource (%s)', (resource, keys) => {
+        expect(visibleKeys(canFrom([[resource, ActionCode.Read]]))).toEqual(keys);
         expect(
             visibleKeys(
                 canFrom([

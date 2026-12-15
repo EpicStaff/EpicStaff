@@ -52,6 +52,7 @@
             [showBulkRow]="showBulkRow()"
             [statusFilter]="statusFilter()"
             [ragId]="naiveRagId()"
+            [tourMode]="isTourMode()"
             [(selectedRagDocId)]="selectedRagDocId"
             (docsCheckChange)="filteredAndCheckedDocIds.set($event)"
             (applyBulkUpdate)="applyPendingBulkEdit($event)"
