@@ -71,7 +71,6 @@ class OrganizationRetentionResponseSerializer(serializers.Serializer):
     )
     retention_policy = serializers.SerializerMethodField()
     timezone = serializers.CharField(source="retention_timezone", read_only=True, allow_null=True)
-    default_timezone = serializers.SerializerMethodField()
     dashboard_refresh_minutes = serializers.IntegerField(read_only=True, allow_null=True)
     dashboard_refresh_daily_at = serializers.TimeField(
         read_only=True, allow_null=True, format="%H:%M"
@@ -85,10 +84,6 @@ class OrganizationRetentionResponseSerializer(serializers.Serializer):
             "min_minutes": settings.DASHBOARD_REFRESH_MINUTES_MIN,
             "max_minutes": settings.DASHBOARD_REFRESH_MINUTES_MAX,
         }
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_default_timezone(self, config: OrganizationConfig) -> str:
-        return settings.TIME_ZONE
 
     @extend_schema_field(OpenApiTypes.INT)
     def get_sessions_effective_days(self, config: OrganizationConfig) -> int:

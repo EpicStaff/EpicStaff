@@ -189,10 +189,7 @@ export class CreateOrganizationDialogComponent implements OnInit {
         }));
     });
 
-    protected readonly timezoneDefaultLabel = computed(() => {
-        // a new organization has no retention to read the zone from
-        return instanceDefaultTimezoneLabel(this.retention()?.default_timezone ?? this.systemInfo()?.timezone);
-    });
+    protected readonly timezoneDefaultLabel = computed(() => instanceDefaultTimezoneLabel(this.systemInfo()?.timezone));
 
     protected readonly scheduleLabelId = `${this.retentionLabelIdPrefix}-dashboard-schedule`;
     protected readonly scheduleForm = new FormGroup({

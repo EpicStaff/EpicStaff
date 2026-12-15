@@ -24,7 +24,7 @@ ORGANIZATION_RETENTION_GET = {
         "Per data type: the organization's chosen days (`null` = instance default), the "
         "days actually applied (`*_effective_days`, 0 = keep forever), and the instance "
         "`retention_policy` bounding the choices, plus the purge `timezone` (`null` = "
-        "instance default) and the instance `default_timezone`. An organization that never "
+        "the instance `timezone` in `/api/system-info/`). An organization that never "
         "changed its retention returns nulls and null `updated_at` / `updated_by`. Also the "
         "dashboard update schedule: "
         "`dashboard_refresh_minutes` or `dashboard_refresh_daily_at` (UTC HH:MM), both null "

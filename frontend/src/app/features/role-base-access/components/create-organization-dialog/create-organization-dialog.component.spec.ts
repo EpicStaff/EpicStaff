@@ -73,7 +73,6 @@ const RETENTION: OrganizationRetention = {
     audit_days: null,
     audit_effective_days: 90,
     timezone: null,
-    default_timezone: 'UTC',
     updated_at: null,
     updated_by: null,
     retention_policy: {
@@ -139,6 +138,21 @@ function configureDialog(
             },
         ],
     });
+}
+
+/** Loads the installation's system info, as the sidenav does, with the given timezone. */
+function loadSystemInfo(http: HttpTestingController, timezone: string): void {
+    TestBed.inject(SystemInfoService).load();
+    http.match((request) => !request.url.endsWith('system-info/')).forEach((request) => request.flush(null));
+    http.expectOne((request) => request.url.endsWith('system-info/')).flush({
+        version: null,
+        git_ref: null,
+        git_sha: null,
+        commit_date: null,
+        import_version: 6,
+        timezone,
+        features: { chats: true, plugins: false, session_audit: true, user_audit: false },
+    } satisfies SystemInfo);
 }
 
 describe('CreateOrganizationDialogComponent saving an organization', () => {
@@ -375,8 +389,13 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         expect(retentionRequest.request.body).toEqual({ sessions_days: 365 });
     });
 
-    it('shows the instance default timezone until a zone is stored', () => {
-        expect(timezoneSelector().querySelector('.tz-selector__text')!.textContent).toContain('Instance default (UTC)');
+    it('names the installation timezone on the instance default option once system info is loaded', () => {
+        loadSystemInfo(http, 'Europe/Kyiv');
+        settle();
+
+        expect(timezoneSelector().querySelector('.tz-selector__text')!.textContent!.trim()).toBe(
+            'Instance default (Europe/Kyiv)'
+        );
     });
 
     it('sends only a changed timezone, without the lowering confirmation', () => {
@@ -406,7 +425,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         });
         settle();
 
-        chooseTimezone('Instance default (UTC)');
+        chooseTimezone('Instance default');
         clickSave();
         flushOrganizationUpdate();
         const retentionRequest = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
@@ -678,17 +697,7 @@ describe('CreateOrganizationDialogComponent creating an organization', () => {
     });
 
     it('names the installation timezone on the instance default option once system info is loaded', () => {
-        TestBed.inject(SystemInfoService).load();
-        http.match((request) => !request.url.endsWith('system-info/')).forEach((request) => request.flush(null));
-        http.expectOne((request) => request.url.endsWith('system-info/')).flush({
-            version: null,
-            git_ref: null,
-            git_sha: null,
-            commit_date: null,
-            import_version: 6,
-            timezone: 'Europe/Kyiv',
-            features: { chats: true, plugins: false, session_audit: true, user_audit: false },
-        } satisfies SystemInfo);
+        loadSystemInfo(http, 'Europe/Kyiv');
         settle();
 
         expect(element.querySelector('app-timezone-selector .tz-selector__text')!.textContent!.trim()).toBe(

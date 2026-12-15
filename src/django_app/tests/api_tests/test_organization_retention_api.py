@@ -407,15 +407,12 @@ def stored_timezone(org):
 
 
 @pytest.mark.django_db
-def test_get_without_a_chosen_timezone_follows_the_instance_default(
-    client_as, superadmin, acme, settings
-):
+def test_get_without_a_chosen_timezone_returns_null(client_as, superadmin, acme):
     response = client_as(superadmin).get(retention_url(acme.id))
 
     assert response.status_code == status.HTTP_200_OK
     body = response.json()
     assert body["timezone"] is None
-    assert body["default_timezone"] == settings.TIME_ZONE
 
 
 @pytest.mark.django_db
