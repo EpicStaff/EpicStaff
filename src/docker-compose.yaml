@@ -641,7 +641,7 @@ services:
       RUSTFS_ADDRESS: ":${STORAGE_PORT:?}"
       RUSTFS_CONSOLE_ENABLE: "false"
     volumes:
-      - rustfs_data:/data
+      - storage_data:/data
     networks:
       - backend-network
       - sandbox-worker-network
@@ -1575,9 +1575,13 @@ volumes:
   opensearch_data:
     external: true
     name: ${INSTANCE_PREFIX?}opensearch_data
+  # The storage service's files (Storage, knowledge documents, avatars, plugin packages).
+  # crew_pgdata points at them, so they outlive a `down -v` like the database does.
+  storage_data:
+    external: true
+    name: ${INSTANCE_PREFIX?}storage_data
   redis_data: {}
   code_instances: {}
-  rustfs_data: {}
   auditor_data: {}
   chat_pgdata: {}
   plugin_spa: {}

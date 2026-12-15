@@ -25,7 +25,7 @@ The Docker volume crew_pgdata already exists: EpicStaff was installed on this co
 A new install makes new database passwords, and that database does not accept them.
 - To keep the data, start the earlier install with its own src/.env (cd <folder>/src && docker compose up -d).
 - To start from zero, delete the old data first. This cannot be undone:
-  docker volume rm crew_pgdata sandbox_venvs media_data opensearch_data
+  docker volume rm crew_pgdata sandbox_venvs media_data opensearch_data storage_data
 MESSAGE
         exit 1
     fi
@@ -40,7 +40,7 @@ MESSAGE
         sh -c "pip install -q --user --disable-pip-version-check pyyaml==6.0.3 && python scripts/envtool.py --setup --dev" \
         </dev/tty
 
-    for volume in sandbox_venvs crew_pgdata media_data opensearch_data; do
+    for volume in sandbox_venvs crew_pgdata media_data opensearch_data storage_data; do
         docker volume create "$volume" >/dev/null
     done
     docker network inspect mcp-network >/dev/null 2>&1 || docker network create mcp-network >/dev/null
