@@ -49,6 +49,7 @@ def _chat(
     base_url: str | None = None,
     default_temperature: float | None = None,
     model_name: str = "gpt-4o-realtime-preview",
+    transcription_model_name: str | None = "whisper-1",
 ) -> RealtimeAgentChat:
     agent_definition = AgentDefinition.objects.create(
         org=org,
@@ -63,6 +64,7 @@ def _chat(
         model_name=model_name,
         base_url=base_url,
         api_key_secret=_api_key_secret(org, f"{name}-api-key"),
+        transcription_model_name=transcription_model_name,
     )
     return RealtimeAgentChat.objects.create(
         rt_agent_definition=RealtimeAgentDefinition.objects.create(
@@ -116,6 +118,55 @@ def test_realtime_chat_converter_carries_the_voice_model_prices(
     data = converter.convert(chat)
 
     assert data.rt_model_prices == expected_prices
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("base_url", "stored_model", "sent_model"),
+    [
+        (None, "whisper-1", "whisper-1"),
+        (None, "gpt-4o-mini-transcribe", "gpt-4o-mini-transcribe"),
+        (None, "gpt-4o-transcribe", "gpt-4o-transcribe"),
+        # Stored before the allowed set was enforced, or imported: OpenAI would refuse the
+        # whole session update, so the session transcribes with the realtime default.
+        (None, "gpt-4o-transcribe-diarize", None),
+        (None, "whisper-legacy", None),
+        ("", "whisper-legacy", None),
+        (None, None, None),
+        # A config's own OpenAI-compatible server may serve other models.
+        ("https://my-proxy.internal", "local-whisper-large", "local-whisper-large"),
+        ("https://my-proxy.internal", "gpt-4o-transcribe-diarize", "gpt-4o-transcribe-diarize"),
+    ],
+    ids=[
+        "whisper-1",
+        "mini",
+        "gpt-4o-transcribe",
+        "diarize",
+        "unknown",
+        "unknown-blank-base-url",
+        "none",
+        "own-server-custom-model",
+        "own-server-diarize",
+    ],
+)
+def test_realtime_chat_converter_sends_only_a_supported_transcription_model(
+    converter, default_org, llm_config, base_url, stored_model, sent_model
+):
+    chat = _chat(
+        default_org,
+        llm_config,
+        "voice-agent-transcription",
+        base_url=base_url,
+        transcription_model_name=stored_model,
+    )
+
+    data = converter.convert(chat)
+
+    assert data.transcript_model_name == sent_model
+    # The rest of the session is unaffected.
+    assert data.rt_model_name == "gpt-4o-realtime-preview"
+    assert data.rt_api_key_secret_id == chat.openai_config.api_key_secret_id
+    assert data.backstory == "Be concise and helpful"
 
 
 @pytest.mark.django_db

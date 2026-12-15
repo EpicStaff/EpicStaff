@@ -88,8 +88,8 @@ class _RecordingTranscriptionSocket:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("transcript_model_name", "expected_model"),
-    [("whisper-1", "whisper-1"), (None, "gpt-4o-mini-transcribe")],
-    ids=["configured", "not-configured"],
+    [("whisper-1", "whisper-1"), (None, "gpt-4o-mini-transcribe"), ("", "gpt-4o-mini-transcribe")],
+    ids=["configured", "not-configured", "blank"],
 )
 async def test_the_transcription_session_uses_the_configured_model(
     monkeypatch, transcript_model_name, expected_model

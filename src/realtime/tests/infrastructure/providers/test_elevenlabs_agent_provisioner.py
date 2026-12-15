@@ -1,16 +1,13 @@
 """Two realtime configurations must never share one remote ElevenLabs agent.
 
-`FakeElevenLabs` is a stateful stand-in for the ElevenLabs convai API (list / create /
-patch for agents and tools), so each test provisions through the real provisioner and
-then reads the remote agents back.
+Each test provisions through the real provisioner against `FakeElevenLabs`, a stateful
+stand-in for the ElevenLabs convai API (the `fake_api` fixture), and then reads the
+remote agents back.
 """
 
 import asyncio
-import functools
 import hashlib
 import json
-import re
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
@@ -18,168 +15,20 @@ import pytest
 import websockets
 
 from domain.models.realtime_tool import RealtimeTool, ToolParameters
-from infrastructure.providers.elevenlabs import elevenlabs_agent_provisioner as provisioner_module
 from infrastructure.providers.elevenlabs import elevenlabs_realtime_agent_client as client_module
 from infrastructure.providers.elevenlabs.elevenlabs_agent_provisioner import (
-    ElevenLabsAgentProvisioner,
     remote_agent_name,
     remote_tool_prefix,
 )
 from infrastructure.providers.elevenlabs.elevenlabs_realtime_agent_client import (
     ElevenLabsRealtimeAgentClient,
 )
-from utils.singleton_meta import SingletonMeta
+from tests.infrastructure.providers.elevenlabs_fakes import FakeConvaiSocket
 
 pytestmark = pytest.mark.asyncio
 
-# The tool name rule ElevenLabs is believed to enforce; a live POST /convai/tools with a
-# 77-character name was rejected with 422.
-_VALID_REMOTE_TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 # The tool name of the live session that hit the 422: 54 characters.
 _LONG_TOOL_NAME = "YesNoTool" * 6
-
-
-class FakeElevenLabs:
-    def __init__(self) -> None:
-        self.agents: dict[str, dict] = {}
-        self.tools: dict[str, dict] = {}
-        self.page_size = 2
-        self.fail_agent_patch = False
-        # The listing (`agents` or `tools`) that keeps returning the same cursor.
-        self.repeat_cursor_in: str | None = None
-        self.request_count = 0
-
-    async def handle(self, request: httpx.Request) -> httpx.Response:
-        # Yield to the loop so concurrent provisioning calls really interleave.
-        await asyncio.sleep(0)
-        self.request_count += 1
-        path = request.url.path.removeprefix("/v1/convai")
-        body = json.loads(request.content) if request.content else None
-        resource = path.removeprefix("/")
-        if request.method == "GET" and resource == self.repeat_cursor_in:
-            return httpx.Response(
-                200, json={resource: [], "has_more": True, "next_cursor": "same"}
-            )
-        if path == "/agents" and request.method == "GET":
-            # Paginated like the real API; `search` is deliberately ignored so the
-            # provisioner has to follow the cursor to find an agent on a later page.
-            listing = [{"agent_id": i, "name": a["name"]} for i, a in self.agents.items()]
-            start = int(request.url.params.get("cursor", 0))
-            page = listing[start : start + self.page_size]
-            has_more = start + self.page_size < len(listing)
-            return httpx.Response(
-                200,
-                json={
-                    "agents": page,
-                    "has_more": has_more,
-                    "next_cursor": str(start + self.page_size) if has_more else None,
-                },
-            )
-        if path == "/agents/create":
-            agent_id = f"agent_{len(self.agents) + 1}"
-            self._record_inline_tools(body)
-            self.agents[agent_id] = body
-            return httpx.Response(200, json={"agent_id": agent_id})
-        if path.startswith("/agents/") and request.method == "PATCH":
-            if self.fail_agent_patch:
-                return httpx.Response(422, json={"detail": "invalid"})
-            self._record_inline_tools(body)
-            self.agents[path.removeprefix("/agents/")] = body
-            return httpx.Response(200, json={})
-        if path == "/tools" and request.method == "GET":
-            # Paginated and `search`-blind for the same reason as the agents listing.
-            listing = [{"id": i, **t} for i, t in self.tools.items()]
-            start = int(request.url.params.get("cursor", 0))
-            page = listing[start : start + self.page_size]
-            has_more = start + self.page_size < len(listing)
-            return httpx.Response(
-                200,
-                json={
-                    "tools": page,
-                    "has_more": has_more,
-                    "next_cursor": str(start + self.page_size) if has_more else None,
-                },
-            )
-        if path == "/tools" and request.method == "POST":
-            if not _VALID_REMOTE_TOOL_NAME.match(body["tool_config"]["name"]):
-                return httpx.Response(422, json={"detail": "invalid tool name"})
-            tool_id = f"tool_{len(self.tools) + 1}"
-            self.tools[tool_id] = body
-            return httpx.Response(200, json={"id": tool_id})
-        if path.startswith("/tools/") and request.method == "PATCH":
-            if not _VALID_REMOTE_TOOL_NAME.match(body["tool_config"]["name"]):
-                return httpx.Response(422, json={"detail": "invalid tool name"})
-            self.tools[path.removeprefix("/tools/")] = body
-            return httpx.Response(200, json={})
-        return httpx.Response(404)
-
-    def _record_inline_tools(self, agent_body: dict) -> None:
-        # Mirrors what was observed live: an inline `prompt.tools` definition left an
-        # extra workspace tool record named after the inline (plain) tool name.
-        inline_tools = agent_body["conversation_config"]["agent"]["prompt"].get("tools", [])
-        for inline_tool in inline_tools:
-            tool_id = f"tool_{len(self.tools) + 1}"
-            self.tools[tool_id] = {
-                "tool_config": {
-                    "type": inline_tool["type"],
-                    "name": inline_tool["name"],
-                    "description": inline_tool["description"],
-                }
-            }
-
-    def prompt_section_of(self, agent_id: str) -> dict:
-        return self.agents[agent_id]["conversation_config"]["agent"]["prompt"]
-
-    def prompt_of(self, agent_id: str) -> str:
-        return self.prompt_section_of(agent_id)["prompt"]
-
-    def tool_records_of(self, agent_id: str) -> list[dict]:
-        tool_ids = self.prompt_section_of(agent_id)["tool_ids"]
-        return [self.tools[tool_id]["tool_config"] for tool_id in tool_ids]
-
-    def voice_id_of(self, agent_id: str) -> str:
-        return self.agents[agent_id]["conversation_config"]["tts"]["voice_id"]
-
-    def tool_names_of(self, agent_id: str) -> list[str]:
-        return [record["name"] for record in self.tool_records_of(agent_id)]
-
-    def tool_record_names(self) -> list[str]:
-        return [tool["tool_config"]["name"] for tool in self.tools.values()]
-
-
-class FakeRedis:
-    def __init__(self) -> None:
-        self.values: dict[str, str] = {}
-
-    async def get(self, key):
-        return self.values.get(key)
-
-    async def set(self, key, value, ex=None):
-        self.values[key] = value
-
-    async def delete(self, key):
-        self.values.pop(key, None)
-
-
-@pytest.fixture
-def fake_api(monkeypatch) -> FakeElevenLabs:
-    api = FakeElevenLabs()
-    real_async_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        provisioner_module.httpx,
-        "AsyncClient",
-        functools.partial(real_async_client, transport=httpx.MockTransport(api.handle)),
-    )
-    return api
-
-
-@pytest.fixture
-def provisioner() -> ElevenLabsAgentProvisioner:
-    # The provisioner is a process-wide singleton; drop it so each test gets an empty cache.
-    SingletonMeta._instances.pop(ElevenLabsAgentProvisioner, None)
-    redis_service = SimpleNamespace(aioredis_client=FakeRedis())
-    yield ElevenLabsAgentProvisioner(redis_service)
-    SingletonMeta._instances.pop(ElevenLabsAgentProvisioner, None)
 
 
 def _tool(name: str) -> RealtimeTool:
@@ -206,6 +55,8 @@ async def _provision(
     tools,
     temperature=None,
     voice="21m00Tcm4TlvDq8ikWAM",
+    tts_model=None,
+    language=None,
 ) -> str:
     return await provisioner.get_or_create_agent(
         api_key="key",
@@ -215,6 +66,8 @@ async def _provision(
         voice=voice,
         rt_tools=tools,
         llm_model="gemini-2.5-flash",
+        tts_model=tts_model,
+        language=language,
         temperature=temperature,
     )
 
@@ -620,9 +473,129 @@ async def test_another_providers_voice_and_an_empty_voice_share_one_provisioned_
     assert fake_api.request_count == requests_after_first_provisioning
 
 
-class FakeConvaiSocket:
-    async def send(self, message: str) -> None:
-        pass
+@pytest.mark.parametrize(
+    ("configured_model", "language", "sent_model"),
+    [
+        # A model outside the Turbo / Flash families goes to ElevenLabs as configured.
+        ("eleven_multilingual_v2", "en", "eleven_multilingual_v2"),
+        ("eleven_multilingual_v2", "de", "eleven_multilingual_v2"),
+        # No configured model: the language's default.
+        (None, "en", "eleven_turbo_v2"),
+        ("", "en", "eleven_turbo_v2"),
+        ("", None, "eleven_turbo_v2"),
+        (None, "de", "eleven_flash_v2_5"),
+        ("", "de", "eleven_flash_v2_5"),
+        # A Turbo / Flash model that fits the language is kept.
+        ("eleven_turbo_v2", "en", "eleven_turbo_v2"),
+        ("eleven_flash_v2", "en", "eleven_flash_v2"),
+        ("eleven_turbo_v2_5", "de", "eleven_turbo_v2_5"),
+        ("eleven_flash_v2_5", "de", "eleven_flash_v2_5"),
+        # One that does not fit becomes its counterpart in the same family.
+        ("eleven_turbo_v2_5", "en", "eleven_turbo_v2"),
+        ("eleven_turbo_v2_5", None, "eleven_turbo_v2"),
+        ("eleven_flash_v2_5", "en", "eleven_flash_v2"),
+        ("eleven_turbo_v2", "de", "eleven_turbo_v2_5"),
+        ("eleven_flash_v2", "de", "eleven_flash_v2_5"),
+        # English in any case and with any region is English.
+        ("eleven_flash_v2_5", "EN", "eleven_flash_v2"),
+        (None, "en-US", "eleven_turbo_v2"),
+        ("eleven_turbo_v2_5", "en_GB", "eleven_turbo_v2"),
+        (None, " en ", "eleven_turbo_v2"),
+        # Only the primary subtag `en` is English.
+        (None, "eng", "eleven_flash_v2_5"),
+        ("eleven_turbo_v2", "eng", "eleven_turbo_v2_5"),
+    ],
+)
+async def test_the_agent_speaks_with_the_configured_tts_model_fitted_to_its_language(
+    provisioner, fake_api, configured_model, language, sent_model
+):
+    agent_id = await _provision(
+        provisioner,
+        org_id=1,
+        config_id=10,
+        instructions="x",
+        tools=[],
+        tts_model=configured_model,
+        language=language,
+    )
+
+    assert fake_api.tts_model_of(agent_id) == sent_model
+
+
+async def test_changing_only_the_tts_model_updates_the_agent_and_an_unchanged_one_reuses_it(
+    provisioner, fake_api
+):
+    agent_id = await _provision(
+        provisioner, org_id=1, config_id=10, instructions="same", tools=[], tts_model="eleven_turbo_v2"
+    )
+
+    changed = await _provision(
+        provisioner, org_id=1, config_id=10, instructions="same", tools=[], tts_model="eleven_flash_v2"
+    )
+    writes_after_change = list(fake_api.writes)
+    unchanged = await _provision(
+        provisioner, org_id=1, config_id=10, instructions="same", tools=[], tts_model="eleven_flash_v2"
+    )
+
+    assert changed == unchanged == agent_id
+    assert fake_api.tts_model_of(agent_id) == "eleven_flash_v2"
+    assert writes_after_change == [("POST", "/agents/create"), ("PATCH", f"/agents/{agent_id}")]
+    assert fake_api.writes == writes_after_change
+
+
+@pytest.mark.parametrize("language", [None, "en"], ids=["no-language", "en"])
+# Configurations saved before the upgrade hold the default `eleven_turbo_v2_5`; None is a
+# configuration with no model set.
+@pytest.mark.parametrize(
+    "tts_model", [None, "eleven_turbo_v2_5"], ids=["no-tts-model", "default-tts-model"]
+)
+async def test_an_english_agent_provisioned_before_tts_models_were_configurable_is_reused(
+    provisioner, fake_api, language, tts_model
+):
+    # Agents provisioned before the TTS model was configurable must not all be rewritten on
+    # ElevenLabs on the first session after the upgrade.
+    name = remote_agent_name(1, 10)
+    fake_api.agents["agent_old"] = {
+        "name": name,
+        "conversation_config": {
+            "agent": {"prompt": {"prompt": "same", "tool_ids": []}},
+            "tts": {"model_id": "eleven_turbo_v2"},
+        },
+    }
+    # The cache entry exactly as the previous release wrote it.
+    old_hash_source = json.dumps(
+        {
+            "instructions": "same",
+            "voice": "21m00Tcm4TlvDq8ikWAM",
+            "tools": [],
+            "llm": "gemini-2.5-flash",
+            "tts_model": "eleven_turbo_v2",
+            "language": language,
+            "temperature": None,
+            "payload_shape": "prompt.tool_ids",
+        },
+        sort_keys=True,
+    )
+    redis = provisioner.redis_service.aioredis_client
+    redis.values[provisioner._cache_key("key", name)] = json.dumps(
+        {
+            "agent_id": "agent_old",
+            "content_hash": hashlib.md5(old_hash_source.encode()).hexdigest(),
+        }
+    )
+
+    agent_id = await _provision(
+        provisioner,
+        org_id=1,
+        config_id=10,
+        instructions="same",
+        tools=[],
+        tts_model=tts_model,
+        language=language,
+    )
+
+    assert agent_id == "agent_old"
+    assert fake_api.writes == []
 
 
 @pytest.mark.parametrize("stale_agent", [False, True], ids=["fresh", "stale-agent-reprovisioned"])
@@ -651,6 +624,7 @@ async def test_client_provisions_its_agent_with_its_temperature(
 
     await client.connect()
 
+    # The TTS model reaches the agent the same way; test_factory.py proves it end to end.
     assert len(handshakes) == (2 if stale_agent else 1)
     assert fake_api.prompt_section_of(client.agent_id)["temperature"] == 0.4
 
