@@ -820,7 +820,7 @@ Lists all files written to storage during a session's execution. This endpoint l
 
 ### Blocked Executable Extensions
 
-Uploading or renaming to any of these extensions is rejected.
+Uploading or renaming to any of these extensions is rejected. Trailing dots and spaces are ignored, so `tool.exe.` is rejected like `tool.exe`: Windows drops them when it saves the file.
 
 | Platform | Extensions |
 |----------|------------|
