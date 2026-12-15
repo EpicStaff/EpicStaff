@@ -72,37 +72,75 @@ describe('AgentAdditionalSettingsDialogComponent voice', () => {
             .click();
     }
 
+    /** Opens the select labelled `label` and picks the option named `option`, as a user would. */
+    function pickOption(host: HTMLElement, label: string, option: string): void {
+        Array.from(host.querySelectorAll<HTMLElement>('app-select'))
+            .find((select) => select.textContent!.includes(label))!
+            .querySelector<HTMLButtonElement>('[data-test="select-trigger"]')!
+            .click();
+        fixture.detectChanges();
+        // The options render in a CDK overlay attached to the document body, outside the dialog's host.
+        Array.from(document.querySelectorAll<HTMLButtonElement>('[data-test="select-option"]'))
+            .find((button) => button.textContent!.trim() === option)!
+            .click();
+        fixture.detectChanges();
+    }
+
+    // The server checks the voice only when the save changes the voice or a provider config, so a stored voice
+    // the provider does not offer blocks Save only then.
     it.each([
         {
             given: 'an OpenAI agent switched to Gemini, which does not offer its voice',
             stored: { openai_config: 4, voice: 'alloy' },
             switchTo: 'Gemini',
+            pickGeminiConfig: null,
             savedVoices: [''],
         },
         {
-            given: 'a Gemini agent storing a voice Gemini does not offer',
+            given: 'a Gemini agent keeping, untouched, a stored voice Gemini does not offer',
             stored: { gemini_config: 3, voice: 'alloy' },
             switchTo: null,
+            pickGeminiConfig: null,
+            savedVoices: ['alloy'],
+        },
+        {
+            given: 'a Gemini agent with a voice Gemini does not offer, moved to another Gemini config',
+            stored: { gemini_config: 3, voice: 'alloy' },
+            switchTo: null,
+            pickGeminiConfig: 'Gemini Five',
             savedVoices: [],
         },
-    ])('saves only a voice the provider offers: $given', ({ stored, switchTo, savedVoices }) => {
-        const host = open({ ...STORED, ...stored });
-        http.expectOne('/api/realtime-voices/').flush({
-            openai: [{ id: 'alloy', name: 'Alloy' }],
-            gemini: [{ id: 'Puck', name: 'Puck' }],
-        });
-        fixture.detectChanges();
-        if (switchTo) {
-            Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
-                .find((button) => button.textContent!.trim() === switchTo)!
-                .click();
+    ])(
+        'blocks a voice the provider does not offer only when the save would send it: $given',
+        ({ stored, switchTo, pickGeminiConfig, savedVoices }) => {
+            const host = open({ ...STORED, ...stored });
+            http.expectOne('/api/realtime-voices/').flush({
+                openai: [{ id: 'alloy', name: 'Alloy' }],
+                gemini: [{ id: 'Puck', name: 'Puck' }],
+            });
             fixture.detectChanges();
+            if (switchTo) {
+                Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+                    .find((button) => button.textContent!.trim() === switchTo)!
+                    .click();
+                fixture.detectChanges();
+            }
+            if (pickGeminiConfig) {
+                http.expectOne('/api/gemini-realtime-configs/').flush({
+                    results: [
+                        { id: 3, custom_name: 'Gemini Three' },
+                        { id: 5, custom_name: 'Gemini Five' },
+                    ],
+                });
+                fixture.detectChanges();
+                pickOption(host, 'Gemini model configuration', pickGeminiConfig);
+            }
+
+            clickSave(host);
+
+            expect(closedWith.map((result) => result!.voice)).toEqual(savedVoices);
         }
-
-        clickSave(host);
-
-        expect(closedWith.map((result) => result!.voice)).toEqual(savedVoices);
-    });
+    );
 
     /** The dialog's buttons by name, and the names of those shown pressed (the open tab). */
     function buttons(host: HTMLElement): { names: string[]; pressed: string[] } {

@@ -69,8 +69,10 @@
                 }
                 @if (unofferedVoiceMessage(); as message) {
                     <p
-                        class="voice-note voice-note--error text-body-small"
-                        role="alert"
+                        class="voice-note text-body-small"
+                        [class.voice-note--error]="unofferedVoiceBlocksSave()"
+                        [class.voice-note--warning]="!unofferedVoiceBlocksSave()"
+                        [attr.role]="unofferedVoiceBlocksSave() ? 'alert' : 'status'"
                     >
                         {{ message }}
                     </p>

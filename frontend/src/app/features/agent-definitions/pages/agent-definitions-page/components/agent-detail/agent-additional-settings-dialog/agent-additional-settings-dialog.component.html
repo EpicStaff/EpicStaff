@@ -1,7 +1,7 @@
 <div
     class="dialog-container"
     (appEnterSubmit)="save()"
-    [appEnterSubmitDisabled]="!!unofferedVoiceMessage()"
+    [appEnterSubmitDisabled]="saveBlockedByVoice()"
 >
     <div class="header">
         <h2 class="dialog-title">Additional Settings</h2>
@@ -48,6 +48,7 @@
                 [voicesMap]="voicesMap()"
                 [voicesError]="voicesError()"
                 [unofferedVoiceMessage]="unofferedVoiceMessage()"
+                [unofferedVoiceBlocksSave]="saveBlockedByVoice()"
                 (providerChange)="onProviderSelect($event)"
             />
         }
@@ -62,7 +63,7 @@
         </app-button>
         <app-button
             type="primary"
-            [disabled]="form.invalid || !!unofferedVoiceMessage()"
+            [disabled]="form.invalid || saveBlockedByVoice()"
             (click)="save()"
         >
             Save changes

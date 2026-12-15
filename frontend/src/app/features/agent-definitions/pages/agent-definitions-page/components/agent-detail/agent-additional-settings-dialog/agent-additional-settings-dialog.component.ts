@@ -5,6 +5,7 @@ import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angula
 import { ButtonComponent, IconButtonComponent, SelectItem, TabButtonComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { RealtimeVoicesMap, RealtimeVoicesService } from '@shared/services';
+import { map } from 'rxjs';
 
 import { ConfigService } from '../../../../../../../services/config';
 import { ElevenLabsRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/elevenlabs-realtime-config-storage.service';
@@ -47,6 +48,15 @@ export interface AgentAdditionalSettingsResult {
     max_consecutive_failures: number;
     schema_max_retries: number;
 }
+
+type VoiceSettings = Pick<
+    AgentAdditionalSettingsResult,
+    'openai_config' | 'elevenlabs_config' | 'gemini_config' | 'voice'
+>;
+type VoiceFormValue = Pick<
+    AgentAdditionalSettingsData,
+    'openai_config' | 'elevenlabs_config' | 'gemini_config' | 'voice'
+>;
 
 @Component({
     selector: 'app-agent-additional-settings-dialog',
@@ -126,15 +136,35 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
         ],
     });
 
-    private readonly selectedVoice = toSignal(this.form.controls['voice'].valueChanges, {
-        initialValue: this.form.controls['voice'].value,
+    private readonly formValue = toSignal(this.form.valueChanges.pipe(map(() => this.voiceFormValue())), {
+        initialValue: this.voiceFormValue(),
     });
     /**
-     * Why the voice cannot be saved: a stored voice the selected provider does not offer (e.g. a Gemini agent
-     * still holding an OpenAI voice), which the server rejects. Save stays disabled while it is set.
+     * Why the voice cannot be saved: a voice the selected provider does not offer (e.g. a Gemini agent still
+     * holding an OpenAI voice), which the server rejects. It blocks Save only through `saveBlockedByVoice`.
      */
     readonly unofferedVoiceMessage = computed<string | null>(() =>
-        unofferedVoiceError(this.activeProvider(), this.selectedVoice(), this.voicesMap())
+        unofferedVoiceError(this.activeProvider(), this.formValue().voice, this.voicesMap())
+    );
+    /**
+     * The save would change the voice or a provider config, so the voice settings are sent to the server, which
+     * then checks the voice. Unchanged settings are not sent (see the agent detail's realtime save).
+     */
+    readonly voiceSettingsChanged = computed<boolean>(() => {
+        const next = this.voiceSettingsToSave(this.activeProvider(), this.formValue());
+        return (
+            next.openai_config !== (this.data.openai_config ?? null) ||
+            next.elevenlabs_config !== (this.data.elevenlabs_config ?? null) ||
+            next.gemini_config !== (this.data.gemini_config ?? null) ||
+            next.voice !== (this.data.voice ?? '')
+        );
+    });
+    /**
+     * Save is blocked only when the server would reject the voice: it is not offered and the save sends it.
+     * An untouched unoffered voice stays saveable, as the server accepts it, and the Voice tab shows a warning.
+     */
+    readonly saveBlockedByVoice = computed<boolean>(
+        () => this.unofferedVoiceMessage() !== null && this.voiceSettingsChanged()
     );
 
     ngOnInit(): void {
@@ -166,18 +196,29 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     }
 
     save(): void {
-        if (this.form.invalid || this.unofferedVoiceMessage()) return;
+        if (this.form.invalid || this.saveBlockedByVoice()) return;
 
-        const provider = this.activeProvider();
         const v = this.form.getRawValue();
         this.dialogRef.close({
             ...v,
             max_execution_time: this.executionTimeInSeconds(v.max_execution_time),
-            voice: v.voice ?? '',
-            openai_config: provider === 'openai' ? v.openai_config : null,
-            elevenlabs_config: provider === 'elevenlabs' ? v.elevenlabs_config : null,
-            gemini_config: provider === 'gemini' ? v.gemini_config : null,
+            ...this.voiceSettingsToSave(this.activeProvider(), v),
         } as AgentAdditionalSettingsResult);
+    }
+
+    private voiceFormValue(): VoiceFormValue {
+        const { openai_config, elevenlabs_config, gemini_config, voice } = this.form.getRawValue();
+        return { openai_config, elevenlabs_config, gemini_config, voice };
+    }
+
+    /** The voice settings a save emits: only the active provider's config is kept, the others are cleared. */
+    private voiceSettingsToSave(provider: RealtimeProvider | null, value: VoiceFormValue): VoiceSettings {
+        return {
+            voice: value.voice ?? '',
+            openai_config: provider === 'openai' ? value.openai_config : null,
+            elevenlabs_config: provider === 'elevenlabs' ? value.elevenlabs_config : null,
+            gemini_config: provider === 'gemini' ? value.gemini_config : null,
+        };
     }
 
     // The control shows rounded minutes; an unchanged value must not turn e.g. 90s into 120s.

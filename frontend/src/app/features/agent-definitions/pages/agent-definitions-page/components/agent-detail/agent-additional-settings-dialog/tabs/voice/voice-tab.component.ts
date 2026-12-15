@@ -36,8 +36,10 @@ export class VoiceTabComponent {
     voicesMap = input.required<Partial<RealtimeVoicesMap> | null>();
     /** The voice catalog could not be loaded. */
     voicesError = input(false);
-    /** Why the selected voice cannot be saved, shown under the picker; null when it can. */
+    /** That the provider does not offer the selected voice, shown under the picker; null when it does. */
     unofferedVoiceMessage = input<string | null>(null);
+    /** The message blocks Save (shown as an error); otherwise the voice is untouched and it is only a warning. */
+    unofferedVoiceBlocksSave = input(false);
 
     providerChange = output<RealtimeProvider>();
 

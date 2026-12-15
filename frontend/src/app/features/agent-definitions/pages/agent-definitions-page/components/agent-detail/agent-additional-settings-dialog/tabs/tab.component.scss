@@ -52,6 +52,10 @@
     &--error {
         color: var(--color-error);
     }
+
+    &--warning {
+        color: var(--color-warning);
+    }
 }
 
 .lock-notice {
