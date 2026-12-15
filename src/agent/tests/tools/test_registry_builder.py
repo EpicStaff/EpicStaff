@@ -427,6 +427,43 @@ async def test_collection_description_reaches_the_llm_without_control_chars(entr
     assert _knowledge_tool_description(entries, description) == base_description + expected_appended
 
 
+def _knowledge_tool_spec(entries: list[SearchConfigEntry], name: str):
+    registry = (
+        ToolRegistryBuilder(_fake_sandbox(), knowledge_client=_fake_knowledge_client())
+        .add_knowledge_tools(_collection_spec(name=name, entries=entries))
+        .build()
+    )
+    (spec,) = registry.tool_specs()
+    return spec
+
+
+@pytest.mark.parametrize(
+    ("entries", "expected_tool_name"),
+    [
+        ([_naive_entry()], "search___Acme_Docs___0m_v2_naive"),
+        ([_graph_basic_entry(rag_id=2)], "search___Acme_Docs___0m_v2_graph"),
+    ],
+    ids=["naive", "graph"],
+)
+async def test_collection_name_reaches_the_llm_without_control_chars(entries, expected_tool_name):
+    # Newlines and tabs become spaces, other control characters are dropped, ends are trimmed.
+    dirty_spec = _knowledge_tool_spec(entries, " \tAcme\nDocs\x00\x1b[0m\rv2\x7f\n")
+
+    assert dirty_spec.description == _knowledge_tool_spec(entries, "Acme Docs[0mv2").description
+    # The tool name keeps its own sanitizing; cleaning the description does not touch it.
+    assert dirty_spec.name == expected_tool_name
+
+
+@pytest.mark.parametrize("entries", [[_naive_entry()], [_graph_basic_entry(rag_id=2)]], ids=["naive", "graph"])
+@pytest.mark.parametrize(
+    "name",
+    ["Wissensbasis Ärzte 知识库", "Q&A (2024) - \"FAQ\" l'équipe, v1.2!", "Team docs 📚"],
+    ids=["unicode-letters", "punctuation-and-quotes", "emoji"],
+)
+async def test_a_legitimate_collection_name_reaches_the_llm_unchanged(entries, name):
+    assert f"over '{name}'." in _knowledge_tool_spec(entries, name).description
+
+
 # ---------------------------------------------------------------------------
 # add_knowledge_tools: extra headers reach the search target
 # ---------------------------------------------------------------------------
