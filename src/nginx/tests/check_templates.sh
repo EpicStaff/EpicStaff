@@ -1521,7 +1521,7 @@ for chat_enabled in false true; do for ssl_mode in off on; do
     expect_forwarded_proto_locations "PLUGINS_ENABLED=false $flags: every location that proxies the client's headers sends X-Forwarded-Proto \$forwarded_proto" 12
     leaked=""
     for text in plugin_identifier /srv/plugin-spa /api/admin/plugins/packages/ \
-      /_epicstaff/plugin-upload-permission auth_request \
+      /api/admin/plugin-store/install/ /_epicstaff/plugin-upload-permission auth_request \
       /api/plugin-gateway/ /api/plugin-nodes/ plugins-fullchain.pem frame-ancestors\ \'self\'\ http \
       /_plugin_gateway_check X-Plugin-Gateway-Secret "listen 8081" "$gateway_secret" \
       '$http_x_epicstaff_on_behalf_of' \
@@ -1565,6 +1565,7 @@ for chat_enabled in false true; do for ssl_mode in off on; do
       "proxy_pass_request_body off;" \
       "location = /api/admin/plugins/packages/upload-permission/ {" \
       "client_max_body_size 301m;" \
+      "location = /api/admin/plugin-store/install/ {" \
       "location ^~ /api/plugin-gateway/ {" \
       "location = /.well-known/epicstaff/instance {" \
       "proxy_pass http://backend_server/api/plugin-gateway/instance/;" \
@@ -1667,8 +1668,8 @@ for chat_enabled in false true; do for ssl_mode in off on; do
       "proxy_set_header X-Plugin-Network-Secret \"$gateway_secret\";" \
       'if ($plugin_network_caller = 0) {'
     expect_internal_headers "PLUGINS_ENABLED=true $flags: only the internal listener's /api/ sets the network secret (from the environment) and the on-behalf-of header, and no development listener header" false
-    expect_django_headers_blanked "PLUGINS_ENABLED=true $flags: no caller of a public server can send Django the internal listener's headers" 8
-    expect_forwarded_proto_locations "PLUGINS_ENABLED=true $flags: every location that proxies the client's headers sends X-Forwarded-Proto \$forwarded_proto" 15
+    expect_django_headers_blanked "PLUGINS_ENABLED=true $flags: no caller of a public server can send Django the internal listener's headers" 9
+    expect_forwarded_proto_locations "PLUGINS_ENABLED=true $flags: every location that proxies the client's headers sends X-Forwarded-Proto \$forwarded_proto" 16
     leaked=""
     for text in /_plugin_development_page_check @plugin_development plugin_spa_upstream \
       plugin_spa_host /api/plugin-gateway/development-spa/ "listen 8082" \
@@ -1686,6 +1687,9 @@ for chat_enabled in false true; do for ssl_mode in off on; do
     # a limit of their own would turn a larger request into a 500.
     expect_location_directive "PLUGINS_ENABLED=true $flags: the upload permission check applies no body limit" \
       "= /_epicstaff/plugin-upload-permission" "client_max_body_size 0"
+    # Django downloads the package within the install request, for up to 240 seconds.
+    expect_location_directive "PLUGINS_ENABLED=true $flags: nginx waits 300 seconds for an install from the Store" \
+      "= /api/admin/plugin-store/install/" "proxy_read_timeout 300s"
     expect_location_directive "PLUGINS_ENABLED=true $flags: the gateway check applies no body limit" \
       "= /_plugin_gateway_check" "client_max_body_size 0"
   fi
@@ -1744,8 +1748,8 @@ for chat_enabled in false true; do for ssl_mode in off on; do
     expect_plugin_hosts_cookie_free "PLUGINS_ENABLED=true $flags: the plugin hosts' proxied locations (the platform config, the host proof, /api/ and the development server's page) pass no cookie either way, no Clear-Site-Data and no X-Frame-Options" 4
     expect_gateway_denies_marked "PLUGINS_ENABLED=true $flags: the gateway marks its own refusals, and never the development server's page"
     expect_internal_headers "PLUGINS_ENABLED=true $flags: both listeners' /api/ set the network secret (from the environment) and the on-behalf-of header, and only the development listener says it is" true
-    expect_django_headers_blanked "PLUGINS_ENABLED=true $flags: no caller of a public server can send Django the listeners' headers" 8
-    expect_forwarded_proto_locations "PLUGINS_ENABLED=true $flags: every location that proxies the client's headers sends X-Forwarded-Proto \$forwarded_proto" 16
+    expect_django_headers_blanked "PLUGINS_ENABLED=true $flags: no caller of a public server can send Django the listeners' headers" 9
+    expect_forwarded_proto_locations "PLUGINS_ENABLED=true $flags: every location that proxies the client's headers sends X-Forwarded-Proto \$forwarded_proto" 17
     # Counted in the flattened configuration: one snippet, included in both SPA locations.
     page_checks=$(flatten_configuration "$work_dir/out" \
       | awk -F '\t' '$3 == "auth_request /_plugin_development_page_check" { count++ } END { print count + 0 }')

@@ -1,8 +1,11 @@
 # Enable the plugin platform
 
-Plugins add pages to EpicStaff. A SuperAdmin uploads a plugin package, reviews it (the review
-lists the package's warnings, [Review warnings](../reference/manifest.md#review-warnings)), approves
-it and grants it to organizations; members of those organizations then find the plugin in the Apps list.
+Plugins add pages to EpicStaff. A SuperAdmin uploads a plugin package, or installs one from a
+market source, reviews it (the review lists the package's warnings,
+[Review warnings](../reference/manifest.md#review-warnings)), approves it and grants it to
+organizations, whose admins can also add it from the Store
+([Add plugins to an organization](organization-plugins.md)); members of those organizations then
+find the plugin in the Apps list.
 Each plugin is served from its own host name, built from `PLUGINS_HOST_TEMPLATE` and the plugin's
 identifier (with the template `{id}-app.example.com`, the plugin `weather` is at
 `weather-app.example.com`), and shown inside EpicStaff in a frame. This page is what an operator
@@ -206,6 +209,9 @@ without one. `make env-update` adds the ones your file lacks, with their default
 | `PLUGINS_TRUSTED_SIGNING_KEYS` | `none` | The publishers you trust, comma-separated `<name>:<minisign public key>`. Packages signed by one of these keys are shown as Trusted; see [trust and signing](../explanation/trust-and-signing.md). |
 | `PLUGINS_MAX_PACKAGE_MB` | `300` | The largest package an upload may carry, in MiB (1 MiB = 1,048,576 bytes). Django applies it to the package; nginx accepts a request body one MiB larger, for the multipart framing. Before nginx reads any of an upload, it asks Django (without the body) whether the caller is a logged-in SuperAdmin, and refuses everyone else with 401 or 403, so nobody else can make EpicStaff store a large body. A proxy in front of EpicStaff must allow that size too. |
 | `PLUGINS_GRACE_PERIOD_DAYS` | `30` | Days a suspended or uninstalled plugin keeps its data before it is deleted. Resuming or reinstalling within this time restores everything. A whole number from 1 to 3650; EpicStaff refuses to start with plugins on otherwise (`plugins.E011`). Each suspension records its deadline when it happens, so a changed value applies only to later suspensions: set it before the first suspension. A suspended plugin's process keeps running, for the other organizations it is granted to; suspending stops it only in the one organization (see [Suspending a plugin in an organization](#suspending-a-plugin-in-an-organization)). |
+| `PLUGINS_MARKET_SYNC_INTERVAL_MINUTES` | `60` | Minutes between two syncs of each [market source](add-a-market-source.md#sync), counted from the end of the last one. A whole number from 5 to 1440; EpicStaff refuses to start with plugins on otherwise (`plugins.E015`). The `manager` service starts the syncs that are due, checking every 5 minutes. |
+| `PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED` | `false` | `true` lets a SuperAdmin mark a market source as on the internal network, so it may be at an address inside `PLUGINS_MARKET_INTERNAL_NETWORKS` and carry its own CA certificates; never at Django's own container networks, loopback or link-local. See [A market on your internal network](add-a-market-source.md#a-market-on-your-internal-network). |
+| `PLUGINS_MARKET_INTERNAL_NETWORKS` | `none` | Comma-separated CIDRs, such as `192.168.110.80/32`, every address of an internal-network market must fall inside. Required while `PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED` is true, `none` otherwise; EpicStaff refuses to start with plugins on when it is missing, set without the switch, or has a network covering loopback, link-local or every address (`plugins.E016`). |
 | `PLUGINS_STORAGE_BUCKET` | `epicstaff-plugins` | The bucket in EpicStaff's storage that keeps uploaded packages. Created on the first upload. |
 | `PLUGINS_GATEWAY_SECRET` | `none` | A random value of at least 32 characters, made of letters, digits and `. _ ~ + / = -`: `openssl rand -hex 32`. nginx sends it with every gateway check and with every request that comes through its internal API listener. Django answers a check without it with 404, and accepts a plugin's service-account key or the node's key only on a request that carries it. Required with plugins on. |
 | `DJANGO_FRONTEND_BASE_URL` | already set | The exact origin people open EpicStaff at, such as `https://epicstaff.example.com`: scheme, host and port only, no path (a trailing `/` is allowed). Only this origin may frame a plugin page, so any other value (the development default `http://localhost:4200`, a different port) leaves every plugin page blank. It is also the issuer of the signed context plugin backends verify. |
@@ -310,8 +316,10 @@ Wrong values stop a container with a message instead of serving a broken plugin 
 | `plugins.E012` | `PLUGINS_DEV_MODE` is true on a deployment that is not on your own machine: `DJANGO_DEBUG` is not true, the parent of `PLUGINS_HOST_TEMPLATE` does not end in `.localhost`, the host of `DJANGO_FRONTEND_BASE_URL` is neither `localhost` nor a `.localhost` name, or, when Django runs under compose, `PLUGINS_DEV_LOOPBACK_ONLY` is not true, which only `docker-compose.plugins-dev.yaml` sets. Compose sets `RUN_IN_DOCKER` for every service; a `manage.py` run on the host is not checked for the marker. The problem text for it begins "PLUGINS_DEV_LOOPBACK_ONLY is not true in this container, so …". The message names each condition that fails (see [Plugin development mode](#plugin-development-mode)). |
 | `plugins.E013` | `PLUGINS_DEV_MODE` is true and `PLUGINS_DEV_API_PORT` is not a whole number from 1024 to 65535. |
 | `plugins.E014` | EpicStaff and the plugin hosts are not on the same site, as when EpicStaff is at `staff.example.io` while the template still says `{id}-app.example.com`, or at `epicstaff.localhost` with `{id}.plugins.localhost`. With EpicStaff at plain `localhost` it always fails, since no plugin host can share that site: use `epicstaff.localhost`. (A one-label parent such as `{id}-app.localhost` is refused by `plugins.E002` first.) Sign-in inside EpicStaff's frame needs the same site (see [Before you start](#before-you-start)). The check looks for a shared domain of two or more labels; it does not know public suffixes such as `co.uk`, so `epicstaff.example.co.uk` with `{id}-app.other.co.uk` passes it and still fails in the browser. |
+| `plugins.E015` | `PLUGINS_MARKET_SYNC_INTERVAL_MINUTES` is not a whole number from 5 to 1440. |
+| `plugins.E016` | `PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED` is true and `PLUGINS_MARKET_INTERNAL_NETWORKS` lists no network; the list is set while the switch is false; or an entry is not a CIDR with its host bits zero, or covers loopback, link-local, unspecified or every address. |
 
-`plugins.W001` is a warning and stops nothing: plugin development mode is on, where it is allowed.
+`plugins.W001` and `plugins.W002` are warnings and stop nothing: plugin development mode is on, where it is allowed (W001); a network of `PLUGINS_MARKET_INTERNAL_NETWORKS` overlaps Django's own container network, whose addresses stay refused for every market (W002).
 
 **epicstaff-nginx** exits with an `ERROR:` line when `PLUGINS_ENABLED` is not a boolean, and, with
 plugins on, when `PLUGINS_HOST_TEMPLATE` breaks a rule of
@@ -707,14 +715,17 @@ for it is in [Call the internet from your backend](../how-to/outbound-hosts.md).
 
 ## Service accounts
 
-A plugin with a backend gets a service account in each organization a SuperAdmin grants it to.
+A plugin with a backend gets a service account in each organization it is added to, by a
+SuperAdmin or by the organization's admins from the Store.
 The backend uses it to call EpicStaff's API: to create the flows, files, secrets or LLM
 configurations its features need, to run flows, and to look up the people who use it.
 
 - **It can do only what the package declares.** The manifest lists the access the plugin needs
   (for example `flows: read, create, use`), with a reason for each; the SuperAdmin approves that
   list with the package, and the service account gets exactly that in each organization, never
-  more, whatever the roles there. It never gets the administration of EpicStaff: organizations,
+  more, whatever the roles there. An organization's admin can add a plugin only when their own
+  role holds everything it declares ([The access
+  ceiling](organization-plugins.md#the-access-ceiling)). It never gets the administration of EpicStaff: organizations,
   members, roles, API keys, the audit log and chats cannot be declared, and person-only features
   (the flow assistant, notification mail, saved audit filters) refuse it.
 - **On behalf of a person.** When the backend acts for someone using the plugin, it names them.
@@ -768,8 +779,10 @@ finish what an earlier attempt began without doing it twice.
 ## Suspending a plugin in an organization
 
 A SuperAdmin can suspend a plugin's grant in one organization, and resume it, in the plugin's Grants table
-(see [the lifecycle](../explanation/lifecycle.md) for what each does to the organization). For
-the operator:
+(see [the lifecycle](../explanation/lifecycle.md) for what each does to the organization). The
+organization's admins can do the same from the Store, where it is called removing and adding back,
+but cannot resume a suspension a SuperAdmin made
+([Add plugins to an organization](organization-plugins.md#remove-a-plugin)). For the operator:
 
 - **The plugin's process keeps running.** Suspension is per organization: the node removes only that
   organization from the plugin's runtime file, within seconds, and the plugin's backend keeps serving
@@ -787,10 +800,12 @@ the operator:
 
 A SuperAdmin starts each upgrade. Uploading a newer version of an installed plugin only puts it up
 for review: the review shows what the new version may do that the installed one may not (new
-access, which the SuperAdmin approves explicitly), its database migrations, and how big the
-database's backup will be. Like the review of a first install, it warns `host_not_served_here`
-when the plugin's host fails [the host check](#the-host-check), and the upgrade cannot be approved
-until it passes. "Upgrade to <version>" then runs it:
+access, which the SuperAdmin approves explicitly), its database migrations, how big the
+database's backup will be, and what it changes in EpicStaff's own pages: the app menu, the name,
+description and publisher, the icons and the texts of its permissions, settings, access and
+hosts. Like the review of a first install, it warns `host_not_served_here` when the plugin's host
+fails [the host check](#the-host-check), and the upgrade cannot be approved until it passes.
+"Upgrade to <version>" then runs it:
 
 1. **Preparing.** The plugin keeps running while the node downloads, checks and builds the new
    version next to the installed one. Most failures happen here (a package without wheels for the
@@ -811,7 +826,8 @@ free space above its floor (see [Disk](#disk)). The backups are on that volume (
 ### When an upgrade fails
 
 The plugin's page shows where the upgrade stopped and the error. EpicStaff never rolls back by
-itself.
+itself, except that it cancels a failed upgrade it started by itself from a market source that
+updates automatically ([Update policy](add-a-market-source.md#update-policy)).
 
 | Failed while | Options |
 |---|---|
@@ -1046,7 +1062,7 @@ memory, the last error and, for a failed plugin, the end of its log.
 | You see | Cause and fix |
 |---|---|
 | The plugin stays `provisioning`, the node is not online | The node is not running or cannot authenticate: `docker compose ps es_plugins`, `docker compose logs es_plugins`. `PLUGINS_NODE_KEY` must be the same for django_app and es_plugins; recreate django_app after changing it. |
-| `<project> <version> has no wheel for this node (its wheels are built for …)` | The package has no wheel of that project for this host's architecture. The publisher packs again for it (`epicstaff-plugin pack --download-wheels`, which by default packs for both `x86_64` and `aarch64`). |
+| `<project> <version> has no wheel for this node (its wheels are built for …)` | The package has no wheel of that project for this host's architecture. The publisher packs again for it (`epicstaff-store pack --download-wheels`, which by default packs for both `x86_64` and `aarch64`). |
 | `failed` after repeated restarts | The backend kept stopping: it was restarted ten times in a row without once staying healthy for a minute in between (the node waits 1 s before the first restart, doubling up to 5 minutes, so this takes at least 13.5 minutes). Read the log on the Runtime tab, fix the cause (often a setting), then press Restart. |
 | `it listened on TCP port … of its own; …` | The backend opened a server socket of its own. A plugin serves only on the socket the node hands it, so the node stopped it. The publisher must fix the backend; then press Restart. |
 | `it held a TCP connection on the node's port …, which is not its own; …` | The backend accepted a connection from another plugin's listening socket, which that plugin passed to it. The node stopped it; review both plugins before you press Restart. |

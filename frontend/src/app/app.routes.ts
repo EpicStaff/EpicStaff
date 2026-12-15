@@ -435,6 +435,27 @@ export const routes: Routes = [
                             ),
                     },
                     {
+                        // The plugins the market sources list: anyone in an organization browses, a SuperAdmin installs.
+                        path: 'plugin-store',
+                        canActivate: [pluginsEnabledGuard],
+                        children: [
+                            {
+                                path: '',
+                                loadComponent: () =>
+                                    import('./features/plugins/pages/plugin-store-page/plugin-store-page.component').then(
+                                        (m) => m.PluginStorePageComponent
+                                    ),
+                            },
+                            {
+                                path: ':sourceId/:identifier',
+                                loadComponent: () =>
+                                    import('./features/plugins/pages/plugin-store-plugin-page/plugin-store-plugin-page.component').then(
+                                        (m) => m.PluginStorePluginPageComponent
+                                    ),
+                            },
+                        ],
+                    },
+                    {
                         path: 'workspace',
                         loadComponent: () =>
                             import('./features/role-base-access/pages/overview-page/overview.component').then(
@@ -518,6 +539,27 @@ export const routes: Routes = [
                                         loadComponent: () =>
                                             import('./features/plugins/pages/plugin-admin-detail-page/plugin-admin-detail-page.component').then(
                                                 (m) => m.PluginAdminDetailPageComponent
+                                            ),
+                                    },
+                                ],
+                            },
+                            {
+                                // Not under `plugins/`: there a segment is a plugin identifier.
+                                path: 'plugin-market',
+                                canActivate: [pluginsEnabledGuard, superAdminGuard],
+                                loadComponent: () =>
+                                    import('./features/plugins/pages/plugin-market-page/plugin-market-page.component').then(
+                                        (m) => m.PluginMarketPageComponent
+                                    ),
+                                children: [
+                                    { path: '', redirectTo: 'sources', pathMatch: 'full' },
+                                    // The Store moved out of the administration, for everyone in an organization.
+                                    { path: 'store', redirectTo: '/plugin-store', pathMatch: 'full' },
+                                    {
+                                        path: 'sources',
+                                        loadComponent: () =>
+                                            import('./features/plugins/pages/market-sources-page/market-sources-page.component').then(
+                                                (m) => m.MarketSourcesPageComponent
                                             ),
                                     },
                                 ],

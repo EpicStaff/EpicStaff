@@ -1,0 +1,35 @@
+<div class="token-field">
+    <label
+        class="token-field__label text-body-medium"
+        [for]="inputId()"
+    >
+        {{ label() }}
+    </label>
+    <input
+        #tokenInput
+        class="token-field__input text-body"
+        type="password"
+        autocomplete="off"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        [id]="inputId()"
+        [formControl]="control()"
+        [attr.aria-invalid]="problem() ? 'true' : null"
+        [attr.aria-describedby]="describedBy()"
+    />
+    @if (hint(); as text) {
+        <span
+            class="token-field__hint text-body-small"
+            [id]="hintId()"
+            >{{ text }}</span
+        >
+    }
+    @if (problem(); as text) {
+        <span
+            class="token-field__problem text-body-small"
+            [id]="problemId()"
+            >{{ text }}</span
+        >
+    }
+</div>

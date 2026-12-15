@@ -230,7 +230,7 @@
                 }
             }
 
-            @if (apps().length > 0) {
+            @if (isAppsListLoaded()) {
                 <li
                     class="sidenav-divider full-width-when-expanded"
                     role="separator"
@@ -606,7 +606,7 @@
     </ul>
 </nav>
 
-<!-- The apps from the Apps row: "New" tags while open, and the way to manage them for a SuperAdmin. -->
+<!-- The apps from the Apps row: "New" tags while open, the way to the Plugin store, and to manage them for a SuperAdmin. -->
 <ng-template
     #appsList
     let-variant
@@ -619,6 +619,17 @@
         [newIdentifiers]="newAppTags()"
         (appChosen)="closeLists()"
     >
+        <a
+            class="apps-list-footer-link"
+            [routerLink]="pluginStoreUrl"
+            (click)="onListFooterLinkClick($event)"
+        >
+            <i
+                class="apps-list-footer-font-icon ti ti-building-store"
+                aria-hidden="true"
+            ></i>
+            Browse plugins
+        </a>
         @if (canManageApps()) {
             <a
                 class="apps-list-footer-link"

@@ -1,0 +1,19 @@
+{% autoescape off %}The plugin market "{{ market }}" revoked {% if notices|length == 1 %}the version of a plugin{% else %}the versions of {{ notices|length }} plugins{% endif %} this EpicStaff runs.
+{% for notice in notices %}
+Plugin: {{ notice.name }} ({{ notice.identifier }})
+Installed version: {{ notice.version }}
+Market: {{ market }}
+Reason given by the market: {{ notice.reason }}
+Revoked: {{ notice.revoked_at }}
+Replacement: {{ notice.replacement }}
+{{ notice.link }}
+{% endfor %}
+EpicStaff does not stop a revoked plugin: it keeps running, with the access it was approved,
+until a Superadmin acts. On the plugin's page you can review an update the market offers,
+suspend the plugin in organizations, or uninstall it.
+
+You get this email because you are a Superadmin of this EpicStaff. It is sent once for each
+revocation.
+
+— EpicStaff
+{% endautoescape %}

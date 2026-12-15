@@ -53,6 +53,7 @@ NOT_OWNABLE_MODELS = {
     "tables.AuditFilterPreset": "a person's own saved filter; refused to plugin credentials",
     "tables.FlowFilterPreset": "a person's own saved filter; refused to plugin credentials",
     "tables.ToolFilterPreset": "a person's own saved filter; refused to plugin credentials",
+    "plugins.PluginRequest": "a person's request that the admins add a plugin; the Store accepts only a person's session",
     "ai_models.DefaultModels": "the organization's one settings row, created with the organization",
     "ai_models.OrganizationModelPolicy": "the organization's one model allowlist settings row, not a resource of its own",
     "tables.Label": "a node of a shared label tree: the organization's own labels and flows hang under it, as under a storage folder",

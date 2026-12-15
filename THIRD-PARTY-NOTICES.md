@@ -12,8 +12,8 @@ The EpicStaff project itself is licensed under the terms found in [LICENSE](./LI
 
 <!-- BEGIN GENERATED: frontend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: Tue, 08 Dec 2026 16:53:00 GMT -->
-<!-- commit: fea7db8a0336c17f255c894693a82aa61eaca7ed -->
+<!-- generated: Mon, 14 Dec 2026 15:42:33 GMT -->
+<!-- commit: b925ce109ecf364634d2e143a9d079ee759148f8 -->
 <!-- package-lock.json sha256: ccf53af1031baea2 -->
 
 ## Frontend license summary
@@ -3968,9 +3968,9 @@ The cycle-removal helper in the same component follows [Douglas Crockford's cycl
 
 <!-- BEGIN GENERATED: backend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: 2026-12-11T11:42:18Z UTC -->
-<!-- commit: 27848de3097e94e21a416cd4757c83d12094eac7 -->
-<!-- lock-hashes: agent:4a4b41b07f77bccf, auditor:934690caf51a8e58, chat:12069686ce0d3bf2, crew:c5669110eb1b8080, django_app:f8733b5abe2cd1e6, es_plugins:dbaccc6cdbe28892, foundation:6e6167513da91780, knowledge_new:04c78e90776939ba, manager:513718c9414fe824, plugin_sdk:2f2809aa77721c49, plugins_egress:9a5691273399ac26, realtime:4e9951b1608b53f4, sandbox:b74415d33bd6d42c, sandbox_new:fcff3fa8f80024e5, shared:65c1a59f70ec0dc0, webhook:61f6c555c70983d9 -->
+<!-- generated: 2026-12-15T11:39:55Z UTC -->
+<!-- commit: d6935b0bfc872a7b8e9c520951a001507dfb8555 -->
+<!-- lock-hashes: agent:4a4b41b07f77bccf, auditor:934690caf51a8e58, chat:12069686ce0d3bf2, crew:c5669110eb1b8080, django_app:ba5c1b651dea2ead, es_plugins:75cfd593321ada59, foundation:6e6167513da91780, knowledge_new:04c78e90776939ba, manager:513718c9414fe824, plugin_sdk:f99bd50d32be2716, plugins_egress:9a5691273399ac26, realtime:4e9951b1608b53f4, sandbox:b74415d33bd6d42c, sandbox_new:fcff3fa8f80024e5, shared:65c1a59f70ec0dc0, store_cli:4c3410e4623d32b4, webhook:61f6c555c70983d9 -->
 
 ## Backend (Python)
 

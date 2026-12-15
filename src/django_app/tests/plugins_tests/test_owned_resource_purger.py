@@ -40,7 +40,6 @@ from tables.models import (
     SystemOneConfig,
     WebhookTrigger,
 )
-from realtime.models import RealtimeChannel
 from ai_models.models import (
     DefaultModels,
     EmbeddingConfig,
@@ -51,6 +50,7 @@ from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
+    RealtimeChannel,
 )
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.registry import bin_resources

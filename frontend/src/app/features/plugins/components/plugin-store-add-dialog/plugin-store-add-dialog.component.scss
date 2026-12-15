@@ -1,0 +1,72 @@
+@use '../plugin-dialog' as plugin-dialog;
+@use '../plugin-store-table' as plugin-store-table;
+
+@include plugin-dialog.plugin-dialog(640px);
+
+.add__summary,
+.add__subtitle,
+.add__none,
+.add__roles {
+    margin: 0;
+}
+
+.add__summary,
+.add__none,
+.add__roles {
+    color: var(--color-text-secondary);
+
+    strong {
+        color: var(--color-text-primary);
+    }
+}
+
+.add__subtitle {
+    color: var(--color-text-primary);
+}
+
+.add__warnings {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    padding: var(--space-md) var(--space-lg);
+    border-radius: 8px;
+    background: var(--transparent-orange-8);
+    color: var(--color-warning);
+}
+
+.add__warnings-title {
+    margin: 0;
+}
+
+.add__warnings-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2xs);
+    margin: 0;
+    padding-left: var(--space-lg);
+}
+
+@include plugin-store-table.plugin-store-table(add__table);
+
+.add__table th[scope='row'] {
+    color: var(--color-text-primary);
+    font-weight: var(--text-body-weight);
+}
+
+.add__permission {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2xs);
+}
+
+.add__permission-description {
+    color: var(--color-text-secondary);
+}
+
+.add__link {
+    color: var(--accent-color);
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color-hover);
+    }
+}

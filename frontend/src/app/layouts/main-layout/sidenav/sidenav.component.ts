@@ -43,6 +43,7 @@ import { CREATE_TOOL_TOUR_ANCHORS } from '../../../features/create-tool-tour/cre
 import { AppsListComponent } from '../../../features/plugins/components/apps-list/apps-list.component';
 import { PluginIconComponent } from '../../../features/plugins/components/plugin-icon/plugin-icon.component';
 import { PluginMenuIconComponent } from '../../../features/plugins/components/plugin-menu-icon/plugin-menu-icon.component';
+import { PLUGIN_STORE_URL } from '../../../features/plugins/constants/plugin-store.constants';
 import { AppNavigationService, MANAGE_APPS_URL } from '../../../features/plugins/services/app-navigation.service';
 import { QUICK_START_TOUR_ANCHORS } from '../../../features/quick-start-tour/quick-start-tour-anchors';
 import { visibleRecycleBinTabs } from '../../../features/recycle-bin/utils/visible-recycle-bin-tabs.util';
@@ -172,6 +173,7 @@ export class LeftSidebarComponent {
         return context.kind === 'app' ? context : null;
     });
     protected readonly apps = this.appNavigation.apps;
+    protected readonly isAppsListLoaded = this.appNavigation.isAppsListLoaded;
     protected readonly currentApp = this.appNavigation.currentApp;
     /** An app missing from the list (not granted here, or gone) shows its identifier. */
     protected readonly currentAppName = computed(() => this.currentApp()?.name ?? this.appContext()?.identifier ?? '');
@@ -235,6 +237,7 @@ export class LeftSidebarComponent {
     /** Names the account row when collapsed, and is its tooltip. */
     protected readonly accountTooltip = 'Account';
     protected readonly manageAppsUrl = MANAGE_APPS_URL;
+    protected readonly pluginStoreUrl = PLUGIN_STORE_URL;
     protected readonly popoverPositions = RIGHT_OF_ROW;
 
     private router = inject(Router);

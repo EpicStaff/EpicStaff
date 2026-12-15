@@ -1,0 +1,23 @@
+@use '../plugin-store-table' as plugin-store-table;
+
+:host {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+}
+
+.facts__subtitle,
+.facts__none {
+    margin: 0;
+}
+
+.facts__subtitle {
+    margin-top: var(--space-sm);
+    color: var(--color-text-primary);
+}
+
+.facts__none {
+    color: var(--color-text-secondary);
+}
+
+@include plugin-store-table.plugin-store-table(facts__table);

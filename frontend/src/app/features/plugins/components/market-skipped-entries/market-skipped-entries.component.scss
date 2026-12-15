@@ -1,0 +1,76 @@
+:host {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+// A warning, not an error: the sync worked and the rest of the index is listed.
+.skipped__toggle {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    color: var(--color-warning);
+    text-align: start;
+    cursor: pointer;
+
+    &:hover .skipped__summary {
+        text-decoration: underline;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 2px;
+    }
+}
+
+// The 12px icon sits on the first line of the 12px * 1.3 text.
+.skipped__chevron {
+    margin-top: 2px;
+    transition: transform 0.15s ease;
+
+    &--open {
+        transform: rotate(90deg);
+    }
+}
+
+.skipped__summary {
+    overflow-wrap: anywhere;
+}
+
+// Ids, versions and locations from the market can be long and unbroken: they wrap rather than widen the column.
+.skipped__details {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-left: 16px;
+    color: var(--color-text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.skipped__list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.skipped__label {
+    color: var(--color-text-primary);
+}
+
+.skipped__problems {
+    margin: 0;
+    padding-left: 16px;
+}
+
+.skipped__more {
+    margin: 0;
+}

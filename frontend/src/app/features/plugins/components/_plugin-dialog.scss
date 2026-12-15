@@ -10,6 +10,28 @@
     color: var(--color-status-error);
 }
 
+// A refused request, `.<class>`: its message, then under `.<class>-items` the problems the server listed (a refused
+// package's `errors[]`). The shape every plugin dialog and page shows a refusal in.
+@mixin plugin-refusal($class) {
+    .#{$class} {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 0;
+        padding: 12px 16px;
+        border-radius: 8px;
+        background: var(--color-status-error-subtle);
+        color: var(--color-status-error);
+    }
+
+    .#{$class}-items {
+        margin: 0;
+        padding-left: 16px;
+        color: var(--color-text-primary);
+        overflow-wrap: anywhere;
+    }
+}
+
 // "Type <phrase> to confirm" and its field, under `.<block>__verification`, for the permanent actions.
 @mixin plugin-phrase-confirmation($block) {
     .#{$block}__verification {
@@ -117,20 +139,5 @@
         @include plugin-load-error;
     }
 
-    .dialog__error {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        margin: 0;
-        padding: 12px 16px;
-        border-radius: 8px;
-        background: var(--color-status-error-subtle);
-        color: var(--color-status-error);
-    }
-
-    .dialog__error-items {
-        margin: 0;
-        padding-left: 16px;
-        color: var(--color-text-primary);
-    }
+    @include plugin-refusal(dialog__error);
 }

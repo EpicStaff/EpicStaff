@@ -65,14 +65,28 @@ the untrusted acknowledgement, whatever its predecessor was
 The review also shows, without an approval of its own: a change of trust or signer, whether the
 plugin goes offline, a backend or database it adds, the migrations it will run, hooks added and
 removed, user permissions added, removed or with other defaults, settings added, removed and
-needed, the limits that changed, whether the app menu changes, the backup and the database's size, how many
-organizations go offline, and whether the upgrade can be cancelled.
+needed, the limits that changed, whether the app menu changes, whether the name, description or publisher changes,
+the icons redrawn or new, the texts worded differently, the backup and the database's size, how many organizations go
+offline, and whether the upgrade can be cancelled.
 
 The app menu row reads "The app menu changes." It appears when the label, path, icon file name or `permission` of any
 entry of `spa.navigation` differs from the baseline's, or the order does, and when a version drops its menu. The row
 is information, not new access: it needs no acknowledgement. The package preview of an install and of an upgrade lists
 the menu (icon, label, path, and the permission an entry is shown for) in an "App menu" section, because the labels
-appear in EpicStaff's own sidebar. An icon redrawn under the same file name is not flagged.
+appear in EpicStaff's own sidebar. An icon redrawn under the same file name is not a menu change; it is listed with
+the icons below.
+
+The review also lists what else EpicStaff shows about the plugin in its own pages, when the new version changes it.
+None of these needs an acknowledgement:
+
+| Change | When it is listed |
+|---|---|
+| Name, description, publisher | The manifest's `name` or `description` differs, or the publisher's name or address does |
+| Icons | The plugin's icon, or a menu icon, is new or its image differs. Images are compared by content, so an icon redrawn under the same file name is listed |
+| Texts | A text both versions declare is worded differently: a user permission's `description`, a setting's `label`, `description` or allowed values, or the `reason` of an `access` declaration or an outbound host. A new entry is reviewed as new access, a new permission or a new setting instead |
+
+A market source that updates plugins automatically never installs a version with any of these changes, or a menu
+change, without this review ([Update policy](../operator/add-a-market-source.md#update-policy)).
 
 ## Settings, built-in defaults and custom roles
 
@@ -101,5 +115,8 @@ prepares the new version; then the plugin goes offline, the node backs its datab
 new version's migrations and starts it. Once it runs, each organization is brought to the new
 version by the plugin's upgrade hook, and people use it again. EpicStaff never rolls back by
 itself: a failed upgrade is retried, replaced by a newer version, cancelled, or its backup
-restored. The steps, what people see meanwhile and the SuperAdmin's choices are in [the plugin
+restored. A plugin installed from a market source that updates automatically is the exception:
+a version that asks for nothing new, changes nothing EpicStaff shows about the plugin, and has no
+new migrations and no upgrade hook, is approved by EpicStaff itself, and cancelled by it if it fails ([Update
+policy](../operator/add-a-market-source.md#update-policy)). The steps, what people see meanwhile and the SuperAdmin's choices are in [the plugin
 lifecycle](../explanation/lifecycle.md#upgrades).

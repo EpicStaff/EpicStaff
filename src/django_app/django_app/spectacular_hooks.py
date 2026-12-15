@@ -108,8 +108,11 @@ TAG_MAP = [
     ("api/plugin-public", "Plugins"),
     ("api/plugin-gateway", "Plugins"),
     ("api/plugin-runtime", "Plugins"),
+    ("api/plugin-store", "Plugins"),
     ("api/admin/plugins", "Plugins"),
     ("api/admin/plugin-role-permissions", "Plugins"),
+    ("api/admin/plugin-market-sources", "Plugins"),
+    ("api/admin/plugin-store", "Plugins"),
     ("api/notify", "Notifications"),
     ("api/transfer-jobs", "Transfer Jobs"),
     # System

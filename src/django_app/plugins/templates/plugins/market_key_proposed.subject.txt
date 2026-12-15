@@ -1,0 +1,1 @@
+{% autoescape off %}EpicStaff: the plugin market {{ name }} proposes {% if keys|length == 1 %}a new signing key{% else %}{{ keys|length }} new signing keys{% endif %}{% endautoescape %}

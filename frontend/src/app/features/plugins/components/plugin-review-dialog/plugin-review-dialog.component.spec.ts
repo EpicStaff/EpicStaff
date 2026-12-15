@@ -134,4 +134,35 @@ describe('PluginReviewDialogComponent', () => {
         expect(storage.getPackageReview).toHaveBeenCalledTimes(1);
         expect(dialogRef.close).not.toHaveBeenCalled();
     });
+
+    describe('a beta version', () => {
+        function betaNotice(): string | null {
+            return element.querySelector('.dialog__beta')?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+        }
+
+        it('says it is a beta version when the market listed it as one', () => {
+            open({ review: buildUpgradePackageReview({ version: '0.7.0-beta.1', market_channel: 'beta' }) });
+
+            expect(betaNotice()).toBe(
+                'This is a beta version: a pre-release the market offers for testing, which may change before its ' +
+                    'stable release.'
+            );
+        });
+
+        it.each([
+            ['a stable version from a market', 'stable' as const],
+            ['an upload', null],
+        ])('says nothing of beta for %s', (_case, channel) => {
+            open({ review: buildUpgradePackageReview({ market_channel: channel }) });
+
+            expect(betaNotice()).toBeNull();
+        });
+
+        it('says it of a beta version waiting for review, whose review it loads', () => {
+            storage.getPackageReview.mockReturnValue(of(buildUpgradePackageReview({ market_channel: 'beta' })));
+            open({ packageId: 12 });
+
+            expect(betaNotice()).not.toBeNull();
+        });
+    });
 });

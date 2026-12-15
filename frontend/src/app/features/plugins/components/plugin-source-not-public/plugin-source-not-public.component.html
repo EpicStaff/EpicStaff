@@ -1,0 +1,11 @@
+@if (isPrivate()) {
+    <div class="source-not-public">
+        <app-plugin-badge
+            label="Source not public"
+            tone="warning"
+        />
+        <p class="source-not-public__note text-body-small">
+            This market's review is what you are trusting; the source link can't be checked.
+        </p>
+    </div>
+}

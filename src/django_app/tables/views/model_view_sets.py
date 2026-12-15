@@ -2397,7 +2397,8 @@ class ToolFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
     """Saved tool-list filter presets, private to the author.
 
     Gated on TOOLS:read — presets are a convenience over tool browsing,
-    so every action maps to READ.
+    so every action maps to READ. A person's own: refused to a plugin's service
+    account, which is not a user and so can author none.
     """
 
     # Presets belong to a person: a plugin service account or the system key never reaches them.
@@ -2422,7 +2423,8 @@ class FlowFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
     """Saved flow-list filter presets, private to the author.
 
     Gated on FLOWS:read — presets are a convenience over flow browsing,
-    so every action maps to READ.
+    so every action maps to READ. A person's own: refused to a plugin's service
+    account, which is not a user and so can author none.
     """
 
     # Presets belong to a person: a plugin service account or the system key never reaches them.

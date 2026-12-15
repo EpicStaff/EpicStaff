@@ -83,6 +83,22 @@
                     <code>{{ signer.key_id }}</code>
                 </dd>
             }
+            @if (reviewed.market_source; as source) {
+                <dt>Source</dt>
+                <dd class="review__source">
+                    @if (source.name) {
+                        {{ source.name }} · {{ source.url }}
+                    } @else {
+                        {{ source.url }} (source removed)
+                    }
+                    <app-plugin-source-not-public [visibility]="reviewed.market_source_visibility" />
+                    <app-plugin-build-origin
+                        class="review__build-origin"
+                        [build]="reviewed.market_build_origin"
+                        [declaredSource]="reviewed.market_declared_source"
+                    />
+                </dd>
+            }
         </dl>
     </section>
 

@@ -9,7 +9,7 @@
 #     the address it gives nginx. Docker Desktop has the name built in; on Linux, host-gateway is
 #     the Docker bridge's address on this machine.
 #   - the development API listener on 127.0.0.1:${PLUGINS_DEV_API_PORT} only, where a
-#     development backend (epicstaff-plugin dev) reaches EpicStaff's API with its development keys;
+#     development backend (epicstaff-store dev) reaches EpicStaff's API with its development keys;
 #   - EpicStaff's ports 80 and 443 on 127.0.0.1 only, instead of every interface: a plugin host
 #     with a development target serves this machine's ports, and nobody else may reach them. This
 #     binding is the control; a .localhost name is not one, since any client that reaches a port

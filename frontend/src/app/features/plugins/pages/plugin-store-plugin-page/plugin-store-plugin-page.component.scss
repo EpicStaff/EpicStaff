@@ -1,0 +1,335 @@
+@use '../../../../../styles/header-layout' as header;
+@use '../../components/plugin-dialog' as plugin-dialog;
+@use '../../components/plugin-store-table' as plugin-store-table;
+
+:host {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+
+.plugin-page {
+    @include header.headerLayout();
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background-color: var(--color-background-body);
+
+    // the shared 80px header, so its bottom line meets the one under the sidebar logo
+    .header {
+        @include header.pageHeader();
+    }
+}
+
+.plugin-page__back {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-sm);
+    color: var(--color-text-secondary);
+    text-decoration: none;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--color-text-primary);
+    }
+}
+
+.plugin-page__content {
+    flex: 1;
+    min-height: 0;
+    padding: var(--space-2xl) var(--space-2xl) var(--space-3xl) header.$page-inset-left;
+    overflow-y: auto;
+}
+
+.plugin-page__empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-md);
+    padding: var(--space-4xl) 0;
+    text-align: center;
+}
+
+.plugin-page__empty-title,
+.plugin-page__empty-subtitle {
+    margin: 0;
+}
+
+.plugin-page__empty-title {
+    color: var(--color-text-primary);
+}
+
+.plugin-page__empty-subtitle {
+    color: var(--color-text-secondary);
+}
+
+.plugin-page__error {
+    @include plugin-dialog.plugin-load-error;
+}
+
+.store-plugin {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-lg);
+    max-width: 960px;
+    color: var(--color-text-primary);
+}
+
+.store-plugin__header {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-lg);
+}
+
+.store-plugin__identity {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: var(--space-2xs);
+    min-width: 0;
+}
+
+.store-plugin__name,
+.store-plugin__summary,
+.store-plugin__meta {
+    margin: 0;
+}
+
+.store-plugin__name {
+    overflow-wrap: anywhere;
+}
+
+.store-plugin__version,
+.store-plugin__meta,
+.store-plugin__muted,
+.store-plugin__none {
+    color: var(--color-text-secondary);
+}
+
+.store-plugin__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+}
+
+.store-plugin__identifier {
+    overflow-wrap: anywhere;
+}
+
+.store-plugin__badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    margin-top: var(--space-xs);
+
+    &:empty {
+        display: none;
+    }
+}
+
+.store-plugin__actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--space-xs);
+    flex-shrink: 0;
+    max-width: 280px;
+}
+
+.store-plugin__update {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+}
+
+.store-plugin__beta {
+    color: var(--color-warning);
+}
+
+.store-plugin__status {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-secondary);
+}
+
+.store-plugin__notice {
+    margin: 0;
+    padding: var(--space-md) var(--space-lg);
+    border-radius: 8px;
+
+    &--warning {
+        background: var(--transparent-orange-8);
+        color: var(--color-warning);
+    }
+}
+
+.store-plugin__warnings {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    padding: var(--space-md) var(--space-lg);
+    border-radius: 8px;
+    background: var(--transparent-orange-8);
+    color: var(--color-warning);
+}
+
+.store-plugin__warnings-title {
+    margin: 0;
+}
+
+.store-plugin__warnings-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2xs);
+    margin: 0;
+    padding-left: var(--space-lg);
+}
+
+.store-plugin__section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    padding-top: var(--space-md);
+    border-top: 1px solid var(--color-divider-subtle);
+}
+
+// Screenshots draw their own section only when they have any to show.
+app-market-screenshots.store-plugin__section:empty {
+    display: none;
+}
+
+.store-plugin__section-title,
+.store-plugin__subtitle,
+.store-plugin__none {
+    margin: 0;
+}
+
+.store-plugin__subtitle {
+    margin-top: var(--space-sm);
+    color: var(--color-text-primary);
+}
+
+// The rendered Markdown is not part of this template, so its elements are reached through ::ng-deep, under the
+// container, which keeps the rules on this page.
+.store-plugin__markdown {
+    overflow-wrap: anywhere;
+}
+
+.store-plugin__markdown ::ng-deep {
+    > :first-child {
+        margin-top: 0;
+    }
+
+    > :last-child {
+        margin-bottom: 0;
+    }
+
+    a {
+        color: var(--accent-color);
+
+        &:is(:hover, :focus-visible) {
+            color: var(--accent-color-hover);
+        }
+    }
+
+    pre {
+        padding: var(--space-md);
+        border-radius: 8px;
+        background: var(--color-input-background);
+        overflow-x: auto;
+    }
+
+    table {
+        border-collapse: collapse;
+    }
+
+    th,
+    td {
+        padding: var(--space-2xs) var(--space-sm);
+        border: 1px solid var(--color-divider-subtle);
+    }
+}
+
+@include plugin-store-table.plugin-store-table(store-plugin__table);
+
+.store-plugin__facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: var(--space-xs) var(--space-lg);
+    margin: 0;
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
+
+    dt {
+        color: var(--color-text-secondary);
+    }
+
+    dd {
+        margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
+.store-plugin__digest {
+    word-break: break-all;
+}
+
+.store-plugin__versions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.store-plugin__version-entry {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2xs);
+
+    p {
+        margin: 0;
+    }
+}
+
+.store-plugin__version-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm);
+}
+
+.store-plugin__changelog {
+    summary {
+        width: fit-content;
+        color: var(--accent-color);
+        cursor: pointer;
+    }
+
+    .store-plugin__markdown {
+        margin-top: var(--space-sm);
+    }
+}
+
+.store-plugin__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm) var(--space-lg);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.store-plugin__link {
+    color: var(--accent-color);
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color-hover);
+    }
+}

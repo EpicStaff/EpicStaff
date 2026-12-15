@@ -1,0 +1,22 @@
+@use '../plugin-notice' as plugin-notice;
+
+:host {
+    display: block;
+    min-width: 0;
+    max-width: 960px;
+}
+
+.deprecation {
+    @include plugin-notice.plugin-warning-box;
+    overflow-wrap: anywhere;
+
+    // A table row's marker: one line, no box, the rest in its tooltip.
+    &--compact {
+        padding: 0;
+        border-radius: 0;
+        background: none;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}

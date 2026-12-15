@@ -1,3 +1,4 @@
+import { MarketChannel, MarketUpdatePolicy } from './market.model';
 import { PluginSettingScalar } from './plugin-backend.model';
 
 /** A plugin user permission; shown as View, Create, Edit, Delete, Export, Use. */
@@ -6,6 +7,25 @@ export type PluginAction = 'read' | 'create' | 'update' | 'delete' | 'export' | 
 export type PluginTrust = 'trusted' | 'untrusted';
 
 export type PluginReviewState = 'pending' | 'approved' | 'rejected';
+
+/**
+ * Whether the repository a market built a release from was public, as the Git host said at build time. A `private`
+ * source link can't be checked by the reader: the market's review is what they trust. A field of this type is `null`
+ * when the market does not say (a release built from an address an admin registered).
+ */
+export type PluginSourceVisibility = 'public' | 'private';
+
+/**
+ * Who built a market release, as the market's signed index says: `market`, from source; `developer`, who uploaded a
+ * package they built, which the market checked and reviewed but did not build.
+ */
+export type PluginBuildOrigin = 'market' | 'developer';
+
+/** The repository and commit a developer says they built an uploaded package from. Nobody verified it. */
+export interface PluginDeclaredSource {
+    repository: string;
+    commit: string;
+}
 
 /** `uninstalling`: uninstalled, its data kept until `purge_after`; `purging`: being deleted. A deleted plugin is gone. */
 export type PluginState =
@@ -60,6 +80,16 @@ export interface PluginUserRef {
 export interface PluginOrganizationRef {
     id: number;
     name: string;
+}
+
+/**
+ * The market source a package or plugin came from. `url` is a copy kept when the source is removed; `id` and `name`
+ * are then `null`. The name comes from the market: show it as text, never markup.
+ */
+export interface PluginMarketSourceRef {
+    id: number | null;
+    name: string | null;
+    url: string;
 }
 
 export interface PluginPackageContents {
@@ -179,6 +209,11 @@ export interface PluginUpgradeReview {
     /** The failed upgrade's target this package replaces; the new access is shown against it. */
     replaces_version: string | null;
     trust_change: 'none' | 'became_untrusted' | 'became_trusted' | 'signer_changed';
+    /**
+     * Who builds this version compared with the installed one. `unknown_to_developer`: the developer built this one,
+     * and the installed one was installed before EpicStaff recorded who built it. `none` also when this one does not say.
+     */
+    build_change: 'none' | 'market_to_developer' | 'developer_to_market' | 'unknown_to_developer';
     /** The plugin goes offline while it is upgraded (it has a backend now). */
     maintenance: boolean;
     backend: 'unchanged' | 'added';
@@ -196,6 +231,19 @@ export interface PluginUpgradeReview {
      * redrawn icon under the same file name does not count.
      */
     navigation_changed: boolean;
+    /** The plugin's name differs; the new one is the package's `name`. */
+    name_changed: boolean;
+    /** The plugin's description differs. */
+    description_changed: boolean;
+    /** The publisher's name or address differs. */
+    publisher_changed: boolean;
+    /** Images redrawn or new, compared by content: `icon` for the plugin's icon, an `icons/...` path for a menu icon. */
+    icons_changed: string[];
+    /**
+     * Texts EpicStaff shows that are worded differently, by place: `user_permissions.read.description`,
+     * `settings.units.label`, `access.flows.reason`, `outbound_hosts.<host>.reason` and the like.
+     */
+    texts_changed: string[];
     /** `database_size_bytes` as the node last reported it. */
     backup: { required: boolean; database_name: string | null; database_size_bytes: number | null };
     /** Organizations active now that are offline until their upgrade finishes. */
@@ -227,6 +275,19 @@ export interface PackageReview {
     uploaded_by: PluginUserRef | null;
     approved_at: string | null;
     approved_by: PluginUserRef | null;
+    /** `null` for an uploaded package. */
+    market_source: PluginMarketSourceRef | null;
+    /** The visibility of the repository the market built this version from; `null` for an upload or when not said. */
+    market_source_visibility: PluginSourceVisibility | null;
+    /** Who built this version, as the market says; `null` for an upload or when the market does not say. */
+    market_build_origin: PluginBuildOrigin | null;
+    /** What the developer says they built it from; only with `developer`, and not verified by anyone. */
+    market_declared_source: PluginDeclaredSource | null;
+    /**
+     * The channel the market listed this version on when its install began; `beta` when a SuperAdmin chose a beta
+     * version. `null` for an upload.
+     */
+    market_channel: MarketChannel | null;
     is_upgrade: boolean;
     current_version: string | null;
     contents: PluginPackageContents;
@@ -295,7 +356,10 @@ export interface PluginUpgrade {
     backup_id: number | null;
     /** The latest restore of this upgrade. */
     restore: PluginRestore | null;
+    /** `null` for an upgrade EpicStaff started by itself. */
     started_by: PluginUserRef | null;
+    /** Started by the bound market source's automatic update policy, not by a person. */
+    automatic: boolean;
     started_at: string;
     maintenance_started_at: string | null;
     migrations_started_at: string | null;
@@ -338,6 +402,129 @@ export interface PluginDevelopmentPorts {
     spa_port: number | null;
 }
 
+/**
+ * Why an automatic update was held for review: what the version asks for that the installed one does not.
+ * `user_permission_defaults`: built-in roles get a permission by default they did not have; `signer`: the package is
+ * signed by another key, or its trust changed; `navigation`: any change to the app menu; `publisher`: its name or
+ * address; `icons`: the plugin icon or a menu icon redrawn, or a new menu icon; `texts`: reworded permission
+ * descriptions, setting labels, descriptions or allowed values, or access and host reasons; `build_origin_changed`:
+ * the developer built this version, and the market built the installed one from source or it does not say who did. A code this page does not
+ * know is shown as the server sent it.
+ */
+export type PluginAutomaticUpdateBlocker =
+    | 'access'
+    | 'outbound_hosts'
+    | 'public_paths'
+    | 'user_permissions'
+    | 'user_permission_defaults'
+    | 'settings'
+    | 'database'
+    | 'backend'
+    | 'signer'
+    | 'migrations'
+    | 'upgrade_hook'
+    | 'navigation'
+    | 'name'
+    | 'description'
+    | 'publisher'
+    | 'icons'
+    | 'texts'
+    | 'build_origin_changed';
+
+/**
+ * EpicStaff's automatic attempt at the offered version. `held`: it asks for something new, so it waits for review
+ * (its package was not kept); `failed`: downloading, checking or upgrading failed, and that version is not tried
+ * automatically again.
+ */
+export interface PluginAutomaticUpdateAttempt {
+    outcome: 'held' | 'failed';
+    /** Set when `held`; empty when `failed`. */
+    reasons: PluginAutomaticUpdateBlocker[];
+    /** Why it failed, in the server's words; `null` when held. */
+    message: string | null;
+    attempted_at: string;
+}
+
+/**
+ * A newer release the plugin's bound market source offers: the highest version above the latest approved one, among the
+ * channels the source offers, that it has neither revoked nor deprecated. Another source is never consulted.
+ */
+export interface PluginMarketUpdate {
+    version: string;
+    /** `beta` only from a source that offers beta versions; a beta version is never installed automatically. */
+    channel: MarketChannel;
+    released_at: string;
+    /** The source's index has expired: the update is shown, but installing it is refused until the source syncs. */
+    index_expired: boolean;
+    /** The source's update policy. */
+    policy: MarketUpdatePolicy;
+    /** The automatic attempt at this version; `null` when none was made (always for a `manual` source). */
+    automatic: PluginAutomaticUpdateAttempt | null;
+    /**
+     * A coming sync of the source installs this version by itself, unless the downloaded package turns out to need
+     * review. The server decides with the rule the sync picks plugins by: the policy is `automatic`, the index is
+     * current, the plugin runs with no open upgrade and no package waiting for review, and no automatic update of this
+     * version was held, failed or started before. A sync updates a few plugins at a time, so it may not be the next.
+     */
+    will_install_automatically: boolean;
+    /**
+     * On an `automatic` source whose offered version no automatic update installs (a beta, or a pre-release however it
+     * is labelled): the highest stable release a sync installs instead, with its own automatic facts. `automatic` and
+     * `will_install_automatically` above are then `null` and `false`. `null` on a `manual` source, when the offered
+     * version is a stable release, and when no newer stable release exists.
+     */
+    automatic_stable: PluginMarketStableUpdate | null;
+}
+
+/** The stable release an automatic update installs while the offered version is a beta or a pre-release. */
+export interface PluginMarketStableUpdate {
+    version: string;
+    channel: 'stable';
+    released_at: string;
+    /** The source's index has expired: a sync does not install it until the source syncs. */
+    index_expired: boolean;
+    /** The automatic attempt at this version; `null` when none was made. */
+    automatic: PluginAutomaticUpdateAttempt | null;
+    /** A coming sync installs this version by itself, by the same rule as `PluginMarketUpdate`'s. */
+    will_install_automatically: boolean;
+}
+
+/**
+ * The market revoked the version the plugin runs. EpicStaff never suspends the plugin for it: it warns until a
+ * SuperAdmin acts, the plugin runs another version, or the market withdraws the revocation. Kept after the source is
+ * removed. `reason` and `market_name` come from the market: show them as text, never markup.
+ */
+export interface PluginMarketRevocation {
+    /** The revoked version, the one installed. */
+    version: string;
+    /** At most 200 characters. */
+    reason: string;
+    revoked_at: string;
+    /** The version the market recommends instead; `null` when it names none. */
+    replacement_version: string | null;
+    /** Whether the replacement is newer than the installed version; `null` without a replacement. */
+    replacement_is_newer: boolean | null;
+    /** The source's name when the revocation was found; kept after the source is removed. */
+    market_name: string;
+    /** The source was removed, so the plugin cannot be updated from it. */
+    source_removed: boolean;
+    /** When EpicStaff first saw the revocation. */
+    found_at: string;
+}
+
+/**
+ * The market deprecated the version the plugin runs: it says not to install it any more. Advisory only: the plugin keeps
+ * running and nothing is blocked. Read from the bound source's listing, so it goes once the market withdraws it or the
+ * source is removed. `message` and `market_name` come from the market: show them as text, never markup or a link.
+ */
+export interface PluginMarketDeprecation {
+    /** The deprecated version, the one installed. */
+    version: string;
+    /** At most 200 characters. */
+    message: string;
+    market_name: string;
+}
+
 export interface PluginSummary {
     identifier: string;
     name: string;
@@ -368,6 +555,20 @@ export interface PluginSummary {
     upgrade: { to_version: string; stage: PluginUpgradeStage; failed: boolean } | null;
     /** The stored development target; `null` unless development mode is on and a target is stored. */
     development: PluginDevelopmentPorts | null;
+    /** The source the plugin was installed from, set at its first approval; `null` for an uploaded plugin. */
+    market_source: PluginMarketSourceRef | null;
+    /** `null` for an uploaded plugin, one whose source was removed, or when the source offers nothing newer. */
+    market_update: PluginMarketUpdate | null;
+    /** Set while the market has revoked the version the plugin runs; `null` otherwise. */
+    market_revocation: PluginMarketRevocation | null;
+    /** Set while the market deprecates the version the plugin runs; `null` otherwise. */
+    market_deprecation: PluginMarketDeprecation | null;
+    /**
+     * Whether the bound source still lists the plugin in the Store. `false`: the market unlisted it, and its updates
+     * still arrive from the source. `null` for an uploaded plugin, once its source was removed, and while the source's
+     * index no longer has the plugin at all.
+     */
+    market_listed: boolean | null;
 }
 
 /** Where the plugin node is with removing a plugin being deleted; `not_needed` for a plugin without a placement. */
@@ -435,8 +636,12 @@ export interface PluginUpgradeHook {
 /** What a SuperAdmin can do to a grant. */
 export type PluginGrantAction = 'suspend' | 'resume' | 'retry_install' | 'retry_upgrade' | 'purge';
 
-/** Why a grant is suspended: on its own, or because the whole plugin was uninstalled. */
-export type PluginGrantSuspensionCause = 'grant' | 'uninstall';
+/**
+ * Why a grant is suspended: by a SuperAdmin (`grant`), because the whole plugin was uninstalled (`uninstall`), or
+ * removed by someone acting in the organization from the Store (`organization`). Only a SuperAdmin may resume a
+ * `grant` one.
+ */
+export type PluginGrantSuspensionCause = 'grant' | 'uninstall' | 'organization';
 
 /** What a SuperAdmin can do to a data removal. */
 export type PluginOrgRemovedJobAction = 'retry' | 'skip';

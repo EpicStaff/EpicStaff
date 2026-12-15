@@ -74,6 +74,12 @@ secret uses the new value from its next run.
 ## What administrators see
 
 - The SuperAdmin reviews the declaration, with your reasons, before approving the package.
+- An organization's admin who adds your plugin from the Store sees the declaration too, and can
+  add it only when their own role in the organization holds every action it declares
+  ([The access ceiling](../operator/organization-plugins.md#the-access-ceiling)). The built-in
+  Org Admin holds every action you can declare; a custom role with `organizations.update` that
+  lacks some access you declare cannot add your plugin. The less you declare, the more admins can
+  add it.
 - Org Admins see, under **Settings → Plugin activity**, each plugin acting in their organization
   with its declaration, and every change it made there.
 - Everything the service account creates is recorded as the plugin's.

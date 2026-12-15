@@ -1,0 +1,263 @@
+<div
+    class="dialog"
+    (appEnterSubmit)="checkMarket()"
+    [appEnterSubmitDisabled]="isEnterDisabled()"
+>
+    <div class="dialog__header">
+        <h2
+            class="dialog__title text-h3"
+            [id]="titleId"
+        >
+            Add a market source
+        </h2>
+        <button
+            class="dialog__close"
+            type="button"
+            aria-label="Close"
+            matTooltip="Close"
+            [disabled]="isBusy()"
+            (click)="close()"
+        >
+            <app-svg-icon
+                icon="x"
+                size="18px"
+            />
+        </button>
+    </div>
+
+    <div class="dialog__body">
+        @if (preview(); as market) {
+            <p class="add-source__lead text-body">
+                Check that this is the market you mean before you add it. EpicStaff then trusts only market files signed
+                with this key.
+            </p>
+
+            <dl class="add-source__facts text-body">
+                <dt class="add-source__term">Market</dt>
+                <dd class="add-source__value add-source__name">{{ market.name }}</dd>
+                @if (market.description) {
+                    <dt class="add-source__term">Description</dt>
+                    <dd class="add-source__value add-source__description">{{ market.description }}</dd>
+                }
+                <dt class="add-source__term">Address</dt>
+                <dd class="add-source__value">
+                    <code class="add-source__url">{{ market.url }}</code>
+                </dd>
+                @if (market.homepage) {
+                    <dt class="add-source__term">Homepage</dt>
+                    <dd class="add-source__value">{{ market.homepage }}</dd>
+                }
+                @if (market.contact) {
+                    <dt class="add-source__term">Contact</dt>
+                    <dd class="add-source__value">{{ market.contact }}</dd>
+                }
+                @if (isInternalNetwork()) {
+                    <dt class="add-source__term">Network</dt>
+                    <dd class="add-source__value">Internal network</dd>
+                }
+            </dl>
+
+            <section
+                #fingerprintSection
+                class="add-source__key"
+                tabindex="-1"
+                aria-labelledby="market-source-fingerprint-label"
+            >
+                <span
+                    id="market-source-fingerprint-label"
+                    class="add-source__key-label text-body-medium"
+                >
+                    Signing key fingerprint
+                </span>
+                <code class="add-source__fingerprint text-h4">{{ market.signing_key.fingerprint }}</code>
+                <span class="add-source__key-id text-body-small">
+                    Key id <code>{{ market.signing_key.key_id }}</code>
+                </span>
+                <p class="add-source__explanation text-body">
+                    Compare this fingerprint with the one the market publishes, on its website or from the people who
+                    run it. Add the market only if they match exactly. The key id alone does not identify the key.
+                </p>
+            </section>
+
+            @if (keyNotice(); as notice) {
+                <section
+                    class="add-source__other-keys"
+                    aria-labelledby="market-source-other-keys-title"
+                >
+                    <p
+                        id="market-source-other-keys-title"
+                        class="add-source__other-keys-title text-body-medium"
+                    >
+                        {{ notice.title }}
+                    </p>
+                    <p class="add-source__other-keys-lead text-body">{{ notice.lead }}</p>
+                    <ul class="add-source__other-keys-list">
+                        @for (key of notice.keys; track key.public_key) {
+                            <li class="add-source__other-key text-body-small">
+                                <span
+                                    >Key id <code>{{ key.key_id }}</code></span
+                                >
+                                <code class="add-source__other-key-fingerprint">{{ key.fingerprint }}</code>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+
+            @if (isPrivate()) {
+                <p
+                    id="market-source-private"
+                    class="add-source__private text-body"
+                >
+                    This market is private: only holders of its read token may read it. EpicStaff sends the token with
+                    every request to this market.
+                </p>
+            }
+            @if (isTokenFieldShown()) {
+                <app-market-read-token-field
+                    inputId="market-source-read-token"
+                    label="Read token"
+                    [hint]="tokenHint"
+                    [control]="tokenControl"
+                    [problem]="tokenState().problem"
+                />
+            }
+        } @else {
+            <p class="add-source__lead text-body">
+                Enter the address of the market: the https address of the folder that holds its
+                <code>market.json</code>. Nothing is added until you confirm the market's key.
+            </p>
+            <div class="add-source__field">
+                <label
+                    class="add-source__label text-body-medium"
+                    for="market-source-url"
+                >
+                    Market address
+                </label>
+                <input
+                    #urlInput
+                    id="market-source-url"
+                    class="add-source__input text-body"
+                    cdkFocusInitial
+                    type="url"
+                    inputmode="url"
+                    placeholder="https://market.example.com/"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    autocorrect="off"
+                    spellcheck="false"
+                    [formControl]="urlControl"
+                />
+            </div>
+            @if (isTokenFieldShown()) {
+                <app-market-read-token-field
+                    inputId="market-source-read-token"
+                    label="Read token (private markets)"
+                    [hint]="tokenHint"
+                    [control]="tokenControl"
+                    [problem]="tokenState().problem"
+                />
+            } @else {
+                <button
+                    class="add-source__token-toggle text-body-small"
+                    type="button"
+                    (click)="showTokenField()"
+                >
+                    The market is private? Enter its read token
+                </button>
+            }
+
+            <div class="add-source__network">
+                <label class="add-source__network-toggle text-body-medium">
+                    <app-checkbox
+                        [formControl]="internalNetworkControl"
+                        [ariaDescribedBy]="networkDescribedBy()"
+                    />
+                    <span>This market is on our internal network</span>
+                </label>
+                <p
+                    class="add-source__network-hint text-body-small"
+                    [id]="networkHintId"
+                >
+                    Only for a market inside your company network. The server administrator must allow such markets
+                    first.
+                </p>
+                @if (networkProblem(); as problem) {
+                    <p
+                        class="add-source__network-problem text-body-small"
+                        role="alert"
+                        [id]="networkProblemId"
+                    >
+                        {{ problem }}
+                    </p>
+                }
+                @if (isInternalNetwork()) {
+                    <app-market-ca-certificates-field
+                        inputId="market-source-ca-certificates"
+                        label="CA certificate (PEM), optional"
+                        [control]="certificatesControl"
+                        [problem]="certificatesProblem()"
+                    />
+                }
+            </div>
+        }
+
+        @if (error(); as failure) {
+            <div
+                class="dialog__error text-body"
+                role="alert"
+            >
+                <span>{{ failure.message }}</span>
+                @if (failure.items.length > 0) {
+                    <ul class="dialog__error-items">
+                        @for (item of failure.items; track $index) {
+                            <li>
+                                @if (item.attr) {
+                                    <code>{{ item.attr }}</code
+                                    >:
+                                }
+                                {{ item.detail }}
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="dialog__footer">
+        @if (preview()) {
+            <app-button
+                type="outline-secondary"
+                [disabled]="isBusy()"
+                (click)="back()"
+            >
+                Back
+            </app-button>
+            <app-button
+                type="primary"
+                [disabled]="!canAdd()"
+                [tooltip]="addBlockedReason() ?? undefined"
+                [ariaDescribedby]="isPrivate() ? 'market-source-private' : null"
+                (click)="addSource()"
+            >
+                Add source
+            </app-button>
+        } @else {
+            <app-button
+                type="outline-secondary"
+                [disabled]="isBusy()"
+                (click)="close()"
+            >
+                Cancel
+            </app-button>
+            <app-button
+                type="primary"
+                [disabled]="!canCheck()"
+                (click)="checkMarket()"
+            >
+                Check market
+            </app-button>
+        }
+    </div>
+</div>

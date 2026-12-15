@@ -252,15 +252,15 @@ including by how much the memory cap can be overshot.
 ## A development backend
 
 On a deployment in plugin development mode, which runs only on a developer's own machine, a
-SuperAdmin can point an installed plugin at a backend that `epicstaff-plugin dev` runs from the
+SuperAdmin can point an installed plugin at a backend that `epicstaff-store dev` runs from the
 plugin's source ([Local development](../how-to/local-development.md#develop-the-backend-on-your-machine),
-[`epicstaff-plugin dev`](cli.md#epicstaff-plugin-dev)). EpicStaff's gateway then sends the
+[`epicstaff-store dev`](cli.md#epicstaff-store-dev)). EpicStaff's gateway then sends the
 plugin's backend requests there, with the same checks and the same gateway contexts. What
 differs from the plugin node:
 
 | | On the plugin node | A development backend |
 |---|---|---|
-| Started by | The node: `python -I -m epicstaff_plugin.serve` | You: `epicstaff-plugin dev`, which composes the same app |
+| Started by | The node: `python -I -m epicstaff_plugin.serve` | You: `epicstaff-store dev`, which composes the same app |
 | Listens on | The socket the node hands it on `PORT` | `--host` and `--port`, which it binds itself (`127.0.0.1:8001` by default); EpicStaff reaches it at `host.docker.internal:<port>` |
 | Requests | Every request to the plugin's `/api/` | The same, while the backend port is set on the plugin's Development tab |
 | Hooks | Run here | Still run on the installed version on the node, which keeps running |
@@ -274,5 +274,5 @@ differs from the plugin node:
 
 The development runtime file is a runtime file like the node's, of the same format, holding the
 plugin's secret settings and keys that act for it in every organization it is granted to. Keep
-it outside your plugin's source, readable by you only: `epicstaff-plugin dev` refuses one inside
+it outside your plugin's source, readable by you only: `epicstaff-store dev` refuses one inside
 the source, and `pack`, `validate` and EpicStaff's upload refuse a package that holds one.

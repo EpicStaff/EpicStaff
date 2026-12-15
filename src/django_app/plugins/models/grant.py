@@ -96,11 +96,12 @@ class PluginGrantQuerySet(models.QuerySet):
 
 
 class PluginGrant(OrgScopedModel):
-    """A plugin given to one organization by a SuperAdmin.
+    """A plugin given to one organization, by a SuperAdmin or by the organization's admin from
+    the Store.
 
-    The only organization-owned plugin row: `org` is NOT NULL in the database, and
-    `created_by` is the SuperAdmin who granted it. Only `active` grants make a plugin
-    usable in the organization.
+    `org` is NOT NULL in the database, and `created_by` is the SuperAdmin or the
+    organization's admin who added it. Only `active` grants make a plugin usable in the
+    organization.
     """
 
     plugin = models.ForeignKey(Plugin, on_delete=models.CASCADE, related_name="grants")

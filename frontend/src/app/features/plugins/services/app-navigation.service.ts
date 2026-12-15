@@ -57,6 +57,12 @@ export class AppNavigationService {
     readonly context = computed(() => navigationContextOf(this.url()));
     /** Sorted by name. */
     readonly apps = this.availablePlugins.plugins;
+    /**
+     * The active organization's list has landed, even an empty one: the Apps row shows, so its footer can lead to the
+     * Plugin store (which needs no app to browse). Not while the platform is off, outside an organization, or before
+     * the list is known.
+     */
+    readonly isAppsListLoaded = computed(() => this.availablePlugins.loadedOrgId() !== null);
     /** The app the address shows, when the user may open it here; else `null` (EpicStaff, or an app not in the list). */
     readonly currentApp = computed<AvailablePlugin | null>(() => {
         const context = this.context();

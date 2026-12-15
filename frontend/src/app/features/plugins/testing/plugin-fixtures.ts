@@ -1,12 +1,25 @@
 import { AvailablePlugin, AvailablePluginNavigationItem } from '../models/available-plugin.model';
+import {
+    MarketListedKey,
+    MarketProposedKey,
+    MarketSource,
+    MarketSourcePreview,
+    MarketSourceSync,
+} from '../models/market.model';
 import { OrganizationServiceAccount, PluginActivityEvent } from '../models/plugin-activity.model';
 import {
     PackageReview,
     PluginAccessGrowth,
+    PluginAutomaticUpdateAttempt,
     PluginBackup,
     PluginBackupList,
     PluginDetail,
     PluginGrant,
+    PluginMarketDeprecation,
+    PluginMarketRevocation,
+    PluginMarketSourceRef,
+    PluginMarketStableUpdate,
+    PluginMarketUpdate,
     PluginOrgRemovedJob,
     PluginPurgeProgress,
     PluginRestore,
@@ -51,6 +64,11 @@ export function buildPackageReview(overrides: Partial<PackageReview> = {}): Pack
         uploaded_by: { id: 1, email: 'admin@example.com' },
         approved_at: null,
         approved_by: null,
+        market_source: null,
+        market_source_visibility: null,
+        market_build_origin: null,
+        market_declared_source: null,
+        market_channel: null,
         is_upgrade: false,
         current_version: null,
         contents: {
@@ -114,6 +132,95 @@ export function buildPluginSummary(overrides: Partial<PluginSummary> = {}): Plug
         needs_attention: false,
         upgrade: null,
         development: null,
+        market_source: null,
+        market_update: null,
+        market_revocation: null,
+        market_deprecation: null,
+        market_listed: null,
+        ...overrides,
+    };
+}
+
+/**
+ * Version 0.2.0 of Weather, released by its bound source on 1 November, the source's index still valid; the source's
+ * updates are manual, so nothing was attempted automatically and no sync installs it by itself.
+ */
+export function buildPluginMarketUpdate(overrides: Partial<PluginMarketUpdate> = {}): PluginMarketUpdate {
+    return {
+        version: '0.2.0',
+        channel: 'stable',
+        released_at: '2026-11-01T09:00:00Z',
+        index_expired: false,
+        policy: 'manual',
+        automatic: null,
+        will_install_automatically: false,
+        automatic_stable: null,
+        ...overrides,
+    };
+}
+
+/**
+ * An automatic source offers the beta Weather 1.1.0-beta.2, which no automatic update installs, and the stable 1.0.1,
+ * which a coming sync installs by itself.
+ */
+export function buildBetaMarketUpdateWithStable(
+    stableOverrides: Partial<PluginMarketStableUpdate> = {}
+): PluginMarketUpdate {
+    return buildPluginMarketUpdate({
+        version: '1.1.0-beta.2',
+        channel: 'beta',
+        policy: 'automatic',
+        automatic_stable: {
+            version: '1.0.1',
+            channel: 'stable',
+            released_at: '2026-11-10T09:00:00Z',
+            index_expired: false,
+            automatic: null,
+            will_install_automatically: true,
+            ...stableOverrides,
+        },
+    });
+}
+
+/** The automatic attempt at the offered version, held for review because it reaches a new outbound host. */
+export function buildAutomaticUpdateAttempt(
+    overrides: Partial<PluginAutomaticUpdateAttempt> = {}
+): PluginAutomaticUpdateAttempt {
+    return {
+        outcome: 'held',
+        reasons: ['outbound_hosts'],
+        message: null,
+        attempted_at: '2026-11-19T09:00:00Z',
+        ...overrides,
+    };
+}
+
+/**
+ * The Acme market revoked the installed Weather 0.1.0 on 18 November, recommending the newer 0.2.0; its source is still
+ * there.
+ */
+export function buildPluginMarketRevocation(overrides: Partial<PluginMarketRevocation> = {}): PluginMarketRevocation {
+    return {
+        version: '0.1.0',
+        reason: 'Sends the forecast API token to a third party.',
+        revoked_at: '2026-11-18T09:00:00Z',
+        replacement_version: '0.2.0',
+        replacement_is_newer: true,
+        market_name: 'Acme market',
+        source_removed: false,
+        found_at: '2026-11-18T09:15:00Z',
+        ...overrides,
+    };
+}
+
+/** The Acme market deprecated the installed Weather 0.1.0, pointing to its successor. */
+export function buildPluginMarketDeprecation(
+    overrides: Partial<PluginMarketDeprecation> = {}
+): PluginMarketDeprecation {
+    return {
+        version: '0.1.0',
+        message: 'Use Weather Pro instead.',
+        market_name: 'Acme market',
         ...overrides,
     };
 }
@@ -569,6 +676,7 @@ export function buildPluginUpgrade(overrides: Partial<PluginUpgrade> = {}): Plug
         backup_id: null,
         restore: null,
         started_by: { id: 1, email: 'sam@example.com' },
+        automatic: false,
         started_at: '2026-10-21T10:00:00Z',
         maintenance_started_at: null,
         migrations_started_at: null,
@@ -677,6 +785,7 @@ export function buildUpgradeReview(overrides: Partial<PluginUpgradeReview> = {})
         from_version: '0.6.0',
         replaces_version: null,
         trust_change: 'none',
+        build_change: 'none',
         maintenance: true,
         backend: 'unchanged',
         database: 'unchanged',
@@ -688,6 +797,11 @@ export function buildUpgradeReview(overrides: Partial<PluginUpgradeReview> = {})
         settings: { added: [], removed: [], needed: [] },
         limits_changed: [],
         navigation_changed: false,
+        name_changed: false,
+        description_changed: false,
+        publisher_changed: false,
+        icons_changed: [],
+        texts_changed: [],
         backup: { required: true, database_name: 'plugin_weather', database_size_bytes: 7_654_321 },
         organizations_going_offline: 2,
         cancellable: true,
@@ -723,4 +837,125 @@ export function buildUpgradeHook(overrides: Partial<PluginUpgradeHook> = {}): Pl
         error: 'Weather answered HTTP 500.',
         ...overrides,
     };
+}
+
+/** The Acme market's key, the one it signs with; `active` outside a rotation. */
+export function buildMarketListedKey(overrides: Partial<MarketListedKey> = {}): MarketListedKey {
+    return {
+        key_id: 'A1B2C3D4E5F60718',
+        public_key: 'RWQBAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIw==',
+        fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
+        status: 'active',
+        ...overrides,
+    };
+}
+
+/** The key the Acme market announced to replace its first one. */
+export const ACME_NEW_KEY: MarketListedKey = buildMarketListedKey({
+    key_id: '0F1E2D3C4B5A6978',
+    public_key: 'RWR4aVpLPC0eD5mZiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiQ==',
+    fingerprint: 'SHA256:Lq3d9Vb0kz7mHn2pQx8Rw1Ty6Uc4Ei5Oa0Sj3Fg7Hk',
+});
+
+/** What the Acme market says about itself, signed by its only key, which is active. */
+export function buildMarketSourcePreview(overrides: Partial<MarketSourcePreview> = {}): MarketSourcePreview {
+    const signer = buildMarketListedKey();
+    return {
+        url: 'https://market.acme.example/',
+        name: 'Acme market',
+        description: 'Plugins reviewed by Acme.',
+        homepage: 'https://acme.example/market',
+        contact: 'market@acme.example',
+        access: 'public',
+        signing_key: { key_id: signer.key_id, public_key: signer.public_key, fingerprint: signer.fingerprint },
+        signing_keys: [signer],
+        ...overrides,
+    };
+}
+
+/** The Acme market mid-rotation: still signed by its first key, now retiring, and listing the new one as active. */
+export function buildRotatingMarketSourcePreview(overrides: Partial<MarketSourcePreview> = {}): MarketSourcePreview {
+    return buildMarketSourcePreview({
+        signing_keys: [buildMarketListedKey({ status: 'retiring' }), ACME_NEW_KEY],
+        ...overrides,
+    });
+}
+
+/**
+ * The new key the Acme market proposed on 19 November (8:00 in the browser's own time zone, so the date shown is the
+ * same in every zone), endorsed by its first key, which the source pins.
+ */
+export function buildMarketProposedKey(overrides: Partial<MarketProposedKey> = {}): MarketProposedKey {
+    return {
+        key_id: ACME_NEW_KEY.key_id,
+        public_key: ACME_NEW_KEY.public_key,
+        fingerprint: ACME_NEW_KEY.fingerprint,
+        proposed_at: new Date(2026, 10, 19, 8, 0).toISOString(),
+        endorsed_by_key_id: 'A1B2C3D4E5F60718',
+        ...overrides,
+    };
+}
+
+/** A sync that has not run yet, and is not queued or running. */
+export function buildMarketSourceSync(overrides: Partial<MarketSourceSync> = {}): MarketSourceSync {
+    return {
+        status: 'never_synced',
+        last_attempt_at: null,
+        last_success_at: null,
+        error_code: null,
+        error_message: null,
+        index_sequence: null,
+        skipped_entry_count: 0,
+        skipped_entries: [],
+        activity: 'idle',
+        next_scheduled_at: null,
+        overdue: false,
+        stale: false,
+        index_expires_at: null,
+        ...overrides,
+    };
+}
+
+/**
+ * The Acme market, public, added and never synced, with no read token and no key proposed; its updates are manual, and
+ * it is on the public internet.
+ */
+export function buildMarketSource(overrides: Partial<MarketSource> = {}): MarketSource {
+    return {
+        id: 4,
+        url: 'https://market.acme.example/',
+        name: 'Acme market',
+        description: 'Plugins reviewed by Acme.',
+        homepage: 'https://acme.example/market',
+        access: 'public',
+        read_token: { configured: false, tail: null, set_at: null },
+        pinned_keys: [
+            {
+                key_id: 'A1B2C3D4E5F60718',
+                fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
+                pinned_at: '2026-11-17T09:00:00Z',
+                market_status: 'active',
+            },
+        ],
+        proposed_keys: [],
+        sync: buildMarketSourceSync(),
+        listing_count: 0,
+        created_at: '2026-11-17T09:00:00Z',
+        created_by: { id: 1, email: 'admin@example.com' },
+        update_policy: 'manual',
+        include_beta: false,
+        internal_network: false,
+        internal_ca_certificates: [],
+        ...overrides,
+    };
+}
+
+/** The Acme market as a package or plugin installed from it names it. */
+export function buildPluginMarketSourceRef(overrides: Partial<PluginMarketSourceRef> = {}): PluginMarketSourceRef {
+    return { id: 4, name: 'Acme market', url: 'https://market.acme.example/', ...overrides };
+}
+
+/** The Acme market after it was removed: only the copy of its address is left. */
+export function buildRemovedMarketSourceRef(): PluginMarketSourceRef {
+    return buildPluginMarketSourceRef({ id: null, name: null });
 }
