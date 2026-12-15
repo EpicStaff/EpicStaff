@@ -1,6 +1,6 @@
 """The deprecated realtime models are dropped from the database.
 
-ai_models 0015 drops the two default-model voice fields; tables 0320, which runs after it,
+ai_models 0015 drops the two default-model voice fields; tables 0321, which runs after it,
 drops the channel's legacy `realtime_agent` column and the eight deprecated models' tables,
 then deletes the generic rows (last edits and plugin ownership) that pointed at their
 content types, and the content types themselves. Live voice configs and channels are not touched.
@@ -12,11 +12,11 @@ from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
 BEFORE = [
-    ("tables", "0319_organization_spend"),
+    ("tables", "0320_scheduletriggernode_missed_run_at"),
     ("ai_models", "0014_llmconfig_cache_prices"),
 ]
 DROP_DEFAULT_VOICE_CONFIGS = ("ai_models", "0015_drop_default_voice_configs")
-AFTER = [("tables", "0320_remove_deprecated_realtime_models")]
+AFTER = [("tables", "0321_remove_deprecated_realtime_models")]
 
 DROPPED_TABLES = {
     "realtime_agent",

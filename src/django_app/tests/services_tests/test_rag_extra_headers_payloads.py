@@ -31,6 +31,7 @@ from tables.services.secrets import secret_resolver, secret_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.sealed_values import open_sealed, open_sealed_headers
 from tests.error_envelope import error_codes
+from tests.knowledge_index import index_graph_rag, index_naive_rag
 
 EMBEDDER_HEADERS = {"X-Emb-Key": "epicstaff_secret(EMB_GATEWAY)", "X-Trace": "t"}
 LLM_HEADERS = {"Authorization": "Bearer epicstaff_secret(LLM_GATEWAY)"}
@@ -80,27 +81,33 @@ def _llm(org, extra_headers=None, provider_name="bedrock"):
     )
 
 
-def _graph_rag(org, collection, embedder_provider="openai", llm_provider="bedrock"):
+def _graph_rag(org, collection, embedder_provider="openai", llm_provider="bedrock", *, indexed=False):
+    """A completed graph RAG; `indexed` gives it the finished index a voice agent searches."""
     base_rag = BaseRagType.objects.create(
         source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
     )
-    return GraphRag.objects.create(
+    graph_rag = GraphRag.objects.create(
         base_rag_type=base_rag,
         embedder=_embedder(org, EMBEDDER_HEADERS, provider_name=embedder_provider),
         llm=_llm(org, LLM_HEADERS, provider_name=llm_provider),
         rag_status=GraphRag.GraphRagStatus.COMPLETED,
     )
+    return index_graph_rag(graph_rag) if indexed else graph_rag
 
 
-def _naive_rag(org, collection, embedder_provider="openai"):
+def _naive_rag(org, collection, embedder_provider="openai", *, indexed=False):
+    """A completed naive RAG; `indexed` gives it the embeddings a voice agent searches."""
     base_rag = BaseRagType.objects.create(
         source_collection=collection, rag_type=BaseRagType.RagType.NAIVE
     )
-    return NaiveRag.objects.create(
+    naive_rag = NaiveRag.objects.create(
         base_rag_type=base_rag,
         embedder=_embedder(org, EMBEDDER_HEADERS, provider_name=embedder_provider),
         rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
     )
+    if indexed:
+        index_naive_rag(naive_rag)
+    return naive_rag
 
 
 @pytest.mark.django_db
@@ -211,7 +218,7 @@ def test_knowledge_node_names_the_argument_each_key_is_sent_as(
 def test_realtime_resolution_names_the_argument_each_key_is_sent_as(
     org, collection, embedder_provider, llm_provider, expected
 ):
-    _graph_rag(org, collection, embedder_provider, llm_provider)
+    _graph_rag(org, collection, embedder_provider, llm_provider, indexed=True)
 
     result = RealtimeSurfaceService(converter_service=ConverterService())._resolve_graph_rag(
         collection.pk, {"graph_basic_search_config": {}}
@@ -230,7 +237,7 @@ def test_realtime_resolution_names_the_argument_each_key_is_sent_as(
 def test_realtime_naive_resolution_names_the_argument_the_embedder_key_is_sent_as(
     org, collection, embedder_provider, expected
 ):
-    _naive_rag(org, collection, embedder_provider)
+    _naive_rag(org, collection, embedder_provider, indexed=True)
 
     result = RealtimeSurfaceService(converter_service=ConverterService())._resolve_naive_rag(
         collection.pk, {"search_limit": 3, "similarity_threshold": 0.2}
@@ -295,7 +302,7 @@ def test_naive_knowledge_node_has_no_llm_headers(org, collection):
 
 @pytest.mark.django_db
 def test_realtime_graph_rag_resolution_carries_headers(org, collection):
-    _graph_rag(org, collection)
+    _graph_rag(org, collection, indexed=True)
 
     result = RealtimeSurfaceService(converter_service=ConverterService())._resolve_graph_rag(
         collection.pk, {"graph_basic_search_config": {}}
@@ -311,7 +318,7 @@ def test_realtime_graph_rag_resolution_carries_headers(org, collection):
 
 @pytest.mark.django_db
 def test_realtime_naive_rag_resolution_carries_embedder_headers_only(org, collection):
-    _naive_rag(org, collection)
+    _naive_rag(org, collection, indexed=True)
 
     result = RealtimeSurfaceService(converter_service=ConverterService())._resolve_naive_rag(
         collection.pk, {"search_limit": 5, "similarity_threshold": 0.5}
@@ -550,7 +557,7 @@ def test_knowledge_node_refuses_a_rag_config_the_model_does_not_accept(org, coll
     ids=["naive", "graph"],
 )
 def test_realtime_rag_resolution_refuses_settings_the_model_does_not_accept(org, collection, build_rag, resolve):
-    _make_settings_stale(build_rag(org, collection))
+    _make_settings_stale(build_rag(org, collection, indexed=True))
 
     with pytest.raises(ConfigNeedsReviewError):
         resolve(RealtimeSurfaceService(converter_service=ConverterService()), collection.pk)

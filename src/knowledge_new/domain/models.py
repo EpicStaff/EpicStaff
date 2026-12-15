@@ -84,7 +84,8 @@ class Rag(Entity):
     `failure` is the failure recorded in this run. `error_message` is the text already
     stored for an earlier one, loaded as is: the domain only clears it. `indexed_at` is
     when a run last finished building an index the RAG can show; a failed or cancelled
-    run keeps the earlier one.
+    run keeps the earlier one, as a graph RAG that has an index rebuilds it in its other
+    slot.
     """
 
     status: IndexStatusEnum

@@ -1,6 +1,6 @@
 """The voice models move from tables to the realtime app without touching a row.
 
-realtime 0001, tables 0321 and the matching storage_credentials / agents migrations change
+realtime 0001, tables 0322 and the matching storage_credentials / agents migrations change
 migration state only: the tables keep their names, so every id and every foreign key stays
 as it is. realtime 0002 relabels the content types in place, so last-edit records and the
 recycle bin's "Deleted by" line, which point at a content type id, still find their rows.
@@ -21,7 +21,7 @@ from tables.services.recycle_bin.authorship import (
 )
 
 BEFORE = [
-    ("tables", "0320_remove_deprecated_realtime_models"),
+    ("tables", "0321_remove_deprecated_realtime_models"),
     ("realtime", None),
 ]
 MOVE_CONTENT_TYPES = ("realtime", "0002_move_content_types_from_tables")

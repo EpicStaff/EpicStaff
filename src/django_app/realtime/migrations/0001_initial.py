@@ -15,7 +15,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ('agents', '0023_agentdefinition_use_default_llm_config'),
         ('rbac', '0018_merge_20261208_1448'),
-        ('tables', '0320_remove_deprecated_realtime_models'),
+        ('tables', '0321_remove_deprecated_realtime_models'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

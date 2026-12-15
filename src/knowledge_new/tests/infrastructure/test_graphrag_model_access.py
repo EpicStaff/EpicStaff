@@ -234,8 +234,14 @@ async def test_graphrag_llm_forwards_call_args_to_litellm_embedding():
             {"temperature": 0.5, "top_p": 0.9, "reasoning_effort": "high"},
             {"reasoning_effort": "high"},
         ),
+        # The config's prompt caching reaches every GraphRAG call.
+        (
+            "anthropic",
+            {"cache_control": {"type": "ephemeral"}, "max_tokens": 2048},
+            {"cache_control": {"type": "ephemeral"}, "max_tokens": 2048},
+        ),
     ],
-    ids=["unset-and-stop", "anthropic-thinking"],
+    ids=["unset-and-stop", "anthropic-thinking", "prompt-caching"],
 )
 def test_completion_call_arguments_are_the_request_s_settings_graphrag_may_send(
     provider, parameters, expected

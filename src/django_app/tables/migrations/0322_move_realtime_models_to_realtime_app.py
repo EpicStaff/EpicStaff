@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ('realtime', '0001_initial'),
         ('storage_credentials', '0003_realtime_agent_chat_to_realtime_app'),
-        ('tables', '0320_remove_deprecated_realtime_models'),
+        ('tables', '0321_remove_deprecated_realtime_models'),
     ]
 
     operations = [

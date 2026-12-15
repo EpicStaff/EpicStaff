@@ -646,7 +646,7 @@ services:
       RUSTFS_ADDRESS: ":${STORAGE_PORT:?}"
       RUSTFS_CONSOLE_ENABLE: "false"
     volumes:
-      - rustfs_data:/data
+      - storage_data:/data
     networks:
       - backend-network
       - sandbox-worker-network
@@ -1226,7 +1226,7 @@ services:
   chatdb:
     mem_limit: 512m
     pids_limit: 512
-    # Same major as crewdb (ankane/pgvector v0.5.1 is Postgres 15); no extensions needed here.
+    # Same PostgreSQL major as crewdb (15); no extensions needed here.
     image: postgres:15@sha256:c961aa287d8698297cb26cdfadfbe9fd2cbaf77e53cfffe9636e8d8a1e4d842c
     container_name: ${INSTANCE_PREFIX?}chatdb
     profiles: ["chat"]
@@ -1586,9 +1586,13 @@ volumes:
   opensearch_data:
     external: true
     name: ${INSTANCE_PREFIX?}opensearch_data
+  # The storage service's files (Storage, knowledge documents, avatars, plugin packages).
+  # crew_pgdata points at them, so they outlive a `down -v` like the database does.
+  storage_data:
+    external: true
+    name: ${INSTANCE_PREFIX?}storage_data
   redis_data: {}
   code_instances: {}
-  rustfs_data: {}
   auditor_data: {}
   chat_pgdata: {}
   plugin_spa: {}

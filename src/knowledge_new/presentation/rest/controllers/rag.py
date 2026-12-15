@@ -1,4 +1,3 @@
-import asyncio
 import os
 import tempfile
 from typing import Annotated, Literal
@@ -128,9 +127,8 @@ class RagController(Controller):
         )
         spend_meter = SpendMeter(redis, org_id=data.org_id, source=SpendSource.KNOWLEDGE_INDEXING)
         orchestrator = build_indexer(strategy, uow, cryptographer, content_reader, spend_meter)
-        task = asyncio.create_task(orchestrator.execute(command))
         key = make_key("rag", strategy, rag_id, "index")
-        task_register.register(key, task)
+        task_register.start(key, orchestrator.execute(command))
 
     @post(
         path="{rag_id:int}/search/",

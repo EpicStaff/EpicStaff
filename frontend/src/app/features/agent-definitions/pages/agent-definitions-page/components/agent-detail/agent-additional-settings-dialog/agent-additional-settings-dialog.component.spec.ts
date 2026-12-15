@@ -27,15 +27,13 @@ const STORED: AgentAdditionalSettingsData = {
     max_rpm: 10,
     max_execution_time: 60,
     max_retry_limit: 2,
-    prompt_caching_enabled: false,
-    promptCachingAvailable: true,
     max_tool_calls: 15,
     tool_timeout: 300,
     max_consecutive_failures: 3,
     schema_max_retries: 2,
 };
 
-describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
+describe('AgentAdditionalSettingsDialogComponent voice', () => {
     let fixture: ComponentFixture<AgentAdditionalSettingsDialogComponent>;
     let closedWith: (AgentAdditionalSettingsResult | undefined)[];
     let http: HttpTestingController;
@@ -43,7 +41,7 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    // The settings lists load over HTTP and stay unanswered: only the form is under test.
+    // The settings lists load over HTTP and stay unanswered unless a test answers them.
     function open(data: AgentAdditionalSettingsData, isRealtimeEnabled = true): HTMLElement {
         closedWith = [];
         TestBed.configureTestingModule({
@@ -68,46 +66,11 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
         return fixture.nativeElement as HTMLElement;
     }
 
-    function openAdvancedTab(host: HTMLElement): void {
-        Array.from(host.querySelectorAll<HTMLElement>('app-tab-button'))
-            .find((tab) => tab.textContent!.trim() === 'Advanced')!
-            .click();
-        fixture.detectChanges();
-    }
-
-    function promptCachingSwitch(host: HTMLElement): HTMLInputElement | null {
-        return host.querySelector<HTMLInputElement>('input[aria-label="Prompt Caching"]');
-    }
-
     function clickSave(host: HTMLElement): void {
         Array.from(host.querySelectorAll<HTMLElement>('app-button'))
             .find((button) => button.textContent!.includes('Save changes'))!
             .click();
     }
-
-    it('lets the user switch prompt caching on and saves it', () => {
-        const host = open(STORED);
-        openAdvancedTab(host);
-        const toggle = promptCachingSwitch(host)!;
-
-        expect(toggle.disabled).toBe(false);
-        expect(toggle.checked).toBe(false);
-        toggle.click();
-        fixture.detectChanges();
-        expect(toggle.checked).toBe(true);
-
-        clickSave(host);
-        expect(closedWith).toHaveLength(1);
-        expect(closedWith[0]!.prompt_caching_enabled).toBe(true);
-    });
-
-    it('keeps a stored setting while the switch is hidden', () => {
-        const host = open({ ...STORED, prompt_caching_enabled: true, promptCachingAvailable: false });
-
-        clickSave(host);
-
-        expect(closedWith[0]!.prompt_caching_enabled).toBe(true);
-    });
 
     it.each([
         {

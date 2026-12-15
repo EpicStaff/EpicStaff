@@ -130,6 +130,8 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
         logger.info("Finished indexing in RAG(id={}, status={})", rag.id, rag.status.value)
 
     async def on_cancel(self, command: RunIndex):
+        if self.state.get("finished"):
+            return
         if (
             document := self.state.get("processing_document")
         ) is not None and document.status == DocumentStatusEnum.PROCESSING:
@@ -145,6 +147,8 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             await self._record_usage(rag.id)
 
     async def on_error(self, command: RunIndex, error: Exception):
+        if self.state.get("finished"):
+            return
         if (
             document := self.state.get("processing_document")
         ) is not None and document.status == DocumentStatusEnum.PROCESSING:
@@ -264,3 +268,6 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
 
             await self.uow.naive_rag_repo.update_rag(rag=rag)
             await self.uow.commit()
+            # The run is finished: a cancel or error from here on (closing the unit of
+            # work) must not relabel the RAG.
+            self.state["finished"] = True

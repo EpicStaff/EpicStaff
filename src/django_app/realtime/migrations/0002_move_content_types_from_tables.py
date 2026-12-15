@@ -42,7 +42,7 @@ def move_content_types_back_to_tables(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [
         ("realtime", "0001_initial"),
-        ("tables", "0321_move_realtime_models_to_realtime_app"),
+        ("tables", "0322_move_realtime_models_to_realtime_app"),
         ("contenttypes", "0002_remove_content_type_name"),
         # The models whose rows a deleted duplicate content type cascades to.
         ("auth", "0012_alter_user_first_name_max_length"),

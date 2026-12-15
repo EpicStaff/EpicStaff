@@ -44,6 +44,7 @@ _PROVIDER_VARIANTS = {
 _VERTEX_AI = "vertex_ai"
 
 _LIMIT_KEYS = ("max_input_tokens", "max_output_tokens")
+_PROMPT_CACHING_PARAMETER = "cache_control"
 
 
 class CatalogSourceError(Exception):
@@ -134,17 +135,29 @@ class LiteLLMAdapter:
 
         A model LiteLLM refuses sampling for (`litellm_refuses_sampling`) takes no
         sampling setting, even where LiteLLM's supported-parameter list still names one.
+        Likewise `cache_control` only for a model LiteLLM's map flags
+        `supports_prompt_caching`: LiteLLM lists it for older Claude models too.
         """
         return _ask(f"list the settings of {model.name}", lambda: self._llm_parameters(model))
 
     def _llm_parameters(self, model: ModelSpec) -> tuple[str, ...]:
+        call_model = litellm_call_model(model.provider, model.name)
+        # A run calls Claude on Bedrock through the Invoke route, whose settings differ
+        # from the default Converse route's (it takes cache_control).
+        route_model = (
+            call_model.removeprefix("bedrock/")
+            if call_model.startswith("bedrock/invoke/")
+            else model.name
+        )
         names = tuple(
             litellm.get_supported_openai_params(
-                model=model.name, custom_llm_provider=model.provider
+                model=route_model, custom_llm_provider=model.provider
             )
             or ()
         )
-        if litellm_refuses_sampling(litellm_call_model(model.provider, model.name)):
+        if litellm_model_capability(call_model, "supports_prompt_caching") is not True:
+            names = tuple(name for name in names if name != _PROMPT_CACHING_PARAMETER)
+        if litellm_refuses_sampling(call_model):
             return tuple(name for name in names if name not in SAMPLING_PARAMETERS)
         return names
 

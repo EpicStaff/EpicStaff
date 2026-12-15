@@ -16,7 +16,7 @@ import {
     unofferedVoiceError,
     voiceAfterProviderSwitch,
 } from '../../../../../utils/realtime-provider.util';
-import { AdvancedTabComponent, ExecutionTabComponent, Tab, TabId, VoiceTabComponent } from './tabs';
+import { ExecutionTabComponent, Tab, TabId, VoiceTabComponent } from './tabs';
 
 export interface AgentAdditionalSettingsData {
     openai_config: number | null;
@@ -27,9 +27,6 @@ export interface AgentAdditionalSettingsData {
     max_rpm: number;
     max_execution_time: number;
     max_retry_limit: number;
-    prompt_caching_enabled: boolean;
-    /** Whether the agent's primary or fallback model takes prompt-cache markers; only then is the Advanced tab shown. */
-    promptCachingAvailable: boolean;
     max_tool_calls: number;
     tool_timeout: number;
     max_consecutive_failures: number;
@@ -45,7 +42,6 @@ export interface AgentAdditionalSettingsResult {
     max_rpm: number;
     max_execution_time: number;
     max_retry_limit: number;
-    prompt_caching_enabled: boolean;
     max_tool_calls: number;
     tool_timeout: number;
     max_consecutive_failures: number;
@@ -60,7 +56,6 @@ export interface AgentAdditionalSettingsResult {
         ButtonComponent,
         TabButtonComponent,
         ExecutionTabComponent,
-        AdvancedTabComponent,
         VoiceTabComponent,
         EnterSubmitDirective,
     ],
@@ -86,13 +81,10 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     readonly voicesMap = signal<RealtimeVoicesMap | null>(null);
     /** The voice catalog could not be loaded, so the voice picker has no voices to offer. */
     readonly voicesError = signal(false);
-    protected readonly promptCachingAvailable = this.data.promptCachingAvailable;
 
     readonly tabs: Tab[] = [
         ...(this.isRealtimeEnabled ? [{ id: TabId.VOICE, label: 'Voice' }] : []),
         { id: TabId.EXECUTION, label: 'Execution' },
-        // Prompt caching is the tab's only setting.
-        ...(this.promptCachingAvailable ? [{ id: TabId.ADVANCED, label: 'Advanced' }] : []),
     ];
 
     readonly activeProvider = signal<RealtimeProvider | null>(this.initialProvider());
@@ -132,7 +124,6 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
             this.data.max_consecutive_failures,
             [Validators.required, Validators.min(1), Validators.max(20)],
         ],
-        prompt_caching_enabled: [this.data.prompt_caching_enabled],
     });
 
     private readonly selectedVoice = toSignal(this.form.controls['voice'].valueChanges, {

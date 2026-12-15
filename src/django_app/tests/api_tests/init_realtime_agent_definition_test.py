@@ -9,6 +9,7 @@ Covers:
 - Place filtering: place=CHAT-only surfaces are excluded; owned surfaces with
   no explicit AgentDefaultSurface row are included (implicit ALL).
 - Graph-rag tie-break: basic search config wins over local when both are set.
+- Knowledge is searched only through a RAG with a usable index, whatever its status.
 - Refusals: another org's definition answers like an unknown id (400); an
   LLM config the model does not accept -> 400, nothing published; a storage tool in an
   org without its storage credential -> 500 org_storage_credential_missing; the voice
@@ -48,6 +49,7 @@ from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tables.services.redis_service import RedisService
 from tests.error_envelope import error_codes, error_text
 from tests.fixtures import *  # noqa: F401,F403
+from tests.knowledge_index import index_graph_rag, index_naive_rag
 
 
 # ---------------------------------------------------------------------------
@@ -109,10 +111,12 @@ def naive_collection(default_org):
 @pytest.fixture
 def completed_naive_rag(naive_collection):
     base_rag_type = BaseRagType.objects.get(source_collection=naive_collection)
-    return NaiveRag.objects.create(
+    naive_rag = NaiveRag.objects.create(
         base_rag_type=base_rag_type,
         rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
     )
+    index_naive_rag(naive_rag)
+    return naive_rag
 
 
 @pytest.fixture
@@ -129,9 +133,11 @@ def graph_collection(default_org):
 @pytest.fixture
 def completed_graph_rag(graph_collection):
     base_rag_type = BaseRagType.objects.get(source_collection=graph_collection)
-    return GraphRag.objects.create(
-        base_rag_type=base_rag_type,
-        rag_status=GraphRag.GraphRagStatus.COMPLETED,
+    return index_graph_rag(
+        GraphRag.objects.create(
+            base_rag_type=base_rag_type,
+            rag_status=GraphRag.GraphRagStatus.COMPLETED,
+        )
     )
 
 
@@ -303,6 +309,69 @@ def test_init_realtime_agent_definition_graph_rag_basic_wins_over_local(
     search_params = payload["rag_search_config"]["search_params"]
     assert search_params["search_method"] == "basic"
     assert search_params["k"] == 15
+
+
+# ---------------------------------------------------------------------------
+# 4b. A voice agent searches a RAG only through a usable index, whatever its status
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("rag_type", "rag_status", "indexed", "is_searched"),
+    [
+        # An outdated, partly failed or failed re-index keeps an index the agent searches.
+        ("naive", "outdated", True, True),
+        ("naive", "partial", True, True),
+        ("naive", "failed", True, True),
+        ("graph", "outdated", True, True),
+        ("graph", "failed", True, True),
+        # Nothing indexed: left out, completed or not.
+        ("naive", "completed", False, False),
+        ("graph", "completed", False, False),
+    ],
+)
+def test_init_realtime_searches_a_collection_only_through_an_indexed_rag(
+    rt_agent_definition,
+    auth_client,
+    redis_client_mock,
+    naive_collection,
+    graph_collection,
+    rag_type,
+    rag_status,
+    indexed,
+    is_searched,
+):
+    collection = naive_collection if rag_type == "naive" else graph_collection
+    base_rag_type = BaseRagType.objects.get(source_collection=collection)
+    if rag_type == "naive":
+        rag = NaiveRag.objects.create(base_rag_type=base_rag_type, rag_status=rag_status)
+        if indexed:
+            index_naive_rag(rag)
+    else:
+        rag = GraphRag.objects.create(base_rag_type=base_rag_type, rag_status=rag_status)
+        if indexed:
+            index_graph_rag(rag)
+    agent_definition = rt_agent_definition.agent_definition
+    surface = Surface.objects.create(org=agent_definition.org, name="voice-index-surface")
+    knowledge = SurfaceKnowledge.objects.create(surface=surface, collection=collection)
+    if rag_type == "naive":
+        SurfaceNaiveSearchConfig.objects.create(surface_knowledge=knowledge)
+    else:
+        SurfaceGraphBasicSearchConfig.objects.create(surface_knowledge=knowledge)
+    AgentDefaultSurface.objects.create(
+        agent_definition=agent_definition, surface=surface, place=SurfacePlace.REALTIME
+    )
+
+    response = auth_client.post(
+        reverse("init-realtime"),
+        data={"agent_definition_id": rt_agent_definition.pk},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.json()
+    payload = _published_payload(redis_client_mock)
+    assert payload["rag_type_id"] == (f"{rag_type}:{rag.pk}" if is_searched else None)
 
 
 # ---------------------------------------------------------------------------

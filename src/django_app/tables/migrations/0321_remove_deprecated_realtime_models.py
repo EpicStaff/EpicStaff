@@ -47,7 +47,7 @@ class Migration(migrations.Migration):
     """
 
     dependencies = [
-        ("tables", "0319_organization_spend"),
+        ("tables", "0320_scheduletriggernode_missed_run_at"),
         ("ai_models", "0015_drop_default_voice_configs"),
         ("contenttypes", "0002_remove_content_type_name"),
         ("rbac", "0005_release_authorship_of_non_members"),
