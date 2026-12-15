@@ -34,11 +34,33 @@ def _client_reading(
 
 
 @pytest.fixture
-def used_secret(default_org, llm_config):
-    secret = secret_service.create(text="sk-live", org=default_org, name="OPENAI_KEY")
+def secret(default_org):
+    return secret_service.create(text="sk-live", org=default_org, name="OPENAI_KEY")
+
+
+@pytest.fixture
+def used_secret(secret, llm_config):
     llm_config.api_key_secret = secret
     llm_config.save(update_fields=["api_key_secret"])
     return secret
+
+
+def _link_by_api_key(*, llm_config, secret):
+    llm_config.api_key_secret = secret
+    llm_config.save(update_fields=["api_key_secret"])
+
+
+def _link_by_header_marker(*, llm_config, secret):
+    llm_config.extra_headers = {"Authorization": f"Bearer epicstaff_secret({secret.name})"}
+    llm_config.save(update_fields=["extra_headers"])
+
+
+# A config may use the secret through its API-key FK or by naming it in a marker; the
+# caller's permissions decide visibility the same way for both.
+LINKS = [
+    pytest.param(_link_by_api_key, id="api-key"),
+    pytest.param(_link_by_header_marker, id="header-marker"),
+]
 
 
 @pytest.fixture
@@ -71,10 +93,20 @@ VISIBILITY = [
 ]
 
 
+@pytest.mark.parametrize("link", LINKS)
 @pytest.mark.parametrize("resource_type, usage_count, usage_detail", VISIBILITY)
 def test_usage_reports_only_what_the_caller_may_read(
-    default_org, django_user_model, used_secret, resource_type, usage_count, usage_detail
+    default_org,
+    django_user_model,
+    secret,
+    llm_config,
+    link,
+    resource_type,
+    usage_count,
+    usage_detail,
 ):
+    link(llm_config=llm_config, secret=secret)
+    used_secret = secret
     client = _client_reading(
         org=default_org,
         django_user_model=django_user_model,

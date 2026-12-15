@@ -17,8 +17,14 @@
 import pytest
 from django.apps import apps
 
+from ai_models.models import EmbeddingConfig, LLMConfig
 from tables.models import PythonCode, Secret
-from tables.services.secrets.usage_sources import USAGE_SOURCES, UsageSource
+from tables.services.secrets.secret_resolver import _MARKER_FIELD_SUFFIXES
+from tables.services.secrets.usage_sources import (
+    MARKER_USAGE_SOURCES,
+    USAGE_SOURCES,
+    UsageSource,
+)
 
 # Nothing here touches the database, but tests/conftest.py has a session-scoped
 # autouse flush_test_db_once fixture whose flush would target the real `crew` dev
@@ -97,3 +103,29 @@ def test_every_secret_referencing_field_is_registered_or_exempt():
         "or add it to EXEMPT with a one-line reason: "
         + ", ".join(sorted(f"{model.__name__}.{field}" for model, field in missing))
     )
+
+
+def test_every_marker_field_is_a_marker_usage_source():
+    """A run resolves `epicstaff_secret(<name>)` markers in every field whose name ends in
+    one of the resolver's suffixes. A field missing from MARKER_USAGE_SOURCES would let a
+    secret it names look unused, so deleting it breaks the config's next run silently."""
+    discovered = {
+        (model, field.name)
+        for model in apps.get_models()
+        for field in model._meta.concrete_fields
+        if field.name.endswith(_MARKER_FIELD_SUFFIXES)
+    }
+    covered = {
+        (source.model, field_name)
+        for source in MARKER_USAGE_SOURCES
+        for field_name in source.marker_fields
+    }
+
+    # A floor: the walk must still see the fields it was written for.
+    assert {
+        (LLMConfig, "extra_headers"),
+        (LLMConfig, "connection"),
+        (EmbeddingConfig, "extra_headers"),
+        (EmbeddingConfig, "connection"),
+    } <= discovered
+    assert discovered == covered
