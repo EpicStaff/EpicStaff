@@ -76,9 +76,7 @@ Returns the current quickstart status: supported providers, the last created qui
   "last_config": {
     "config_name": "quickstart_openai",
     "llm_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "embedding_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "realtime_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "realtime_transcription_config": { "id": 1, "custom_name": "quickstart_openai", ... }
+    "embedding_config": { "id": 1, "custom_name": "quickstart_openai", ... }
   },
   "is_synced": false
 }
@@ -110,9 +108,7 @@ Creates configs for the given provider and API key. Does **not** apply them to t
   "config_name": "quickstart_openai",
   "configs": {
     "llm_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "embedding_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "realtime_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "realtime_transcription_config": { "id": 1, "custom_name": "quickstart_openai", ... }
+    "embedding_config": { "id": 1, "custom_name": "quickstart_openai", ... }
   }
 }
 ```
@@ -160,7 +156,7 @@ It fills these fields:
 | `cdt_llm_config` (Classification Decision Table) | LLMConfig with `quickstart:latest` |
 | `embedding_config` | EmbeddingConfig with `quickstart:latest` |
 
-`voice_llm_config` and `transcription_llm_config` are never changed by apply. Apply writes only the fields it changes, so a default another request saves at the same time is kept.
+Apply writes only the fields it changes, so a default another request saves at the same time is kept.
 
 **Request:**
 
@@ -182,9 +178,7 @@ The body may be omitted (same as `"overwrite": false`). The frontend sends `fals
   "agent_llm_config": 12,
   "flow_assistant_llm_config": 12,
   "cdt_llm_config": 12,
-  "embedding_config": 7,
-  "voice_llm_config": null,
-  "transcription_llm_config": null
+  "embedding_config": 7
 }
 ```
 

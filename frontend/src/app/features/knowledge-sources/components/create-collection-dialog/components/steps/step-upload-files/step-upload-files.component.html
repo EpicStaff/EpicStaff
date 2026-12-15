@@ -97,8 +97,10 @@
     </div>
     <h5 class="dialog__footer">
         Allowed file types:
-        <span class="dialog__footer--types">
-            {{ FILE_TYPES.join(', ') | uppercase }}
-        </span>
+        <span class="dialog__footer--types">{{ FILE_TYPES.join(', ') }}</span
+        >.
+        @if (uploadLimitsHint(); as hint) {
+            {{ hint }}
+        }
     </h5>
 </div>

@@ -28,10 +28,11 @@ from app.repositories.compiler import FilterCompileError, QueryCompiler
 from app.services.matching import expand_and_mark
 from app.services.search_pipeline import SearchPipeline
 from src.shared.models import BaseAuditEvent, SessionAuditEvent, UserAction, UserActionEvent
-from tests._auth import auth
+from tests._auth import DEFAULT_CLAIMS, auth
 from tests._fakes import InMemoryFakeRepository
 
-ORG_ID = 7
+ORG_ID = DEFAULT_CLAIMS["org_id"]
+SCOPE = BaseScopeArgs.from_claims(DEFAULT_CLAIMS)
 NOW = datetime.now(timezone.utc)
 
 
@@ -108,8 +109,7 @@ async def test_expansion_follow_up_queries_use_the_domain_scoping_policy():
         repository,
         {"field": "id", "op": "equals", "value": "evt-start"},
         MatchScope(full_session_history=True, ancestors=False),
-        org_id=ORG_ID,
-        retention_days=0,
+        scope=SCOPE,
         cursor=None,
         size=50,
     )
@@ -133,8 +133,7 @@ async def test_computed_field_resolution_uses_the_domain_scoping_policy():
             ],
         },
         MatchScope(),
-        org_id=ORG_ID,
-        retention_days=0,
+        scope=SCOPE,
         cursor=None,
         size=50,
     )
@@ -159,8 +158,7 @@ async def test_expansion_never_crosses_org_boundary():
         repository,
         {"field": "id", "op": "equals", "value": "node-1"},
         MatchScope(children=True),
-        org_id=ORG_ID,
-        retention_days=0,
+        scope=SCOPE,
         cursor=None,
         size=50,
     )
@@ -418,14 +416,14 @@ def test_dict_field_catalog_lookups_are_case_insensitive():
 
 
 def _compile(catalog, node) -> list[dict]:
-    compiled = QueryCompiler(catalog, ScopingPolicy()).compile(node, org_id=1, retention_days=0)
+    compiled = QueryCompiler(catalog, ScopingPolicy()).compile(node, scope=SCOPE)
     return compiled["bool"]["filter"]
 
 
 def test_compiler_free_text_uses_the_catalogs_fields():
-    (free_text_clause, _org_scope) = _compile(
+    free_text_clause = _compile(
         FLAT_FIELDS, {"field": "__text__", "op": "contains", "value": "log"}
-    )
+    )[0]
 
     assert free_text_clause == {
         "bool": {
@@ -448,10 +446,10 @@ def test_compiler_routes_pattern_ops_to_the_catalogs_wildcard_subfield():
         wildcard_subfields={"message": "message.keyword"},
     )
 
-    (contains_clause, _) = _compile(
+    contains_clause = _compile(
         catalog, {"field": "message", "op": "contains", "value": "boom"}
-    )
-    (empty_clause, _) = _compile(catalog, {"field": "message", "op": "is_empty"})
+    )[0]
+    empty_clause = _compile(catalog, {"field": "message", "op": "is_empty"})[0]
 
     assert contains_clause == {
         "wildcard": {"message.keyword": {"value": "*boom*", "case_insensitive": True}}
@@ -495,7 +493,7 @@ async def test_ancestors_cover_rows_pulled_in_by_rows_before():
         event("evt-b1", "event", 4, "node-b"),
         event("evt-b2", "event", 5, "node-b"),
     ]
-    query_builder = ScopedQueryBuilder(ScopingPolicy(), BaseScopeArgs(ORG_ID, 0))
+    query_builder = ScopedQueryBuilder(ScopingPolicy(), SCOPE)
 
     result = await expand_matches(
         InMemoryFakeRepository(events),
@@ -529,7 +527,7 @@ async def test_session_row_status_comes_from_its_session_end_event(session_end_s
     session_end = _session_event("evt-end", "sess-1", "session_end", session_end_status, 9)
     repository = RecordingRepository(_session_tree() + [session_end])
     matched = [event for event in _session_tree() if event.id == "evt-finish"]
-    query_builder = ScopedQueryBuilder(ScopingPolicy(), BaseScopeArgs(ORG_ID, 0))
+    query_builder = ScopedQueryBuilder(ScopingPolicy(), SCOPE)
 
     result = await expand_and_mark(
         repository, matched, MatchScope(ancestors=True), SessionTreeExpander(), query_builder
@@ -552,7 +550,7 @@ async def test_session_status_takes_the_latest_session_end_event():
             _session_event("evt-end-early", "sess-1", "session_end", "completed", 5),
         ]
     )
-    query_builder = ScopedQueryBuilder(ScopingPolicy(), BaseScopeArgs(ORG_ID, 0))
+    query_builder = ScopedQueryBuilder(ScopingPolicy(), SCOPE)
 
     result = await SessionTreeExpander().expand(repository, [session], MatchScope(), query_builder)
 
@@ -571,7 +569,7 @@ async def test_session_status_is_batched_and_stays_none_without_session_end():
             _session_event("evt-start-2", "sess-2", "session_start", "completed", 1),
         ]
     )
-    query_builder = ScopedQueryBuilder(ScopingPolicy(), BaseScopeArgs(ORG_ID, 0))
+    query_builder = ScopedQueryBuilder(ScopingPolicy(), SCOPE)
 
     result = await SessionTreeExpander().expand(
         repository, [ended, running], MatchScope(), query_builder

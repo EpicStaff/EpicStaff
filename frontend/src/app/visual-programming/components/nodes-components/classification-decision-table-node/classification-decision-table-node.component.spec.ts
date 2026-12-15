@@ -184,8 +184,6 @@ describe('ClassificationDecisionTableNodeComponent missing config warning', () =
                 flow_assistant_llm_config: null,
                 cdt_llm_config: orgDefault,
                 embedding_config: null,
-                voice_llm_config: null,
-                transcription_llm_config: null,
             });
 
             expect(headerWarning({ check: llmPrompt(null) }, llms) !== null).toBe(warns);

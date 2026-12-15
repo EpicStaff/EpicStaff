@@ -216,12 +216,12 @@
         padding: 0;
         vertical-align: middle;
 
-        &:not(.dt__td--invalid):has(.selector__btn--open, .selector__btn:focus-visible) {
-            box-shadow: inset 0 0 0 1px var(--accent-color);
-        }
-
         &--invalid {
             box-shadow: inset 0 0 0 1px var(--color-ks-status-failed, #dc2626);
+        }
+
+        &:has(.dt__cell-input:focus, .selector__btn--open, .selector__btn:focus-visible) {
+            box-shadow: inset 0 0 0 1px var(--accent-color);
         }
 
         &--drag {
@@ -289,10 +289,6 @@
         &::placeholder {
             color: var(--fog-alpha-35);
         }
-    }
-
-    &__cell-input:focus {
-        box-shadow: inset 0 0 0 1px var(--accent-color);
     }
 
     &__cell-select {

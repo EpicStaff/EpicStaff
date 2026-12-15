@@ -122,8 +122,6 @@ QUICKSTART_POST = {
                             "config_name": "openai_config",
                             "llm_config": {},
                             "embedding_config": {},
-                            "realtime_config": {},
-                            "realtime_transcription_config": {},
                         },
                     },
                     response_only=True,
@@ -170,7 +168,7 @@ QUICKSTART_APPLY_POST = {
         "Points the organization's default models at its latest quickstart configuration: "
         "the quickstart LLM config becomes the agent, Flow Assistant and Classification "
         "Decision Table default, and the quickstart embedding "
-        "config the embedding default. Voice and transcription defaults are never changed. "
+        "config the embedding default. "
         "With `overwrite` false (the default) only empty defaults are filled; with `true` "
         "the defaults that are already set are replaced too."
     ),

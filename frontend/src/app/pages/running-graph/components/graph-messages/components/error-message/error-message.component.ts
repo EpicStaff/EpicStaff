@@ -25,7 +25,7 @@ const UNKNOWN_ERROR_TEXT = JSON.stringify({ error: 'Unknown error' }, null, 2);
                 </div>
                 <div class="icon-container">
                     <app-svg-icon
-                        icon="alert-circle"
+                        icon="alert-triangle"
                         size="1rem"
                     />
                 </div>
@@ -144,7 +144,7 @@ const UNKNOWN_ERROR_TEXT = JSON.stringify({ error: 'Unknown error' }, null, 2);
                 border-radius: 8px;
                 padding: var(--message-padding, 0.5rem 1rem);
                 box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-                border-left: 4px solid #ff6b6b;
+                border-left: 4px solid var(--color-error);
             }
 
             .error-header {
@@ -160,7 +160,7 @@ const UNKNOWN_ERROR_TEXT = JSON.stringify({ error: 'Unknown error' }, null, 2);
                 align-items: center;
 
                 app-svg-icon {
-                    color: #ff6b6b;
+                    color: var(--color-error);
                 }
             }
 
@@ -168,7 +168,7 @@ const UNKNOWN_ERROR_TEXT = JSON.stringify({ error: 'Unknown error' }, null, 2);
                 width: 28px;
                 height: 28px;
                 border-radius: 50%;
-                background-color: #ff6b6b;
+                background-color: var(--color-error);
                 display: flex;
                 align-items: center;
                 justify-content: center;
@@ -231,7 +231,7 @@ const UNKNOWN_ERROR_TEXT = JSON.stringify({ error: 'Unknown error' }, null, 2);
 
                 app-svg-icon {
                     margin-right: 8px;
-                    color: #ff6b6b;
+                    color: var(--color-error);
                     margin-left: -3px;
                 }
             }
@@ -266,7 +266,7 @@ const UNKNOWN_ERROR_TEXT = JSON.stringify({ error: 'Unknown error' }, null, 2);
             .toggle-button {
                 background-color: transparent;
                 border: none;
-                color: #ff6b6b;
+                color: var(--color-error);
                 font-size: 0.875rem;
                 cursor: pointer;
                 padding: 0.5rem;

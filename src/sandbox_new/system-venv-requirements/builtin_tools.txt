@@ -210,7 +210,6 @@ certifi==2026.11.20 \
     --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
     --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
     # via
-    #   couchbase
     #   httpcore
     #   httpx
     #   langchain-core
@@ -507,14 +506,6 @@ colorama==0.4.6 ; sys_platform == 'win32' \
     # via
     #   loguru
     #   tqdm
-couchbase==4.7.0 \
-    --hash=sha256:102a15caa29d5b51660450e28942b4a0471b5783d27e005e556b254339b98838 \
-    --hash=sha256:124b551d470aab906072fa2a3133cf1f38b26a035e7ef96e16c9ae9aaec2ca6a \
-    --hash=sha256:174b617f6a32ff20093efa660624cec3933701fd46931faf18e519e87660ed27 \
-    --hash=sha256:413a09e0682ea540b968f063e8cba4325ea79320112bffe8e7eaedae0e81a699 \
-    --hash=sha256:aa78b2e8bc87e9f933ea751901f6b27aeb27bc486d3e71745da12e7edede754e \
-    --hash=sha256:adc012a19e627492c35faa0cb29eaf77d01797e144c69bdbd814663c66cb4a7b \
-    --hash=sha256:e75acab830fc892e247f962bbe31a0cd01f0cb797d7e8c6697520806caa90a60
 courlan==1.5.0 \
     --hash=sha256:68adfdef9eed04240ce081d4fc9faf796db0e820795e9cc545b822aed8d26fc0 \
     --hash=sha256:a5b121409f864e6ddf39a026ebafabf59c64511d11b336ae30ad4034bbd42b77
@@ -820,10 +811,6 @@ fsspec==2026.9.0 \
     --hash=sha256:0f08147951c8cb31d844c3547d631053b127863b60be04cf06e121333ee0e2fe \
     --hash=sha256:8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f
     # via huggingface-hub
-googleapis-common-protos==1.76.0 \
-    --hash=sha256:59e13344a9f3651aa201a03e2bee815a3bf43a4baf1f9ff8a9b62a840ce25fac \
-    --hash=sha256:71db0e44a1d4c2dd024ebad44ca67129cc1e2892e4861df466764749d5ef8642
-    # via couchbase
 grpcio==1.85.4 \
     --hash=sha256:04cd455414321fcbe3c7ca87dd908d53e6d09fc98a265faa9d1c5561f4bed5a3 \
     --hash=sha256:077c1cf5709fa6050b45e3aa58084c199442110c6172dfb42ef8a42104f92183 \
@@ -886,9 +873,7 @@ grpcio==1.85.4 \
     --hash=sha256:fc549152a9816e12d29743753e009516bfbf472f3437413eaeb1f03b939a0de0 \
     --hash=sha256:fdd65fe8df4462a32f9f575ab9642f7f7f2cda157a6a7903d20824ab288c8d1d \
     --hash=sha256:fdef87319acc8cf73b31c0c010139a4c2b68452772cde86e63634a1100eafe20
-    # via
-    #   couchbase
-    #   qdrant-client
+    # via qdrant-client
 h11==0.16.0 \
     --hash=sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
@@ -2037,10 +2022,7 @@ protobuf==7.36.2 \
     --hash=sha256:cbc70b17ee27e28894c7fee8bb04be1abead49e936bc70eb60052531eee2079e \
     --hash=sha256:e11e1f0180583a2af89db6a2ecd9e8dc40aa6d2988ca175bfd0e6d12ea72d74e \
     --hash=sha256:f4fee11ec330d238b34a05c9b675f693c20415d1c5bd7d5320cc2f8a798eb9cf
-    # via
-    #   couchbase
-    #   googleapis-common-protos
-    #   qdrant-client
+    # via qdrant-client
 psycopg==3.3.4 \
     --hash=sha256:b6bbc25ccf05c8fad3b061d9db2ef0909a555171b84b07f29458a447253d679a \
     --hash=sha256:e21207764952cff81b6b8bdacad9a3939f2793367fdac2987b3aac36a651b5bc
@@ -2988,7 +2970,6 @@ typing-extensions==4.16.0 \
     #   aiosignal
     #   anyio
     #   beautifulsoup4
-    #   couchbase
     #   grpcio
     #   httpx2
     #   huggingface-hub

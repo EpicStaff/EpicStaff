@@ -5,6 +5,7 @@ const MB = 1024 * 1024;
 
 const LIMITS: StorageUploadLimits = {
     max_file_size: 500 * MB,
+    max_knowledge_file_size: 100 * MB,
     max_archive_size: 50 * MB,
     free_bytes: 0,
     archive_suffixes: ['.tar', '.tar.gz', '.tgz', '.zip'],

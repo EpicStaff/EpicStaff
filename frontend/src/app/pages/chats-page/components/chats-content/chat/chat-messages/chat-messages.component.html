@@ -1,7 +1,7 @@
 <!-- chat-messages.component.html with expandable tool arguments and JSON viewer -->
 <div class="chat-messages">
     @if (!this.consoleService.isConversationConnected()) {
-        <div class="awaiting-connection">press start speaking to start conversation ...</div>
+        <div class="awaiting-connection">Start speaking or typing to begin the conversation.</div>
     }
 
     @for (group of groupedMessages(); track trackByGroupId($index, group)) {

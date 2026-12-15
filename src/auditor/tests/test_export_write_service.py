@@ -15,6 +15,7 @@ from fakeredis import FakeAsyncRedis
 
 import app.services.search_pipeline as search_pipeline
 from app.core import settings
+from app.domains.base import BaseScopeArgs
 from app.domains.sessions.domain import SESSIONS
 from app.repositories.opensearch_repository import OpenSearchAuditRepository
 from app.domains.sessions.schemas import SessionExportRequest
@@ -63,7 +64,7 @@ def export(job_service, tmp_path):
         await ExportWriteService.run_export(
             JOB_ID,
             SessionExportRequest(format=export_format, **body),
-            DEFAULT_CLAIMS,
+            BaseScopeArgs.from_claims(DEFAULT_CLAIMS),
             SearchPipeline.from_domain(SESSIONS),
             repository or InMemoryFakeRepository(events),
             job_service,

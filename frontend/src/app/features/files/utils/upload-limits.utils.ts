@@ -32,3 +32,11 @@ export function describeUploadLimits(limits: StorageUploadLimits | null): string
     parts.push(`Max archive size: ${formatFileSize(usable.max_archive_size, 'auto')}`);
     return parts.join(' · ');
 }
+
+/** One-line size-cap hint for the knowledge-document upload UI, or null when the limits are unknown.
+ *  Uses max_knowledge_file_size, which the knowledge upload endpoint enforces — not the larger stream cap. */
+export function describeKnowledgeUploadLimit(limits: StorageUploadLimits | null): string | null {
+    const usable = usableUploadLimits(limits);
+    if (!usable) return null;
+    return `Max file size: ${formatFileSize(usable.max_knowledge_file_size, 0)}`;
+}

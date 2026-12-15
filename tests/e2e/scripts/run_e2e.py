@@ -61,6 +61,9 @@ RECOMMENDED_DOCKER_MEMORY_GIGABYTES = 8
 CHECKOUT_IMAGE_TAG = "e2e-checkout"
 # Outside pytest's own exit codes (0-5).
 STACK_START_FAILED = 10
+# Voice (the realtime service) is on in every run, as e2e.env sets it: its profile stays in the list
+# when a flag below replaces COMPOSE_PROFILES.
+REALTIME_PROFILE = "realtime"
 # Optional parts of the stack, each off in e2e.env and turned on for one run by its flag: the
 # compose profile it needs and the settings that switch it on. The shell environment wins over
 # every --env-file, so these override e2e.env.
@@ -258,7 +261,7 @@ def save_logs(environment: dict[str, str]) -> None:
 
 
 def optional_stack_environment(arguments: argparse.Namespace) -> dict[str, str]:
-    """Settings that turn on the optional parts asked for; their profiles are joined, not replaced."""
+    """Settings that turn on the optional parts asked for; their profiles join the realtime one."""
     environment: dict[str, str] = {}
     profiles: list[str] = []
     if arguments.with_audit:
@@ -273,7 +276,7 @@ def optional_stack_environment(arguments: argparse.Namespace) -> dict[str, str]:
     if arguments.with_audio:
         environment.update(AUDIO_ENVIRONMENT)
     if profiles:
-        environment["COMPOSE_PROFILES"] = ",".join(profiles)
+        environment["COMPOSE_PROFILES"] = ",".join([REALTIME_PROFILE, *profiles])
     return environment
 
 

@@ -1,19 +1,19 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { FullEmbeddingConfig, FullLLMConfig, FullRealtimeConfig } from '@shared/services';
+import { FullEmbeddingConfig, FullLLMConfig } from '@shared/services';
 
 import { TooltipOnOverflowDirective } from '../../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
 
 /** A config the model selector offers, of any of the kinds it can pick from. */
-export type ModelSelectorConfig = FullLLMConfig | FullRealtimeConfig | FullEmbeddingConfig;
+export type ModelSelectorConfig = FullLLMConfig | FullEmbeddingConfig;
 
 /**
  * The hint for a config that needs review: a heading line, then one line per reason.
- * Empty when it needs none; realtime configs carry no review state, so they never do.
+ * Empty when it needs none.
  */
 export function getConfigReviewText(config: ModelSelectorConfig): string {
-    if (!('needs_review' in config) || !config.needs_review) return '';
+    if (!config.needs_review) return '';
     return ['Needs review:', ...config.review_reasons].join('\n');
 }
 

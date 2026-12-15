@@ -34,8 +34,7 @@ def build_search_router(domain: AuditDomain) -> APIRouter:
             repository,
             body.resolve_filter_node(),
             getattr(body, "match_scope", None),
-            org_id=claims["org_id"],
-            retention_days=claims["retention_days"],
+            scope=BaseScopeArgs.from_claims(claims),
             cursor=body.cursor,
             size=body.size,
         )
@@ -67,7 +66,7 @@ def build_values_router(domain: AuditDomain) -> APIRouter:
                 status_code=404,
                 detail=f"Field {field!r} has no value list in the {domain.name} audit domain",
             )
-        query = domain.scoping([], BaseScopeArgs(claims["org_id"], claims["retention_days"]))
+        query = domain.scoping([], BaseScopeArgs.from_claims(claims))
         repository = request.app.state.repositories[domain.name]
         values = await repository.distinct_values(query, field, MAX_LISTED_VALUES)
         return FieldValuesResponse(field=field, values=values)

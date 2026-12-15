@@ -12,7 +12,7 @@ are applied; anything else (including sensitive fields like `org_id` or
 
 import pytest
 from src.shared.models import RealtimeAgentChatData
-from tables.services.realtime_service import _apply_config_overrides
+from realtime.services.realtime_service import _apply_config_overrides
 
 
 def _make_chat_data(**overrides) -> RealtimeAgentChatData:

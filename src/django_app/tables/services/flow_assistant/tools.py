@@ -974,7 +974,7 @@ def _resolve_surfaces_tools_and_knowledge(node) -> tuple[list[dict], list[dict]]
     build the actual tool pool for flow execution, sourced from
     node.surface_list + node.inline_surface only. This intentionally does
     NOT fall back to AgentDefinition default surfaces: flow execution never
-    consults those (they apply to chat/realtime places, not flow), so
+    consults those (they apply to chat and voice places, not flow), so
     including them would report tools the node cannot actually call.
 
     Deny-mode tool entries are excluded from the result, matching how the

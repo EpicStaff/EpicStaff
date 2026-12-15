@@ -29,8 +29,6 @@ function defaultModels(cdtDefault: number | null): GetDefaultModelsResponse {
         flow_assistant_llm_config: null,
         cdt_llm_config: cdtDefault,
         embedding_config: null,
-        voice_llm_config: null,
-        transcription_llm_config: null,
     };
 }
 

@@ -1,7 +1,7 @@
 """
-Prompt-cache markers on the wire: the agent's model config goes through the real
+Prompt caching on the wire: the agent's model config goes through the real
 ``LiteLLMClient`` and litellm Router, and only the HTTP transport is replaced, so the
-assertions read the JSON body litellm would send to the provider.
+assertions read the request litellm would send to the provider.
 """
 
 from __future__ import annotations
@@ -62,57 +62,27 @@ ANTHROPIC_RESPONSE = {
     "usage": {"input_tokens": 20, "output_tokens": 5},
 }
 
-OPENAI_RESPONSE = {
-    "id": "chatcmpl-01",
-    "object": "chat.completion",
-    "created": 1,
-    "model": "gpt-4o",
-    "choices": [
-        {
-            "index": 0,
-            "message": {"role": "assistant", "content": "It is noon."},
-            "finish_reason": "stop",
-        }
-    ],
-    "usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25},
-}
-
-RESPONSES_API_RESPONSE = {
-    "id": "resp_01",
-    "object": "response",
-    "created_at": 1,
-    "status": "completed",
-    "model": "gpt-5.6",
-    "output": [
-        {
-            "type": "message",
-            "id": "msg_01",
-            "role": "assistant",
-            "status": "completed",
-            "content": [{"type": "output_text", "text": "It is noon.", "annotations": []}],
-        }
-    ],
-    "usage": {"input_tokens": 20, "output_tokens": 5, "total_tokens": 25},
-    "parallel_tool_calls": True,
-    "tool_choice": "auto",
-    "tools": [],
+# What Bedrock's Converse route answers. Claude on Bedrock must not go there (it takes no
+# cache_control), but answering keeps a wrong route a failed assertion, not a parse error.
+CONVERSE_RESPONSE = {
+    "output": {"message": {"role": "assistant", "content": [{"text": "It is noon."}]}},
+    "stopReason": "end_turn",
+    "usage": {"inputTokens": 20, "outputTokens": 5, "totalTokens": 25},
+    "metrics": {"latencyMs": 1},
 }
 
 
 @pytest.fixture
-def sent_bodies(monkeypatch):
-    """Replace litellm's HTTP transport; collect the JSON body of every request."""
-    bodies: list[dict] = []
+def sent_requests(monkeypatch):
+    """Replace litellm's HTTP transport; collect the URL and JSON body of every request."""
+    requests: list[tuple[str, dict]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
-        bodies.append(json.loads(request.content))
-        if request.url.host == "api.anthropic.com":
-            payload = ANTHROPIC_RESPONSE
-        elif request.url.path.endswith("/responses"):
-            payload = RESPONSES_API_RESPONSE
-        else:
-            payload = OPENAI_RESPONSE
-        return httpx.Response(200, json=payload)
+        requests.append((str(request.url), json.loads(request.content)))
+        if request.url.path.endswith("/converse"):
+            return httpx.Response(200, json=CONVERSE_RESPONSE)
+        # Anthropic's API and Bedrock's Invoke route answer in the Anthropic messages format.
+        return httpx.Response(200, json=ANTHROPIC_RESPONSE)
 
     monkeypatch.setattr(
         AsyncHTTPHandler,
@@ -120,17 +90,21 @@ def sent_bodies(monkeypatch):
         staticmethod(lambda **_: httpx.MockTransport(respond)),
     )
     litellm.in_memory_llm_clients_cache.flush_cache()
-    yield bodies
+    yield requests
     litellm.in_memory_llm_clients_cache.flush_cache()
 
 
-def _model_config(provider: str, model: str, *, prompt_caching_enabled: bool) -> dict:
+def _model_config(provider: str, model: str, *, parameters: dict, connection: dict | None = None) -> dict:
     agent = AgentSpec(
         id=1,
         name="Clerk",
         instructions="Follow the instructions.",
-        llm=LLMData(provider=provider, config=LLMConfigData(model=model, api_key=seal("sk-test"))),
-        prompt_caching_enabled=prompt_caching_enabled,
+        llm=LLMData(
+            provider=provider,
+            config=LLMConfigData(
+                model=model, api_key=seal("sk-test"), parameters=parameters, connection=connection or {}
+            ),
+        ),
     )
     context = AgentContext(
         agent=agent, attachments=[], correlation_id="c", is_cancelled=never_cancelled
@@ -153,59 +127,36 @@ def _count_cache_control(value) -> int:
     return 0
 
 
-def _without_cache_control(value):
-    if isinstance(value, dict):
-        return {key: _without_cache_control(item) for key, item in value.items() if key != "cache_control"}
-    if isinstance(value, list):
-        return [_without_cache_control(item) for item in value]
-    return value
-
-
-async def _anthropic_body(sent_bodies: list[dict], *, prompt_caching_enabled: bool) -> dict:
+async def _anthropic_body(sent_requests: list[tuple[str, dict]], *, parameters: dict) -> dict:
     messages = copy.deepcopy(CONVERSATION)
-    await _send(
-        messages,
-        _model_config("anthropic", "claude-sonnet-5-5", prompt_caching_enabled=prompt_caching_enabled),
-    )
+    await _send(messages, _model_config("anthropic", "claude-sonnet-5-5", parameters=parameters))
     assert messages == CONVERSATION, "the caller's messages were changed"
-    return sent_bodies[-1]
+    return sent_requests[-1][1]
 
 
-async def test_switch_on_marks_the_system_prompt_and_the_last_message_only(sent_bodies):
-    body = await _anthropic_body(sent_bodies, prompt_caching_enabled=True)
+async def test_config_caching_is_sent_as_one_top_level_cache_control_and_no_markers(sent_requests):
+    body = await _anthropic_body(sent_requests, parameters={"cache_control": EPHEMERAL})
 
-    first_system, manifest = body["system"]
-    assert first_system["cache_control"] == EPHEMERAL
-    assert "cache_control" not in manifest
-    last_block = body["messages"][-1]["content"][-1]
-    assert last_block["type"] == "tool_result"
-    assert last_block["cache_control"] == EPHEMERAL
-    assert _count_cache_control(body) == 2
-    assert "cache_control" not in body
+    assert body["cache_control"] == EPHEMERAL
+    assert _count_cache_control(body) == 1
 
 
-async def test_switch_off_sends_the_same_body_without_markers(sent_bodies):
-    marked = await _anthropic_body(sent_bodies, prompt_caching_enabled=True)
-    unmarked = await _anthropic_body(sent_bodies, prompt_caching_enabled=False)
+async def test_a_config_without_caching_sends_no_cache_control(sent_requests):
+    body = await _anthropic_body(sent_requests, parameters={})
 
-    assert _count_cache_control(unmarked) == 0
-    assert unmarked == _without_cache_control(marked)
+    assert _count_cache_control(body) == 0
 
 
-# Without the model check litellm would still mark both: OpenAI gpt-5.6+ with its own
-# prompt_cache_breakpoint, Claude behind OpenRouter with cache_control.
-@pytest.mark.parametrize(
-    ("provider", "model"),
-    [("openai", "gpt-5.6"), ("openrouter", "anthropic/claude-sonnet-5-5")],
-    ids=["openai", "claude-via-openrouter"],
-)
-async def test_switch_on_for_a_model_without_anthropic_markers_sends_none(sent_bodies, provider, model):
-    messages = copy.deepcopy(CONVERSATION)
+async def test_claude_on_bedrock_is_called_through_invoke_with_the_config_caching(sent_requests):
+    model_config = _model_config(
+        "bedrock",
+        "anthropic.claude-sonnet-4-5-20250929-v1:0",
+        parameters={"cache_control": EPHEMERAL},
+        connection={"aws_region_name": "us-east-1"},
+    )
 
-    await _send(messages, _model_config(provider, model, prompt_caching_enabled=True))
+    await _send(copy.deepcopy(CONVERSATION), model_config)
 
-    (body,) = sent_bodies
-    wire = json.dumps(body)
-    assert "cache_control" not in wire
-    assert "prompt_cache" not in wire
-    assert messages == CONVERSATION
+    ((url, body),) = sent_requests
+    assert url.endswith(("/invoke", "/invoke-with-response-stream"))
+    assert body["cache_control"] == EPHEMERAL

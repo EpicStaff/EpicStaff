@@ -28,8 +28,6 @@ function defaultModels(flowAssistantDefault: number | null): GetDefaultModelsRes
         flow_assistant_llm_config: flowAssistantDefault,
         cdt_llm_config: null,
         embedding_config: null,
-        voice_llm_config: null,
-        transcription_llm_config: null,
     };
 }
 

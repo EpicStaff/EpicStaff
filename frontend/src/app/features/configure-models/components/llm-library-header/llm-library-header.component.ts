@@ -130,6 +130,8 @@ export class LlmLibraryHeaderComponent {
     /** Whether the Select control is on the page (still subject to the delete permission). */
     readonly showSelect = input(false);
     readonly isDeleting = input(false);
+    /** Whether the Voice section exists (voice is on): without it neither the filter nor Create model offers Voice. */
+    readonly showVoice = input.required<boolean>();
 
     readonly searchChange = output<string>();
     /** The section the Capabilities filter shows; null shows all of them. */
@@ -153,6 +155,13 @@ export class LlmLibraryHeaderComponent {
     });
     private readonly addButton = viewChild<ElementRef<HTMLButtonElement>>('addButton');
 
+    /** The Capabilities filter's options and the Create model menu's kinds: the page's sections. */
+    protected readonly capabilities = computed(() =>
+        LLM_LIBRARY_CAPABILITIES.filter((option) => this.showVoice() || option.value !== 'voice')
+    );
+    protected readonly addOptions = computed(() =>
+        AI_MODELS_ADD_OPTIONS.filter((option) => this.showVoice() || option.key !== 'voice')
+    );
     /** Delete replaces Add Configuration, and Select shows its count, only while something is selected. */
     protected readonly hasSelection = computed(() => this.selectedCount() > 0);
     /** Null until measured: the first frame keeps the labels in the row. */
@@ -205,8 +214,6 @@ export class LlmLibraryHeaderComponent {
         });
     });
 
-    protected readonly capabilities = LLM_LIBRARY_CAPABILITIES;
-    protected readonly addOptions = AI_MODELS_ADD_OPTIONS;
     // Below Create model, right edges aligned; flips above when there is no room.
     protected readonly addMenuPositions: ConnectedPosition[] = [
         { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 4 },

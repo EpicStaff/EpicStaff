@@ -11,8 +11,9 @@ import {
     SelectItem,
     VoiceSelectorComponent,
 } from '@shared/components';
-import { AVAILABLE_LANGUAGES, AVAILABLE_VOICES } from '@shared/constants';
+import { AVAILABLE_LANGUAGES } from '@shared/constants';
 import { EnterSubmitDirective } from '@shared/directives';
+import { RealtimeVoice, RealtimeVoicesMap, RealtimeVoicesService } from '@shared/services';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { finalize } from 'rxjs';
 
@@ -21,13 +22,19 @@ import {
     RealtimeAgentDefinition,
 } from '../../../../../../features/agent-definitions/models/realtime-agent-definition.model';
 import { RealtimeAgentDefinitionsApiService } from '../../../../../../features/agent-definitions/services/realtime-agent-definitions-api.service';
+import {
+    activeRealtimeProvider,
+    catalogVoices,
+    REALTIME_PROVIDERS,
+    RealtimeProvider,
+    unofferedVoiceError,
+    voiceAfterProviderSwitch,
+} from '../../../../../../features/agent-definitions/utils/realtime-provider.util';
 import { ElevenLabsRealtimeConfigStorageService } from '../../../../../../features/configure-models/services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../../../../../features/configure-models/services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../../../../../features/configure-models/services/llms/openai-realtime-config-storage.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { LanguageSelectorComponent } from '../realtime-selectors/language-selector/language-selector.component';
-
-export type RealtimeProvider = 'openai' | 'elevenlabs' | 'gemini';
 
 export interface AgentDefinitionRealtimeSettingsDialogData {
     definitionId: number;
@@ -62,12 +69,28 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
     private readonly openaiStorage = inject(OpenAIRealtimeConfigStorageService);
     private readonly elevenLabsStorage = inject(ElevenLabsRealtimeConfigStorageService);
     private readonly geminiStorage = inject(GeminiRealtimeConfigStorageService);
+    private readonly voicesService = inject(RealtimeVoicesService);
 
     settingsForm = signal<FormGroup | null>(null);
     submitting = signal(false);
     errorMessage = signal<string | null>(null);
 
     readonly activeProvider = signal<RealtimeProvider | null>(null);
+    /** The voice catalog by provider; null until it loads (and when it cannot be loaded). */
+    private readonly voicesMap = signal<RealtimeVoicesMap | null>(null);
+    /** The voice catalog could not be loaded, so the picker has no voices to offer. */
+    readonly voicesError = signal(false);
+    /** The form's voice, as a signal for the checks below. */
+    private readonly selectedVoice = signal('');
+    /** The selected provider's voices from the server catalog; ElevenLabs has none (free-form voice id). */
+    readonly availableVoices = computed<RealtimeVoice[]>(() => catalogVoices(this.activeProvider(), this.voicesMap()));
+    /**
+     * Why the voice cannot be saved: a stored voice the selected provider does not offer (e.g. a Gemini agent
+     * still holding an OpenAI voice), which the server rejects. Save stays disabled while it is set.
+     */
+    readonly unofferedVoiceMessage = computed<string | null>(() =>
+        unofferedVoiceError(this.activeProvider(), this.selectedVoice(), this.voicesMap())
+    );
 
     readonly openaiConfigItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
@@ -83,36 +106,42 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
     ]);
 
     readonly isElevenLabs = computed(() => this.activeProvider() === 'elevenlabs');
+    // Only OpenAI has the transcription path that listens for a wake word; the others never use these fields.
+    readonly supportsWakeWord = computed(() => this.activeProvider() === 'openai');
 
     languages = AVAILABLE_LANGUAGES;
-    voices = AVAILABLE_VOICES;
 
-    readonly providers: SelectItem<RealtimeProvider>[] = [
-        { value: 'openai', name: 'OpenAI' },
-        { value: 'elevenlabs', name: 'ElevenLabs' },
-        { value: 'gemini', name: 'Gemini' },
-    ];
+    readonly providers = REALTIME_PROVIDERS;
 
     ngOnInit(): void {
         const rt = this.data.realtime;
 
-        if (rt.openai_config != null) this.activeProvider.set('openai');
-        else if (rt.elevenlabs_config != null) this.activeProvider.set('elevenlabs');
-        else if (rt.gemini_config != null) this.activeProvider.set('gemini');
-        else this.activeProvider.set('openai');
+        this.activeProvider.set(this.storedProvider());
 
-        this.settingsForm.set(
-            this.fb.group({
-                voice: [rt.voice, [Validators.maxLength(100)]],
-                wakeword: [rt.wake_word, [Validators.maxLength(255)]],
-                stopword: [rt.stop_prompt, [Validators.maxLength(255)]],
-                preferredLanguage: [rt.language],
-                voice_recognition_prompt: [rt.voice_recognition_prompt],
-                openai_config: [rt.openai_config],
-                elevenlabs_config: [rt.elevenlabs_config],
-                gemini_config: [rt.gemini_config],
-            })
-        );
+        const form = this.fb.group({
+            voice: [rt.voice, [Validators.maxLength(100)]],
+            wakeword: [rt.wake_word, [Validators.maxLength(255)]],
+            stopword: [rt.stop_prompt, [Validators.maxLength(255)]],
+            preferredLanguage: [rt.language],
+            voice_recognition_prompt: [rt.voice_recognition_prompt],
+            openai_config: [rt.openai_config],
+            elevenlabs_config: [rt.elevenlabs_config],
+            gemini_config: [rt.gemini_config],
+        });
+        this.settingsForm.set(form);
+
+        this.selectedVoice.set(rt.voice);
+        form.controls['voice'].valueChanges
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((voice: string | null) => this.selectedVoice.set(voice ?? ''));
+
+        this.voicesService
+            .getVoices()
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                next: (voices) => this.voicesMap.set(voices),
+                error: () => this.voicesError.set(true),
+            });
 
         this.openaiStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.elevenLabsStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
@@ -127,8 +156,16 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
     }
 
     onProviderSelect(provider: unknown): void {
-        this.activeProvider.set(provider as RealtimeProvider);
-        if (provider === 'elevenlabs') this.settingsForm()?.patchValue({ voice: '' });
+        const selected = provider as RealtimeProvider;
+        this.activeProvider.set(selected);
+        const currentVoice: string = this.settingsForm()?.get('voice')?.value ?? '';
+        const voice = voiceAfterProviderSwitch(selected, {
+            currentVoice,
+            storedProvider: this.storedProvider(),
+            storedVoice: this.data.realtime.voice,
+            voicesMap: this.voicesMap(),
+        });
+        if (voice !== currentVoice) this.settingsForm()?.patchValue({ voice });
     }
 
     onLanguageChange(langId: string | null): void {
@@ -147,17 +184,20 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
         if (this.submitting()) return;
 
         const form = this.settingsForm();
-        if (!form || form.invalid) return;
+        if (!form || form.invalid || this.unofferedVoiceMessage()) return;
 
         this.submitting.set(true);
         this.errorMessage.set(null);
 
         const v = form.value;
         const provider = this.activeProvider();
+        // Hidden wake and stop words stay out of the PATCH, so switching provider keeps their stored values.
+        const wakeWordFields: PartialUpdateRealtimeAgentDefinitionRequest = this.supportsWakeWord()
+            ? { wake_word: v.wakeword, stop_prompt: v.stopword }
+            : {};
         const body: PartialUpdateRealtimeAgentDefinitionRequest = {
             voice: v.voice,
-            wake_word: v.wakeword,
-            stop_prompt: v.stopword,
+            ...wakeWordFields,
             language: v.preferredLanguage || null,
             voice_recognition_prompt: v.voice_recognition_prompt,
             openai_config: provider === 'openai' ? v.openai_config : null,
@@ -181,5 +221,10 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
                     this.toastService.error(message);
                 },
             });
+    }
+
+    /** The provider the definition was saved with: the one whose config is set, else OpenAI. */
+    private storedProvider(): RealtimeProvider {
+        return activeRealtimeProvider(this.data.realtime) ?? 'openai';
     }
 }

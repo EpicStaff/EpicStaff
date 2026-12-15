@@ -15,7 +15,7 @@ from app.main import register_exception_handlers
 from app.services.export_job_service import ExportJobService
 from src.shared.audit.export_jobs import JOB_KEY_PREFIX
 from src.shared.models import SessionAuditEvent, UserAction, UserActionEvent
-from tests._auth import auth
+from tests._auth import ORG_CREATED_AT, auth
 from tests._fakes import InMemoryFakeRepository
 
 pytestmark = pytest.mark.asyncio
@@ -120,6 +120,35 @@ async def test_another_callers_job_looks_like_it_does_not_exist(service, method,
 
     assert response.status_code == 404
     assert (service.export_dir / f"{job_id}.json").exists()
+
+
+@pytest.mark.parametrize(
+    "created_at",
+    [ORG_CREATED_AT - 1, "not-a-number"],
+    ids=["created-before-the-organization", "non-numeric-creation-time"],
+)
+async def test_job_of_a_deleted_organization_with_the_same_id_looks_like_it_does_not_exist(
+    service, created_at
+):
+    """Same user id and org id as the caller, but the job is older than the caller's
+    organization: it belongs to a deleted organization the id was reused from."""
+    completed_job_id = await service.export()
+    await service.jobs.create_job(
+        domain=SESSIONS.name, job_id="job-pending", org_id=7, user_id=42,
+        ttl_seconds=3600, format="json",
+    )
+    for job_id in (completed_job_id, "job-pending"):
+        await service.redis_client.hset(f"{JOB_KEY_PREFIX}{job_id}", "created_at", created_at)
+
+    download = await service.download(completed_job_id)
+    status = await service.download("job-pending")
+    deletion = await service.client.delete(f"{EXPORT_PATH}/{completed_job_id}")
+    listing = await service.client.get(EXPORT_PATH)
+
+    assert (download.status_code, status.status_code, deletion.status_code) == (404, 404, 404)
+    assert (service.export_dir / f"{completed_job_id}.json").exists()
+    assert listing.status_code == 200
+    assert listing.json() == []
 
 
 async def test_unknown_job_is_404(service):

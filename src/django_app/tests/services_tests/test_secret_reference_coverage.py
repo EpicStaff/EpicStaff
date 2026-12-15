@@ -1,6 +1,9 @@
 """Coverage tests for secrets:USE: every Secret-writing serializer field has a secret Use check at its write point or is exempt, and the one path the design leaves ungated stays ungated."""
 
+from importlib import import_module
+
 import pytest
+from django.conf import settings
 from rest_framework.relations import ManyRelatedField, PrimaryKeyRelatedField
 from rest_framework.serializers import BaseSerializer
 from rest_framework.test import APIClient
@@ -12,13 +15,18 @@ from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.services.secrets import secret_service
 from tables.services.secrets import secret_use_checks
+from realtime.services import secret_use as realtime_secret_use
+
+#: The modules that define secret Use checks: the core one and the realtime app's own,
+#: which owns the checks for its provider configs and voice channels.
+SECRET_USE_CHECK_MODULES = (secret_use_checks, realtime_secret_use)
 
 NEUTRAL_CODE = "def main(**kwargs):\n    return 1\n"
 
 #: The secret Use check that gates writes of each serializer's entity, by serializer
 #: class name. Serializers never check permissions themselves: the write point that
 #: saves the entity (viewset, graph bulk save, service, import strategy) calls this
-#: `secret_use_checks` function after validation and before the write. Subclasses are
+#: function from `SECRET_USE_CHECK_MODULES` after validation and before the write. Subclasses are
 #: listed by their own name on purpose: a new subclass is often a new request path, and
 #: whoever adds one must confirm that path's write point runs the check too.
 #: Whether a write point really runs its check is pinned by the API tests of each
@@ -26,8 +34,6 @@ NEUTRAL_CODE = "def main(**kwargs):\n    return 1\n"
 SECRET_USE_CHECK_BY_SERIALIZER: dict[str, str] = {
     "LLMConfigSerializer": "check_llm_config_write",
     "EmbeddingConfigSerializer": "check_embedding_config_write",
-    "RealtimeConfigSerializer": "check_realtime_config_write",
-    "RealtimeTranscriptionConfigSerializer": "check_realtime_transcription_config_write",
     "OpenAIRealtimeConfigSerializer": "check_openai_realtime_config_write",
     "ElevenLabsRealtimeConfigSerializer": "check_elevenlabs_realtime_config_write",
     "GeminiRealtimeConfigSerializer": "check_gemini_realtime_config_write",
@@ -84,16 +90,17 @@ KNOWN_SKIPS = {
 
 #: The number of Secret-targeting field occurrences Check 1 discovers today. A floor,
 #: not an exact match, so a legitimately new checked field can push it up -- but it
-#: must never silently drop: moving a serializer out of tables.urls' import chain, or
+#: must never silently drop: moving a serializer out of the root URLconf's import chain, or
 #: replacing a field's `queryset=` with a `get_queryset()` override, would make the
 #: walk lose a field while the "no unchecked field" assertion below stays green, and
 #: this is what would catch that.
-MINIMUM_DISCOVERED_SECRET_FIELDS = 18
+MINIMUM_DISCOVERED_SECRET_FIELDS = 16
 
 
 def _all_serializer_classes():
-    """Every production BaseSerializer subclass reachable once `tables.urls` has been imported."""
-    from tables import urls  # noqa: F401  -- importing registers every serializer
+    """Every production BaseSerializer subclass reachable once the root URLconf has been imported."""
+    # Importing the root URLconf registers every routed serializer, from every app.
+    import_module(settings.ROOT_URLCONF)
 
     seen = set()
     stack = [BaseSerializer]
@@ -195,7 +202,7 @@ def test_every_secret_field_has_a_secret_use_check_or_is_exempt():
     assert len(discovered) >= MINIMUM_DISCOVERED_SECRET_FIELDS, (
         f"Only {len(discovered)} Secret-targeting field(s) were discovered, below the "
         f"floor of {MINIMUM_DISCOVERED_SECRET_FIELDS}. A field the walk used to see has "
-        "gone missing -- e.g. a serializer moved out of tables.urls' import chain, or a "
+        "gone missing -- e.g. a serializer moved out of the root URLconf's import chain, or a "
         "field's `queryset=` was replaced with a `get_queryset()` override -- so this "
         "test can no longer prove what it claims to: " + ", ".join(sorted(discovered))
     )
@@ -216,12 +223,15 @@ def test_every_secret_field_has_a_secret_use_check_or_is_exempt():
         {
             check_name
             for check_name in SECRET_USE_CHECK_BY_SERIALIZER.values()
-            if not callable(getattr(secret_use_checks, check_name, None))
+            if not any(
+                callable(getattr(module, check_name, None)) for module in SECRET_USE_CHECK_MODULES
+            )
         }
     )
     assert not missing_checks, (
-        "SECRET_USE_CHECK_BY_SERIALIZER maps serializers to checks that "
-        "tables/services/secrets/secret_use_checks.py does not define: "
+        "SECRET_USE_CHECK_BY_SERIALIZER maps serializers to checks that neither "
+        "tables/services/secrets/secret_use_checks.py nor realtime/services/secret_use.py "
+        "defines: "
         + ", ".join(missing_checks)
     )
 

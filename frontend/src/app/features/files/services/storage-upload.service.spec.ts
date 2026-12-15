@@ -24,6 +24,7 @@ const MB = 1024 * 1024;
 const UNCAPPED: StorageUploadLimits = {
     max_file_size: null,
     max_archive_size: 1024 * 1024 * MB,
+    max_knowledge_file_size: 1024 * 1024 * MB,
     free_bytes: 1024 * 1024 * MB,
     archive_suffixes: ['.tar', '.tar.bz2', '.tar.gz', '.tar.xz', '.taz', '.tbz', '.tbz2', '.tgz', '.txz', '.zip'],
     document_extensions: ['.docx', '.epub', '.jar', '.odt', '.xlsx'],

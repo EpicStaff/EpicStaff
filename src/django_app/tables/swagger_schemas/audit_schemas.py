@@ -12,9 +12,12 @@ AUDIT_TOKEN_CREATE = {
         "audit reads/exports after this. Claims: `org_id`, `AUDIT` and "
         "`USER_AUDIT` (each lists only the actions the caller actually has — "
         "`read`/`export` — and may be empty), `retention_days` (from the org's "
-        "`audit_retention_days` setting), `exp` (`AUDIT_TOKEN_TTL_SECONDS` after "
-        "issue). Returns 403 before minting anything if the caller has neither "
-        "AUDIT nor USER_AUDIT permission in the active org."
+        "`audit_retention_days` setting), `org_created_at` (the organization's "
+        "creation time in epoch seconds; the auditor returns no event older than "
+        "it, so a reused organization id never exposes a deleted organization's "
+        "audit trail), `exp` (`AUDIT_TOKEN_TTL_SECONDS` after issue). Returns 403 "
+        "before minting anything if the caller has neither AUDIT nor USER_AUDIT "
+        "permission in the active org."
     ),
     "request": None,  # no request body - org comes from X-Organization-Id header
     "responses": {
@@ -30,6 +33,10 @@ AUDIT_TOKEN_CREATE = {
             ],
         ),
         401: UNAUTHORIZED_401_RESPONSE,
+        404: OpenApiResponse(
+            response=OpenApiTypes.OBJECT,
+            description="The active organization does not exist.",
+        ),
         403: OpenApiResponse(
             response=OpenApiTypes.OBJECT,
             description="Caller has no AUDIT or USER_AUDIT read/export permission in the active organization.",

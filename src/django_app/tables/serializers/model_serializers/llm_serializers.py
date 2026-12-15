@@ -1,14 +1,11 @@
 from ai_models.models import LLMConfig
 from rbac.authorship import (
     AuthorStampingSerializerMixin,
-    AuthorSummarySerializerMixin,
     LastEditFieldsSerializerMixin,
 )
 from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
-    OrgScopedUniqueTogetherValidator,
     OrgScopedUniqueValidator,
-    OrgVisiblePrimaryKeyRelatedField,
 )
 from rest_framework import serializers
 from src.shared.system_one.constants import (
@@ -17,85 +14,9 @@ from src.shared.system_one.constants import (
     SYSTEM_ONE_MODELS_BY_PROVIDER,
     TYPESAFE_PROVIDER,
 )
-from tables.models.llm_models import (
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-    SystemOneConfig,
-)
+from tables.models.llm_models import SystemOneConfig
 from tables.models.secret_models import Secret
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
-
-
-class RealtimeModelSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = RealtimeModel
-        fields = ["id", "name", "provider", "is_custom", "org", "created_by"]
-        read_only_fields = ["org", "created_by", "is_custom"]
-        validators = [
-            OrgScopedUniqueTogetherValidator(
-                queryset=RealtimeModel.objects.all(),
-                fields=["name", "provider"],
-                error_field="name",
-                message="A model with this name already exists for this provider.",
-            )
-        ]
-
-
-class RealtimeConfigSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer):
-    api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
-        queryset=Secret.all_objects.all(),
-        source="api_key_secret",
-        required=False,
-        allow_null=True,
-    )
-    provider_name = serializers.CharField(source="realtime_model.provider.name", read_only=True)
-    # Org isolation (hybrid): built-in models OR the caller's active-org custom ones.
-    realtime_model = OrgVisiblePrimaryKeyRelatedField(queryset=RealtimeModel.objects.all())
-
-    class Meta:
-        model = RealtimeConfig
-        exclude = ["api_key_secret"]
-        read_only_fields = ["org", "created_by"]
-
-
-class RealtimeTranscriptionModelSerializer(
-    AuthorSummarySerializerMixin, serializers.ModelSerializer
-):
-    class Meta:
-        model = RealtimeTranscriptionModel
-        fields = ["id", "name", "provider", "is_custom", "org", "created_by"]
-        read_only_fields = ["org", "created_by", "is_custom"]
-        validators = [
-            OrgScopedUniqueTogetherValidator(
-                queryset=RealtimeTranscriptionModel.objects.all(),
-                fields=["name", "provider"],
-                error_field="name",
-                message="A model with this name already exists for this provider.",
-            )
-        ]
-
-
-class RealtimeTranscriptionConfigSerializer(
-    AuthorSummarySerializerMixin, serializers.ModelSerializer
-):
-    api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
-        queryset=Secret.all_objects.all(),
-        source="api_key_secret",
-        required=False,
-        allow_null=True,
-    )
-    # Org isolation (hybrid): built-in models OR the caller's active-org custom ones.
-    realtime_transcription_model = OrgVisiblePrimaryKeyRelatedField(
-        queryset=RealtimeTranscriptionModel.objects.all()
-    )
-
-    class Meta:
-        model = RealtimeTranscriptionConfig
-        exclude = ["api_key_secret"]
-        read_only_fields = ["org", "created_by"]
-
 
 # Field name -> message, per provider. Names are the API names; `api_key_secret_id`
 # is read from `attrs["api_key_secret"]`.

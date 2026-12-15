@@ -3,10 +3,11 @@
 The trigger registry is re-pushed by the Secret post_save signal; these are the rest.
 """
 
+from collections.abc import Callable
+
 from django.db.models import Q
 from tables.models.graph_models import TelegramTriggerNode
 from tables.models.webhook_models import (
-    RealtimeChannel,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
 )
@@ -27,18 +28,31 @@ def forget_telegram_registrations(secret_id: int) -> None:
     )
 
 
+ValueChangeListener = Callable[[int], None]
+
+_value_change_listeners: list[ValueChangeListener] = []
+
+
+def register_value_change_listener(listener: ValueChangeListener) -> None:
+    """Have `listener(secret_id)` run on every change of a secret's value.
+
+    For another app whose integrations hold a secret's value between runs. It runs after
+    commit, after the Telegram webhooks are registered, and must not raise: log a
+    failure instead.
+    """
+    _value_change_listeners.append(listener)
+
+
 def push_changed_value(secret_id: int) -> None:
-    """Register the Telegram webhooks and drop the realtime Twilio caches that use the secret.
+    """Register the Telegram webhooks that use the secret, then run the registered listeners.
 
     Telegram keeps a trigger's auth as its webhook's `secret_token` and posts to the bot
     the key belongs to, so the webhook is set again; a failure is logged, and the record
-    `forget_telegram_registrations` cleared makes the next registration retry. The
-    realtime service caches a Twilio channel's auth token, so its cache entry is dropped.
-    Run after commit, after the trigger registry's re-push, so the webhook service already
-    holds the new value when Telegram starts sending it.
+    `forget_telegram_registrations` cleared makes the next registration retry. Run after
+    commit, after the trigger registry's re-push, so the webhook service already holds the
+    new value when Telegram starts sending it.
     """
-    # Deferred: both services import the secrets package, which imports this module.
-    from tables.services.redis_service import RedisService
+    # Deferred: the service imports the secrets package, which imports this module.
     from tables.services.telegram_trigger_service import TelegramTriggerService
 
     telegram_service = TelegramTriggerService()
@@ -51,8 +65,5 @@ def push_changed_value(secret_id: int) -> None:
     ).distinct()
     for node in nodes:
         telegram_service.register_and_log(node)
-    channel_tokens = RealtimeChannel.objects.filter(
-        twilio__auth_token_secret_id=secret_id
-    ).values_list("token", flat=True)
-    for token in channel_tokens:
-        RedisService().publish_channel_invalidation(token)
+    for listener in _value_change_listeners:
+        listener(secret_id)

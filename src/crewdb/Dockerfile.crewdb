@@ -1,4 +1,8 @@
-FROM docker.io/ankane/pgvector:v0.5.1@sha256:d3a9d8ac27bb7e05e333ef25b634d2625adaa85336ab729954b9e94859bf6fa7
+# Existing installs keep their data directory in the crew_pgdata volume, so the Postgres major
+# (15) and the Debian release (bookworm: its glibc and ICU set the collation versions stored in
+# that directory) change only together with a planned data migration. The pgvector version may
+# move: custom-docker-entrypoint.sh runs ALTER EXTENSION vector UPDATE on every start.
+FROM docker.io/pgvector/pgvector:0.8.7-pg15-bookworm@sha256:e0b617fffc06dd37323ee99873c7a8683f19f1dce34633670262b0113ce32638
 
 
 #for django healthcheck

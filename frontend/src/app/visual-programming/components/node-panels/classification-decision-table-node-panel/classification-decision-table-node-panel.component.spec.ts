@@ -190,8 +190,6 @@ function answerDefaultModels(models: Partial<GetDefaultModelsResponse>): void {
             flow_assistant_llm_config: null,
             cdt_llm_config: null,
             embedding_config: null,
-            voice_llm_config: null,
-            transcription_llm_config: null,
             ...models,
         } satisfies GetDefaultModelsResponse);
 }

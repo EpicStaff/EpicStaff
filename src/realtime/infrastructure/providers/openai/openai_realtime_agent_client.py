@@ -8,6 +8,7 @@ import websockets
 from application.tool_manager_service import ToolManagerService
 from domain.models.realtime_tool import RealtimeTool
 from loguru import logger
+from src.shared.realtime_voices import voice_ids
 from src.shared.untrusted_content import wrap_untrusted_tool_result
 from utils.openai_endpoints import derive_realtime_ws_url
 
@@ -23,6 +24,9 @@ from infrastructure.providers.openai.event_handlers.agent_server_event_handler i
     HIDDEN_ITEM_ID_SUFFIX_LENGTH,
     ServerEventHandler,
 )
+
+# Read at import, so an image missing the catalog fails at start, not on the first call.
+_OPENAI_VOICE_IDS = voice_ids("openai")
 
 
 class TurnDetectionMode(Enum):
@@ -43,7 +47,7 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
         tool_manager_service: ToolManagerService = None,
         rt_tools: list[RealtimeTool] | None = None,
         model: str = "gpt-realtime-1.5",
-        voice: str = "alloy",
+        voice: str = "",
         instructions: str = "You are a helpful assistant",
         turn_detection_mode: TurnDetectionMode = TurnDetectionMode.SERVER_VAD,
         input_audio_format: str = "pcm16",
@@ -62,7 +66,14 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
 
         self.tool_manager_service = tool_manager_service
         self.model = model
-        self.voice = voice or "alloy"
+        # Empty means OpenAI's default voice: the session config then has no voice.
+        # Definitions saved before the voice was checked may hold a voice OpenAI would
+        # refuse (a Gemini voice, or one OpenAI retired); those get the default too.
+        self.voice = voice if voice in _OPENAI_VOICE_IDS else ""
+        if voice and not self.voice:
+            logger.warning(
+                "OpenAI: voice {!r} is not in the catalog, using the default voice", voice
+            )
         self.instructions = instructions
         self.base_url = derive_realtime_ws_url(base_url)
         self.turn_detection_mode = turn_detection_mode
@@ -158,7 +169,7 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
                 },
                 "output": {
                     "format": self._ga_audio_format(output_audio_format),
-                    "voice": voice,
+                    **({"voice": voice} if voice else {}),
                 },
             },
             "include": ["item.input_audio_transcription.logprobs"],

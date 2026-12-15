@@ -8,7 +8,7 @@ from app.domains.user_actions.docs import (
     SEARCH_REQUEST_EXAMPLES,
     USER_ACTION_SEARCH_REQUEST_DESCRIPTION,
 )
-from app.filtering.ast import FilterNode
+from app.filtering.ast import MAX_QUERY_LENGTH, FilterNode
 from app.filtering.query_language import parse_query
 from app.swagger_schemas import (
     CURSOR_FIELD_DESCRIPTION,
@@ -23,7 +23,9 @@ class UserActionSearchRequest(BaseModel):
     __doc__ = USER_ACTION_SEARCH_REQUEST_DESCRIPTION
 
     filters: dict | None = Field(default=None, description=FILTERS_FIELD_DESCRIPTION)
-    query: str | None = Field(default=None, description=QUERY_FIELD_DESCRIPTION)
+    query: str | None = Field(
+        default=None, max_length=MAX_QUERY_LENGTH, description=QUERY_FIELD_DESCRIPTION
+    )
     cursor: str | None = Field(default=None, description=CURSOR_FIELD_DESCRIPTION)
     size: int = Field(default=50, ge=1, le=1000, description=SIZE_FIELD_DESCRIPTION)
 
@@ -55,7 +57,9 @@ class UserActionSearchResponse(BaseModel):
 class UserActionExportRequest(BaseModel):
     format: Literal["json", "csv"] = "json"
     filters: dict | None = Field(default=None, description=FILTERS_FIELD_DESCRIPTION)
-    query: str | None = Field(default=None, description=QUERY_FIELD_DESCRIPTION)
+    query: str | None = Field(
+        default=None, max_length=MAX_QUERY_LENGTH, description=QUERY_FIELD_DESCRIPTION
+    )
     time_zone: TimeZoneName | None = Field(default=None, description=TIME_ZONE_FIELD_DESCRIPTION)
 
     @model_validator(mode="after")

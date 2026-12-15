@@ -82,6 +82,7 @@ import {
     IMPORT_WITHOUT_SUMMARY_MESSAGE,
     TransferJobsService,
 } from '../../../../core/services/transfer-jobs.service';
+import { ConfigService } from '../../../../services/config';
 import { ListPreferencesService } from '../../../../services/list-preferences.service';
 import { ListSortMemoryService } from '../../../../services/list-sort-memory.service';
 import { ToastService } from '../../../../services/notifications';
@@ -161,6 +162,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     private destroyRef = inject(DestroyRef);
     private importedEntityStorages = inject(ImportedEntityStoragesService);
     private bulkDeleteService = inject(BulkDeleteService);
+    private configService = inject(ConfigService);
     private recycleBinSettings = inject(RecycleBinSettingsService);
     private readonly listSortMemory = inject(ListSortMemoryService);
     private readonly listPreferences = inject(ListPreferencesService);
@@ -580,7 +582,9 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
             // On the dialog itself, not its first button: Enter imports from there.
             autoFocus: 'dialog',
             data: {
-                importResult: buildPreviewImportResult(fileData),
+                importResult: buildPreviewImportResult(fileData, {
+                    isRealtimeEnabled: this.configService.isRealtimeEnabled,
+                }),
                 reviewItems,
                 allFlowNodes: this._extractFlowNodesFromFile(fileData),
                 // On a refusal over trigger nodes nothing is emitted, so the review dialog stays open.

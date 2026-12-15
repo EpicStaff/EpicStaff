@@ -61,6 +61,14 @@
                         {{ totalItemsCount() }}
                     </span>
                 </h3>
+                @if (skippedSummary(); as skipped) {
+                    <p
+                        class="skipped-note text-body-small"
+                        data-test="import-result-skipped"
+                    >
+                        Not imported (voice is off on this server): {{ skipped }}
+                    </p>
+                }
                 <div class="viewing-totals">
                     <div class="viewing-total-item">
                         <app-icon

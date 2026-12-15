@@ -160,3 +160,21 @@ async def test_token_prices_are_not_sent_to_acompletion(mock_completion):
         "cache_write_cost_per_token",
     ):
         assert price_field not in call_kwargs
+
+
+@pytest.mark.asyncio
+async def test_the_config_prompt_caching_is_sent_to_acompletion(mock_completion):
+    mock_completion.return_value = make_response(
+        "anthropic/claude-sonnet-4-5",
+        Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+    )
+    llm = LLMData(
+        provider="anthropic",
+        config=LLMConfigData(
+            model="claude-sonnet-4-5", parameters={"cache_control": {"type": "ephemeral"}}
+        ),
+    )
+
+    await run_json_llm(prompt=PROMPT, llm=llm)
+
+    assert mock_completion.call_args.kwargs["cache_control"] == {"type": "ephemeral"}

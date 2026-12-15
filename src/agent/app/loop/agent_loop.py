@@ -41,7 +41,6 @@ from shared.litellm_model_names import (
     litellm_call_model,
     litellm_generation_kwargs,
     litellm_model_capability,
-    litellm_needs_cache_markers,
     litellm_routed_provider,
 )
 from shared.llm_fallback_triggers import FALLBACK_TRIGGERS
@@ -199,13 +198,6 @@ def _build_model_config(
 
     if provider in _STORE_OPT_OUT_PROVIDERS:
         config["store"] = False
-
-    if context.agent.prompt_caching_enabled and litellm_needs_cache_markers(model_identity):
-        # Index 0, not role "system": the S3 manifest is a second system message.
-        config["cache_control_injection_points"] = [
-            {"location": "message", "index": 0},
-            {"location": "message", "index": -1},
-        ]
 
     if context.tool_choice is not None:
         config["tool_choice"] = context.tool_choice
