@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("rbac", "0018_merge_20261208_1448"),
+        ("rbac", "0019_organizationconfig_spend_limits"),
     ]
 
     operations = [
