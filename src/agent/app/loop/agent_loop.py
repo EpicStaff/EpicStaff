@@ -28,7 +28,7 @@ from loguru import logger
 from app.emitters.base import Emitter
 from app.exceptions import FallbackLLMFailedError, RunCancelled, SecretDecryptionError
 from app.llm.client import LLMChunk, LLMClient
-from app.llm.failure_kinds import classify_llm_failure
+from app.llm.failure_kinds import classify_llm_failure, failure_cause
 from app.llm.router_pool import CONNECTION_KEY
 from app.logging_utils import format_exception_for_log, redact_messages, redact_value
 from app.loop.context import AgentContext
@@ -37,6 +37,7 @@ from app.loop.stop_policy import StopPolicy
 from app.secret_decryption import decrypt_header_markers
 from app.tools.registry import ToolRegistry
 from app.usage import TokenUsageAccumulator
+from shared.litellm_environment_references import EnvironmentReferenceError
 from shared.litellm_model_names import (
     litellm_call_model,
     litellm_generation_kwargs,
@@ -87,11 +88,17 @@ def _call_failure(error: Exception, context: AgentContext) -> LoopCallFailed:
         if isinstance(error, SecretDecryptionError)
         else None
     )
+    cause = failure_cause(error)
+    environment_reference = cause if isinstance(cause, EnvironmentReferenceError) else None
     return LoopCallFailed(
         kind=classify_llm_failure(error),
         # After a switch, active_llm is the fallback: the model that failed last.
         model_name=context.active_llm.config.model,
         secret=secret,
+        setting_name=environment_reference.argument_name if environment_reference else None,
+        environment_reference_prefix=(
+            environment_reference.prefix if environment_reference else None
+        ),
     )
 
 
