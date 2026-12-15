@@ -38,6 +38,7 @@ def _client_for(user, org=None) -> APIClient:
 def test_upload_limits_returns_the_configured_limits_and_the_free_space(org_user, max_file_size):
     with override_settings(
         MAX_STREAM_UPLOAD_FILE_SIZE=max_file_size,
+        MAX_UPLOAD_FILE_SIZE=104857600,
         MAX_ARCHIVE_FILE_SIZE=52428800,
         ORG_STORAGE_QUOTA=1073741824,
     ):
@@ -46,11 +47,22 @@ def test_upload_limits_returns_the_configured_limits_and_the_free_space(org_user
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json() == {
         "max_file_size": max_file_size,
+        "max_knowledge_file_size": 104857600,
         "max_archive_size": 52428800,
         "free_bytes": 1073741824,
         "archive_suffixes": sorted(ARCHIVE_SUFFIXES),
         "document_extensions": sorted(DOCUMENT_EXTENSIONS),
     }
+
+
+def test_upload_limits_exposes_the_knowledge_document_cap_from_settings(org_user):
+    # The knowledge-document upload path enforces MAX_UPLOAD_FILE_SIZE, distinct
+    # from the stream-upload MAX_STREAM_UPLOAD_FILE_SIZE, and the UI needs that cap.
+    with override_settings(MAX_UPLOAD_FILE_SIZE=73400320):
+        resp = _client_for(org_user.user, org_user.org).get(UPLOAD_LIMITS_URL)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["max_knowledge_file_size"] == 73400320
 
 
 @pytest.mark.parametrize(

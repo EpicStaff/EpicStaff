@@ -312,6 +312,13 @@ class StorageUploadLimitsResponseSerializer(serializers.Serializer):
     max_file_size = serializers.IntegerField(
         allow_null=True, help_text="Max bytes of one file; null = unlimited"
     )
+    max_knowledge_file_size = serializers.IntegerField(
+        allow_null=True,
+        help_text=(
+            "Max bytes of one knowledge-document upload (source-collections upload path); "
+            "null = unlimited"
+        ),
+    )
     max_archive_size = serializers.IntegerField(help_text="Max compressed bytes of one archive")
     free_bytes = serializers.IntegerField(
         min_value=0, help_text="Bytes the organization may still upload"
