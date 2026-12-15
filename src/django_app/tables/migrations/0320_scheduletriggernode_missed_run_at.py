@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('tables', '0316_backfill_graph_rag_indexed_at'),
+        ('tables', '0319_organization_spend'),
     ]
 
     operations = [
