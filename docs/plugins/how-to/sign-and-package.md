@@ -95,7 +95,7 @@ epicstaff-store keygen --out ~/keys/acme-plugins
   fingerprint  SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
   secret key   /home/you/keys/acme-plugins.key (unencrypted; keep it private)
   public key   /home/you/keys/acme-plugins.pub
-  trust entry  acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ (a PLUGINS_TRUSTED_SIGNING_KEYS entry)
+  trust entry  acme-plugins:<public key> (a PLUGINS_TRUSTED_SIGNING_KEYS entry)
 ```
 
 The secret key is written readable by you only, and `keygen` never overwrites a key. The files
@@ -274,7 +274,7 @@ Adding the file with `zip` keeps the package valid, though no longer byte-for-by
 
 ```bash
 epicstaff-store verify weather-0.7.0.esplugin \
-  --trusted-key acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
+  --trusted-key acme-plugins:<public key from keygen>
 ```
 
 ```

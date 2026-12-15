@@ -24,7 +24,7 @@ epicstaff-store keygen --out ~/keys/acme-market
   fingerprint  SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
   secret key   /home/you/keys/acme-market.key (unencrypted; keep it private)
   public key   /home/you/keys/acme-market.pub
-  trust entry  acme-market:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ (a PLUGINS_TRUSTED_SIGNING_KEYS entry)
+  trust entry  acme-market:<public key> (a PLUGINS_TRUSTED_SIGNING_KEYS entry)
 ```
 
 Note the key id and the fingerprint: operators compare them with what EpicStaff shows when they

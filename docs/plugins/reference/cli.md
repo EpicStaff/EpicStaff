@@ -546,7 +546,7 @@ epicstaff-store keygen --out ~/keys/acme-plugins
   fingerprint  SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
   secret key   /home/you/keys/acme-plugins.key (unencrypted; keep it private)
   public key   /home/you/keys/acme-plugins.pub
-  trust entry  acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ (a PLUGINS_TRUSTED_SIGNING_KEYS entry)
+  trust entry  acme-plugins:<public key> (a PLUGINS_TRUSTED_SIGNING_KEYS entry)
 ```
 
 The files are minisign keys. The name in the `trust entry` line is the prefix's file name, with any
@@ -589,7 +589,7 @@ Usage: `epicstaff-store verify <package> [--trusted-key <name>:<public key>]... 
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-store verify weather-0.7.0.esplugin --trusted-key acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
+epicstaff-store verify weather-0.7.0.esplugin --trusted-key acme-plugins:<public key from keygen>
 ```
 
 | Output | Exit | Meaning |
@@ -880,7 +880,7 @@ Usage: `epicstaff-store market check <directory> [--public-key <public key>] [--
 | `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
-epicstaff-store market check acme-market --public-key RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
+epicstaff-store market check acme-market --public-key <market public key>
 ```
 
 It checks the three files and their signatures as EpicStaff does on a sync

@@ -29,3 +29,13 @@ gAAAAAB... only looks like the start of a Fernet token; the variable name NOT_A_
 makes generic-api-key take it for a key."""
 targetRules = ["generic-api-key"]
 paths = ['''^src/foundation/tests/cryptographer/test_services\.py$''']
+
+[[allowlists]]
+description = """\
+A minisign public key (RW + 54 base64 characters) in the plugin docs: a public key is \
+meant to be published, and the docs' examples (acme-plugins, acme-market) are made up."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^docs/plugins/''']
+regexTarget = "secret"
+regexes = ['''^RW[A-Za-z0-9+/]{54}$''']
