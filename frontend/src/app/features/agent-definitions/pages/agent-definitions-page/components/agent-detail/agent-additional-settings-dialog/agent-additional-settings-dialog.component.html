@@ -47,13 +47,6 @@
             [voicesMap]="voicesMap()"
             (providerChange)="onProviderSelect($event)"
         />
-        @if (promptCachingAvailable) {
-            <app-advanced-tab
-                class="tab-content"
-                [class.visible-tab]="activeTab() === TabId.ADVANCED"
-                [form]="form"
-            />
-        }
     </div>
 
     <div class="actions">

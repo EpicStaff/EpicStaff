@@ -90,7 +90,7 @@ async def _deployment_params(built_routers, provider: str, llm_config: LLMConfig
 
 async def test_a_bedrock_configs_connection_reaches_the_router_deployment(built_routers):
     llm_config = LLMConfigData(
-        model="anthropic.claude-v2",
+        model="amazon.nova-pro-v1:0",
         api_key=seal("bedrock-key"),
         connection={
             "aws_region_name": "eu-west-1",
@@ -99,7 +99,7 @@ async def test_a_bedrock_configs_connection_reaches_the_router_deployment(built_
     )
 
     assert await _deployment_params(built_routers, "bedrock", llm_config) == {
-        "model": "bedrock/anthropic.claude-v2",
+        "model": "bedrock/amazon.nova-pro-v1:0",
         "aws_region_name": "eu-west-1",
         "aws_access_key_id": "AKIA-resolved",
         "api_key": "bedrock-key",

@@ -16,7 +16,7 @@ import {
     FullLLMConfigService,
     FullRealtimeConfigService,
 } from '@shared/services';
-import { Observable, of, Subject, throwError } from 'rxjs';
+import { of } from 'rxjs';
 
 import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
@@ -25,10 +25,7 @@ import { ToastService } from '../../../../../../services/notifications';
 import { AgentDefinition } from '../../../../models/agent-definition.model';
 import { RealtimeAgentDefinition } from '../../../../models/realtime-agent-definition.model';
 import { RealtimeAgentDefinitionsApiService } from '../../../../services/realtime-agent-definitions-api.service';
-import {
-    AgentAdditionalSettingsData,
-    AgentAdditionalSettingsResult,
-} from './agent-additional-settings-dialog/agent-additional-settings-dialog.component';
+import { AgentAdditionalSettingsResult } from './agent-additional-settings-dialog/agent-additional-settings-dialog.component';
 import { AgentDetailComponent, AgentSavePayload } from './agent-detail.component';
 
 function llmConfig(id: number, modelName: string): FullLLMConfig {
@@ -55,7 +52,6 @@ const AGENT: AgentDefinition = {
     max_iter: 20,
     max_rpm: 10,
     max_execution_time: 60,
-    prompt_caching_enabled: true,
     max_retry_limit: 2,
     default_temperature: 0.7,
     max_tool_calls: 15,
@@ -620,31 +616,14 @@ class LlmModelSelectorStubComponent implements ControlValueAccessor {
     readonly excludedConfigId = input<number | null>(null);
     readonly readonly = input(false);
 
-    private onChange: (configId: number | null) => void = () => {};
-
     writeValue(): void {}
 
-    registerOnChange(onChange: (configId: number | null) => void): void {
-        this.onChange = onChange;
-    }
+    registerOnChange(): void {}
 
     registerOnTouched(): void {}
-
-    /** What picking a config in the dropdown hands to the form. */
-    pick(configId: number | null): void {
-        this.onChange(configId);
-    }
 }
 
-describe('AgentDetailComponent prompt caching settings', () => {
-    /** Configs 1 and 2 run Claude, config 3 does not. */
-    const PROMPT_CACHE_CONFIGS = [
-        { id: 1, needs_prompt_cache_markers: true },
-        { id: 2, needs_prompt_cache_markers: true },
-        { id: 3, needs_prompt_cache_markers: false },
-        { id: 4, needs_prompt_cache_markers: false },
-    ] as FullLLMConfig[];
-
+describe('AgentDetailComponent additional settings', () => {
     const NO_VOICE: RealtimeAgentDefinition = {
         agent_definition: AGENT.id,
         openai_config: null,
@@ -657,7 +636,7 @@ describe('AgentDetailComponent prompt caching settings', () => {
         voice_recognition_prompt: null,
     };
 
-    /** What the user saved in the dialog: everything as stored, prompt caching switched off. */
+    /** What the user saved in the dialog: everything as stored. */
     const DIALOG_RESULT: AgentAdditionalSettingsResult = {
         openai_config: null,
         elevenlabs_config: null,
@@ -667,45 +646,32 @@ describe('AgentDetailComponent prompt caching settings', () => {
         max_rpm: AGENT.max_rpm,
         max_execution_time: AGENT.max_execution_time,
         max_retry_limit: AGENT.max_retry_limit,
-        prompt_caching_enabled: false,
         max_tool_calls: AGENT.max_tool_calls,
         tool_timeout: AGENT.tool_timeout,
         max_consecutive_failures: AGENT.max_consecutive_failures,
         schema_max_retries: AGENT.schema_max_retries,
     };
 
-    /** Shows the agent; the configs load only when Additional Settings asks for them, as with Basics collapsed. */
+    /** Shows the agent, its voice settings answered by `realtimeApi`. */
     function renderAgent(
         agent: AgentDefinition,
-        configs: Observable<FullLLMConfig[]> = of(PROMPT_CACHE_CONFIGS),
         realtimeApi: Partial<RealtimeAgentDefinitionsApiService> = { getByAgentId: () => of(NO_VOICE) },
         existingAgents: AgentDefinition[] = []
     ): {
         fixture: ComponentFixture<AgentDetailComponent>;
-        opened: AgentAdditionalSettingsData[];
         saved: AgentSavePayload[];
     } {
-        const opened: AgentAdditionalSettingsData[] = [];
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } },
-                {
-                    provide: FullLLMConfigService,
-                    useValue: { fullLLMConfigs: signal([]), getFullLLMConfigs: () => configs },
-                },
                 { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
                 { provide: ToastService, useValue: {} },
                 { provide: RealtimeAgentDefinitionsApiService, useValue: realtimeApi },
                 {
                     provide: Dialog,
-                    useValue: {
-                        open: (_component: unknown, config: { data: AgentAdditionalSettingsData }) => {
-                            opened.push(config.data);
-                            return { closed: of(DIALOG_RESULT) };
-                        },
-                    },
+                    useValue: { open: () => ({ closed: of(DIALOG_RESULT) }) },
                 },
                 { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
             ],
@@ -727,7 +693,7 @@ describe('AgentDetailComponent prompt caching settings', () => {
         fixture.detectChanges();
         const saved: AgentSavePayload[] = [];
         fixture.componentInstance.save.subscribe((payload) => saved.push(payload));
-        return { fixture, opened, saved };
+        return { fixture, saved };
     }
 
     function clickAdditionalSettings(fixture: ComponentFixture<AgentDetailComponent>): void {
@@ -736,151 +702,26 @@ describe('AgentDetailComponent prompt caching settings', () => {
             .click();
     }
 
-    /** Answers the organization's defaults the editor requested when it opened; `'fails'` answers with an error. */
-    function answerAgentDefault(agentDefault: number | null | 'fails'): void {
-        if (agentDefault === 'fails') {
-            TestBed.inject(HttpTestingController)
-                .expectOne(DEFAULT_MODELS_URL)
-                .flush('boom', { status: 500, statusText: 'Server Error' });
-        } else {
-            answerDefaultModels(agentDefault);
-        }
-    }
-
-    /** Opens Additional Settings on an organization without a default agent model. */
-    function openSettings(
-        agent: AgentDefinition,
-        configs?: Observable<FullLLMConfig[]>
-    ): { opened: AgentAdditionalSettingsData[]; saved: AgentSavePayload[] } {
-        const { fixture, opened, saved } = renderAgent(agent, configs);
-        clickAdditionalSettings(fixture);
-        answerAgentDefault(null);
-        return { opened, saved };
-    }
-
-    /** Picks a config in the primary selector without saving the agent. */
-    function pickPrimary(fixture: ComponentFixture<AgentDetailComponent>, configId: number): void {
-        fixture.debugElement
-            .queryAll(By.directive(LlmModelSelectorStubComponent))
-            [PRIMARY].componentInstance.pick(configId);
-        fixture.detectChanges();
-    }
-
-    // `onDefault`: the agent follows the organization's default agent model (`agentDefault`) instead of its own.
-    it.each([
-        { case: 'a Claude primary', llm_config: 1, fallback_llm_config: 3, picked: null, available: true },
-        { case: 'a Claude fallback only', llm_config: 3, fallback_llm_config: 2, picked: null, available: true },
-        { case: 'no Claude config', llm_config: 3, fallback_llm_config: 4, picked: null, available: false },
-        { case: 'no config picked', llm_config: null, fallback_llm_config: null, picked: null, available: false },
-        { case: 'an unsaved Claude primary', llm_config: 3, fallback_llm_config: 3, picked: 1, available: true },
-        { case: 'an unsaved other primary', llm_config: 1, fallback_llm_config: 3, picked: 4, available: false },
-        { case: 'a Claude default', onDefault: true, agentDefault: 1, fallback_llm_config: 3, available: true },
-        {
-            case: 'an other default, no fallback',
-            onDefault: true,
-            agentDefault: 3,
-            fallback_llm_config: null,
-            available: false,
-        },
-        {
-            case: 'no default, a Claude fallback',
-            onDefault: true,
-            agentDefault: null,
-            fallback_llm_config: 2,
-            available: true,
-        },
-        {
-            case: 'no default, an other fallback',
-            onDefault: true,
-            agentDefault: null,
-            fallback_llm_config: 3,
-            available: false,
-        },
-        {
-            case: 'unknown default, a Claude fallback',
-            onDefault: true,
-            agentDefault: 'fails',
-            fallback_llm_config: 2,
-            available: true,
-        },
-    ] as {
-        case: string;
-        llm_config?: number | null;
-        fallback_llm_config: number | null;
-        picked?: number | null;
-        onDefault?: boolean;
-        agentDefault?: number | null | 'fails';
-        available: boolean;
-    }[])(
-        'offers prompt caching for $case: $available',
-        ({
-            llm_config = null,
-            fallback_llm_config,
-            picked = null,
-            onDefault = false,
-            agentDefault = null,
-            available,
-        }) => {
-            const { fixture, opened } = renderAgent({
-                ...AGENT,
-                llm_config,
-                use_default_llm_config: onDefault,
-                fallback_llm_config,
-            });
-
-            if (picked !== null) {
-                pickPrimary(fixture, picked);
-            }
-            clickAdditionalSettings(fixture);
-            answerAgentDefault(agentDefault);
-
-            expect(opened).toHaveLength(1);
-            expect(opened[0].promptCachingAvailable).toBe(available);
-        }
-    );
-
-    it('hands the stored setting to the dialog and saves what the dialog returns', () => {
-        const { opened, saved } = openSettings({ ...AGENT, prompt_caching_enabled: true });
-
-        expect(opened[0].prompt_caching_enabled).toBe(true);
-        expect(saved).toHaveLength(1);
-        expect(saved[0].prompt_caching_enabled).toBe(false);
-    });
-
     it('saves the agent without touching voice settings when the agent has none and no provider is picked', () => {
         const partialUpdate = vi.fn();
         const create = vi.fn();
-        const { fixture, saved } = renderAgent(AGENT, of(PROMPT_CACHE_CONFIGS), {
+        const { fixture, saved } = renderAgent(AGENT, {
             getByAgentId: () => of(null),
             partialUpdate,
             create,
         });
 
         clickAdditionalSettings(fixture);
-        answerAgentDefault(null);
 
         expect(partialUpdate).not.toHaveBeenCalled();
         expect(create).not.toHaveBeenCalled();
         expect(saved).toHaveLength(1);
     });
 
-    it('still opens the settings, without prompt caching, when the configs fail to load', () => {
-        const { opened } = openSettings(
-            AGENT,
-            throwError(() => new Error('configs unavailable'))
-        );
-
-        expect(opened).toHaveLength(1);
-        expect(opened[0].promptCachingAvailable).toBe(false);
-    });
-
     it('keeps the previously-saved name when the Additional Settings dialog saves on a duplicate typed name', () => {
         const self: AgentDefinition = { ...AGENT, id: 3, name: 'Alpha' };
         const beta: AgentDefinition = { ...AGENT, id: 11, name: 'Beta' };
-        const { fixture, saved } = renderAgent(self, of(PROMPT_CACHE_CONFIGS), { getByAgentId: () => of(NO_VOICE) }, [
-            self,
-            beta,
-        ]);
+        const { fixture, saved } = renderAgent(self, { getByAgentId: () => of(NO_VOICE) }, [self, beta]);
 
         // Set a duplicate name on the form without blurring the Name input — the dialog save path (`emitAgentSave()`)
         // is the one under test, not the name-blur autosave.
@@ -888,22 +729,8 @@ describe('AgentDetailComponent prompt caching settings', () => {
         fixture.detectChanges();
 
         clickAdditionalSettings(fixture);
-        answerAgentDefault(null);
 
         expect(saved).toHaveLength(1);
         expect(saved[0].name).toBe('Alpha');
-    });
-
-    it('waits for the configs before opening the settings', () => {
-        const configs = new Subject<FullLLMConfig[]>();
-        const { opened } = openSettings({ ...AGENT, llm_config: 1, fallback_llm_config: 3 }, configs);
-
-        expect(opened).toEqual([]);
-
-        configs.next(PROMPT_CACHE_CONFIGS);
-        configs.complete();
-
-        expect(opened).toHaveLength(1);
-        expect(opened[0].promptCachingAvailable).toBe(true);
     });
 });
