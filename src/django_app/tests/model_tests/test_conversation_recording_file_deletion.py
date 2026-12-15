@@ -12,7 +12,7 @@ from django.db import transaction
 
 from agents.models import AgentDefinition
 from rbac.models import Organization
-from tables.models.realtime_models import (
+from realtime.models import (
     ConversationRecording,
     RealtimeAgentChat,
     RealtimeAgentDefinition,

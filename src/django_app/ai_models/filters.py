@@ -21,16 +21,6 @@ class ProviderFilter(filters.FilterSet):
                 for provider_name in (provider.name, *provider.aliases)
             }
             return queryset.filter(name__in=provider_names)
-
-        mapping = {
-            "realtime": "realtimemodel",
-            "transcription": "realtimetranscriptionmodel",
-        }
-
-        relation = mapping.get(value)
-        if relation:
-            return queryset.filter(**{f"{relation}__isnull": False}).distinct()
-
         return queryset
 
 

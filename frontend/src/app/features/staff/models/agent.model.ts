@@ -4,26 +4,6 @@ import { AgentSearchConfigs } from '../../../shared/models';
 
 export type ToolUniqueName = `python-code-tool:${number}` | `mcp-tool:${number}`;
 
-export interface RealtimeProviderConfigInline {
-    id: number;
-    custom_name: string;
-    model_name: string;
-}
-
-export type RealtimeProviderConfigSlot = RealtimeProviderConfigInline | number | null;
-
-export interface RealtimeAgentConfig {
-    wake_word: string | null;
-    stop_prompt: string | null;
-    language: string | null;
-    voice_recognition_prompt: string | null;
-    voice: string;
-    openai_config: RealtimeProviderConfigSlot;
-    elevenlabs_config: RealtimeProviderConfigSlot;
-    gemini_config: RealtimeProviderConfigSlot;
-    realtime_config: number | null;
-    realtime_transcription_config: number | null;
-}
 export interface GetAgentRequest {
     id: number;
 
@@ -50,7 +30,6 @@ export interface GetAgentRequest {
 
     knowledge_collection: number | null;
     rag: AgentRag | null;
-    realtime_agent: RealtimeAgentConfig;
     tools: {
         unique_name: ToolUniqueName;
         data: GetPythonCodeToolRequest | GetMcpToolRequest;
@@ -83,7 +62,6 @@ export interface CreateAgentRequest {
     default_temperature?: number | null;
     knowledge_collection?: number | null;
     rag: AgentRag | null;
-    realtime_agent?: RealtimeAgentConfig;
     tool_ids: ToolUniqueName[];
     search_configs: AgentSearchConfigs | null;
 }
@@ -117,7 +95,6 @@ export interface UpdateAgentRequest {
 
     knowledge_collection: number | null;
     rag: AgentRag | null;
-    realtime_agent: RealtimeAgentConfig;
     tool_ids: ToolUniqueName[];
 
     search_configs: AgentSearchConfigs | null;

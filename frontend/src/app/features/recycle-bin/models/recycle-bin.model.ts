@@ -63,6 +63,8 @@ export interface RecycleBinTabDefinition {
     pluralNoun: string;
     /** A column with each row's `contentsTotal` (a flow's nodes, an agent's own surfaces). */
     countColumn?: { label: string };
+    /** The bin exists only while voice is on (`REALTIME_ENABLED`); the backend hides its source otherwise. */
+    requiresRealtime?: boolean;
     /**
      * Content kinds counted and listed apart from the count column, each in its own column right after it
      * and under its own heading in the opened row (a flow's versions, apart from its nodes). The count

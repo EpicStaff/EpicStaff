@@ -35,6 +35,7 @@ class SystemInfoView(APIView):
                 "chats": settings.CHAT_ENABLED,
                 "dashboard": settings.DASHBOARD_ENABLED,
                 "plugins": settings.PLUGINS_ENABLED,
+                "realtime": settings.REALTIME_ENABLED,
                 "session_audit": settings.SESSION_AUDIT_TRAIL_ENABLED,
                 "user_audit": settings.USER_AUDIT_TRAIL_ENABLED,
             },

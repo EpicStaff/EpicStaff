@@ -16,8 +16,6 @@ export interface RealtimeChannel extends AuthorshipFields {
     name: string;
     channel_type: 'twilio';
     token: string;
-    /** Legacy staff destination. Read-only here — the UI writes realtime_agent_definition. */
-    realtime_agent: number | null;
     realtime_agent_definition: number | null;
     is_enabled: boolean;
     twilio?: TwilioChannel;

@@ -1,5 +1,5 @@
 import { inject, Injectable, signal } from '@angular/core';
-import { LLMProvider, ModelTypes } from '@shared/models';
+import { LLMProvider, ProviderModelType } from '@shared/models';
 import { catchError, finalize, Observable, of, shareReplay, tap, throwError } from 'rxjs';
 
 import { StorageService } from '../app-storage.service';
@@ -19,10 +19,10 @@ export class LlmProvidersStorageService implements StorageService {
     public readonly isProvidersLoaded = this.providersLoaded.asReadonly();
 
     // Per-type cache
-    private providersByTypeSignal = signal<Map<ModelTypes, LLMProvider[]>>(new Map());
-    private providerTypesLoaded = signal<Set<ModelTypes>>(new Set());
+    private providersByTypeSignal = signal<Map<ProviderModelType, LLMProvider[]>>(new Map());
+    private providerTypesLoaded = signal<Set<ProviderModelType>>(new Set());
     // Shared in-flight request per type so concurrent callers reuse one HTTP.
-    private readonly providerTypeRequests = new Map<ModelTypes, Observable<LLMProvider[]>>();
+    private readonly providerTypeRequests = new Map<ProviderModelType, Observable<LLMProvider[]>>();
 
     public readonly providersByType = this.providersByTypeSignal.asReadonly();
 
@@ -49,7 +49,7 @@ export class LlmProvidersStorageService implements StorageService {
         this.providerTypesLoaded.set(new Set());
     }
 
-    getProvidersByType(type: ModelTypes, forceRefresh = false): Observable<LLMProvider[]> {
+    getProvidersByType(type: ProviderModelType, forceRefresh = false): Observable<LLMProvider[]> {
         if (this.providerTypesLoaded().has(type) && !forceRefresh) {
             return of(this.providersByTypeSignal().get(type) ?? []);
         }

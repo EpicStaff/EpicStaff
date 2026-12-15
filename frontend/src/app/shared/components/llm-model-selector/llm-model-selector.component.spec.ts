@@ -7,12 +7,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { CreateEmbeddingConfigRequest, EmbeddingConfig } from '@shared/models';
-import {
-    EmbeddingConfigStorageService,
-    FullLLMConfig,
-    FullLLMConfigService,
-    FullRealtimeConfigService,
-} from '@shared/services';
+import { EmbeddingConfigStorageService, FullLLMConfig, FullLLMConfigService } from '@shared/services';
 import { Observable, of, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
@@ -42,7 +37,6 @@ function render(
                 provide: FullLLMConfigService,
                 useValue: { fullLLMConfigs: configs, getFullLLMConfigs: () => load.load$ },
             },
-            { provide: FullRealtimeConfigService, useValue: {} },
             { provide: PermissionsService, useValue: { active: signal(null), can: () => true, canAny: () => true } },
         ],
     });
@@ -235,7 +229,6 @@ describe('LlmModelSelectorComponent of kind embedding', () => {
                     provide: FullLLMConfigService,
                     useValue: { fullLLMConfigs: signal(CONFIGS), getFullLLMConfigs: () => of(CONFIGS) },
                 },
-                { provide: FullRealtimeConfigService, useValue: {} },
                 {
                     provide: PermissionsService,
                     useValue: { active: signal(null), can: () => true, canAny: () => true },

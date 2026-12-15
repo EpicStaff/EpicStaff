@@ -1,9 +1,103 @@
-<div class="microphone-selector">
-    <app-select
-        [items]="deviceItems()"
-        [loading]="isLoadingDevices()"
-        [selectedValue]="selectedDeviceId()"
-        (changed)="onDeviceChanged($event)"
-        [placeholder]="placeholder()"
+<!-- aria-disabled, not disabled: it keeps the focus while the conversation connects. -->
+<button
+    #trigger
+    type="button"
+    class="microphone-selector__trigger"
+    aria-haspopup="menu"
+    [attr.aria-label]="label"
+    [attr.aria-expanded]="isOpen()"
+    [attr.aria-disabled]="disabled()"
+    [attr.aria-describedby]="unavailableMessage() ? unavailableMessageId : null"
+    [matTooltip]="label"
+    (click)="toggle()"
+>
+    <app-svg-icon
+        icon="chevron-up"
+        size="1rem"
     />
-</div>
+    @if (unavailableMessage(); as message) {
+        <span
+            class="microphone-selector__attention-dot"
+            aria-hidden="true"
+        ></span>
+        <span
+            class="visually-hidden"
+            [id]="unavailableMessageId"
+            >{{ message }}</span
+        >
+    }
+</button>
+
+<ng-template
+    cdkConnectedOverlay
+    [cdkConnectedOverlayOrigin]="menuAnchor()"
+    [cdkConnectedOverlayOpen]="isOpen()"
+    [cdkConnectedOverlayPositions]="positions"
+    [cdkConnectedOverlayMatchWidth]="true"
+    (attach)="onMenuAttached()"
+    (overlayKeydown)="onMenuKeydown($event)"
+    (detach)="close()"
+>
+    <!-- Focusable, so the keys have somewhere to go while the list loads. -->
+    <div
+        #menu
+        class="microphone-selector__menu"
+        role="menu"
+        tabindex="-1"
+        [attr.aria-label]="label"
+    >
+        @if (isLoading()) {
+            <div
+                class="microphone-selector__note microphone-selector__note--loading"
+                role="status"
+            >
+                <app-svg-icon
+                    class="spinning-icon"
+                    icon="loader"
+                    size="1rem"
+                />
+                <span>Looking for microphones…</span>
+            </div>
+        } @else if (unavailableMessage(); as message) {
+            <!-- Focusable, so the menu's focus lands on it and the reason is read out. -->
+            <div
+                #unavailableNote
+                class="microphone-selector__note microphone-selector__note--warning"
+                role="status"
+                tabindex="-1"
+            >
+                <span
+                    class="microphone-selector__attention-dot"
+                    aria-hidden="true"
+                ></span>
+                <span>{{ message }}</span>
+            </div>
+        } @else {
+            @for (option of options(); track option.deviceId) {
+                <button
+                    #item
+                    type="button"
+                    class="microphone-selector__item"
+                    role="menuitemradio"
+                    tabindex="-1"
+                    [attr.aria-checked]="option.deviceId === selectedDeviceId()"
+                    (click)="choose(option)"
+                >
+                    <span
+                        class="microphone-selector__item-label"
+                        appTooltipOnOverflow
+                        [matTooltip]="option.label"
+                        >{{ option.label }}</span
+                    >
+                    @if (option.deviceId === selectedDeviceId()) {
+                        <app-svg-icon
+                            class="microphone-selector__check"
+                            icon="check"
+                            size="1rem"
+                        />
+                    }
+                </button>
+            }
+        }
+    </div>
+</ng-template>

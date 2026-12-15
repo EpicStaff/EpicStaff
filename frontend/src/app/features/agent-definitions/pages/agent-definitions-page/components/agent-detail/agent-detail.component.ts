@@ -1,5 +1,6 @@
 import { _IdGenerator } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
+import { HttpErrorResponse } from '@angular/common/http';
 import {
     afterRenderEffect,
     ChangeDetectionStrategy,
@@ -34,10 +35,12 @@ import {
     USE_DEFAULT_CONFIG,
 } from '@shared/models';
 import { DefaultModelsStorageService } from '@shared/services';
+import { extractHttpErrorMessage } from '@shared/utils';
 import { catchError, EMPTY } from 'rxjs';
 
 import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../../../services/config';
 import { ToastService } from '../../../../../../services/notifications';
 import { CREATE_AGENT_TOUR_KEY } from '../../../../../create-agent-tour/create-agent-tour.definition';
 import { CreateAgentTourActions } from '../../../../../create-agent-tour/create-agent-tour-actions.service';
@@ -138,6 +141,8 @@ export class AgentDetailComponent implements OnInit {
     private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
     private readonly permissionService = inject(PermissionsService);
     private readonly realtimeApi = inject(RealtimeAgentDefinitionsApiService);
+    /** Voice is on (`REALTIME_ENABLED`): otherwise the agent's voice settings are neither read nor written. */
+    private readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly createAgentTourActions = inject(CreateAgentTourActions);
     private readonly guidedTourService = inject(GuidedTourService);
@@ -191,7 +196,7 @@ export class AgentDetailComponent implements OnInit {
     readonly canOpenSettings = computed<boolean>(() => {
         return (
             this.permissionService.can(ResourceCode.LlmConfigs, ActionCode.Read) &&
-            this.permissionService.can(ResourceCode.Voice, ActionCode.Read) &&
+            (!this.isRealtimeEnabled || this.permissionService.can(ResourceCode.Voice, ActionCode.Read)) &&
             this.permissionService.can(ResourceCode.Agents, ActionCode.Update)
         );
     });
@@ -604,6 +609,10 @@ export class AgentDetailComponent implements OnInit {
     openAdditionalSettings(): void {
         const a = this.agent();
         if (!a || this.saving()) return;
+        if (!this.isRealtimeEnabled) {
+            this.openSettingsDialog(a, null);
+            return;
+        }
 
         this.realtimeApi
             .getByAgentId(a.id)
@@ -634,6 +643,10 @@ export class AgentDetailComponent implements OnInit {
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (!result) return;
+                if (!this.isRealtimeEnabled) {
+                    this.emitAgentSave(a, result);
+                    return;
+                }
                 this.persistRealtimeConfig(
                     a,
                     realtime,
@@ -706,8 +719,8 @@ export class AgentDetailComponent implements OnInit {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => onDone(),
-                error: () => {
-                    this.toast.error('Failed to save the realtime model configuration');
+                error: (error: HttpErrorResponse) => {
+                    this.toast.error(extractHttpErrorMessage(error, 'Failed to save the realtime model configuration'));
                     onDone();
                 },
             });
@@ -719,8 +732,8 @@ export class AgentDetailComponent implements OnInit {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => onDone(),
-                error: () => {
-                    this.toast.error('Failed to save the realtime model configuration');
+                error: (error: HttpErrorResponse) => {
+                    this.toast.error(extractHttpErrorMessage(error, 'Failed to save the realtime model configuration'));
                     onDone();
                 },
             });

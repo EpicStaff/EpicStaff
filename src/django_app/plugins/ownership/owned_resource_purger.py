@@ -32,7 +32,7 @@ One row per transaction, so a row that fails rolls back alone. A failed row is l
 `FAILED_ROW_RETRY_SECONDS`. Users of a resource go before what they use (`owned_purge_order`).
 
 Adding an ownable model: classify it in `ownership_recorder`; a recycle-bin root takes its
-place from the bin's `EMPTY_ORDER` by itself, any other model is named in
+place from the bin's `empty_order()` by itself, any other model is named in
 `EXTRA_PURGE_ORDER`, and a binding of a resource another service holds is named in
 `PROXIED_ROOT_SERVICES`. `test_owned_resource_purger.py` fails until it is.
 """
@@ -59,7 +59,7 @@ from tables.models import Graph, PythonCode, Session, StorageFile
 from tables.services.cascade_org_guard import CascadeOrgGuard
 from tables.services.python_code_cleanup_service import PythonCodeCleanupService
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
-from tables.services.recycle_bin.empty_service import EMPTY_ORDER
+from tables.services.recycle_bin.empty_service import empty_order
 from tables.services.recycle_bin.purge_service import PurgeService
 from tables.services.recycle_bin.registry import bin_resources
 from tables.services.recycle_bin.sources import RecycleBinSource
@@ -84,15 +84,11 @@ EXTRA_PURGE_ORDER: tuple[str, ...] = (
     "tables.SystemOneConfig",
     "ai_models.LLMConfig",
     "ai_models.EmbeddingConfig",
-    "tables.RealtimeConfig",
-    "tables.RealtimeTranscriptionConfig",
-    "tables.OpenAIRealtimeConfig",
-    "tables.ElevenLabsRealtimeConfig",
-    "tables.GeminiRealtimeConfig",
+    "realtime.OpenAIRealtimeConfig",
+    "realtime.ElevenLabsRealtimeConfig",
+    "realtime.GeminiRealtimeConfig",
     "ai_models.LLMModel",
     "ai_models.EmbeddingModel",
-    "tables.RealtimeModel",
-    "tables.RealtimeTranscriptionModel",
     "proxies.SandboxVenvBinding",
     "proxies.SandboxCustomLibraryBinding",
 )
@@ -119,11 +115,11 @@ _OPEN_SESSION_STATES = (
 @cache
 def owned_purge_order() -> tuple[type[Model], ...]:
     """Every ownable model, in the order the purger deletes them: the recycle bin's
-    `EMPTY_ORDER` without `NOT_OWNABLE_BIN_MODELS`, with `EXTRA_PURGE_ORDER` just before
+    `empty_order()` without `NOT_OWNABLE_BIN_MODELS`, with `EXTRA_PURGE_ORDER` just before
     key-value tables."""
     resources = bin_resources()
     order: list[type[Model]] = []
-    for source in EMPTY_ORDER:
+    for source in empty_order():
         if source == RecycleBinSource.KEY_VALUE_TABLE:
             order.extend(apps.get_model(label) for label in EXTRA_PURGE_ORDER)
         model = StorageFile if source == RecycleBinSource.STORAGE else resources[source].model

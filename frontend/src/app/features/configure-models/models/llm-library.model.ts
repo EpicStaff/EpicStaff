@@ -19,7 +19,7 @@ export interface VoiceProvider {
 }
 
 /** What the AI Models page loads on its own, and so can fail to load and retry on its own. */
-export type LibraryLoadKey = 'llm' | 'embedding' | 'realtime' | 'transcription' | 'system_one' | RealtimeProvider;
+export type LibraryLoadKey = 'llm' | 'embedding' | 'system_one' | RealtimeProvider;
 
 /** The collapsible sections of the page, in their order. */
 export const LIBRARY_SECTION_KEYS = ['llm', 'embedding', 'voice', 'system_one'] as const;

@@ -27,7 +27,6 @@ from tables.services.recycle_bin.presentation import BinPresentation, bin_presen
 from tables.services.recycle_bin.purge_service import PurgeService
 from tables.services.recycle_bin.registry import BinResource, bin_resource_for, bin_resources
 from tables.services.recycle_bin.restore_service import RestoreResult, RestoreService
-from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.secrets.secret_code_inspector import secret_code_access
 from tables.services.trigger_nodes import trigger_node_access
 from tables.swagger_schemas.recycle_bin_schemas import (
@@ -103,7 +102,7 @@ class RecycleBinActionsMixin(RecycleBinDestroyMixin):
     move_to_recycle_bin itself.
     """
 
-    recycle_bin_resource_key: RecycleBinSource
+    recycle_bin_resource_key: str
 
     def get_permissions(self):
         permissions = super().get_permissions()

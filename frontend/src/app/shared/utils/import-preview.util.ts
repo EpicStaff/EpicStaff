@@ -1,4 +1,4 @@
-import { EntityTypeResult, ImportResult, ImportResultItem } from '../../core/models/import-result.model';
+import { importEntityResults, ImportResult, ImportResultItem } from '../../core/models/import-result.model';
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
@@ -25,8 +25,6 @@ const ENTITY_NAME_KEY: Record<string, string> = {
     GeminiRealtimeConfig: 'custom_name',
     LLMConfig: 'custom_name',
     OpenAIRealtimeConfig: 'custom_name',
-    RealtimeConfig: 'custom_name',
-    RealtimeTranscriptionConfig: 'custom_name',
     SourceCollection: 'collection_name',
     SystemOneConfig: 'custom_name',
     WebhookTrigger: 'path',
@@ -40,11 +38,21 @@ const ENTITY_FILE_FIELDS: Record<string, string[]> = {
     LLMConfig: ['custom_name', 'temperature', 'max_tokens', 'timeout'],
     PythonCodeTool: ['description'],
     MCPTool: ['description', 'transport'],
-    RealtimeModel: ['provider_name', 'is_custom'],
-    RealtimeConfig: ['custom_name'],
 };
 
 const SKIPPED_KEYS = new Set(['main_entity', 'version']);
+
+/** The voice config entity types. A server with voice off leaves them out of an import. */
+const REALTIME_CONFIG_ENTITY_TYPES: ReadonlySet<string> = new Set([
+    'ElevenLabsRealtimeConfig',
+    'GeminiRealtimeConfig',
+    'OpenAIRealtimeConfig',
+]);
+
+export interface PreviewImportOptions {
+    /** Voice is on (`ConfigService.isRealtimeEnabled`); without it the preview leaves the voice configs out. */
+    isRealtimeEnabled: boolean;
+}
 
 /**
  * A field of an entity in the file. Export version 6 keeps a config's settings (`temperature`, `max_tokens`, …) under
@@ -58,11 +66,13 @@ function fileFieldValue(entity: ImportFileEntity, field: string): JsonValue | un
     return parameters[field];
 }
 
-export function buildPreviewImportResult(fileData: ImportFileData): ImportResult {
+/** What the import will create, read from the file before it is sent; lists only what the server will import. */
+export function buildPreviewImportResult(fileData: ImportFileData, options: PreviewImportOptions): ImportResult {
     const result: ImportResult = {};
 
     for (const [entityType, entities] of Object.entries(fileData)) {
         if (SKIPPED_KEYS.has(entityType) || !Array.isArray(entities)) continue;
+        if (!options.isRealtimeEnabled && REALTIME_CONFIG_ENTITY_TYPES.has(entityType)) continue;
 
         const nameKey = ENTITY_NAME_KEY[entityType] ?? 'name';
         const extraFields = ENTITY_FILE_FIELDS[entityType] ?? [];
@@ -91,16 +101,14 @@ export function buildPreviewImportResult(fileData: ImportFileData): ImportResult
 }
 
 export function enrichImportResult(result: ImportResult, fileData: ImportFileData): ImportResult {
-    const enriched: ImportResult = {};
+    // Starts from the whole result, so the keys that are not entity types (`skipped`) pass through unchanged.
+    const enriched: ImportResult = { ...result };
 
-    for (const [entityType, entityResult] of Object.entries(result) as [string, EntityTypeResult][]) {
+    for (const [entityType, entityResult] of importEntityResults(result)) {
         const fields = ENTITY_FILE_FIELDS[entityType];
         const fileEntities: ImportFileEntity[] | undefined = fileData[entityType];
 
-        if (!fields || !fileEntities) {
-            enriched[entityType] = entityResult;
-            continue;
-        }
+        if (!fields || !fileEntities) continue;
 
         const nameKey = ENTITY_NAME_KEY[entityType] ?? 'name';
         const lookupById = new Map<number | string, ImportFileEntity>();

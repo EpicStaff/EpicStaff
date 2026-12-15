@@ -10,6 +10,7 @@
         [allSelected]="allVisibleSelected()"
         [showSelect]="selectMode() || hasAnyCard()"
         [isDeleting]="isDeleting()"
+        [showVoice]="isRealtimeEnabled"
         (searchChange)="onSearchChange($event)"
         (sectionFilterChange)="onSectionFilterChange($event)"
         (selectModeEntered)="enterSelectMode()"

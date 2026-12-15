@@ -5,7 +5,7 @@ from rest_framework import status
 from rbac.identity.api_keys.principals import SystemServicePrincipal
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.llm_models import SystemOneConfig
-from tables.models.realtime_models import GeminiRealtimeConfig, OpenAIRealtimeConfig
+from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from tables.models.secret_models import Secret
 from tables.services.quickstart_service import QuickstartService
 from tests.ai_models_tests.builtin_models import seed_builtin_models

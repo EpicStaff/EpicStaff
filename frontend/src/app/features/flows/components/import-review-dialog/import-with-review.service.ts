@@ -15,6 +15,7 @@ import {
     InspectResult,
 } from '../../../../core/models/review-item.model';
 import { describeTransferError } from '../../../../core/services/transfer-jobs.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { ImportReviewDialogComponent } from './import-review-dialog.component';
 
@@ -38,6 +39,7 @@ const JSON_EXPORT_ACCEPT = '.json,application/json';
 export class ImportWithReviewService {
     private readonly dialog = inject(Dialog);
     private readonly toastService = inject(ToastService);
+    private readonly configService = inject(ConfigService);
 
     public pickAndImport(config: ImportWithReviewConfig): Observable<unknown> {
         return this.pickFile(config.accept ?? JSON_EXPORT_ACCEPT).pipe(
@@ -103,7 +105,9 @@ export class ImportWithReviewService {
                     height: 'calc(100vh - 2rem)',
                     autoFocus: false,
                     data: {
-                        importResult: buildPreviewImportResult(fileData),
+                        importResult: buildPreviewImportResult(fileData, {
+                            isRealtimeEnabled: this.configService.isRealtimeEnabled,
+                        }),
                         reviewItems: inspection.review_items,
                         importFn: () => importFile(file),
                     },

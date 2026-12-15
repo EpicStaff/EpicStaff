@@ -133,11 +133,6 @@ class NotifyEmailSerializer(serializers.Serializer):
     message = serializers.CharField(required=True, max_length=1000)
 
 
-class InitRealtimeSerializer(serializers.Serializer):
-    agent_definition_id = serializers.IntegerField(required=True)
-    config = serializers.DictField(required=False, default=dict)
-
-
 class BaseToolSerializer(serializers.Serializer):
     unique_name = serializers.CharField(required=True)  # type + id
     data = serializers.DictField(required=True)

@@ -34,26 +34,20 @@ from tables.models import (
     McpTool,
     PythonCode,
     PythonCodeTool,
-    RealtimeChannel,
     Session,
     SourceCollection,
     StorageFile,
     SystemOneConfig,
     WebhookTrigger,
 )
+from realtime.models import RealtimeChannel
 from ai_models.models import (
     DefaultModels,
     EmbeddingConfig,
     EmbeddingModel,
     LLMModel,
 )
-from tables.models.llm_models import (
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-)
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
@@ -77,18 +71,6 @@ def _unique(name: str) -> str:
 def _python_tool(organization):
     code = PythonCode.objects.create(code="def main(**kwargs):\n    return 1\n", entrypoint="main")
     return PythonCodeTool.objects.create(org=organization, name=_unique("forecast"), description="d", python_code=code)
-
-
-def _realtime_config(organization):
-    model = RealtimeModel.objects.create(org=organization, name=_unique("voice-model"))
-    return RealtimeConfig.objects.create(org=organization, custom_name=_unique("Weather voice"), realtime_model=model)
-
-
-def _transcription_config(organization):
-    model = RealtimeTranscriptionModel.objects.create(org=organization, name=_unique("whisper"))
-    return RealtimeTranscriptionConfig.objects.create(
-        org=organization, custom_name=_unique("Weather transcription"), realtime_transcription_model=model
-    )
 
 
 def _venv(organization):
@@ -118,30 +100,24 @@ ROOTS = {
     "tables.SystemOneConfig": lambda organization: SystemOneConfig.objects.create(
         org=organization, custom_name=_unique("Weather decisions"), provider=SystemOneConfig.Provider.LLM
     ),
-    "tables.RealtimeConfig": _realtime_config,
-    "tables.RealtimeTranscriptionConfig": _transcription_config,
-    "tables.OpenAIRealtimeConfig": lambda organization: OpenAIRealtimeConfig.objects.create(
+    "realtime.OpenAIRealtimeConfig": lambda organization: OpenAIRealtimeConfig.objects.create(
         org=organization, custom_name=_unique("OpenAI voice")
     ),
-    "tables.ElevenLabsRealtimeConfig": lambda organization: ElevenLabsRealtimeConfig.objects.create(
+    "realtime.ElevenLabsRealtimeConfig": lambda organization: ElevenLabsRealtimeConfig.objects.create(
         org=organization, custom_name=_unique("ElevenLabs voice")
     ),
-    "tables.GeminiRealtimeConfig": lambda organization: GeminiRealtimeConfig.objects.create(
+    "realtime.GeminiRealtimeConfig": lambda organization: GeminiRealtimeConfig.objects.create(
         org=organization, custom_name=_unique("Gemini voice")
     ),
     "ai_models.LLMModel": lambda organization: LLMModel.objects.create(org=organization, name=_unique("weather-llm")),
     "ai_models.EmbeddingModel": lambda organization: EmbeddingModel.objects.create(
         org=organization, name=_unique("weather-embedder")
     ),
-    "tables.RealtimeModel": lambda organization: RealtimeModel.objects.create(org=organization, name=_unique("voice")),
-    "tables.RealtimeTranscriptionModel": lambda organization: RealtimeTranscriptionModel.objects.create(
-        org=organization, name=_unique("transcriber")
-    ),
     "tables.KeyValueTable": lambda organization: KeyValueTable.objects.create(
         org=organization, name=_unique("weather_cache")
     ),
     "tables.Secret": lambda organization: secret_row(organization, _unique("Weather - LLM key")),
-    "tables.RealtimeChannel": lambda organization: RealtimeChannel.objects.create(
+    "realtime.RealtimeChannel": lambda organization: RealtimeChannel.objects.create(
         org=organization, name=_unique("Weather hotline")
     ),
     "tables.WebhookTrigger": lambda organization: WebhookTrigger.objects.create(

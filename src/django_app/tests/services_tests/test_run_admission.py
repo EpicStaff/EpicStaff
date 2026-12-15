@@ -24,8 +24,8 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models import RealtimeChannel
-from tables.models.realtime_models import (
+from realtime.models import RealtimeChannel
+from realtime.models import (
     OpenAIRealtimeConfig,
     RealtimeAgentChat,
     RealtimeAgentDefinition,

@@ -177,6 +177,7 @@ services:
       CHAT_ENABLED: ${CHAT_ENABLED:?}
       CHAT_UPSTREAM_URL: ${CHAT_UPSTREAM_URL:?}
       CHAT_INTERNAL_API_KEY: ${CHAT_INTERNAL_API_KEY:?}
+      REALTIME_ENABLED: ${REALTIME_ENABLED:?}
       DJANGO_TIMEZONE: ${DJANGO_TIMEZONE:?}
       DJANGO_JWT_ACCESS_LIFETIME: ${DJANGO_JWT_ACCESS_LIFETIME:?}
       DJANGO_JWT_REFRESH_LIFETIME: ${DJANGO_JWT_REFRESH_LIFETIME:?}
@@ -307,6 +308,9 @@ services:
       timeout: 10s
       retries: 100
 
+  # Voice service. Gated behind profiles: ["realtime"]: it starts only when COMPOSE_PROFILES
+  # includes "realtime"; REALTIME_ENABLED=true then exposes voice in Django, nginx and the UI.
+  # Nothing outside the profile may depend_on it, or a stack without voice would not start.
   realtime:
     mem_limit: 256m
     pids_limit: 256
@@ -317,6 +321,7 @@ services:
     restart: unless-stopped
     image: ghcr.io/epicstaff/realtime:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}realtime
+    profiles: ["realtime"]
     build:
       context: .
       dockerfile: ./realtime/Dockerfile.realtime
@@ -719,6 +724,7 @@ services:
       AUDITOR_API_URL: ${AUDITOR_API_URL:?}
       CHAT_ENABLED: ${CHAT_ENABLED:?}
       CHAT_API_URL: ${CHAT_API_URL:?}
+      REALTIME_ENABLED: ${REALTIME_ENABLED:?}
       SESSION_AUDIT_TRAIL_ENABLED: ${SESSION_AUDIT_TRAIL_ENABLED:?}
       USER_AUDIT_TRAIL_ENABLED: ${USER_AUDIT_TRAIL_ENABLED:?}
       PLUGINS_ENABLED: ${PLUGINS_ENABLED:?}
@@ -807,6 +813,7 @@ services:
       AUDITOR_PORT: ${AUDITOR_PORT:?}
       CHAT_ENABLED: ${CHAT_ENABLED:?}
       CHAT_UPSTREAM_URL: ${CHAT_UPSTREAM_URL:?}
+      REALTIME_ENABLED: ${REALTIME_ENABLED:?}
       STORAGE_HOST: ${STORAGE_HOST:?}
       STORAGE_PORT: ${STORAGE_PORT:?}
       STORAGE_BUCKET: ${STORAGE_BUCKET:?}
@@ -838,6 +845,12 @@ services:
       - type: bind
         source: ./nginx/docker-entrypoint.d/15-normalize-chat-enabled.envsh
         target: /docker-entrypoint.d/15-normalize-chat-enabled.envsh
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./nginx/docker-entrypoint.d/15-normalize-realtime-enabled.envsh
+        target: /docker-entrypoint.d/15-normalize-realtime-enabled.envsh
         read_only: true
         bind:
           create_host_path: false
@@ -908,8 +921,6 @@ services:
       django_app:
         condition: service_healthy
       frontend:
-        condition: service_started
-      realtime:
         condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8081/nginx-health || exit 1"]

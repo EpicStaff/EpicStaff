@@ -17,7 +17,6 @@ const CHANNEL: RealtimeChannel = {
     name: 'Support line 8',
     channel_type: 'twilio',
     token: 'token-8',
-    realtime_agent: null,
     realtime_agent_definition: null,
     is_enabled: true,
     created_by: null,
