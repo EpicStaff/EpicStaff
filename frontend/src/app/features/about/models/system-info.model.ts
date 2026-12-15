@@ -1,10 +1,12 @@
-/** `GET system-info/`: the backend's build and which optional features it has switched on. */
+/** `GET system-info/`: the backend's build, its timezone and which optional features it has switched on. */
 export interface SystemInfo {
     version: string | null;
     git_ref: string | null;
     git_sha: string | null;
     commit_date: string | null;
     import_version: number;
+    /** The installation's IANA timezone (`DJANGO_TIMEZONE`). */
+    timezone: string;
     features: SystemInfoFeatures;
 }
 

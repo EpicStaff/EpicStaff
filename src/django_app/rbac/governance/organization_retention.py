@@ -69,25 +69,28 @@ class OrganizationRetentionService(CrossOrgResourceService):
         stored row a concurrent update cannot change underneath it.
 
         Args:
-            data: The raw PATCH body. Unsent types are left unchanged; null resets a type
-                to the instance default.
+            data: The raw PATCH body. Unsent fields are left unchanged; null resets a type,
+                or the timezone, to the instance default.
 
         Raises:
             OrganizationNotFoundError: The organization does not exist or has no config.
-            FormValidationError: A value is neither null, allowed by the policy, nor the
-                stored one, or no retention field was sent.
+            FormValidationError: A days value is neither null, allowed by the policy, nor the
+                stored one; the timezone is not null or an IANA zone name; the dashboard
+                schedule is invalid; or no updatable field was sent.
         """
         effective = self.resolve_for_write(actor, org_id, action=Permission.UPDATE)
         self.assert_can(effective, Permission.UPDATE)
         config = OrganizationConfig.objects.select_for_update().filter(org_id=org_id).first()
         if config is None:
             raise OrganizationNotFoundError()
-        values, schedule = self._validator.validate_update(data, config)
+        validated = self._validator.validate_update(data, config)
         retention_fields = {
             OrganizationConfig.RETENTION_FIELD_BY_DATA_TYPE[data_type]: days
-            for data_type, days in values.items()
+            for data_type, days in validated.days.items()
         }
-        fields = {**retention_fields, **schedule}
+        if validated.timezone_sent:
+            retention_fields["retention_timezone"] = validated.timezone
+        fields = {**retention_fields, **validated.dashboard_schedule}
         changed = any(getattr(config, field_name) != value for field_name, value in fields.items())
         for field_name, value in fields.items():
             setattr(config, field_name, value)

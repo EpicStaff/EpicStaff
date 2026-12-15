@@ -11,7 +11,7 @@ class SystemInfoFeaturesSerializer(serializers.Serializer):
 
 
 class SystemInfoSerializer(serializers.Serializer):
-    """Build identity and feature switches of this installation.
+    """Build identity, timezone and feature switches of this installation.
 
     The build fields are null when the image was built without CI build arguments.
     """
@@ -21,4 +21,5 @@ class SystemInfoSerializer(serializers.Serializer):
     git_sha = serializers.CharField(allow_null=True)
     commit_date = serializers.CharField(allow_null=True)
     import_version = serializers.IntegerField()
+    timezone = serializers.CharField(help_text="IANA timezone of this installation.")
     features = SystemInfoFeaturesSerializer()
