@@ -110,18 +110,6 @@ def _twenty_one_ids_and_a_duplicate(case) -> list[int]:
     ("make_fields", "field", "code"),
     [
         pytest.param(
-            lambda case: {"message": "", "approver_user_ids": [case["member"].id]},
-            "message",
-            "required",
-            id="empty-message",
-        ),
-        pytest.param(
-            lambda case: {"approver_user_ids": []},
-            "approver_user_ids",
-            "required",
-            id="no-approvers",
-        ),
-        pytest.param(
             # A duplicate is dropped before the count, so it does not hide the 21 distinct ones.
             lambda case: {"approver_user_ids": _twenty_one_ids_and_a_duplicate(case)},
             "approver_user_ids",
@@ -210,6 +198,35 @@ def test_invalid_node_settings_refuse_the_save_and_write_nothing(
     flow.refresh_from_db()
     assert flow.save_version == save_version_before
     assert stored_human_nodes(editor, flow) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("message", "with_approver"),
+    [
+        # A node without approvers runs past without pausing, so it is a valid node to save.
+        pytest.param("", True, id="empty-message"),
+        pytest.param(MESSAGE, False, id="no-approvers"),
+        pytest.param("", False, id="empty-message-and-no-approvers"),
+    ],
+)
+def test_a_node_without_a_message_or_approvers_is_saved(
+    editor, flow, member_only, message, with_approver
+):
+    approver_user_ids = [member_only.id] if with_approver else []
+
+    response = save_flow(
+        editor,
+        flow,
+        human_approval_node_list=[
+            human_node_payload(flow, message=message, approver_user_ids=approver_user_ids)
+        ],
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (node,) = stored_human_nodes(editor, flow)
+    assert node["message"] == message
+    assert node["approver_user_ids"] == approver_user_ids
 
 
 FORM_FIELDS = (

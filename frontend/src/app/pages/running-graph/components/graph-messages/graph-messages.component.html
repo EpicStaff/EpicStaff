@@ -421,12 +421,13 @@
         <div
             class="waiting-banner"
             role="status"
+            [style.--waiting-banner-accent]="approvalNodeColor"
         >
-            <app-svg-icon
+            <i
                 class="waiting-banner__icon"
-                icon="hourglass"
-                size="1.25rem"
-            />
+                [class]="approvalNodeIcon"
+                aria-hidden="true"
+            ></i>
             <div class="waiting-banner__text">
                 <span class="waiting-banner__title text-body-medium">Waiting for approval</span>
                 @if (waitingApprovalMessage; as approvalMessage) {

@@ -62,6 +62,7 @@ from tables.models.session_models import (
     SessionWarningMessage,
 )
 from tables.services.agent_node_payload_service import AgentNodePayloadService
+from tables.services.approvals.approver_directory import OrgApproverDirectory
 from tables.services.approvals.waiting_sessions import (
     STOPPED_WHILE_WAITING_REASON,
     PausedSessionStopper,
@@ -668,7 +669,9 @@ class SessionManagerService(metaclass=SingletonMeta):
             "test_payload"
         )
         schedule_trigger_node_list = ScheduleTriggerNode.objects.filter(graph=graph.pk)
-        human_approval_node_list = HumanApprovalNode.objects.filter(graph=graph.pk)
+        human_approval_node_list = HumanApprovalNode.objects.filter(
+            graph=graph.pk
+        ).prefetch_related("approver_users")
         classification_decision_table_node_list = (
             ClassificationDecisionTableNode.objects.filter(graph=graph.pk)
             .select_related(
@@ -957,8 +960,18 @@ class SessionManagerService(metaclass=SingletonMeta):
             cv.convert_decision_table_node_to_pydantic(decision_table_node=item, resolver=resolver)
             for item in decision_table_node_list
         ]
+        # Members who left the org since the flow was saved are not asked, so they do not count.
+        active_approver_ids = OrgApproverDirectory(graph.org_id).active_member_ids(
+            user.pk for item in human_approval_node_list for user in item.approver_users.all()
+        )
         human_approval_node_data_list = [
-            cv.convert_human_approval_node_to_pydantic(human_approval_node=item, resolver=resolver)
+            cv.convert_human_approval_node_to_pydantic(
+                human_approval_node=item,
+                resolver=resolver,
+                has_approvers=any(
+                    user.pk in active_approver_ids for user in item.approver_users.all()
+                ),
+            )
             for item in human_approval_node_list
         ]
 

@@ -21,7 +21,7 @@ import {
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
 import { AppSvgIconComponent } from '@shared/components';
-import { GraphSessionStatus } from '@shared/models';
+import { GraphSessionStatus, NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
 import { runtimeNodeNameToLabel } from '@shared/utils';
 import { EMPTY, forkJoin, interval, Subject, Subscription } from 'rxjs';
 import { catchError, exhaustMap, map, takeUntil } from 'rxjs/operators';
@@ -195,6 +195,10 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
     @Input() compact: boolean = false;
     @Output() sessionStatusChanged = new EventEmitter<GraphSessionStatus>();
     @Output() messagesChanged = new EventEmitter<GraphMessage[]>();
+
+    /** The waiting banner takes the Human approval node's icon and colour in the flow editor. */
+    protected readonly approvalNodeIcon = NODE_ICONS[NodeType.HUMAN_APPROVAL];
+    protected readonly approvalNodeColor = NODE_COLORS[NodeType.HUMAN_APPROVAL];
 
     // Data arrays and objects
     public session: GraphSession | null = null;

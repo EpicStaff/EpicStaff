@@ -53,9 +53,9 @@
     </div>
 }
 
-<!-- Ports (skip all ports for table nodes as they render internally) -->
+<!-- Ports (skipped for the nodes that draw their own: the tables and the Human approval node) -->
 @for (port of this.node.ports; track port.id) {
-    @if (node.type !== NodeType.TABLE && node.type !== NodeType.CLASSIFICATION_TABLE) {
+    @if (!drawsOwnPorts) {
         <div
             class="port-wrapper port-index-{{ $index }} port-position-{{ port.position }}"
             [class.no-hover]="isReadOnly()"
@@ -279,12 +279,18 @@
             (actualClick)="onEditClick()"
         ></app-classification-decision-table-node>
     }
+    @case (NodeType.HUMAN_APPROVAL) {
+        <app-human-approval-node
+            [node]="humanApprovalNode!"
+            (actualClick)="onEditClick()"
+        ></app-human-approval-node>
+    }
     @default {
         <ng-container *ngTemplateOutlet="interactiveNode"></ng-container>
     }
 }
-<!-- Table roots draw their outline as an inset box-shadow (no header row), so they get their own action bar here instead of inside .interactive-node-body. -->
-@if ((node.type === NodeType.TABLE || node.type === NodeType.CLASSIFICATION_TABLE) && hasDeleteChip) {
+<!-- Table-style roots draw their outline as an inset box-shadow (no header row), so they get their own action bar here instead of inside .interactive-node-body. -->
+@if (drawsOwnPorts && hasDeleteChip) {
     <div class="node-action-bar node-action-bar--table">
         <div
             class="actions"

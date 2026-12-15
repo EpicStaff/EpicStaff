@@ -292,7 +292,9 @@ class HumanApprovalNodeData(BaseModel):
 
     The routes are runtime node names, or None for END. The approvers are not sent: crew
     only pauses, and Django notifies them. `id` is the Django node id; crew sends it back
-    as the pause request's `node_id`.
+    as the pause request's `node_id`. Without approvers (`has_approvers` False: none listed,
+    or none still an active member) crew does not pause: the node outputs None and takes
+    the Approved route, or the Answered route of a Choices or Text form.
     """
 
     id: int
@@ -300,6 +302,7 @@ class HumanApprovalNodeData(BaseModel):
     input_map: dict[str, Any]
     output_variable_path: str | None = None
     message: str
+    has_approvers: bool = True
     response_type: Literal["boolean", "choices", "text"] = "boolean"
     choices: list[str] = []
     allow_multiple_choices: bool = False

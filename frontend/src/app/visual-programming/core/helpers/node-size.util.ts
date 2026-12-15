@@ -69,14 +69,13 @@ export function getClassificationTableVisualHeight(
 
 export const TABLE_NODE_WIDTH = 330;
 
-// A Human approval node has one output port per outcome, stacked on its right edge: the first at the
-// header's centre, the next ones 40px lower each (`flow-base-node.component.scss` places them the same way).
-export const HUMAN_APPROVAL_FIRST_OUTPUT_OFFSET = 30;
-export const HUMAN_APPROVAL_OUTPUT_PITCH = 40;
+// A Human approval node is drawn like a DT: a header, then one row per output with its port on the row's right edge.
+export const HUMAN_APPROVAL_HEADER_HEIGHT = DT_HEADER_HEIGHT;
+export const HUMAN_APPROVAL_ROW_HEIGHT = DT_ROW_HEIGHT;
+export const HUMAN_APPROVAL_INPUT_PORT_CENTER_Y_OFFSET = DT_INPUT_PORT_CENTER_Y_OFFSET;
 
 export function getHumanApprovalNodeHeight(settings: HumanApprovalRouteSettings): number {
-    const outputCount = humanApprovalRoutesFor(settings).length;
-    return HUMAN_APPROVAL_FIRST_OUTPUT_OFFSET * 2 + HUMAN_APPROVAL_OUTPUT_PITCH * (outputCount - 1);
+    return HUMAN_APPROVAL_HEADER_HEIGHT + HUMAN_APPROVAL_ROW_HEIGHT * humanApprovalRoutesFor(settings).length;
 }
 
 function isPositiveFinite(value: unknown): value is number {
@@ -121,7 +120,7 @@ export function getDefaultNodeSize(type: NodeType, data?: unknown): { width: num
 
         case NodeType.HUMAN_APPROVAL:
             return {
-                width: 330,
+                width: TABLE_NODE_WIDTH,
                 height: getHumanApprovalNodeHeight((data as HumanApprovalRouteSettings | undefined) ?? {}),
             };
 
@@ -153,6 +152,10 @@ export function normalizeTableNodeSize(node: NodeModel): NodeModel {
                 height: getClassificationTableVisualHeight(tableData?.condition_groups ?? []),
             },
         };
+    }
+
+    if (node.type === NodeType.HUMAN_APPROVAL) {
+        return { ...node, size: getDefaultNodeSize(NodeType.HUMAN_APPROVAL, node.data) };
     }
 
     return node;

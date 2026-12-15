@@ -40,5 +40,6 @@ export * from './secret-code-lock.util';
 export * from './secret-name.util';
 export * from './storage-grants.util';
 export * from './telegram-registration-warning.util';
+export * from './ticking-now.util';
 export * from './token-price.util';
 export * from './unique-name.util';

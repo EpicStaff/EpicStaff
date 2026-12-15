@@ -383,6 +383,67 @@ async def test_an_answer_follows_the_answered_route_with_the_answer_in_the_outpu
     assert "told" not in variables
 
 
+def _without_approvers(flow: dict) -> dict:
+    """`flow` with its Human approval node marked as having no active approver."""
+    (human_node,) = flow["human_approval_node_list"]
+    return {**flow, "human_approval_node_list": [{**human_node, "has_approvers": False}]}
+
+
+def _text_flow(answered: str | None) -> dict:
+    flow = _choices_flow(answered)
+    flow["human_approval_node_list"][0].update(
+        {"response_type": "text", "choices": [], "allow_multiple_choices": False}
+    )
+    return flow
+
+
+@pytest.mark.parametrize(
+    ("flow", "expected_paid"),
+    [
+        pytest.param(_refund_flow(), 70, id="boolean-takes-the-approved-route"),
+        pytest.param(_refund_flow(approved=None), None, id="boolean-empty-approved-route-ends"),
+        pytest.param(_choices_flow("Pay out"), 70, id="choices-takes-the-answered-route"),
+        pytest.param(_choices_flow(None), None, id="choices-empty-answered-route-ends"),
+        pytest.param(_text_flow("Pay out"), 70, id="text-takes-the-answered-route"),
+        pytest.param(_text_flow(None), None, id="text-empty-answered-route-ends"),
+    ],
+)
+async def test_a_node_without_approvers_runs_past_without_pausing(
+    make_service, redis_service, flow, expected_paid
+):
+    django = Django()
+
+    await _run(await make_service(django), _session(_without_approvers(flow)))
+
+    assert django.pauses == []
+    assert "approval_requested" not in _types(_messages(redis_service))
+    assert _statuses(redis_service)[-1]["status"] == "end"
+    variables = _final_variables(redis_service)
+    assert variables["approval"] is None
+    assert variables.get("paid") == expected_paid
+    assert "told" not in variables
+
+
+async def test_a_paused_node_whose_approvers_left_still_follows_the_decision(
+    make_service, redis_service
+):
+    posted = await _paused(make_service, redis_service, _refund_flow())
+    redis_service.aupdate_session_status.reset_mock()
+
+    await _run(
+        await make_service(Django()),
+        _session(
+            _without_approvers(_refund_flow()), resume=_resume(posted, DECISION_REJECTED)
+        ),
+    )
+
+    assert _statuses(redis_service)[-1]["status"] == "end"
+    variables = _final_variables(redis_service)
+    assert variables["approval"] == DECISION_REJECTED
+    assert variables["told"] == "sorry"
+    assert "paid" not in variables
+
+
 async def test_the_approval_request_message_carries_only_the_message(make_service, redis_service):
     # The deadline lives on the approval request in Django; crew knows nothing of it.
     await _run(await make_service(Django()), _session(_refund_flow()))

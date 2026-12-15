@@ -35,9 +35,11 @@ from tables.serializers.approval_serializers import (
     TextAnswerSerializer,
     decision_serializer_for,
 )
+from tables.services.approvals.approval_list_query import ApprovalListQuery
 from tables.services.approvals.approver_directory import OrgApproverDirectory
 from tables.services.approvals.decision_service import ApprovalDecisionService
 from user_audit.read_only import reads_only
+from utils.pagination import DefaultLimitOffsetPagination
 
 
 class ApproverCandidatesView(OrgScopedServiceViewSetMixin, APIView):
@@ -83,22 +85,56 @@ class ApprovalRequestScopeMixin(OrgScopedServiceViewSetMixin):
         }
 
 
+class ApprovalRequestPagination(DefaultLimitOffsetPagination):
+    """Pages of the Approvals list; the view adds `tab_counts` and `flow_counts` to the body."""
+
+    default_limit = 20
+    max_limit = 200
+
+    def get_paginated_response_schema(self, schema):
+        paginated = super().get_paginated_response_schema(schema)
+        paginated["properties"]["tab_counts"] = {
+            "type": "object",
+            "description": "Totals of both tabs under `search` and `response_type` "
+            "(not `decided_status`).",
+            "properties": {"pending": {"type": "integer"}, "decided": {"type": "integer"}},
+            "required": ["pending", "decided"],
+        }
+        paginated["properties"]["flow_counts"] = {
+            "type": "object",
+            "description": "For each flow on this page, keyed by flow id: its rows under "
+            "every filter, on all pages.",
+            "additionalProperties": {"type": "integer"},
+        }
+        paginated["required"] = [*paginated["required"], "tab_counts", "flow_counts"]
+        return paginated
+
+
 class ApprovalRequestListView(ApprovalRequestScopeMixin, generics.ListAPIView):
     serializer_class = ApprovalRequestSerializer
+    pagination_class = ApprovalRequestPagination
+    # Only tells the schema the model; `list` builds the rows from `listed_requests()`.
+    queryset = ApprovalRequest.objects.none()
 
-    @extend_schema(parameters=[ApprovalRequestListQuerySerializer])
+    @extend_schema(
+        parameters=[ApprovalRequestListQuerySerializer],
+        description="The caller's requests in the active org, one tab at a time. "
+        "`limit` defaults to 20; a larger one than 200 is cut to 200.",
+    )
     def get(self, request, *args, **kwargs):
         return super().get(request, *args, **kwargs)
 
-    def get_queryset(self):
-        query = ApprovalRequestListQuerySerializer(data=self.request.query_params)
+    def list(self, request, *args, **kwargs):
+        query = ApprovalRequestListQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        requests = self.listed_requests().with_flow()
-        if query.validated_data["status"] == ApprovalRequestListQuerySerializer.PENDING:
-            requests = requests.filter(status=ApprovalRequest.Status.PENDING)
-        else:
-            requests = requests.exclude(status=ApprovalRequest.Status.PENDING)
-        return requests.order_by("-created_at", "-pk")
+        approval_list = ApprovalListQuery(self.listed_requests(), **query.validated_data)
+        page = self.paginate_queryset(approval_list.rows())
+        response = self.get_paginated_response(self.get_serializer(page, many=True).data)
+        response.data["tab_counts"] = approval_list.tab_counts()
+        response.data["flow_counts"] = approval_list.flow_counts(
+            approval.flow_id for approval in page
+        )
+        return response
 
 
 class ApprovalRequestDecideView(ApprovalRequestScopeMixin, generics.GenericAPIView):

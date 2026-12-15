@@ -12,7 +12,7 @@ import {
     getCollisionBounds,
     hasCollision,
 } from '../../core/helpers/node-placement.utils';
-import { CDT_ROW_HEIGHT, DT_ROW_HEIGHT, HUMAN_APPROVAL_OUTPUT_PITCH } from '../../core/helpers/node-size.util';
+import { CDT_ROW_HEIGHT, DT_ROW_HEIGHT, HUMAN_APPROVAL_ROW_HEIGHT } from '../../core/helpers/node-size.util';
 import { ConnectionModel } from '../../core/models/connection.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
 import { FlowModel } from '../../core/models/flow.model';
@@ -279,7 +279,7 @@ function routePortIdsWithRow(unionId: string, node: NodeModel): ReadonlySet<stri
 function routeRowHeight(type: NodeType): number {
     if (type === NodeType.TABLE) return DT_ROW_HEIGHT;
     if (type === NodeType.CLASSIFICATION_TABLE) return CDT_ROW_HEIGHT;
-    if (type === NodeType.HUMAN_APPROVAL) return HUMAN_APPROVAL_OUTPUT_PITCH;
+    if (type === NodeType.HUMAN_APPROVAL) return HUMAN_APPROVAL_ROW_HEIGHT;
     return 0;
 }
 

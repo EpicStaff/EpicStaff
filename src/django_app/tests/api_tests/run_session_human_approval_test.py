@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from rbac.models import OrganizationUser
 from tables.models import Session, SubGraphNode
 from tests.human_approval_helpers import (
     MESSAGE,
@@ -84,6 +85,55 @@ def test_crew_receives_the_node_with_runtime_route_names_and_no_approvers(
     assert crew_node["timeout_next_node"] is None
     assert "approver_user_ids" not in crew_node
     assert admin_acme.email not in json.dumps(payload)
+
+
+def _no_change(approver, acme):
+    pass
+
+
+def _remove_from_org(approver, acme):
+    OrganizationUser.objects.filter(user=approver, org=acme).delete()
+
+
+def _deactivate(approver, acme):
+    approver.is_active = False
+    approver.save(update_fields=["is_active"])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("with_approver", "after_save", "expected_has_approvers"),
+    [
+        pytest.param(True, _no_change, True, id="active-member-approver"),
+        pytest.param(False, _no_change, False, id="no-approvers"),
+        pytest.param(True, _remove_from_org, False, id="only-approver-left-the-org"),
+        pytest.param(True, _deactivate, False, id="only-approver-deactivated"),
+    ],
+)
+def test_crew_is_told_whether_the_node_has_an_active_approver(
+    editor,
+    acme,
+    member_only,
+    redis_client_mock,
+    org_storage,
+    with_approver,
+    after_save,
+    expected_has_approvers,
+):
+    org_storage(acme)
+    graph, start = flow_with_start(acme, "Refunds")
+    human_node = add_human_node(
+        editor, graph, approver_user_ids=[member_only.id] if with_approver else []
+    )
+    connect(graph, start.id, human_node["id"])
+    after_save(member_only, acme)
+
+    response = _run(editor, graph)
+
+    assert response.status_code == 201, response.content
+    (payload,) = published_session_payloads(redis_client_mock)
+    (crew_node,) = payload["graph"]["human_approval_node_list"]
+    assert crew_node["has_approvers"] is expected_has_approvers
 
 
 @pytest.mark.django_db

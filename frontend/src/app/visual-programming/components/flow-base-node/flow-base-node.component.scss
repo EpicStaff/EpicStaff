@@ -467,31 +467,10 @@
     }
 }
 
-:host(.type-table) {
+:host(.type-table),
+:host(.type-human-approval) {
     height: auto !important;
     min-height: fit-content;
-}
-
-// One output per outcome on the right edge: the first at 30px, then 40px apart. Keep in step with
-// HUMAN_APPROVAL_FIRST_OUTPUT_OFFSET / HUMAN_APPROVAL_OUTPUT_PITCH (node-size.util.ts), which place the
-// same ports for layout and routing. The input is port 0, so output N is port N + 1.
-:host(.type-human-approval) {
-    .interactive-node-body {
-        // Room for the outcome labels, so a long title does not run under them.
-        padding-right: 96px;
-    }
-
-    .port-position-right {
-        top: calc(30px + (var(--port-index) - 1) * 40px);
-
-        // Always shown, inside the node: the ports are told apart only by their labels.
-        .port-label {
-            left: auto;
-            right: calc(100% + 4px);
-            opacity: 1;
-            background: none;
-        }
-    }
 }
 
 :host(.type-note) {

@@ -21,78 +21,9 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-
-    &__empty {
-        margin: 0;
-        color: var(--color-ks-transparent-text-60);
-    }
-
-    &__search {
-        width: 100%;
-        padding: 8px 12px;
-        border: 1px solid var(--color-input-border);
-        border-radius: 4px;
-        background: var(--color-input-background);
-        color: var(--color-text-primary);
-        outline: none;
-
-        &::placeholder {
-            color: var(--color-ks-transparent-text-60);
-        }
-
-        &:focus {
-            border-color: var(--accent-color);
-        }
-    }
-
-    &__options {
-        display: flex;
-        flex-direction: column;
-        max-height: 200px;
-        margin: 0;
-        padding: 4px 0;
-        overflow-y: auto;
-        list-style: none;
-        border: 1px solid var(--color-input-border);
-        border-radius: 4px;
-
-        .approver-picker__empty {
-            padding: 8px 12px;
-        }
-    }
 }
 
-@mixin native-field {
-    padding: 8px 12px;
-    border: 1px solid var(--color-input-border);
-    border-radius: 4px;
-    background: var(--color-input-background);
-    color: var(--color-text-primary);
-    outline: none;
-
-    &:focus {
-        border-color: var(--accent-color);
-    }
-
-    &:disabled {
-        cursor: not-allowed;
-    }
-}
-
-.response-type {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-
-    &__select {
-        width: 100%;
-        cursor: pointer;
-        @include native-field;
-    }
-}
-
-.choices,
-.wait-for {
+.choices {
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -103,50 +34,35 @@
     }
 }
 
-.wait-for {
+// The unit select takes the full row under Forever, about 60% next to the amount stepper otherwise.
+.timeout {
+    display: flex;
+    flex-direction: column;
+
     &__row {
         display: flex;
         gap: 8px;
     }
 
-    &__amount {
-        flex: 1;
-        min-width: 0;
-        @include native-field;
-    }
-
     &__unit {
-        cursor: pointer;
-        @include native-field;
-    }
-}
-
-.approver-option {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    width: 100%;
-    padding: 8px 12px;
-    border: none;
-    background: none;
-    color: var(--color-text-primary);
-    text-align: left;
-    cursor: pointer;
-
-    &:hover,
-    &:focus-visible {
-        background: var(--color-ks-hover-row);
+        flex: 3 1 0;
+        min-width: 0;
     }
 
-    &__email {
-        color: var(--color-ks-transparent-text-60);
+    &__value {
+        flex: 2 1 0;
+        min-width: 0;
+    }
+
+    &__readonly {
+        color: var(--color-text-primary);
     }
 }
 
 .picked-members {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
     margin: 0;
     padding: 0;
@@ -176,4 +92,12 @@
             color: var(--color-text-primary);
         }
     }
+}
+
+.choices__multiple {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-text-secondary);
+    cursor: pointer;
 }

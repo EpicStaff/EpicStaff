@@ -2,9 +2,12 @@ from collections.abc import Sequence
 
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from src.shared.runtime_node_name import runtime_node_name_to_label
 from tables.models import ApprovalRequest, ApprovalResponseType
+from tables.services.approvals.approval_list_query import ApprovalListQuery
 
 DECISION_COMMENT_MAX_LENGTH = 2000
+APPROVAL_SEARCH_MAX_LENGTH = 200
 TEXT_ANSWER_MAX_LENGTH = 5000
 
 
@@ -50,10 +53,33 @@ class ApproverCandidatesQuerySerializer(serializers.Serializer):
 
 
 class ApprovalRequestListQuerySerializer(serializers.Serializer):
-    PENDING = "pending"
-    DECIDED = "decided"
-
-    status = serializers.ChoiceField(choices=[PENDING, DECIDED], default=PENDING)
+    status = serializers.ChoiceField(
+        choices=[ApprovalListQuery.PENDING, ApprovalListQuery.DECIDED],
+        default=ApprovalListQuery.PENDING,
+    )
+    search = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=APPROVAL_SEARCH_MAX_LENGTH,
+        help_text="Case-insensitive text in the flow name, the node name or the message.",
+    )
+    response_type = serializers.ChoiceField(choices=ApprovalResponseType.choices, required=False)
+    decided_status = serializers.ChoiceField(
+        choices=[
+            status.value
+            for status in ApprovalRequest.Status
+            if status != ApprovalRequest.Status.PENDING
+        ],
+        required=False,
+        help_text="Only with `status=decided`; ignored for pending requests.",
+    )
+    order = serializers.ChoiceField(
+        choices=[ApprovalListQuery.OLDEST, ApprovalListQuery.NEWEST],
+        required=False,
+        help_text="By `created_at` for pending requests (default `oldest`), by "
+        "`decided_at` for decided ones (default `newest`).",
+    )
 
 
 class ApprovalFlowSerializer(serializers.Serializer):
@@ -69,9 +95,14 @@ class ApprovalRequestSerializer(serializers.ModelSerializer):
     """
 
     flow = ApprovalFlowSerializer(source="*")
+    node_name = serializers.SerializerMethodField()
     decided_by_display = serializers.SerializerMethodField()
     answer = serializers.SerializerMethodField()
     can_open_session = serializers.SerializerMethodField()
+
+    def get_node_name(self, approval: ApprovalRequest) -> str:
+        """The node's current name, else its label at the pause (without the id suffix)."""
+        return approval.current_node_name or runtime_node_name_to_label(approval.runtime_node_name)
 
     class Meta:
         model = ApprovalRequest
@@ -80,6 +111,7 @@ class ApprovalRequestSerializer(serializers.ModelSerializer):
             "status",
             "message",
             "flow",
+            "node_name",
             "session_id",
             "created_at",
             "expires_at",

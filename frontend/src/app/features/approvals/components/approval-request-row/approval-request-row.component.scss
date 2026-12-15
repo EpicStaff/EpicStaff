@@ -1,0 +1,279 @@
+@use '../../../../../styles/a11y-mixins';
+
+// The row is its own size container: below about 1200px of page width the two halves stack.
+// 1100px of row = 1200px page − 2 × 32px page padding − 2px card border − 2 × 16px card padding, rounded down.
+$stack-below: 1100px;
+
+:host {
+    display: block;
+    container-type: inline-size;
+}
+
+.request {
+    display: flex;
+    overflow: hidden;
+    border: 1px solid var(--color-table-border);
+    border-radius: var(--radius-xl);
+    background: var(--color-background-body);
+    color: var(--color-text-primary);
+
+    @container (max-width: #{$stack-below}) {
+        flex-direction: column;
+    }
+
+    // The question: the design paints the "Line" colour as this half's fill.
+    &__question {
+        display: flex;
+        flex: 1 0 0;
+        flex-direction: column;
+        gap: var(--space-sm);
+        min-width: 0;
+        padding: var(--space-lg);
+        background: var(--color-flow-card-bg);
+    }
+
+    &__top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: var(--space-sm);
+        min-height: 40px;
+    }
+
+    // Flexes with an ellipsis instead of the design's fixed 286px, so the badge and the button keep their room.
+    &__title {
+        display: flex;
+        flex: 1 1 160px;
+        flex-direction: column;
+        gap: var(--space-3xs);
+        min-width: 0;
+    }
+
+    &__node {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__form {
+        color: var(--color-text-secondary);
+    }
+
+    &__cluster {
+        display: flex;
+        flex-shrink: 0;
+        align-items: center;
+        gap: var(--space-sm);
+    }
+
+    // The approver reads the whole message; it keeps the line breaks the flow wrote.
+    &__message {
+        margin: 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    &__side {
+        display: flex;
+        flex: 1 0 0;
+        flex-direction: column;
+        gap: var(--space-sm);
+        min-width: 0;
+        padding: var(--space-lg);
+    }
+
+    &--closed &__side {
+        gap: var(--space-lg);
+    }
+
+    &__field {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        border: 1px solid var(--color-table-border);
+        border-radius: var(--radius-lg);
+        background: transparent;
+        color: var(--color-text-primary);
+        resize: vertical;
+        transition: border-color 0.2s ease;
+
+        &::placeholder {
+            color: var(--color-text-secondary);
+        }
+
+        &:focus {
+            outline: none;
+            border-color: var(--accent-color);
+        }
+
+        // One line of text centred in the 40px field: the design's 12px top inset leaves no room for the 18px line.
+        &--comment {
+            height: 40px;
+            min-height: 40px;
+            padding: 10px var(--space-md);
+        }
+
+        &--reply {
+            height: 80px;
+            min-height: 80px;
+            padding: var(--space-sm);
+        }
+    }
+
+    &__actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: var(--space-sm);
+
+        &--spread {
+            justify-content: space-between;
+        }
+    }
+
+    &__counter {
+        color: var(--color-text-secondary);
+
+        &--over {
+            color: var(--color-status-error);
+        }
+    }
+
+    &__choices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-sm);
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+
+    // The form label beside the question already says it; screen readers still get the group's name.
+    &__legend {
+        @include a11y-mixins.visually-hidden;
+    }
+
+    &__no-answer {
+        margin: 0;
+        color: var(--color-text-secondary);
+    }
+
+    // At the bottom of the half: under the answer, or alone at the foot of a row without one.
+    &__decider {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2xs);
+        margin-top: auto;
+        color: var(--color-text-secondary);
+
+        app-user-avatar {
+            margin-right: var(--space-2xs);
+        }
+    }
+}
+
+// A line of the outcome: a label, then its value.
+.result {
+    display: flex;
+    gap: var(--space-lg);
+
+    &--chips {
+        align-items: center;
+    }
+
+    &__label {
+        flex-shrink: 0;
+        width: 56px;
+        color: var(--color-text-secondary);
+    }
+
+    &__value {
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    &__chips {
+        display: flex;
+        flex: 1;
+        flex-wrap: wrap;
+        gap: var(--space-sm);
+        min-width: 0;
+    }
+
+    &__chip {
+        display: inline-flex;
+        align-items: center;
+        max-width: 100%;
+        min-height: 28px;
+        padding: 0 var(--space-sm);
+        box-sizing: border-box;
+        border-radius: var(--radius-sm);
+        background: var(--color-flow-card-bg);
+        overflow-wrap: anywhere;
+    }
+}
+
+// A selectable answer. The native input stays for keyboard and screen readers, out of sight.
+.option-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 100%;
+    min-height: 40px;
+    padding: 0 var(--space-lg);
+    box-sizing: border-box;
+    // No semantic token holds the 16% white of the design's chip outline; the primitive is the exact value.
+    border: 1px solid var(--fog-alpha-16);
+    border-radius: var(--radius-sm);
+    background: var(--color-flow-card-bg);
+    color: var(--color-text-primary);
+    cursor: pointer;
+    transition: border-color 0.15s ease;
+
+    &:hover {
+        border-color: var(--inactive-purple);
+    }
+
+    &:has(:focus-visible) {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 2px;
+    }
+
+    &--chosen,
+    &--chosen:hover {
+        border-color: var(--accent-color);
+    }
+
+    &__input {
+        @include a11y-mixins.visually-hidden;
+    }
+
+    // Only several-answer requests show it: unchecked an outlined box, checked a light box with a dark tick.
+    &__mark {
+        display: inline-flex;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        box-sizing: border-box;
+        border: 1px solid var(--color-text-primary);
+        border-radius: var(--radius-sm);
+        color: var(--color-background-body);
+    }
+
+    &--chosen &__mark {
+        background: var(--color-text-primary);
+    }
+
+    &__text {
+        min-width: 0;
+        padding: 10px 0;
+        overflow-wrap: anywhere;
+    }
+}

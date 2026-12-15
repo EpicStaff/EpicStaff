@@ -1,154 +1,199 @@
-<div class="approvals-page">
-    <div class="sticky-header">
-        <header class="header">
-            <div class="header-titles">
-                <h1 class="title">Approvals</h1>
-            </div>
-        </header>
-        <div class="tabs">
-            @for (tab of tabs; track tab.status) {
-                <app-tab-button
-                    [active]="activeTab() === tab.status"
-                    (action)="selectTab(tab.status)"
-                    >{{ tab.label }}</app-tab-button
-                >
-            }
+<div class="approvals-wrapper">
+    <div class="approvals-header">
+        <div class="flows-prefix">
+            <a
+                class="flows-back"
+                routerLink="/flows"
+            >
+                <app-svg-icon
+                    icon="arrow-left"
+                    size="20px"
+                    class="back-arrow"
+                />
+                <span>Flows</span>
+            </a>
+            <span class="slash">/</span>
+            <span class="current">Approvals</span>
         </div>
     </div>
 
-    <section class="body">
+    <div class="tab-bar">
+        <div class="tabs">
+            @for (tab of tabs; track tab.status; let last = $last) {
+                <app-tab-button
+                    mod="sm"
+                    [active]="activeTab() === tab.status"
+                    (action)="selectTab(tab.status)"
+                >
+                    <span class="tab__label">{{ tab.label }}</span>
+                    @if (tabCounts(); as counts) {
+                        <span class="tab__count">{{ counts[tab.status] }}</span>
+                    }
+                </app-tab-button>
+                @if (!last) {
+                    <span
+                        class="tab-separator text-h3"
+                        aria-hidden="true"
+                        >/</span
+                    >
+                }
+            }
+        </div>
+
+        <div class="toolbar">
+            <app-search
+                data-testid="approvals-search"
+                mod="small"
+                iconSize="16px"
+                placeholder="Search flows, nodes, questions..."
+                ariaLabel="Search approval requests"
+                [searchTerm]="searchText()"
+                (searchTermChange)="onSearchText($event)"
+            />
+            <app-select
+                data-testid="approvals-type-filter"
+                mod="small"
+                tooltip="Type"
+                [items]="responseTypeItems"
+                [selectedValue]="responseType()"
+                (changed)="changeResponseType($event)"
+            />
+            @if (activeTab() === 'decided') {
+                <app-select
+                    data-testid="approvals-status-filter"
+                    mod="small"
+                    tooltip="Status"
+                    [items]="closedStatusItems"
+                    [selectedValue]="closedStatus()"
+                    (changed)="changeClosedStatus($event)"
+                />
+            }
+            <app-button
+                data-testid="approvals-sort"
+                type="outline-secondary"
+                mod="small"
+                leftIcon="arrow-up-down"
+                iconSize="16px"
+                [tooltip]="sortHint()"
+                (click)="toggleOrder()"
+                >{{ sortLabel() }}</app-button
+            >
+        </div>
+    </div>
+
+    <div class="list-container">
         @if (loadFailed()) {
             <app-fetch-error-state
                 title="Couldn't load approval requests"
                 [busy]="isLoading()"
                 (retry)="load()"
             />
-        } @else {
-            <ul class="requests">
-                @for (row of rows(); track row.request.id) {
-                    <li class="request">
-                        <div class="request__heading">
-                            <span class="request__flow text-body-medium">{{ row.request.flow.name }}</span>
-                            @if (row.request.can_open_session) {
-                                <a
-                                    class="request__session-link text-body-small"
-                                    [routerLink]="['/graph', row.request.flow.id, 'session', row.request.session_id]"
-                                    >Open session</a
-                                >
-                            }
-                        </div>
-                        <p class="request__message text-body">{{ row.request.message }}</p>
-
-                        @if (activeTab() === 'pending') {
-                            <p class="request__meta text-body-small">
-                                Waiting since {{ row.request.created_at | date: DATE_TIME_FORMAT_24H }}
-                            </p>
-                            @switch (row.request.response_type) {
-                                @case ('boolean') {
-                                    <app-textarea
-                                        class="request__comment"
-                                        label="Comment"
-                                        [rows]="2"
-                                        [formControl]="row.comment"
-                                    />
-                                    <div class="request__actions">
-                                        <app-button
-                                            type="primary"
-                                            [ariaDisabled]="isDeciding(row.request.id)"
-                                            (click)="decide(row, 'approved')"
-                                            >Approve</app-button
-                                        >
-                                        <app-button
-                                            type="outline-danger"
-                                            [ariaDisabled]="isDeciding(row.request.id)"
-                                            (click)="decide(row, 'rejected')"
-                                            >Reject</app-button
-                                        >
-                                    </div>
-                                }
-                                @case ('choices') {
-                                    <fieldset class="request__choices">
-                                        <legend class="request__choices-legend text-body-small">
-                                            {{
-                                                row.request.allow_multiple_choices ? 'Choose one or more' : 'Choose one'
-                                            }}
-                                        </legend>
-                                        @for (option of row.request.choices; track option) {
-                                            <label class="request__choice text-body">
-                                                @if (row.request.allow_multiple_choices) {
-                                                    <app-checkbox
-                                                        color="primary"
-                                                        [checked]="isChosen(row, option)"
-                                                        (changed)="toggleChoice(row, option, $event)"
-                                                    />
-                                                } @else {
-                                                    <input
-                                                        type="radio"
-                                                        class="request__radio"
-                                                        [name]="'approval-answer-' + row.request.id"
-                                                        [checked]="isChosen(row, option)"
-                                                        (change)="chooseOne(row, option)"
-                                                    />
-                                                }
-                                                <span class="request__choice-text">{{ option }}</span>
-                                            </label>
-                                        }
-                                    </fieldset>
-                                }
-                                @case ('text') {
-                                    <app-textarea
-                                        class="request__answer-field"
-                                        label="Answer"
-                                        placeholder="Write your answer"
-                                        [rows]="3"
-                                        [formControl]="row.answerText"
-                                    />
-                                }
-                            }
-                            @if (row.request.response_type !== 'boolean') {
-                                <div class="request__actions">
-                                    <app-button
-                                        type="primary"
-                                        [disabled]="!hasAnswer(row)"
-                                        [tooltip]="submitHint(row)"
-                                        [ariaDisabled]="isDeciding(row.request.id)"
-                                        (click)="submitAnswer(row)"
-                                        >Submit</app-button
-                                    >
-                                </div>
-                            }
-                        } @else {
-                            <p class="request__outcome text-body-medium">{{ row.outcome }}</p>
-                            @if (row.shownAnswer) {
-                                <p class="request__answer text-body">{{ row.shownAnswer }}</p>
-                            }
-                            @if (row.request.decision_comment) {
-                                <p class="request__decision-comment text-body">{{ row.request.decision_comment }}</p>
-                            }
-                            @if (row.request.decided_at) {
-                                <p class="request__meta text-body-small">
-                                    {{ row.request.decided_at | date: DATE_TIME_FORMAT_24H }}
-                                </p>
-                            }
-                        }
-                    </li>
-                } @empty {
-                    @if (!isLoading()) {
-                        <li class="requests__empty text-body">
-                            {{ activeTab() === 'pending' ? 'No open requests' : 'No decided requests' }}
-                        </li>
-                    }
-                }
-            </ul>
-
-            @if (totalCount() > pageSize) {
-                <app-pagination-controls
-                    [pageSize]="pageSize"
-                    [totalCount]="totalCount()"
-                    [currentPage]="currentPage()"
-                    (pageChange)="changePage($event)"
+        } @else if (isLoading()) {
+            <div class="list-state">
+                <app-loading-spinner
+                    size="md"
+                    message="Loading approval requests..."
                 />
+            </div>
+        } @else if (requests().length === 0) {
+            <div class="list-state empty-state">
+                @if (isFiltered()) {
+                    <app-svg-icon
+                        class="empty-state__icon"
+                        icon="search-off"
+                        size="3rem"
+                    />
+                    <p class="empty-state__title text-h4">No matching requests</p>
+                    <p class="empty-state__text text-body">Try another search or filter.</p>
+                } @else if (activeTab() === 'pending') {
+                    <app-svg-icon
+                        class="empty-state__icon"
+                        icon="inbox"
+                        size="3rem"
+                    />
+                    <p class="empty-state__title text-h4">No pending requests</p>
+                    <p class="empty-state__text text-body">Requests that wait for your decision show up here.</p>
+                } @else {
+                    <app-svg-icon
+                        class="empty-state__icon"
+                        icon="list-check"
+                        size="3rem"
+                    />
+                    <p class="empty-state__title text-h4">No closed requests</p>
+                    <p class="empty-state__text text-body">Requests you or another approver decided show up here.</p>
+                }
+            </div>
+        } @else {
+            @for (group of groups(); track group.flowId) {
+                <section class="flow-group">
+                    <header class="flow-group__header">
+                        <div class="flow-group__title">
+                            <app-svg-icon
+                                class="flow-group__icon"
+                                icon="flows"
+                                size="12px"
+                                aria-hidden="true"
+                            />
+                            <h2 class="flow-group__name text-body-medium">{{ group.name }}</h2>
+                            <span class="flow-group__count text-body-small"
+                                >{{ group.count }} {{ activeTab() === 'pending' ? 'pending' : 'closed' }}</span
+                            >
+                        </div>
+                        @if (group.canOpenFlow) {
+                            <app-button
+                                type="outline-primary"
+                                mod="small"
+                                rightIcon="arrow-up-right"
+                                iconSize="16px"
+                                (click)="openFlow(group.flowId)"
+                                >Open flow</app-button
+                            >
+                        }
+                    </header>
+                    <ul class="flow-group__requests">
+                        @for (request of group.requests; track request.id) {
+                            <li>
+                                <app-approval-request-row
+                                    [request]="request"
+                                    [deciding]="isDeciding(request.id)"
+                                    [now]="now()"
+                                    (decided)="send(request, $event)"
+                                />
+                            </li>
+                        }
+                    </ul>
+                </section>
             }
         }
-    </section>
+    </div>
+
+    <div class="pagination-bar">
+        <div class="rows-per-page">
+            <span class="text-body-medium">Rows per page:</span>
+            <app-number-stepper
+                class="rows-per-page__stepper"
+                data-testid="approvals-rows-per-page"
+                size="sm"
+                ariaLabel="Rows per page"
+                [alwaysShowButtons]="true"
+                [integer]="true"
+                [min]="MIN_PAGE_SIZE"
+                [max]="MAX_PAGE_SIZE"
+                [step]="PAGE_SIZE_STEP"
+                [value]="pageSize()"
+                (changed)="changePageSize($event)"
+            />
+        </div>
+        @if (pageCount() > 1) {
+            <app-pagination-controls
+                data-testid="approvals-pagination"
+                size="sm"
+                [pageSize]="pageSize()"
+                [totalCount]="totalCount()"
+                [currentPage]="currentPage()"
+                [maxPagesToShow]="5"
+                (pageChange)="changePage($event)"
+            />
+        }
+    </div>
 </div>

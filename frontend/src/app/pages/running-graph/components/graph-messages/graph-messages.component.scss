@@ -693,14 +693,17 @@
     margin-bottom: 1rem;
     padding: 12px 16px;
     box-sizing: border-box;
-    border: 1px solid var(--color-status-waiting);
+    // The accent is the Human approval node's colour, set from NODE_COLORS in the template.
+    border: 1px solid var(--waiting-banner-accent);
     border-radius: 8px;
-    background-color: var(--color-status-waiting-background);
+    background-color: color-mix(in srgb, var(--waiting-banner-accent) 8%, transparent);
     color: var(--color-text-primary);
 
     &__icon {
         flex-shrink: 0;
-        color: var(--color-status-waiting);
+        color: var(--waiting-banner-accent);
+        font-size: 1.25rem;
+        line-height: 1;
     }
 
     &__text {

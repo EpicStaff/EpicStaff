@@ -1094,14 +1094,21 @@ class ConverterService(metaclass=SingletonMeta):
         human_approval_node: HumanApprovalNode,
         *,
         resolver: NodeNameResolver,
+        has_approvers: bool,
     ) -> HumanApprovalNodeData:
-        """Build the node crew runs: its routes by runtime name, without its approvers."""
+        """Build the node crew runs: its routes by runtime name, without its approvers.
+
+        Args:
+            has_approvers: Whether an approver of the node is still an active member of the
+                flow's organization; without one crew runs past the node without pausing.
+        """
         return HumanApprovalNodeData(
             id=human_approval_node.id,
             node_name=resolver(human_approval_node.id),
             input_map=human_approval_node.input_map,
             output_variable_path=human_approval_node.output_variable_path,
             message=human_approval_node.message,
+            has_approvers=has_approvers,
             response_type=human_approval_node.response_type,
             choices=human_approval_node.choices,
             allow_multiple_choices=human_approval_node.allow_multiple_choices,

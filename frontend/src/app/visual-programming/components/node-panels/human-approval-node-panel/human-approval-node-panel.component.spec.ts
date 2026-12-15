@@ -136,20 +136,38 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         fixture.detectChanges();
     }
 
-    /** Types into the picker's search and picks the member shown with `name`. */
+    /** Opens the member dropdown; its options render in an overlay outside the panel. */
+    function openApproverPicker(): void {
+        const trigger = fixture.nativeElement.querySelector(
+            '[data-testid="approver-search"] [data-test="select-trigger"]'
+        ) as HTMLElement | null;
+        expect(trigger, 'approver picker').not.toBeNull();
+        trigger!.click();
+        fixture.detectChanges();
+    }
+
+    function approverOption(text: string): HTMLElement | undefined {
+        return Array.from(document.querySelectorAll<HTMLElement>('[data-test="select-option"]')).find((option) =>
+            option.textContent!.includes(text)
+        );
+    }
+
+    /** Searches the members for `name`, as the user types it, and picks the member the search returns. */
     function pick(name: string): void {
-        const search = fixture.nativeElement.querySelector('[data-testid="approver-search"]') as HTMLInputElement;
+        // Answers the reads still open from earlier, so only this search is left.
+        serveCandidates();
+        openApproverPicker();
+        const search = document.querySelector('[data-test="select-search-input"]') as HTMLInputElement;
         search.value = name;
         search.dispatchEvent(new Event('input'));
         fixture.detectChanges();
-        serveCandidates();
-        // The options may render in an overlay outside the panel; the innermost element showing the name is the option.
-        const option = Array.from(document.body.querySelectorAll<HTMLElement>('*')).find(
-            (element) =>
-                element.textContent?.includes(name) &&
-                !Array.from(element.children).some((child) => child.textContent?.includes(name)) &&
-                !(element instanceof HTMLInputElement)
-        );
+        vi.advanceTimersByTime(300);
+        const read = httpMock.expectOne((request) => request.url.includes('/approver-candidates/'));
+        expect(read.request.url).toContain(`/api/graphs/${FLOW_ID}/approver-candidates/`);
+        expect(read.request.params.get('search')).toBe(name);
+        read.flush(CANDIDATES.filter((candidate) => candidate.name === name));
+        fixture.detectChanges();
+        const option = approverOption(name);
         expect(option, `option ${name}`).toBeDefined();
         option!.click();
         fixture.detectChanges();
@@ -230,24 +248,23 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         expect(shown.includes('permission to run this flow')).toBe(hintShown);
     });
 
-    // The hint asks for something the user can only do with an unlocked picker.
-    it.each([
-        ['in an editable flow with Flows:Use', [], false, true],
-        ['without Flows:Use', [ActionCode.Use], false, false],
-        ['in a read-only flow', [ActionCode.Update], false, false],
-        ['in a version preview', [], true, false],
-    ])('%s, whether a node with no approvers asks for one', (_case, missing, preview, hintShown) => {
-        open(loadedHumanNode(), missing, { preview });
+    // The flow save checks approvers and message; the panel never holds the node back.
+    it('saves the node with no approvers and an empty message', () => {
+        const panel = open(loadedHumanNode());
+        const message = fixture.nativeElement.querySelector('app-textarea textarea') as HTMLTextAreaElement;
+        message.value = '';
+        message.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
 
-        const shown = fixture.nativeElement.textContent as string;
-        expect(shown.includes('Add at least one approver')).toBe(hintShown);
+        const saved = panel.onSave();
+
+        expect(saved, 'saved node').not.toBeNull();
+        expect(saved!.data).toEqual(expect.objectContaining({ approver_user_ids: [], message: '' }));
     });
 
     it('saves the ids of the two picked members as the node approvers', () => {
         const loaded = loadedHumanNode();
         const panel = open(loaded);
-        expect(fixture.nativeElement.querySelector('[data-testid="approver-picker"]')).not.toBeNull();
-        serveCandidates();
 
         pick('Mia Member');
         pick('Zoe Admin');
@@ -271,6 +288,20 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         expect(sent).not.toHaveProperty('approver_emails');
     });
 
+    it('removes every listed approver through the Clear all button', () => {
+        const panel = open(loadedHumanNode([CANDIDATES[0], CANDIDATES[2]]));
+        serveCandidates();
+
+        const clearAll = fixture.nativeElement.querySelector(
+            '[data-testid="approvers-clear-all"] button'
+        ) as HTMLElement | null;
+        expect(clearAll, 'Clear all button').not.toBeNull();
+        clearAll!.click();
+        fixture.detectChanges();
+
+        expect(panel.onSave()!.data).toEqual(expect.objectContaining({ approver_user_ids: [] }));
+    });
+
     /** The option list: the shared string list the panel marks with `data-testid="choices"`. */
     function optionList(): HTMLElement {
         const host = fixture.nativeElement.querySelector('[data-testid="choices"]') as HTMLElement | null;
@@ -282,13 +313,19 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         return Array.from(optionList().querySelectorAll<HTMLInputElement>('input[type="text"]'));
     }
 
+    /** Opens the Form dropdown and picks Choices, as a user would. */
     function switchToChoices(): void {
-        const responseType = fixture.nativeElement.querySelector(
-            '[data-testid="response-type"]'
-        ) as HTMLSelectElement | null;
-        expect(responseType, 'response type select').not.toBeNull();
-        responseType!.value = 'choices';
-        responseType!.dispatchEvent(new Event('change'));
+        const trigger = fixture.nativeElement.querySelector(
+            '[data-testid="response-type"] .selector__btn'
+        ) as HTMLElement | null;
+        expect(trigger, 'Form dropdown').not.toBeNull();
+        trigger!.click();
+        fixture.detectChanges();
+        const option = Array.from(document.querySelectorAll<HTMLElement>('.selector__option--exists')).find(
+            (candidate) => candidate.textContent!.trim() === 'Choices'
+        );
+        expect(option, 'Choices option').toBeDefined();
+        option!.click();
         fixture.detectChanges();
     }
 
@@ -311,7 +348,7 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         ['Refund in full', 'Refund half', 'Store credit'].forEach((text, index) => typeOption(index, text));
 
         const allowSeveral = fixture.nativeElement.querySelector(
-            '[data-testid="allow-multiple-choices"]'
+            '[data-testid="allow-multiple-choices"] input[type="checkbox"]'
         ) as HTMLInputElement;
         expect(allowSeveral.checked).toBe(false);
         allowSeveral.click();
@@ -346,12 +383,42 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
 
     const TIMEOUT_ROLE = 'human-approval-timeout';
 
-    function timeoutToggle(): HTMLInputElement {
-        const toggle = fixture.nativeElement.querySelector(
-            '[data-testid="timeout-enabled"]'
+    type TimeoutUnitName = 'Forever' | 'Days' | 'Hours' | 'Minutes';
+
+    function timeoutUnitTrigger(): HTMLElement {
+        const trigger = fixture.nativeElement.querySelector(
+            '[data-testid="timeout-unit"] [data-test="select-trigger"]'
+        ) as HTMLElement | null;
+        expect(trigger, 'Timeout unit').not.toBeNull();
+        return trigger!;
+    }
+
+    /** Opens the Timeout unit dropdown and picks `unit`, as a user would. */
+    function chooseTimeout(unit: TimeoutUnitName): void {
+        timeoutUnitTrigger().click();
+        fixture.detectChanges();
+        // An option may carry a tip after its name ("Days Recommended").
+        const option = Array.from(document.querySelectorAll<HTMLElement>('[data-test="select-option"]')).find(
+            (candidate) => candidate.textContent!.trim().startsWith(unit)
+        );
+        expect(option, `Timeout ${unit}`).toBeDefined();
+        option!.click();
+        fixture.detectChanges();
+    }
+
+    function timeoutValue(): HTMLInputElement {
+        const field = fixture.nativeElement.querySelector(
+            '[data-testid="timeout-value"] input'
         ) as HTMLInputElement | null;
-        expect(toggle, 'Timeout toggle').not.toBeNull();
-        return toggle!;
+        expect(field, 'Timeout amount').not.toBeNull();
+        return field!;
+    }
+
+    function typeTimeout(amount: string): void {
+        const field = timeoutValue();
+        field.value = amount;
+        field.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
     }
 
     function outputRoles(node: NodeModel): string[] {
@@ -372,7 +439,7 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         return entries.find((entry) => entry['id'] === HUMAN_ID)!;
     }
 
-    it('adds the Timeout output when the timeout is on, and drops it, its connection and its settings when off', () => {
+    it('adds the Timeout output when a unit is picked, and drops it, its connection and its settings under Forever', () => {
         const loaded = loadedFlow([CANDIDATES[0]]);
         const human = loaded.nodes.find((node) => node.backendId === HUMAN_ID)!;
         const target = loaded.nodes.find((node) => node.backendId === TARGET_ID)!;
@@ -381,14 +448,13 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         const flowService = TestBed.inject(FlowService);
         flowService.setFlow(loaded);
 
-        timeoutToggle().click();
-        fixture.detectChanges();
+        chooseTimeout('Days');
         const turnedOn = panel.onSave()!;
         flowService.updateNode(turnedOn);
 
         expect(outputRoles(turnedOn)).toContain(TIMEOUT_ROLE);
-        // Turning the timeout on starts with a 1 hour wait.
-        expect(turnedOn.data).toEqual(expect.objectContaining({ timeout_enabled: true, timeout_seconds: 3600 }));
+        // Leaving Forever starts at 1 of the picked unit.
+        expect(turnedOn.data).toEqual(expect.objectContaining({ timeout_enabled: true, timeout_seconds: 86400 }));
         flowService.addConnection(
             createFlowConnection(
                 human.id,
@@ -398,11 +464,10 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
             )
         );
         expect(savedHumanNode(loaded, flowService.getFlowState())['timeout_next_node_id']).toBe(TARGET_ID);
-        // As if the flow was saved now: turning the timeout off is a change from this state.
+        // As if the flow was saved now: going back to Forever is a change from this state.
         const savedWithTimeout = flowService.getFlowState();
 
-        timeoutToggle().click();
-        fixture.detectChanges();
+        chooseTimeout('Forever');
         const turnedOff = panel.onSave()!;
         flowService.updateNode(turnedOff);
 
@@ -415,38 +480,42 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         );
     });
 
-    function waitFor(): { amount: HTMLInputElement; unit: HTMLSelectElement } {
-        const amount = fixture.nativeElement.querySelector('[data-testid="timeout-amount"]') as HTMLInputElement | null;
-        const unit = fixture.nativeElement.querySelector('[data-testid="timeout-unit"]') as HTMLSelectElement | null;
-        expect(amount, 'Wait for amount').not.toBeNull();
-        expect(unit, 'Wait for unit').not.toBeNull();
-        return { amount: amount!, unit: unit! };
-    }
-
     it.each([
-        // The largest unit that divides the wait exactly.
-        [5400, '90', 'minutes'],
-        [7200, '2', 'hours'],
-        [259200, '3', 'days'],
-    ])('shows a stored wait of %i s as %s %s', (seconds, amount, unit) => {
+        [5400, 'Minutes', '90'],
+        [7200, 'Hours', '2'],
+        [259200, 'Days', '3'],
+    ])('shows a stored wait of %i s in its largest exact unit: %s, %s', (seconds, unit, amount) => {
         open(loadedHumanNode([CANDIDATES[0]], { timeout_enabled: true, timeout_seconds: seconds }));
 
-        const shown = waitFor();
-        expect([shown.amount.value, shown.unit.value]).toEqual([amount, unit]);
+        expect(timeoutUnitTrigger().textContent).toContain(unit);
+        expect(timeoutValue().value).toBe(amount);
     });
 
     it('saves a wait of 3 days as 259200 seconds', () => {
-        const panel = open(loadedHumanNode([CANDIDATES[0]], { timeout_enabled: true, timeout_seconds: 3600 }));
-        const { amount, unit } = waitFor();
+        const panel = open(loadedHumanNode([CANDIDATES[0]]));
 
-        unit.value = 'days';
-        unit.dispatchEvent(new Event('change'));
-        amount.value = '3';
-        amount.dispatchEvent(new Event('input'));
-        fixture.detectChanges();
+        chooseTimeout('Days');
+        typeTimeout('3');
 
         expect(panel.onSave()!.data).toEqual(
             expect.objectContaining({ timeout_enabled: true, timeout_seconds: 259200 })
+        );
+    });
+
+    // A new unit keeps the number, within the new unit's range of 1 to 30 days.
+    it.each([
+        ['Days', '3', 'Hours', '3', 10800],
+        ['Hours', '500', 'Days', '30', 2592000],
+    ])('turns %s %s into %s %s (%i s) when the unit changes', (fromUnit, typed, toUnit, shown, seconds) => {
+        const panel = open(loadedHumanNode([CANDIDATES[0]]));
+
+        chooseTimeout(fromUnit as TimeoutUnitName);
+        typeTimeout(typed);
+        chooseTimeout(toUnit as TimeoutUnitName);
+
+        expect(timeoutValue().value).toBe(shown);
+        expect(panel.onSave()!.data).toEqual(
+            expect.objectContaining({ timeout_enabled: true, timeout_seconds: seconds })
         );
     });
 });

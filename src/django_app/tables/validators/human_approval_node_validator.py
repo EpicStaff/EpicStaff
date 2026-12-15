@@ -21,7 +21,8 @@ class HumanApprovalNodeValidator:
     """Checks the settings a Human approval node is saved with.
 
     Every problem is reported under the field it belongs to, with the code the editor
-    shows it by; an approver id that repeats another is dropped silently.
+    shows it by; an approver id that repeats another is dropped silently. A node may be
+    saved without approvers or a message: without approvers it does not pause at run time.
     """
 
     def validate(
@@ -47,9 +48,7 @@ class HumanApprovalNodeValidator:
         """
         errors: dict[str, list[ErrorDetail]] = {}
 
-        if not message.strip():
-            errors["message"] = [ErrorDetail("Write the message approvers see.", code="required")]
-        elif len(message) > MESSAGE_MAX_LENGTH:
+        if len(message) > MESSAGE_MAX_LENGTH:
             errors["message"] = [
                 ErrorDetail(
                     f"The message can have at most {MESSAGE_MAX_LENGTH} characters.",
@@ -59,9 +58,7 @@ class HumanApprovalNodeValidator:
 
         user_ids = list(dict.fromkeys(approver_user_ids))
         approver_errors = []
-        if not user_ids:
-            approver_errors.append(ErrorDetail("Add at least one approver.", code="required"))
-        elif len(user_ids) > MAX_APPROVERS:
+        if len(user_ids) > MAX_APPROVERS:
             approver_errors.append(
                 ErrorDetail(f"A node can have at most {MAX_APPROVERS} approvers.", code="too_many")
             )

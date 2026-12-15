@@ -1,150 +1,201 @@
-@use '../../../styles/header-layout' as header;
+@use '../../../styles/breadcrumb-page';
 
-.approvals-page {
-    @include header.headerLayout();
+// The page's side padding (breadcrumb-page.page()): the tab bar and the pagination bar run edge to edge through it,
+// as the header's border does.
+$page-inset: 32px;
+
+.approvals-wrapper {
+    @include breadcrumb-page.page();
+}
+
+.approvals-header {
+    @include breadcrumb-page.header();
+}
+
+.flows-prefix {
+    @include breadcrumb-page.breadcrumb();
+}
+
+// Tabs on the left, the toolbar on the right; the toolbar goes under the tabs when both do not fit.
+.tab-bar {
     display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0 var(--space-lg);
+    min-height: 48px;
+    margin: 0 (-$page-inset);
+    padding: var(--space-sm) $page-inset;
+    border-bottom: 1px solid var(--color-table-border);
+}
+
+// The tabs touch the bar's bottom border, so the active tab's underline sits on it.
+.tabs {
+    display: flex;
+    align-items: center;
+}
+
+.tab__label,
+.tab__count {
+    font-weight: var(--text-body-medium-weight);
+}
+
+.tab__count {
+    margin-left: var(--space-sm);
+}
+
+// No semantic token holds the 16% white of the design's separator; the primitive is the exact value.
+.tab-separator {
+    padding: 0 var(--space-md);
+    color: var(--fog-alpha-16);
+    user-select: none;
+}
+
+// Every control is 28px high, 6px from the bar's edges.
+.toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-sm);
+    min-width: 0;
+    margin-left: auto;
+    padding: 6px 0;
+
+    app-search {
+        flex: 0 1 282px;
+        min-width: 160px;
+    }
+
+    // Hug the label, as the design's filters do.
+    app-select {
+        flex: 0 0 auto;
+    }
+}
+
+// Scrolls inside the page; the flow groups stack in it.
+.list-container {
+    display: flex;
+    flex: 1;
     flex-direction: column;
-    height: 100%;
+    gap: var(--space-lg);
     min-height: 0;
-    overflow: auto;
-    background-color: var(--color-background-body);
+    padding: 20px 0;
+    overflow-y: auto;
+}
 
-    .sticky-header {
-        position: sticky;
-        top: 0;
-        z-index: 5;
-        background-color: var(--color-background-body);
+.list-state {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 240px;
+    padding: 40px;
+    text-align: center;
+}
+
+.empty-state {
+    gap: var(--space-sm);
+    color: var(--color-text-secondary);
+
+    &__icon {
+        margin-bottom: var(--space-sm);
+        color: var(--color-text-tertiary);
     }
 
-    // the shared 80px header, so its bottom line meets the one under the sidebar logo
-    .header {
-        @include header.pageHeader();
+    &__title {
+        margin: 0;
+        color: var(--color-text-primary);
     }
 
-    .tabs {
-        display: flex;
-        padding: 4px 1.5rem 0 header.$page-inset-left;
-        border-bottom: 1px solid var(--color-divider-subtle);
-    }
-
-    .body {
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-        padding: 16px 3.75rem 24px header.$page-inset-left;
+    &__text {
+        margin: 0;
     }
 }
 
-.requests {
+.flow-group {
     display: flex;
+    flex-shrink: 0;
     flex-direction: column;
-    gap: 12px;
-    max-width: 800px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
+    padding-bottom: var(--space-lg);
+    border: 1px solid var(--color-table-border);
+    border-radius: var(--radius-xl);
+    background: var(--color-background-body);
 
-.request {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 16px;
-    border: 1px solid var(--color-divider-subtle);
-    border-radius: 8px;
-    background-color: var(--color-nodes-background);
-    color: var(--color-text-primary);
-
-    &__heading {
+    &__header {
         display: flex;
-        align-items: baseline;
+        flex-wrap: wrap;
+        align-items: center;
         justify-content: space-between;
-        gap: 12px;
+        gap: var(--space-sm);
+        min-height: 48px;
+        padding: 0 var(--space-lg);
     }
 
-    &__flow {
+    &__title {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
         min-width: 0;
+    }
+
+    &__icon {
+        flex-shrink: 0;
+        color: var(--color-text-secondary);
+    }
+
+    &__name {
+        min-width: 0;
+        margin: 0;
         overflow: hidden;
+        color: var(--color-text-primary);
         text-overflow: ellipsis;
         white-space: nowrap;
     }
 
-    &__session-link {
+    &__count {
+        display: inline-flex;
         flex-shrink: 0;
-        color: var(--accent-color);
+        align-items: center;
+        height: 28px;
+        padding: var(--space-2xs) var(--space-sm);
+        box-sizing: border-box;
+        border-radius: var(--radius-sm);
+        background: var(--transparent-white-8);
+        color: var(--color-text-primary);
+        white-space: nowrap;
     }
 
-    // The approver reads the whole message; it keeps the line breaks the flow wrote.
-    &__message,
-    &__decision-comment,
-    &__answer {
-        margin: 0;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-    }
-
-    &__decision-comment {
-        color: var(--color-text-secondary);
-    }
-
-    &__meta {
-        margin: 0;
-        color: var(--color-text-secondary);
-    }
-
-    &__outcome {
-        margin: 0;
-    }
-
-    &__actions {
-        display: flex;
-        gap: 8px;
-    }
-
-    &__choices {
+    &__requests {
         display: flex;
         flex-direction: column;
-        gap: 8px;
-        min-width: 0;
+        gap: var(--space-sm);
         margin: 0;
-        padding: 0;
-        border: 0;
-    }
-
-    &__choices-legend {
-        padding: 0;
-        margin-bottom: 4px;
-        color: var(--color-text-secondary);
-    }
-
-    &__choice {
-        display: flex;
-        align-items: flex-start;
-        gap: 8px;
-        cursor: pointer;
-    }
-
-    &__radio {
-        flex-shrink: 0;
-        width: 1rem;
-        height: 1rem;
-        margin: 2px 0 0;
-        accent-color: var(--accent-color);
-        cursor: pointer;
-    }
-
-    &__choice app-checkbox {
-        flex-shrink: 0;
-        margin-top: 2px;
-    }
-
-    &__choice-text {
-        min-width: 0;
-        overflow-wrap: anywhere;
+        padding: 0 var(--space-lg);
+        list-style: none;
     }
 }
 
-.requests__empty {
-    padding: 24px 0;
+// Pinned under the list, edge to edge, 40px high.
+.pagination-bar {
+    @include breadcrumb-page.pagination-container();
+    min-height: 48px;
+    margin: 0 (-$page-inset);
+    padding: var(--space-sm) $page-inset;
+    border-top: 1px solid var(--color-table-border);
+}
+
+.rows-per-page {
+    display: flex;
+    align-items: center;
+    gap: var(--space-lg);
     color: var(--color-text-secondary);
+    white-space: nowrap;
+
+    &__stepper {
+        display: block;
+        width: 120px;
+    }
 }

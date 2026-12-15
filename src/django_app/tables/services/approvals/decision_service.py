@@ -4,6 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 from src.shared.models import DecidedBy, Decision, UserAction
+from src.shared.runtime_node_name import runtime_node_name_to_label
 from tables.exceptions import (
     ApprovalAlreadyDecidedError,
     DecisionDoesNotFitFormError,
@@ -229,7 +230,11 @@ class ApprovalDecisionService:
             target_description=TargetDescription(
                 type=target_type(ApprovalRequest),
                 id=str(approval.pk),
-                name=approval.node.node_name if approval.node else approval.runtime_node_name,
+                name=(
+                    approval.node.node_name
+                    if approval.node
+                    else runtime_node_name_to_label(approval.runtime_node_name)
+                ),
             ),
             parent=flow,
             actor=actor,

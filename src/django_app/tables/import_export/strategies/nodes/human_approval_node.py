@@ -17,8 +17,8 @@ class HumanApprovalNodeStrategy(EntityImportExportStrategy):
 
     A member approver with no active member of the same email in the flow's organization
     is dropped, and the import answer warns about it. A node left without approvers is
-    still imported; the flow cannot be saved until one is added. Its routes are remapped
-    by `GraphStrategy.recreate_graph_children`.
+    still imported and does not pause at run time. Its routes are remapped by
+    `GraphStrategy.recreate_graph_children`.
     """
 
     entity_type = EntityType.HUMAN_APPROVAL_NODE
@@ -59,8 +59,5 @@ class HumanApprovalNodeStrategy(EntityImportExportStrategy):
                     "of this organization and was removed."
                 )
         if not member_ids_by_email:
-            id_mapper.add_warning(
-                f"Human approval node '{node.node_name}' has no approvers left. "
-                "Add an approver before the flow can be saved."
-            )
+            id_mapper.add_warning(f"Human approval node '{node.node_name}' has no approvers left.")
         return node

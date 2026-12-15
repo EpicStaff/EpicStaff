@@ -119,11 +119,11 @@ describe('LeftSidebarComponent page shortcuts', () => {
     }
 
     /** A sidebar rendered after the test set the audit switches and permissions. */
-    function renderedAuditLink(): Element | null {
+    function renderedLink(label: string): Element | null {
         const sidebar = TestBed.createComponent(LeftSidebarComponent);
         sidebar.componentRef.setInput('width', 60);
         sidebar.detectChanges();
-        return (sidebar.nativeElement as HTMLElement).querySelector('.sidenav-nav-link[aria-label="Audit"]');
+        return (sidebar.nativeElement as HTMLElement).querySelector(`.sidenav-nav-link[aria-label="${label}"]`);
     }
 
     it.each([
@@ -156,9 +156,18 @@ describe('LeftSidebarComponent page shortcuts', () => {
             config.isUserAuditEnabled = userActions;
             hidden.forEach((resource) => hiddenResources.add(resource));
 
-            expect(renderedAuditLink() !== null).toBe(shown);
+            expect(renderedLink('Audit') !== null).toBe(shown);
         }
     );
+
+    it.each([
+        { name: 'without Flows read', hidden: [ResourceCode.Flows], shown: true },
+        { name: 'with Flows read', hidden: [] as ResourceCode[], shown: false },
+    ])('shows the Approvals item only to a user $name', ({ hidden, shown }) => {
+        hidden.forEach((resource) => hiddenResources.add(resource));
+
+        expect(renderedLink('Approvals') !== null).toBe(shown);
+    });
 
     it.each([
         {

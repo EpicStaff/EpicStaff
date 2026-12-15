@@ -1,14 +1,18 @@
-import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormArray, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
+    ButtonComponent,
+    CheckboxComponent,
     CustomInputComponent,
     HintMessageComponent,
+    NumberStepperComponent,
+    SelectComponent,
+    SelectItem,
     StringListComponent,
     TextareaComponent,
-    ToggleSwitchComponent,
     TooltipComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
@@ -18,12 +22,11 @@ import { Subscription } from 'rxjs';
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
 import { generatePortsForNode } from '../../../core/helpers/helpers';
 import {
-    HUMAN_APPROVAL_DEFAULT_WAIT,
-    HumanApprovalWait,
+    formatWaitSeconds,
+    HUMAN_APPROVAL_WAIT_MAX_SECONDS,
     HumanApprovalWaitUnit,
-    isWaitInRange,
-    splitWaitSeconds,
-    waitSeconds,
+    largestWaitUnit,
+    WAIT_UNIT_SECONDS,
 } from '../../../core/helpers/human-approval-wait.util';
 import { getHumanApprovalNodeHeight } from '../../../core/helpers/node-size.util';
 import {
@@ -36,8 +39,8 @@ import {
 import { HumanApprovalNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { NODE_PANEL_DIFF } from '../../../core/providers/node-panel-diff.token';
-import { mapFieldRowChanges } from '../../../utils/diff';
-import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
+import { fieldChangeFor, mapFieldRowChanges, showsFieldMarks } from '../../../utils/diff';
+import { DiffFieldMarkChange, DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { inputMapFromRows } from '../../input-map/input-map-rows';
 
@@ -50,6 +53,9 @@ const CHOICES_MIN = 2;
 const CHOICES_MAX = 20;
 const CHOICE_MAX_LENGTH = 200;
 
+/** What the Timeout select offers: no limit, or a wait counted in one unit. */
+type TimeoutUnit = 'forever' | HumanApprovalWaitUnit;
+
 /** The options as saved: trimmed, in the author's order, empty rows left out. */
 function filledChoices(rows: readonly (string | null)[]): string[] {
     return rows.map((row) => (row ?? '').trim()).filter((row) => row !== '');
@@ -60,19 +66,39 @@ function choiceKey(option: string): string {
     return option.trim().toUpperCase().toLowerCase();
 }
 
+/** The most of a unit the 30-day limit holds: 30 days, 720 hours, 43 200 minutes. */
+function maxWaitAmount(unit: HumanApprovalWaitUnit): number {
+    return HUMAN_APPROVAL_WAIT_MAX_SECONDS / WAIT_UNIT_SECONDS[unit];
+}
+
+function clampWaitAmount(amount: number, unit: HumanApprovalWaitUnit): number {
+    return Math.min(Math.max(Math.round(amount), 1), maxWaitAmount(unit));
+}
+
+/** The Timeout as the read-only panel and the diff tooltip say it: `Forever`, `3 days`. */
+function timeoutText(enabled: unknown, seconds: unknown): string {
+    if (enabled !== true) return 'Forever';
+    return typeof seconds === 'number' ? formatWaitSeconds(seconds) : 'Not set';
+}
+
+let nextPanelId = 0;
+
 @Component({
     selector: 'app-human-approval-node-panel',
     imports: [
         ReactiveFormsModule,
+        SelectComponent,
+        NumberStepperComponent,
+        ButtonComponent,
         MatTooltipModule,
         AppSvgIconComponent,
         CustomInputComponent,
         HintMessageComponent,
         TextareaComponent,
-        ToggleSwitchComponent,
         TooltipComponent,
         ValidationErrorsComponent,
         StringListComponent,
+        CheckboxComponent,
         InputMapComponent,
         DiffFieldMarkComponent,
     ],
@@ -81,6 +107,8 @@ function choiceKey(option: string): string {
 })
 export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApprovalNodeModel> {
     public readonly graphId = input<number | null>(null);
+
+    private readonly approverSelect = viewChild<SelectComponent>('approverSelect');
 
     /** The members the last search returned. */
     protected readonly candidates = signal<ApproverCandidate[]>([]);
@@ -100,10 +128,19 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         return [...members, ...listed.filter((approver) => approver.id === null)];
     });
     /** The members the search returned that are not listed yet. */
-    protected readonly unpickedCandidates = computed(() => {
+    protected readonly approverItems = computed<SelectItem<number>[]>(() => {
         const picked = new Set(this.pickedIds());
-        return this.candidates().filter((candidate) => !picked.has(candidate.id));
+        return this.candidates()
+            .filter((candidate) => !picked.has(candidate.id))
+            .map((candidate) => ({
+                value: candidate.id,
+                name: candidate.name,
+                subtitle: candidate.email !== candidate.name ? candidate.email : undefined,
+            }));
     });
+    protected readonly approversNotFoundText = computed(() =>
+        this.candidatesFailed() ? 'Could not load the members.' : 'No members to add.'
+    );
     /** Only a user who may both edit and run the flow changes the approvers: they decide how the flow runs. */
     protected readonly approversLocked = computed(() => this.isReadOnly() || !this.flowReadOnly.canChangeApprovers());
     /** Editable flow, but no Flows:Use: the picker says why it is locked. */
@@ -112,13 +149,45 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
     );
     /** Changes tab of a version preview: what a restore does to each Input List row; `null` anywhere else. */
     protected readonly inputMapRowChanges = computed(() => mapFieldRowChanges(this.panelDiff(), 'input_map'));
+    /**
+     * Changes tab of a version preview: what a restore does to the Timeout, as one text for both of its fields. The
+     * panel shows the version, so a field the restore leaves alone is the same on both sides.
+     */
+    protected readonly timeoutChange = computed<DiffFieldMarkChange | null>(() => {
+        const diff = this.panelDiff();
+        if (!showsFieldMarks(diff)) return null;
+        const enabled = fieldChangeFor(diff, 'timeout_enabled');
+        const seconds = fieldChangeFor(diff, 'timeout_seconds');
+        if (enabled === null && seconds === null) return null;
+        const data = this.node().data;
+        return {
+            current: timeoutText(
+                enabled ? enabled.current : data.timeout_enabled,
+                seconds ? seconds.current : data.timeout_seconds
+            ),
+            version: timeoutText(data.timeout_enabled, data.timeout_seconds),
+        };
+    });
+    /** The Timeout as text, for the read-only panel. */
+    protected readonly timeoutReadonlyText = computed(() =>
+        timeoutText(this.node().data.timeout_enabled, this.node().data.timeout_seconds)
+    );
 
     protected readonly messageMaxLength = MESSAGE_MAX_LENGTH;
     protected readonly choicesMax = CHOICES_MAX;
     protected readonly choicesMaxText = `A node can have at most ${CHOICES_MAX} options.`;
-    protected readonly formOptions = (Object.keys(HUMAN_APPROVAL_FORM_LABELS) as HumanApprovalResponseType[]).map(
-        (value) => ({ value, label: HUMAN_APPROVAL_FORM_LABELS[value] })
-    );
+    protected readonly formItems: SelectItem<HumanApprovalResponseType>[] = (
+        Object.keys(HUMAN_APPROVAL_FORM_LABELS) as HumanApprovalResponseType[]
+    ).map((value) => ({ value, name: HUMAN_APPROVAL_FORM_LABELS[value] }));
+    protected readonly timeoutUnitItems: SelectItem<TimeoutUnit>[] = [
+        { value: 'forever', name: 'Forever' },
+        { value: 'days', name: 'Days', tip: 'Recommended' },
+        { value: 'hours', name: 'Hours' },
+        { value: 'minutes', name: 'Minutes' },
+    ];
+    private readonly panelId = nextPanelId++;
+    protected readonly approversLabelId = `human-approval-approvers-label-${this.panelId}`;
+    protected readonly timeoutLabelId = `human-approval-timeout-label-${this.panelId}`;
     /** The per-option checks, shown under the option's row; they never block the panel save, the flow save refuses them. */
     protected readonly choiceNote = (option: string, optionsAbove: readonly string[]): string | null => {
         if (option.length > CHOICE_MAX_LENGTH) return `Each option needs 1 to ${CHOICE_MAX_LENGTH} characters.`;
@@ -164,25 +233,34 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         return options.length < CHOICES_MIN ? `Add at least ${CHOICES_MIN} options.` : null;
     }
 
-    protected get isTimeoutEnabled(): boolean {
-        return this.form.get('timeout_enabled')?.value === true;
+    protected get timeoutUnit(): TimeoutUnit {
+        return this.form.get('timeout_unit')?.value ?? 'forever';
     }
 
-    /**
-     * Like the option checks, it never blocks the panel save; the flow save refuses the wait. A typed fraction gets the
-     * hint too, but a stored wait that loads as one (90 seconds → 1.5 minutes) does not until the amount is edited.
-     */
-    protected get waitHint(): string | null {
-        if (this.isReadOnly() || !this.isTimeoutEnabled) return null;
-        const { timeout_amount: amount, timeout_unit: unit } = this.form.getRawValue();
-        const isTypedFraction = this.form.get('timeout_amount')?.dirty === true && !Number.isInteger(amount);
-        return isTypedFraction || !isWaitInRange(waitSeconds(amount, unit))
-            ? 'Wait between 1 minute and 30 days.'
-            : null;
+    /** The wait in the selected unit; `null` while none is set. */
+    protected get timeoutAmount(): number | null {
+        const unit = this.timeoutUnit;
+        const seconds = this.form.get('timeout_seconds')?.value as number | null;
+        return unit === 'forever' || seconds === null ? null : seconds / WAIT_UNIT_SECONDS[unit];
     }
 
-    protected onSearchInput(event: Event): void {
-        this.searchQuery = (event.target as HTMLInputElement).value.trim();
+    protected get timeoutMaxAmount(): number | null {
+        const unit = this.timeoutUnit;
+        return unit === 'forever' ? null : maxWaitAmount(unit);
+    }
+
+    /** The stepper sends `null` while its field is retyped; it falls back to its minimum on blur. */
+    protected setTimeoutAmount(amount: number | null): void {
+        const unit = this.timeoutUnit;
+        if (amount === null || unit === 'forever') return;
+        this.form.get('timeout_seconds')?.setValue(clampWaitAmount(amount, unit) * WAIT_UNIT_SECONDS[unit]);
+    }
+
+    /** The search text as typed; the members are searched once typing pauses. */
+    protected onApproverSearch(text: string): void {
+        const query = text.trim();
+        if (query === this.searchQuery) return;
+        this.searchQuery = query;
         this.cancelSearchTimer();
         this.searchTimer = setTimeout(() => {
             this.searchTimer = null;
@@ -190,14 +268,11 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         }, SEARCH_DEBOUNCE_MS);
     }
 
-    protected pickMember(candidate: ApproverCandidate): void {
-        if (this.approversLocked() || this.pickedIds().includes(candidate.id)) return;
-        this.pickedIds.update((ids) => [...ids, candidate.id]);
-        this.listedApprovers.update((listed) => [
-            ...listed.filter((approver) => approver.id !== candidate.id),
-            { id: candidate.id, name: candidate.name, email: candidate.email },
-        ]);
-        this.notifyExternalChange();
+    /** The select only adds to the list: it shows its placeholder again after every pick. */
+    protected onApproverPicked(value: unknown): void {
+        this.approverSelect()?.selectedValue.set(null);
+        const candidate = this.candidates().find((member) => member.id === value);
+        if (candidate) this.pickMember(candidate);
     }
 
     protected removeMember(id: number | null): void {
@@ -207,10 +282,17 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         this.notifyExternalChange();
     }
 
+    protected clearMembers(): void {
+        if (this.approversLocked()) return;
+        this.pickedIds.set([]);
+        this.listedApprovers.set([]);
+        this.notifyExternalChange();
+    }
+
     protected initializeForm(): FormGroup {
         const node = this.node();
-        const wait: HumanApprovalWait | null =
-            node.data.timeout_seconds != null ? splitWaitSeconds(node.data.timeout_seconds) : null;
+        const timeoutEnabled = node.data.timeout_enabled === true;
+        const storedSeconds = node.data.timeout_seconds ?? null;
         const form = this.fb.group({
             node_name: [node.node_name, this.createNodeNameValidators()],
             message: [node.data.message ?? '', Validators.maxLength(MESSAGE_MAX_LENGTH)],
@@ -219,23 +301,28 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
             allow_multiple_choices: [node.data.allow_multiple_choices ?? false],
             input_map: this.fb.array([]),
             output_variable_path: [node.output_variable_path || ''],
-            timeout_enabled: [node.data.timeout_enabled ?? false],
-            timeout_amount: this.fb.control<number | null>(wait?.amount ?? null),
-            timeout_unit: this.fb.nonNullable.control<HumanApprovalWaitUnit>(
-                wait?.unit ?? HUMAN_APPROVAL_DEFAULT_WAIT.unit
+            timeout_unit: this.fb.nonNullable.control<TimeoutUnit>(
+                !timeoutEnabled ? 'forever' : storedSeconds === null ? 'days' : largestWaitUnit(storedSeconds)
             ),
+            // No validator, like the option checks: a wait out of range never blocks the panel save, the flow save
+            // refuses it.
+            timeout_seconds: this.fb.control<number | null>(timeoutEnabled ? storedSeconds : null),
         });
-        const { choices, timeout_amount: timeoutAmount, timeout_unit: timeoutUnit } = form.controls;
+        const { choices, timeout_unit: timeoutUnit, timeout_seconds: timeoutSeconds } = form.controls;
         form.controls.response_type.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((responseType) => {
             // A Choices form starts with two empty rows to fill in.
             if (responseType === 'choices' && filledChoices(choices.value).length === 0) choices.setValue(['', '']);
         });
-        form.controls.timeout_enabled.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((enabled) => {
-            // On with no wait yet starts at 1 hour. Off keeps the wait in the form; the node saves no wait while off.
-            if (enabled && timeoutAmount.value === null) {
-                timeoutAmount.setValue(HUMAN_APPROVAL_DEFAULT_WAIT.amount);
-                timeoutUnit.setValue(HUMAN_APPROVAL_DEFAULT_WAIT.unit);
-            }
+        // A new unit keeps the number, within the unit's range; leaving Forever starts at 1.
+        let previousUnit = timeoutUnit.value;
+        timeoutUnit.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((unit) => {
+            const seconds = timeoutSeconds.value;
+            const amount =
+                previousUnit === 'forever' || seconds === null ? 1 : seconds / WAIT_UNIT_SECONDS[previousUnit];
+            previousUnit = unit;
+            timeoutSeconds.setValue(
+                unit === 'forever' ? null : clampWaitAmount(amount, unit) * WAIT_UNIT_SECONDS[unit]
+            );
         });
         this.initializeInputMap(form, node.input_map);
         this.pickedIds.set([...(node.data.approver_user_ids ?? [])]);
@@ -244,15 +331,15 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
     }
 
     /**
-     * The ports follow the form and the Timeout toggle; `FlowService.updateNode` drops the connections of the ports
-     * the node no longer has.
+     * The ports follow the form and the Timeout; `FlowService.updateNode` drops the connections of the ports the node
+     * no longer has.
      */
     protected createUpdatedNode(): HumanApprovalNodeModel {
         const node = this.node();
         const value = this.form.getRawValue();
         const responseType: HumanApprovalResponseType = value.response_type ?? 'boolean';
         const isChoices = responseType === 'choices';
-        const timeoutEnabled = value.timeout_enabled === true;
+        const timeoutEnabled = value.timeout_unit !== 'forever';
         const data: HumanApprovalNodeData = {
             ...node.data,
             message: value.message ?? '',
@@ -262,7 +349,7 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
             choices: isChoices ? filledChoices(value.choices ?? []) : [],
             allow_multiple_choices: isChoices && value.allow_multiple_choices === true,
             timeout_enabled: timeoutEnabled,
-            timeout_seconds: timeoutEnabled ? waitSeconds(value.timeout_amount, value.timeout_unit) : null,
+            timeout_seconds: timeoutEnabled ? (value.timeout_seconds ?? null) : null,
         };
         return {
             ...node,
@@ -273,6 +360,16 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
             ports: generatePortsForNode(node.id, NodeType.HUMAN_APPROVAL, data),
             size: { ...node.size, height: getHumanApprovalNodeHeight(data) },
         };
+    }
+
+    private pickMember(candidate: ApproverCandidate): void {
+        if (this.approversLocked() || this.pickedIds().includes(candidate.id)) return;
+        this.pickedIds.update((ids) => [...ids, candidate.id]);
+        this.listedApprovers.update((listed) => [
+            ...listed.filter((approver) => approver.id !== candidate.id),
+            { id: candidate.id, name: candidate.name, email: candidate.email },
+        ]);
+        this.notifyExternalChange();
     }
 
     /** The names kept on the node for the listed members, in the order of `approver_user_ids`. */

@@ -1,8 +1,16 @@
-/** Where a request stands. Every status except `pending` is shown on the Decided tab. */
+import { ApiGetRequest } from '../../../core/models/api-request.model';
+
+/** Where a request stands. Every status except `pending` is shown on the Closed tab. */
 export type ApprovalRequestStatus = 'pending' | 'approved' | 'rejected' | 'answered' | 'timed_out' | 'cancelled';
 
 /** The list to read: the open requests, or every other one. */
 export type ApprovalListStatus = 'pending' | 'decided';
+
+/** A status of the Closed tab: every status except `pending`. */
+export type ApprovalClosedStatus = Exclude<ApprovalRequestStatus, 'pending'>;
+
+/** The order of a list, by when the request came (Pending) or was decided (Closed). */
+export type ApprovalListOrder = 'oldest' | 'newest';
 
 /** What an approver can decide on a Boolean request. */
 export type ApprovalDecision = 'approved' | 'rejected';
@@ -27,6 +35,8 @@ export interface ApprovalRequest {
     status: ApprovalRequestStatus;
     message: string;
     flow: ApprovalRequestFlow;
+    /** The Human approval node's current name, or its name at the pause once the node is gone. */
+    node_name: string;
     session_id: number;
     created_at: string;
     expires_at: string | null;
@@ -40,6 +50,27 @@ export interface ApprovalRequest {
     choices: string[];
     allow_multiple_choices: boolean;
     answer: ApprovalAnswer | null;
+}
+
+/** What to read: a tab, narrowed by the toolbar, one page of it. */
+export interface ApprovalListQuery {
+    status: ApprovalListStatus;
+    /** Matches the flow name, the node name and the question; empty for all. */
+    search: string;
+    responseType: ApprovalResponseType | null;
+    /** Closed tab only; ignored on Pending. */
+    closedStatus: ApprovalClosedStatus | null;
+    order: ApprovalListOrder;
+    limit: number;
+    offset: number;
+}
+
+/** One page of a tab, with the totals the tabs and the flow groups show. */
+export interface ApprovalListPage extends ApiGetRequest<ApprovalRequest> {
+    /** Each tab's total under the search and the type filter; the status filter is left out. */
+    tab_counts: Record<ApprovalListStatus, number>;
+    /** Per flow id on this page: the flow's total under every filter of the tab, not only the rows on the page. */
+    flow_counts: Record<string, number>;
 }
 
 export interface DecideBooleanRequest {

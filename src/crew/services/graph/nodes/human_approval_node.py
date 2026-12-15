@@ -36,6 +36,9 @@ class HumanApprovalNode(BaseNode):
     The first run sends `approval_requested` and calls LangGraph `interrupt()`; crew then
     hands the checkpoint to Django. On resume LangGraph runs the node again and
     `interrupt()` returns the `Decision`, which becomes the node's output.
+
+    A node without approvers does not pause: it outputs None and takes the Approved route,
+    or the Answered route of a Choices or Text form.
     """
 
     TYPE = "HUMAN_APPROVAL"
@@ -62,6 +65,10 @@ class HumanApprovalNode(BaseNode):
         return self.pending_resume.pending
 
     async def execute(self, state: State, writer: StreamWriter, execution_order: int, input_: Any):
+        # The paused node still takes its decision when its approvers were removed meanwhile.
+        if not self.node_data.has_approvers and not self.pending_resume.pending:
+            self._pass_without_approvers(state)
+            return None
         message = self._render_message(input_)
         if not self.pending_resume.take():
             self.custom_session_message_writer.add_approval_requested_message(
@@ -87,24 +94,29 @@ class HumanApprovalNode(BaseNode):
             comment=decision.comment,
             node_type=self.TYPE,
         )
-        state["system_variables"].setdefault("nodes", {})[self.node_name] = {
-            "result_node": self._next_node(decision)
-        }
+        self._set_next_node(state, decision.decision)
         # Flow variables hold JSON values only; `decided_at` keeps its UTC offset form.
         return {
             **decision.model_dump(mode="json"),
             "decided_at": decision.decided_at.isoformat(),
         }
 
-    def _next_node(self, decision: Decision) -> str | None:
-        """The outcome's route as a runtime node name; None ends the flow."""
+    def _pass_without_approvers(self, state: State) -> None:
+        logger.info("Human approval node {} has no approvers; not pausing", self.node_name)
+        outcome = "approved" if self.node_data.response_type == "boolean" else "answered"
+        self._set_next_node(state, outcome)
+
+    def _set_next_node(self, state: State, outcome: str) -> None:
+        """Store the outcome's route as a runtime node name for the edge; None ends the flow."""
         routes = {
             "approved": self.node_data.approved_next_node,
             "rejected": self.node_data.rejected_next_node,
             "answered": self.node_data.answered_next_node,
             "timeout": self.node_data.timeout_next_node,
         }
-        return routes[decision.decision]
+        state["system_variables"].setdefault("nodes", {})[self.node_name] = {
+            "result_node": routes[outcome]
+        }
 
     def _render_message(self, input_: dict) -> str:
         try:

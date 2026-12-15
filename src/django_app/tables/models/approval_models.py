@@ -5,7 +5,12 @@ delete reaches each through its own `session_id` (see `src/shared/retention.py`)
 """
 
 from django.db import models
+from django.db.models.functions import Coalesce, NullIf
 from django.utils import timezone
+
+
+def _current_node_name() -> NullIf:
+    return NullIf(models.F("node__node_name"), models.Value(""))
 
 
 class SessionCheckpoint(models.Model):
@@ -31,13 +36,32 @@ class ApprovalRequestQuerySet(models.QuerySet):
         )
 
     def with_flow(self) -> "ApprovalRequestQuerySet":
-        """Annotates `flow_id` and `flow_name` of the session's flow.
+        """Annotates `flow_id` and `flow_name` of the session's flow, and
+        `current_node_name` (null when the node is gone or its name is blank).
 
-        The session and flow rows are not loaded: they carry the run's variables, its final
-        state and the canvas metadata.
+        The session and flow rows are not loaded: they carry the run's variables, its
+        final state and the canvas metadata.
         """
         return self.annotate(
-            flow_id=models.F("session__graph_id"), flow_name=models.F("session__graph__name")
+            flow_id=models.F("session__graph_id"),
+            flow_name=models.F("session__graph__name"),
+            current_node_name=_current_node_name(),
+        )
+
+    def searching(self, text: str) -> "ApprovalRequestQuerySet":
+        """Requests whose flow name, node name or message contains `text`, case-insensitive.
+
+        The node name is the node's current name, else its runtime name at the pause. An
+        empty `text` filters nothing.
+        """
+        if not text:
+            return self
+        return self.alias(
+            searched_node_name=Coalesce(_current_node_name(), models.F("runtime_node_name"))
+        ).filter(
+            models.Q(session__graph__name__icontains=text)
+            | models.Q(searched_node_name__icontains=text)
+            | models.Q(message__icontains=text)
         )
 
 

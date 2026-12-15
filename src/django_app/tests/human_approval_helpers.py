@@ -180,9 +180,11 @@ def answer(client: APIClient, request_id: int, body: dict):
     return client.post(f"/api/approval-requests/{request_id}/decide/", body, format="json")
 
 
-def list_requests(client: APIClient, status: str | None = None):
-    query = "" if status is None else f"?status={status}"
-    return client.get(f"/api/approval-requests/{query}")
+def list_requests(client: APIClient, status: str | None = None, **params):
+    """The Approvals list; `params` (search, response_type, order, limit, ...) go as they are."""
+    if status is not None:
+        params["status"] = status
+    return client.get("/api/approval-requests/", params)
 
 
 def error_items(body: dict) -> list[dict]:

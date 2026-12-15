@@ -19,7 +19,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { AppSvgIconComponent, ButtonComponent, JsonEditorComponent, SpinnerComponent } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { extractHttpErrorMessage, tickingNow } from '@shared/utils';
 import { filter, Subscription } from 'rxjs';
 
 import { PhoneLayoutService } from '../../../../core/services/phone-layout.service';
@@ -38,7 +38,6 @@ import { isDeskBuilder } from '../../utils/chat-permissions.util';
 import { closedSummary, isClosed } from '../../utils/conversation-close.util';
 import { conversationTimeLabel, messageTime, operatorName } from '../../utils/conversation-row.util';
 import { microseconds, upsertMessage } from '../../utils/inbox-merge.util';
-import { tickingNow } from '../../utils/ticking-now.util';
 import {
     ChatOperatorReplySent,
     ChatThreadComposerComponent,

@@ -1,6 +1,7 @@
 """Approver candidates for the flow editor, the Approvals list and the in-app decision."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import Session
+from tables.models import ApprovalRecipient, ApprovalRequest, HumanApprovalNode, Session
 from tests.human_approval_helpers import (
     CHECKPOINT,
     CHECKPOINT_FORMAT,
@@ -177,6 +178,8 @@ def test_the_list_shows_only_my_requests_in_the_active_org(
     decided = list_requests(me, "decided")
     bad = list_requests(me, "bad")
     without_flows_read = list_requests(org_client(approver_without_flows, acme))
+    # The message is in every request, so the search matches the ones I may not list too.
+    searched = list_requests(me, search="refund of 40")
 
     assert pending.status_code == status.HTTP_200_OK, pending.content
     assert pending.data["count"] == 1
@@ -191,6 +194,222 @@ def test_the_list_shows_only_my_requests_in_the_active_org(
     ]
     assert bad.status_code == status.HTTP_400_BAD_REQUEST, bad.content
     assert [row["can_open_session"] for row in without_flows_read.data["results"]] == [False]
+    assert searched.status_code == status.HTTP_200_OK, searched.content
+    assert [row["session_id"] for row in searched.data["results"]] == [open_session.id]
+    assert searched.data["count"] == 1
+    assert searched.data["tab_counts"] == {"pending": 1, "decided": 1}
+    assert searched.data["flow_counts"] == {str(mine_graph.id): 1}
+
+
+def _rename_node(node_id: int) -> None:
+    HumanApprovalNode.objects.filter(pk=node_id).update(node_name="Manager check")
+
+
+def _blank_node_name(node_id: int) -> None:
+    HumanApprovalNode.objects.filter(pk=node_id).update(node_name="")
+
+
+def _delete_node(node_id: int) -> None:
+    HumanApprovalNode.all_objects.filter(pk=node_id).delete()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("change_node", "shows_name_at_pause"),
+    [
+        pytest.param(_rename_node, False, id="renamed-after-pause"),
+        pytest.param(_blank_node_name, True, id="name-blanked"),
+        pytest.param(_delete_node, True, id="node-deleted"),
+    ],
+)
+def test_a_list_row_names_its_node(
+    system_client, acme, admin_acme, member_only, change_node, shows_name_at_pause
+):
+    graph, node = approval_flow(acme, admin_acme, "Refunds", [member_only])
+    session = waiting_session(system_client, graph, node)
+    node_number = HumanApprovalNode.objects.get(pk=node["id"]).node_number
+
+    change_node(node["id"])
+
+    me = org_client(member_only, acme)
+    (row,) = list_requests(me).data["results"]
+    assert row["session_id"] == session.id
+    expected = (
+        f"Refund approval #{node_number}" if shows_name_at_pause else "Manager check"
+    )
+    assert row["node_name"] == expected
+    # The search finds the row by the name it shows, not by the other one.
+    not_shown = "Manager check" if shows_name_at_pause else "Refund approval"
+    assert [row["id"] for row in list_requests(me, search=expected.lower()).data["results"]] == [
+        row["id"]
+    ]
+    assert list_requests(me, search=not_shown).data["results"] == []
+
+
+T0 = datetime(2026, 1, 1, tzinfo=dt_timezone.utc)
+
+
+def _at(hours: int) -> datetime:
+    return T0 + timedelta(hours=hours)
+
+
+# name: (flow, status, response_type, created hour, decided hour, message)
+LIST_ROWS = {
+    "p1": ("Refunds", "pending", "boolean", 1, None, MESSAGE),
+    "p2": ("Payroll", "pending", "text", 2, None, "Ship the parcel?"),
+    "p3": ("Refunds", "pending", "choices", 3, None, MESSAGE),
+    # Decided in another order than created, so the two sorts differ.
+    "d1": ("Refunds", "approved", "boolean", 1, 5, MESSAGE),
+    "d2": ("Payroll", "rejected", "boolean", 2, 6, MESSAGE),
+    "d3": ("Refunds", "timed_out", "text", 3, 4, MESSAGE),
+}
+
+
+@pytest.fixture
+def list_rows(system_client, acme, admin_acme, member_only):
+    """The LIST_ROWS requests, all listing `member_only`; returns their ids by name and the flows."""
+    flows = {
+        name: approval_flow(acme, admin_acme, name, [member_only]) for name in ("Refunds", "Payroll")
+    }
+    ids = {}
+    for row_name, (flow, row_status, response_type, created, decided, message) in LIST_ROWS.items():
+        session = waiting_session(system_client, *flows[flow])
+        requests = ApprovalRequest.objects.filter(session=session)
+        requests.update(
+            status=row_status,
+            response_type=response_type,
+            message=message,
+            created_at=_at(created),
+            decided_at=None if decided is None else _at(decided),
+        )
+        ids[row_name] = requests.get().id
+    return SimpleNamespace(ids=ids, refunds=flows["Refunds"][0], payroll=flows["Payroll"][0])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("params", "expected_rows", "expected_tab_counts"),
+    [
+        pytest.param({}, ["p1", "p2", "p3"], (3, 3), id="pending-oldest-created-first"),
+        pytest.param({"order": "newest"}, ["p3", "p2", "p1"], (3, 3), id="pending-newest"),
+        pytest.param(
+            {"status": "decided"}, ["d2", "d1", "d3"], (3, 3), id="decided-newest-decided-first"
+        ),
+        pytest.param(
+            {"status": "decided", "order": "oldest"}, ["d3", "d1", "d2"], (3, 3), id="decided-oldest"
+        ),
+        pytest.param({"search": "REFUNDS"}, ["p1", "p3"], (2, 2), id="search-flow-name-any-case"),
+        pytest.param({"search": "the Parcel"}, ["p2"], (1, 0), id="search-message"),
+        pytest.param({"search": "refund approval"}, ["p1", "p2", "p3"], (3, 3), id="search-node-name"),
+        pytest.param({"search": "   "}, ["p1", "p2", "p3"], (3, 3), id="blank-search-filters-nothing"),
+        pytest.param({"search": "nothing like it"}, [], (0, 0), id="search-matches-nothing"),
+        pytest.param({"response_type": "text"}, ["p2"], (1, 1), id="response-type"),
+        pytest.param(
+            {"status": "decided", "response_type": "boolean"},
+            ["d2", "d1"],
+            (1, 2),
+            id="decided-response-type",
+        ),
+        pytest.param(
+            {"status": "decided", "decided_status": "approved"},
+            ["d1"],
+            (3, 3),
+            id="decided-status-leaves-tab-counts",
+        ),
+        pytest.param(
+            {"decided_status": "approved"}, ["p1", "p2", "p3"], (3, 3), id="decided-status-ignored-when-pending"
+        ),
+    ],
+)
+def test_the_list_filters_and_orders_the_rows_and_counts_both_tabs(
+    list_rows, acme, member_only, params, expected_rows, expected_tab_counts
+):
+    response = list_requests(org_client(member_only, acme), **params)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [row["id"] for row in response.data["results"]] == [
+        list_rows.ids[name] for name in expected_rows
+    ]
+    assert response.data["count"] == len(expected_rows)
+    pending, decided = expected_tab_counts
+    assert response.data["tab_counts"] == {"pending": pending, "decided": decided}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("params", "expected_flow_counts"),
+    [
+        pytest.param({"limit": 1}, {"refunds": 2}, id="only-flows-on-the-page-counted-on-all-pages"),
+        pytest.param({"limit": 2}, {"refunds": 2, "payroll": 1}, id="every-flow-on-the-page"),
+        pytest.param(
+            {"status": "decided", "decided_status": "approved"},
+            {"refunds": 1},
+            id="under-every-filter",
+        ),
+        pytest.param({"offset": 10}, {}, id="empty-page"),
+    ],
+)
+def test_flow_counts_total_the_flows_on_the_page(
+    list_rows, acme, member_only, params, expected_flow_counts
+):
+    response = list_requests(org_client(member_only, acme), **params)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    flows = {"refunds": list_rows.refunds.id, "payroll": list_rows.payroll.id}
+    assert response.data["flow_counts"] == {
+        str(flows[flow]): total for flow, total in expected_flow_counts.items()
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "params",
+    [
+        pytest.param({"search": "x" * 201}, id="search-over-200-chars"),
+        pytest.param({"response_type": "yes-no"}, id="unknown-response-type"),
+        pytest.param({"status": "decided", "decided_status": "pending"}, id="pending-is-no-decided-status"),
+        pytest.param({"order": "random"}, id="unknown-order"),
+    ],
+)
+def test_a_bad_list_filter_is_refused(acme, member_only, params):
+    response = list_requests(org_client(member_only, acme), **params)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("params", "expected_rows"),
+    [
+        pytest.param({}, 20, id="default-20"),
+        pytest.param({"limit": 500}, 200, id="capped-at-200"),
+    ],
+)
+def test_a_list_page_holds_20_rows_by_default_and_200_at_most(
+    system_client, acme, admin_acme, member_only, params, expected_rows
+):
+    graph, node = approval_flow(acme, admin_acme, "Refunds", [member_only])
+    session = waiting_session(system_client, graph, node)
+    original = ApprovalRequest.objects.get(session=session)
+    copies = ApprovalRequest.objects.bulk_create(
+        ApprovalRequest(
+            session=session,
+            interrupt_id=f"interrupt-copy-{number}",
+            node_id=original.node_id,
+            runtime_node_name=original.runtime_node_name,
+            message=original.message,
+        )
+        for number in range(200)
+    )
+    ApprovalRecipient.objects.bulk_create(
+        ApprovalRecipient(session=session, request=copy, user=member_only) for copy in copies
+    )
+
+    response = list_requests(org_client(member_only, acme), **params)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.data["count"] == 201
+    assert len(response.data["results"]) == expected_rows
 
 
 # --- Deciding -----------------------------------------------------------------------------
