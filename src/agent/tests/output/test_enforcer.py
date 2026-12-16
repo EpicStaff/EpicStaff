@@ -121,6 +121,9 @@ OBJECT_SCHEMA = {
 
 STRING_SCHEMA = {"type": "string"}
 
+# Generous: these schemas validate in milliseconds once the child process has started.
+VALIDATION_TIMEOUT_S = 5
+
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -130,7 +133,7 @@ STRING_SCHEMA = {"type": "string"}
 async def test_valid_on_first_attempt_returns_parsed():
     usage = TokenUsage(prompt_tokens=5, completion_tokens=3, total_tokens=8)
     loop = ScriptedLoop([({"answer": "hello"}, usage)])
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     result = await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
@@ -144,7 +147,7 @@ async def test_valid_on_first_attempt_returns_parsed():
 
 async def test_tool_choice_is_reset_to_none_on_success():
     loop = ScriptedLoop([({"answer": "hi"}, TokenUsage())])
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
@@ -161,7 +164,7 @@ async def test_invalid_then_valid_uses_second_attempt():
             ({"answer": "ok"}, usage2),
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     result = await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
@@ -187,7 +190,7 @@ async def test_schema_enforce_debug_log_redacts_the_validation_error():
             ({"answer": 1}, TokenUsage()),
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     with capture_logs_at("DEBUG") as logs:
@@ -217,7 +220,7 @@ async def test_schema_enforce_debug_log_redacts_the_validation_error():
 async def test_json_encoded_container_is_accepted_without_a_retry(schema, args, expected):
     # The script holds a single attempt, so a retry would fail on an empty script.
     loop = ScriptedLoop([(args, TokenUsage())])
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
 
     result = await enforcer.enforce(_make_context(), schema, FakeEmitter())
 
@@ -232,7 +235,7 @@ async def test_usage_is_summed_across_attempts():
             ({"answer": "x"}, u),  # valid
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     result = await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
@@ -253,7 +256,7 @@ async def test_iterations_and_tool_invocations_summed_across_attempts():
             ({"answer": "ok"}, u),  # valid → iterations+=1, tool_invocations+=1
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     result = await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
@@ -272,7 +275,7 @@ async def test_capture_never_set_raises_schema_validation_error():
             (None, TokenUsage()),
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     with pytest.raises(SchemaValidationError):
@@ -288,7 +291,7 @@ async def test_exhausted_invalid_raises_schema_validation_error():
             ({"answer": 3}, TokenUsage()),
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     with pytest.raises(SchemaValidationError):
@@ -304,7 +307,7 @@ async def test_tool_choice_reset_on_failure():
             (None, TokenUsage()),
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     with pytest.raises(SchemaValidationError):
@@ -317,7 +320,7 @@ async def test_wrapped_non_object_schema_returns_unwrapped_value():
     """For a non-object schema, the LLM provides {result: value}; enforcer unwraps it."""
     inner_value = "the final string answer"
     loop = ScriptedLoop([({"result": inner_value}, TokenUsage())])
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     result = await enforcer.enforce(context, STRING_SCHEMA, FakeEmitter())
@@ -333,7 +336,7 @@ async def test_corrective_message_appended_on_no_capture():
             ({"answer": "ok"}, TokenUsage()),
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
@@ -391,7 +394,7 @@ LLM_CALL_FAILED = LoopCallFailed(kind=LlmFailureKind.AUTH, model_name="gpt-4o")
 async def test_a_failed_loop_during_enforcement_raises_with_why_it_failed(stop_reason, failure):
     """The loop's failure travels on, not a SchemaValidationError, and nothing is retried."""
     loop = FailingLoop(stop_reason=stop_reason, failure=failure)
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     with pytest.raises(LoopFailedError) as exc_info:
@@ -414,7 +417,7 @@ async def test_bare_field_map_schema_raises_before_any_llm_call():
     """A bare field map has no top-level 'type' — enforce() must reject it
     without ever calling the loop, since the schema is known upfront."""
     loop = FailingLoop(stop_reason="llm_error", failure=LLM_CALL_FAILED)
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     with pytest.raises(InvalidOutputSchemaError):
@@ -427,7 +430,7 @@ async def test_invalid_output_schema_is_not_retried():
     """InvalidOutputSchemaError is raised once, not wrapped as SchemaValidationError
     and not retried across max_retries attempts."""
     loop = FailingLoop(stop_reason="llm_error", failure=LLM_CALL_FAILED)
-    enforcer = StructuredOutputEnforcer(loop, max_retries=3)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=3, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     with pytest.raises(InvalidOutputSchemaError) as exc_info:
@@ -452,7 +455,7 @@ async def test_wrapped_missing_or_malformed_arguments_retry_instead_of_crashing(
             ({"result": "ok"}, usage),  # valid with "result" key
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     result = await enforcer.enforce(context, STRING_SCHEMA, FakeEmitter())
@@ -470,7 +473,7 @@ async def test_wrapped_non_dict_arguments_retry_instead_of_crashing():
             ({"result": "ok"}, usage),  # valid
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     result = await enforcer.enforce(context, STRING_SCHEMA, FakeEmitter())
@@ -479,8 +482,7 @@ async def test_wrapped_non_dict_arguments_retry_instead_of_crashing():
 
 
 async def test_missing_result_key_is_not_accepted_as_a_null_answer():
-    """When wrapped=True and dict lacks "result" key, it should NOT be accepted
-    as a null answer even if the schema allows null. _MISSING is distinct from None."""
+    """A wrapped answer without a "result" key gets a corrective prompt; it is never accepted as a null answer."""
     usage = TokenUsage()
     nullable_schema = {"type": ["string", "null"]}
     loop = ScriptedLoop(
@@ -489,13 +491,17 @@ async def test_missing_result_key_is_not_accepted_as_a_null_answer():
             ({"result": "done"}, usage),  # valid
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     result = await enforcer.enforce(context, nullable_schema, FakeEmitter())
 
     assert result.parsed == "done"
     assert result.iterations == 2
+    user_messages = [m["content"] for m in context.messages if m.get("role") == "user"]
+    # The retry tells the model where its answer belongs, not just to call the tool again.
+    assert '"result"' not in user_messages[0]
+    assert '"result"' in user_messages[1]
 
 
 async def test_missing_result_key_exhausts_retries_as_schema_validation_error():
@@ -509,7 +515,7 @@ async def test_missing_result_key_exhausts_retries_as_schema_validation_error():
             ({}, usage),  # missing "result" key
         ]
     )
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     with pytest.raises(SchemaValidationError):
@@ -570,7 +576,7 @@ async def test_field_called_as_tool_gets_explanation_and_unknown_name_keeps_gene
             ),
         ]
     )
-    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2)
+    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     result = await enforcer.enforce(context, EMAIL_SCHEMA, FakeEmitter())
@@ -594,7 +600,7 @@ async def test_corrective_message_names_fields_called_as_tools_when_no_answer_ca
             ),
         ]
     )
-    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2)
+    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     await enforcer.enforce(context, EMAIL_SCHEMA, FakeEmitter())
@@ -631,7 +637,7 @@ async def test_text_only_attempt_gets_the_plain_corrective(earlier_attempts):
             ),
         ]
     )
-    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=3)
+    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=3, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     await enforcer.enforce(context, EMAIL_SCHEMA, FakeEmitter())
@@ -647,7 +653,7 @@ async def test_wrapped_schema_counts_only_result_as_a_field():
             _tool_calls_response(("call-answer", ANSWER_TOOL, '{"result": [{"title": "A"}]}')),
         ]
     )
-    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2)
+    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2, validation_timeout_s=VALIDATION_TIMEOUT_S)
     context = _make_context()
 
     result = await enforcer.enforce(context, LIST_OF_TITLES_SCHEMA, FakeEmitter())

@@ -15,6 +15,7 @@ dependencies = [
     { name = "mcp" },
     { name = "pydantic" },
     { name = "redis" },
+    { name = "referencing" },
 ]
 
 [package.dev-dependencies]
@@ -51,6 +52,7 @@ requires-dist = [
     { name = "mcp", specifier = "==2.3.0" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "redis", specifier = "==5.3.1" },
+    { name = "referencing", specifier = "==0.37.0" },
 ]
 
 [package.metadata.requires-dev]

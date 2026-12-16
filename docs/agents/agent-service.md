@@ -352,7 +352,8 @@ attempt:
    message escalates and the loop retries.
 7. Otherwise the captured args (unwrapped from `{"result": ...}` if the
    schema was non-object and had to be wrapped) are validated via
-   `validate_output`. Success returns `(candidate, usage)`; failure feeds the
+   `validate_output` (`app/output/validation_worker.py`, in a child
+   process). Success returns `(candidate, usage)`; failure feeds the
    validation error back into the next corrective message.
 8. Exhausting all attempts raises `SchemaValidationError`.
 
@@ -361,10 +362,16 @@ attempt:
 non-dict schema or one missing a top-level `"type"` key raises
 `InvalidOutputSchemaError`. Non-object schemas are wrapped as
 `{"type": "object", "properties": {"result": schema}, "required": ["result"]}`.
-`validate_output` runs `jsonschema.validate`, returning a `ValidationOutcome`;
-a `jsonschema.exceptions.SchemaError` (the schema itself is malformed) also
-raises `InvalidOutputSchemaError`. `add_usage` sums two `TokenUsage` objects
-field-by-field.
+`add_usage` sums two `TokenUsage` objects field-by-field.
+
+`validation_worker.py` ([`src/agent/app/output/validation_worker.py`](../../src/agent/app/output/validation_worker.py)):
+`validate_output(obj, schema, timeout_s=...)` runs `validation_child.py` in a
+child process and returns a `ValidationOutcome`. A malformed schema, a
+non-local `$ref`, a validation that overruns `AGENT_SCHEMA_VALIDATION_TIMEOUT`,
+or a schema or output nested too deeply to check (a `$ref` that loops hits the
+same limit) raises `InvalidOutputSchemaError`, which crew shows as
+`output_schema_unusable` with the error's message. None of these is retried
+with the LLM.
 
 System tool: `tools/system_tools/structured_output.py`
 ([`src/agent/app/tools/system_tools/structured_output.py`](../../src/agent/app/tools/system_tools/structured_output.py)) —

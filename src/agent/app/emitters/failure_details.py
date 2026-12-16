@@ -3,13 +3,16 @@
 Words what the loop recorded (``LoopFailure``) or what a runner raised. Every detail is
 built from structured fields (agent and model names, the secret's config and field, the
 name of a setting and the prefix it starts with), never from an exception's text, which
-can quote a provider's message or the prompt. The end of the sentence for a setting that
-is not accepted comes from `describe_environment_reference`, which Django uses too.
+can quote a provider's message or the prompt. The one exception is
+``InvalidOutputSchemaError``: its text is written by the agent service and describes
+only the task's own output_schema, which the user has to change. The end of the
+sentence for a setting that is not accepted comes from `describe_environment_reference`,
+which Django uses too.
 """
 
 from foundation.schemas import ErrorDetailSchema
 
-from app.exceptions import LoopFailedError
+from app.exceptions import InvalidOutputSchemaError, LoopFailedError
 from app.llm.failure_kinds import LlmFailureKind
 from app.loop.result import LoopCallFailed, LoopFailure, LoopTimedOut
 from shared.litellm_environment_references import describe_environment_reference
@@ -70,11 +73,13 @@ def loop_failure_detail(failure: LoopFailure) -> ErrorDetailSchema:
 def run_error_detail(error: Exception) -> ErrorDetailSchema:
     """Return the user-safe `{code, detail}` for an exception that ended a run.
 
-    Only a failed loop run has a fact of its own; any other error's text is internal, so
-    it reads as the generic "The agent failed."
+    A failed loop run and an unusable output_schema have a fact of their own; any other
+    error's text is internal, so it reads as the generic "The agent failed."
     """
     if isinstance(error, LoopFailedError):
         return loop_failure_detail(error.failure)
+    if isinstance(error, InvalidOutputSchemaError):
+        return ErrorDetailSchema(code="output_schema_unusable", detail=str(error))
     return AGENT_FAILED
 
 

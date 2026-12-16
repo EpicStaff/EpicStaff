@@ -4,7 +4,7 @@ import pytest
 from foundation.schemas import ErrorDetailSchema
 
 from app.emitters.failure_details import loop_failure_detail, run_error_detail
-from app.exceptions import AgentServiceError, LoopFailedError
+from app.exceptions import AgentServiceError, InvalidOutputSchemaError, LoopFailedError
 from app.llm.failure_kinds import LlmFailureKind
 from app.loop.result import LlmSecretReference, LoopCallFailed, LoopTimedOut
 
@@ -93,8 +93,13 @@ def test_a_loop_failure_reads_as_its_code_and_fact(failure, expected):
         (RuntimeError("connection refused at internal-host:5432"), AGENT_FAILED),
         # The parent class of LoopFailedError has no fact of its own.
         (AgentServiceError("LIST_OF_TASKS payload missing 'tasks'"), AGENT_FAILED),
+        # The user has to fix their own output_schema, so they are told what is wrong with it.
+        (
+            InvalidOutputSchemaError("some schema message"),
+            ErrorDetailSchema(code="output_schema_unusable", detail="some schema message"),
+        ),
     ],
-    ids=["failed-loop", "runtime-error", "service-error"],
+    ids=["failed-loop", "runtime-error", "service-error", "unusable-output-schema"],
 )
 def test_an_error_that_ended_a_run_reads_as_its_code_and_fact(error, expected):
     assert run_error_detail(error) == expected
