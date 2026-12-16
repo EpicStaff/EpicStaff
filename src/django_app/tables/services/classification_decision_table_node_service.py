@@ -16,6 +16,12 @@ from tables.services.checked_save_locks import lock_flow_for_node_save
 from tables.services.classification_decision_table_node_children import (
     sync_classification_decision_table_children,
 )
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.flow_files import FlowFilesOfRun
+from tables.services.machine_file_access.node_lock import (
+    NODE_FILE_ACCESS_LOCK_CONTEXT_KEY,
+    NodeFileAccessLock,
+)
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import check_cdt_node_write
 
@@ -48,7 +54,9 @@ class ClassificationDecisionTableNodeService:
         """Save a node with its children.
 
         Must run inside a transaction: an update locks the node's flow and re-reads the
-        node first, so its secret Use and file access checks judge the stored node.
+        node first, so its secret Use and file access checks judge the stored node. An
+        update of a node locked for the caller (`NodeFileAccessLock`) is compared once its
+        children are written too.
 
         Args:
             serializer: The node's serializer over the node's own fields
@@ -57,8 +65,15 @@ class ClassificationDecisionTableNodeService:
             children: The raw children by key, as `_split_children` returns them.
         """
         instance = serializer.instance
+        node_lock = None
         if instance is not None:
             lock_flow_for_node_save(instance, serializer.context)
+            # The children are written after the serializer: the lock compares the node
+            # once they are.
+            node_lock = NodeFileAccessLock(
+                _ceiling_for_request(request), FlowFilesOfRun(instance.graph_id)
+            )
+            serializer.context[NODE_FILE_ACCESS_LOCK_CONTEXT_KEY] = node_lock
         raw_condition_groups = children["condition_groups"]
         raw_sections = children["sections"]
         raw_prompt_configs = children["prompt_configs"]
@@ -105,6 +120,8 @@ class ClassificationDecisionTableNodeService:
                 sections_data=sections_data,
             )
 
+        if node_lock is not None:
+            node_lock.assert_locked_nodes_unchanged()
         if last_edit_tracker is not None:
             last_edit_tracker.finish()
         return node, None if children_untouched else condition_groups_data

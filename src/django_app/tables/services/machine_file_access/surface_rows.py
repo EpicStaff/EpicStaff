@@ -209,9 +209,9 @@ def _surfaces_refused_anew(
     """The surfaces among `surface_ids` whose rows the saver may not attach anywhere anew.
 
     Attaching a surface anew counts as adding every row it has. One query for the rows,
-    then the ceiling's queries once for every surface (`_keys_refused`).
+    then the ceiling's queries once for every surface (`keys_refused`).
     """
-    return ceiling._keys_refused(_surface_rows(surface_ids))
+    return ceiling.keys_refused(_surface_rows(surface_ids))
 
 
 def _refusal_of_attaching(

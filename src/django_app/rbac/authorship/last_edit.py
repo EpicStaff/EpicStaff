@@ -1,4 +1,5 @@
 import datetime
+import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -167,11 +168,11 @@ class LastEditTracker:
         """Remember the state of `instance` before its first write in this tracker."""
         key = _identity(instance)
         if key not in self._watched:
-            state_serializer = _state_serializer_for(serializer)
+            state_serializer = state_serializer_for(serializer)
             self._watched[key] = _WatchedWrite(
                 instance,
                 state_serializer,
-                _comparable_state(state_serializer, instance),
+                comparable_state(state_serializer, instance),
                 _owner_reference(instance),
                 _name(instance),
             )
@@ -215,8 +216,8 @@ class LastEditTracker:
                 self._add_owner_reference(_owner_reference(watched.instance))
                 actions.append(_EditAction(UserAction.CREATED, watched.instance))
                 continue
-            _reload(watched.instance)
-            state_after = _comparable_state(watched.state_serializer, watched.instance)
+            reload_persisted_state(watched.instance)
+            state_after = comparable_state(watched.state_serializer, watched.instance)
             canvas_fields = getattr(watched.instance, "last_edit_canvas_fields", {})
             if _owner_view(state_after, canvas_fields) != _owner_view(
                 watched.state_before, canvas_fields
@@ -351,16 +352,24 @@ def _identity(instance: models.Model) -> tuple[type[models.Model], Any]:
     return instance._meta.concrete_model, instance.pk
 
 
-def _reload(instance: models.Model) -> None:
-    # Writes made after the instance was loaded (QuerySet.update(), child rows) are
-    # not in memory; the representation must read the persisted state.
+def reload_persisted_state(instance: models.Model) -> None:
+    """Re-read `instance` and drop its cached relations, so it renders what is stored.
+
+    Writes made after the instance was loaded (QuerySet.update(), child rows) are not in
+    memory; a comparison of states (`comparable_state`) must read the persisted state.
+    """
     instance.refresh_from_db()
     if hasattr(instance, "_prefetched_objects_cache"):
         instance._prefetched_objects_cache = {}
     instance._state.fields_cache = {}
 
 
-def _state_serializer_for(serializer: serializers.BaseSerializer) -> serializers.BaseSerializer:
+def state_serializer_for(serializer: serializers.BaseSerializer) -> serializers.BaseSerializer:
+    """Return the serializer whose render of a row `comparable_state` compares.
+
+    The serializer's `last_edit_state_serializer_class`, else its own class, rendering for
+    no person (`RENDER_FOR_NO_PERSON_CONTEXT_KEY`): nothing in it is hidden from a reader.
+    """
     state_serializer_class = getattr(serializer, "last_edit_state_serializer_class", None) or type(
         serializer
     )
@@ -369,33 +378,113 @@ def _state_serializer_for(serializer: serializers.BaseSerializer) -> serializers
     )
 
 
-def _comparable_state(state_serializer: serializers.BaseSerializer, instance: models.Model) -> dict:
+def comparable_state(
+    state_serializer: serializers.BaseSerializer,
+    instance: models.Model,
+    *,
+    without: Iterable[str] = (),
+) -> dict:
+    """Return the state of a row as two writes compare it: what a change of it changes.
+
+    The row's render by `state_serializer` (`state_serializer_for`), its child rows
+    included, without what a write changes while the row stays the same:
+    - the keys of `VOLATILE_REPRESENTATION_KEYS` (timestamps, authorship, hashes);
+    - a child row's `id` when the database assigns it (a child row the save recreates
+      unchanged is the same), and its read-only link to its owner. A child whose
+      primary key the client gives (a decision table section's UUID, which other
+      children reference) keeps it: it is the row's identity;
+    - the order of a list of child rows (a nested `many` serializer) and of a list of
+      related ids (a `many` related field). Order that means something is stored in a
+      field of the row (`order`), which is compared; a list inside a JSON value keeps
+      its order. The order is taken on what is compared, after `without`.
+
+    The last-edit tracker records an edit when this state changes. The node lock
+    (`tables.services.machine_file_access.node_lock.NodeFileAccessLock`) refuses a save of
+    a locked node when this state, without the node's free fields, changes: whatever this
+    function leaves out is not guarded on a locked node. Change it only with both in mind.
+
+    Args:
+        without: Fields left out of the state before anything is compared or ordered;
+            `<list field>.<field>` is that field of each item of the list.
+    """
     return _normalize(
-        state_serializer.to_representation(instance), state_serializer.fields, nested=False
+        state_serializer.to_representation(instance),
+        state_serializer.fields,
+        nested=False,
+        keeps_id=True,
+        without=_field_tree(without),
     )
 
 
-def _normalize(value: Any, fields: Mapping | None, *, nested: bool) -> Any:
+# A tree of field names: a name with an empty subtree is left out whole; one with a
+# subtree is kept, its own fields (of each item, for a list) left out by the subtree.
+_FieldTree = dict[str, "_FieldTree"]
+
+
+def _field_tree(paths: Iterable[str]) -> _FieldTree:
+    tree: _FieldTree = {}
+    for path in paths:
+        node = tree
+        for name in path.split("."):
+            node = node.setdefault(name, {})
+    return tree
+
+
+def _normalize(
+    value: Any, fields: Mapping | None, *, nested: bool, keeps_id: bool, without: _FieldTree
+) -> Any:
     if isinstance(value, list):
-        return [_normalize(item, fields, nested=nested) for item in value]
+        return [
+            _normalize(item, fields, nested=nested, keeps_id=keeps_id, without=without)
+            for item in value
+        ]
     if not isinstance(value, Mapping):
         return value
     normalized = {}
     for key, item in value.items():
         field = fields.get(key) if fields is not None else None
-        if key in VOLATILE_REPRESENTATION_KEYS:
+        if key in VOLATILE_REPRESENTATION_KEYS or without.get(key) == {}:
             continue
-        # A child row's own id and its read-only link to the owner are assigned by the
-        # server, so recreating an unchanged child row is not an edit.
-        if nested and (key == _CHILD_ROW_ID_KEY or _is_owner_reference(field)):
+        # A child row's server-assigned id and its read-only link to the owner change
+        # when the row is recreated, so recreating an unchanged child row is not an edit.
+        if nested and ((key == _CHILD_ROW_ID_KEY and not keeps_id) or _is_owner_reference(field)):
             continue
         # Nested serializers and keys added by to_representation() hold child rows;
         # any other field's value (JSON included) is compared as a whole.
         if field is None or isinstance(field, serializers.BaseSerializer):
-            normalized[key] = _normalize(item, _nested_fields(field), nested=True)
-        else:
-            normalized[key] = item
+            item = _normalize(
+                item,
+                _nested_fields(field),
+                nested=True,
+                keeps_id=_has_client_given_id(field),
+                without=without.get(key, {}),
+            )
+        # Rows and ids come back in whatever order the database reads them.
+        if isinstance(field, serializers.ListSerializer | serializers.ManyRelatedField):
+            item = _in_canonical_order(item)
+        normalized[key] = item
     return normalized
+
+
+def _has_client_given_id(field: serializers.Field | None) -> bool:
+    """Whether the rows of a nested serializer field have a primary key the client gives, not the database."""
+    if isinstance(field, serializers.ListSerializer):
+        field = field.child
+    model = getattr(getattr(field, "Meta", None), "model", None)
+    if model is None:
+        return False
+    primary_key = model._meta.pk
+    return (
+        not isinstance(primary_key, models.AutoField | models.BigAutoField | models.SmallAutoField)
+        and primary_key.default is models.NOT_PROVIDED
+        and primary_key.db_default is models.NOT_PROVIDED
+    )
+
+
+def _in_canonical_order(items: Any) -> Any:
+    if not isinstance(items, list):
+        return items
+    return sorted(items, key=lambda item: json.dumps(item, sort_keys=True, default=str))
 
 
 def _is_owner_reference(field: serializers.Field | None) -> bool:

@@ -1,4 +1,6 @@
 import uuid
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 
 from agents.models.surface_models import Surface
@@ -210,6 +212,9 @@ from tables.serializers.model_serializers.key_value_serializers import (
 from tables.serializers.model_serializers.llm_serializers import SystemOneConfigSerializer
 from tables.serializers.model_serializers.node_serializers.basic_node_serializers import (
     _reads_surfaces,
+)
+from tables.serializers.model_serializers.node_serializers.node_file_access_lock_serializers import (
+    judged_by_the_node_lock,
 )
 from tables.serializers.model_serializers.python_serializers import (
     _CODE_EDIT_LOCK_CONTEXT_KEY,
@@ -1607,12 +1612,39 @@ class AgentNodeTaskViewSet(
     @transaction.atomic
     def perform_create(self, serializer):
         self._assert_parent_in_active_org(serializer)
-        self._clean_and_save(serializer)
+        with self._judged_as_changes_of(serializer.validated_data["agent_node"]):
+            self._clean_and_save(serializer)
 
     @transaction.atomic
     def perform_update(self, serializer):
         self._assert_parent_in_active_org(serializer)
-        self._clean_and_save(serializer)
+        with self._judged_as_changes_of(
+            serializer.instance.agent_node,
+            serializer.validated_data.get("agent_node", serializer.instance.agent_node),
+        ):
+            self._clean_and_save(serializer)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        with self._judged_as_changes_of(instance.agent_node):
+            super().perform_destroy(instance)
+
+    @contextmanager
+    def _judged_as_changes_of(self, *agent_nodes) -> Iterator[None]:
+        """Judge the write of a task as a change of each agent node it leaves or joins.
+
+        A task is part of its agent node: on a node locked for the caller
+        (`NodeFileAccessLock`) adding, changing, moving or deleting one is refused like
+        any other change of the node. Each node is judged in its own flow.
+        """
+        with ExitStack() as judged:
+            for agent_node in sorted(set(agent_nodes), key=lambda node: node.pk):
+                judged.enter_context(
+                    judged_by_the_node_lock(
+                        AgentNodeSerializer(context=self.get_serializer_context()), agent_node
+                    )
+                )
+            yield
 
 
 class EdgeViewSet(

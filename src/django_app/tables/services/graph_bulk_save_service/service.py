@@ -40,6 +40,10 @@ from tables.services.machine_file_access.flow_file_pick_save import (
     FlowFilePickSave,
 )
 from tables.services.machine_file_access.flow_file_save import FlowFileChanges, FlowFileSave
+from tables.services.machine_file_access.node_lock import (
+    NODE_FILE_ACCESS_LOCK_CONTEXT_KEY,
+    NodeFileAccessLock,
+)
 from tables.services.machine_file_access.stored_rows import (
     _STORED_NODE_ROWS_CONTEXT_KEY,
     _StoredNodeRows,
@@ -82,6 +86,9 @@ class GraphBulkSaveService:
     Pass 2 after the deletions and before the nodes, under the delegation ceiling: a
     refusal there (403) rolls the whole save back. A node's picks are validated in
     Pass 1 against the rows the save leaves, so a node can pick a row the same save adds.
+    A stored node locked for the saver (`NodeFileAccessLock`) may change only its
+    position and connections; any other change of it is refused (403) once everything
+    is written, and rolls the save back. Deleting it passes.
 
     Raises BulkSaveValidationError with every problem keyed by its list and item
     position (see `BulkSaveErrors`) if any entity fails validation. No DB writes
@@ -129,6 +136,11 @@ class GraphBulkSaveService:
         flow_file_save = FlowFileSave(graph, ceiling)
         # The file access checks of every node read their stored rows together.
         self._stored_node_rows = _StoredNodeRows()
+        # Every stored node the save changes is judged by one lock, which compares the
+        # locked ones once everything is written.
+        self._node_file_access_lock = NodeFileAccessLock(
+            ceiling, self._stored_node_rows.flow_files(graph.pk)
+        )
         self._serializer_context = {
             "request": self._request,
             _STORED_NODE_ROWS_CONTEXT_KEY: self._stored_node_rows,
@@ -137,6 +149,7 @@ class GraphBulkSaveService:
                 ceiling,
                 pickable_file_ids=partial(flow_file_save.pickable_file_ids, flow_files_data),
             ),
+            NODE_FILE_ACCESS_LOCK_CONTEXT_KEY: self._node_file_access_lock,
             FLOW_LOCKED_CONTEXT_KEY: True,
         }
         self._last_edit_tracker = LastEditTracker(request.user) if request is not None else None
@@ -375,6 +388,8 @@ class GraphBulkSaveService:
                 return BuildSaveableResult(error=denial.field_errors())
 
         self._stored_node_rows.expect(config.model_class, instance, s.validated_data)
+        if instance is not None:
+            self._node_file_access_lock.expect(instance)
         inner = config.saveable_factory.build(s, extra, instance)
         deferred = config.saveable_factory.build_deferred(inner, extra)
         return BuildSaveableResult(
@@ -594,6 +609,8 @@ class GraphBulkSaveService:
         for es in edge_saveables:
             es.resolve_and_save(temp_id_map)
 
+        # After the children and routing written outside the node serializers.
+        self._node_file_access_lock.assert_locked_nodes_unchanged()
         self._record_last_edits(graph, edited=bool(deleted_count) or flow_files_changed)
 
     @staticmethod

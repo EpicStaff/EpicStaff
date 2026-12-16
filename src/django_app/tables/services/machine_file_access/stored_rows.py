@@ -144,9 +144,13 @@ class _StoredNodeRows:
         Read on first use, once per flow: call it only once the save has stored the Flow
         files it carries.
         """
+        return self.flow_files(graph_id).rows
+
+    def flow_files(self, graph_id: int) -> FlowFilesOfRun:
+        """Return the flow's Flow files as this save reads them, its rows and picks each read on first use."""
         if graph_id not in self._flow_files:
             self._flow_files[graph_id] = FlowFilesOfRun(graph_id)
-        return self._flow_files[graph_id].rows
+        return self._flow_files[graph_id]
 
     def _of_surfaces[Value](
         self, read: Callable[[set[int]], dict[int, Value]], surface_ids: Iterable[int]

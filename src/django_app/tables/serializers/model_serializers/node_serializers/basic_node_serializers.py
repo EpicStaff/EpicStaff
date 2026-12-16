@@ -47,6 +47,9 @@ from tables.serializers.knowledge_serializers import NestedSearchConfigSerialize
 from tables.serializers.model_serializers.node_serializers.flow_file_pick_serializers import (
     FlowFilePicksSerializerMixin,
 )
+from tables.serializers.model_serializers.node_serializers.node_file_access_lock_serializers import (
+    NodeFileAccessLockSerializerMixin,
+)
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.mixins import (
     NestedPythonCodeMixin,
@@ -57,7 +60,6 @@ from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsM
 from tables.services.checked_save_locks import (
     FLOW_LOCKED_CONTEXT_KEY,
     lock_flow,
-    lock_flow_for_node_save,
 )
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
@@ -397,8 +399,9 @@ class SurfaceReadGateMixin:
     def _assert_surface_file_access_may_be_set(self, instance, validated_data) -> None:
         """Refuse a save that gives the node's agent file access in its flow the saver does not hold.
 
-        Call it inside the save's transaction, before anything of the node is written and,
-        for a stored node, after `lock_flow_for_node_save`. A node the save creates has
+        Call it inside the save's transaction, before anything of the node is written; a
+        stored node's update runs under `lock_flow_for_node_save` already
+        (`NodeFileAccessLockSerializerMixin`). A node the save creates has
         its flow locked here when the save carries surfaces, so the flow's Flow files are
         judged as the last save of the flow left them (`_assert_node_surfaces_may_be_set`).
         """
@@ -423,6 +426,7 @@ class SurfaceReadGateMixin:
 
 
 class TaskNodeSerializer(
+    NodeFileAccessLockSerializerMixin,
     ReferenceNamesSerializerMixin,
     SurfaceReadGateMixin,
     ExcludeSoftDeleteFieldsMixin,
@@ -502,7 +506,6 @@ class TaskNodeSerializer(
         surfaces_change = has_inline or "surface_list" in validated_data
 
         with transaction.atomic():
-            lock_flow_for_node_save(instance, self.context)
             self._assert_surface_file_access_may_be_set(instance, validated_data)
             inline_data = validated_data.pop("inline_surface", None)
             node = super().update(instance, validated_data)
@@ -560,6 +563,7 @@ class AgentNodeTaskReadSerializer(serializers.ModelSerializer):
 
 
 class AgentNodeSerializer(
+    NodeFileAccessLockSerializerMixin,
     ReferenceNamesSerializerMixin,
     SurfaceReadGateMixin,
     ExcludeSoftDeleteFieldsMixin,
@@ -702,7 +706,6 @@ class AgentNodeSerializer(
         surfaces_change = has_inline or "surface_list" in validated_data
 
         with transaction.atomic():
-            lock_flow_for_node_save(instance, self.context)
             self._assert_surface_file_access_may_be_set(instance, validated_data)
             inline_data = validated_data.pop("inline_surface", None)
             node = super().update(instance, validated_data)

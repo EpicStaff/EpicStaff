@@ -20,6 +20,8 @@ and nothing else:
   (`FlowFileSave`).
 - `flow_file_pick_save`: saving the picks of a flow's nodes with each node
   (`FlowFilePickSave`).
+- `node_lock`: a node is read-only, but for its position and connections, for a person
+  who lacks an action of the file access it has (`NodeFileAccessLock`).
 - `node_lists`: the node models owning a file access list, and what changes the code a
   nested PythonCode runs.
 - `surface_rows`: the rows surfaces give agents: a surface's own rows, the surfaces a

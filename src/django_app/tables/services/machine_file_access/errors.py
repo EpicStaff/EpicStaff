@@ -174,11 +174,13 @@ class _RunsWithFileAccessDeniedError(MachineFileAccessDeniedError):
 FLOW_FILES_KEY = "storage_file_permissions"
 
 
-class FlowFileCellChange(Enum):
-    """What a save does to one action of a row of Flow files: how its refusal opens.
+class RefusedFileActionOpening(Enum):
+    """How the sentence telling one refused action on a file or folder opens: what the save does with it.
 
+    `TICKED`, `UNTICKED` and `ROW_REMOVED` change a row of the flow's Flow files;
     `GIVEN_THROUGH_SURFACES` is an action an agent or task node gets in its flow, its
-    surfaces capped by the rows (`effective_rows`).
+    surfaces capped by the rows (`effective_rows`); `HAD_BY_THE_LOCKED_NODE` is an action
+    a node has now, which locks it for a saver who lacks it (`NodeFileAccessLock`).
     """
 
     TICKED = 'You can\'t give this flow {action} on the {item_type} "{path}"'
@@ -187,15 +189,17 @@ class FlowFileCellChange(Enum):
     GIVEN_THROUGH_SURFACES = (
         'You can\'t give this node {action} on the {item_type} "{path}" through its surfaces'
     )
+    HAD_BY_THE_LOCKED_NODE = 'This node has {action} on the {item_type} "{path}"'
 
 
 @dataclass(frozen=True)
-class RefusedFlowFileCell:
-    """One action of a row of Flow files a save may not change, on a file the saver can view.
+class RefusedFileAction:
+    """One action on a file or folder a save is refused, on a file the saver can view.
 
     Attributes:
-        path: The row's file or folder, as `StorageFile.path` holds it.
-        action_name: The action of the row, as people read it (`_FileAccessFlag.action_name`).
+        path: The file or folder, as `StorageFile.path` holds it.
+        action_name: The action, as people read it (`_FileAccessFlag.action_name`).
+        opening: What the save does with the action: how its sentence opens.
         missing: The actions the saver lacks for it, as a bit mask.
         missing_inside: They are lacking on something inside the folder, not on the folder itself.
     """
@@ -203,32 +207,32 @@ class RefusedFlowFileCell:
     path: str
     item_type: str
     action_name: str
-    change: FlowFileCellChange
+    opening: RefusedFileActionOpening
     missing: int
     missing_inside: bool
 
 
-class _FlowFilesWording:
-    """Says which actions of a flow's Flow files a save may not change, and what the saver lacks.
+class _RefusedFileActionsWording:
+    """Says which actions on files and folders a save is refused, and what the saver lacks.
 
     One sentence per refused action, naming the action that is missing; a removed row is
     told once for each place something is lacking. Nothing inside a folder is named.
     """
 
-    def __init__(self, cells: Sequence[RefusedFlowFileCell]):
-        self._cells = cells
+    def __init__(self, refused_actions: Sequence[RefusedFileAction]):
+        self._refused_actions = refused_actions
 
     def text(self) -> str:
         missing_by_sentence: dict[tuple[str, str], int] = {}
-        for cell in self._cells:
-            opening = cell.change.value.format(
-                action=cell.action_name.capitalize(),
-                item_type=cell.item_type,
-                path=_entry_path(cell.path, cell.item_type),
+        for refused in self._refused_actions:
+            opening = refused.opening.value.format(
+                action=refused.action_name.capitalize(),
+                item_type=refused.item_type,
+                path=_entry_path(refused.path, refused.item_type),
             )
-            place = "something inside it" if cell.missing_inside else "it"
+            place = "something inside it" if refused.missing_inside else "it"
             missing_by_sentence[opening, place] = (
-                missing_by_sentence.get((opening, place), 0) | cell.missing
+                missing_by_sentence.get((opening, place), 0) | refused.missing
             )
         return " ".join(
             f"{opening}: your role lacks {_listed(_action_labels(missing))} on {place}."
@@ -251,13 +255,16 @@ class FlowFilesChangeDeniedError(MachineFileAccessDeniedError):
 
     Args:
         refusal: The ceiling's refusal of every changed action.
-        cells: The refused actions of rows the saver can view.
+        refused_actions: The refused actions of rows the saver can view.
     """
 
     def __init__(
-        self, *, refusal: MachineFileAccessDeniedError, cells: Sequence[RefusedFlowFileCell]
+        self,
+        *,
+        refusal: MachineFileAccessDeniedError,
+        refused_actions: Sequence[RefusedFileAction],
     ):
-        self._message = _FlowFilesWording(cells).text()
+        self._message = _RefusedFileActionsWording(refused_actions).text()
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
@@ -281,13 +288,16 @@ class NodeSurfacesDeniedError(MachineFileAccessDeniedError):
 
     Args:
         refusal: The ceiling's refusal of every action the node gets in its flow.
-        cells: The refused actions on files the saver can view.
+        refused_actions: The refused actions on files the saver can view.
     """
 
     def __init__(
-        self, *, refusal: MachineFileAccessDeniedError, cells: Sequence[RefusedFlowFileCell]
+        self,
+        *,
+        refusal: MachineFileAccessDeniedError,
+        refused_actions: Sequence[RefusedFileAction],
     ):
-        self._message = _FlowFilesWording(cells).text()
+        self._message = _RefusedFileActionsWording(refused_actions).text()
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
@@ -300,6 +310,45 @@ class NodeSurfacesDeniedError(MachineFileAccessDeniedError):
     ) -> str:
         # No refused action on a file the saver can view: told as every ceiling refusal tells it.
         return self._message or super()._wording(denied, hidden_denied_count, more_denied_count)
+
+
+NODE_LOCKED_MESSAGE = (
+    "You can't change this node: it uses files your role doesn't have full access to."
+)
+
+
+class NodeLockedError(MachineFileAccessDeniedError):
+    """A save refused because it changes a node that has file actions the saver does not hold (403).
+
+    The body names the files as every ceiling refusal does; the message is
+    `NODE_LOCKED_MESSAGE`, then one sentence per action the node has on a file the saver
+    can view and lacks. It never counts the files the saver cannot view.
+
+    Args:
+        refusal: The ceiling's refusal of every action the node has.
+        refused_actions: The actions the saver lacks, on files they can view.
+    """
+
+    def __init__(
+        self,
+        *,
+        refusal: MachineFileAccessDeniedError,
+        refused_actions: Sequence[RefusedFileAction],
+    ):
+        self._message = " ".join(
+            filter(None, [NODE_LOCKED_MESSAGE, _RefusedFileActionsWording(refused_actions).text()])
+        )
+        super().__init__(
+            denied=refusal.denied,
+            denied_inside=refusal.denied_inside,
+            hidden_denied_count=refusal.given_hidden_denied_count,
+            more_denied_count=refusal.given_more_denied_count,
+        )
+
+    def _wording(
+        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+    ) -> str:
+        return self._message
 
 
 @dataclass(frozen=True)

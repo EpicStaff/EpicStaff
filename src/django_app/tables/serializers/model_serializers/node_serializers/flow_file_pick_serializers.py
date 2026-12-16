@@ -7,6 +7,9 @@ from rbac.access.entity_permissions.registry import _FILE_KIND_CODE
 from rbac.access.entity_permissions.resolver import _PrimaryKeys
 from rest_framework import serializers
 from tables.models import StorageFile
+from tables.serializers.model_serializers.node_serializers.node_file_access_lock_serializers import (
+    NodeFileAccessLockSerializerMixin,
+)
 from tables.serializers.utils.reference_names import (
     ReferenceNamesSerializerMixin,
     _RequestReferences,
@@ -90,15 +93,17 @@ class FlowFilePicksField(serializers.ManyRelatedField):
         return [message.format(pk_value=entry) for entry in entries]
 
 
-class FlowFilePicksSerializerMixin(ReferenceNamesSerializerMixin):
+class FlowFilePicksSerializerMixin(
+    NodeFileAccessLockSerializerMixin, ReferenceNamesSerializerMixin
+):
     """Gives a node serializer its model's pick fields and saves them with the node.
 
     The fields are those of `NODE_FILE_ACCESS_SLOTS`, each a `FlowFilePicksField` named
     like the node's field. Every write path of a node saves through its serializer (its
     viewset, the flow bulk save, the classification table service), so the checks of
-    `FlowFilePickSave` cannot be skipped. A pick field left out of the data is
-    unchanged. A serializer that writes the node itself calls `_take_flow_file_picks`
-    before and `_write_flow_file_picks` after.
+    `FlowFilePickSave` and the node lock cannot be skipped. A pick field left out of the
+    data is unchanged. A serializer that writes the node itself calls
+    `_take_flow_file_picks` before and `_write_flow_file_picks` after.
     """
 
     @property

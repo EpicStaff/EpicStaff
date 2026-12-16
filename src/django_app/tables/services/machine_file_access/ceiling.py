@@ -1,6 +1,6 @@
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from functools import reduce
+from functools import partial, reduce
 from operator import or_
 
 from agents.models.surface_models import StorageAccess
@@ -15,12 +15,13 @@ from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models.enums import Permission
 from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
 from tables.services.machine_file_access.errors import (
-    FlowFileCellChange,
     FlowFilePickDeniedError,
     FlowFilesChangeDeniedError,
     MachineFileAccessDeniedError,
+    NodeLockedError,
     NodeSurfacesDeniedError,
-    RefusedFlowFileCell,
+    RefusedFileAction,
+    RefusedFileActionOpening,
     RefusedFlowFilePick,
 )
 
@@ -71,6 +72,14 @@ class _Shortfall:
     missing: int
     missing_inside: int = 0
     needed_inside: tuple[int, int] = (0, 0)
+
+
+# Builds the refusal of rows a saver may not hand out, from the ceiling's refusal and, by
+# path, what the rows allow and what the saver lacks on each path they can view.
+_RefusalBuilder = Callable[
+    [MachineFileAccessDeniedError, Mapping[str, tuple[_Granted, _Shortfall]]],
+    MachineFileAccessDeniedError,
+]
 
 
 class MachineFileAccessCeiling:
@@ -205,11 +214,11 @@ class MachineFileAccessCeiling:
         viewable = self._viewable_paths(shortfalls)
         raise FlowFilesChangeDeniedError(
             refusal=self._denial(shortfalls),
-            cells=[
-                cell
+            refused_actions=[
+                refused
                 for path, shortfall in shortfalls.items()
                 if path in viewable
-                for cell in _refused_flow_file_cells(path, *changes[path], shortfall)
+                for refused in _refused_file_actions(path, *changes[path], shortfall)
             ],
         )
 
@@ -225,27 +234,7 @@ class MachineFileAccessCeiling:
                 body is every ceiling refusal's; the message names only rows the saver
                 can view.
         """
-        granted = _granted_by_path(rows)
-        shortfalls = self._shortfalls(granted)
-        if not shortfalls:
-            return
-        viewable = self._viewable_paths(shortfalls)
-        raise FlowFilePickDeniedError(
-            refusal=self._denial(shortfalls),
-            picks=[
-                RefusedFlowFilePick(
-                    path=path,
-                    item_type=granted[path].item_type,
-                    action_names=tuple(
-                        flag.action_name
-                        for flag in FILE_ACCESS_FLAGS
-                        if flag.field_name in shortfall.flags
-                    ),
-                )
-                for path, shortfall in shortfalls.items()
-                if path in viewable
-            ],
-        )
+        self._assert_holds_every_allowed(rows, _refused_picks)
 
     def assert_may_give_through_surfaces(self, rows: list[FileAccessRow]) -> None:
         """Require the saver to hold every action an agent or task node gets in its flow.
@@ -260,24 +249,55 @@ class MachineFileAccessCeiling:
                 body is every ceiling refusal's; the message names only files the saver
                 can view.
         """
+        self._assert_holds_every_allowed(
+            rows,
+            partial(
+                _refused_actions_error,
+                NodeSurfacesDeniedError,
+                RefusedFileActionOpening.GIVEN_THROUGH_SURFACES,
+            ),
+        )
+
+    def assert_may_change_node(self, rows: list[FileAccessRow]) -> None:
+        """Require the saver to hold every action a node has: else the node is locked for them.
+
+        The rows are every action the node has now (`NodeFileAccessLock`), judged as one
+        whole, each allowed action as giving it to a machine is judged (the class
+        docstring).
+
+        Raises:
+            NodeLockedError: The saver lacks what an allowed action needs. The body is
+                every ceiling refusal's; the message names only files the saver can view.
+        """
+        self._assert_holds_every_allowed(
+            rows,
+            partial(
+                _refused_actions_error,
+                NodeLockedError,
+                RefusedFileActionOpening.HAD_BY_THE_LOCKED_NODE,
+            ),
+        )
+
+    def _assert_holds_every_allowed(
+        self, rows: Iterable[FileAccessRow], refused: _RefusalBuilder
+    ) -> None:
+        """Raise what `refused` builds when the saver lacks what an action the rows allow needs.
+
+        `refused` gets the ceiling's refusal and, by path, what the rows allow there and
+        what the saver lacks, for each path the saver can view.
+        """
         granted = _granted_by_path(rows)
         shortfalls = self._shortfalls(granted)
         if not shortfalls:
             return
         viewable = self._viewable_paths(shortfalls)
-        raise NodeSurfacesDeniedError(
-            refusal=self._denial(shortfalls),
-            cells=[
-                cell
+        raise refused(
+            self._denial(shortfalls),
+            {
+                path: (granted[path], shortfall)
                 for path, shortfall in shortfalls.items()
                 if path in viewable
-                for cell in _refused_flow_file_cells(
-                    path,
-                    granted[path].item_type,
-                    dict.fromkeys(granted[path].flags, FlowFileCellChange.GIVEN_THROUGH_SURFACES),
-                    shortfall,
-                )
-            ],
+            },
         )
 
     def _viewable_paths(self, paths: Iterable[str]) -> set[str]:
@@ -383,7 +403,7 @@ class MachineFileAccessCeiling:
             not_held = shortfalls[path].flags if path in shortfalls else frozenset()
             judged.update(((path, name), name not in not_held) for name in granted.flags)
 
-    def _keys_refused[Key: Hashable](
+    def keys_refused[Key: Hashable](
         self, rows_by_key: Mapping[Key, Iterable[FileAccessRow]]
     ) -> set[Key]:
         """Return the keys whose rows allow a flag the saver may not hand out.
@@ -392,6 +412,9 @@ class MachineFileAccessCeiling:
         for every key, and without the refusal's wording: for a page telling which of its
         items are locked. Whether a flag is held on a path depends on that flag alone, so
         judging every key's flags together answers each key as judging it alone would.
+
+        The node lock (`NodeFileAccessLock.is_locked`) answers with it: a key it leaves
+        out is a node the saver may change.
         """
         granted_by_key = {key: _newly_granted([], list(rows)) for key, rows in rows_by_key.items()}
         every_granted: dict[str, _Granted] = {}
@@ -530,7 +553,7 @@ def _needed_on_a_folder(flag: _FileAccessFlag) -> int:
 
 def _flow_file_changes(
     before: Sequence[FileAccessRow], after: Sequence[FileAccessRow]
-) -> dict[str, tuple[str, dict[str, FlowFileCellChange]]]:
+) -> dict[str, tuple[str, dict[str, RefusedFileActionOpening]]]:
     """The actions that differ between two states of a flow's Flow files.
 
     Returns:
@@ -547,10 +570,12 @@ def _flow_file_changes(
         flags_before = was.flags if was else frozenset()
         flags_after = now.flags if now else frozenset()
         taken = (
-            FlowFileCellChange.UNTICKED if path in paths_after else FlowFileCellChange.ROW_REMOVED
+            RefusedFileActionOpening.UNTICKED
+            if path in paths_after
+            else RefusedFileActionOpening.ROW_REMOVED
         )
         changed = {
-            **dict.fromkeys(flags_after - flags_before, FlowFileCellChange.TICKED),
+            **dict.fromkeys(flags_after - flags_before, RefusedFileActionOpening.TICKED),
             **dict.fromkeys(flags_before - flags_after, taken),
         }
         if changed:
@@ -558,28 +583,75 @@ def _flow_file_changes(
     return changes
 
 
-def _refused_flow_file_cells(
-    path: str, item_type: str, changed: Mapping[str, FlowFileCellChange], shortfall: _Shortfall
-) -> list[RefusedFlowFileCell]:
-    """The changed actions of one row the saver may not change, each with what they lack for it."""
-    cells = []
+def _refused_file_actions(
+    path: str,
+    item_type: str,
+    openings: Mapping[str, RefusedFileActionOpening],
+    shortfall: _Shortfall,
+) -> list[RefusedFileAction]:
+    """The actions on one file or folder the saver is refused, each with what they lack for it.
+
+    Args:
+        openings: How the sentence of each action opens, by flag name.
+    """
+    refused_actions = []
     for flag in FILE_ACCESS_FLAGS:
         if flag.field_name not in shortfall.flags:
             continue
         needed = _needed_on_a_folder(flag) if item_type == _FOLDER else int(flag.permission)
         # A flag lacking on the folder itself is not asked about inside it (`_shortfalls`).
         missing = needed & shortfall.missing
-        cells.append(
-            RefusedFlowFileCell(
+        refused_actions.append(
+            RefusedFileAction(
                 path=path,
                 item_type=item_type,
                 action_name=flag.action_name,
-                change=changed[flag.field_name],
+                opening=openings[flag.field_name],
                 missing=missing or _needed_on_a_folder(flag) & shortfall.missing_inside,
                 missing_inside=not missing,
             )
         )
-    return cells
+    return refused_actions
+
+
+def _refused_actions_error(
+    error_class: type[NodeSurfacesDeniedError] | type[NodeLockedError],
+    opening: RefusedFileActionOpening,
+    refusal: MachineFileAccessDeniedError,
+    viewable: Mapping[str, tuple[_Granted, _Shortfall]],
+) -> MachineFileAccessDeniedError:
+    """A `_RefusalBuilder` telling each refused action with one opening."""
+    return error_class(
+        refusal=refusal,
+        refused_actions=[
+            refused
+            for path, (granted, shortfall) in viewable.items()
+            for refused in _refused_file_actions(
+                path, granted.item_type, dict.fromkeys(granted.flags, opening), shortfall
+            )
+        ],
+    )
+
+
+def _refused_picks(
+    refusal: MachineFileAccessDeniedError, viewable: Mapping[str, tuple[_Granted, _Shortfall]]
+) -> FlowFilePickDeniedError:
+    """A `_RefusalBuilder` telling each refused pick with the actions the saver lacks of its row."""
+    return FlowFilePickDeniedError(
+        refusal=refusal,
+        picks=[
+            RefusedFlowFilePick(
+                path=path,
+                item_type=granted.item_type,
+                action_names=tuple(
+                    flag.action_name
+                    for flag in FILE_ACCESS_FLAGS
+                    if flag.field_name in shortfall.flags
+                ),
+            )
+            for path, (granted, shortfall) in viewable.items()
+        ],
+    )
 
 
 def _judged_change(

@@ -216,7 +216,7 @@ class PythonToolCodeLock:
 
         A fixed number of queries, whatever the number of venvs.
         """
-        refused = self._ceiling._keys_refused(self.rows_reached_by_venv(binding_ids, org_id))
+        refused = self._ceiling.keys_refused(self.rows_reached_by_venv(binding_ids, org_id))
         return dict.fromkeys(refused, _VENV_LIBRARIES_LOCKED)
 
     def _assert_may_change_venv_libraries(
