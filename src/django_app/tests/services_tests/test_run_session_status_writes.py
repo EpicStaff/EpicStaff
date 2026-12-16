@@ -50,7 +50,7 @@ def _stub_publish(monkeypatch, session_manager: SessionManagerService, received_
 
 
 @pytest.mark.django_db
-def test_run_session_logs_variable_keys_not_values(
+def test_run_session_never_logs_variable_values(
     graph, session_manager, monkeypatch
 ):
     _stub_publish(monkeypatch, session_manager, received_count=1)
@@ -65,9 +65,7 @@ def test_run_session_logs_variable_keys_not_values(
     finally:
         logger.remove(sink_id)
 
-    log_text = "".join(messages)
-    assert "'run_session' got variables with keys: ['files']" in log_text
-    assert "VALUE_MUST_NOT_BE_LOGGED" not in log_text
+    assert "VALUE_MUST_NOT_BE_LOGGED" not in "".join(messages)
 
 
 @pytest.mark.django_db
@@ -103,30 +101,24 @@ def test_failure_before_publish_marks_session_error(graph, session_manager, monk
 
     session = _latest_session(graph)
     assert session.status == Session.SessionStatus.ERROR
-    assert "redis is down" in session.status_data["reason"]
-    assert session.finished_at is not None
-    assert session.status_updated_at >= session.created_at
-
-
-@pytest.mark.django_db
-def test_session_no_crew_received_is_marked_error(graph, session_manager, monkeypatch):
-    _stub_publish(monkeypatch, session_manager, received_count=0)
-
-    session_id = _run(session_manager, graph)
-
-    session = Session.objects.get(pk=session_id)
-    assert session.status == Session.SessionStatus.ERROR
-    assert "crew" in session.status_data["reason"]
     assert session.finished_at is not None
 
 
-@pytest.mark.parametrize("received_count", [1, 3])
+@pytest.mark.parametrize(
+    ("received_count", "expected_status"),
+    [
+        (0, Session.SessionStatus.ERROR),
+        (1, Session.SessionStatus.PENDING),
+        (3, Session.SessionStatus.PENDING),
+    ],
+    ids=["no-crew-received", "one-subscriber", "many-subscribers"],
+)
 @pytest.mark.django_db
-def test_session_received_by_any_subscriber_stays_pending(
-    graph, session_manager, monkeypatch, received_count
+def test_session_status_follows_whether_any_crew_received_it(
+    graph, session_manager, monkeypatch, received_count, expected_status
 ):
     _stub_publish(monkeypatch, session_manager, received_count=received_count)
 
     session_id = _run(session_manager, graph)
 
-    assert Session.objects.get(pk=session_id).status == Session.SessionStatus.PENDING
+    assert Session.objects.get(pk=session_id).status == expected_status

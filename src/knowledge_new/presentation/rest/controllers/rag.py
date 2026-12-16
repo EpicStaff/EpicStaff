@@ -1,4 +1,3 @@
-import asyncio
 import os
 import tempfile
 from typing import Annotated, Literal
@@ -54,6 +53,7 @@ from common.utils import make_key
 from domain.enums import GraphOutputTableEnum, GraphTableSearchScope, RAGStrategy
 from domain.errors import NotRunningOperationError
 from foundation.cryptographer import AbstractCryptographer
+from infrastructure.spend_meter import SpendMeter
 from litestar import Controller, Request, Response, delete, get, post, put, status_codes
 from litestar.datastructures import CacheControlHeader
 from litestar.exceptions import ValidationException
@@ -61,6 +61,8 @@ from litestar.params import Parameter
 from litestar.response import Stream
 from presentation.rest import schemas
 from presentation.rest.disconnect import HTTP_499_CLIENT_CLOSED_REQUEST, run_until_disconnect
+from redis.asyncio import Redis
+from src.shared.spend import SpendSource
 
 
 class GraphRagReadController(Controller):
@@ -107,6 +109,7 @@ class RagController(Controller):
         task_register: AbstractTaskRegister,
         cryptographer: AbstractCryptographer,
         content_reader: AbstractDocumentContentReader,
+        redis: Redis,
     ) -> None:
         command = commands.RunIndex(
             rag_id=rag_id,
@@ -118,12 +121,14 @@ class RagController(Controller):
             embedding_connection=data.embedding_connection,
             embedding_parameters=data.embedding_parameters,
             llm_connection=data.llm_connection,
+            embedding_main_secret_argument=data.embedding_main_secret_argument,
+            llm_main_secret_argument=data.llm_main_secret_argument,
             llm_parameters=data.llm_parameters,
         )
-        orchestrator = build_indexer(strategy, uow, cryptographer, content_reader)
-        task = asyncio.create_task(orchestrator.execute(command))
+        spend_meter = SpendMeter(redis, org_id=data.org_id, source=SpendSource.KNOWLEDGE_INDEXING)
+        orchestrator = build_indexer(strategy, uow, cryptographer, content_reader, spend_meter)
         key = make_key("rag", strategy, rag_id, "index")
-        task_register.register(key, task)
+        task_register.start(key, orchestrator.execute(command))
 
     @post(
         path="{rag_id:int}/search/",
@@ -138,6 +143,7 @@ class RagController(Controller):
         data: schemas.SearchInputSchema,
         uow: AbstractUnitOfWork,
         cryptographer: AbstractCryptographer,
+        redis: Redis,
     ) -> Response[schemas.SearchOutputSchema]:
         command = commands.RunSearch(
             rag_id=rag_id,
@@ -150,9 +156,17 @@ class RagController(Controller):
             embedding_connection=data.embedding_connection,
             embedding_parameters=data.embedding_parameters,
             llm_connection=data.llm_connection,
+            embedding_main_secret_argument=data.embedding_main_secret_argument,
+            llm_main_secret_argument=data.llm_main_secret_argument,
             llm_parameters=data.llm_parameters,
         )
-        orchestrator = build_search(strategy, uow, cryptographer)
+        spend_meter = SpendMeter(
+            redis,
+            org_id=data.org_id,
+            source=SpendSource.KNOWLEDGE_SEARCH,
+            session_id=data.session_id,
+        )
+        orchestrator = build_search(strategy, uow, cryptographer, spend_meter)
         result = await run_until_disconnect(request, orchestrator.execute(command))
         if result is None:
             return Response(content=b"", status_code=HTTP_499_CLIENT_CLOSED_REQUEST)

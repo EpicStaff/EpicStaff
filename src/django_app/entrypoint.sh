@@ -85,12 +85,20 @@ DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py cache_redis
 echo "Starting recycle bin purge consumer..."
 DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_recycle_bin_purge &
 
+echo "Starting dashboard build consumer..."
+DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_dashboard_builds &
+
 # Start the transfer job consumers in the background, one per lane: the heavy lane runs
 # flow, knowledge and session exports, every import and the job sweep; the light lane the
 # small exports, so they never wait behind a large one.
 echo "Starting transfer job consumers..."
 DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_transfer_jobs --lane heavy &
 DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_transfer_jobs --lane light &
+
+# Start the plugin market sync worker in the background: manager ticks every 5 minutes, and a
+# SuperAdmin's Sync now adds its own entry. It exits at once while PLUGINS_ENABLED is false.
+echo "Starting plugin market sync worker..."
+DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_plugin_market_sync &
 
 # Start session callback sender in the background
 echo "Starting session callback sender..."

@@ -22,7 +22,7 @@ from rbac.identity.tickets import sse_ticket_service
 from rbac.models.enums import Permission
 from rbac.scoping.mixins import OrgScopedServiceViewSetMixin
 from rest_framework import status
-from rest_framework.exceptions import APIException, PermissionDenied
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -94,12 +94,12 @@ def _get_conversation_or_404(graph_id: int, conversation_id: int, user):
             )
         )
     except FlowAssistantConversation.DoesNotExist as e:
-        raise Http404(f"Conversation {conversation_id} not found.") from e
+        raise Http404 from e
 
     if conv.user_id != user.pk:
         raise PermissionDenied("You do not have permission to access this conversation.")
     if conv.deleted_at is not None:
-        raise Http404(f"Conversation {conversation_id} not found.")
+        raise Http404
 
     return conv
 
@@ -219,9 +219,10 @@ class FlowAssistantSendMessageView(_FlowAssistantView):
     # By design, Flows READ is enough and there is no per-user or per-org throttle here.
     # The flow assistant is read-only, so a Flows READ user may use it. Each message spends
     # the organization's LLM key: that cost stays inside the organization and no data
-    # leaves it. A limit on LLM spend belongs to one org-wide LLM budget, which the team
-    # has deferred. It is not a per-endpoint throttle. The decision-table `explain` action
-    # follows the same decision. Do not report the missing throttle as a defect.
+    # leaves it. LLM spend is bounded by the organization's spend limits, which refuse the
+    # message at run admission, not by a per-endpoint throttle. The decision-table `explain`
+    # action follows the same decision. Do not report the missing throttle as a defect.
+
     @not_a_user_change
     def post(self, request, graph_id: int, conversation_id: int):
         self._flow_or_404(graph_id)
@@ -449,6 +450,6 @@ class FlowAssistantCancelView(_FlowAssistantView):
             deleted_at__isnull=True,
         ).first()
         if conv is None:
-            return Response({"detail": "Conversation not found."}, status=404)
+            raise NotFound("Conversation not found.")
         async_to_sync(request_cancel)(conv.id)
         return Response({"cancelled": True}, status=status.HTTP_202_ACCEPTED)

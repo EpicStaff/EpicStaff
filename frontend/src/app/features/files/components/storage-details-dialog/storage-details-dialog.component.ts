@@ -4,7 +4,9 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, AuthorshipDetailsComponent, HiddenItemLockComponent } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
+import { knownZone } from '@shared/utils';
 
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { FileSizePipe } from '../../../../shared/pipes/file-size.pipe';
 import { StorageGraph, StorageItemInfo } from '../../models/storage.models';
 
@@ -29,6 +31,7 @@ interface StorageDetailsDialogData extends StorageItemInfo {
 export class StorageDetailsDialogComponent {
     readonly dialogRef = inject(DialogRef<void>);
     readonly data = inject<StorageDetailsDialogData>(DIALOG_DATA);
+    private readonly displayZone = inject(UserPreferencesService).displayZone;
 
     // `/storage/info/` always sends the authorship fields, but the shared storage item type keeps them
     // optional; a missing value is rendered like a null one (the shared block shows "—").
@@ -84,7 +87,12 @@ export class StorageDetailsDialogComponent {
         if (Number.isNaN(date.getTime())) {
             return value;
         }
-        return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        return date.toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            timeZone: knownZone(this.displayZone()),
+        });
     }
 
     protected readonly ActionCode = ActionCode;

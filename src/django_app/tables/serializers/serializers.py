@@ -11,17 +11,14 @@ from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCodeTool, PythonCodeToolConfig
 from tables.models.session_models import Session
 from tables.serializers.naive_rag_serializers import DocumentConfigEstimateOverrideSerializer
-from tables.serializers.utils.bulk_ids import (
-    BULK_DELETE_MAX_IDS,
-    BulkIdListField,
-    BulkIdListSerializer,
-)
+from tables.serializers.utils.bulk_ids import BULK_DELETE_MAX_IDS, BulkIdListField
 from tables.serializers.utils.list_fields import BoundedListField
 from tables.services.code_run_targets import CODE_RUN_TARGETS
 from tables.services.delete_services.usage import SkipReason
 from tables.services.machine_file_access.ceiling import _render_file_access_warning
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.validators.trigger_payload_validator import validate_trigger_payload
+from utils.dry_run import DryRunQuerySerializer
 
 
 class _FileAccessWarningSerializer(serializers.Serializer):
@@ -160,11 +157,6 @@ class NotifyEmailSerializer(serializers.Serializer):
     message = serializers.CharField(required=True, max_length=1000)
 
 
-class InitRealtimeSerializer(serializers.Serializer):
-    agent_definition_id = serializers.IntegerField(required=True)
-    config = serializers.DictField(required=False, default=dict)
-
-
 class BaseToolSerializer(serializers.Serializer):
     unique_name = serializers.CharField(required=True)  # type + id
     data = serializers.DictField(required=True)
@@ -239,7 +231,7 @@ class ProcessRagIndexingEstimateSerializer(ProcessRagIndexingSerializer):
         return attrs
 
 
-class BulkDeleteQuerySerializer(serializers.Serializer):
+class BulkDeleteQuerySerializer(DryRunQuerySerializer):
     dry_run = serializers.BooleanField(
         default=False,
         help_text=(
@@ -250,14 +242,6 @@ class BulkDeleteQuerySerializer(serializers.Serializer):
             "repeated `dry_run` is rejected with 400 too."
         ),
     )
-
-    def to_internal_value(self, data):
-        # A QueryDict reads a blank `?dry_run` as absent and a repeated one as its
-        # last value; either would turn the caller's preview into a real delete.
-        values = data.getlist("dry_run")
-        if len(values) > 1 or values == [""]:
-            raise serializers.ValidationError({"dry_run": ["Pass dry_run once, as true or false."]})
-        return super().to_internal_value(data)
 
 
 class BulkDeleteRequestSerializer(serializers.Serializer):
@@ -286,7 +270,7 @@ class BulkDeleteRequestSerializer(serializers.Serializer):
         return attrs
 
 
-class BulkIdsSerializer(BulkIdListSerializer):
+class BulkIdsSerializer(serializers.Serializer):
     """Request body of the bulk deletes outside BulkDeleteActionMixin: tools and sessions."""
 
     ids = BulkIdListField(help_text="IDs to delete")

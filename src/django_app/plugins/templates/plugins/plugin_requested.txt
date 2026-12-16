@@ -1,0 +1,19 @@
+{% autoescape off %}{{ requester_email }} asks you to add the plugin {{ plugin }} to the organization {{ organization }}.
+
+Plugin: {{ plugin }} ({{ identifier }})
+Market source: {{ source }}
+Requested by: {{ requester_email }}
+Display name (chosen by the requester, not checked): {{ requester_name }}
+Organization: {{ organization }}
+Requested: {{ requested_at }}
+
+Open it in the Store (switch to {{ organization }} first if you belong to several organizations):
+{{ link }}
+
+If you can't add it, ask your Superadmin.
+
+You get this email because you can add plugins to {{ organization }}. EpicStaff emails your
+organization's admins about a plugin at most once a day, however many members ask for it.
+
+— EpicStaff
+{% endautoescape %}

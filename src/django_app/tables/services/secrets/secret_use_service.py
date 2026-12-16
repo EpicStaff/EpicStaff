@@ -519,7 +519,9 @@ class SecretUseService:
         hidden_ids = permissions.not_viewable(secret_ids)
         if hidden_ids and hidden_answers_as_missing:
             raise SecretUseDeniedError(
-                field_path=field_path, message=_does_not_exist(hidden_ids[0])
+                field_path=field_path,
+                message=_does_not_exist(hidden_ids[0]),
+                code="does_not_exist",
             )
         named_ids, absent_names = permissions.viewable_named(secret_marker_names)
         if hidden_ids or (absent_names and not permissions.may_name_absent_secrets):

@@ -29,11 +29,15 @@ class NaiveSearchOrchestrator(AbstractSearchOrchestrator):
             update={
                 "extra_headers": secrets.embedding_extra_headers,
                 "connection": secrets.embedding_connection,
+                "main_secret_argument": command.embedding_main_secret_argument,
                 "parameters": command.embedding_parameters,
             }
         )
         embedder = build_embedder(
-            embedding_config.provider, secrets.embedding_api_key, embedding_config
+            embedding_config.provider,
+            secrets.embedding_api_key,
+            embedding_config,
+            self.spend_meter,
         )
         embedding = await embedder.embed(command.query)
 

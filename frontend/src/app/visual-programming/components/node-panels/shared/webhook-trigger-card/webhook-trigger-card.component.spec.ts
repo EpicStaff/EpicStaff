@@ -182,12 +182,13 @@ describe('WebhookTriggerCardComponent', () => {
         open(OFFLINE);
 
         press();
-        httpMock
-            .expectOne(TRIGGER_URL)
-            .flush(
-                { status_code: 404, code: 'not_found', message: 'No WebhookTrigger matches the given query.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+        httpMock.expectOne(TRIGGER_URL).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'not_found', detail: 'Not found.', attr: null, context: null }],
+            },
+            { status: 404, statusText: 'Not Found' }
+        );
         fixture.detectChanges();
 
         expect(onlineSwitch().checked).toBe(false);

@@ -30,6 +30,7 @@ import { isFocusLost } from '@shared/utils';
 import { filter, switchMap } from 'rxjs';
 
 import { FileSizePipe } from '../../../../../../../../shared/pipes/file-size.pipe';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { DisplayedListDocument } from '../../../../../../models/document.model';
 import { DocumentsStorageService } from '../../../../../../services/documents-storage.service';
 
@@ -117,4 +118,6 @@ export class FilesListComponent {
             { injector: this.injector }
         );
     }
+
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

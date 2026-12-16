@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -8,13 +9,13 @@ from loguru import logger
 from packaging.utils import canonicalize_name
 
 from manager.application.ports import AbstractUVProvider
-from manager.domain.errors import (
-    BaseError,
-    UVBuildError,
-    UVDependencyResolutionError,
-    UVPackageNotFoundError,
-    UVVersionNotFoundError,
+from manager.application.ports.errors import (
+    DependencyConflictError,
+    EnvironmentBuildError,
+    PackageNotFoundError,
+    PackageVersionNotFoundError,
 )
+from manager.domain.errors import BaseError
 from manager.domain.types import LibraryString
 
 __all__ = ["UVProvider"]
@@ -54,6 +55,19 @@ UNSATISFIED_RANGE_PATTERN = re.compile(
 CONFLICT_PATTERN = re.compile(rf"\b(?P<name>{PACKAGE_NAME_RE}){EXTRAS_RE}\S* depends on ")
 
 
+def _read_pins(lock_file: Path) -> dict[str, str]:
+    """Return the version each pin of a compiled requirements file names, keyed by
+    canonical name; a file that is not there pins nothing."""
+    if not lock_file.is_file():
+        return {}
+    pins: dict[str, str] = {}
+    for line in lock_file.read_text().splitlines():
+        match = PIN_PATTERN.match(line.strip())
+        if match is not None:
+            pins[canonicalize_name(match["name"])] = match["version"]
+    return pins
+
+
 def _normalize(stderr: str) -> str:
     """Flatten uv's report onto one line.
 
@@ -80,34 +94,34 @@ def _parse_stderr(args: Sequence[str], stderr: str) -> BaseError:
         parts = [match.group(0).strip() for match in BUILD_EXCEPTION_PATTERN.finditer(stderr)][-1:]
         parts += [cause.strip() for cause in BUILD_CAUSE_PATTERN.findall(stderr)]
         if not parts:
-            return UVBuildError("Could not build a wheel from this source.")
+            return EnvironmentBuildError("Could not build a wheel from this source.")
         detail = "; ".join(parts)[:MAX_BUILD_FAILURE_LENGTH]
-        return UVBuildError(f"Could not build a wheel from this source: {detail}")
+        return EnvironmentBuildError(f"Could not build a wheel from this source: {detail}")
 
     if tuple(args[:2]) not in PARSED_COMMANDS:
-        return UVBuildError()
+        return EnvironmentBuildError()
 
     cause = _normalize(stderr)
     if RESOLUTION_FAILURE not in cause:
-        return UVBuildError()
+        return EnvironmentBuildError()
 
     not_found = PACKAGE_NOT_FOUND_PATTERN.search(cause)
     if not_found is not None:
-        return UVPackageNotFoundError(package=canonicalize_name(not_found["name"]))
+        return PackageNotFoundError(package=canonicalize_name(not_found["name"]))
 
     for pattern in (MISSING_VERSION_PATTERN, UNSATISFIED_RANGE_PATTERN):
         no_version = pattern.search(cause)
         if no_version is not None:
-            return UVVersionNotFoundError(
+            return PackageVersionNotFoundError(
                 package=canonicalize_name(no_version["name"]),
                 specification=no_version["specification"].rstrip(",."),
             )
 
     conflict = CONFLICT_PATTERN.search(cause)
     if conflict is not None:
-        return UVDependencyResolutionError(package=canonicalize_name(conflict["name"]))
+        return DependencyConflictError(package=canonicalize_name(conflict["name"]))
 
-    return UVBuildError()
+    return EnvironmentBuildError()
 
 
 class UVProvider(AbstractUVProvider):
@@ -198,17 +212,38 @@ class UVProvider(AbstractUVProvider):
         )
 
     @classmethod
-    def read_resolved_versions(cls, venv_path: Path) -> dict[str, str]:
-        lock_file = cls.get_lock_file(venv_path)
-        if not lock_file.is_file():
-            return {}
+    async def resolve(
+        cls,
+        venv_path: Path,
+        *libs: LibraryString,
+        wheelhouse: Path | None = None,
+    ) -> dict[str, str]:
+        if not venv_path.exists():
+            raise ValueError(f"Venv is not initialized yet. Path: {venv_path}")
+        package_sources = () if wheelhouse is None else ("--find-links", str(wheelhouse))
+        # Written beside, never over, the venv's own lock: that one says what is installed.
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "resolution.txt"
+            await cls.run(
+                "pip",
+                "compile",
+                "--no-config",
+                "--no-progress",
+                "--no-header",
+                "--no-annotate",
+                *package_sources,
+                "--python",
+                str(cls.get_python_binary(venv_path)),
+                "--output-file",
+                str(output),
+                "-",
+                input="\n".join(libs),
+            )
+            return _read_pins(output)
 
-        resolved: dict[str, str] = {}
-        for line in lock_file.read_text().splitlines():
-            match = PIN_PATTERN.match(line.strip())
-            if match is not None:
-                resolved[canonicalize_name(match["name"])] = match["version"]
-        return resolved
+    @classmethod
+    def read_resolved_versions(cls, venv_path: Path) -> dict[str, str]:
+        return _read_pins(cls.get_lock_file(venv_path))
 
     @classmethod
     async def install_local(cls, venv_path: Path, *packages: str, wheelhouse: Path):
@@ -250,7 +285,9 @@ class UVProvider(AbstractUVProvider):
         # distributions would leave this ambiguous, so take only an unambiguous result.
         wheels = list(output_dir.glob("*.whl"))
         if len(wheels) != 1:
-            raise UVBuildError(f"The build produced {len(wheels)} wheels, expected exactly one.")
+            raise EnvironmentBuildError(
+                f"The build produced {len(wheels)} wheels, expected exactly one."
+            )
         return wheels[0]
 
     @staticmethod

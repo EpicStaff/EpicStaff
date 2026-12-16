@@ -29,30 +29,41 @@ def client_a(db, django_user_model, org):
     return client
 
 
-@pytest.mark.django_db
-def test_llm_config_attaches_secret_by_id(client_a, org):
+def _llm_config_body(org):
     model = LLMModel.objects.create(name="gpt-4o", llm_provider=None, org=org)
-    secret = secret_service.create(text="sk-live-abc123", org=org, name="llm-key")
+    return {"custom_name": "cfg", "model": model.id}
 
-    create_resp = client_a.post(
-        "/api/llm-configs/",
-        {
-            "custom_name": "cfg",
-            "model": model.id,
-            "api_key_secret_id": secret.id,
-        },
-        format="json",
-    )
-    assert create_resp.status_code == 201, create_resp.content
-    assert create_resp.data["api_key_secret_id"] == secret.id
 
-    # The old plaintext field is gone from the contract entirely.
-    assert "api_key" not in create_resp.data
-    assert "api_key_secret" not in create_resp.data
+def _embedding_config_body(org):
+    model = EmbeddingModel.objects.create(name="text-embedding-3", org=org)
+    return {"custom_name": "embed-cfg", "model": model.id}
 
-    config = LLMConfig.objects.get(id=create_resp.data["id"])
-    assert config.api_key_secret_id == secret.id
-    # No new Secret was created — the existing row was reused.
+
+def _mcp_tool_body(org):
+    return {"name": "tool-a", "transport": "https://example.com/sse", "tool_name": "search"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "url, model_class, body_for, field_name",
+    [
+        ("/api/llm-configs/", LLMConfig, _llm_config_body, "api_key_secret_id"),
+        ("/api/embedding-configs/", EmbeddingConfig, _embedding_config_body, "api_key_secret_id"),
+        ("/api/mcp-tools/", McpTool, _mcp_tool_body, "auth_secret_id"),
+    ],
+)
+def test_create_attaches_an_existing_secret_by_id(
+    client_a, org, url, model_class, body_for, field_name
+):
+    secret = secret_service.create(text="Bearer sk-live-abc123", org=org, name="attached-key")
+
+    response = client_a.post(url, {**body_for(org), field_name: secret.id}, format="json")
+
+    assert response.status_code == 201, response.content
+    assert response.data[field_name] == secret.id
+    assert "sk-live-abc123" not in response.content.decode()
+    assert getattr(model_class.objects.get(id=response.data["id"]), field_name) == secret.id
+    # The existing row is reused, no new Secret is created.
     assert Secret.objects.filter(org=org).count() == 1
 
 
@@ -104,65 +115,3 @@ def test_omitting_the_field_leaves_the_existing_secret_attached(client_a, org):
     config.refresh_from_db()
     assert config.custom_name == "renamed"
     assert config.api_key_secret_id == secret.id
-
-
-@pytest.mark.django_db
-def test_plaintext_api_key_is_no_longer_accepted(client_a, org):
-    """The old contract is gone: DRF ignores the unknown key, so the config is
-    created with no credential rather than half-configured."""
-    model = LLMModel.objects.create(name="gpt-4o", llm_provider=None, org=org)
-
-    resp = client_a.post(
-        "/api/llm-configs/",
-        {"custom_name": "cfg", "model": model.id, "api_key": "sk-live-abc123"},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.content
-
-    config = LLMConfig.objects.get(id=resp.data["id"])
-    assert config.api_key_secret_id is None
-    assert not Secret.objects.filter(org=org).exists()
-
-
-@pytest.mark.django_db
-def test_embedding_config_attaches_secret_by_id(client_a, org):
-    model = EmbeddingModel.objects.create(name="text-embedding-3", org=org)
-    secret = secret_service.create(text="sk-embed-abc123", org=org, name="embed-key")
-
-    resp = client_a.post(
-        "/api/embedding-configs/",
-        {
-            "custom_name": "embed-cfg",
-            "model": model.id,
-            "api_key_secret_id": secret.id,
-        },
-        format="json",
-    )
-    assert resp.status_code == 201, resp.content
-    assert resp.data["api_key_secret_id"] == secret.id
-    assert "api_key" not in resp.data
-
-    config = EmbeddingConfig.objects.get(id=resp.data["id"])
-    assert config.api_key_secret_id == secret.id
-
-
-@pytest.mark.django_db
-def test_mcp_tool_attaches_secret_by_id(client_a, org):
-    secret = secret_service.create(text="Bearer sk-mcp-abc123", org=org, name="mcp-key")
-
-    resp = client_a.post(
-        "/api/mcp-tools/",
-        {
-            "name": "tool-a",
-            "transport": "https://example.com/sse",
-            "tool_name": "search",
-            "auth_secret_id": secret.id,
-        },
-        format="json",
-    )
-    assert resp.status_code == 201, resp.content
-    assert resp.data["auth_secret_id"] == secret.id
-    assert "auth" not in resp.data
-
-    tool = McpTool.objects.get(id=resp.data["id"])
-    assert tool.auth_secret_id == secret.id

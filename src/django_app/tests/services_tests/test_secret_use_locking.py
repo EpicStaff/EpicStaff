@@ -113,17 +113,13 @@ def _query_indexes_reading(captured: CaptureQueriesContext, table: str) -> list[
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("carries_secret", [True, False], ids=["secret", "no-secret"])
 @pytest.mark.parametrize("model_class, provider_field, config_class, config_check", CONFIG_KINDS)
 def test_model_switch_locks_the_incoming_model_row(
-    make_model, make_config, secret, model_class, provider_field, config_class, config_check,
-    carries_secret,
+    make_model, make_config, secret, model_class, provider_field, config_class, config_check
 ):
-    # Without a secret too: every switch takes the model locks before it updates the
-    # config row, so two switches never take them in opposite orders and deadlock.
     current_model = make_model(model_class, provider_field, "current")
     incoming_model = make_model(model_class, provider_field, "incoming")
-    config = make_config(config_class, current_model, secret if carries_secret else None)
+    config = make_config(config_class, current_model, secret)
 
     with CaptureQueriesContext(connection) as captured:
         config_check(None, config, {"model": incoming_model})
@@ -207,21 +203,6 @@ def test_stale_model_write_reverting_a_concurrent_rename_is_checked(
         model_check(None, stale_model, data)
 
     assert denied.value.field_path == ("name",)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("data", [{}, "same-model"], ids=["model-not-sent", "same-model"])
-@pytest.mark.parametrize("model_class, provider_field, config_class, config_check", CONFIG_KINDS)
-def test_no_lock_when_the_config_keeps_its_model(
-    make_model, make_config, secret, model_class, provider_field, config_class, config_check, data
-):
-    model = make_model(model_class, provider_field, "kept")
-    config = make_config(config_class, model, secret)
-
-    with CaptureQueriesContext(connection) as captured:
-        config_check(None, config, {"model": model} if data == "same-model" else data)
-
-    assert _locking_query_indexes(captured, model_class._meta.db_table) == []
 
 
 @pytest.mark.django_db

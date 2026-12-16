@@ -214,10 +214,8 @@ see §7 on the endpoint contract.
    `/rags/{strategy:str}/`). Keep it thin: build a command, call a factory, run
    the orchestrator, return a schema.
 2. Add request/response schemas in `presentation/rest/schemas/`.
-3. If the handler can raise a new domain error, map it in
-   `presentation/rest/error_handlers.py` via `@registry(MyError)` → the right
-   HTTP status. Unmapped `KnowledgeError` subclasses fall through to the 500
-   catch-all.
+3. If the handler can raise a new domain error, add it as section 7 describes.
+   Unmapped `KnowledgeError` subclasses fall through to the 500 catch-all.
 
 ---
 
@@ -297,18 +295,50 @@ Things that are *not* in `backend-conventions.md` and have already bitten people
 1. A repository method throws. The `BaseSQLAlchemyRepositoryMixin` auto-wraps
    every public async repo method (via `__init_subclass__`) and re-raises any
    non-`RepositoryError` as `RepositoryError`.
-2. Orchestrator `.execute()` catches `asyncio.CancelledError`, `RepositoryError`
-   and generic `Exception`, dispatching to `on_cancel` / `on_error`.
-3. Domain errors that reach the controller are mapped to HTTP by the registry in
-   `presentation/rest/error_handlers.py`:
+2. Orchestrator `.execute()` handles, in this order:
+   - `asyncio.CancelledError` → logged at INFO, `on_cancel`, re-raised
+   - `RepositoryError` → logged at ERROR with the traceback and re-raised;
+     `on_error` is not called
+   - a `KnowledgeError` with `server_side = False` (the caller's input or a
+     resource state) → logged at WARNING with its fields (traceback only when it
+     wraps a library error), `on_error`, re-raised
+   - any other exception, server-side domain errors included → logged at ERROR
+     with the traceback, `on_error`, re-raised
+3. Domain errors that reach the controller are answered by
+   `CLIENT_ERROR_ANSWERS` in `presentation/rest/error_handlers.py`, looked up by
+   the error's MRO, so a subclass answers like its parent:
    - not-found family (`RagNotFoundError`, `DocumentNotFoundError`, …) → **404**
-   - `UnsupportedError` → **400**
-   - `KnowledgeError` (base) → **500** (logged)
+     `not_found`
+   - `GraphNotIndexedError`, `GraphArtifactsNotReadyError`, `RagInProcessingError`
+     → **409** with their own code
+   - `UnsupportedError`, `InvalidArtifactArchiveError` → **400**
+   - `KnowledgeError` (base) and anything else → **500** `internal_error` (logged
+     with the exception)
 
-   Response body: `{"code": "...", "detail": "..."}`.
+   Response body: `{"code": "...", "detail": "..."}`. `detail` is the user text
+   for the error's domain code and never holds an id. The handler logs each 4xx
+   (INFO, WARNING for a 400) with the error's message, its fields bound as
+   `extra`, so the ids are in the log. django_app and the agent's knowledge search match on the response
+   `code`s: never rename one.
 
-Define errors as `KnowledgeError` subclasses in `domain/errors.py`; map them in
-the handler registry. Don't build ad-hoc HTTP responses in controllers.
+A domain error never holds user text. To add one:
+
+1. Add its code to `KnowledgeErrorCode` (`domain/enums.py`).
+2. Add the `KnowledgeError` subclass in `domain/errors.py` with that `code` and a
+   `message_template` for the log that names its ids and components. Raise it with
+   keyword arguments only; they stay on the error as `fields`. Set
+   `server_side = False` when the caller's input or a resource state causes it.
+3. Add the user text for the code to `USER_MESSAGE_TEMPLATES`
+   (`user_messages.py` at the service root), or the code to `SERVER_SIDE_CODES` if it's
+   this service's own failure. A template may name only fields that describe the
+   caller's input, never an id.
+4. If a caller can resolve it (`server_side = False`), add it to
+   `CLIENT_ERROR_ANSWERS`; a test checks the two agree.
+5. Pin the code in `tests/domain/test_errors.py`.
+
+An indexing failure is recorded on the RAG or document as an `IndexingFailure`
+(code and fields). The DB mapper stores the user text for it in `error_message`,
+which django_app serves to the browser.
 
 ### Runtime / packaging
 

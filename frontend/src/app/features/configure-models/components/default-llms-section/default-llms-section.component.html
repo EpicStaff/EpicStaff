@@ -1,16 +1,9 @@
 <div class="default-llms">
-    @for (section of sections; track section.id) {
-        <div class="default-llms__section">
-            <div class="default-llms__section-title">{{ section.title }}</div>
-            <div class="default-llms__grid">
-                @for (card of section.cards; track card.id) {
-                    <app-default-llms-card
-                        [card]="card"
-                        [selectedConfigId]="getSelectedConfigId(card)"
-                        (modelSelected)="onModelSelected($event)"
-                    ></app-default-llms-card>
-                }
-            </div>
-        </div>
+    @for (card of cards; track card.id) {
+        <app-default-llms-card
+            [card]="card"
+            [selectedConfigId]="getSelectedConfigId(card)"
+            (modelSelected)="onModelSelected($event)"
+        ></app-default-llms-card>
     }
 </div>

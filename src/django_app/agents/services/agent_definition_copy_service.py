@@ -6,9 +6,9 @@ from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import record_last_edits, resolve_author
 from rbac.models.enums import Permission, ResourceType
+from realtime.models import RealtimeAgentDefinition
 from tables.import_export.utils import clean_base_name
 from tables.models.base_models import copied_field_values
-from tables.models.realtime_models import RealtimeAgentDefinition
 from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 from tables.services.copy_services.helpers import name_lock_key, next_copy_name
@@ -107,16 +107,18 @@ class AgentDefinitionCopyService(BaseCopyService):
             instruction_list=agent.instruction_list,
             metadata=agent.metadata,
             llm_config_id=agent.llm_config_id,
-            fcm_llm_config_id=agent.fcm_llm_config_id,
-            # A fallback needs a primary: deleting the primary config leaves the
-            # fallback behind, and the copy must not inherit that broken pair.
+            use_default_llm_config=agent.use_default_llm_config,
+            # A fallback needs a primary (the own config or the organization default):
+            # deleting the primary config leaves the fallback behind, and the copy must
+            # not inherit that broken pair.
             fallback_llm_config_id=(
-                agent.fallback_llm_config_id if agent.llm_config_id is not None else None
+                agent.fallback_llm_config_id
+                if agent.llm_config_id is not None or agent.use_default_llm_config
+                else None
             ),
             max_iter=agent.max_iter,
             max_rpm=agent.max_rpm,
             max_execution_time=agent.max_execution_time,
-            cache=agent.cache,
             max_retry_limit=agent.max_retry_limit,
             default_temperature=agent.default_temperature,
             max_tool_calls=agent.max_tool_calls,

@@ -14,7 +14,6 @@ Hierarchy
         ``SearchConfigEntry``   — one RAG strategy within a collection.
     ``S3FileSpec``          — pool entry for an S3-hosted file.
 ``RunType``             — execution-mode enum; kept here so no agent→shared dep exists.
-``LoopResult``          — summary returned by ``AgentLoop.run``.
 ``ToolResult``          — outcome of a single tool execution.
 ``ContextAttachment``   — message injected before the first LLM call.
 """
@@ -64,14 +63,22 @@ class StopReason(StrEnum):
 
     COMPLETED = "completed"  # agent returned a final answer, stopped calling tools
     MAX_ITER_REACHED = "max_iter_reached"
+    # Structured output matches the schema and the run ended on its own. A run cut off by a
+    # limit keeps that limit's reason even when its output was enforced to the schema.
     SCHEMA_SATISFIED = "schema_satisfied"
     LLM_ERROR = "llm_error"
     TIMEOUT = "timeout"
     MAX_CONSECUTIVE_FAILURES = "max_consecutive_failures"  # tool loop stopped after N consecutive tool failures; graceful summary produced
     MAX_TOOL_CALLS_REACHED = "max_tool_calls_reached"  # tool-call budget for the run exhausted; graceful summary produced
+    # The organisation's spend limit or the session's token budget refused the next LLM
+    # call; not a failure, so the session stops instead of erroring.
+    SPEND_LIMIT_REACHED = "spend_limit_reached"
+    TOKEN_BUDGET_REACHED = "token_budget_reached"
 
 
 FAILURE_STOP_REASONS = frozenset({StopReason.LLM_ERROR, StopReason.TIMEOUT})
+REFUSAL_STOP_REASONS = frozenset({StopReason.SPEND_LIMIT_REACHED, StopReason.TOKEN_BUDGET_REACHED})
+"""The spend ledger refused an LLM call: the run ends there, with nothing more to retry."""
 
 
 class SearchConfigEntry(BaseModel):
@@ -133,7 +140,6 @@ class AgentSpec(BaseModel):
     name: str
     instructions: str
     llm: LLMData
-    fcm_llm: LLMData | None = None
     fallback_llm: LLMData | None = None
     """Used when the primary ``llm`` fails with a fallback-eligible error; ``None`` means no fallback."""
     max_iter: int | None = None
@@ -142,7 +148,6 @@ class AgentSpec(BaseModel):
     max_rpm: int | None = None
     max_execution_time: float | None = None
     """Wall-clock budget in seconds honored by ``DefaultAgentLoop``; ``None`` means no limit."""
-    cache: bool | None = None
     max_retry_limit: int | None = None
     """Maximum LLM call retry attempts; ``None`` uses the client default."""
     default_temperature: float | None = None
@@ -195,6 +200,12 @@ class AgentRequest(BaseModel):
     s3_files: list[S3FileSpec] = Field(default_factory=list)
     payload: dict = Field(default_factory=dict)
     storage_credentials: StorageCredentials | None = None
+    org_id: int | None = None
+    """Organisation the run spends for; ``None`` for requests built outside a session."""
+    session_id: int | None = None
+    """Session whose running token total each LLM call is checked against and added to."""
+    token_budget: int | None = None
+    """The session's token budget, already resolved by crew; ``None`` means no budget."""
 
 
 class ToolResult(BaseModel):
@@ -242,6 +253,10 @@ class TokenUsage(BaseModel):
     ``total_tokens``.
     """
 
+    cache_write_prompt_tokens: int = 0
+    """Prompt tokens written to the provider's cache. Like cache reads, a subset of
+    ``prompt_tokens``."""
+
     total_cost_usd: float = 0.0
     """Best-effort USD cost derived from litellm's built-in price map.
 
@@ -264,25 +279,3 @@ class TaskRunSummary(BaseModel):
     iterations: int = 0
     tool_invocations: int = 0
     stop_reason: str | None = None
-
-
-class LoopResult(BaseModel):
-    """Summary returned by ``AgentLoop.run`` after the tool-use cycle ends.
-
-    Consumed by ``Emitter.on_final`` to build the outbound result envelope
-    published to the run's own result stream (``agent_result_stream``).
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    final_text: str | None
-    tool_invocations: int
-    iterations: int
-    stop_reason: str
-    token_usage: TokenUsage = Field(default_factory=TokenUsage)
-    error: str | None = None
-    """Failure detail when stop_reason indicates a failure (llm_error/timeout); None on success."""
-    tasks: list[TaskRunSummary] | None = None
-    """Per-task summaries for ``LIST_OF_TASKS`` runs; ``None`` for ``SINGLE_TASK`` runs."""
-    structured_output: Any = None
-    """Validated output object when the task declared an ``output_schema``; ``None`` otherwise."""

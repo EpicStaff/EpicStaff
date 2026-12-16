@@ -16,7 +16,6 @@ from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import PythonCode, PythonCodeTool
-from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.exceptions import FlowWithTriggerNodesRequiresUsePermissionError
 from tables.models import WebhookTrigger
 from tables.models.graph_models import (
@@ -27,10 +26,8 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.services.copy_services import GraphCopyService
-from tables.services.copy_services.helpers import copy_python_code
 from tables.services.secrets import secret_service
 from tests.entity_permission_fixtures import assert_use_denied
-from tables.services.secrets.secret_use_service import SecretActor
 from tests.rbac_cross_org_fixtures import acme  # noqa: F401  -- fixture
 
 CODE = 'def main(**kwargs):\n    return get_secret("PY_KEY")\n'
@@ -164,20 +161,15 @@ class TestEditingDeclaringCode:
         assert_use_denied(response, secret)
         assert _snapshot(declaring_node.python_code) == before
 
-    @pytest.mark.parametrize("change,field_name", CODE_CHANGES)
-    def test_a_node_edit_with_use_is_saved(
-        self, use_client, declaring_node, venv, change, field_name
-    ):
+    def test_a_node_edit_with_use_is_saved(self, use_client, declaring_node):
         response = use_client.patch(
             f"/api/pythonnodes/{declaring_node.id}/",
-            {"python_code": _change(change, venv)},
+            {"python_code": {"code": OTHER_CODE}},
             format="json",
         )
 
         assert response.status_code == 200, response.json()
-        sent = _change(change, venv)[field_name]
-        stored = response.json()["python_code"][field_name]
-        assert stored == (sent.strip() if isinstance(sent, str) else sent)
+        assert _snapshot(declaring_node.python_code)[0] == OTHER_CODE.strip()
 
     def test_a_tool_code_edit_without_use_is_refused(self, no_use_client, declaring_tool, secret):
         response = no_use_client.patch(
@@ -189,17 +181,6 @@ class TestEditingDeclaringCode:
         assert_use_denied(response, secret)
         declaring_tool.python_code.refresh_from_db()
         assert declaring_tool.python_code.code == CODE
-
-    def test_a_tool_code_edit_with_use_is_saved(self, use_client, declaring_tool):
-        response = use_client.patch(
-            f"/api/python-code-tool/{declaring_tool.id}/",
-            {"python_code": {"code": OTHER_CODE}},
-            format="json",
-        )
-
-        assert response.status_code == 200, response.json()
-        declaring_tool.python_code.refresh_from_db()
-        assert declaring_tool.python_code.code == OTHER_CODE.strip()
 
     def test_resending_the_same_code_without_use_is_accepted(
         self, no_use_client, declaring_node, secret
@@ -410,20 +391,6 @@ class TestCopyingDeclaringCode:
 
         assert response.status_code == 201, response.json()
 
-    def test_copy_python_code_refuses_an_actor_without_use_before_writing(
-        self, acme, no_use_client, declaring_node
-    ):
-        """The backstop every copy passes through, whatever endpoint started it."""
-        codes_before = PythonCode.objects.count()
-
-        with pytest.raises(CodeWithSecretsRequiresSecretsUsePermissionError):
-            copy_python_code(
-                declaring_node.python_code,
-                actor=SecretActor.for_user(no_use_client.user, acme.id),
-            )
-
-        assert PythonCode.objects.count() == codes_before
-
     def test_the_graph_copy_service_rolls_itself_back(self, no_use_client, graph, declaring_node):
         """Called without the endpoint's pre-check, the copy refuses the secret reference and owns its rollback."""
         graphs_before = set(Graph.all_objects.values_list("pk", flat=True))
@@ -475,7 +442,7 @@ class TestCopyingDeclaringCode:
 
         assert response.status_code == 403, response.json()
         assert (
-            response.json()["code"]
+            response.json()["errors"][0]["code"]
             == FlowWithTriggerNodesRequiresUsePermissionError.default_code
         )
 

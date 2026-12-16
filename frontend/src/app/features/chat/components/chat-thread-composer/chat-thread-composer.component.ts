@@ -23,12 +23,13 @@ import {
     JSON_EDITOR_OPTIONS,
     JsonEditorComponent,
 } from '@shared/components';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { chatSendKeys, extractApiErrors, extractHttpErrorMessage, isChatSendKeydown } from '@shared/utils';
 
+import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token';
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../services/notifications';
 import {
     ChatConversation,
-    ChatErrorBody,
     ChatOperatorMessage,
     ChatSendState,
     ChatVisitorMessageExtras,
@@ -53,6 +54,12 @@ const SEND_STATE_NOTICES: Record<ChatSendState, string | null> = {
     forwarded_to_operator: 'Forwarded to an operator: no run was started.',
     budget_exhausted: 'Budget exhausted: the desk answered with its fixed message or handed off.',
 };
+
+/** The keyboard hint under the field: the keys that are not a plain Enter, and what they do. */
+interface ShortcutHint {
+    keys: readonly string[];
+    action: string;
+}
 
 /** What the call to take a conversation says in place of the field, and its icon. */
 interface TakeOverNote {
@@ -158,6 +165,13 @@ export class ChatThreadComposerComponent {
     // The message input stays usable while the JSON is wrong; only sending is blocked.
     readonly extraDataError = computed(() => (this.isExtraDataTouched() ? this.extraData().error : null));
     readonly canSubmit = computed(() => this.canSend() && !(this.isVisitor() && this.extraData().error));
+    // With Enter sending, the hint names the way to a new line; with Ctrl+Enter sending, the way to send.
+    protected readonly shortcutHint = computed<ShortcutHint>(() => {
+        const sendKey = this.userPreferences.chatSendKey();
+        return sendKey === 'enter'
+            ? { keys: ['Shift', 'Enter'], action: 'new line' }
+            : { keys: chatSendKeys(sendKey, this.isMac), action: 'send' };
+    });
 
     private readonly syncInput = effect(() => {
         if (this.canSend()) this.message.enable();
@@ -199,6 +213,8 @@ export class ChatThreadComposerComponent {
     private readonly conversationActions = inject(ChatConversationActionsService);
     private readonly toastService = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
+    private readonly userPreferences = inject(UserPreferencesService);
+    private readonly isMac = inject(PLATFORM_IS_MAC);
     // Driven by the control, not by keystrokes: a paste, a send's reset and a conversation switch re-fit it too.
     private readonly fitOnValue = this.message.valueChanges
         .pipe(takeUntilDestroyed())
@@ -228,10 +244,9 @@ export class ChatThreadComposerComponent {
         this.messageField()?.nativeElement.focus();
     }
 
-    // Angular matches keydown.enter only without modifiers, so Shift+Enter keeps its newline.
-    onEnter(event: Event): void {
-        // The Enter that confirms an IME composition picks a candidate; it does not send.
-        if (event instanceof KeyboardEvent && event.isComposing) return;
+    // Any other Enter is left to the field, which adds a line.
+    onKeydown(event: KeyboardEvent): void {
+        if (!isChatSendKeydown(event, this.userPreferences.chatSendKey())) return;
         event.preventDefault();
         this.send();
     }
@@ -267,12 +282,11 @@ export class ChatThreadComposerComponent {
                     if (this.conversationId() !== sentOn.id) return;
                     this.restoreDraft(text);
                     // Widget-side errors are shown inline, exactly as a widget would.
-                    const body = error.error as ChatErrorBody | null;
-                    // A refused field (extra data, action) is named in `errors`; the top-level message is generic.
-                    const fieldError = body?.code === 'validation_error' ? body.errors?.[0]?.message : undefined;
-                    this.notice.set(fieldError ?? body?.message ?? extractHttpErrorMessage(error));
+                    // The first error says it: a refused field (extra data, action) comes first, ahead of a generic one.
+                    const firstError = extractApiErrors(error)[0];
+                    this.notice.set(firstError?.detail || extractHttpErrorMessage(error));
                     const streamSpoke = this.conversation() !== sentOn;
-                    if (body?.code === 'run_in_progress' && !streamSpoke) this.isAwaitingRun.set(true);
+                    if (firstError?.code === 'run_in_progress' && !streamSpoke) this.isAwaitingRun.set(true);
                     // Closed meanwhile, and the stream missed it: fetched again, the thread turns read-only.
                     if (isConversationClosed(error)) this.conversationActions.refresh(sentOn.id);
                 },

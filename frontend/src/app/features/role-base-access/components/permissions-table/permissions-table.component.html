@@ -8,7 +8,7 @@
         @if (!readonly() && globalPendingCount() > 0) {
             <span class="related-pending">
                 <app-svg-icon
-                    icon="warning"
+                    icon="alert-circle"
                     size="12px"
                 />
                 Related permissions needed — {{ globalPendingCount() }} pending
@@ -201,7 +201,7 @@
                                             @let warningId = relatedWarningId(resource.code);
                                             <span class="related-warning">
                                                 <app-svg-icon
-                                                    icon="warning"
+                                                    icon="alert-circle"
                                                     size="12px"
                                                     class="icon"
                                                 />

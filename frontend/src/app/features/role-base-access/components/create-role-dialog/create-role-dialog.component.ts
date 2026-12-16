@@ -16,15 +16,21 @@ import { notWhitespaceValidator } from '@shared/form-validators';
 import {
     ActionCode,
     CatalogResponse,
-    DeniedEntitiesErrorBody,
     DeniedEntity,
     DuplicateRoleResponse,
-    EntityKind,
+    EntityPermissionChange,
     GetRoleResponse,
     ResourceCode,
     UpdateRoleRequest,
 } from '@shared/models';
-import { formatDeniedEntitiesMessage } from '@shared/utils';
+import {
+    EntityRefusal,
+    extractApiErrors,
+    extractErrorCode,
+    extractServerMessage,
+    formatRefusal,
+    readRefusal,
+} from '@shared/utils';
 import { distinctUntilChanged, EMPTY, filter, finalize, map, Observable, of, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -57,10 +63,9 @@ export type CreateRoleDialogResult = { action: 'created' | 'updated'; role: GetR
 
 type DialogMode = 'create' | 'edit';
 
-/** A 400 field error of the role endpoints. */
+/** A 400 field error of the role endpoints: `field` is the error's dotted `attr`. */
 interface RoleFieldError {
     field: string;
-    value: unknown;
     reason: string;
 }
 
@@ -228,6 +233,9 @@ export class CreateRoleDialogComponent implements OnInit {
     /** Whether "Role created" was already said (the dialog stays open on the role it created). */
     private createdAnnounced = false;
 
+    /** The item rule changes of the last save as sent: an error names one by its position in this list. */
+    private submittedItemChanges: readonly EntityPermissionChange[] = [];
+
     ngOnInit(): void {
         // disableClose keeps a stray backdrop click from losing the form; Escape is asked for, so it cancels.
         // A dropdown that closed on this Escape has taken it.
@@ -286,6 +294,7 @@ export class CreateRoleDialogComponent implements OnInit {
         // Only what differs from the saved role is sent.
         const access = this.draft.payload();
         const editedRole = this.editedRole();
+        this.submittedItemChanges = access.entity_permission_changes ?? [];
 
         this.isSubmitting.set(true);
         this.extensionError.set(null);
@@ -452,25 +461,29 @@ export class CreateRoleDialogComponent implements OnInit {
     }
 
     private handleError(err: HttpErrorResponse): void {
-        const code: string | undefined = err.error?.code;
+        const code = extractErrorCode(err);
         if (code === 'role_name_conflict') {
             this.toast.error('A role with this name already exists in the organization.');
             return;
         }
         if (code === 'permission_escalation_denied') {
-            this.showEscalationRefusal(err.error);
+            this.showEscalationRefusal(readRefusal(err));
             return;
         }
-        if (code === 'invalid' && Array.isArray(err.error?.errors)) {
-            this.showFieldErrors(err.error.errors);
+        // An error about a Default Actions row, the new-items setting or an item names it in its `attr`.
+        const fieldErrors: RoleFieldError[] = extractApiErrors(err).flatMap(({ attr, detail }) =>
+            attr === null ? [] : [{ field: attr, reason: detail }]
+        );
+        if (code === 'invalid' && fieldErrors.length) {
+            this.showFieldErrors(fieldErrors);
             return;
         }
-        this.toast.error(err.error?.message ?? 'Failed to save role');
+        this.toast.error(extractServerMessage(err) ?? 'Failed to save role');
     }
 
     /** The refused items under their rows; a refusal about no item, or about items the admin can't see, on top. */
-    private showEscalationRefusal(body: Partial<DeniedEntitiesErrorBody> | null): void {
-        const denied = Array.isArray(body?.denied_entities) ? body.denied_entities : [];
+    private showEscalationRefusal(refusal: EntityRefusal): void {
+        const denied = refusal.denied_entities;
         const byResource = new Map<string, DeniedEntity[]>();
         for (const entity of denied) {
             const resourceCode = resourceOfEntityKind(entity.entity_type);
@@ -480,15 +493,15 @@ export class CreateRoleDialogComponent implements OnInit {
             new Map(
                 Array.from(byResource, ([resourceCode, entities]) => [
                     resourceCode,
-                    formatDeniedEntitiesMessage(
-                        { ...body, denied_entities: entities, hidden_denied_count: 0, more_denied_count: 0 },
+                    formatRefusal(
+                        { ...refusal, denied_entities: entities, hidden_denied_count: 0, more_denied_count: 0 },
                         ESCALATION_FALLBACK
                     ),
                 ])
             )
         );
-        if (denied.length === 0 || (body?.hidden_denied_count ?? 0) > 0 || (body?.more_denied_count ?? 0) > 0) {
-            this.saveRefusal.set(formatDeniedEntitiesMessage({ ...body, denied_entities: [] }, ESCALATION_FALLBACK));
+        if (denied.length === 0 || refusal.hidden_denied_count > 0 || refusal.more_denied_count > 0) {
+            this.saveRefusal.set(formatRefusal({ ...refusal, denied_entities: [] }, ESCALATION_FALLBACK));
         }
     }
 
@@ -513,17 +526,25 @@ export class CreateRoleDialogComponent implements OnInit {
         if (unplaced.length > 0) this.saveRefusal.set(unplaced.join(' '));
     }
 
+    /**
+     * The row an error is about, by its `attr`: `permissions.<resource type>` and
+     * `auto_grant_new_entities.<resource type>` name the row; `entity_permission_changes.<index>` names the item
+     * sent at that position, shown under its kind's row with its name. Null for any other error (a whole field, a
+     * kind given everywhere), which goes on top.
+     */
     private rowOfFieldError(error: RoleFieldError): { resourceCode: string; text: string } | null {
-        const value = error.value;
-        if (typeof value !== 'object' || value === null) return null;
-        if ('resource_type' in value && typeof value.resource_type === 'string') {
-            return { resourceCode: value.resource_type, text: error.reason };
+        const [field, key] = error.field.split('.');
+        if (!key) return null;
+        if (field === 'permissions' || field === 'auto_grant_new_entities') {
+            return { resourceCode: key, text: error.reason };
         }
-        if ('entity_kind' in value && 'entity_id' in value) {
-            const kind = value.entity_kind as EntityKind;
-            const name = typeof value.entity_id === 'number' ? this.draft.itemName(kind, value.entity_id) : null;
-            return { resourceCode: resourceOfEntityKind(kind), text: `${name ?? 'An item'}: ${error.reason}` };
-        }
-        return null;
+        if (field !== 'entity_permission_changes') return null;
+        const change = this.submittedItemChanges[Number(key)];
+        if (!change) return null;
+        const name = this.draft.itemName(change.entity_kind, change.entity_id);
+        return {
+            resourceCode: resourceOfEntityKind(change.entity_kind),
+            text: `${name ?? 'An item'}: ${error.reason}`,
+        };
     }
 }

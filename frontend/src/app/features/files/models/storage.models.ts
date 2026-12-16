@@ -188,6 +188,8 @@ export type StorageUploadOutcome =
 export interface StorageUploadLimits {
     /** Null when plain files are not capped. */
     max_file_size: number | null;
+    /** Size cap the knowledge-document upload endpoint enforces. */
+    max_knowledge_file_size: number;
     /** Size cap for archives (see isArchiveForLimits). */
     max_archive_size: number;
     /** Free space left in the organization's storage. */

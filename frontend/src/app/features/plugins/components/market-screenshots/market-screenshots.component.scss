@@ -1,0 +1,46 @@
+:host {
+    display: block;
+}
+
+.screenshots {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.screenshots__title {
+    margin: 0;
+    color: var(--color-text-primary);
+}
+
+// One row that scrolls sideways: screenshots keep their own proportions at one height.
+.screenshots__strip {
+    display: flex;
+    gap: 12px;
+    margin: 0;
+    padding: 0 0 8px;
+    list-style: none;
+    overflow-x: auto;
+}
+
+.screenshots__figure {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+}
+
+.screenshots__image {
+    display: block;
+    height: 240px;
+    max-width: min(480px, 80vw);
+    object-fit: contain;
+    border: 1px solid var(--color-divider-subtle);
+    border-radius: 8px;
+    background: var(--color-input-background);
+}
+
+.screenshots__caption {
+    max-width: min(480px, 80vw);
+    color: var(--color-text-secondary);
+}

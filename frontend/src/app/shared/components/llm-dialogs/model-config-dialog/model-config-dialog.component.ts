@@ -3,7 +3,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, ElementRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { DEFAULT_STEP_SIZE, TOKEN_PRICE_HINT } from '@shared/constants';
+import { MatTooltip } from '@angular/material/tooltip';
+import { DEFAULT_STEP_SIZE, INPUT_TOKEN_PRICE_HINT, TOKEN_PRICE_HINT } from '@shared/constants';
 import { EnterSubmitDirective } from '@shared/directives';
 import { pricePairValidator } from '@shared/form-validators';
 import {
@@ -28,6 +29,7 @@ import {
 } from '@shared/services';
 import {
     deepEqual,
+    extractFieldErrors,
     extractHttpErrorMessage,
     hiddenSecretOf,
     isClientError,
@@ -74,7 +76,15 @@ interface LoadedConfig {
     isVisible: boolean;
     inputCostPerToken: number | null;
     outputCostPerToken: number | null;
+    cacheReadCostPerToken: number | null;
+    cacheWriteCostPerToken: number | null;
 }
+
+type PriceControlName =
+    | 'input_price_per_million'
+    | 'output_price_per_million'
+    | 'cache_read_price_per_million'
+    | 'cache_write_price_per_million';
 
 const KIND_LABELS: Record<ModelConfigKind, string> = { llm: 'LLM', embedding: 'Embedding' };
 /** Select options shown by name instead of their raw value. */
@@ -85,6 +95,11 @@ const OPTION_LABELS: Record<string, Record<string, string>> = {
 };
 /** Sample values for connection fields; neutral, as each provider's endpoint differs (a local Ollama is plain http). */
 const CONNECTION_PLACEHOLDERS: Record<string, string> = { base_url: 'e.g. https://your-endpoint.example.com' };
+/** The main secret field's text until the catalog names the chosen provider's own. */
+const DEFAULT_MAIN_SECRET = {
+    label: 'Provider key',
+    helpText: 'The stored secret that holds the provider key: the API key from your AI provider',
+};
 const SCHEMA_LOAD_ERROR = "Failed to load the model's settings.";
 const MODEL_SEARCH_DEBOUNCE_MS = 300;
 /** The model list's groups once the user has starred one of the provider's models; starred ones are listed twice. */
@@ -119,6 +134,7 @@ function favoriteKey(provider: string, model: string): string {
         InputNumberComponent,
         IssuesPanelComponent,
         KeyValueListComponent,
+        MatTooltip,
         SchemaFormComponent,
         SelectComponent,
         ValidationErrorsComponent,
@@ -141,13 +157,22 @@ export class ModelConfigDialogComponent implements OnInit {
         provider: new FormControl<string | null>(null, Validators.required),
         // Enabled once a provider is chosen.
         model_name: new FormControl<string | null>({ value: null, disabled: true }, Validators.required),
-        api_key_secret_id: new FormControl<number | null>(null, this.isLlm ? [] : [Validators.required]),
+        api_key_secret_id: new FormControl<number | null>(null),
         timeout: new FormControl<number | null>(120, [Validators.min(1), Validators.max(600)]),
         extra_headers: new FormControl<Record<string, string>>({}, { nonNullable: true }),
         pricing: new FormGroup(
             {
                 input_price_per_million: new FormControl<number | null>(null, Validators.min(0)),
                 output_price_per_million: new FormControl<number | null>(null, Validators.min(0)),
+                // Enabled once both the input and the output price are set.
+                cache_read_price_per_million: new FormControl<number | null>(
+                    { value: null, disabled: true },
+                    Validators.min(0)
+                ),
+                cache_write_price_per_million: new FormControl<number | null>(
+                    { value: null, disabled: true },
+                    Validators.min(0)
+                ),
             },
             { validators: pricePairValidator('input_price_per_million', 'output_price_per_million') }
         ),
@@ -157,11 +182,17 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly isLoading = signal(this.isEditMode);
     protected readonly isSaving = signal(false);
     protected readonly isSchemaLoading = signal(false);
+    /** The cache prices wait for both the input and the output price; see `toggleCachePrices`. */
+    protected readonly areCachePricesDisabled = signal(true);
     protected readonly errorMessage = signal<string | null>(null);
     /** The server's refusal of the last save, per `parameters.*` / `connection.*` field the form shows. */
     protected readonly fieldErrors = signal<ConfigFieldError[]>([]);
     protected readonly providers = signal<CatalogProvider[]>([]);
+    /** The providers have arrived: an empty list then means the organization offers nothing to pick. */
+    protected readonly providersLoaded = signal(false);
     protected readonly catalogModels = signal<CatalogModel[]>([]);
+    /** The chosen provider's models, unsearched, have arrived and are none: only a typed name can be picked. */
+    protected readonly hasNoListedModels = signal(false);
     protected readonly schemas = signal<ModelSchemas | null>(null);
     protected readonly parameters = signal<Record<string, unknown>>({});
     protected readonly connection = signal<Record<string, unknown>>({});
@@ -231,9 +262,17 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly hasFavoriteModels = computed(() =>
         this.modelItems().some((item) => item.group === FAVORITES_GROUP)
     );
-    protected readonly allowsCustomModel = computed(
-        () => this.providers().find((provider) => provider.name === this.providerName())?.custom_models ?? false
+    private readonly selectedProvider = computed(() =>
+        this.providers().find((provider) => provider.name === this.providerName())
     );
+    protected readonly allowsCustomModel = computed(() => this.selectedProvider()?.custom_models_allowed ?? false);
+    protected readonly mainSecretLabel = computed(
+        () => this.selectedProvider()?.main_secret_label ?? DEFAULT_MAIN_SECRET.label
+    );
+    protected readonly mainSecretHelpText = computed(
+        () => this.selectedProvider()?.main_secret_help_text ?? DEFAULT_MAIN_SECRET.helpText
+    );
+    protected readonly hasNoProviders = computed(() => this.providersLoaded() && this.providers().length === 0);
     protected readonly hasConnectionFields = computed(
         () => Object.keys(this.schemas()?.connection.properties ?? {}).length > 0
     );
@@ -282,6 +321,8 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly optionLabels = OPTION_LABELS;
     protected readonly connectionPlaceholders = CONNECTION_PLACEHOLDERS;
     protected readonly TOKEN_PRICE_HINT = TOKEN_PRICE_HINT;
+    protected readonly INPUT_TOKEN_PRICE_HINT = INPUT_TOKEN_PRICE_HINT;
+    protected readonly CACHE_PRICES_DISABLED_HINT = 'Set the input and output prices first.';
     protected readonly DEFAULT_STEP_SIZE = DEFAULT_STEP_SIZE;
 
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -303,6 +344,8 @@ export class ModelConfigDialogComponent implements OnInit {
     private previousProperties: Record<string, JsonSchemaProperty> = {};
     /** Stored connection fields the config's own model does not list: resent unchanged while that model stays. */
     private undeclaredConnection: Record<string, unknown> = {};
+    /** The edited config's model is one the organization does not allow: it opens without it. */
+    private isModelBlocked = false;
 
     constructor() {
         this.form.events.pipe(takeUntilDestroyed()).subscribe(() => this.formTick.update((tick) => tick + 1));
@@ -312,11 +355,18 @@ export class ModelConfigDialogComponent implements OnInit {
         this.modelQueries
             .pipe(
                 switchMap(({ provider, search }) =>
-                    this.catalog.models(this.kind, provider, search).pipe(catchError(() => of([])))
+                    this.catalog.models(this.kind, provider, search).pipe(
+                        map((models) => ({ models, search })),
+                        // A failed load says nothing about which models the provider has.
+                        catchError(() => of({ models: [], search: null }))
+                    )
                 ),
                 takeUntilDestroyed()
             )
-            .subscribe((models) => this.catalogModels.set(models));
+            .subscribe(({ models, search }) => {
+                this.catalogModels.set(models);
+                if (search === '') this.hasNoListedModels.set(models.length === 0);
+            });
         this.schemaQueries
             .pipe(
                 switchMap((query) => {
@@ -335,6 +385,7 @@ export class ModelConfigDialogComponent implements OnInit {
                 takeUntilDestroyed()
             )
             .subscribe(({ schemas, initial }) => this.applySchemas(schemas, initial));
+        this.form.controls.pricing.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.toggleCachePrices());
     }
 
     ngOnInit(): void {
@@ -347,7 +398,11 @@ export class ModelConfigDialogComponent implements OnInit {
             .providers(this.kind)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: (providers) => this.providers.set(providers),
+                next: (providers) => {
+                    this.providers.set(providers);
+                    this.providersLoaded.set(true);
+                    this.clearUnlistedProvider();
+                },
                 error: () => this.errorMessage.set('Failed to load the providers.'),
             });
         if (this.configId !== undefined) this.loadConfig(this.configId);
@@ -372,6 +427,7 @@ export class ModelConfigDialogComponent implements OnInit {
         this.schemas.set(null);
         this.connection.set({});
         this.catalogModels.set([]);
+        this.hasNoListedModels.set(false);
         if (provider) this.modelQueries.next({ provider, search: '' });
     }
 
@@ -538,6 +594,10 @@ export class ModelConfigDialogComponent implements OnInit {
                         isVisible: config.is_visible,
                         inputCostPerToken: 'input_cost_per_token' in config ? config.input_cost_per_token : null,
                         outputCostPerToken: 'output_cost_per_token' in config ? config.output_cost_per_token : null,
+                        cacheReadCostPerToken:
+                            'cache_read_cost_per_token' in config ? (config.cache_read_cost_per_token ?? null) : null,
+                        cacheWriteCostPerToken:
+                            'cache_write_cost_per_token' in config ? (config.cache_write_cost_per_token ?? null) : null,
                     };
                     this.form.patchValue({
                         custom_name: config.custom_name,
@@ -549,6 +609,8 @@ export class ModelConfigDialogComponent implements OnInit {
                         pricing: {
                             input_price_per_million: perTokenToPerMillion(this.loaded.inputCostPerToken),
                             output_price_per_million: perTokenToPerMillion(this.loaded.outputCostPerToken),
+                            cache_read_price_per_million: perTokenToPerMillion(this.loaded.cacheReadCostPerToken),
+                            cache_write_price_per_million: perTokenToPerMillion(this.loaded.cacheWriteCostPerToken),
                         },
                     });
                     this.hiddenSecret.set(
@@ -560,9 +622,11 @@ export class ModelConfigDialogComponent implements OnInit {
                     this.needsReview.set(config.needs_review);
                     this.reviewReasons.set(config.review_reasons);
                     this.loadedProvider = provider;
+                    this.isModelBlocked = !config.model_allowed;
                     this.isLoading.set(false);
+                    this.clearUnlistedProvider();
                     // A config whose model is gone has none to look up: the user picks one, as in a new config.
-                    if (!provider) return;
+                    if (!provider || !this.form.controls.provider.value) return;
                     this.form.controls.model_name.enable();
                     this.modelQueries.next({ provider, search: '' });
                     if (!modelName) return;
@@ -586,7 +650,14 @@ export class ModelConfigDialogComponent implements OnInit {
         const config$: Observable<GetLlmConfigRequest | EmbeddingConfig> = this.isLlm
             ? this.llmConfigStorage.getConfigById(configId)
             : this.embeddingConfigStorage.getConfigById(configId);
-        return config$.pipe(map((config) => ({ config, provider: config.provider, modelName: config.model_name })));
+        // A model the organization does not allow is not offered back: the user picks an allowed one.
+        return config$.pipe(
+            map((config) => ({
+                config,
+                provider: config.provider,
+                modelName: config.model_allowed ? config.model_name : null,
+            }))
+        );
     }
 
     private applySchemas(schemas: ModelSchemas, initial: boolean): void {
@@ -647,6 +718,18 @@ export class ModelConfigDialogComponent implements OnInit {
         this.favoriteToggles.update((toggles) => new Map(toggles).set(key, favorite));
     }
 
+    /**
+     * The blocked model's provider, once the providers show the organization no longer offers it, is cleared too: the
+     * user picks both again. A provider still listed is kept.
+     */
+    private clearUnlistedProvider(): void {
+        const provider = this.form.controls.provider.value;
+        if (!this.isModelBlocked || !this.providersLoaded() || !provider) return;
+        if (this.providers().some((listed) => listed.name === provider)) return;
+        this.form.controls.provider.setValue(null);
+        this.onProviderChange();
+    }
+
     /** A model was chosen before: its settings are what a switch keeps. */
     private hasModel(): boolean {
         return Object.keys(this.previousProperties).length > 0 || this.loaded !== null;
@@ -668,7 +751,7 @@ export class ModelConfigDialogComponent implements OnInit {
     private saveRequest(
         fields: CreateEmbeddingConfigRequest,
         timeout: number | null,
-        pricing: { input_price_per_million: number | null; output_price_per_million: number | null }
+        pricing: Record<PriceControlName, number | null>
     ): Observable<unknown> {
         const id = this.configId;
         if (!this.isLlm) {
@@ -689,6 +772,16 @@ export class ModelConfigDialogComponent implements OnInit {
                 pricing.output_price_per_million,
                 this.loaded?.outputCostPerToken
             ),
+            cache_read_cost_per_token: this.priceToSave(
+                'cache_read_price_per_million',
+                pricing.cache_read_price_per_million,
+                this.loaded?.cacheReadCostPerToken
+            ),
+            cache_write_cost_per_token: this.priceToSave(
+                'cache_write_price_per_million',
+                pricing.cache_write_price_per_million,
+                this.loaded?.cacheWriteCostPerToken
+            ),
         };
         return id === undefined
             ? this.llmConfigStorage.createConfig(llmFields)
@@ -697,12 +790,37 @@ export class ModelConfigDialogComponent implements OnInit {
 
     /** An untouched stored price goes back as stored, not through the per-1M conversion. */
     private priceToSave(
-        controlName: 'input_price_per_million' | 'output_price_per_million',
+        controlName: PriceControlName,
         pricePerMillion: number | null,
         storedPricePerToken: number | null | undefined
     ): number | null {
-        if (this.loaded && !this.form.controls.pricing.controls[controlName].dirty) return storedPricePerToken ?? null;
+        const control = this.form.controls.pricing.controls[controlName];
+        // A disabled cache price has no base prices to go with: the server refuses one sent alone.
+        if (control.disabled) return null;
+        if (this.loaded && !control.dirty) return storedPricePerToken ?? null;
         return perMillionToPerToken(pricePerMillion);
+    }
+
+    /** The cache prices only refine a custom price, so they wait for both the input and the output price. */
+    private toggleCachePrices(): void {
+        const pricing = this.form.controls.pricing.controls;
+        const hasBasePrices =
+            pricing.input_price_per_million.value !== null && pricing.output_price_per_million.value !== null;
+        this.areCachePricesDisabled.set(!hasBasePrices);
+        for (const control of [pricing.cache_read_price_per_million, pricing.cache_write_price_per_million]) {
+            if (hasBasePrices === control.enabled) continue;
+            if (hasBasePrices) {
+                control.enable({ emitEvent: false });
+                continue;
+            }
+            // Cleared, so the field shows what a save sends (null); dirty, so a re-enabled empty field is not
+            // taken as the untouched stored price.
+            if (control.value !== null) {
+                control.setValue(null, { emitEvent: false });
+                control.markAsDirty();
+            }
+            control.disable({ emitEvent: false });
+        }
     }
 
     private onSaveError(error: HttpErrorResponse): void {
@@ -758,6 +876,8 @@ const CONTROL_LABELS: Record<string, string> = {
     extra_headers: 'Header Configuration',
     input_price_per_million: 'Input price',
     output_price_per_million: 'Output price',
+    cache_read_price_per_million: 'Cache read price',
+    cache_write_price_per_million: 'Cache write price',
     pricing: 'Pricing',
 };
 
@@ -783,15 +903,9 @@ function splitChangeText(text: string): [string, string] {
     return [text.slice(0, separator).trim(), text.slice(separator + 1).trim()];
 }
 
-/** The errors of a refused save that name a field. */
+/** The errors of a refused save that name a field, as `field` (its dotted path) and `reason`. */
 function responseFieldErrors(error: HttpErrorResponse): ConfigFieldError[] {
-    const errors: unknown = (error.error as { errors?: unknown } | null)?.errors;
-    return Array.isArray(errors) ? (errors as unknown[]).filter(isFieldError) : [];
-}
-
-function isFieldError(item: unknown): item is ConfigFieldError {
-    if (typeof item !== 'object' || item === null || !('field' in item) || !('reason' in item)) return false;
-    return typeof item.reason === 'string' && typeof item.field === 'string';
+    return extractFieldErrors(error).flatMap(({ attr, detail }) => (attr ? [{ field: attr, reason: detail }] : []));
 }
 
 /** The error names a setting or a connection field. */

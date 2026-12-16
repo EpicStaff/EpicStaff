@@ -23,6 +23,7 @@ from rbac.models import OrganizationUser
 from tests.entity_permission_fixtures import assert_use_denied, client_of, give_rule
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 MARKER_HEADERS = {"Authorization": "Bearer epicstaff_secret(GATEWAY_TOKEN)"}
 MARKER_CONNECTION = {
@@ -219,7 +220,7 @@ def test_a_connection_marker_naming_a_hidden_secret_is_refused_like_an_absent_on
     absent = import_naming("NO_SUCH_TOKEN")
 
     assert hidden.status_code == 400, hidden.content
-    assert "No secret named 'GATEWAY_TOKEN'." in hidden.json()["message"]
+    assert "No secret named 'GATEWAY_TOKEN'." in error_text(hidden.json())
     assert hidden.content.decode().replace("GATEWAY_TOKEN", "NO_SUCH_TOKEN") == (
         absent.content.decode()
     )

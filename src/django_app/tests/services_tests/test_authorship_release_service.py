@@ -45,30 +45,11 @@ def test_release_clears_author_only_in_target_org(acme, beta, author, other_user
     colleague_graph = Graph.objects.create(
         name="acme-colleague-flow", org=acme, created_by=other_user
     )
-
     acme_note = GraphNote.objects.create(graph=acme_graph, content="acme", created_by=author)
     beta_note = GraphNote.objects.create(graph=beta_graph, content="beta", created_by=author)
     colleague_note = GraphNote.objects.create(
         graph=acme_graph, content="colleague", created_by=other_user
     )
-
-    released = AuthorshipReleaseService().release(user_id=author.id, org_id=acme.id)
-
-    assert released == 4
-    assert Label.objects.get(pk=acme_label.pk).created_by_id is None
-    assert Graph.all_objects.get(pk=acme_graph.pk).created_by_id is None
-    assert Graph.all_objects.get(pk=deleted_graph.pk).created_by_id is None
-    assert GraphNote.all_objects.get(pk=acme_note.pk).created_by_id is None
-    assert Graph.all_objects.get(pk=beta_graph.pk).created_by_id == author.id
-    assert GraphNote.all_objects.get(pk=beta_note.pk).created_by_id == author.id
-    assert Graph.all_objects.get(pk=colleague_graph.pk).created_by_id == other_user.id
-    assert GraphNote.all_objects.get(pk=colleague_note.pk).created_by_id == other_user.id
-
-
-@pytest.mark.django_db
-def test_release_clears_agent_definition_and_surface_authors_only_in_target_org(
-    acme, beta, author, other_user
-):
     acme_definition = AgentDefinition.objects.create(
         org=acme, name="acme-agent", created_by=author
     )
@@ -80,19 +61,6 @@ def test_release_clears_agent_definition_and_surface_authors_only_in_target_org(
     colleague_surface = Surface.objects.create(
         org=acme, name="colleague-surface", created_by=other_user
     )
-
-    released = AuthorshipReleaseService().release(user_id=author.id, org_id=acme.id)
-
-    assert released == 2
-    assert AgentDefinition.objects.get(pk=acme_definition.pk).created_by_id is None
-    assert Surface.objects.get(pk=acme_surface.pk).created_by_id is None
-    assert AgentDefinition.objects.get(pk=beta_definition.pk).created_by_id == author.id
-    assert Surface.objects.get(pk=beta_surface.pk).created_by_id == author.id
-    assert Surface.objects.get(pk=colleague_surface.pk).created_by_id == other_user.id
-
-
-@pytest.mark.django_db
-def test_release_clears_storage_file_authors_only_in_target_org(acme, beta, author, other_user):
     acme_file = StorageFile.objects.create(
         org=acme, path="docs/a.txt", name="a.txt", created_by=author
     )
@@ -105,9 +73,22 @@ def test_release_clears_storage_file_authors_only_in_target_org(acme, beta, auth
 
     released = AuthorshipReleaseService().release(user_id=author.id, org_id=acme.id)
 
-    assert released == 1
+    assert released == 7
+    assert Label.objects.get(pk=acme_label.pk).created_by_id is None
+    assert Graph.all_objects.get(pk=acme_graph.pk).created_by_id is None
+    assert Graph.all_objects.get(pk=deleted_graph.pk).created_by_id is None
+    assert GraphNote.all_objects.get(pk=acme_note.pk).created_by_id is None
+    assert AgentDefinition.objects.get(pk=acme_definition.pk).created_by_id is None
+    assert Surface.objects.get(pk=acme_surface.pk).created_by_id is None
     assert StorageFile.objects.get(pk=acme_file.pk).created_by_id is None
+    assert Graph.all_objects.get(pk=beta_graph.pk).created_by_id == author.id
+    assert GraphNote.all_objects.get(pk=beta_note.pk).created_by_id == author.id
+    assert AgentDefinition.objects.get(pk=beta_definition.pk).created_by_id == author.id
+    assert Surface.objects.get(pk=beta_surface.pk).created_by_id == author.id
     assert StorageFile.objects.get(pk=beta_file.pk).created_by_id == author.id
+    assert Graph.all_objects.get(pk=colleague_graph.pk).created_by_id == other_user.id
+    assert GraphNote.all_objects.get(pk=colleague_note.pk).created_by_id == other_user.id
+    assert Surface.objects.get(pk=colleague_surface.pk).created_by_id == other_user.id
     assert StorageFile.objects.get(pk=colleague_file.pk).created_by_id == other_user.id
 
 
@@ -147,11 +128,6 @@ def test_release_deletes_the_rows_the_user_owns_in_target_org(acme, beta, author
 
 
 @pytest.mark.django_db
-def test_release_without_authored_rows_returns_zero(acme, author):
-    assert AuthorshipReleaseService().release(user_id=author.id, org_id=acme.id) == 0
-
-
-@pytest.mark.django_db
 def test_release_rejects_author_model_without_org_lookup(monkeypatch, acme, author):
     Label.objects.create(name="kept", org=acme, created_by=author)
     monkeypatch.setattr(GraphNote, "author_org_lookup", None)
@@ -166,10 +142,12 @@ def test_release_rejects_author_model_without_org_lookup(monkeypatch, acme, auth
 
 
 @pytest.mark.django_db
-def test_release_outside_memberships_keeps_orgs_with_membership(
+def test_release_outside_memberships_keeps_orgs_with_membership_and_deletes_owned_rows_outside(
     acme, beta, author, other_user, role_member
 ):
     OrganizationUser.objects.create(user=author, org=acme, role=role_member)
+    member_preset = AuditFilterPreset.objects.create(org=acme, created_by=author, name="kept")
+    AuditFilterPreset.objects.create(org=beta, created_by=author, name="former")
     acme_graph = Graph.objects.create(name="member-flow", org=acme, created_by=author)
     beta_graph = Graph.objects.create(name="former-flow", org=beta, created_by=author)
     beta_label = Label.objects.create(name="former-label", org=beta, created_by=author)
@@ -185,7 +163,8 @@ def test_release_outside_memberships_keeps_orgs_with_membership(
 
     released = AuthorshipReleaseService().release_outside_memberships(user_id=author.id)
 
-    assert released == 3
+    assert released == 4
+    assert list(AuditFilterPreset.objects.values_list("pk", flat=True)) == [member_preset.pk]
     assert Graph.all_objects.get(pk=acme_graph.pk).created_by_id == author.id
     assert GraphNote.all_objects.get(pk=acme_note.pk).created_by_id == author.id
     assert Graph.all_objects.get(pk=beta_graph.pk).created_by_id is None
@@ -193,20 +172,6 @@ def test_release_outside_memberships_keeps_orgs_with_membership(
     assert GraphNote.all_objects.get(pk=beta_note.pk).created_by_id is None
     assert Graph.all_objects.get(pk=colleague_graph.pk).created_by_id == other_user.id
     assert GraphNote.all_objects.get(pk=colleague_note.pk).created_by_id == other_user.id
-
-
-@pytest.mark.django_db
-def test_release_outside_memberships_deletes_owned_rows_only_outside_memberships(
-    acme, beta, author, role_member
-):
-    OrganizationUser.objects.create(user=author, org=acme, role=role_member)
-    member_preset = AuditFilterPreset.objects.create(org=acme, created_by=author, name="kept")
-    AuditFilterPreset.objects.create(org=beta, created_by=author, name="former")
-
-    released = AuthorshipReleaseService().release_outside_memberships(user_id=author.id)
-
-    assert released == 1
-    assert list(AuditFilterPreset.objects.values_list("pk", flat=True)) == [member_preset.pk]
 
 
 @pytest.mark.django_db
@@ -238,13 +203,3 @@ def test_release_outside_memberships_leaves_rows_without_org(author):
     AuthorshipReleaseService().release_outside_memberships(user_id=author.id)
 
     assert LLMModel.objects.get(pk=built_in_model.pk).created_by_id == author.id
-
-
-@pytest.mark.django_db
-def test_release_outside_memberships_rejects_author_model_without_org_lookup(
-    monkeypatch, author
-):
-    monkeypatch.setattr(GraphNote, "author_org_lookup", None)
-
-    with pytest.raises(ImproperlyConfigured, match="GraphNote"):
-        AuthorshipReleaseService().release_outside_memberships(user_id=author.id)

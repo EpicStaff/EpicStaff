@@ -1,5 +1,4 @@
 import { Dialog } from '@angular/cdk/dialog';
-import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -15,7 +14,8 @@ import {
     TableRow,
 } from '@shared/components';
 import { ApiKeyStatus } from '@shared/models';
-import { getRelativeTime } from '@shared/utils';
+import { UserDatePipe } from '@shared/pipes';
+import { extractServerMessage, getRelativeTime } from '@shared/utils';
 import { EMPTY, switchMap } from 'rxjs';
 import { finalize } from 'rxjs/operators';
 
@@ -43,7 +43,7 @@ import {
         AppTableComponent,
         AppTableCellDirective,
         ButtonComponent,
-        DatePipe,
+        UserDatePipe,
         MatTooltip,
         StatusBadgeComponent,
         AppSvgIconComponent,
@@ -157,7 +157,7 @@ export class ProfileApiKeysTabComponent implements OnInit {
                     this.toast.success(`"${name}" was revoked`);
                     this.createButton().focus();
                 },
-                error: (err) => this.toast.error(err.error?.message ?? 'Failed to revoke API key'),
+                error: (err) => this.toast.error(extractServerMessage(err) ?? 'Failed to revoke API key'),
             });
     }
 
@@ -177,7 +177,7 @@ export class ProfileApiKeysTabComponent implements OnInit {
                     this.toast.success(`"${name}" was deleted`);
                     this.createButton().focus();
                 },
-                error: (err) => this.toast.error(err.error?.message ?? 'Failed to delete API key'),
+                error: (err) => this.toast.error(extractServerMessage(err) ?? 'Failed to delete API key'),
             });
     }
 
@@ -186,7 +186,7 @@ export class ProfileApiKeysTabComponent implements OnInit {
             .refresh()
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                error: (err) => this.toast.error(err.error.message),
+                error: (err) => this.toast.error(extractServerMessage(err) ?? 'Failed to load API keys'),
             });
     }
 

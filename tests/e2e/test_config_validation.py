@@ -3,7 +3,7 @@
 A config's `parameters` (temperature, max_tokens, ...) and `connection` (base_url, ...) are
 checked on write against the JSON Schemas the catalog serves at `/api/ai-models/schemas/`
 (ai_models/services/config_validation.py). A write the catalog does not allow is a 400 whose
-`errors` name each field by its dotted path (`parameters.temperature`); nothing is stored.
+`errors` name each field by its dotted path in `attr` (`parameters.temperature`); nothing is stored.
 
 The limits are read from the schema endpoint, not hardcoded, so a catalog update does not
 break the tests: the range of `temperature`, the cap of `max_tokens` (the model's output
@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from helpers.api import ApiClient, assert_error, page_results
+from helpers.api import ApiClient, assert_error, assert_field_error, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.model_catalog import (
     DEPRECATED_REASON,
@@ -149,16 +149,16 @@ def test_choice_the_model_does_not_offer_is_refused(user_client: ApiClient) -> N
 
 def test_unknown_parameter_is_refused(user_client: ApiClient) -> None:
     response = post_llm_config(user_client, llm_config_body(GPT_4O, parameters={"not_a_parameter": 1}))
-    envelope = assert_config_rejected(response, "parameters.not_a_parameter")
-    assert error_reasons(envelope, "parameters.not_a_parameter") == [UNKNOWN_KEY_REASON]
+    errors = assert_config_rejected(response, "parameters.not_a_parameter")
+    assert error_reasons(errors, "parameters.not_a_parameter") == [UNKNOWN_KEY_REASON]
 
 
 def test_parameter_the_model_does_not_take_is_refused(user_client: ApiClient, gpt_4o_parameter_schema: dict) -> None:
     # reasoning_effort is a catalog setting, but not one of gpt-4o's.
     assert "reasoning_effort" not in gpt_4o_parameter_schema
     response = post_llm_config(user_client, llm_config_body(GPT_4O, parameters={"reasoning_effort": "low"}))
-    envelope = assert_config_rejected(response, "parameters.reasoning_effort")
-    assert error_reasons(envelope, "parameters.reasoning_effort") == [UNKNOWN_KEY_REASON]
+    errors = assert_config_rejected(response, "parameters.reasoning_effort")
+    assert error_reasons(errors, "parameters.reasoning_effort") == [UNKNOWN_KEY_REASON]
 
 
 def test_parameters_that_are_not_an_object_are_refused(user_client: ApiClient) -> None:
@@ -177,8 +177,8 @@ def test_refused_config_is_not_stored(user_client: ApiClient) -> None:
 
 def test_unknown_connection_field_is_refused(user_client: ApiClient) -> None:
     response = post_llm_config(user_client, llm_config_body(GPT_4O, connection={"bogus_field": "x"}))
-    envelope = assert_config_rejected(response, "connection.bogus_field")
-    assert error_reasons(envelope, "connection.bogus_field") == [UNKNOWN_KEY_REASON]
+    errors = assert_config_rejected(response, "connection.bogus_field")
+    assert error_reasons(errors, "connection.bogus_field") == [UNKNOWN_KEY_REASON]
 
 
 def test_connection_field_of_the_wrong_type_is_refused(user_client: ApiClient) -> None:
@@ -191,8 +191,8 @@ def test_required_connection_field_is_asked_for(user_client: ApiClient) -> None:
     # azure is the provider that needs `base_url` (and takes any model name).
     azure_model = {"provider": "azure", "model_name": f"e2e-azure-{unique_suffix()}"}
     response = post_llm_config(user_client, llm_config_body(azure_model, connection={}))
-    envelope = assert_config_rejected(response, "connection.base_url")
-    assert error_reasons(envelope, "connection.base_url") == [REQUIRED_REASON]
+    errors = assert_config_rejected(response, "connection.base_url")
+    assert error_reasons(errors, "connection.base_url") == [REQUIRED_REASON]
     assert_config_rejected(
         post_llm_config(user_client, llm_config_body(azure_model, connection={"base_url": ""})), "connection.base_url"
     )
@@ -214,14 +214,12 @@ def test_unknown_provider_is_refused(user_client: ApiClient) -> None:
     response = post_llm_config(
         user_client, llm_config_body({"provider": "no-such-provider", "model_name": "any-model"})
     )
-    envelope = assert_error(response, 400, "invalid")
-    assert "provider" in envelope["message"]
+    assert_field_error(response, 400, "provider", "invalid")
 
 
 def test_unknown_model_of_a_provider_without_custom_models_is_refused(user_client: ApiClient) -> None:
     response = post_llm_config(user_client, llm_config_body({"provider": "anthropic", "model_name": "no-such-model"}))
-    envelope = assert_error(response, 400, "invalid")
-    assert "model_name" in envelope["message"]
+    assert_field_error(response, 400, "model_name", "invalid")
 
 
 def test_pair_naming_another_model_than_model_is_refused(
@@ -229,20 +227,18 @@ def test_pair_naming_another_model_than_model_is_refused(
 ) -> None:
     [gpt_4o] = [model for model in builtin_llm_models if model["name"] == "gpt-4o"]
     body = llm_config_body({"provider": "openai", "model_name": "gpt-4o-mini"}, model=gpt_4o["id"])
-    envelope = assert_error(post_llm_config(user_client, body), 400, "invalid")
-    assert "model" in envelope["message"]
+    assert_field_error(post_llm_config(user_client, body), 400, "model", "invalid")
 
 
 @pytest.mark.parametrize("flat_field", ["temperature", "max_tokens", "base_url"])
 def test_flat_fields_the_catalog_replaced_are_refused_by_name(user_client: ApiClient, flat_field: str) -> None:
     response = post_llm_config(user_client, llm_config_body(GPT_4O, **{flat_field: "x"}))
-    envelope = assert_error(response, 400, "invalid")
-    assert flat_field in envelope["message"]
+    assert_field_error(response, 400, flat_field, "invalid")
 
 
 def test_config_name_is_unique_in_the_organization(user_client: ApiClient, valid_config: dict) -> None:
     duplicate = post_llm_config(user_client, llm_config_body(GPT_4O, custom_name=valid_config["custom_name"]))
-    assert_error(duplicate, 400, "invalid")
+    assert_field_error(duplicate, 400, "custom_name", "unique")
 
 
 # Update and delete
@@ -313,25 +309,21 @@ def test_other_organization_does_not_see_the_config(
 )
 def test_invalid_extra_headers_are_refused(user_client: ApiClient, extra_headers: dict) -> None:
     response = post_llm_config(user_client, llm_config_body(GPT_4O, extra_headers=extra_headers))
-    envelope = assert_error(response, 400, "invalid")
-    assert "extra_headers" in envelope["message"]
+    assert_field_error(response, 400, "extra_headers", "invalid")
 
 
 def test_token_prices_must_be_set_together(user_client: ApiClient) -> None:
     only_input = post_llm_config(user_client, llm_config_body(GPT_4O, input_cost_per_token=0.001))
-    envelope = assert_error(only_input, 400, "invalid")
-    assert "output_cost_per_token" in envelope["message"]
+    assert_field_error(only_input, 400, "output_cost_per_token", "invalid")
     only_output = post_llm_config(user_client, llm_config_body(GPT_4O, output_cost_per_token=0.001))
-    envelope = assert_error(only_output, 400, "invalid")
-    assert "input_cost_per_token" in envelope["message"]
+    assert_field_error(only_output, 400, "input_cost_per_token", "invalid")
 
 
 def test_negative_token_price_is_refused(user_client: ApiClient) -> None:
     response = post_llm_config(
         user_client, llm_config_body(GPT_4O, input_cost_per_token=-1, output_cost_per_token=0.001)
     )
-    envelope = assert_error(response, 400, "invalid")
-    assert "input_cost_per_token" in envelope["message"]
+    assert_field_error(response, 400, "input_cost_per_token", "min_value")
 
 
 def test_update_cannot_leave_one_token_price_alone(user_client: ApiClient) -> None:
@@ -345,7 +337,7 @@ def test_update_cannot_leave_one_token_price_alone(user_client: ApiClient) -> No
     updated = user_client.patch(path, json={"input_cost_per_token": 0.003}).json()
     assert (updated["input_cost_per_token"], updated["output_cost_per_token"]) == (0.003, 0.002)
     refused = user_client.patch(path, json={"input_cost_per_token": None}, expect=None)
-    assert_error(refused, 400, "invalid")
+    assert_field_error(refused, 400, "input_cost_per_token", "invalid")
     cleared = user_client.patch(path, json={"input_cost_per_token": None, "output_cost_per_token": None}).json()
     assert (cleared["input_cost_per_token"], cleared["output_cost_per_token"]) == (None, None)
 

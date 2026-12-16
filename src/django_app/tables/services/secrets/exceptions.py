@@ -1,4 +1,5 @@
 from django.core.exceptions import PermissionDenied
+from rest_framework.exceptions import ErrorDetail
 from tables.exceptions import CustomAPIExeption
 from tables.services.run_admission import RunAdmissionRefusedError
 
@@ -52,10 +53,13 @@ class SecretUseDeniedError(Exception):
     naming `field_path`, and the flow bulk save reports it as that node's errors.
     """
 
-    def __init__(self, *, field_path: tuple[str, ...], message: str):
+    def __init__(self, *, field_path: tuple[str, ...], message: str, code: str = "invalid"):
         super().__init__(message)
         self.field_path = field_path
         self.message = message
+        # The error code the answer carries: "does_not_exist" when the refusal must read
+        # exactly like the field's own answer to an id that does not exist.
+        self.code = code
 
     def field_errors(self) -> dict:
         """Return the message nested along `field_path`, shaped like a serializer's `errors`.
@@ -63,7 +67,7 @@ class SecretUseDeniedError(Exception):
         `("python_code", "secret_ids")` gives `{"python_code": {"secret_ids": [message]}}`,
         what the nested PythonCode serializer would report for that field.
         """
-        errors = [self.message]
+        errors = [ErrorDetail(self.message, code=self.code)]
         for segment in reversed(self.field_path):
             errors = {segment: errors}
         return errors

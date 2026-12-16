@@ -185,7 +185,8 @@ async def test_a_failed_store_leaves_the_row_saying_why(orchestrator, file_stora
 
     stored = (await uow.wheel_repo.list(library.id))[0]
     assert stored.status is WheelStatus.FAILED
-    assert stored.error == "the object store is unreachable"
+    # The storage's own words are for the log; the row keeps what kind of failure it was.
+    assert (stored.error_code, stored.error) == ("server_error", None)
     assert stored.version is None
 
 

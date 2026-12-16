@@ -24,6 +24,7 @@ const MB = 1024 * 1024;
 const UNCAPPED: StorageUploadLimits = {
     max_file_size: null,
     max_archive_size: 1024 * 1024 * MB,
+    max_knowledge_file_size: 1024 * 1024 * MB,
     free_bytes: 1024 * 1024 * MB,
     archive_suffixes: ['.tar', '.tar.bz2', '.tar.gz', '.tar.xz', '.taz', '.tbz', '.tbz2', '.tgz', '.txz', '.zip'],
     document_extensions: ['.docx', '.epub', '.jar', '.odt', '.xlsx'],
@@ -37,7 +38,8 @@ function makeFile(name: string, size?: number): File {
 }
 
 function errorEnvelope(status: number, code: string, message = 'error'): object {
-    return { status_code: status, code, message };
+    const type = status >= 500 ? 'server_error' : 'client_error';
+    return { type, errors: [{ code, detail: message, attr: null, context: null }] };
 }
 
 describe('StorageUploadService', () => {

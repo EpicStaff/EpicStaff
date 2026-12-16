@@ -1,4 +1,5 @@
 from ai_models.models import LLMConfig
+from ai_models.serializers.uses_default_model_mixin import UsesDefaultModelConfigSerializerMixin
 from django.db import transaction
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.scoping.fields import (
@@ -258,11 +259,23 @@ class ClassificationDecisionTablePromptSerializer(serializers.ModelSerializer):
 
 class ClassificationDecisionTableNodeSerializer(
     _StorageAccessListsSerializerMixin,
+    UsesDefaultModelConfigSerializerMixin,
     CdtExplanationsSanitizingMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     serializers.ModelSerializer,
 ):
+    """Create and update a Classification Decision Table node.
+
+    The node's Default LLM is either its own `default_llm_config` or, with
+    `use_default_llm_config`, the organization's current Classification Decision Table
+    default, resolved when a run starts. A create that sends neither field uses the
+    default when the flow's organization has one. Sending a non-null `default_llm_config`
+    turns the default off; sending `use_default_llm_config: true` clears
+    `default_llm_config`; sending both is a 400. See
+    `UsesDefaultModelConfigSerializerMixin`.
+    """
+
     condition_groups = ClassificationConditionGroupSerializer(many=True, required=False)
     sections = ClassificationConditionGroupSectionSerializer(many=True, required=False)
     prompt_configs = ClassificationDecisionTablePromptSerializer(many=True, required=False)
@@ -295,6 +308,7 @@ class ClassificationDecisionTableNodeSerializer(
             "pre_storage_access_list",
             "post_storage_access_list",
             "default_llm_config",
+            "use_default_llm_config",
             "fallback_llm_config",
             "default_next_node_id",
             "next_error_node_id",
@@ -308,12 +322,17 @@ class ClassificationDecisionTableNodeSerializer(
         ]
         read_only_fields = ["node_number"]
 
+    def default_model_org_id(self, attrs: dict) -> int | None:
+        # A node belongs to its flow's organization; the graph field is org-scoped.
+        graph = attrs.get("graph") or getattr(self.instance, "graph", None)
+        return graph.org_id if graph is not None else None
+
     def validate(self, attrs):
         graph = attrs.get("graph") or getattr(self.instance, "graph", None)
         for field in ("default_next_node_id", "next_error_node_id"):
             node_id = attrs.get(field, getattr(self.instance, field, None))
             assert_node_ref_in_graph(node_id=node_id, graph=graph, field=field)
-        return attrs
+        return self.validate_default_model_choice(attrs)
 
     @transaction.atomic
     def create(self, validated_data):

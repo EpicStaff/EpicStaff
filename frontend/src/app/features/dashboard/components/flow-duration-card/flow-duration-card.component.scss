@@ -1,0 +1,60 @@
+@use '../../styles/dashboard-card';
+
+:host {
+    @include dashboard-card.card;
+}
+
+.flow-duration-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+}
+
+.flow-duration-card__title {
+    @include dashboard-card.card-label;
+}
+
+.flow-duration-card__count {
+    color: var(--accent-color);
+}
+
+.flow-duration-card__empty {
+    margin: 0;
+    font-size: 14px;
+    color: var(--color-text-secondary);
+}
+
+.flow-duration-card__table-wrap {
+    @include dashboard-card.table-wrap;
+    max-height: 320px;
+}
+
+.flow-duration-card__table {
+    @include dashboard-card.table;
+
+    .flow-duration-card__num {
+        text-align: right;
+    }
+}
+
+.flow-duration-card__name {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.flow-duration-card__head-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.flow-duration-card__view-all {
+    @include dashboard-card.view-all;
+}
+
+.flow-duration-card__flow-link {
+    @include dashboard-card.flow-link;
+}

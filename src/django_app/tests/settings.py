@@ -58,3 +58,8 @@ SESSION_AUDIT_TRAIL_ENABLED = False
 # would otherwise call a real chat service and purge its data for the test organization's id.
 # Tests of that purge turn it on with the `settings` fixture and a fake chat.
 CHAT_ENABLED = False
+
+# Pinned on so the suite does not depend on src/.env: the voice routes are mounted when the
+# URLconf is first imported, and the voice tests expect them. Tests of the flag switched off
+# use `realtime_switched` (tests/realtime_flag.py) or `override_settings`.
+REALTIME_ENABLED = True

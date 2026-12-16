@@ -533,9 +533,7 @@ class _NodeSaveable:
             # Nested child rows (e.g. a group's prompt or section) resolve against
             # rows synced by this same save, so they cannot be checked before the
             # write. Raising rolls the whole save back.
-            raise BulkSaveValidationError(
-                {self._list_key: [{"index": self._index, "errors": [str(exc.detail)]}]}
-            ) from exc
+            raise BulkSaveValidationError({self._list_key: {str(self._index): exc.detail}}) from exc
         if self._temp_id and instance is not None:
             temp_id_map[self._temp_id] = instance.id
 

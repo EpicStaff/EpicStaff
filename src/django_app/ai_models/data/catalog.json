@@ -1687,6 +1687,11 @@
           "recommended": false
         },
         "aihubmix/claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -1694,7 +1699,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
@@ -1738,6 +1742,11 @@
           "recommended": false
         },
         "aihubmix/claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -1755,6 +1764,11 @@
           "recommended": false
         },
         "aihubmix/claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -2898,6 +2912,11 @@
       },
       "anthropic": {
         "claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -2905,7 +2924,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -2914,15 +2932,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -2930,7 +2952,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -2939,11 +2960,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -2962,6 +2982,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -2985,6 +3006,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -2994,6 +3016,11 @@
           "recommended": false
         },
         "claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -3010,15 +3037,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "claude-mythos-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -3026,7 +3057,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -3035,15 +3065,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "claude-mythos-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -3051,7 +3085,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -3060,11 +3093,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -3085,11 +3117,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -3108,6 +3139,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3131,6 +3163,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3155,6 +3188,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3179,6 +3213,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3204,11 +3239,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -3229,11 +3263,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -3254,15 +3287,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -3279,15 +3316,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -3295,7 +3336,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -3304,11 +3344,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": true
         },
@@ -3327,6 +3366,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3350,6 +3390,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3374,6 +3415,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3383,6 +3425,11 @@
           "recommended": false
         },
         "claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -3399,15 +3446,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -3424,11 +3475,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": true
         }
@@ -9277,6 +9327,11 @@
           "recommended": false
         },
         "azure_ai/claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": "2027-12-05",
           "limits": {
             "max_input_tokens": 1000000,
@@ -9284,7 +9339,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -9293,15 +9347,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "azure_ai/claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": "2027-12-05",
           "limits": {
             "max_input_tokens": 1000000,
@@ -9309,7 +9367,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -9318,11 +9375,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -9341,6 +9397,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9350,6 +9407,11 @@
           "recommended": false
         },
         "azure_ai/claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": "2027-09-29",
           "limits": {
             "max_input_tokens": 1000000,
@@ -9366,11 +9428,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -9389,6 +9450,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9413,6 +9475,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9438,11 +9501,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -9463,15 +9525,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "azure_ai/claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": "2027-07-08",
           "limits": {
             "max_input_tokens": 1000000,
@@ -9488,15 +9554,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "azure_ai/claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": "2027-09-18",
           "limits": {
             "max_input_tokens": 1000000,
@@ -9504,7 +9574,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -9513,15 +9582,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "azure_ai/claude-opus-5-5-fast": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": "2027-10-01",
           "limits": {
             "max_input_tokens": 1000000,
@@ -9529,7 +9602,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -9538,6 +9610,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9561,6 +9634,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9585,6 +9659,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9594,6 +9669,11 @@
           "recommended": false
         },
         "azure_ai/claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": "2027-06-30",
           "limits": {
             "max_input_tokens": 1000000,
@@ -9610,15 +9690,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "azure_ai/claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": "2027-09-29",
           "limits": {
             "max_input_tokens": 1000000,
@@ -9635,11 +9719,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -11930,6 +12013,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -11960,6 +12044,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -11982,6 +12067,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12005,6 +12091,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12029,6 +12116,11 @@
           "recommended": false
         },
         "anthropic.claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12036,7 +12128,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -12045,15 +12136,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "anthropic.claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12061,7 +12156,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -12070,11 +12164,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12093,6 +12186,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12116,6 +12210,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12125,6 +12220,11 @@
           "recommended": false
         },
         "anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12141,11 +12241,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12165,6 +12264,11 @@
           "recommended": false
         },
         "anthropic.claude-mythos-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12172,7 +12276,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -12181,11 +12284,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12204,6 +12306,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12227,6 +12330,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12250,6 +12354,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12273,6 +12378,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12297,6 +12403,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12322,11 +12429,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12347,15 +12453,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "anthropic.claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12372,15 +12482,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12388,7 +12502,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -12397,11 +12510,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12420,6 +12532,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12443,6 +12556,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12467,6 +12581,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12476,6 +12591,11 @@
           "recommended": false
         },
         "anthropic.claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12492,15 +12612,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12517,11 +12641,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12647,6 +12770,11 @@
           "recommended": false
         },
         "apac.anthropic.claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12654,7 +12782,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -12663,11 +12790,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12686,6 +12812,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12695,6 +12822,11 @@
           "recommended": false
         },
         "apac.anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12711,11 +12843,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12734,6 +12865,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12759,11 +12891,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12784,15 +12915,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "apac.anthropic.claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12809,15 +12944,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "apac.anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12825,7 +12964,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -12834,11 +12972,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12857,6 +12994,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12881,6 +13019,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12890,6 +13029,11 @@
           "recommended": false
         },
         "apac.anthropic.claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12906,15 +13050,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "apac.anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12931,15 +13079,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "au.anthropic.claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12947,7 +13099,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -12956,11 +13107,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -12979,6 +13129,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12988,6 +13139,11 @@
           "recommended": false
         },
         "au.anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -13004,11 +13160,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -13027,6 +13182,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13051,6 +13207,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13076,11 +13233,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -13101,15 +13257,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "au.anthropic.claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -13126,15 +13286,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "au.anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -13142,7 +13306,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -13151,11 +13314,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -13174,6 +13336,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13198,6 +13361,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13207,6 +13371,11 @@
           "recommended": false
         },
         "au.anthropic.claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -13223,15 +13392,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "au.anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -13248,11 +13421,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -13911,6 +14083,11 @@
           "recommended": false
         },
         "bedrock/claude_platform/claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -13918,7 +14095,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -13927,15 +14103,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock/claude_platform/claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -13943,7 +14123,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -13952,11 +14131,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -13975,6 +14153,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13984,6 +14163,11 @@
           "recommended": false
         },
         "bedrock/claude_platform/claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -14000,11 +14184,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -14023,6 +14206,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14047,6 +14231,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14072,11 +14257,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -14097,15 +14281,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock/claude_platform/claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -14122,15 +14310,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock/claude_platform/claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -14138,7 +14330,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -14147,11 +14338,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -14170,6 +14360,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14194,6 +14385,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14203,6 +14395,11 @@
           "recommended": false
         },
         "bedrock/claude_platform/claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -14219,15 +14416,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock/claude_platform/claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -14244,11 +14445,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -15575,6 +15775,11 @@
           "recommended": false
         },
         "bedrock/us-gov-east-1/anthropic.claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -15582,7 +15787,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -15593,9 +15797,7 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -15623,6 +15825,11 @@
           "recommended": false
         },
         "bedrock/us-gov-east-1/anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -15641,9 +15848,7 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -15666,13 +15871,16 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock/us-gov-east-1/anthropic.claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -15691,13 +15899,16 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock/us-gov-east-1/anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -15705,7 +15916,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -15716,9 +15926,7 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -15746,6 +15954,11 @@
           "recommended": false
         },
         "bedrock/us-gov-east-1/anthropic.claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -15764,13 +15977,16 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock/us-gov-east-1/anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -15789,9 +16005,7 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -16049,6 +16263,11 @@
           "recommended": false
         },
         "bedrock/us-gov-west-1/anthropic.claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -16056,7 +16275,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -16067,9 +16285,7 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -16097,6 +16313,11 @@
           "recommended": false
         },
         "bedrock/us-gov-west-1/anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -16115,9 +16336,7 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -16140,13 +16359,16 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock/us-gov-west-1/anthropic.claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -16165,13 +16387,16 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock/us-gov-west-1/anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -16179,7 +16404,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -16190,9 +16414,7 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -16220,6 +16442,11 @@
           "recommended": false
         },
         "bedrock/us-gov-west-1/anthropic.claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -16238,13 +16465,16 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock/us-gov-west-1/anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -16263,9 +16493,7 @@
           "parameter_names": [
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -16783,6 +17011,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -17012,6 +17241,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -17042,6 +17272,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -17064,6 +17295,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17088,6 +17320,11 @@
           "recommended": false
         },
         "eu.anthropic.claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17095,7 +17332,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -17104,15 +17340,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "eu.anthropic.claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17120,7 +17360,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -17129,11 +17368,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -17152,6 +17390,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17161,6 +17400,11 @@
           "recommended": false
         },
         "eu.anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17177,11 +17421,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -17200,6 +17443,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17223,6 +17467,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17246,6 +17491,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17270,6 +17516,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17295,11 +17542,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -17320,15 +17566,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "eu.anthropic.claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17345,15 +17595,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "eu.anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17361,7 +17615,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -17370,11 +17623,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -17393,6 +17645,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17416,6 +17669,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17440,6 +17694,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17449,6 +17704,11 @@
           "recommended": false
         },
         "eu.anthropic.claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17465,15 +17725,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "eu.anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17490,11 +17754,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -17600,6 +17863,11 @@
           "recommended": false
         },
         "global.anthropic.claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17607,7 +17875,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -17616,15 +17883,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "global.anthropic.claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17632,7 +17903,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -17641,11 +17911,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -17664,6 +17933,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17673,6 +17943,11 @@
           "recommended": false
         },
         "global.anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17689,15 +17964,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "global.anthropic.claude-mythos-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17705,7 +17984,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -17714,11 +17992,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -17737,6 +18014,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17761,6 +18039,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17786,11 +18065,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -17811,15 +18089,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "global.anthropic.claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17836,15 +18118,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "global.anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17852,7 +18138,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -17861,11 +18146,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -17884,6 +18168,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17907,6 +18192,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17931,6 +18217,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17940,6 +18227,11 @@
           "recommended": false
         },
         "global.anthropic.claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17956,15 +18248,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "global.anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -17981,11 +18277,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -18081,9 +18376,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -18112,9 +18405,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -18143,9 +18434,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -18173,9 +18462,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -18204,9 +18491,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -18235,9 +18520,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -18265,9 +18548,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -18477,6 +18758,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18486,6 +18768,11 @@
           "recommended": false
         },
         "jp.anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -18502,11 +18789,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -18528,11 +18814,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -18553,15 +18838,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "jp.anthropic.claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -18578,15 +18867,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "jp.anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -18594,7 +18887,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -18603,11 +18895,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -18626,6 +18917,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18650,6 +18942,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18659,6 +18952,11 @@
           "recommended": false
         },
         "jp.anthropic.claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -18675,15 +18973,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "jp.anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -18700,11 +19002,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -19578,6 +19879,11 @@
           "recommended": false
         },
         "us-gov.anthropic.claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -19585,7 +19891,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -19594,15 +19899,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "us-gov.anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -19619,11 +19928,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -19644,15 +19952,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "us-gov.anthropic.claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -19669,15 +19981,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "us-gov.anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -19685,7 +20001,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -19694,11 +20009,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -19717,6 +20031,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -19726,6 +20041,11 @@
           "recommended": false
         },
         "us-gov.anthropic.claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -19742,15 +20062,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "us-gov.anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -19767,11 +20091,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -20030,6 +20353,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -20052,6 +20376,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20076,6 +20401,11 @@
           "recommended": false
         },
         "us.anthropic.claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20083,7 +20413,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -20092,15 +20421,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "us.anthropic.claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20108,7 +20441,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -20117,11 +20449,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -20140,6 +20471,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20149,6 +20481,11 @@
           "recommended": false
         },
         "us.anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20165,15 +20502,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "us.anthropic.claude-mythos-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20181,7 +20522,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -20190,15 +20530,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "us.anthropic.claude-mythos-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20206,7 +20550,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -20215,11 +20558,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -20238,6 +20580,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20261,6 +20604,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20284,6 +20628,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20307,6 +20652,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20331,6 +20677,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20356,11 +20703,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -20381,15 +20727,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "us.anthropic.claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20406,15 +20756,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "us.anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20422,7 +20776,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -20431,11 +20784,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -20454,6 +20806,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20477,6 +20830,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20501,6 +20855,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20510,6 +20865,11 @@
           "recommended": false
         },
         "us.anthropic.claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20526,15 +20886,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "us.anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20551,11 +20915,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -20861,9 +21224,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -20892,9 +21253,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -20923,9 +21282,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -20953,9 +21310,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -20984,9 +21339,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -21015,9 +21368,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -21045,9 +21396,7 @@
             "reasoning_effort",
             "seed",
             "stop",
-            "temperature",
-            "top_logprobs",
-            "top_p"
+            "top_logprobs"
           ],
           "recommended": false
         },
@@ -21312,6 +21661,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -21321,6 +21671,11 @@
           "recommended": false
         },
         "bedrock_mantle/anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -21337,15 +21692,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock_mantle/anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -21353,7 +21712,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -21362,15 +21720,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock_mantle/anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -21387,11 +21749,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -21886,6 +22247,11 @@
           "recommended": false
         },
         "bedrock_mantle/us-gov-west-1/anthropic.claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -21902,15 +22268,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock_mantle/us-gov-west-1/anthropic.claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -21918,7 +22288,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -21927,15 +22296,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "bedrock_mantle/us-gov-west-1/anthropic.claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -21952,11 +22325,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -24814,6 +25186,11 @@
       },
       "databricks": {
         "databricks/databricks-claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -24821,7 +25198,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
@@ -24837,6 +25213,11 @@
           "recommended": false
         },
         "databricks/databricks-claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -24844,7 +25225,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
@@ -25021,6 +25401,11 @@
           "recommended": false
         },
         "databricks/databricks-claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -25044,6 +25429,11 @@
           "recommended": false
         },
         "databricks/databricks-claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -25160,6 +25550,11 @@
           "recommended": false
         },
         "databricks/databricks-claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -26983,13 +27378,17 @@
           "recommended": false
         },
         "deepinfra/anthropic/claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
@@ -27083,6 +27482,11 @@
           "recommended": false
         },
         "deepinfra/anthropic/claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000
@@ -27133,6 +27537,11 @@
           "recommended": false
         },
         "deepinfra/anthropic/claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000
@@ -40555,6 +40964,11 @@
       },
       "github_copilot": {
         "github_copilot/claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 200000,
@@ -40562,7 +40976,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
@@ -40729,6 +41142,11 @@
           "recommended": false
         },
         "github_copilot/claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": "2026-11-16",
           "limits": {
             "max_input_tokens": 200000,
@@ -40816,6 +41234,11 @@
           "recommended": false
         },
         "github_copilot/claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 200000,
@@ -65073,6 +65496,11 @@
           "recommended": false
         },
         "vertex_ai/claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": "2027-06-08",
           "limits": {
             "max_input_tokens": 1000000,
@@ -65080,7 +65508,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -65089,15 +65516,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": "2027-03-01",
           "limits": {
             "max_input_tokens": 1000000,
@@ -65105,7 +65536,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -65114,15 +65544,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-fable-5-1@default": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": "2027-03-01",
           "limits": {
             "max_input_tokens": 1000000,
@@ -65130,7 +65564,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -65139,15 +65572,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-fable-5@default": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": "2027-06-08",
           "limits": {
             "max_input_tokens": 1000000,
@@ -65155,7 +65592,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -65164,11 +65600,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -65187,6 +65622,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65210,6 +65646,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65219,6 +65656,11 @@
           "recommended": false
         },
         "vertex_ai/claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -65235,15 +65677,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-haiku-5-5@default": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -65260,11 +65706,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -65283,6 +65728,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65306,6 +65752,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65330,6 +65777,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65354,6 +65802,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65379,11 +65828,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -65404,11 +65852,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -65429,11 +65876,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -65454,15 +65900,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": "2027-01-24",
           "limits": {
             "max_input_tokens": 1000000,
@@ -65479,15 +65929,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -65495,7 +65949,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -65504,15 +65957,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-opus-5-5@default": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -65520,7 +65977,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -65529,15 +65985,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-opus-5@default": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": "2027-01-24",
           "limits": {
             "max_input_tokens": 1000000,
@@ -65554,11 +66014,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -65577,6 +66036,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65600,6 +66060,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65624,6 +66085,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65648,6 +66110,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65657,6 +66120,11 @@
           "recommended": false
         },
         "vertex_ai/claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": "2026-12-24",
           "limits": {
             "max_input_tokens": 1000000,
@@ -65673,15 +66141,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -65698,15 +66170,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-sonnet-5-5@default": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -65723,15 +66199,19 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
         "vertex_ai/claude-sonnet-5@default": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "disabled"
+          },
           "deprecation_date": "2026-12-24",
           "limits": {
             "max_input_tokens": 1000000,
@@ -65748,11 +66228,10 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
-            "stop",
-            "temperature",
-            "top_p"
+            "stop"
           ],
           "recommended": false
         },
@@ -71447,6 +71926,21 @@
     }
   },
   "parameters": {
+    "cache_control": {
+      "control": "toggle",
+      "default": null,
+      "draft": false,
+      "group": "advanced",
+      "help_text": "Reuse the unchanged start of prompts for 5 minutes. The first request costs 25% more on input; repeats within 5 minutes cost about 10% of the input price.",
+      "label": "Prompt caching",
+      "limit_from": null,
+      "maximum": null,
+      "minimum": null,
+      "options": [],
+      "overrides": {},
+      "step": null,
+      "value_type": "boolean"
+    },
     "context_length_exceeded_behavior": {
       "control": "select",
       "default": null,
@@ -71862,6 +72356,8 @@
       ],
       "label": "AI21",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "aleph_alpha": {
@@ -71896,6 +72392,8 @@
       ],
       "label": "Aleph Alpha",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "anthropic": {
@@ -71926,6 +72424,8 @@
       ],
       "label": "Anthropic",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": true
     },
     "anyscale": {
@@ -71958,11 +72458,14 @@
       ],
       "label": "Anyscale",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "azure": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -72011,15 +72514,19 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Azure",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "azure_ai": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -72057,15 +72564,19 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Azure AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "bedrock": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "max_tokens"
         ]
@@ -72124,10 +72635,13 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Bedrock",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "clarifai": {
@@ -72159,6 +72673,8 @@
       ],
       "label": "Clarifai",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "cloudflare": {
@@ -72197,6 +72713,8 @@
       ],
       "label": "Cloudflare Workers AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "cohere": {
@@ -72234,6 +72752,8 @@
       ],
       "label": "Cohere",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "compactifai": {
@@ -72270,6 +72790,8 @@
       ],
       "label": "CompactifAI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "dashscope": {
@@ -72306,11 +72828,14 @@
       ],
       "label": "DashScope",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "databricks": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -72333,10 +72858,13 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Databricks",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "deepinfra": {
@@ -72370,6 +72898,8 @@
       ],
       "label": "DeepInfra",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "deepseek": {
@@ -72407,6 +72937,8 @@
       ],
       "label": "DeepSeek",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "featherless_ai": {
@@ -72442,11 +72974,14 @@
       ],
       "label": "Featherless AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "fireworks_ai": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -72474,10 +73009,13 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Fireworks AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": true
     },
     "friendliai": {
@@ -72514,6 +73052,8 @@
       ],
       "label": "FriendliAI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "galadriel": {
@@ -72550,6 +73090,8 @@
       ],
       "label": "Galadriel",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "gemini": {
@@ -72590,6 +73132,8 @@
       ],
       "label": "Gemini",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": true
     },
     "github": {
@@ -72626,6 +73170,8 @@
       ],
       "label": "GitHub",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "groq": {
@@ -72662,6 +73208,8 @@
       ],
       "label": "Groq",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": true
     },
     "heroku": {
@@ -72698,11 +73246,16 @@
       ],
       "label": "Heroku",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "hosted_vllm": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ],
         "llm": [
           "temperature",
           "top_p",
@@ -72731,15 +73284,19 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Hosted vLLM",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "huggingface": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -72767,10 +73324,13 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Hugging Face",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "hyperbolic": {
@@ -72804,6 +73364,8 @@
       ],
       "label": "Hyperbolic",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "lambda_ai": {
@@ -72840,6 +73402,8 @@
       ],
       "label": "Lambda AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "meta_llama": {
@@ -72876,6 +73440,8 @@
       ],
       "label": "Meta Llama",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "mistral": {
@@ -72909,6 +73475,8 @@
       ],
       "label": "Mistral",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "morph": {
@@ -72934,6 +73502,8 @@
       ],
       "label": "Morph",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "novita": {
@@ -72972,11 +73542,16 @@
       ],
       "label": "Novita AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "nvidia_nim": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ],
         "llm": [
           "temperature",
           "top_p",
@@ -73001,15 +73576,21 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "NVIDIA NIM",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "oci": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ],
         "llm": [
           "temperature",
           "top_p",
@@ -73087,15 +73668,19 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "OCI",
-      "main_secret_argument": "api_key",
+      "main_secret_argument": "oci_key",
+      "main_secret_help_text": "The stored secret that holds your OCI API signing key: the full PEM private key, including the BEGIN and END lines",
+      "main_secret_label": "Private key",
       "recommended": false
     },
     "ollama": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -73120,10 +73705,13 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Ollama",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "openai": {
@@ -73167,11 +73755,16 @@
       ],
       "label": "OpenAI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": true
     },
     "openrouter": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ],
         "llm": [
           "temperature",
           "top_p",
@@ -73199,15 +73792,21 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "OpenRouter",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "perplexity": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ],
         "llm": [
           "temperature",
           "top_p",
@@ -73230,10 +73829,13 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Perplexity",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "petals": {
@@ -73263,6 +73865,8 @@
       ],
       "label": "Petals",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "replicate": {
@@ -73294,6 +73898,8 @@
       ],
       "label": "Replicate",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "sagemaker": {
@@ -73301,6 +73907,7 @@
         "aws_sagemaker"
       ],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -73360,12 +73967,15 @@
           "value_type": "text"
         }
       ],
-      "custom_models": false,
+      "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "AWS SageMaker",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "sambanova": {
@@ -73396,6 +74006,8 @@
       ],
       "label": "SambaNova",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "together_ai": {
@@ -73436,6 +74048,8 @@
       ],
       "label": "Together AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "v0": {
@@ -73461,6 +74075,8 @@
       ],
       "label": "v0",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "vertex_ai": {
@@ -73517,6 +74133,8 @@
       ],
       "label": "Vertex AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "vllm": {
@@ -73554,21 +74172,43 @@
       ],
       "label": "vLLM",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "voyage": {
       "aliases": [],
-      "common_parameters": {},
-      "connection_fields": [],
+      "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ]
+      },
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": false,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
       "custom_models": false,
-      "kinds": [],
+      "kinds": [
+        "embedding"
+      ],
       "label": "Voyage",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "watsonx": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -73614,22 +74254,42 @@
           "value_type": "text"
         }
       ],
-      "custom_models": false,
+      "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "watsonx",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "xinference": {
       "aliases": [],
-      "common_parameters": {},
-      "connection_fields": [],
-      "custom_models": false,
-      "kinds": [],
+      "common_parameters": {
+        "embedding": []
+      },
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": false,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": true,
+      "kinds": [
+        "embedding"
+      ],
       "label": "Xinference",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     }
   }

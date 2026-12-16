@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from helpers.api import ApiClient, assert_error, page_results
+from helpers.api import ApiClient, assert_error, assert_field_error, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.mcp_tools import MCP_TOOL_NAME, MCP_TOOLS_PATH, create_mcp_tool, mcp_tool_body
 from helpers.mock_llm import MockLlmClient
@@ -102,26 +102,28 @@ def test_mcp_tool_is_created_read_updated_and_deleted(tools_client: ApiClient) -
 )
 def test_transport_must_be_an_http_url_with_a_host(tools_client: ApiClient, transport: str) -> None:
     response = tools_client.post(MCP_TOOLS_PATH, json=mcp_tool_body(transport=transport), expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "transport" in envelope["message"]
+    assert_field_error(response, 400, "transport", "invalid_transport")
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
-    [("timeout", 0), ("timeout", 1801), ("init_timeout", 0), ("init_timeout", 121)],
+    ("field", "value", "code"),
+    [
+        ("timeout", 0, "min_value"),
+        ("timeout", 1801, "max_value"),
+        ("init_timeout", 0, "min_value"),
+        ("init_timeout", 121, "max_value"),
+    ],
     ids=["timeout_low", "timeout_high", "init_low", "init_high"],
 )
-def test_timeouts_must_stay_in_range(tools_client: ApiClient, field: str, value: int) -> None:
+def test_timeouts_must_stay_in_range(tools_client: ApiClient, field: str, value: int, code: str) -> None:
     response = tools_client.post(MCP_TOOLS_PATH, json=mcp_tool_body(**{field: value}), expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert field in envelope["message"]
+    assert_field_error(response, 400, field, code)
 
 
 def test_name_is_unique_in_the_organization(tools_client: ApiClient) -> None:
     existing = create_mcp_tool(tools_client)
     response = tools_client.post(MCP_TOOLS_PATH, json=mcp_tool_body(name=existing["name"]), expect=None)
-    envelope = assert_error(response, 400, "invalid")
-    assert "name" in envelope["message"]
+    assert_field_error(response, 400, "name", "unique")
 
 
 def test_other_organization_does_not_see_the_mcp_tool(
@@ -137,7 +139,7 @@ def test_other_organization_does_not_see_the_mcp_tool(
         "mcp_tools": [{"mcp_tool": tool["id"], "mode": "allow"}],
     }
     refused = other_org_superadmin_client.post("/api/surfaces/", json=surface_body, expect=None)
-    assert_error(refused, 400, "invalid")
+    assert_field_error(refused, 400, "mcp_tools.0.mcp_tool", "does_not_exist")
 
 
 def test_surface_connects_an_mcp_tool_and_refuses_a_duplicate(tools_client: ApiClient) -> None:
@@ -150,8 +152,8 @@ def test_surface_connects_an_mcp_tool_and_refuses_a_duplicate(tools_client: ApiC
         json={"name": f"e2e-duplicate-mcp-{unique_suffix()}", "mcp_tools": [entry, entry]},
         expect=None,
     )
-    envelope = assert_error(duplicate, 400, "surface_invalid")
-    assert "Duplicate mcp_tool ids" in envelope["message"]
+    error = assert_field_error(duplicate, 400, "mcp_tools", "surface_invalid")
+    assert "Duplicate mcp_tool ids" in error["detail"]
 
 
 # An agent calling the remote tool

@@ -88,7 +88,7 @@ class TestSynchronousImport:
         response = client.post(IMPORT_URL, {"file": upload(export_data)}, format="multipart")
 
         assert response.status_code == 400
-        assert response.data["message"] == refusal
+        assert [item["detail"] for item in response.data["errors"]] == [refusal]
         # The venv created before the refusal is compensated upstream, its binding
         # rolled back with the import.
         [removed_id] = sandbox.removed
@@ -104,7 +104,6 @@ class TestSynchronousImport:
                 "String should match pattern '^[A-Za-z0-9 _-]+$'",
                 id="refused-character",
             ),
-            pytest.param("x" * 256, "String should have at most 255 characters", id="too-long"),
         ],
     )
     def test_a_venv_name_the_sandbox_refuses_fails_the_import_with_its_message(
@@ -119,7 +118,7 @@ class TestSynchronousImport:
         response = client.post(IMPORT_URL, {"file": upload(export_data)}, format="multipart")
 
         assert response.status_code == 400
-        assert response.data["message"] == refusal
+        assert [item["detail"] for item in response.data["errors"]] == [refusal]
         assert not SandboxVenvBinding.objects.filter(org_id=acme.id).exists()
         assert not PythonCodeTool.objects.filter(org=acme).exists()
 

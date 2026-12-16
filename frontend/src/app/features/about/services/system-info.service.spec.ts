@@ -12,6 +12,7 @@ const INFO: SystemInfo = {
     git_sha: '3f9c2a1e8b7d4c5a6e9f0123456789abcdef0123',
     commit_date: '2026-11-24T08:00:00Z',
     import_version: 6,
+    timezone: 'UTC',
     features: { chats: true, plugins: false, session_audit: true, user_audit: false },
 };
 

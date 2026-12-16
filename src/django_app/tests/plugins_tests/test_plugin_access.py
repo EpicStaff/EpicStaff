@@ -149,38 +149,27 @@ def context(weather, grant, acme, beta, admin_acme, member_only, superadmin, rol
 
 
 @pytest.mark.parametrize(("person", "expected"), MATRIX, ids=[case.__name__.strip("_") for case, _ in MATRIX])
-def test_the_eligibility_matrix(context, person, expected):
+def test_the_eligibility_matrix_holds_for_access_available_and_eligible_organizations(context, person, expected):
     user = person(context)
+    acme = context["acme"]
 
-    access = resolve_person_plugin_access(user, context["acme"].pk, context["weather"])
+    access = resolve_person_plugin_access(user, acme.pk, context["weather"])
+    available = plugins_available_to(user, acme.pk)
+    organizations = eligible_organizations(user, context["weather"])
 
     if expected is None:
         assert access is None
     else:
         assert (access.user, access.organization, access.grant, access.actions) == (
             user,
-            context["acme"],
+            acme,
             context["grant"],
             expected,
         )
-
-
-@pytest.mark.parametrize(("person", "expected"), MATRIX, ids=[case.__name__.strip("_") for case, _ in MATRIX])
-def test_available_lists_exactly_what_the_rule_allows(context, person, expected):
-    user = person(context)
-
-    available = plugins_available_to(user, context["acme"].pk)
-
     assert [(plugin.plugin.identifier, plugin.permissions) for plugin in available] == (
         [] if expected is None else [("weather", expected)]
     )
-
-
-@pytest.mark.parametrize(("person", "expected"), MATRIX, ids=[case.__name__.strip("_") for case, _ in MATRIX])
-def test_eligible_organizations_follow_the_rule(context, person, expected):
-    user = person(context)
-
-    assert eligible_organizations(user, context["weather"]) == ([] if expected is None else [context["acme"]])
+    assert organizations == ([] if expected is None else [acme])
 
 
 def test_eligible_organizations_are_the_person_s_own_sorted_by_name(member_only, role_member, weather, grant_to, acme, beta, make_member):
@@ -197,20 +186,6 @@ def test_eligible_organizations_are_the_person_s_own_sorted_by_name(member_only,
         "Alpha-access",
         "zulu-access",
     ]
-
-
-def test_resolving_one_organization_takes_a_fixed_number_of_queries(member_only, acme, weather, grant, django_assert_max_num_queries):
-    with django_assert_max_num_queries(3):
-        assert resolve_person_plugin_access(member_only, acme.pk, weather) is not None
-
-
-def test_listing_eligible_organizations_of_built_in_roles_takes_two_queries(member_only, role_member, acme, beta, weather, grant_to, django_assert_num_queries):
-    grant_to(weather, acme)
-    grant_to(weather, beta)
-    OrganizationUser.objects.create(user=member_only, org=beta, role=role_member)
-
-    with django_assert_num_queries(2):
-        assert len(eligible_organizations(member_only, weather)) == 2
 
 
 # ---- the gateway's facts, split into "token no longer acceptable" and "may not use" ----

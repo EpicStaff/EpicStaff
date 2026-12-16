@@ -111,7 +111,7 @@ def mask_on(role, kind, item):
 
 
 def field_errors(raised):
-    return [(error["field"], error["reason"]) for error in raised.value.errors]
+    return [(field, reason) for field, reasons in raised.value.field_errors.items() for reason in reasons]
 
 
 # ---- what is refused ----
@@ -124,11 +124,7 @@ def test_default_edit_without_view_is_rejected(editor, support, any_actor):
             role=support, changes=access({"flows": UPDATE | EXPORT, "agents": READ}), actor=any_actor
         )
 
-    assert field_errors(raised) == [("permissions", "Edit, Export cannot be given without View.")]
-    assert raised.value.errors[0]["value"] == {
-        "resource_type": "flows",
-        "actions": ["update", "export"],
-    }
+    assert field_errors(raised) == [("permissions.flows", "Edit, Export cannot be given without View.")]
     assert not RolePermission.objects.filter(role=support).exists()
 
 
@@ -140,9 +136,8 @@ def test_own_rule_edit_without_view_is_rejected(editor, support, refund_bot, any
         )
 
     assert field_errors(raised) == [
-        ("entity_permission_changes", "Edit cannot be given without View.")
+        ("entity_permission_changes.0", "Edit cannot be given without View.")
     ]
-    assert raised.value.errors[0]["value"] == {"entity_kind": "flow", "entity_id": refund_bot.pk}
     assert rule_masks(FLOW, support) == {}
 
 
@@ -156,7 +151,7 @@ def test_own_rule_with_an_action_the_kind_lacks_is_rejected(editor, support, acm
         )
 
     assert field_errors(raised) == [
-        ("entity_permission_changes", "Use cannot be held on this item.")
+        ("entity_permission_changes.0", "Use cannot be held on this item.")
     ]
     assert not RoleAgentEntityPermission.objects.exists()
 
@@ -172,7 +167,7 @@ def test_file_row_cannot_hold_create_but_a_folder_row_can(editor, support, acme,
             actor=any_actor,
         )
     assert field_errors(raised) == [
-        ("entity_permission_changes", "Create cannot be held on this item.")
+        ("entity_permission_changes.0", "Create cannot be held on this item.")
     ]
 
     editor.apply(
@@ -199,7 +194,7 @@ def test_folder_rule_with_create_still_needs_view_for_other_actions(
         )
 
     assert field_errors(raised) == [
-        ("entity_permission_changes", "Delete cannot be given without View.")
+        ("entity_permission_changes.0", "Delete cannot be given without View.")
     ]
     assert not RoleFileEntityPermission.objects.exists()
 
@@ -220,7 +215,7 @@ def test_giving_an_action_everywhere_without_view_is_rejected_whatever_the_flows
             role=night_shift, changes=access(give_actions_everywhere={FLOW: UPDATE}), actor=any_actor
         )
 
-    assert [field for field, _reason in field_errors(raised)] == ["give_actions_everywhere"]
+    assert [field for field, _reason in field_errors(raised)] == ["give_actions_everywhere.0.actions"]
     assert mask_on(night_shift, FLOW, refund) == READ
     assert mask_on(night_shift, FLOW, payroll) == (READ if payroll_rule is None else 0)
 
@@ -286,7 +281,7 @@ def test_rule_on_a_binned_or_foreign_or_missing_item_is_not_found(
             role=support, changes=access(entity_rules=[rule(kind, entity_id, mask)]), actor=any_actor
         )
 
-    assert field_errors(raised) == [("entity_permission_changes", NOT_FOUND)]
+    assert field_errors(raised) == [("entity_permission_changes.0", NOT_FOUND)]
     assert not kind.rule_model.objects.exists()
 
 
@@ -304,7 +299,7 @@ def test_rule_on_an_item_hidden_from_the_actor_is_not_found(editor, support, acm
             actor=EffectivePermissions.from_role(actor_role),
         )
 
-    assert field_errors(raised) == [("entity_permission_changes", NOT_FOUND)]
+    assert field_errors(raised) == [("entity_permission_changes.0", NOT_FOUND)]
     assert rule_masks(FLOW, support) == {}
 
 
@@ -319,7 +314,7 @@ def test_rule_on_a_built_in_python_tool_is_rejected(editor, support, any_actor):
 
     assert field_errors(raised) == [
         (
-            "entity_permission_changes",
+            "entity_permission_changes.0",
             "A built-in item is shared by every organization and cannot have its own rule.",
         )
     ]
@@ -338,7 +333,7 @@ def test_two_changes_for_one_item_are_rejected(editor, support, refund_bot, any_
         )
 
     assert field_errors(raised) == [
-        ("entity_permission_changes", "Listed more than once; list each item at most once.")
+        ("entity_permission_changes.0", "Listed more than once; list each item at most once.")
     ]
     assert rule_masks(FLOW, support) == {}
 
@@ -356,7 +351,7 @@ def test_new_items_checkbox_is_refused_where_the_type_has_none(
         )
 
     assert field_errors(raised) == [
-        ("auto_grant_new_entities", "This resource type has no such setting.")
+        (f"auto_grant_new_entities.{resource_type}", "This resource type has no such setting.")
     ]
     assert not RolePermission.objects.filter(role=support).exists()
 
@@ -511,9 +506,7 @@ def test_removing_a_default_action_without_saying_what_existing_items_keep_is_re
     with pytest.raises(FormValidationError) as raised:
         editor.apply(role=night_shift, changes=access({"flows": 0}), actor=any_actor)
 
-    assert [(error["field"], error["value"]) for error in raised.value.errors] == [
-        ("permissions", {"resource_type": "flows", "actions": ["read"]})
-    ]
+    assert [field for field, _reason in field_errors(raised)] == ["permissions.flows"]
     assert default_row(night_shift, "flows").permissions == READ
     assert rule_masks(FLOW, night_shift) == {payroll.pk: READ | EXPORT}
 

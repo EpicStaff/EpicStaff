@@ -8,13 +8,18 @@ from pydantic import Field
 
 class IndexInputSchema(BaseSchema):
     document_ids: frozenset[int]
-    embedding_api_key: str
+    # The organisation the run's provider calls are charged to; None leaves them unmetered.
+    org_id: int | None = None
+    embedding_api_key: str | None = None
     llm_api_key: str | None = None
     embedding_extra_headers: dict[str, str] = Field(default_factory=dict)
     llm_extra_headers: dict[str, str] = Field(default_factory=dict)
     embedding_connection: dict[str, str] = Field(default_factory=dict)
     embedding_parameters: dict[str, Any] = Field(default_factory=dict)
     llm_connection: dict[str, str] = Field(default_factory=dict)
+    # The LiteLLM argument each key is sent as (`oci_key` for OCI); not a secret.
+    embedding_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
     llm_parameters: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -32,13 +37,20 @@ class PrechunkOutputSchema(BaseSchema):
 class SearchInputSchema(BaseSchema):
     query: str
     search_config: SearchConfig
-    embedding_api_key: str
+    # The organisation and the session the search's provider calls are charged to; an
+    # organisation of None leaves the spend limits unchecked.
+    org_id: int | None = None
+    session_id: int | None = None
+    embedding_api_key: str | None = None
     llm_api_key: str | None = None
     embedding_extra_headers: dict[str, str] = Field(default_factory=dict)
     llm_extra_headers: dict[str, str] = Field(default_factory=dict)
     embedding_connection: dict[str, str] = Field(default_factory=dict)
     embedding_parameters: dict[str, Any] = Field(default_factory=dict)
     llm_connection: dict[str, str] = Field(default_factory=dict)
+    # The LiteLLM argument each key is sent as (`oci_key` for OCI); not a secret.
+    embedding_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
     llm_parameters: dict[str, Any] = Field(default_factory=dict)
 
 

@@ -1,86 +1,55 @@
-"""`OpenAIRealtimeConfig` model_name validation on the import path (the
-request-less `context["org_id"]` branch of
-`OpenAIRealtimeModelNameValidationMixin`).
+"""An exported `OpenAIRealtimeConfig` imports whatever its `model_name` is: the name is
+free text, and old files carry names no list knows any more.
 """
 
 import pytest
-from rest_framework.exceptions import ValidationError
 
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.strategies.configs import OpenAIRealtimeConfigStrategy
-from tables.models import RealtimeModel
-from ai_models.models import Provider
-from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tables.import_export.constants import IMPORT_VERSION
+from tables.import_export.enums import EntityType
+from realtime.models import OpenAIRealtimeConfig
 
-DEAD_MODEL_NAME = "gpt-4o-realtime-preview-2024-12-17"
-VALID_MODEL_NAME = "gpt-realtime-1.5"
-
-# `openai_realtime_builtin_model` fixture is shared, defined in tests/fixtures.py
+RETIRED_MODEL_NAME = "gpt-4o-realtime-preview-2024-12-17"
 
 
 @pytest.mark.django_db
-def test_create_entity_with_registered_model_name_succeeds(
-    default_org, openai_realtime_builtin_model
-):
-    strategy = OpenAIRealtimeConfigStrategy()
-    instance = strategy.create_entity(
-        {"custom_name": "cfg", "model_name": VALID_MODEL_NAME},
-        IDMapper(),
-        org_id=default_org.id,
+def test_import_creates_a_config_whose_model_name_no_list_knows(import_service, default_org):
+    export_data = {
+        "main_entity": EntityType.OPENAI_REALTIME_CONFIG,
+        "version": IMPORT_VERSION,
+        EntityType.OPENAI_REALTIME_CONFIG: [
+            {"id": 7, "custom_name": "old voice", "model_name": RETIRED_MODEL_NAME}
+        ],
+    }
+
+    id_mapper, _ = import_service.import_data(export_data, EntityType.OPENAI_REALTIME_CONFIG)
+
+    [created_id] = id_mapper.get_created_ids(EntityType.OPENAI_REALTIME_CONFIG)
+    config = OpenAIRealtimeConfig.objects.get(id=created_id)
+    assert (config.org_id, config.custom_name, config.model_name) == (
+        default_org.id,
+        "old voice",
+        RETIRED_MODEL_NAME,
     )
-    assert instance.model_name == VALID_MODEL_NAME
-    assert instance.org_id == default_org.id
 
 
 @pytest.mark.django_db
-def test_create_entity_with_unregistered_model_name_is_rejected(
-    default_org, openai_realtime_builtin_model
-):
-    strategy = OpenAIRealtimeConfigStrategy()
-    with pytest.raises(ValidationError) as exc_info:
-        strategy.create_entity(
-            {"custom_name": "cfg", "model_name": DEAD_MODEL_NAME},
-            IDMapper(),
-            org_id=default_org.id,
-        )
-    assert "model_name" in exc_info.value.detail
+def test_import_keeps_a_transcription_model_a_voice_session_does_not_support(import_service):
+    # Older exports may hold any transcription model; the realtime payload drops it instead.
+    export_data = {
+        "main_entity": EntityType.OPENAI_REALTIME_CONFIG,
+        "version": IMPORT_VERSION,
+        EntityType.OPENAI_REALTIME_CONFIG: [
+            {
+                "id": 8,
+                "custom_name": "diarizing voice",
+                "model_name": "gpt-realtime",
+                "transcription_model_name": "gpt-4o-transcribe-diarize",
+            }
+        ],
+    }
 
+    id_mapper, _ = import_service.import_data(export_data, EntityType.OPENAI_REALTIME_CONFIG)
 
-@pytest.mark.django_db
-def test_create_entity_with_org_custom_model_name_succeeds(default_org, openai_provider):
-    RealtimeModel.objects.create(
-        name="org-custom-model", provider=openai_provider, is_custom=True, org=default_org
-    )
-    strategy = OpenAIRealtimeConfigStrategy()
-    instance = strategy.create_entity(
-        {"custom_name": "cfg", "model_name": "org-custom-model"},
-        IDMapper(),
-        org_id=default_org.id,
-    )
-    assert instance.model_name == "org-custom-model"
-
-
-@pytest.mark.django_db
-def test_create_entity_rejects_another_orgs_custom_model_name(default_org, openai_provider, beta):
-    RealtimeModel.objects.create(
-        name="foreign-org-custom-model", provider=openai_provider, is_custom=True, org=beta
-    )
-    strategy = OpenAIRealtimeConfigStrategy()
-    with pytest.raises(ValidationError):
-        strategy.create_entity(
-            {"custom_name": "cfg", "model_name": "foreign-org-custom-model"},
-            IDMapper(),
-            org_id=default_org.id,
-        )
-
-
-@pytest.mark.django_db
-def test_create_entity_without_provider_registered_is_rejected(default_org):
-    strategy = OpenAIRealtimeConfigStrategy()
-    with pytest.raises(ValidationError):
-        strategy.create_entity(
-            {"custom_name": "cfg", "model_name": VALID_MODEL_NAME},
-            IDMapper(),
-            org_id=default_org.id,
-        )
-    assert not Provider.objects.filter(name="openai").exists()
+    [created_id] = id_mapper.get_created_ids(EntityType.OPENAI_REALTIME_CONFIG)
+    config = OpenAIRealtimeConfig.objects.get(id=created_id)
+    assert config.transcription_model_name == "gpt-4o-transcribe-diarize"

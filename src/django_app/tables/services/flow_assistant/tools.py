@@ -626,7 +626,7 @@ def get_recent_sessions(
 _PRIMARY_CONTENT_FIELD_BY_MESSAGE_TYPE: dict[str, str] = {
     "start": "input",
     "finish": "output",
-    "error": "details",
+    "error": "error",
     "subgraph_start": "input",
     "subgraph_finish": "output",
     # Like subgraph_start; the outcome (started, child_session_id, error) stays in extras.
@@ -973,6 +973,10 @@ def _serialize_agent_definition(
     (_resolve_llm_config_summary) deliberately excludes the API key at the
     source, so there is nothing left in this shape to redact. An agent the owner
     cannot view is shown by its name alone.
+
+    `use_default_llm_config` is True for an agent that runs on its organization's
+    default agent model. Its `llm_config_summary` is then None: the default is
+    resolved when a run starts and may change before then, so no model is named.
     """
     if agent_definition is None:
         return None
@@ -984,6 +988,7 @@ def _serialize_agent_definition(
         "name": agent_definition.name,
         "description": agent_definition.description,
         "instructions": agent_definition.instructions,
+        "use_default_llm_config": agent_definition.use_default_llm_config,
         "llm_config_summary": _resolve_llm_config_summary(agent_definition.llm_config),
     }
 
@@ -998,7 +1003,7 @@ def _resolve_surfaces_tools_and_knowledge(
     build the actual tool pool for flow execution, sourced from
     node.surface_list + node.inline_surface only. This intentionally does
     NOT fall back to AgentDefinition default surfaces: flow execution never
-    consults those (they apply to chat/realtime places, not flow), so
+    consults those (they apply to chat and voice places, not flow), so
     including them would report tools the node cannot actually call.
 
     Deny-mode tool entries are excluded from the result, matching how the
@@ -1222,7 +1227,9 @@ TOOL_SPECS: list[ToolSpec] = [
             "includes `decision_rules` with the full branching logic; classification "
             "decision tables also include their prompt entries (`prompt_entries`). "
             "For agent and task nodes, the response includes `agent_definition` "
-            "(role/instructions/llm_config_summary of the assigned agent), `tools` "
+            "(name/instructions/llm_config_summary of the assigned agent; when its "
+            "`use_default_llm_config` is true, the agent runs on the organization's "
+            "default agent model and `llm_config_summary` is null), `tools` "
             "(python/mcp tools the node can actually call at runtime, resolved with "
             "the same allow/deny precedence flow execution uses — denied tools are "
             "omitted), and `knowledge_sources` (attached knowledge collections — "

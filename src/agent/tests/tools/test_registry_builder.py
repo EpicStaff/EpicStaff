@@ -442,6 +442,43 @@ async def test_collection_description_reaches_the_llm_without_control_chars(entr
     assert _knowledge_tool_description(entries, description) == base_description + expected_appended
 
 
+def _knowledge_tool_spec(entries: list[SearchConfigEntry], name: str):
+    registry = (
+        ToolRegistryBuilder(_fake_sandbox(), knowledge_client=_fake_knowledge_client())
+        .add_knowledge_tools(_collection_spec(name=name, entries=entries))
+        .build()
+    )
+    (spec,) = registry.tool_specs()
+    return spec
+
+
+@pytest.mark.parametrize(
+    ("entries", "expected_tool_name"),
+    [
+        ([_naive_entry()], "search___Acme_Docs___0m_v2_naive"),
+        ([_graph_basic_entry(rag_id=2)], "search___Acme_Docs___0m_v2_graph"),
+    ],
+    ids=["naive", "graph"],
+)
+async def test_collection_name_reaches_the_llm_without_control_chars(entries, expected_tool_name):
+    # Newlines and tabs become spaces, other control characters are dropped, ends are trimmed.
+    dirty_spec = _knowledge_tool_spec(entries, " \tAcme\nDocs\x00\x1b[0m\rv2\x7f\n")
+
+    assert dirty_spec.description == _knowledge_tool_spec(entries, "Acme Docs[0mv2").description
+    # The tool name keeps its own sanitizing; cleaning the description does not touch it.
+    assert dirty_spec.name == expected_tool_name
+
+
+@pytest.mark.parametrize("entries", [[_naive_entry()], [_graph_basic_entry(rag_id=2)]], ids=["naive", "graph"])
+@pytest.mark.parametrize(
+    "name",
+    ["Wissensbasis Ärzte 知识库", "Q&A (2024) - \"FAQ\" l'équipe, v1.2!", "Team docs 📚"],
+    ids=["unicode-letters", "punctuation-and-quotes", "emoji"],
+)
+async def test_a_legitimate_collection_name_reaches_the_llm_unchanged(entries, name):
+    assert f"over '{name}'." in _knowledge_tool_spec(entries, name).description
+
+
 # ---------------------------------------------------------------------------
 # add_knowledge_tools: extra headers reach the search target
 # ---------------------------------------------------------------------------
@@ -496,6 +533,7 @@ async def test_knowledge_tools_naive_target_forwards_the_embedder_secrets_sealed
     assert targets[0].llm_connection is None
     assert targets[0].embedder_parameters == {"dimensions": 256}
     assert targets[0].llm_parameters is None
+    assert targets[0].embedder_main_secret_argument == "api_key"
 
 
 async def test_knowledge_tools_graph_target_forwards_the_secrets_sealed_and_connections():
@@ -507,6 +545,7 @@ async def test_knowledge_tools_graph_target_forwards_the_secrets_sealed_and_conn
             extra_headers={"X-Emb": _EMBEDDER_HEADER},
             connection={"api_base": "http://emb-gateway/v1"},
             parameters={"dimensions": 256},
+            main_secret_argument="oci_key",
         ),
     )
     llm = LLMData(
@@ -517,6 +556,7 @@ async def test_knowledge_tools_graph_target_forwards_the_secrets_sealed_and_conn
             extra_headers={"X-Llm": _LLM_HEADER},
             connection={"aws_region_name": "eu-west-1"},
             parameters={"temperature": 0.1},
+            main_secret_argument="oci_key",
         ),
     )
     entry = SearchConfigEntry(
@@ -542,3 +582,5 @@ async def test_knowledge_tools_graph_target_forwards_the_secrets_sealed_and_conn
     assert targets[0].llm_connection == {"aws_region_name": "eu-west-1"}
     assert targets[0].embedder_parameters == {"dimensions": 256}
     assert targets[0].llm_parameters == {"temperature": 0.1}
+    assert targets[0].embedder_main_secret_argument == "oci_key"
+    assert targets[0].llm_main_secret_argument == "oci_key"

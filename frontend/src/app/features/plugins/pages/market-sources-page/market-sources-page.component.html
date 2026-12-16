@@ -1,0 +1,381 @@
+<div class="toolbar">
+    <span class="count-label">{{ countLabel() }}</span>
+    <div class="toolbar-actions">
+        <app-button
+            type="primary"
+            leftIcon="plus"
+            (click)="addSource()"
+        >
+            Add source
+        </app-button>
+    </div>
+</div>
+
+@if (loadError(); as message) {
+    <div
+        class="sources__error text-body"
+        role="alert"
+    >
+        <span>{{ message }}</span>
+        <app-button
+            type="outline-primary"
+            mod="small"
+            (click)="load()"
+        >
+            Retry
+        </app-button>
+    </div>
+}
+
+@if (proposals().length > 0) {
+    <div class="sources__proposals">
+        @for (proposal of proposals(); track proposal.id) {
+            <app-market-key-proposal-banner
+                [source]="proposal.source"
+                [key]="proposal.key"
+                (review)="reviewProposal(proposal.source, proposal.key)"
+            />
+        }
+    </div>
+}
+
+<app-table
+    [columns]="columns"
+    [data]="rows()"
+    rowId="id"
+>
+    <ng-template
+        appTableCell="market"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__stack">
+                <span
+                    class="sources__text sources__text--strong sources__name"
+                    appTooltipOnOverflow
+                    [matTooltip]="entry.name"
+                >
+                    {{ entry.name }}
+                </span>
+                <code
+                    class="sources__text sources__text--muted sources__url"
+                    appTooltipOnOverflow
+                    [matTooltip]="entry.url"
+                    >{{ entry.url }}</code
+                >
+                @for (key of entry.pinnedKeys; track key.keyId) {
+                    <div class="sources__key">
+                        <span class="sources__text sources__text--muted sources__key-label">Trusted key</span>
+                        <code
+                            class="sources__text sources__text--muted sources__key-fingerprint"
+                            appTooltipOnOverflow
+                            [matTooltip]="key.fingerprint"
+                            >{{ key.fingerprint }}</code
+                        >
+                        @if (key.retiring) {
+                            <app-plugin-badge
+                                class="sources__key-retiring"
+                                label="Retiring"
+                                tone="warning"
+                            />
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="access"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__stack">
+                @if (entry.isPrivate) {
+                    <app-plugin-badge
+                        class="sources__private"
+                        label="Private"
+                    />
+                }
+                @if (entry.readToken; as token) {
+                    <span class="sources__token text-body-small">
+                        Read token set · ends with …{{ token.tail }} · {{ token.setAt | date: 'mediumDate' }}
+                    </span>
+                } @else {
+                    <span
+                        class="sources__token text-body-small"
+                        [class.sources__token--missing]="entry.isPrivate"
+                        >No read token</span
+                    >
+                }
+                <div class="sources__token-actions">
+                    <app-button
+                        type="outline-primary"
+                        mod="small"
+                        [ariaLabel]="tokenActionAriaLabel(entry)"
+                        [disabled]="isBusy(entry)"
+                        (click)="editReadToken(entry)"
+                    >
+                        {{ tokenActionLabel(entry) }}
+                    </app-button>
+                    @if (entry.readToken) {
+                        <app-button
+                            type="outline-danger"
+                            mod="small"
+                            [ariaLabel]="removeTokenLabel(entry)"
+                            [disabled]="isBusy(entry)"
+                            (click)="removeReadToken(entry)"
+                        >
+                            Remove token
+                        </app-button>
+                    }
+                </div>
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="network"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__stack sources__network">
+                @if (entry.isInternalNetwork) {
+                    <app-plugin-badge
+                        class="sources__internal-network"
+                        label="Internal network"
+                    />
+                    @if (entry.caCertificates.length > 0) {
+                        <app-market-ca-certificate-list
+                            class="sources__certificates"
+                            [certificates]="entry.caCertificates"
+                            [now]="now()"
+                        />
+                    } @else {
+                        <span class="sources__network-note text-body-small">No CA certificates of its own</span>
+                    }
+                } @else {
+                    <span class="sources__network-note text-body-small">Public internet</span>
+                }
+                <div class="sources__network-actions">
+                    @if (entry.isInternalNetwork) {
+                        <app-button
+                            type="outline-primary"
+                            mod="small"
+                            [ariaLabel]="entry.networkActions.certificatesAriaLabel"
+                            [disabled]="isBusy(entry)"
+                            (click)="editCaCertificates(entry)"
+                        >
+                            {{ entry.networkActions.certificatesLabel }}
+                        </app-button>
+                        @if (entry.caCertificates.length > 0) {
+                            <app-button
+                                type="outline-danger"
+                                mod="small"
+                                [ariaLabel]="entry.networkActions.removeCertificatesAriaLabel"
+                                [disabled]="isBusy(entry)"
+                                (click)="removeCaCertificates(entry)"
+                            >
+                                Remove certificates
+                            </app-button>
+                        }
+                        <app-button
+                            type="outline-danger"
+                            mod="small"
+                            [ariaLabel]="entry.networkActions.unmarkAriaLabel"
+                            [disabled]="isBusy(entry)"
+                            (click)="unmarkInternalNetwork(entry)"
+                        >
+                            Unmark internal
+                        </app-button>
+                    } @else {
+                        <app-button
+                            type="outline-primary"
+                            mod="small"
+                            [ariaLabel]="entry.networkActions.markAriaLabel"
+                            [disabled]="isBusy(entry)"
+                            (click)="markInternalNetwork(entry)"
+                        >
+                            Mark internal
+                        </app-button>
+                    }
+                </div>
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="status"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__stack">
+                <!-- Says how a sync ended, scheduled ones included, as the row changes. -->
+                <div
+                    class="sources__live"
+                    aria-live="polite"
+                >
+                    <div class="sources__badges">
+                        <app-plugin-badge
+                            class="sources__status"
+                            [label]="entry.statusLabel"
+                            [tone]="entry.statusTone"
+                        />
+                        @if (entry.activityLabel; as activity) {
+                            <app-plugin-badge
+                                class="sources__activity"
+                                [label]="activity"
+                            />
+                        }
+                        @if (entry.staleSince) {
+                            <app-plugin-badge
+                                class="sources__stale-badge"
+                                label="Stale"
+                                tone="warning"
+                            />
+                        }
+                    </div>
+                    @if (entry.failure; as failure) {
+                        <span class="sources__failure text-body-small">{{ failure }}</span>
+                    }
+                </div>
+                @if (entry.failureAction) {
+                    <app-button
+                        class="sources__fix"
+                        type="outline-primary"
+                        mod="small"
+                        [ariaLabel]="failureActionAriaLabel(entry)"
+                        [disabled]="isBusy(entry)"
+                        (click)="fixFailure(entry)"
+                    >
+                        {{ failureActionLabel(entry) }}
+                    </app-button>
+                }
+                @if (entry.staleSince; as staleSince) {
+                    <span class="sources__stale text-body-small">
+                        The market's listing expired on {{ staleSince | date: 'medium' }}. Plugins stay listed; installs
+                        and updates are refused until a sync brings a current listing.
+                    </span>
+                }
+                @if (entry.skippedEntryCount > 0) {
+                    <app-market-skipped-entries
+                        [totalCount]="entry.skippedEntryCount"
+                        [entries]="entry.skippedEntries"
+                    />
+                }
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="lastSync"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__stack">
+                @if (entry.lastAttemptAt) {
+                    <span
+                        class="sources__text"
+                        tabindex="0"
+                        [matTooltip]="(entry.lastAttemptAt | date: 'medium') ?? ''"
+                        matTooltipPosition="above"
+                    >
+                        {{ entry.lastAttempt }}
+                    </span>
+                } @else {
+                    <span class="sources__text sources__text--muted">Never</span>
+                }
+                @if (entry.lastSuccess) {
+                    <span class="sources__text sources__text--muted sources__last-success">{{
+                        entry.lastSuccess
+                    }}</span>
+                }
+                @if (entry.nextSync; as nextSync) {
+                    <span
+                        class="sources__text sources__text--muted sources__next-sync"
+                        [class.sources__next-sync--overdue]="entry.isOverdue"
+                        [attr.tabindex]="entry.isOverdue ? 0 : null"
+                        [matTooltip]="overdueTooltip"
+                        [matTooltipDisabled]="!entry.isOverdue"
+                        matTooltipPosition="above"
+                        >{{ nextSync }}</span
+                    >
+                }
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="listings"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <span class="sources__text sources__listings">{{ entry.listingCount }}</span>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="updates"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__updates">
+                <span
+                    class="visually-hidden"
+                    [id]="updatesLabelId(entry)"
+                    >Updates of {{ entry.name }}</span
+                >
+                <app-select
+                    mod="small"
+                    [items]="updatePolicyItems"
+                    [selectedValue]="shownPolicy(entry)"
+                    [ariaLabelledby]="updatesLabelId(entry)"
+                    [locked]="isBusy(entry)"
+                    (changed)="changeUpdatePolicy(entry, $event)"
+                />
+                <div class="sources__beta">
+                    <app-toggle-switch
+                        [ariaLabel]="includeBetaLabel(entry)"
+                        [checked]="shownIncludeBeta(entry)"
+                        [disabled]="isBusy(entry)"
+                        (checkedChange)="changeIncludeBeta(entry, $event)"
+                    />
+                    <span class="sources__beta-label text-body-small">Offer beta versions</span>
+                </div>
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="actions"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__actions">
+                <app-button
+                    type="outline-primary"
+                    mod="small"
+                    [ariaLabel]="syncLabel(entry)"
+                    [tooltip]="syncTooltip(entry)"
+                    [ariaDisabled]="!canSync(entry)"
+                    (click)="syncSource(entry)"
+                >
+                    Sync now
+                </app-button>
+                <app-button
+                    type="outline-danger"
+                    mod="small"
+                    [ariaLabel]="removeLabel(entry)"
+                    [disabled]="isBusy(entry)"
+                    (click)="removeSource(entry)"
+                >
+                    Remove
+                </app-button>
+            </div>
+        }
+    </ng-template>
+
+    <div tableEmpty>
+        @if (isLoading()) {
+            <app-loading-spinner size="sm" />
+        } @else if (!loadError()) {
+            <h4 class="sources__empty-title">No market sources yet</h4>
+            <p class="sources__empty-subtitle text-body">
+                Add a market by its address to list its plugins in the Store.
+            </p>
+        }
+    </div>
+</app-table>

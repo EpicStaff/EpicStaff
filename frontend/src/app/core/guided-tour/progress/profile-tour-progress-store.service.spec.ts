@@ -77,9 +77,15 @@ describe('ProfileTourProgressStore', () => {
         store.markCompleted('release-notes').subscribe({ error: failed });
         backend.expectOne({ method: 'POST', url: '/api/profile/tours/release-notes/complete/' }).flush(
             {
-                status_code: 400,
-                code: 'tour_limit_exceeded',
-                message: 'Maximum number of completed tours reached (50).',
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'tour_limit_exceeded',
+                        detail: 'Maximum number of completed tours reached (50).',
+                        attr: null,
+                        context: null,
+                    },
+                ],
             },
             { status: 400, statusText: 'Bad Request' }
         );

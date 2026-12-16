@@ -116,12 +116,11 @@ Per-agent configuration with resource references.
 | `name` | `str` | |
 | `instructions` | `str` | |
 | `llm` | `LLMData` | Provider + model config. |
-| `fcm_llm` | `LLMData \| None` | Currently unused by the loop. |
+| `fallback_llm` | `LLMData \| None` | Used when `llm` fails with a fallback-eligible error; `None` → no fallback. |
 | `max_iter` | `int \| None` | `None` → `AGENT_DEFAULT_MAX_ITER` env default. |
 | `schema_max_retries` | `int \| None` | Enforcer tries = `range(n + 1)`; `None` → env default. |
 | `max_rpm` | `int \| None` | Forwarded to `LiteLLMClient` as `runtime_config["max_rpm"]`. |
 | `max_execution_time` | `float \| None` | Wall-clock seconds; enforced via `asyncio.wait_for` in `DefaultAgentLoop.run`. |
-| `cache` | `bool \| None` | |
 | `max_retry_limit` | `int \| None` | Max LLM call retry attempts; `None` → client default. |
 | `default_temperature` | `float \| None` | |
 | `max_tool_calls` | `int \| None` | Max tool calls executed **per iteration**; `None` → unlimited. |
@@ -144,9 +143,10 @@ Per-agent configuration with resource references.
 | `S3FileSpec` | `id: int`, `path: str`, `metadata: dict`. |
 | `ToolResult` | `tool_call_id: str`, `content: str`, `is_error: bool = False`. |
 | `TokenUsage` | `prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_prompt_tokens` (subset of `prompt_tokens`, informational only), `total_cost_usd` (display-only, best-effort). |
-| `LoopResult` | `final_text: str \| None`, `tool_invocations: int`, `iterations: int`, `stop_reason: str`, `token_usage: TokenUsage`, `error: str \| None`, `tasks: list[TaskRunSummary] \| None` (populated only for `LIST_OF_TASKS`). |
 | `TaskRunSummary` | `name`, `order`, `final_text: str \| None`, `token_usage`, `iterations`, `tool_invocations`, `stop_reason: str \| None`. |
 | `ContextAttachment` | `role: Literal["system", "user"]`, `content: str`, `source: str` — a message injected before the first LLM call. |
+
+`LoopResult` is internal to the agent service (`app/loop/result.py`), not a shared model: `final_text`, `tool_invocations`, `iterations`, `stop_reason`, `token_usage`, `tasks`, `structured_output`, and `failure: LoopTimedOut | LoopCallFailed | None`, set exactly when `stop_reason` is `llm_error` or `timeout`. A failure records what happened (the timeout's limit, or the LLM failure's kind and model), not text: the `{code, detail}` crew shows is worded only in `app/emitters/failure_details.py`. `tasks` is populated only for `LIST_OF_TASKS`.
 
 ## 4. Runner Modes
 
@@ -283,6 +283,29 @@ wrapped in `retry.aretry(...)`. Usage/cost normalization happens per chunk:
 `cached_prompt_tokens` (OpenAI `prompt_tokens_details.cached_tokens`,
 Anthropic `cache_read_input_tokens` fallback); `_usage_cost_usd` calls
 `litellm.cost_per_token` best-effort, swallowing any exception to `0.0`.
+
+**Prompt caching.** Prompt caching is a setting of the LLM config, not of the
+agent: the registry setting `cache_control` (**Prompt caching** under **Advanced**
+in the model config dialog), offered only for models whose litellm parameter list
+names it (Claude on Anthropic, Vertex AI, Azure AI, Bedrock and Bedrock Mantle).
+Django's `llm_config_parameters` sends a stored `true` as
+`cache_control: {"type": "ephemeral"}` in the config's `parameters`, and the agent
+loop passes it to litellm with the other generation settings. The agent adds no
+cache markers of its own. Anthropic then places one cache point on the last
+cacheable block of each request (automatic caching), so each step of a tool loop
+reuses the conversation of the step before, and a repeated identical request
+reuses all of it. The primary and the fallback config each follow their own
+setting.
+
+Anthropic caches nothing below a minimum prefix length, which depends on the
+model, and says nothing when it skips. A cache entry lives five minutes from its
+last use. A cache write costs 25% more than plain input; a cache read costs a
+small fraction of the input price (a tenth on most Claude models, less on some
+newer ones).
+
+Claude on Bedrock is called through litellm's Invoke route
+(`bedrock/invoke/<model>`, built by `litellm_call_model`), because only Invoke
+takes `cache_control`; other Bedrock models keep the Converse route.
 
 `router_pool.py` ([`src/agent/app/llm/router_pool.py`](../../src/agent/app/llm/router_pool.py)):
 `RouterPool` is a process-singleton (`get_router_pool()`) keyed by a

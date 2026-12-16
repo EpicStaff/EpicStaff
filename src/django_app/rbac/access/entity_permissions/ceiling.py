@@ -348,7 +348,7 @@ def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
         _DenialWording(named, hidden_count, more_count).text(),
     ]
     error = PermissionEscalationError(detail=" ".join(filter(None, sentences)))
-    error.extra_response_data = _denial_body(named, hidden_count, more_count)
+    error.context = _denial_body(named, hidden_count, more_count)
     return error
 
 
@@ -390,8 +390,8 @@ class EntityPermissionCeiling:
         Raises:
             PermissionEscalationError: An action is added that the actor does not
                 hold: among the Default Actions, on an item, or on the items other
-                roles create later. Items the actor can view are named
-                (`denied_entities`), the others only counted (`hidden_denied_count`).
+                roles create later. Its `context` names the items the actor can view
+                (`denied_entities`) and only counts the others (`hidden_denied_count`).
             ValueError: `role` belongs to another organization.
         """
         if actor.is_superadmin:

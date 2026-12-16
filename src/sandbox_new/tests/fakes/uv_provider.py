@@ -15,7 +15,7 @@ holding neither ``pyproject.toml`` nor ``setup.py`` "does not appear to be a Pyt
 from pathlib import Path
 
 from manager.application.ports import AbstractUVProvider
-from manager.domain.errors import UVBuildError
+from manager.application.ports.errors import EnvironmentBuildError
 from manager.domain.types import LibraryString
 
 __all__ = ["FakeUVProvider"]
@@ -36,6 +36,10 @@ class FakeUVProvider(AbstractUVProvider):
         self.fail_install_local: Exception | None = None
         self.fail_build_wheel: Exception | None = None
         self.resolved_versions: dict[str, str] = {}
+        self.resolve_calls: list[tuple[Path, tuple[LibraryString, ...]]] = []
+        self.resolve_wheelhouse_contents: list[list[str]] = []
+        self.resolve_result: dict[str, str] = {}
+        self.fail_resolve: Exception | None = None
         self.built_wheel_name = "fake_library-1.0.0-py3-none-any.whl"
 
     async def init_venv(self, venv_path: Path) -> None:
@@ -67,6 +71,21 @@ class FakeUVProvider(AbstractUVProvider):
     def read_resolved_versions(self, venv_path: Path) -> dict[str, str]:
         return dict(self.resolved_versions)
 
+    async def resolve(
+        self,
+        venv_path: Path,
+        *libs: LibraryString,
+        wheelhouse: Path | None = None,
+    ) -> dict[str, str]:
+        self.resolve_calls.append((venv_path, libs))
+        # Read now for the same reason as in `apply`: the wheelhouse is temporary.
+        self.resolve_wheelhouse_contents.append(
+            sorted(path.name for path in wheelhouse.iterdir()) if wheelhouse else []
+        )
+        if self.fail_resolve is not None:
+            raise self.fail_resolve
+        return dict(self.resolve_result)
+
     async def install_local(self, venv_path: Path, *packages: str, wheelhouse: Path) -> None:
         self.install_local_calls.append((venv_path, packages))
         self.install_local_wheelhouses.append(wheelhouse)
@@ -78,7 +97,7 @@ class FakeUVProvider(AbstractUVProvider):
         if self.fail_build_wheel is not None:
             raise self.fail_build_wheel
         if not (source_dir / "pyproject.toml").is_file() and not (source_dir / "setup.py").is_file():
-            raise UVBuildError(
+            raise EnvironmentBuildError(
                 f"`{source_dir}` does not appear to be a Python project, as neither "
                 "`pyproject.toml` nor `setup.py` are present in the directory"
             )

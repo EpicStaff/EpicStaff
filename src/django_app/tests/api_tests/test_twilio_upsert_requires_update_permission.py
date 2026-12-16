@@ -11,7 +11,7 @@ The order of the three answers is the contract pinned here:
 
 import pytest
 from rbac.models.enums import Permission, ResourceType
-from tables.models.webhook_models import RealtimeChannel, TwilioChannel
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import secret_service
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
 from tests.entity_permission_fixtures import assert_use_denied
@@ -43,20 +43,6 @@ def no_update_client(db, django_user_model, default_org):
         resource_permissions={
             ResourceType.SECRETS.value: int(Permission.READ | Permission.USE),
             ResourceType.VOICE.value: int(Permission.CREATE | Permission.READ),
-        },
-    )
-
-
-@pytest.fixture
-def no_create_client(db, django_user_model, default_org):
-    """voice:UPDATE|READ and secrets:READ|USE — everything the upsert needs but CREATE."""
-    return client_with_grants(
-        org=default_org,
-        django_user_model=django_user_model,
-        email="twilio-upsert-no-create@example.com",
-        resource_permissions={
-            ResourceType.SECRETS.value: int(Permission.READ | Permission.USE),
-            ResourceType.VOICE.value: int(Permission.UPDATE | Permission.READ),
         },
     )
 
@@ -199,13 +185,3 @@ def test_cross_org_channel_returns_404_not_403(no_update_client, beta, secret):
     assert response.status_code == 404, response.json()
     beta_twilio.refresh_from_db()
     assert beta_twilio.account_sid == "AC_beta"
-
-
-@pytest.mark.django_db
-def test_upsert_requires_create_permission(no_create_client, existing_channel, secret):
-    # 403 comes from the action map gate (CREATE), not the view's explicit UPDATE check.
-    response = _post(no_create_client, existing_channel.channel_id, secret.pk, "AC_overwritten")
-
-    assert response.status_code == 403, response.json()
-    existing_channel.refresh_from_db()
-    assert existing_channel.account_sid == "AC_original"

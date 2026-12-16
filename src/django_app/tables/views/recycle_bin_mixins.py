@@ -33,9 +33,8 @@ from tables.services.recycle_bin.bulk_service import (
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.presentation import BinPresentation, bin_presentations
 from tables.services.recycle_bin.purge_service import PurgeService
-from tables.services.recycle_bin.registry import BinResource, bin_resources
-from tables.services.recycle_bin.restore_service import RestoreService
-from tables.services.recycle_bin.sources import RecycleBinSource
+from tables.services.recycle_bin.registry import BinResource, bin_resource_for, bin_resources
+from tables.services.recycle_bin.restore_service import RestoreResult, RestoreService
 from tables.swagger_schemas.recycle_bin_schemas import (
     RECYCLE_BIN_CONTENTS_GET,
     RECYCLE_BIN_LIST_GET,
@@ -71,7 +70,18 @@ class RecycleBinPagination(DefaultLimitOffsetPagination):
     max_limit = 100
 
 
-class RecycleBinActionsMixin:
+class RecycleBinDestroyMixin:
+    """`perform_destroy` bins the row and records the request user as who deleted it.
+
+    RecycleBinActionsMixin includes it. Use it on its own on a viewset whose bin actions
+    live on another viewset (flow versions: FlowVersionRecycleBinViewSet).
+    """
+
+    def perform_destroy(self, instance):
+        move_to_recycle_bin(instance, self.request.user)
+
+
+class RecycleBinActionsMixin(RecycleBinDestroyMixin):
     """Add the bin actions to a viewset: `recycle-bin/` (list), `<pk>/recycle-bin-contents/`
     ("Show all"), `<pk>/restore/`, `<pk>/purge/`, and the bulk `recycle-bin/restore/` and
     `recycle-bin/purge/`.
@@ -90,23 +100,22 @@ class RecycleBinActionsMixin:
     back or live also needs flows:USE, and one that brings Python code declaring a
     secret back or live (a flow's nodes, a tool, the nodes a webhook trigger
     reconnects) also needs secrets:USE: a single restore is a 403, a bulk one reports
-    the item as failed. The flows:USE check runs first.
+    the item as failed. The flows:USE check runs first. A flow version restored while
+    its flow is in the bin comes back in a new flow, named in the result's `created_flow`
+    (RestoreService, `restore_without_owner`).
 
     `perform_destroy` bins the row and records the request user as who deleted it.
     A viewset that overrides it, or deletes outside it (a bulk delete), calls
     move_to_recycle_bin itself.
     """
 
-    recycle_bin_resource_key: RecycleBinSource
+    recycle_bin_resource_key: str
 
     def get_permissions(self):
         permissions = super().get_permissions()
         if self.action in PURGE_ACTIONS:
             return purge_permissions(permissions)
         return permissions
-
-    def perform_destroy(self, instance):
-        move_to_recycle_bin(instance, self.request.user)
 
     def _bin_resource(self) -> BinResource:
         return bin_resources()[self.recycle_bin_resource_key]
@@ -182,18 +191,9 @@ class RecycleBinActionsMixin:
             root = self._get_binned_or_404(pk)
             self._assert_may_restore([root])
             _assert_user_may_restore(self._bin_resource(), request.user, org_id, root)
-            result = RestoreService.restore(root)
-        resource = self._bin_resource()
-        restored = result.object
+            result = RestoreService.restore(root, user=request.user)
         return Response(
-            RestoreResultSerializer(
-                {
-                    "id": restored.pk,
-                    "name": getattr(restored, resource.name_field),
-                    "renamed_from": result.renamed_from,
-                    "links_restored": resource.keeps_references,
-                }
-            ).data
+            RestoreResultSerializer(_restore_result_data(self._bin_resource(), result)).data
         )
 
     @extend_schema(request=None, responses={204: None})
@@ -227,13 +227,7 @@ class RecycleBinActionsMixin:
             RecycleBinBulkRestoreResponseSerializer(
                 {
                     "restored": [
-                        {
-                            "id": restored.object.pk,
-                            "name": getattr(restored.object, resource.name_field),
-                            "renamed_from": restored.renamed_from,
-                            "links_restored": resource.keeps_references,
-                        }
-                        for restored in result.restored
+                        _restore_result_data(resource, restored) for restored in result.restored
                     ],
                     "failed": result.failed,
                 }
@@ -264,6 +258,25 @@ class RecycleBinActionsMixin:
         serializer = RecycleBinBulkRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return None if serializer.validated_data["all"] else serializer.validated_data["ids"]
+
+
+def _restore_result_data(resource: BinResource, result: RestoreResult) -> dict:
+    """One restored item, shaped for RestoreResultSerializer."""
+    created_owner = result.created_owner
+    return {
+        "id": result.object.pk,
+        "name": getattr(result.object, resource.name_field),
+        "renamed_from": result.renamed_from,
+        "links_restored": resource.keeps_references,
+        "created_flow": (
+            None
+            if created_owner is None
+            else {
+                "id": created_owner.pk,
+                "name": getattr(created_owner, bin_resource_for(type(created_owner)).name_field),
+            }
+        ),
+    }
 
 
 def purge_permissions(view_permissions: list) -> list:

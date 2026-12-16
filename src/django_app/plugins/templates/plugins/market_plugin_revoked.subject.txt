@@ -1,0 +1,1 @@
+{% autoescape off %}EpicStaff: the plugin market {{ market }} revoked {% if notices|length == 1 %}{{ notices.0.name }} {{ notices.0.version }}{% else %}{{ notices|length }} installed plugins{% endif %}{% endautoescape %}

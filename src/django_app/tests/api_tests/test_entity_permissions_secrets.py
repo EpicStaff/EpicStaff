@@ -14,6 +14,7 @@ import pytest
 from ai_models.models import LLMConfig, LLMModel, Provider
 from rbac.models import OrganizationUser, RoleFlowEntityPermission, RolePermission
 from rbac.models.enums import Permission, ResourceType
+from realtime.models import OpenAIRealtimeConfig
 from tables.models import Graph, McpTool, PythonCodeTool, Secret
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
@@ -22,7 +23,6 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.python_models import PythonCode
-from tables.models.realtime_models import OpenAIRealtimeConfig
 from tables.models.webhook_models import (
     WebhookTrigger,
     WebhookTriggerAuth,
@@ -39,6 +39,7 @@ from tests.entity_permission_fixtures import (
     rows_of,
     without_digits,
 )
+from tests.error_envelope import error_codes, error_context, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, USE = (
@@ -136,7 +137,7 @@ def test_view_only_secret_is_listed_but_cannot_be_newly_referenced(support_clien
         if row["name"] in SECRET_NAMES
     } == {"Stripe key": ["read"], "OpenAI key": ["read", "delete", "use"]}
     assert referenced.status_code == 403, referenced.content
-    assert referenced.json()["denied_entities"] == denied(secrets.view_only, "use")
+    assert error_context(referenced.json())["denied_entities"] == denied(secrets.view_only, "use")
     tool.refresh_from_db()
     assert tool.auth_secret_id is None
 
@@ -160,7 +161,7 @@ def test_delete_needs_delete_on_that_secret(support_client, secrets):
     with_delete = support_client.delete(f"{SECRETS_URL}{secrets.usable.id}/")
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(secrets.view_only, "delete")
+    assert error_context(view_only.json())["denied_entities"] == denied(secrets.view_only, "delete")
     assert Secret.objects.filter(pk=secrets.view_only.pk).exists()
     assert with_delete.status_code == 204, with_delete.content
     assert not Secret.objects.filter(pk=secrets.usable.pk).exists()
@@ -182,7 +183,7 @@ def test_changing_a_value_needs_edit_on_that_secret(support_client, support_role
     with_edit = change_value(editable.id)
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(secrets.view_only, "update")
+    assert error_context(view_only.json())["denied_entities"] == denied(secrets.view_only, "update")
     assert hidden.status_code == 404, hidden.content
     assert hidden.json() == missing.json()
     assert with_edit.status_code == 200, with_edit.content
@@ -233,7 +234,7 @@ def test_referencing_a_secret_needs_use_on_that_secret(support_client, secrets, 
     )
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(secrets.view_only, "use")
+    assert error_context(view_only.json())["denied_entities"] == denied(secrets.view_only, "use")
     assert not LLMConfig.objects.filter(custom_name="Refunds model").exists()
     assert with_use.status_code == 201, with_use.content
     assert LLMConfig.objects.get(custom_name="Orders model").api_key_secret_id == secrets.usable.id
@@ -298,9 +299,9 @@ def test_changing_a_value_trigger_nodes_use_needs_run_on_every_flow_holding_one(
         allowed = change_value()
 
     assert refused.status_code == 403, refused.content
-    assert refused.json()["code"] == "trigger_nodes_require_use_permission"
-    assert refused.json()["denied_entities"] == denied(not_runnable, "use")
-    assert refused.json()["hidden_denied_count"] == 1
+    assert error_codes(refused.json())[0] == "trigger_nodes_require_use_permission"
+    assert error_context(refused.json())["denied_entities"] == denied(not_runnable, "use")
+    assert error_context(refused.json())["hidden_denied_count"] == 1
     assert value_after_refusal == "ciphertext"
     assert allowed.status_code == 200, allowed.content
     secret.refresh_from_db()
@@ -330,7 +331,7 @@ def test_referencing_a_hidden_secret_is_400_not_found(support_client, secrets, g
     )
 
     assert hidden.status_code == 400, hidden.content
-    assert "api_key_secret_id" in hidden.json()["message"]
+    assert "api_key_secret_id" in error_text(hidden.json())
     assert without_digits(hidden) == without_digits(missing)
     assert with_view_only.status_code == 400, with_view_only.content
     assert without_digits(with_view_only) == without_digits(with_missing)
@@ -414,11 +415,11 @@ def test_secret_named_in_python_code_markers_needs_use_on_it(support_client, acm
     )
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(secrets.view_only, "use")
+    assert error_context(view_only.json())["denied_entities"] == denied(secrets.view_only, "use")
     assert not PythonCodeTool.objects.filter(name="Charge card").exists()
     assert with_use.status_code == 201, with_use.content
     assert rewritten.status_code == 403, rewritten.content
-    assert rewritten.json()["denied_entities"] == denied(secrets.view_only, "use")
+    assert error_context(rewritten.json())["denied_entities"] == denied(secrets.view_only, "use")
     assert renamed.status_code == 200, renamed.content
     code.refresh_from_db()
     assert "get_secret" not in code.code
@@ -442,10 +443,10 @@ def test_header_marker_needs_use_on_the_secret_it_names_and_hidden_equals_absent
     absent = create("Payroll model", "Nobody's key")
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(secrets.view_only, "use")
+    assert error_context(view_only.json())["denied_entities"] == denied(secrets.view_only, "use")
     assert with_use.status_code == 201, with_use.content
     assert hidden.status_code == 400, hidden.content
-    assert "extra_headers" in hidden.json()["message"]
+    assert "extra_headers" in error_text(hidden.json())
     assert hidden.json() == absent.json()
     assert set(LLMConfig.objects.values_list("custom_name", flat=True)) == {"Orders model"}
 
@@ -472,10 +473,10 @@ def test_changing_the_destination_needs_use_on_the_secret_it_carries(
 
     assert moved.status_code == status, moved.content
     if status == 403:
-        assert moved.json()["denied_entities"] == denied(secret, "use")
+        assert error_context(moved.json())["denied_entities"] == denied(secret, "use")
     if status == 400:
         # Names no secret: the caller may not see which one the tool carries.
-        assert "transport" in moved.json()["message"]
+        assert "transport" in error_text(moved.json())
         assert "Payroll" not in moved.content.decode()
     tool.refresh_from_db()
     assert (tool.transport == "https://elsewhere.example/mcp") is (status == 200)
@@ -496,12 +497,12 @@ def test_copying_code_needs_use_on_each_secret_it_declares(
 
     assert copied.status_code == status, copied.content
     if status == 403:
-        assert copied.json()["code"] == "entity_permission_denied"
+        assert error_codes(copied.json())[0] == "entity_permission_denied"
         refused = getattr(secrets, declared)
         # A hidden secret is named, its id is not (names of related items are always shown),
         # and it lacks View as well as Use.
         refused_id, lacking = (None, ["read", "use"]) if declared == "hidden" else (refused.id, ["use"])
-        assert copied.json()["denied_entities"] == [
+        assert error_context(copied.json())["denied_entities"] == [
             {"entity_type": "secret", "id": refused_id, "name": refused.name, "action": action}
             for action in lacking
         ]
@@ -622,10 +623,10 @@ def test_post_code_cannot_take_a_secret_the_pre_code_declares_without_use(
     )
 
     assert created_with_it.status_code == 403, created_with_it.content
-    assert created_with_it.json()["denied_entities"] == denied(secrets.view_only, "use")
+    assert error_context(created_with_it.json())["denied_entities"] == denied(secrets.view_only, "use")
     assert code_alone.status_code == 200, code_alone.content
     assert declared_later.status_code == 403, declared_later.content
-    assert declared_later.json()["denied_entities"] == denied(secrets.view_only, "use")
+    assert error_context(declared_later.json())["denied_entities"] == denied(secrets.view_only, "use")
     node.refresh_from_db()
     assert list(node.post_python_code.secrets.all()) == []
 
@@ -647,7 +648,7 @@ def test_another_triggers_secret_cannot_become_this_triggers_auth_secret_without
     )
 
     assert moved.status_code == 403, moved.content
-    assert moved.json()["denied_entities"] == denied(token, "use")
+    assert error_context(moved.json())["denied_entities"] == denied(token, "use")
     auth.refresh_from_db()
     assert auth.secret_id == old_key.id
 
@@ -716,7 +717,7 @@ def test_echoing_a_hidden_secret_as_null_keeps_it_and_replacing_it_is_refused(
     assert replaced.status_code == 403, replaced.content
     # Named, as a reference to a hidden item is, without its id.
     assert {"entity_type": "secret", "id": None, "name": "Payroll key", "action": "read"} in (
-        replaced.json()["denied_entities"]
+        error_context(replaced.json())["denied_entities"]
     )
     assert stored_secrets(trigger) == secrets.hidden.id
 
@@ -852,10 +853,10 @@ def test_connection_marker_naming_a_hidden_secret_answers_like_an_absent_name(
     with_use = create("OpenAI key")
 
     assert hidden.status_code == 400, hidden.content
-    assert hidden.json()["message"] == "connection: aws_access_key_id: No secret named 'Payroll key'."
+    assert error_text(hidden.json()) == "connection.aws_access_key_id: No secret named 'Payroll key'."
     assert hidden.content.decode() == absent.content.decode().replace("Nobodys key", "Payroll key")
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(secrets.view_only, "use")
+    assert error_context(view_only.json())["denied_entities"] == denied(secrets.view_only, "use")
     assert with_use.status_code == 201, with_use.content
     assert LLMConfig.objects.count() == 1
 
@@ -882,10 +883,10 @@ def test_one_write_answers_a_hidden_secret_first_and_names_every_view_only_one(
     both_view_only = save(also_view_only.id)
 
     assert with_hidden.status_code == 400, with_hidden.content
-    assert "transcription_api_key_secret_id" in with_hidden.json()["message"]
+    assert "transcription_api_key_secret_id" in error_text(with_hidden.json())
     assert without_digits(with_hidden) == without_digits(with_missing)
     assert both_view_only.status_code == 403, both_view_only.content
-    assert both_view_only.json()["denied_entities"] == [
+    assert error_context(both_view_only.json())["denied_entities"] == [
         *denied(secrets.view_only, "use"),
         *denied(also_view_only, "use"),
     ]
@@ -934,10 +935,11 @@ def test_bulk_save_answers_a_hidden_secret_first_and_names_every_view_only_one(
     both_view_only = save(also_view_only.id)
 
     assert with_hidden.status_code == 400, with_hidden.content
-    assert [item["index"] for item in with_hidden.json()["errors"]["python_node_list"]] == [1]
+    hidden_errors = with_hidden.json()["errors"]
+    assert [item["attr"].startswith("python_node_list.1.") for item in hidden_errors] == [True]
     assert without_digits(with_hidden) == without_digits(with_missing)
     assert both_view_only.status_code == 403, both_view_only.content
-    assert both_view_only.json()["denied_entities"] == [
+    assert error_context(both_view_only.json())["denied_entities"] == [
         *denied(secrets.view_only, "use"),
         *denied(also_view_only, "use"),
     ]

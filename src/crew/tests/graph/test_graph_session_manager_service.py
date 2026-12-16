@@ -1,10 +1,10 @@
-"""run-level token budget hard stop.
+"""GraphSessionManagerService.run_session: statuses, stops and the session's end.
 
 These tests exercise GraphSessionManagerService.run_session() directly,
 stubbing out SessionGraphBuilder.compile_from_schema() so we can control
 exactly which "custom" chunks stream through the loop -- without building a
-real langgraph state machine. This keeps the tests focused on the budget
-accounting / stop-triggering logic that lives in run_session() itself.
+real langgraph state machine. This keeps the tests focused on the status and
+stop logic that lives in run_session() itself.
 """
 
 from __future__ import annotations
@@ -12,36 +12,43 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
-import re
-from datetime import datetime
+from datetime import UTC, datetime
+from decimal import Decimal
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 import redis
+from clients import KnowledgeClient
 from dotdict import DotDict
 from fakeredis import FakeAsyncRedis
 from loguru import logger
 from pydantic import ValidationError
 
-from models.graph_models import FinishMessageData, GraphMessage
+from models.graph_models import ErrorMessageData, FinishMessageData, GraphMessage
 from services.graph.events import StopEvent
 from services.graph.exceptions import StopSession
 from services.graph.graph_session_manager_service import GraphSessionManagerService
+from services.graph.nodes.knowledge_node import KnowledgeNode
+from services.knowledge_search_service import KnowledgeSearchService
 from services.redis_service import RedisService
 from src.crew.services.graph import session_audit_provider
 from src.crew.services.graph.session_audit_provider import emit_session_audit_event
 from src.shared.audit.writers.session_writer import SessionAuditWriter
-from src.shared.models import SessionData
+from src.shared.models import (
+    KnowledgeNodeData,
+    NaiveRagSearchConfig,
+    SessionData,
+)
 from src.shared.models.graph_nodes import GraphData
-from src.shared.public_error import PublicErrorMessage
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from tests.graph.rebuild_counting_dict import RebuildCountingDict
 from tests.graph.recording_audit_client import RecordingAuditClient
 
-_PUBLIC_ERROR_PATTERN = re.compile(
-    rf"{re.escape(PublicErrorMessage.SESSION_EXECUTION_FAILED)} \(reference: [0-9a-f]{{12}}\)"
-)
+FLOW_FAILED = "The flow failed."
+FLOW_FAILED_ITEM = {"code": "flow_failed", "detail": FLOW_FAILED, "attr": None, "context": None}
 
 
 def make_finish_chunk(
@@ -194,45 +201,186 @@ async def test_session_graph_builder_receives_the_subflow_dispatch_client(servic
     assert [kwargs["subflow_dispatch_client"] for kwargs in built] == [dispatch_client]
 
 
+def _classification_check_refusing(refusal: Exception):
+    # json_llm's check raises inside the classification node, before its LLM call.
+    def build(session_id: int, stop_event: StopEvent):
+        async def run(state, writer):
+            raise refusal
+
+        return run
+
+    return build
+
+
+SPEND_LIMIT_REFUSAL = {
+    "type": "client_error",
+    "errors": [
+        {
+            "code": "spend_limit_reached",
+            "detail": "This organization reached its monthly spend limit ($500.00).",
+            "attr": None,
+            "context": {
+                "period": "month",
+                "limit_usd": "500.00",
+                "spent_usd": "500.210000",
+                "resets_at": "2027-01-01T00:00:00Z",
+            },
+        }
+    ],
+}
+
+
+def _knowledge_node_refused_by_knowledge(continue_on_search_error: bool):
+    # knowledge_new answers the search with the 429 of a reached spend limit.
+    def build(session_id: int, stop_event: StopEvent):
+        knowledge_client = KnowledgeClient(
+            base_url="http://knowledge.test/",
+            transport=httpx.MockTransport(lambda request: httpx.Response(429, json=SPEND_LIMIT_REFUSAL)),
+        )
+        node = KnowledgeNode(
+            session_id=session_id,
+            node_name="knowledge_node",
+            stop_event=stop_event,
+            input_map={},
+            output_variable_path=None,
+            collection_id=5,
+            rag_type_id="naive:2",
+            query="what is indexed",
+            rag_search_config=NaiveRagSearchConfig(),
+            knowledge_search_service=KnowledgeSearchService(
+                redis_service=Mock(), knowledge_client=knowledge_client
+            ),
+            continue_on_search_error=continue_on_search_error,
+        )
+        return lambda state, writer: node.run(state, writer=writer)
+
+    return build
+
+
+class _NodesThenLaterNode(FakeCompiledGraph):
+    """Runs ``first_node`` on the session state, then records that a later node ran."""
+
+    def __init__(self, first_node, later_node_runs: list):
+        super().__init__([])
+        self._first_node = first_node
+        self._later_node_runs = later_node_runs
+
+    async def astream(self, input, config, stream_mode):
+        # Like langgraph, what the node wrote streams out before its exception ends the run.
+        written = []
+        try:
+            await self._first_node(input, written.append)
+        except Exception as error:
+            for message in written:
+                yield ("custom", message)
+            raise error
+        for message in written:
+            yield ("custom", message)
+        self._later_node_runs.append("later_node")
+        yield ("values", self._final_state)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("finish_tokens", "budget", "default_budget", "expected_statuses"),
+    ("first_node", "stop_reason"),
     [
-        pytest.param([100, 100], 150, None, ["run", "stop"], id="over-budget-stops"),
-        pytest.param([60], 100, None, ["run", "end"], id="under-budget-ends"),
-        pytest.param([10_000_000], None, None, ["run", "end"], id="no-budget-never-stops"),
-        # A subgraph's finish messages are re-streamed through the parent and count too.
-        pytest.param([("nested", 90), 90], 150, None, ["run", "stop"], id="subgraph-tokens-count"),
-        pytest.param([100, 100], None, 150, ["run", "stop"], id="default-budget-applies"),
-        pytest.param([100, 100], 1000, 150, ["run", "end"], id="typed-budget-wins-over-default"),
+        pytest.param(
+            _classification_check_refusing(TokenBudgetReached(1000, 1000)),
+            "token budget exceeded",
+            id="budget-classification-check-raises",
+        ),
+        pytest.param(
+            _classification_check_refusing(
+                SpendLimitReached(
+                    "month", Decimal("500.00"), Decimal("500.210000"), datetime(2027, 1, 1, tzinfo=UTC)
+                )
+            ),
+            "spend limit reached",
+            id="spend-limit-classification-check-raises",
+        ),
+        pytest.param(
+            _knowledge_node_refused_by_knowledge(continue_on_search_error=False),
+            "spend limit reached",
+            id="spend-limit-knowledge-search-429",
+        ),
+        pytest.param(
+            # Skipping a busy knowledge service must not skip a reached spend limit.
+            _knowledge_node_refused_by_knowledge(continue_on_search_error=True),
+            "spend limit reached",
+            id="spend-limit-knowledge-search-429-continue-on-search-error",
+        ),
     ],
 )
-async def test_token_budget(
-    service, monkeypatch, finish_tokens, budget, default_budget, expected_statuses
+async def test_refusal_from_a_node_ends_the_session_stopped_before_the_next_node(
+    service, monkeypatch, first_node, stop_reason
 ):
-    monkeypatch.setattr(
-        "services.graph.graph_session_manager_service.DEFAULT_TOKEN_BUDGET", default_budget
-    )
     session_id = 1
-    chunks = [
-        make_finish_chunk(session_id, total_tokens=tokens[1], subgraph_execution_ids=["exec-1"])
-        if isinstance(tokens, tuple)
-        else make_finish_chunk(session_id, total_tokens=tokens)
-        for tokens in finish_tokens
-    ]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks))
     stop_event = StopEvent()
+    later_node_runs = []
+    _patch_builder(
+        monkeypatch, _NodesThenLaterNode(first_node(session_id, stop_event), later_node_runs)
+    )
 
-    await service.run_session(_session_data(session_id, token_budget=budget), stop_event)
+    await service.run_session(_session_data(session_id, token_budget=1000), stop_event)
 
     status_calls = service.redis_service.aupdate_session_status.call_args_list
-    assert [call.kwargs["status"] for call in status_calls] == expected_statuses
-    stopped = expected_statuses[-1] == "stop"
-    assert stop_event.is_set() is stopped
-    if stopped:
-        assert stop_event.reason == status_calls[-1].kwargs["reason"] == "token budget exceeded"
-        # A stopped session has no final variables to hand over.
-        service.redis_service.aset_session_final_variables.assert_not_called()
+    assert [call.kwargs["status"] for call in status_calls] == ["run", "stop"]
+    assert status_calls[-1].kwargs["reason"] == stop_reason
+    assert later_node_runs == []
+    service.redis_service.aset_session_final_variables.assert_not_called()
+    # A refusal is a stop, not a node failure: no error card reaches the client.
+    streamed_types = [
+        json.loads(call.args[1])["message_data"]["message_type"]
+        for call in service.redis_service.aadd_graph_message.call_args_list
+    ]
+    assert "error" not in streamed_types
+
+
+@pytest.mark.asyncio
+async def test_knowledge_search_refused_for_the_spend_limit_names_the_sessions_organisation_and_stops_it(
+    service,
+):
+    # The real graph builder runs, so how the organisation reaches the search is left to the code.
+    search_requests: list[dict] = []
+
+    def knowledge_service(request: httpx.Request) -> httpx.Response:
+        search_requests.append(json.loads(request.content))
+        return httpx.Response(429, json=SPEND_LIMIT_REFUSAL)
+
+    service.knowledge_search_service = KnowledgeSearchService(
+        redis_service=Mock(),
+        knowledge_client=KnowledgeClient(
+            base_url="http://knowledge.test/", transport=httpx.MockTransport(knowledge_service)
+        ),
+    )
+    session_data = SessionData(
+        id=9,
+        org_id=4,
+        graph=GraphData(
+            name="g",
+            entrypoint="knowledge_node",
+            end_node=None,
+            knowledge_node_list=[
+                KnowledgeNodeData(
+                    node_name="knowledge_node",
+                    collection_id=5,
+                    rag_type_id="naive:2",
+                    query="what is indexed",
+                    rag_search_config=NaiveRagSearchConfig(),
+                    input_map={},
+                )
+            ],
+        ),
+        initial_state={},
+        audit_retention_days=0,
+    )
+
+    await service.run_session(session_data, StopEvent())
+
+    assert [(body["org_id"], body["session_id"]) for body in search_requests] == [(4, 9)]
+    status_calls = service.redis_service.aupdate_session_status.call_args_list
+    assert [call.kwargs["status"] for call in status_calls] == ["run", "stop"]
+    assert status_calls[-1].kwargs["reason"] == "spend limit reached"
 
 
 @pytest.mark.parametrize("token_budget", [0, -5])
@@ -248,9 +396,6 @@ def test_session_data_with_a_non_positive_token_budget_is_rejected(token_budget)
 async def test_token_budget_in_flow_variables_is_an_ordinary_variable(service, monkeypatch):
     # A flow variable named like the old reserved transport key is not a budget:
     # it must neither stop the run nor be removed.
-    monkeypatch.setattr(
-        "services.graph.graph_session_manager_service.DEFAULT_TOKEN_BUDGET", None
-    )
     session_id = 2
     stream_inputs = []
 
@@ -277,44 +422,6 @@ async def test_token_budget_in_flow_variables_is_an_ordinary_variable(service, m
     assert statuses == ["run", "end"]
     assert not stop_event.is_set()
     assert stream_inputs[0]["variables"] == {"__token_budget__": 0}
-
-
-@pytest.mark.asyncio
-async def test_budget_is_per_session_not_shared(service, monkeypatch):
-    """Two sessions each with a 100-token budget: session A stays under
-    budget, session B goes over. Session A must not be affected by
-    anything B does (regression item #1: no cross-session leakage of the
-    running total, since it's a local variable in run_session())."""
-    session_a_id, session_b_id = 10, 20
-
-    chunks_a = [make_finish_chunk(session_a_id, total_tokens=60)]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks_a))
-    stop_event_a = StopEvent()
-    await service.run_session(
-        _session_data(session_a_id, token_budget=100), stop_event_a
-    )
-    assert not stop_event_a.is_set()
-
-    chunks_b = [
-        make_finish_chunk(session_b_id, total_tokens=60),
-        make_finish_chunk(session_b_id, total_tokens=60),
-    ]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks_b))
-    stop_event_b = StopEvent()
-    await service.run_session(
-        _session_data(session_b_id, token_budget=100), stop_event_b
-    )
-    assert stop_event_b.is_set()
-
-    # Re-running session A's exact scenario again afterwards must still not
-    # trip -- proves B's overage never bled into a shared counter.
-    chunks_a_again = [make_finish_chunk(session_a_id, total_tokens=60)]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks_a_again))
-    stop_event_a2 = StopEvent()
-    await service.run_session(
-        _session_data(session_a_id, token_budget=100), stop_event_a2
-    )
-    assert not stop_event_a2.is_set()
 
 
 @pytest.mark.asyncio
@@ -452,8 +559,7 @@ async def test_unserialisable_final_variables_end_the_session_as_error(
     assert [call.kwargs["status"] for call in status_calls] == ["run", "error"]
     # The TypeError's text names the unserialisable value; only the public
     # message reaches Redis.
-    assert _PUBLIC_ERROR_PATTERN.fullmatch(status_calls[-1].kwargs["error"])
-    assert "not JSON serializable" not in status_calls[-1].kwargs["error"]
+    assert status_calls[-1].kwargs["error"] == FLOW_FAILED_ITEM
 
 
 @pytest.mark.asyncio
@@ -478,14 +584,14 @@ async def test_failed_session_does_not_write_final_variables(service, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_failed_session_reports_public_error_to_redis_and_audit(
-    service, monkeypatch
+async def test_failed_session_reports_the_flow_failed_fact_to_redis_and_audit(
+    service, monkeypatch, captured_logs
 ):
     """A crashing session must not put raw exception text into either sink.
 
     The Redis session status is what the frontend polls, and the audit
     session-end row is what the organization's trail keeps forever; both get
-    the generic message plus the correlation id that the log line carries.
+    the fixed fact, and the raw error goes only to the log.
     """
     audit_calls: list[tuple[str, dict]] = []
 
@@ -516,13 +622,99 @@ async def test_failed_session_reports_public_error_to_redis_and_audit(
 
     status_call = service.redis_service.aupdate_session_status.call_args_list[-1]
     assert status_call.kwargs["status"] == "error"
-    public_error = status_call.kwargs["error"]
-    assert _PUBLIC_ERROR_PATTERN.fullmatch(public_error)
-    assert secret not in public_error
+    assert status_call.kwargs["error"] == FLOW_FAILED_ITEM
 
     end_call = audit_calls[-1][1]
     assert end_call["name"] == "Session Failed"
-    assert end_call["details"] == {"error": public_error}
+    assert end_call["details"] == {"error": FLOW_FAILED}
+    assert any(secret in line for line in captured_logs)
+
+
+def _error_chunk(session_id: int, detail: str) -> tuple[str, GraphMessage]:
+    """The error card a failing node streams before its exception ends the run."""
+    return (
+        "custom",
+        GraphMessage(
+            session_id=session_id,
+            name="Save lead #3",
+            execution_order=1,
+            message_data=ErrorMessageData(
+                error={"code": "key_value_failed", "detail": detail, "attr": None, "context": None}
+            ),
+        ),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("streamed", "expected_status_data", "expected_audit_error"),
+    [
+        pytest.param(
+            ["error"],
+            {},
+            'Key-Value node "Save lead #3" couldn\'t read its table.',
+            id="node-failed-after-its-error-card",
+        ),
+        # A parallel branch finished in the same step, after the failing node's card.
+        pytest.param(
+            ["error", "finish"],
+            {},
+            'Key-Value node "Save lead #3" couldn\'t read its table.',
+            id="node-failed-while-a-parallel-node-finished",
+        ),
+        # The node's step ended normally (its error went down an error route), so a
+        # later failure is not the node's.
+        pytest.param(
+            ["error", "values", "finish"],
+            {"error": FLOW_FAILED_ITEM},
+            FLOW_FAILED,
+            id="failure-after-a-handled-node-error",
+        ),
+    ],
+)
+async def test_failed_session_after_a_node_error_card_shows_one_error_text(
+    service, monkeypatch, streamed, expected_status_data, expected_audit_error
+):
+    session_id = 48
+    node_error = 'Key-Value node "Save lead #3" couldn\'t read its table.'
+    chunk_by_kind = {
+        "error": _error_chunk(session_id, node_error),
+        "values": ("values", {"variables": DotDict({}), "state_history": []}),
+        "finish": make_finish_chunk(session_id, total_tokens=0),
+    }
+    chunks = [chunk_by_kind[kind] for kind in streamed]
+    audit_calls: list[dict] = []
+
+    class RecordingAuditWriter:
+        async def add_session_start(self, **kwargs):
+            audit_calls.append(kwargs)
+
+        async def add_session_end(self, **kwargs):
+            audit_calls.append(kwargs)
+
+    class GraphFailingAfterChunks:
+        async def astream(self, input, config, stream_mode):
+            for chunk in chunks:
+                yield chunk
+            raise RuntimeError("the node's raw error")
+
+    monkeypatch.setattr(
+        "services.graph.graph_session_manager_service.get_session_audit_writer",
+        RecordingAuditWriter,
+    )
+    _patch_builder(monkeypatch, GraphFailingAfterChunks())
+
+    await service.run_session(_session_data(session_id), StopEvent())
+    async with asyncio.timeout(1):
+        while len(audit_calls) < 2:
+            await asyncio.sleep(0)
+
+    status_call = service.redis_service.aupdate_session_status.call_args_list[-1]
+    assert status_call.kwargs["status"] == "error"
+    assert {
+        key: value for key, value in status_call.kwargs.items() if key not in ("session_id", "status")
+    } == expected_status_data
+    assert audit_calls[-1]["details"] == {"error": expected_audit_error}
 
 
 class _ReprCountingStr(str):

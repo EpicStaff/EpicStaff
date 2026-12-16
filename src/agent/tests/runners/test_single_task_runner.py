@@ -18,15 +18,18 @@ from app.llm.client import LLMChunk
 from app.loop.agent_loop import AgentLoop
 from app.loop.context import AgentContext
 from app.loop.stop_policy import StopPolicy
+from foundation.schemas import ErrorDetailSchema
 from app.resources.resolver import ResolvedAgent
 from app.runners.deps import RunnerDependencies
 from app.runners.single_task import SingleTaskRunner
 from app.tools.registry import ToolRegistry, ToolSpec
 from app.tools.system_tools.structured_output import ANSWER_TOOL
+from app.emitters.failure_details import run_error_detail
+from app.llm.failure_kinds import LlmFailureKind
+from app.loop.result import LoopCallFailed, LoopFailure, LoopResult, LoopTimedOut
 from shared.models.agent_service import (
     AgentRequest,
     AgentSpec,
-    LoopResult,
     RunType,
     TokenUsage,
     ToolResult,
@@ -466,9 +469,9 @@ async def test_no_output_schema_uses_single_plain_loop():
 class FailureLoop(AgentLoop):
     """Returns a failure LoopResult on the first call; tracks call count."""
 
-    def __init__(self, stop_reason: str, error: str) -> None:
+    def __init__(self, stop_reason: str, failure: LoopFailure) -> None:
         self._stop_reason = stop_reason
-        self._error = error
+        self._failure = failure
         self.call_count = 0
 
     async def run(
@@ -485,23 +488,43 @@ class FailureLoop(AgentLoop):
             iterations=0,
             stop_reason=self._stop_reason,
             token_usage=TokenUsage(),
-            error=self._error,
+            failure=self._failure,
         )
 
 
 @pytest.mark.parametrize(
-    ("stop_reason", "error"),
-    [("llm_error", "rate limited"), ("timeout", "execution exceeded 60s")],
+    ("stop_reason", "failure", "expected"),
+    [
+        (
+            "llm_error",
+            LoopCallFailed(kind=LlmFailureKind.RATE_LIMIT, model_name="gpt-4o"),
+            ErrorDetailSchema(
+                code="llm_rate_limit",
+                detail="The provider's rate limit for model \"gpt-4o\" was reached.",
+            ),
+        ),
+        (
+            "timeout",
+            LoopTimedOut(agent_name="researcher", time_limit_s=60),
+            ErrorDetailSchema(
+                code="agent_timeout",
+                detail="Agent \"researcher\" didn't finish within 60 seconds.",
+            ),
+        ),
+    ],
+    ids=["llm-error", "timeout"],
 )
-async def test_failed_main_loop_is_reported_without_enforcing_the_schema(stop_reason, error):
+async def test_failed_main_loop_is_reported_without_enforcing_the_schema(
+    stop_reason, failure, expected
+):
     emitter = FakeEmitter()
     schema = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}
-    loop = FailureLoop(stop_reason=stop_reason, error=error)
+    loop = FailureLoop(stop_reason=stop_reason, failure=failure)
     runner = _runner(resolver=FakeResolverWithTools(), loop=loop)
 
     await runner.execute(_request({"task_instructions": "Do X", "output_schema": schema}), emitter, is_cancelled=never_cancelled)
 
-    assert [str(raised) for raised in emitter.errors] == [error]
+    assert [run_error_detail(raised) for raised in emitter.errors] == [expected]
     assert emitter.finals == []
     assert loop.call_count == 1
 
@@ -576,8 +599,13 @@ Y_SCHEMA = {"type": "object", "properties": {"y": {"type": "integer"}}, "require
     [
         (Y_SCHEMA, '{"y": 42}', {"y": 42}),
         ({"type": "array", "items": {"type": "string"}}, '["a", "b"]', ["a", "b"]),
+        (
+            {"type": "object", "properties": {"meta": {"type": "object"}}, "required": ["meta"]},
+            '{"meta": "{\\"a\\": 1}"}',
+            {"meta": {"a": 1}},
+        ),
     ],
-    ids=["object", "non-object-schema"],
+    ids=["object", "non-object-schema", "json-encoded-nested-object"],
 )
 async def test_final_text_already_matching_the_schema_skips_enforcement(schema, final_text, expected):
     emitter = FakeEmitter()
@@ -624,6 +652,27 @@ async def test_final_text_left_over_from_an_unfinished_tool_loop_is_enforced():
     assert emitter.errors == []
     assert loop.call_count == 2
     assert emitter.finals[0].structured_output == {"y": 7}
+
+
+@pytest.mark.parametrize(
+    "limit_stop_reason",
+    ["max_tool_calls_reached", "max_iter_reached", "max_consecutive_failures"],
+)
+async def test_loop_stopped_on_a_limit_keeps_its_stop_reason_after_enforcement(limit_stop_reason):
+    """A schema-shaped answer forced out of a cut-off run must not be reported as a clean finish."""
+    emitter = FakeEmitter()
+    loop = FinalTextThenAnswerLoop(
+        "Partial summary.", answer_args={"y": 7}, stop_reason=limit_stop_reason
+    )
+    runner = _runner(resolver=FakeResolverWithTools(), loop=loop)
+
+    await runner.execute(_request({"task_instructions": "Do Y", "output_schema": Y_SCHEMA}), emitter, is_cancelled=never_cancelled)
+
+    assert emitter.errors == []
+    final = emitter.finals[0]
+    assert final.stop_reason == limit_stop_reason
+    assert final.structured_output == {"y": 7}
+    assert json.loads(final.final_text) == {"y": 7}
 
 
 # ---------------------------------------------------------------------------

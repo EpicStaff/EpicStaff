@@ -12,7 +12,6 @@ from src.shared.models import (
     ChunkDocumentMessage,
     ChunkDocumentMessageResponse,
     ProcessRagIndexingMessage,
-    RealtimeAgentChatData,
     SessionData,
     StopSessionMessage,
     StorageCredentials,
@@ -140,42 +139,6 @@ class RedisService(metaclass=SingletonMeta):
             rag_type,
             rag_id,
             collection_id,
-        )
-
-    def publish_realtime_agent_chat(
-        self, *, rt_agent_chat_data: RealtimeAgentChatData, org_id: int
-    ) -> None:
-        resolved = secret_resolver.resolve_payload(payload=rt_agent_chat_data, org_id=org_id)
-        # Temporary diagnostic checkpoint (visibility only, no behavior
-        # change) for the live org_id-null investigation: confirms whether
-        # `org_id` is still present on the object at the exact instant it's
-        # about to be published, immediately before it crosses into JSON /
-        # Redis. `org_id` alone is safe to log (not a secret).
-        logger.info(
-            "publish_realtime_agent_chat: connection_key={} resolved.org_id={}",
-            resolved.connection_key,
-            resolved.org_id,
-        )
-        self.redis_client.publish(
-            settings.REALTIME_AGENTS_SCHEMA_CHANNEL, resolved.model_dump_json()
-        )
-        logger.info("Sent realtime agent chat to: realtime_agents:schema.")
-
-    def publish_channel_invalidation(self, token) -> None:
-        """Tell the `realtime` service to drop its cached
-        `RealtimeChannelViewSet.lookup_by_token` response for this token.
-
-        `realtime`'s `get_channel_config()` caches that lookup for
-        `_CHANNEL_TTL` seconds (60s), so without this, an operator flipping
-        `RealtimeChannel.is_enabled` off (or deleting the channel) would still
-        have inbound calls answered for up to a minute.
-        """
-        message = json.dumps({"token": str(token)})
-        self.redis_client.publish(settings.REALTIME_CHANNELS_INVALIDATE_CHANNEL, message)
-        logger.info(
-            "Sent channel invalidation to {}: token={}.",
-            settings.REALTIME_CHANNELS_INVALIDATE_CHANNEL,
-            token,
         )
 
     def publish_user_graph_message(self, session_id: int, data: dict) -> None:

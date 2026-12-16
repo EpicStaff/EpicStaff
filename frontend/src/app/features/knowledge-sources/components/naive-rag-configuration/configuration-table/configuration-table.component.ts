@@ -28,6 +28,7 @@ import { ActionCode, ResourceCode } from '@shared/models';
 import { canOnEntity } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { CHUNK_STRATEGIES_SELECT_ITEMS, FILE_TYPES } from '../../../constants/constants';
 import { NaiveRagChunkStrategy } from '../../../enums/naive-rag-chunk-strategy';
 import { RunNaiveRagDocumentChunkingRequest } from '../../../models/naive-rag-document.model';
@@ -70,6 +71,11 @@ export class ConfigurationTableComponent {
     ragId = input.required<number>();
     /** The collection of the RAG: changing its files' settings edits it. */
     collection = input.required<{ readonly entity_actions_allowed?: readonly ActionCode[] }>();
+    /**
+     * In tour mode the row checkboxes stay visually enabled but their clicks do nothing — the parent
+     * owns the checked state and locks it to "all checked" while the tour is running the configure step.
+     */
+    tourMode = input<boolean>(false);
     documents = this.documentsStorageService.documents;
     processingConfigIds = this.collectionsStorage.processingConfigIds;
     selectedRagDocId = model<number | null>(null);
@@ -180,12 +186,14 @@ export class ConfigurationTableComponent {
     }
 
     toggleAll() {
+        if (this.tourMode()) return;
         const all = this.allChecked();
         const ids = this.filteredDocuments().map((d) => d.naive_rag_document_id);
         this.documentsStorageService.toggleAll(all, ids);
     }
 
     toggleDocument(item: TableDocument) {
+        if (this.tourMode()) return;
         this.documentsStorageService.toggleDocument(item.naive_rag_document_id);
     }
 
@@ -262,4 +270,5 @@ export class ConfigurationTableComponent {
     // ================= FILTER LOGIC END =================
     protected readonly ActionCode = ActionCode;
     protected readonly ResourceCode = ResourceCode;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

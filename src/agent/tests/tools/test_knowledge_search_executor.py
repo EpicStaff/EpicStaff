@@ -10,7 +10,6 @@ emitter over a recording stream.
 from __future__ import annotations
 
 import json
-import re
 
 import httpx
 import pytest
@@ -40,13 +39,6 @@ NOT_INDEXED = (
     "Retrying will not help until it is indexed"
 )
 REJECTED = "Knowledge search failed: the knowledge service rejected the request. Retrying will not help"
-
-
-def _reference_in(text: str, message: str) -> str:
-    """Assert `text` is exactly `message` plus a reference, and return the reference."""
-    match = re.fullmatch(rf"{re.escape(message)} \(reference: ([0-9a-f]{{12}})\)", text)
-    assert match, text
-    return match.group(1)
 
 
 def _make_target(rag_type: str = "naive") -> KnowledgeSearchTarget:
@@ -166,11 +158,11 @@ async def test_search_result_becomes_the_tool_result(client, rag_type, expected_
 
 
 @pytest.mark.parametrize("error", [RuntimeError("connection refused"), TimeoutError()], ids=["client-error", "timeout"])
-async def test_failed_search_becomes_an_error_result_with_a_reference(error):
+async def test_failed_search_becomes_an_error_result_with_a_fixed_text(error):
     result = await KnowledgeSearchExecutor(FakeKnowledgeClient(raises=error), _make_target())({"query": "Python history"})
 
     assert result.is_error
-    _reference_in(result.content, FAILED)
+    assert result.content == FAILED
 
 
 def _naive_executor(client, sink=None):
@@ -259,7 +251,7 @@ async def test_sink_is_told_about_a_failed_search_with_the_tool_result_text():
     )
 
     assert sink.events == [(target, "test", [], result.content)]
-    _reference_in(result.content, FAILED)
+    assert result.content == FAILED
 
 
 async def test_graph_sink_receives_the_dispatched_target():
@@ -272,7 +264,7 @@ async def test_graph_sink_receives_the_dispatched_target():
 
     [(target, query, result, error)] = sink.events
     assert (target, query, result) == (targets["local"], "test", [])
-    _reference_in(error, FAILED)
+    assert error == FAILED
 
 
 async def test_a_failing_sink_never_changes_a_successful_tool_result():
@@ -289,7 +281,7 @@ async def test_a_failing_sink_never_changes_a_failed_tool_result():
     result = await _naive_executor(FakeKnowledgeClient(raises=RuntimeError("down")), sink=sink)({"query": "test"})
 
     assert result.is_error
-    _reference_in(result.content, FAILED)
+    assert result.content == FAILED
 
 
 async def test_sink_receives_the_embedding_usage_of_the_search():
@@ -408,7 +400,7 @@ def _published_knowledge_events(stream: RecordingStreamClient) -> list[dict]:
         pytest.param(_coded_error(429, "not_found"), FAILED, "WARNING", id="throttled-is-transient"),
     ],
 )
-async def test_failed_search_reaches_model_session_and_log_under_one_reference(
+async def test_failed_search_reaches_model_and_session_as_a_fixed_text_and_is_logged(
     knowledge_client_over, handler, expected_message, expected_level
 ):
     """The model gets the tool result and the session's viewers the live event, so
@@ -423,13 +415,12 @@ async def test_failed_search_reaches_model_session_and_log_under_one_reference(
         )
 
     assert result.is_error
-    reference = _reference_in(result.content, expected_message)
+    assert result.content == expected_message
     [event] = _published_knowledge_events(stream)
     assert event["error"] == result.content
     assert INTERNAL_HOST not in json.dumps(event)
     assert DETAIL_MARKER not in json.dumps(event)
     log_line = log_line_starting_with(logs, f"{expected_level} knowledge search failed rag_id=1 ")
-    assert f" correlation_id={reference} " in log_line
     assert DETAIL_MARKER not in log_line
 
 
@@ -438,12 +429,12 @@ async def test_failed_search_reaches_model_session_and_log_under_one_reference(
     [
         (
             _server_error,
-            "ERROR knowledge search failed rag_id=1 rag_type=naive correlation_id=<reference> "
+            "ERROR knowledge search failed rag_id=1 rag_type=naive "
             "error=HTTP 500 Internal Server Error from http://knowledge_new:8000",
         ),
         (
             _coded_error(409, "graph_not_indexed"),
-            "WARNING knowledge search failed rag_id=1 rag_type=naive correlation_id=<reference> "
+            "WARNING knowledge search failed rag_id=1 rag_type=naive "
             "error=HTTP 409 Conflict from http://knowledge_new:8000",
         ),
     ],
@@ -454,8 +445,7 @@ async def test_failed_search_logs_the_status_and_the_service_origin(knowledge_cl
         await KnowledgeSearchExecutor(knowledge_client_over(handler), _make_target())({"query": "test"})
 
     [log_line] = [line.rstrip("\n") for line in logs if " knowledge search failed " in line]
-    reference = re.search(r"correlation_id=([0-9a-f]{12}) ", log_line).group(1)
-    assert log_line == expected_line.replace("<reference>", reference)
+    assert log_line == expected_line
 
 
 async def test_unreachable_service_is_logged_by_class_and_digest(knowledge_client_over):

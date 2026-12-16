@@ -12,10 +12,23 @@ import { CurrentUserRefreshService } from '../../../../services/auth/current-use
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
-import { MAX_DOCUMENT_SIZE } from '../../constants/constants';
+import { entityRefusalEnvelope } from '../../../../shared/testing/error-envelope.testing';
+import { StorageUploadLimits } from '../../../files/models/storage.models';
+import { StorageApiService } from '../../../files/services/storage-api.service';
 import { DisplayedListDocument, DocumentDetail, DocumentText } from '../../models/document.model';
 import { DocumentsApiService } from '../../services/documents-api.service';
 import { DocumentContentEditorComponent } from './document-content-editor.component';
+
+const KNOWLEDGE_SIZE_LIMIT = 16;
+
+const UPLOAD_LIMITS: StorageUploadLimits = {
+    max_file_size: 1024,
+    max_knowledge_file_size: KNOWLEDGE_SIZE_LIMIT,
+    max_archive_size: 1024,
+    free_bytes: 10 * 1024,
+    archive_suffixes: ['.zip'],
+    document_extensions: ['.docx'],
+};
 
 const TEXT_DOCUMENT: DisplayedListDocument = {
     document_id: 5,
@@ -49,6 +62,8 @@ interface Setup {
     sharedWith?: string[];
     /** The real API service behind the app's HTTP interceptors; the test answers through HttpTestingController. */
     throughHttp?: boolean;
+    /** Limits not loaded yet: the server is authoritative, the client skips its size check. */
+    uploadLimits?: StorageUploadLimits | null;
 }
 
 async function settle(fixture: ComponentFixture<DocumentContentEditorComponent>): Promise<void> {
@@ -86,6 +101,11 @@ async function render(document: DisplayedListDocument, bytes: BlobPart, setup: S
               { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
           ]
         : [{ provide: DocumentsApiService, useValue: api }];
+    const storageApi = {
+        getUploadLimits: vi.fn<StorageApiService['getUploadLimits']>(() =>
+            of(setup.uploadLimits === undefined ? UPLOAD_LIMITS : setup.uploadLimits)
+        ),
+    };
     TestBed.configureTestingModule({
         providers: [
             ...apiProviders,
@@ -93,6 +113,7 @@ async function render(document: DisplayedListDocument, bytes: BlobPart, setup: S
             { provide: ConfirmationDialogService, useValue: { confirm, confirmWithOptions } },
             // The type-level right is always granted: only the collection's own actions may decide.
             { provide: PermissionsService, useValue: { can: () => true } },
+            { provide: StorageApiService, useValue: storageApi },
         ],
     });
     TestBed.overrideComponent(DocumentContentEditorComponent, { set: { imports: [], schemas: [NO_ERRORS_SCHEMA] } });
@@ -122,6 +143,11 @@ async function render(document: DisplayedListDocument, bytes: BlobPart, setup: S
     };
 
     return { fixture, api, toast, confirm, confirmWithOptions, button, click, monaco, type };
+}
+
+/** A refused request's body: one error in the `{type, errors}` envelope. */
+function refusal(code: string, detail: string): unknown {
+    return { type: 'client_error', errors: [{ code, detail, attr: null, context: null }] };
 }
 
 describe('DocumentContentEditorComponent', () => {
@@ -232,18 +258,38 @@ describe('DocumentContentEditorComponent', () => {
             const { click, type, api, toast } = await render(TEXT_DOCUMENT, 'old text');
 
             click('Edit');
-            type('a'.repeat(MAX_DOCUMENT_SIZE + 1));
+            type('a'.repeat(KNOWLEDGE_SIZE_LIMIT + 1));
             click('Save');
 
             expect(api.updateDocumentContent).not.toHaveBeenCalled();
             expect(toast.error).toHaveBeenCalled();
         });
 
+        it('does not block the save on size when the upload limits have not loaded', async () => {
+            const { click, type, api } = await render(TEXT_DOCUMENT, 'old text', { uploadLimits: null });
+
+            click('Edit');
+            type('a'.repeat(KNOWLEDGE_SIZE_LIMIT + 1));
+            click('Save');
+
+            // The client defers to the server; it does not reject on size here.
+            expect(api.updateDocumentContent).toHaveBeenCalled();
+        });
+
         it.each([
-            ['someone else saved first', { status: 409, error: { code: 'content_hash_conflict' } }],
+            [
+                'someone else saved first',
+                {
+                    status: 409,
+                    error: refusal('content_hash_conflict', 'Changed meanwhile.'),
+                },
+            ],
             [
                 'the document is being indexed',
-                { status: 409, error: { code: 'document_indexing_in_progress', message: 'Being indexed in: Docs' } },
+                {
+                    status: 409,
+                    error: refusal('document_indexing_in_progress', 'Being indexed in: Docs'),
+                },
             ],
         ])('keeps the draft when %s', async (_, failure) => {
             const { click, type, monaco } = await render(TEXT_DOCUMENT, 'old text', {
@@ -271,7 +317,7 @@ describe('DocumentContentEditorComponent', () => {
             type('new text');
             click('Save');
             http.expectOne((request) => request.method === 'PUT').flush(
-                { code: 'entity_permission_denied', message: 'You cannot edit this collection.', denied_entities: [] },
+                entityRefusalEnvelope('You cannot edit this collection.'),
                 { status: 403, statusText: 'Forbidden' }
             );
             fixture.detectChanges();

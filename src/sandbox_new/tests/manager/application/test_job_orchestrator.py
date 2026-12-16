@@ -14,14 +14,14 @@ import asyncio
 
 import pytest
 
+from common.failure_codes import SandboxFailureCode
 from manager.application.holding import JobHoldingRegistry
-from manager.application.intake import IntakeGate
+from manager.application.intake import IntakeGate, SandboxOverloadedError
 from manager.application.orchestrators import JobOrchestrator
 from manager.application.registry import ExecutionRegistry
 from manager.bootstrap import di as manager_di
 from manager.domain.enums import ExecutionStatus, VenvStatus
 from manager.domain.errors import (
-    SandboxOverloadedError,
     SecretNotDecryptableError,
     SystemVenvNotFoundError,
     VenvNotFoundError,
@@ -38,9 +38,6 @@ QUEUE_TIMEOUT = 120.0
 HOLD_TIMEOUT = 1800.0
 MAX_ACCEPTED = 2
 MAX_HELD = 2
-HOLD_TIMED_OUT_MESSAGE = (
-    "The execution environment did not finish building in time; the job was not run."
-)
 
 SUBMISSION = {
     "execution_id": "exec-1",
@@ -202,8 +199,7 @@ async def test_submit_against_a_failed_venv_reports_a_failure(
     assert holding.pending_venv_ids() == []
     [failure] = failure_sink.failures
     assert failure.execution_id == "exec-1"
-    assert "failed to build" in failure.message
-    assert (failure.session_id, failure.not_run_reason) == (7, "venv_failed")
+    assert (failure.session_id, failure.failure) == (7, SandboxFailureCode.VENV_FAILED)
 
 
 async def test_submit_without_a_venv_id_uses_the_default_venv(uow, orchestrator, dispatcher):
@@ -283,8 +279,7 @@ async def test_a_dispatch_failure_is_reported_as_a_failed_run(
 
     [failure] = failure_sink.failures
     assert failure.execution_id == "exec-1"
-    assert failure.message == "The job could not be handed to the worker and was not run."
-    assert (failure.session_id, failure.not_run_reason) == (7, "dispatch_failed")
+    assert (failure.session_id, failure.failure) == (7, SandboxFailureCode.DISPATCH_FAILED)
 
 
 async def test_sealed_secrets_reach_the_worker_opened(uow, orchestrator, dispatcher):
@@ -402,7 +397,7 @@ async def test_flush_pending_fails_jobs_whose_venv_failed_to_build(
     assert dispatcher.dispatched == []
     assert holding.pending_venv_ids() == []
     assert failure_sink.failures[0].execution_id == "exec-1"
-    assert failure_sink.failures[0].not_run_reason == "venv_failed"
+    assert failure_sink.failures[0].failure is SandboxFailureCode.VENV_FAILED
 
 
 async def test_a_held_job_logs_exec_held_then_exec_queued_when_released(
@@ -557,8 +552,8 @@ async def test_a_job_held_until_its_hold_deadline_is_failed_and_finished(
     [published] = await publish_results(result_queue, registry)
 
     assert published.execution_id == "exec-1"
-    assert published.stderr == HOLD_TIMED_OUT_MESSAGE
-    assert published.not_run_reason == "hold_timeout"
+    assert published.failure_code == "hold_timeout"
+    assert published.stderr == ""
     assert published.ran is False
     assert dispatcher.dispatched == []
     assert holding.pending_venv_ids() == []
@@ -583,7 +578,7 @@ async def test_only_the_jobs_past_their_hold_deadline_are_failed(
     clock.advance(1)
     await orchestrator.flush_pending()
 
-    assert failure_sink.failures == [("exec-1", HOLD_TIMED_OUT_MESSAGE, 7, "hold_timeout", False)]
+    assert failure_sink.failures == [("exec-1", SandboxFailureCode.HOLD_TIMEOUT, 7, False)]
     assert registry.status("exec-2") is ExecutionStatus.HELD
     assert [job.execution_id for job in holding.release(venv.id)] == ["exec-2"]
 
@@ -600,7 +595,7 @@ async def test_a_job_past_its_hold_deadline_is_failed_even_if_its_venv_just_fini
     await orchestrator.flush_pending()
 
     assert dispatcher.dispatched == []
-    assert [failure.message for failure in failure_sink.failures] == [HOLD_TIMED_OUT_MESSAGE]
+    assert [failure.failure for failure in failure_sink.failures] == [SandboxFailureCode.HOLD_TIMEOUT]
 
 
 async def test_a_failed_venv_is_reported_even_at_the_cap(

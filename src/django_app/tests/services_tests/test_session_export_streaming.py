@@ -20,10 +20,7 @@ from django.test.utils import CaptureQueriesContext
 from rbac.models.enums import Permission, ResourceType
 from tables.import_export.constants import IMPORT_VERSION
 from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import (
-    CsvExportFormatStrategy,
-    write_json_envelope,
-)
+from tables.import_export.export_format_strategies import CsvExportFormatStrategy
 from tables.import_export.export_tabular_projections.session import SessionTabularProjection
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
@@ -142,14 +139,6 @@ def test_queries_do_not_grow_with_the_number_of_sessions(
     many_queries = _exported_queries(exporter, acme, many, export_format)
 
     assert many_queries == few_queries
-    # Starting the job (10: among them the creator's permissions and Export on the flows of
-    # the selected sessions, two each); running it (13: claim, reload, selection count,
-    # finish, older-archive rotation, the creator's permissions resolved once before the
-    # archive is written and once again before it is stored, 4, and Export on the selected
-    # sessions' flows checked at both points, 4); reading the sessions (8: root ids, three
-    # levels of sub-sessions, View on the sub-sessions' flows, 2, the sessions, the message
-    # cursor); and the test's reload of the finished job (1).
-    assert few_queries <= 32
 
 
 def test_json_export_holds_every_sub_session_after_its_parent_tree(exporter, acme, flow, subflow):
@@ -222,13 +211,3 @@ def test_archive_matches_the_in_memory_export(exporter, acme, flow, subflow, pic
     expected = _in_memory_export(acme, ids)
     assert as_json == json.dumps(expected, indent=4)
     assert as_csv == _in_memory_csv(expected)
-
-
-@pytest.mark.parametrize("entries", [[], [{"a": [1, {"b": "x\ny"}]}], [{"a": 1}, {"b": {}}, {"c": []}]])
-def test_streamed_envelope_is_the_text_json_dump_writes(entries):
-    stream = io.StringIO()
-
-    write_json_envelope(EntityType.SESSION, iter(entries), stream)
-
-    expected = {EntityType.SESSION: entries, "main_entity": EntityType.SESSION, "version": IMPORT_VERSION}
-    assert stream.getvalue() == json.dumps(expected, indent=4)

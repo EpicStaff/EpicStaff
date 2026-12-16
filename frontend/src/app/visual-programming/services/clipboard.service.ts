@@ -3,17 +3,17 @@ import { ICurrentSelection } from '@foblex/flow';
 import { NodeType } from '@shared/models';
 import { generateUuid } from '@shared/utils';
 
+import { resetAgentTaskIds } from '../core/helpers/agent-task-ids.util';
 import { generatePortsForNode, parsePortId } from '../core/helpers/helpers';
 import { isNumberedNodeType } from '../core/helpers/node-number.util';
 import { withoutHiddenStorageAccessRows } from '../core/helpers/node-storage-access.util';
-import { AgentNodeTaskUi } from '../core/models/agent-node.model';
 import { CdtSection } from '../core/models/cdt-section.model';
 import { ConnectionModel } from '../core/models/connection.model';
 import {
-    AgentNodeModel,
     ClassificationDecisionTableNodeModel,
     DecisionTableNodeModel,
     NodeModel,
+    ScheduleTriggerNodeModel,
 } from '../core/models/node.model';
 import { CustomPortId, ViewPort } from '../core/models/port.model';
 import { FlowService } from './flow.service';
@@ -148,9 +148,10 @@ export class ClipboardService {
             // CDT sections must get fresh ids on paste so they don't collide with the
             // copied node's sections within the same graph.
             this.regenerateCdtSectionIds(oldNode.type, newData);
-            // Task ids belong to the source node's rows: sent with the copy, a task's context would link
-            // to the source's tasks, and the save would never give the copy's tasks their own ids.
-            this.resetAgentTaskIds(oldNode.type, newData);
+            resetAgentTaskIds(oldNode.type, newData);
+            // The copy is a new schedule: it must not fire until the user turns it on, and the source's runs,
+            // next run and missed run are not its own.
+            this.resetScheduleRuntimeState(oldNode.type, newData);
 
             const newPorts: ViewPort[] = generatePortsForNode(newNodeId, oldNode.type, newData);
 
@@ -260,29 +261,14 @@ export class ClipboardService {
         }
     }
 
-    private resetAgentTaskIds(type: NodeType, data: NodeModel['data'] | null): void {
-        if (type !== NodeType.AGENT || !data) return;
+    private resetScheduleRuntimeState(type: NodeType, data: NodeModel['data'] | null): void {
+        if (type !== NodeType.SCHEDULE_TRIGGER || !data) return;
 
-        const agentData = data as AgentNodeModel['data'];
-        if (!Array.isArray(agentData.tasks)) return;
-
-        const newTempIdByOldId = new Map<number, string>();
-        const newTempIdByOldTempId = new Map<string, string>();
-        const tasks: AgentNodeTaskUi[] = agentData.tasks.map((task) => {
-            const tempId = generateUuid();
-            if (task.id != null) newTempIdByOldId.set(task.id, tempId);
-            newTempIdByOldTempId.set(task.tempId, tempId);
-            return { ...task, id: undefined, tempId };
-        });
-
-        agentData.tasks = tasks.map((task) => ({
-            ...task,
-            contextRefs: (task.contextRefs ?? [])
-                .map((ref) => ({
-                    tempId: ref.id != null ? newTempIdByOldId.get(ref.id) : newTempIdByOldTempId.get(ref.tempId ?? ''),
-                }))
-                .filter((ref) => ref.tempId != null),
-        }));
+        const scheduleData = data as ScheduleTriggerNodeModel['data'];
+        scheduleData.isActive = false;
+        scheduleData.currentRuns = 0;
+        scheduleData.nextRunDateTime = null;
+        scheduleData.missedRunAt = null;
     }
 
     private regenerateCdtSectionIds(type: NodeType, data: NodeModel['data'] | null): void {

@@ -7,6 +7,7 @@ from rbac.models import Role
 from rbac.models.enums import Permission
 
 from tests.plugins_tests.conftest import ROLE_MANAGER_PERMISSIONS
+from tests.error_envelope import error_codes
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -62,7 +63,7 @@ def test_a_copy_beyond_the_caller_s_plugin_actions_is_refused_and_leaves_no_role
     response = _duplicate(client_as(manager), source, acme)
 
     assert response.status_code == 403
-    assert response.json()["code"] == "permission_escalation_denied"
+    assert error_codes(response.json())[0] == "permission_escalation_denied"
     assert not Role.objects.filter(name="Copy").exists()
 
 

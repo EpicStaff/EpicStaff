@@ -39,14 +39,14 @@ describe('SecretUsageDialogComponent', () => {
     let fixture: ComponentFixture<SecretUsageDialogComponent>;
     let element: HTMLElement;
 
-    function open(response: SecretUsageResponse): void {
+    function open(response: SecretUsageResponse, isRealtimeEnabled = false): void {
         TestBed.configureTestingModule({
             imports: [SecretUsageDialogComponent],
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 provideRouter([]),
-                { provide: ConfigService, useValue: { apiUrl: API_URL } },
+                { provide: ConfigService, useValue: { apiUrl: API_URL, isRealtimeEnabled } },
                 { provide: DialogRef, useValue: { close: vi.fn() } },
                 { provide: DIALOG_DATA, useValue: { secretId: SECRET_ID, secretName: 'STRIPE_KEY' } },
             ],
@@ -56,8 +56,8 @@ describe('SecretUsageDialogComponent', () => {
         fixture.detectChanges();
         TestBed.inject(HttpTestingController).expectOne(`${API_URL}secrets/${SECRET_ID}/usage/`).flush(response);
         fixture.detectChanges();
-        // The visible flow's nodes toggle; a hidden flow has none.
-        element.querySelector<HTMLElement>('.secret-usage-dialog__nodes-toggle')!.click();
+        // Opens the first visible flow's nodes, if any: a hidden flow and other categories have no toggle.
+        element.querySelector<HTMLElement>('.secret-usage-dialog__nodes-toggle')?.click();
         fixture.detectChanges();
     }
 
@@ -74,6 +74,7 @@ describe('SecretUsageDialogComponent', () => {
 
         expect(openWindow).toHaveBeenCalledWith(`/flows/${FLOW_ID}?nodeId=12`, '_blank');
     });
+
     describe('a flow the user cannot view', () => {
         const WITH_HIDDEN_FLOW: SecretUsageResponse = {
             readable_total: 2,
@@ -115,5 +116,27 @@ describe('SecretUsageDialogComponent', () => {
 
             expect(element.querySelector('.secret-usage-dialog__category-count')?.textContent?.trim()).toBe('2');
         });
+    });
+
+    it.each([
+        { voice: 'off', isRealtimeEnabled: false, openButtons: ['Open GPT writer'] },
+        { voice: 'on', isRealtimeEnabled: true, openButtons: ['Open GPT writer', 'Open Support line'] },
+    ])('offers Open on a Twilio channel only with voice $voice', ({ isRealtimeEnabled, openButtons }) => {
+        open(
+            {
+                readable_total: 2,
+                hidden_total: 0,
+                categories: [
+                    { key: 'llm_configs', items: [{ name: 'GPT writer', type: 'llm_config' }] },
+                    { key: 'channels', items: [{ name: 'Support line', type: 'twilio_channel' }] },
+                ],
+            },
+            isRealtimeEnabled
+        );
+
+        const labels = Array.from(element.querySelectorAll('button[aria-label^="Open "]')).map((button) =>
+            button.getAttribute('aria-label')
+        );
+        expect(labels).toEqual(openButtons);
     });
 });

@@ -18,3 +18,27 @@ def validate_token_prices_set_together(
     raise serializers.ValidationError(
         {missing_field: "Set both token prices, or leave both empty."}
     )
+
+
+def validate_cache_prices_need_base_prices(
+    input_cost_per_token: float | None,
+    output_cost_per_token: float | None,
+    cache_read_cost_per_token: float | None,
+    cache_write_cost_per_token: float | None,
+) -> None:
+    """Allow cache prices only on a config that has both of its own token prices.
+
+    Without the base prices cost comes from litellm's price map, where a cache price
+    would be ignored. The error is reported on the first cache price that is set.
+    """
+    if input_cost_per_token is not None and output_cost_per_token is not None:
+        return
+    cache_prices = {
+        "cache_read_cost_per_token": cache_read_cost_per_token,
+        "cache_write_cost_per_token": cache_write_cost_per_token,
+    }
+    for field, price in cache_prices.items():
+        if price is not None:
+            raise serializers.ValidationError(
+                {field: "Set the input and output token prices before a cache price."}
+            )

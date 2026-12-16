@@ -31,9 +31,10 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from loguru import logger
 from rbac.models import Organization
+from realtime.models import RealtimeAgentChat
 from src.shared.models.sessions import SessionData
 from src.shared.models.storage_scope import StorageAction, StorageCredentials
-from tables.models import PythonCodeResult, RealtimeAgentChat, Session
+from tables.models import PythonCodeResult, Session
 from tables.services.machine_file_access.compiler import CompiledFileAccess
 from tables.services.machine_file_access.errors import MachineFileAccessTooLargeError
 from tables.services.storage_service import get_storage_backend
@@ -42,6 +43,7 @@ from tables.services.storage_service.reconciler import StorageReconciler
 from storage_credentials.clients.minio_admin_client import StorageAdminGateway
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
+    OrgStorageCredentialMissingError,
     TemporaryCredentialIssueError,
 )
 from storage_credentials.models import TemporaryStorageAccount
@@ -85,6 +87,7 @@ class SessionCredentialService:
                 backend's limit; the message names the nodes that use it.
             CredentialScopeValidationError: A key has no entries in the session, or a
                 path escapes the org's prefix.
+            OrgStorageCredentialMissingError: If the org has no stored storage credential.
             TemporaryCredentialIssueError: If minting or DB persistence fails.
         """
         node_names_by_key = collect_storage_demand(session_data)
@@ -122,6 +125,7 @@ class SessionCredentialService:
         Raises:
             MachineFileAccessTooLargeError: The policy is over the storage backend's limit.
             CredentialScopeValidationError: A path escapes the org's prefix.
+            OrgStorageCredentialMissingError: If the org has no stored storage credential.
             TemporaryCredentialIssueError: If minting or DB persistence fails.
         """
         return self._mint_accounts(
@@ -149,6 +153,7 @@ class SessionCredentialService:
             MachineFileAccessTooLargeError: The policy is over the storage backend's limit.
             CredentialScopeValidationError: Nothing is allowed, or a path escapes the
                 org's prefix.
+            OrgStorageCredentialMissingError: If the org has no stored storage credential.
             TemporaryCredentialIssueError: If minting or DB persistence fails.
         """
         return self._mint_accounts(
@@ -199,6 +204,7 @@ class SessionCredentialService:
             MachineFileAccessTooLargeError: A policy is over the backend's size limit.
             CredentialScopeValidationError: A path escapes the org prefix or holds an IAM
                 wildcard or policy variable, or an account would allow nothing.
+            OrgStorageCredentialMissingError: the organization has no stored storage credential.
             TemporaryCredentialIssueError: minting or persisting failed.
         """
         planned = [
@@ -213,6 +219,9 @@ class SessionCredentialService:
 
         try:
             org_creds = org_credential_store.get(org_id=org_id)
+        except OrgStorageCredentialMissingError:
+            # Not temporary: retrying never helps, so the client gets its own code.
+            raise
         except Exception as error:
             logger.exception(
                 "Failed to retrieve org-level storage credentials for org_id={}: {}",

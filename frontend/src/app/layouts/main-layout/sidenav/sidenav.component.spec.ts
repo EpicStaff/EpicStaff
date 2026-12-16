@@ -36,7 +36,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
     let leaveFlowAllowed: boolean;
     let workspaceAllowed: boolean;
     let settingsAllowed: boolean;
-    let config: { isSessionAuditEnabled: boolean; isUserAuditEnabled: boolean };
+    let config: { isSessionAuditEnabled: boolean; isUserAuditEnabled: boolean; isRealtimeEnabled: boolean };
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
@@ -44,7 +44,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
         leaveFlowAllowed = true;
         workspaceAllowed = true;
         settingsAllowed = true;
-        config = { isSessionAuditEnabled: false, isUserAuditEnabled: false };
+        config = { isSessionAuditEnabled: false, isUserAuditEnabled: false, isRealtimeEnabled: true };
         TestBed.configureTestingModule({
             providers: [
                 {
@@ -74,6 +74,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
                         resolveStorageTab: () => 'files',
                         canOpenConfigureModelsDialog: () => settingsAllowed,
                         canAccessWorkspace: () => workspaceAllowed,
+                        canOpenDashboard: () => false,
                         resolveDefaultRoute: () => '/agents',
                         isSuperadmin: false,
                     },
@@ -123,6 +124,25 @@ describe('LeftSidebarComponent page shortcuts', () => {
         sidebar.detectChanges();
         return (sidebar.nativeElement as HTMLElement).querySelector('.sidenav-nav-link[aria-label="Audit"]');
     }
+
+    /** The names of the links a sidebar rendered after the test set the switches and permissions shows. */
+    function renderedLinkNames(): string[] {
+        const sidebar = TestBed.createComponent(LeftSidebarComponent);
+        sidebar.componentRef.setInput('width', 60);
+        sidebar.detectChanges();
+        return Array.from((sidebar.nativeElement as HTMLElement).querySelectorAll('a[href]')).map(
+            (link) => link.getAttribute('aria-label') ?? link.textContent!.trim()
+        );
+    }
+
+    it.each([
+        { voice: true, shown: true },
+        { voice: false, shown: false },
+    ])('shows Agent Chats only while voice is on (voice on: $voice)', ({ voice, shown }) => {
+        config.isRealtimeEnabled = voice;
+
+        expect(renderedLinkNames().includes('Agent Chats')).toBe(shown);
+    });
 
     it.each([
         {

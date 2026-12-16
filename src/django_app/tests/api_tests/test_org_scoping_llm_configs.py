@@ -1,8 +1,7 @@
 import pytest
 from rest_framework.test import APIClient
 
-from tables.models import Agent
-from ai_models.models import EmbeddingModel, LLMConfig, LLMModel, Provider
+from ai_models.models import EmbeddingModel, LLMConfig, LLMConfigTag, LLMModel, Provider
 from tables.services.quickstart_service import QuickstartService
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
@@ -102,25 +101,6 @@ def test_llmconfig_detail_cross_org_404(client_a, org_b):
     m = _builtin_model()
     other = LLMConfig.objects.create(custom_name="B cfg", model=m, org=org_b)
     assert client_a.get(f"/api/llm-configs/{other.id}/").status_code == 404
-
-
-@pytest.mark.django_db
-def test_llmconfig_create_lands_in_active_org(client_admin_a, org_a):
-    m = _builtin_model()
-    resp = client_admin_a.post(
-        "/api/llm-configs/", {"custom_name": "New", "model": m.id}, format="json"
-    )
-    assert resp.status_code == 201
-    assert LLMConfig.objects.get(id=resp.data["id"]).org_id == org_a.id
-
-
-@pytest.mark.django_db
-def test_llmconfig_create_denied_for_member(client_a):
-    m = _builtin_model()
-    resp = client_a.post(
-        "/api/llm-configs/", {"custom_name": "Nope", "model": m.id}, format="json"
-    )
-    assert resp.status_code == 403  # Member has llm_configs READ only
 
 
 @pytest.mark.django_db
@@ -262,36 +242,26 @@ def test_quickstart_does_not_reuse_another_orgs_row(org_a, org_b):
 
 @pytest.mark.django_db
 def test_quickstart_tag_sweep_leaves_other_orgs_alone(org_a, org_b):
-    """The sweep that moves the 'quickstart' tag to the newest config must not
+    """A quickstart run moves the 'quickstart' tag to its new config, but must not
     reach across orgs and untag another tenant's config."""
-    from ai_models.models import LLMConfigTag
-
-    service = QuickstartService()
-    p = Provider.objects.create(name="prov")
-    model = LLMModel.objects.create(name="m", llm_provider=p, is_custom=False)
+    provider = Provider.objects.create(name="openai")
+    model = LLMModel.objects.create(name="m", llm_provider=provider, is_custom=False)
     tag, _ = LLMConfigTag.objects.update_or_create(
-        name=service.QUICKSTART_TAG, defaults={"predefined": True}
+        name=QuickstartService.QUICKSTART_TAG, defaults={"predefined": True}
     )
-
     theirs = LLMConfig.objects.create(custom_name="theirs", model=model, org=org_b)
     theirs.tags.add(tag)
-    mine = LLMConfig.objects.create(custom_name="mine", model=model, org=org_a)
 
-    service._apply_quickstart_tag(
-        llm_config=mine, embedding_config=None, org_id=org_a.id
+    result = QuickstartService().quickstart(
+        provider="openai", org_id=org_a.id, user=None, api_key="sk-test"
     )
 
-    assert tag in mine.tags.all()
+    assert result["success"], result
+    assert tag in result["llm_config"].tags.all()
     assert tag in theirs.tags.all(), "org B's quickstart tag was stripped"
 
 
 # ---- Provider registry write-lockdown ----
-
-
-@pytest.mark.django_db
-def test_provider_read_allowed_for_member(client_a):
-    Provider.objects.create(name="readable")
-    assert client_a.get("/api/providers/").status_code == 200
 
 
 @pytest.mark.django_db

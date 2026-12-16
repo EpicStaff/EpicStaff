@@ -26,10 +26,12 @@ import {
 } from '@shared/components';
 import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { extractApiErrors } from '@shared/utils';
 import { EMPTY, Observable, of } from 'rxjs';
 import { catchError, defaultIfEmpty, switchMap } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
+import { CreateKnowledgeTourActions } from '../../../create-knowledge-tour/create-knowledge-tour-actions.service';
 import {
     BulkUpdateNaiveRagDocumentsResponse,
     EstimateDocumentConfig,
@@ -73,6 +75,9 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
     private pollingService = inject(KnowledgeSourcesPollingService);
     private dialog = inject(Dialog);
     private readonly collectionsStorage = inject(CollectionsStorageService);
+    private tourActions = inject(CreateKnowledgeTourActions);
+
+    protected readonly isTourMode = signal(false);
 
     @ViewChild(ConfigurationTableComponent) private table?: ConfigurationTableComponent;
 
@@ -102,6 +107,18 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
         effect(() => {
             this.canIndexChange()?.set(this.filteredAndCheckedDocIds().length > 0);
         });
+        effect(() => this.setTourMode(this.tourActions.isConfigureStepTourModeActive()));
+    }
+
+    private setTourMode(active: boolean): void {
+        if (this.isTourMode() === active) return;
+        this.isTourMode.set(active);
+        if (active) {
+            // `toggleAll(allChecked)` writes `checked: !allChecked` — the name describes the pre-click state,
+            // not the target state. Passing `false` therefore CHECKS every document, which is what tour mode
+            // needs: the user sees every file selected without having to click.
+            this.documentsStorageService.toggleAll(false);
+        }
     }
 
     ngOnInit() {
@@ -111,7 +128,12 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
             .fetchDocumentConfigs(id)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: () => this.handleDeepLink(),
+                next: () => {
+                    this.handleDeepLink();
+                    if (this.isTourMode()) {
+                        this.documentsStorageService.toggleAll(false);
+                    }
+                },
                 error: (e) => {
                     this.toastService.error('Failed to fetch documents');
                     console.error(e);
@@ -149,7 +171,7 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
     }
 
     /**
-     * Bulk-row apply to pending only. Save happens via Save & Run Indexing.
+     * Bulk-row apply to pending only. Save happens via Index selected.
      */
     applyPendingBulkEdit(patch: UpdateNaiveRagDocumentDtoRequest) {
         const config_ids = this.filteredAndCheckedDocIds();
@@ -241,8 +263,8 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
         return this.documentsStorageService.bulkPartialUpdate(id, checkedIds).pipe(
             defaultIfEmpty(null),
             catchError((err: HttpErrorResponse) => {
-                const first = err.error?.errors?.[0];
-                this.toastService.error(first?.reason ? `Save failed: ${first.reason}` : 'Save failed');
+                const fieldError = extractApiErrors(err).find(({ attr }) => attr !== null);
+                this.toastService.error(fieldError?.detail ? `Save failed: ${fieldError.detail}` : 'Save failed');
                 return of(null);
             })
         );

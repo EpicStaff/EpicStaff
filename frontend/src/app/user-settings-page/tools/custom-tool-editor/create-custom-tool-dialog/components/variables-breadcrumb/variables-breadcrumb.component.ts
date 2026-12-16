@@ -15,6 +15,8 @@ import {
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
 
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../../features/create-tool-tour/create-tool-tour-anchors';
+
 export interface BreadcrumbItem {
     label: string;
     icon?: string;
@@ -31,12 +33,17 @@ export class VariablesBreadcrumbComponent {
     private readonly destroyRef = inject(DestroyRef);
 
     crumbs = input<BreadcrumbItem[]>([]);
+    /** `data-tour` anchor the Create Tool tour binds on the whole `<nav>` — null when the tour is not pointing here. */
+    navTourAnchor = input<string | null>(null);
     crumbClick = output<number>();
 
     readonly hasOverflow = signal(false);
 
     /** The name of the first crumb, which shows only an icon. */
     protected readonly rootLabel = 'All parameters';
+
+    /** Anchor the Create Tool tour spotlights on the home crumb — bound only when `$index === 0`. */
+    protected readonly homeCrumbTourAnchor = CREATE_TOOL_TOUR_ANCHORS.breadcrumbHome;
 
     private readonly track = viewChild<ElementRef<HTMLElement>>('track');
     private readonly crumbButtons = viewChildren<ElementRef<HTMLButtonElement>>('crumbButton');

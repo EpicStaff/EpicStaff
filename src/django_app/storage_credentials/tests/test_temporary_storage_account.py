@@ -7,8 +7,9 @@ import pytest
 from django.db import IntegrityError, transaction
 
 from rbac.models import Organization
+from realtime.models import RealtimeAgentChat
 from storage_credentials.models import TemporaryStorageAccount
-from tables.models import Graph, PythonCodeResult, RealtimeAgentChat, Session
+from tables.models import Graph, PythonCodeResult, Session
 
 OWNERS = ("session", "python_code_result", "realtime_agent_chat")
 

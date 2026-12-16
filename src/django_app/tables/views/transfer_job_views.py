@@ -32,6 +32,7 @@ from tables.serializers.transfer_job_serializers import (
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.transfer_jobs.job_service import TransferJobService
+from tables.utils.streaming import async_chunks
 from user_audit.read_only import reads_only
 
 TICKET_QUERY_PARAM = "ticket"
@@ -206,7 +207,7 @@ class TransferJobViewSet(OrgScopedResolverMixin, viewsets.GenericViewSet):
             raise NotFound("The archive of this job is no longer stored.") from error
 
         response = StreamingHttpResponse(
-            _stream(first_chunk, chunks), content_type="application/zip"
+            async_chunks(_stream(first_chunk, chunks)), content_type="application/zip"
         )
         response["Content-Disposition"] = content_disposition_header(
             as_attachment=True, filename=job.file_name

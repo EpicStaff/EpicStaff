@@ -39,3 +39,10 @@ class KnowledgeSearchTarget(BaseModel):
     # The configs' settings the model catalog allows, as django_app sends them.
     embedder_parameters: dict[str, Any] | None = None
     llm_parameters: dict[str, Any] | None = None
+    # The LiteLLM argument each API key is sent as (`oci_key` for OCI).
+    embedder_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
+    # The organisation the search's provider calls are charged to, and the session whose
+    # total counts them. Without an organisation, knowledge_new checks no spend limit.
+    org_id: int | None = None
+    session_id: int | None = None

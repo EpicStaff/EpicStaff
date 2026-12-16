@@ -1,7 +1,7 @@
-import { DatePipe } from '@angular/common';
 import { Component, computed, DestroyRef, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { ButtonComponent, CheckboxComponent, ConfirmationDialogService } from '@shared/components';
+import { UserDatePipe } from '@shared/pipes';
 import { escapeHtml, formatFileSize } from '@shared/utils';
 import { switchMap } from 'rxjs';
 
@@ -21,9 +21,11 @@ import {
 import { createNeededSettingsForm, neededSettingValues } from '../../utils/plugin-setting-value.util';
 import { PluginAccessTableComponent } from '../plugin-access-table/plugin-access-table.component';
 import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
+import { PluginBuildOriginComponent } from '../plugin-build-origin/plugin-build-origin.component';
 import { PluginIconComponent } from '../plugin-icon/plugin-icon.component';
 import { PluginMenuIconComponent } from '../plugin-menu-icon/plugin-menu-icon.component';
 import { PluginNeededSettingsComponent } from '../plugin-needed-settings/plugin-needed-settings.component';
+import { PluginSourceNotPublicComponent } from '../plugin-source-not-public/plugin-source-not-public.component';
 import { PluginUpgradeReviewComponent } from '../plugin-upgrade-review/plugin-upgrade-review.component';
 
 /** Shown above an untrusted package's details; the SuperAdmin must acknowledge it before approving. */
@@ -53,10 +55,11 @@ const DATABASE_ACCESS = "Only this plugin's backend can connect to it.";
 const ICON_DATA_URL_PREFIXES = ['data:image/svg+xml;base64,', 'data:image/png;base64,'];
 
 /**
- * Everything in a package a SuperAdmin decides on: identity and publisher, trust and signature, review warnings, the
- * access it declares to EpicStaff, the permissions it gives people (with the built-in role defaults), its app menu
- * (with who sees each item), public paths, outbound hosts, its database, settings, limits, hooks and the package itself. For a new version of an
- * installed plugin, first what upgrading to it means ({@link PluginUpgradeReviewComponent}) and the settings it needs.
+ * Everything in a package a SuperAdmin decides on: identity and publisher, trust, signature, the market source it came
+ * from and who built it, review warnings, the access it declares to EpicStaff, the permissions it gives people (with
+ * the built-in role defaults), its app menu (with who sees each item), public paths, outbound hosts, its database,
+ * settings, limits, hooks and the package itself. For a new version of an installed plugin, first what upgrading to it
+ * means ({@link PluginUpgradeReviewComponent}) and the settings it needs.
  *
  * For a pending package it offers Approve ("Upgrade to <version>" for a new version) and Reject. Approving needs
  * every box the server asks for ticked (an untrusted package, new access) and every needed setting filled; the boxes
@@ -68,12 +71,14 @@ const ICON_DATA_URL_PREFIXES = ['data:image/svg+xml;base64,', 'data:image/png;ba
     imports: [
         ButtonComponent,
         CheckboxComponent,
-        DatePipe,
+        UserDatePipe,
         PluginAccessTableComponent,
         PluginBadgeComponent,
+        PluginBuildOriginComponent,
         PluginIconComponent,
         PluginMenuIconComponent,
         PluginNeededSettingsComponent,
+        PluginSourceNotPublicComponent,
         PluginUpgradeReviewComponent,
     ],
     templateUrl: './plugin-review-panel.component.html',

@@ -17,7 +17,8 @@ from rbac.access.entity_permissions import _file_rules
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import OrganizationUser, Role, RoleFileEntityPermission, RolePermission
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, PythonCode, StorageFile, WebhookTrigger
+from tables.graph_versioning.services import GraphVersioningService
+from tables.models import Graph, GraphVersion, PythonCode, StorageFile, WebhookTrigger
 from tables.models.graph_models import SubGraphNode, WebhookTriggerNode
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.purge_service import PurgeService
@@ -26,6 +27,7 @@ from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
+from tests.error_envelope import error_codes, error_context
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db
@@ -43,6 +45,7 @@ WEBHOOKS = ResourceType.WEBHOOKS.value
 GRAPHS_URL = "/api/graphs/"
 TRIGGERS_URL = "/api/webhook-triggers/"
 STORAGE_BIN_URL = "/api/storage/recycle-bin/"
+FLOW_VERSIONS_BIN_URL = "/api/flow-versions-bin/"
 MISSING_ID = 999_999
 
 
@@ -144,6 +147,74 @@ def test_rule_applies_again_after_restore(member_of, support, binned_flows):
     assert [sorted(flow_actions) for flow_actions in actions] == [["read", "update"], ["read"]]
 
 
+# ---- flow versions: a binned version follows its flow ----
+
+
+@pytest.fixture
+def binned_versions(acme, support):
+    """A binned version of a live flow per rule: none (View only), View and Edit, hidden."""
+    flows = SimpleNamespace(
+        order_status=Graph.objects.create(name="Order status", org=acme),
+        refund_bot=Graph.objects.create(name="Refund bot", org=acme),
+        payroll=Graph.objects.create(name="Payroll", org=acme),
+    )
+    give_rule(support, flows.refund_bot, READ | UPDATE)
+    give_rule(support, flows.payroll, 0)
+    versions = SimpleNamespace(
+        **{
+            name: GraphVersioningService().save_version(flow, name=f"{flow.name} v1")
+            for name, flow in vars(flows).items()
+        }
+    )
+    for version in vars(versions).values():
+        move_to_recycle_bin(version, None)
+    return versions
+
+
+def is_binned_version(version):
+    return not GraphVersion.objects.filter(pk=version.pk).exists()
+
+
+def test_binned_version_of_a_hidden_flow_is_unlisted_and_404(member_of, support, binned_versions):
+    client = member_of(support)
+    hidden_id = binned_versions.payroll.id
+
+    listed = client.get(f"{FLOW_VERSIONS_BIN_URL}recycle-bin/")
+    hidden_contents = client.get(f"{FLOW_VERSIONS_BIN_URL}{hidden_id}/recycle-bin-contents/")
+    missing_contents = client.get(f"{FLOW_VERSIONS_BIN_URL}{MISSING_ID}/recycle-bin-contents/")
+    hidden_restore = client.post(f"{FLOW_VERSIONS_BIN_URL}{hidden_id}/restore/")
+    missing_restore = client.post(f"{FLOW_VERSIONS_BIN_URL}{MISSING_ID}/restore/")
+
+    assert listed.status_code == 200, listed.content
+    assert {entry["id"] for entry in listed.json()["results"]} == {
+        binned_versions.order_status.id,
+        binned_versions.refund_bot.id,
+    }
+    assert (hidden_contents.status_code, hidden_contents.json()) == (404, missing_contents.json())
+    assert (hidden_restore.status_code, hidden_restore.json()) == (404, missing_restore.json())
+    assert is_binned_version(binned_versions.payroll)
+
+
+def test_restoring_a_binned_version_needs_edit_on_its_flow(member_of, support, binned_versions):
+    client = member_of(support)
+
+    view_only = client.post(f"{FLOW_VERSIONS_BIN_URL}{binned_versions.order_status.id}/restore/")
+    with_edit = client.post(f"{FLOW_VERSIONS_BIN_URL}{binned_versions.refund_bot.id}/restore/")
+
+    assert view_only.status_code == 403, view_only.content
+    assert error_context(view_only.json())["denied_entities"] == [
+        {
+            "entity_type": "flow",
+            "id": binned_versions.order_status.graph_id,
+            "name": "Order status",
+            "action": "update",
+        }
+    ]
+    assert is_binned_version(binned_versions.order_status)
+    assert with_edit.status_code == 200, with_edit.content
+    assert not is_binned_version(binned_versions.refund_bot)
+
+
 # ---- delete previews: a user the caller cannot view is named and blocks ----
 
 
@@ -242,11 +313,11 @@ def test_restoring_a_webhook_trigger_needs_run_on_every_flow_it_reconnects(
     restored = member_of(runs_both).post(url)
 
     assert refused.status_code == 403, refused.content
-    assert refused.json()["code"] == "trigger_nodes_require_use_permission"
-    assert refused.json()["denied_entities"] == [
+    assert error_codes(refused.json())[0] == "trigger_nodes_require_use_permission"
+    assert error_context(refused.json())["denied_entities"] == [
         {"entity_type": "flow", "id": flows[0].id, "name": "Orders", "action": "use"}
     ]
-    assert refused.json()["hidden_denied_count"] == 1
+    assert error_context(refused.json())["hidden_denied_count"] == 1
     assert still_binned
     assert restored.status_code == 200, restored.content
 
@@ -364,7 +435,7 @@ def test_storage_restore_needs_create_in_every_folder_it_comes_back_to(member_of
     )
 
     assert response.status_code == 403, response.content
-    denied = [(entry["name"], entry["action"]) for entry in response.json()["denied_entities"]]
+    denied = [(entry["name"], entry["action"]) for entry in error_context(response.json())["denied_entities"]]
     assert denied == [("far", "create"), ("out", "create")]
     assert StorageFile.deleted_objects.filter(org=acme).count() == 3
 

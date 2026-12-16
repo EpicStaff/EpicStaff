@@ -22,7 +22,10 @@ from tables.services.storage_service.archive_unpacking.extraction_guard import (
     ArchiveExtractionGuard,
     GuardedMemberReader,
 )
-from tables.services.storage_service.archive_unpacking.safe_readers import zip_entry_count
+from tables.services.storage_service.archive_unpacking.safe_readers import (
+    SUPPORTED_ZIP_COMPRESSION,
+    zip_entry_count,
+)
 
 ENVELOPE_MEMBER = "export.json"
 _ZIP_SIGNATURE = b"PK\x03\x04"
@@ -232,6 +235,12 @@ class ImportArchive:
                 raise invalid_archive(f"member {info.filename!r} is a link")
             if info.flag_bits & _ENCRYPTED_FLAG:
                 raise invalid_archive(f"member {info.filename!r} is encrypted")
+            if info.compress_type not in SUPPORTED_ZIP_COMPRESSION:
+                method = zipfile.compressor_names.get(info.compress_type, info.compress_type)
+                raise invalid_archive(
+                    f"member {info.filename!r} uses an unsupported compression method "
+                    f"({method}); re-create the archive with standard Deflate compression"
+                )
             if info.filename in seen_names:
                 raise invalid_archive(f"member {info.filename!r} appears twice")
             if (
@@ -240,7 +249,8 @@ class ImportArchive:
             ):
                 raise _export_json_too_big()
             # zipfile stops reading a member at its declared size, so the declared sizes
-            # are a safe upper bound of what the import can unpack.
+            # are a safe upper bound of what the import can unpack. That bounds memory only
+            # for the methods checked above: bzip2 and LZMA inflate a whole block first.
             total_size += info.file_size
             if total_size > settings.MAX_KNOWLEDGE_ARCHIVE_UNCOMPRESSED_SIZE:
                 raise _too_big_when_unpacked()

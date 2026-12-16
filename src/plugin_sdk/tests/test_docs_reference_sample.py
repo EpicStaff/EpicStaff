@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from conftest import REPO_ROOT
+from plugin_fixtures import REPO_ROOT
 from epicstaff_plugin.contracts.hook_api import HOOK_PATHS
 
 DOCS = REPO_ROOT / "docs" / "plugins"

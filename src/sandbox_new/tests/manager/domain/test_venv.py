@@ -3,6 +3,8 @@
 import pytest
 from pydantic import ValidationError
 
+from manager.application.ports import errors as port_errors
+from manager.domain import errors
 from manager.domain.enums import VenvStatus
 from manager.domain.models import Library, Venv
 from tests.builders import make_library, make_venv
@@ -250,11 +252,47 @@ def test_venv_mark_as_completed_clears_the_error():
     assert venv.error is None
 
 
-def test_venv_mark_as_failed_records_the_exception_text():
+@pytest.mark.parametrize(
+    ("failure", "expected_code", "expected_text"),
+    [
+        pytest.param(
+            RuntimeError("/var/lib/sandbox/venv-7: permission denied"),
+            "server_error",
+            None,
+            id="not-a-domain-error",
+        ),
+        pytest.param(
+            errors.CustomLibraryNotFoundError(custom_library_id=5),
+            "custom_library_not_found",
+            None,
+            id="domain-error-naming-an-id",
+        ),
+        pytest.param(
+            port_errors.PackageNotFoundError(package="ghost"),
+            "package_not_found",
+            "Package 'ghost' does not exist.",
+            id="uv-package-not-found",
+        ),
+    ],
+)
+def test_venv_mark_as_failed_records_the_code_and_keeps_only_the_users_own_words(
+    failure, expected_code, expected_text
+):
     venv = make_venv(status=VenvStatus.PROCESSING)
-    venv.mark_as_failed(RuntimeError("uv pip sync failed"))
+
+    venv.mark_as_failed(failure)
+
     assert venv.status is VenvStatus.FAILED
-    assert venv.error == "uv pip sync failed"
+    assert (venv.error_code, venv.error) == (expected_code, expected_text)
+
+
+def test_venv_set_libs_clears_the_failure_code_with_the_text():
+    venv = make_venv()
+    venv.mark_as_failed(port_errors.PackageNotFoundError(package="ghost"))
+
+    venv.set_libs([make_library(name="pandas")])
+
+    assert (venv.error_code, venv.error) == (None, None)
 
 
 def test_venv_id_cannot_be_reassigned():
@@ -558,3 +596,119 @@ def test_a_venv_with_no_libraries_uses_and_pins_nothing():
 
     assert venv.uses_custom_library("acme-core") is False
     assert venv.pins_custom_library("acme-core", "1.4.2") is False
+
+
+def test_record_available_versions_looks_libraries_up_by_distribution_name():
+    venv = make_venv(
+        name="data",
+        status=VenvStatus.COMPLETED,
+        libs=[
+            make_library(name="requests[socks]", specification=">=2.0", version="2.31.0"),
+            make_library(name="pandas", specification=">=2.0", version="2.1.0"),
+        ],
+    )
+
+    venv.record_available_versions({"requests": "2.33.0", "pandas": "2.2.0", "numpy": "2.0.0"})
+
+    assert [library.available_version for library in venv.libs] == ["2.33.0", "2.2.0"]
+
+
+def test_record_available_versions_forgets_a_library_the_resolution_did_not_name():
+    venv = make_venv(
+        name="data",
+        status=VenvStatus.COMPLETED,
+        libs=[
+            make_library(
+                name="pandas", specification=">=2.0", version="2.1.0", available_version="2.2.0"
+            )
+        ],
+    )
+
+    venv.record_available_versions({})
+
+    assert venv.libs[0].available_version is None
+
+
+def test_a_venv_is_checked_for_updates_by_default():
+    assert make_venv(name="data", status=VenvStatus.COMPLETED).is_checkable is True
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"system_key": "file_extractor"},
+        {"status": VenvStatus.FAILED},
+        {"status": VenvStatus.DECLARED},
+        {"status": VenvStatus.PROCESSING},
+    ],
+)
+def test_a_venv_is_not_checked_when_owned_or_not_built(overrides):
+    fields = {"name": "data", "status": VenvStatus.COMPLETED, **overrides}
+    assert make_venv(**fields).is_checkable is False
+
+
+def built_venv_with_updates():
+    return make_venv(
+        name="data",
+        status=VenvStatus.COMPLETED,
+        libs=[
+            make_library(
+                name="pandas", specification=">=2.0", version="2.1.0", available_version="2.2.0"
+            ),
+            make_library(
+                name="requests", specification=">=2.0", version="2.31.0", available_version="2.33.0"
+            ),
+        ],
+    )
+
+
+def test_updating_one_library_keeps_the_others_available_versions():
+    """The client sends the whole list, without the versions the check found."""
+    venv = built_venv_with_updates()
+
+    venv.set_libs(
+        [
+            make_library(name="pandas", specification=">=2.0"),
+            make_library(name="requests", specification=">=2.0", version="2.31.0"),
+        ]
+    )
+
+    assert [library.available_version for library in venv.libs] == ["2.2.0", "2.33.0"]
+    assert venv.status is VenvStatus.DECLARED
+
+
+def test_a_cleared_version_keeps_its_available_version_until_built():
+    venv = built_venv_with_updates()
+    venv.set_libs([make_library(name="pandas", specification=">=2.0")])
+    assert venv.libs[0].available_version == "2.2.0"
+
+    venv.apply_resolved_versions({"pandas": "2.2.0"})
+
+    assert venv.libs[0].version == "2.2.0"
+    assert venv.libs[0].available_version is None
+
+
+def test_a_narrowed_specification_drops_the_available_version():
+    venv = built_venv_with_updates()
+
+    venv.set_libs([make_library(name="pandas", specification=">=2.0,<2.2", version="2.1.0")])
+
+    assert venv.libs[0].available_version is None
+
+
+def test_a_removed_library_takes_nothing_forward():
+    venv = built_venv_with_updates()
+
+    venv.set_libs([make_library(name="numpy", specification=">=1.0")])
+
+    assert [(library.name, library.available_version) for library in venv.libs] == [
+        ("numpy", None)
+    ]
+
+
+def test_extras_do_not_hide_the_stored_available_version():
+    venv = built_venv_with_updates()
+
+    venv.set_libs([make_library(name="requests[socks]", specification=">=2.0", version="2.31.0")])
+
+    assert venv.libs[0].available_version == "2.33.0"

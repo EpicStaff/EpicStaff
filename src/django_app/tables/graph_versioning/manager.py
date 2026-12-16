@@ -134,7 +134,8 @@ class GraphVersioningManager:
         Restoring a version, or creating a flow from one, hands the restoring user
         code that reads the secrets it declares, and triggers that send their bot
         tokens, in a flow they can then edit and run. Each secret is asked on its own,
-        before anything is written (`_VersionReferences._assert_may_reference_secrets`):
+        before anything is written (`_VersionReferences._assert_may_reference_secrets`),
+        also for a recycle-bin restore that makes a new flow:
         Use on each one a node's code newly declares, on each one held under code the
         restore changes, and on each bot token no trigger of the flow holds now. So a
         person reaching here may re-link every declaration `_may_link` allows. A

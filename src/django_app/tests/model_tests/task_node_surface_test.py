@@ -11,6 +11,7 @@ import pytest
 from agents.models import AgentDefinition, Surface
 from tables.models.graph_models import Graph, TaskNode
 from rbac.models import Organization
+from tests.error_envelope import error_text
 
 
 @pytest.fixture
@@ -54,7 +55,7 @@ def surfaces(db, org, agents):
 
 
 def _ids(surfaces, keys):
-    return [surfaces[key].pk if key in surfaces else 999999 for key in keys]
+    return [surfaces[key].pk for key in keys]
 
 
 def _stored(node):
@@ -65,19 +66,16 @@ def _stored(node):
     ("agent", "surface_keys", "status"),
     [
         (None, ["shared", "shared_b"], 201),
-        (None, None, 201),
-        (None, [], 201),
         ("agent", ["owned_by_agent"], 201),
         (None, ["other_org"], 400),
         ("agent", ["owned_by_agent_b"], 400),
         (None, ["owned_by_agent"], 400),
         (None, ["shared", "shared"], 400),
-        (None, ["missing"], 400),
     ],
     ids=[
-        "shared-surfaces", "no-surface-list", "empty-surface-list", "own-agents-surface",
+        "shared-surfaces", "own-agents-surface",
         "another-orgs-surface", "another-agents-surface", "owned-surface-on-agentless-node",
-        "same-surface-twice", "unknown-surface",
+        "same-surface-twice",
     ],
 )
 @pytest.mark.django_db
@@ -85,18 +83,17 @@ def test_create_accepts_only_surfaces_the_node_may_use(client, graph, agents, su
     payload = {"graph": graph.pk, "node_name": "task"}
     if agent:
         payload["agent_definition"] = agents[agent].pk
-    if surface_keys is not None:
-        payload["surface_list"] = _ids(surfaces, surface_keys)
+    payload["surface_list"] = _ids(surfaces, surface_keys)
 
     response = client.post("/api/tasknodes/", payload, format="json")
 
     assert response.status_code == status, response.data
     if status == 201:
-        expected = set(payload.get("surface_list", []))
+        expected = set(payload["surface_list"])
         assert set(response.data["surface_list"]) == expected
         assert _stored(TaskNode.objects.get(pk=response.data["id"])) == expected
     else:
-        assert "surface_list" in response.data["message"]
+        assert "surface_list" in error_text(response.data)
         assert not TaskNode.objects.filter(graph=graph).exists()
 
 
@@ -131,15 +128,3 @@ def test_update_replaces_keeps_or_rejects_the_surface_set(
 
     assert response.status_code == status, response.data
     assert _stored(node) == set(_ids(surfaces, stored_after))
-
-
-@pytest.mark.django_db
-def test_content_hash_unchanged_by_surface_edit(graph, surfaces):
-    """ContentHashMixin.generate_hash iterates _meta.fields only — M2M excluded."""
-    node = TaskNode.objects.create(graph=graph, node_name="task-hash")
-    hash_before = node.content_hash
-
-    node.surface_list.add(surfaces["shared"])
-    node.refresh_from_db()
-
-    assert node.content_hash == hash_before

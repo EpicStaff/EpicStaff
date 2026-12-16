@@ -7,7 +7,6 @@ from django.utils import timezone
 from rest_framework import status
 
 from rbac.authorship import LastEditDestroyViewSetMixin
-from rbac.models import Role
 from tables.models import Edge, Graph, PythonCode, PythonNode, Secret, StorageFile
 from tables.models.base_models import SoftDeleteMixin
 from tables.services.graph_bulk_save_service.registry import (
@@ -17,7 +16,6 @@ from tables.services.graph_bulk_save_service.registry import (
 from tables.services.recycle_bin import empty_service
 from tables.services.recycle_bin.purge_service import RETENTION_JOB_ACTOR, PurgeService
 from tables.services.secrets import secret_service
-from tables.services.soft_delete import DeleteService
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from user_audit.context import user_action_context
@@ -94,22 +92,6 @@ def test_binning_a_flow_records_one_moved_to_recycle_bin_not_one_per_node(
     [event] = sent_events
     assert _target(event) == ("moved_to_recycle_bin", "flow", str(flow.id), "Billing flow")
     assert (event.org_id, event.actor_user_id, event.route) == (acme.id, admin_acme.id, None)
-
-
-def test_delete_service_records_deleted_for_a_row_it_cannot_bin(
-    rf, acme, admin_acme, sent_events, django_capture_on_commit_callbacks
-):
-    role = Role.objects.create(org=acme, name="Auditor")
-    role_id = role.id
-    request = rf.delete("/api/admin/roles/")
-    request.user = admin_acme
-
-    with user_action_context(request), django_capture_on_commit_callbacks(execute=True):
-        DeleteService.delete(role)
-
-    assert not Role.objects.filter(pk=role_id).exists()
-    [event] = sent_events
-    assert _target(event) == ("deleted", "role", str(role_id), "Auditor")
 
 
 def test_deleting_an_already_binned_flow_records_nothing_and_keeps_the_fallback_out(

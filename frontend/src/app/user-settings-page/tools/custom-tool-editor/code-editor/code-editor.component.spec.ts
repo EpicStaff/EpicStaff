@@ -1,8 +1,11 @@
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
+import { CodePreferences } from '@shared/models';
+import type { editor as MonacoEditor } from 'monaco-editor';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 
+import { ProfileService } from '../../../../services/auth/profile.service';
 import { ToastService } from '../../../../services/notifications';
 import { RuffDiagnosticsService } from '../../../../shared/ruff-linter/services/ruff-diagnostics.service';
 import { RuffWasmService } from '../../../../shared/ruff-linter/services/ruff-wasm.service';
@@ -10,11 +13,18 @@ import { CodeEditorComponent } from './code-editor.component';
 
 describe('CodeEditorComponent', () => {
     let fixture: ComponentFixture<CodeEditorComponent>;
+    // The signed-in user, with the code preferences they stored; the rest of their preferences are the defaults.
+    const currentUser = signal<{ id: number; preferences: { code: Partial<CodePreferences> } }>({
+        id: 1,
+        preferences: { code: {} },
+    });
 
     beforeEach(() => {
+        currentUser.set({ id: 1, preferences: { code: {} } });
         TestBed.configureTestingModule({
             imports: [CodeEditorComponent],
             providers: [
+                { provide: ProfileService, useValue: { currentUserSignal: currentUser } },
                 { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
                 { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
                 { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
@@ -65,7 +75,12 @@ describe('CodeEditorComponent', () => {
             fixture.detectChanges();
             const position = { lineNumber: 1, column: 7 };
             const model = { getWordUntilPosition: () => ({ startColumn: 7, endColumn: 7 }) };
-            const editor = { updateOptions: () => {}, getModel: () => model, layout: () => {} };
+            const editor = {
+                updateOptions: () => {},
+                onDidDispose: () => ({ dispose: () => {} }),
+                getModel: () => model,
+                layout: () => {},
+            };
             fixture.componentInstance.onEditorInit(
                 editor as unknown as Parameters<CodeEditorComponent['onEditorInit']>[0]
             );
@@ -80,6 +95,45 @@ describe('CodeEditorComponent', () => {
                 'get_secret("api_key")',
                 'get_secret("Ключ API-v2.0")',
             ]);
+        });
+    });
+
+    describe('code editor preferences', () => {
+        /** Stands in for the Monaco editor, which does not run in jsdom: keeps every option it was given, as Monaco does. */
+        function startEditor(): MonacoEditor.IEditorOptions {
+            const options: MonacoEditor.IEditorOptions = {};
+            const editor = {
+                updateOptions: (next: MonacoEditor.IEditorOptions) => Object.assign(options, next),
+                onDidDispose: () => ({ dispose: () => {} }),
+                getModel: () => null,
+                layout: () => {},
+            };
+            vi.stubGlobal(
+                'ResizeObserver',
+                class {
+                    observe(): void {}
+                    disconnect(): void {}
+                }
+            );
+            fixture.detectChanges();
+            fixture.componentInstance.onEditorInit(
+                editor as unknown as Parameters<CodeEditorComponent['onEditorInit']>[0]
+            );
+            return options;
+        }
+
+        afterEach(() => vi.unstubAllGlobals());
+
+        it('opens with my font size over its own, and goes back to the default size on a reset', () => {
+            currentUser.set({ id: 1, preferences: { code: { editor_font_size: 18 } } });
+
+            const options = startEditor();
+            expect(options).toMatchObject({ fontSize: 18 });
+
+            currentUser.set({ id: 1, preferences: { code: { editor_font_size: null } } });
+            fixture.detectChanges();
+
+            expect(options).toHaveProperty('fontSize', undefined);
         });
     });
 });

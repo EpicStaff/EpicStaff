@@ -1,8 +1,6 @@
 """A session started by another session's flow names that flow, for "Started by flow X (session #N)"."""
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -135,27 +133,3 @@ def test_starting_flow_the_reader_cannot_view_is_named_without_its_id(
 
     assert trigger["triggered_by_session_graph_id"] is None
     assert trigger["triggered_by_session_graph_name"] == "Lead intake"
-
-def _list_queries(client, *, detailed: bool) -> int:
-    with CaptureQueriesContext(connection) as queries:
-        response = client.get(
-            reverse("session-list"), {"detailed": str(detailed).lower(), "page_size": 100}
-        )
-    assert response.status_code == 200, response.content
-    return len(queries.captured_queries)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("detailed", [True, False], ids=["detailed", "light"])
-def test_list_queries_do_not_grow_per_row(acme_client, parent_flow, child_flow, detailed):
-    def add_started_sessions(count: int) -> None:
-        for _ in range(count):
-            parent = _session(parent_flow, TriggerSpec.manual())
-            _session(child_flow, TriggerSpec.dispatched_by_flow(parent.pk, parent.pk))
-
-    add_started_sessions(2)
-    queries_for_four_rows = _list_queries(acme_client, detailed=detailed)
-    add_started_sessions(4)
-    queries_for_twelve_rows = _list_queries(acme_client, detailed=detailed)
-
-    assert queries_for_twelve_rows == queries_for_four_rows

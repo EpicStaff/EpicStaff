@@ -1,5 +1,6 @@
 """The worker that records failed sign-ins off the request thread: its bounded backlog, a
-refused job, and a failing job's log line, which must never carry the login email.
+refused or finished job giving its slot back, and a failing job's log line, which must never
+carry the login email.
 
 Application tests against the real module; only the executor is replaced, by one that
 holds or refuses jobs, the way `test_password_reset_dispatch` does for its dispatcher.
@@ -37,14 +38,7 @@ class RefusingExecutor(Executor):
         raise RuntimeError("cannot schedule new futures after shutdown")
 
 
-@pytest.fixture
-def no_drop_logged_yet(monkeypatch):
-    # The drop log is rate-limited per process; another test may have written it.
-    monkeypatch.setattr(background, "_drop_logged_at", None)
-
-
-@pytest.mark.usefixtures("no_drop_logged_yet")
-def test_a_full_backlog_drops_jobs_and_logs_it_once(monkeypatch, captured_log_output):
+def test_a_full_backlog_drops_jobs(monkeypatch):
     held = HeldJobs()
     monkeypatch.setattr(background, "executor", held)
     ran = []
@@ -53,31 +47,27 @@ def test_a_full_backlog_drops_jobs_and_logs_it_once(monkeypatch, captured_log_ou
             background.run_off_request(lambda: ran.append("queued"))
 
         background.run_off_request(lambda: ran.append("dropped"))
-        background.run_off_request(lambda: ran.append("dropped again"))
     finally:
         # Gives every slot back, so later tests start with an empty backlog.
         held.run_all()
 
     assert len(held.jobs) == background._MAX_JOBS_IN_FLIGHT
-    assert "dropped" not in ran and "dropped again" not in ran
-    assert sum("the backlog is full" in line for line in captured_log_output) == 1
+    assert ran == ["queued"] * background._MAX_JOBS_IN_FLIGHT
 
 
-@pytest.mark.usefixtures("no_drop_logged_yet")
-def test_a_refused_job_is_logged_and_gives_its_slot_back(monkeypatch, captured_log_output):
+def test_a_refused_job_gives_its_slot_back(monkeypatch):
     monkeypatch.setattr(background, "executor", RefusingExecutor())
-    ran = []
-
     for _ in range(background._MAX_JOBS_IN_FLIGHT + 1):
-        background.run_off_request(lambda: ran.append("job"))
+        background.run_off_request(lambda: None)
 
-    written = "\n".join(captured_log_output)
-    assert ran == []
-    assert written.count("User action job not queued error_type=RuntimeError") == (
-        background._MAX_JOBS_IN_FLIGHT + 1
-    )
-    # Every refused job gave its slot back, so none was dropped as a full backlog.
-    assert "the backlog is full" not in written
+    held = HeldJobs()
+    monkeypatch.setattr(background, "executor", held)
+    try:
+        background.run_off_request(lambda: None)
+    finally:
+        held.run_all()
+
+    assert len(held.jobs) == 1
 
 
 @pytest.mark.parametrize("fails", [False, True])

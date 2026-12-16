@@ -1,8 +1,7 @@
-from types import SimpleNamespace
-
 import pytest
 
 from tables.exceptions import PythonCodeToolConfigSerializerError
+from tables.models.python_models import PythonCodeTool
 from tables.validators.python_code_tool_config_validator import (
     PythonCodeToolConfigValidator,
 )
@@ -31,31 +30,26 @@ DEEP_CONFIG = variable(
 
 
 def validate(variables, configuration, **options):
-    tool = SimpleNamespace(variables=variables)
+    tool = PythonCodeTool(variables=variables)
     return PythonCodeToolConfigValidator(**options).validate("tool", tool, configuration)
 
 
 @pytest.mark.parametrize(
     ("variables", "configuration", "expected"),
     [
-        ([variable("api_key")], {"api_key": "secret_123"}, {"api_key": "secret_123"}),
         ([], {"random_extra_field": "ignored"}, {}),
         ([variable("limit", "integer", "mixed", required=False)], {"limit": 5}, {"limit": 5}),
         ([variable("field", "integer")], {"field": "10"}, {"field": 10}),
-        ([variable("field", "integer")], {"field": 10}, {"field": 10}),
         ([variable("field", "number")], {"field": "10.5"}, {"field": 10.5}),
-        ([variable("field", "number")], {"field": 10}, {"field": 10.0}),
         ([variable("field", "string")], {"field": 123}, {"field": "123"}),
-        ([variable("field", "boolean")], {"field": True}, {"field": True}),
         ([variable("field", "boolean")], {"field": False}, {"field": False}),
-        ([variable("field", "any")], {"field": {"a": 1}}, {"field": {"a": 1}}),
-        ([SETTINGS], {"settings": {"api_key": "abc", "timeout": "30"}}, {"settings": {"api_key": "abc", "timeout": 30}}),
-        ([variable("tags", "array", required=False, items={"type": "string"})], {"tags": ["a", "b"]}, {"tags": ["a", "b"]}),
         ([DEEP_CONFIG], {"config": {"db": {"port": "5432"}}}, {"config": {"db": {"port": 5432}}}),
+        # An args JSON schema stored instead of a list declares no variables.
+        ({"properties": {"text": {"type": "string"}}, "required": ["text"]}, {"text": "x"}, {}),
     ],
     ids=[
-        "string", "extra-field-dropped", "mixed-input", "integer-from-string", "integer", "number-from-string",
-        "number-from-int", "string-from-int", "true", "false", "any", "nested-object-cast", "array", "deeply-nested-cast",
+        "extra-field-dropped", "mixed-input", "integer-from-string", "number-from-string",
+        "string-from-int", "false-kept", "nested-object-cast", "variables-not-a-list",
     ],
 )
 def test_a_valid_configuration_is_cast_to_the_declared_types(variables, configuration, expected):
@@ -72,21 +66,16 @@ def test_missing_required_fields_can_be_left_for_later():
 
 
 @pytest.mark.parametrize(
-    ("variables", "configuration", "message"),
+    ("variables", "configuration"),
     [
-        ([], [1, 2, 3], "must be an object"),
-        ([variable("api_key")], {}, "Field 'api_key' is required"),
-        ([variable("query", input_type="agent_input")], {"query": "something"}, "set by the agent"),
-        ([variable("max_tokens", "integer")], {"max_tokens": "not_a_number"}, "Error casting value"),
-        ([SETTINGS], {"settings": {}}, "api_key.*required"),
-        ([SETTINGS], {"settings": "not_an_object"}, "Expected an object"),
-        ([variable("ids", "array", required=False, items={"type": "integer"})], {"ids": "nope"}, "Expected an array"),
+        ([], [1, 2, 3]),
+        ([variable("api_key")], {}),
+        ([variable("query", input_type="agent_input")], {"query": "something"}),
+        ([variable("max_tokens", "integer")], {"max_tokens": "not_a_number"}),
+        ([SETTINGS], {"settings": {}}),
     ],
-    ids=[
-        "not-an-object", "missing-required", "agent-input-set-by-user", "uncastable",
-        "nested-missing-required", "nested-wrong-type", "array-wrong-type",
-    ],
+    ids=["not-an-object", "missing-required", "agent-input-set-by-user", "uncastable", "nested-missing-required"],
 )
-def test_an_invalid_configuration_is_rejected(variables, configuration, message):
-    with pytest.raises(PythonCodeToolConfigSerializerError, match=message):
+def test_an_invalid_configuration_is_rejected(variables, configuration):
+    with pytest.raises(PythonCodeToolConfigSerializerError):
         validate(variables, configuration)

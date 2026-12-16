@@ -30,6 +30,7 @@ import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
 import { computeUniqueName } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../../../../services/config';
 import { AgentDefaultSurface, AgentSurfacePlace } from '../../../../../models/agent-definition.model';
 import {
     CreateSurfaceRequest,
@@ -71,6 +72,7 @@ import { SurfaceCardComponent } from './surface-card/surface-card.component';
 export class AgentSurfacesPanelComponent {
     private readonly surfaceDrag = inject(SurfaceDragService);
     private readonly permissionService = inject(PermissionsService);
+    private readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
 
     readonly canCreateSurfaces = computed(() => this.permissionService.can(ResourceCode.Surfaces, ActionCode.Create));
     readonly canEditSurfaces = computed(() => this.permissionService.can(ResourceCode.Surfaces, ActionCode.Update));
@@ -107,7 +109,11 @@ export class AgentSurfacesPanelComponent {
     readonly surfaceChange = output<{ id: number; patch: PartialUpdateSurfaceRequest }>();
     readonly viewSummary = output<{ place: SurfaceCategoryId; surfaceIds: number[] }>();
 
-    readonly categories = SURFACE_CATEGORIES;
+    /**
+     * Without voice there is no Realtime category. Its stored places stay: every place change starts from the agent's
+     * full place list, not from the categories shown here.
+     */
+    readonly categories = SURFACE_CATEGORIES.filter((category) => this.isRealtimeEnabled || category.id !== 'realtime');
     readonly searchQuery = signal('');
     readonly expandedSurfaceId = signal<number | null>(null);
     private readonly activeTabBySurfaceId = signal<ReadonlyMap<number, SurfaceTabId>>(new Map());

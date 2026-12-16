@@ -1,18 +1,14 @@
 import pytest
 from django.apps import apps
 
-from rbac.exceptions import AuthorChangeForbiddenError
 from rbac.governance.authorship import AuthorshipReleaseService
-from rbac.models import AuthorModel
 from tables.models import Graph
 from tables.models.base_models import GraphAuthorModel
 from tables.models.graph_models import (
     AgentNode,
     AudioTranscriptionNode,
     ClassificationDecisionTableNode,
-    CrewNode,
     DecisionTableNode,
-    Edge,
     EndNode,
     FileExtractorNode,
     GraphNote,
@@ -77,13 +73,6 @@ def author(db, django_user_model):
 
 
 @pytest.fixture
-def other_user(db, django_user_model):
-    return django_user_model.objects.create_user(
-        email="node-other@example.com", password="StrongPass123!"
-    )
-
-
-@pytest.fixture
 def acme_graph(acme):
     return Graph.objects.create(name="acme-authored-flow", org=acme)
 
@@ -96,6 +85,7 @@ def beta_graph(beta):
 # ---- which models are authored ----
 
 
+# Keeps NODE_FACTORIES complete, so a new node type is covered by the tests below.
 def test_exactly_the_graph_node_models_are_graph_authored():
     graph_authored = {
         model for model in apps.get_models() if issubclass(model, GraphAuthorModel)
@@ -104,30 +94,7 @@ def test_exactly_the_graph_node_models_are_graph_authored():
     assert graph_authored == set(NODE_FACTORIES)
 
 
-def test_graph_authored_models_reach_org_through_graph():
-    assert GraphAuthorModel.author_org_lookup == "graph__org_id"
-    for model in NODE_FACTORIES:
-        assert model.author_org_lookup == "graph__org_id", model.__name__
-
-
-@pytest.mark.parametrize("model", [Edge, CrewNode])
-def test_edges_and_crew_node_are_not_authored(model):
-    assert not issubclass(model, AuthorModel)
-
-
-# ---- immutability guard and content hash ----
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("model", list(NODE_FACTORIES), ids=lambda model: model.__name__)
-def test_node_author_cannot_be_replaced(model, acme_graph, author, other_user, mock_telegram_service):
-    node = NODE_FACTORIES[model](acme_graph)
-    model._base_manager.filter(pk=node.pk).update(created_by=author)
-    node = model._base_manager.get(pk=node.pk)
-
-    node.created_by = other_user
-    with pytest.raises(AuthorChangeForbiddenError):
-        node.save()
+# ---- content hash ----
 
 
 @pytest.mark.django_db

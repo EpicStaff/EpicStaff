@@ -19,6 +19,7 @@ from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.recycle_bin import bulk_service
 from tables.views import recycle_bin_mixins
 from tests.entity_permission_fixtures import client_of
+from tests.error_envelope import error_codes, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 WAIT_SECONDS = 10
@@ -76,8 +77,8 @@ def test_a_save_waiting_past_the_limit_answers_409_and_writes_nothing(
     )
 
     assert response.status_code == status.HTTP_409_CONFLICT, response.content
-    assert response.json()["code"] == "org_save_in_progress"
-    assert response.json()["message"] == (
+    assert error_codes(response.json())[0] == "org_save_in_progress"
+    assert error_text(response.json()) == (
         "Another save in this organization is in progress. Try again in a moment."
     )
     node.refresh_from_db()

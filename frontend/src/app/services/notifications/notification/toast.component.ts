@@ -45,6 +45,7 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
                         <button
                             type="button"
                             class="toast-action-btn text-body-medium"
+                            data-test="toast-action-button"
                             (click)="runAction(toast.id, action); $event.stopPropagation()"
                         >
                             {{ action.label }}

@@ -7,6 +7,7 @@ from domain.models import (
     PreviewChunk,
     Rag,
 )
+from infrastructure.database.mappers.stored_failure import stored_error_message
 from infrastructure.database.models import (
     NaiveRag,
     NaiveRagChunk,
@@ -86,7 +87,7 @@ def naive_rag_update_values(rag: Rag) -> dict:
     return {
         "rag_status": rag.status,
         "indexing_document_config_ids": list(rag.indexing_document_ids),
-        "error_message": rag.error_message,
+        "error_message": stored_error_message(rag),
         "outdated_reasons": rag.outdated_reasons or {},
     }
 
@@ -100,7 +101,7 @@ def document_update_values(document: Document) -> dict:
         "indexed_chunk_overlap": config.chunk_overlap if config else None,
         "indexed_additional_params": config.extra if config else None,
         "indexed_content_hash": document.indexed_content_hash,
-        "error_message": document.error_message,
+        "error_message": stored_error_message(document),
     }
 
 

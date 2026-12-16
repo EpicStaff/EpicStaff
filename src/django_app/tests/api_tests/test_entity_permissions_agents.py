@@ -19,17 +19,17 @@ from agents.models.agent_models import AgentDefaultSurface, SurfacePlace
 from agents.models.surface_models import Surface
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph
-from tables.models.graph_models import TaskNode
-from tables.models.realtime_models import (
+from realtime import views as realtime_views
+from realtime.models import (
     ConversationRecording,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
+    RealtimeChannel,
     RealtimeSessionItem,
 )
-from tables.models.webhook_models import RealtimeChannel
+from tables.models import Graph
+from tables.models.graph_models import TaskNode
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
-from tables.views import views as realtime_views
 from tests.entity_permission_fixtures import (
     client_of,
     denied,
@@ -38,6 +38,7 @@ from tests.entity_permission_fixtures import (
     rows_of,
     without_digits,
 )
+from tests.error_envelope import error_codes, error_context
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE = (
@@ -113,7 +114,7 @@ def test_agent_without_the_action_is_403(support_client, agents, method, action)
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == denied(agents.order_desk, action)
+    assert error_context(response.json())["denied_entities"] == denied(agents.order_desk, action)
     assert AgentDefinition.objects.filter(pk=agents.order_desk.pk, name="Order desk").exists()
 
 
@@ -193,7 +194,7 @@ def test_realtime_part_of_a_view_only_agent_cannot_be_changed(support_client, ag
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == denied(agent, "update")
+    assert error_context(response.json())["denied_entities"] == denied(agent, "update")
     assert not RealtimeAgentDefinition.objects.filter(wake_word="hello").exists()
     assert RealtimeAgentDefinition.objects.filter(agent_definition=agent).exists() == (
         method != "post"
@@ -312,7 +313,7 @@ def test_owned_surface_write_needs_edit_on_the_agent(support_client, agents, sur
     )
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert error_context(view_only.json())["denied_entities"] == denied(agents.order_desk, "update")
     assert Surface.objects.filter(pk=surfaces.of_order_desk.pk, name="Order desk notes").exists()
     assert with_edit.status_code == {"patch": 200, "delete": 204}[method], with_edit.content
     names_left = list(
@@ -336,7 +337,7 @@ def test_surface_given_an_owner_agent_needs_edit_on_it(support_client, agents, s
     with_edit = send(agents.refund_agent.id)
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert error_context(view_only.json())["denied_entities"] == denied(agents.order_desk, "update")
     assert hidden.status_code == 400, hidden.content
     assert without_digits(hidden) == without_digits(missing)
     assert with_edit.status_code in (200, 201), with_edit.content
@@ -367,7 +368,7 @@ def test_shared_surface_is_unchanged(django_user_model, acme, agents, surfaces):
     assert [row["name"] for row in rows_of(listed)] == ["Shared"]
     assert changed.status_code == 200, changed.content
     assert deleted.status_code == 403, deleted.content
-    assert "denied_entities" not in deleted.json()
+    assert error_codes(deleted.json()) == ["permission_denied"]
 
 
 # ---- surface usage: names of hidden agents and flows, nothing else ----
@@ -456,9 +457,9 @@ def test_surface_bin_lists_and_restores_only_by_the_owner_agent(
         "Refund notes",
     }
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert error_context(view_only.json())["denied_entities"] == denied(agents.order_desk, "update")
     assert bulk.status_code == 403, bulk.content
-    assert bulk.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert error_context(bulk.json())["denied_entities"] == denied(agents.order_desk, "update")
     assert with_edit.status_code == 200, with_edit.content
     assert set(Surface.objects.values_list("name", flat=True)) == {"Refund notes"}
 
@@ -477,7 +478,7 @@ def test_surface_of_an_agent_in_the_bin_restores_shared_by_edit_on_that_agent(
     with_edit = support_client.post(f"{SURFACES_URL}{surfaces.of_refund_agent.id}/restore/")
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert error_context(view_only.json())["denied_entities"] == denied(agents.order_desk, "update")
     assert with_edit.status_code == 200, with_edit.content
     restored = Surface.objects.get(pk=surfaces.of_refund_agent.pk)
     assert restored.owner_agent_id is None
@@ -557,7 +558,7 @@ def test_voice_row_delete_needs_edit_on_the_agent(support_client, agents, voice_
     with_edit = delete(voice_rows.refund_agent)
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert error_context(view_only.json())["denied_entities"] == denied(agents.order_desk, "update")
     assert with_edit.status_code == 204, with_edit.content
     model = type(getattr(voice_rows.order_desk, row))
     assert model.objects.filter(pk=getattr(voice_rows.order_desk, row).pk).exists()
@@ -619,7 +620,7 @@ def test_channel_of_no_agent_keeps_the_type_check_and_pointing_one_at_an_agent_n
 
     assert renamed.status_code == 200, renamed.content
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert error_context(view_only.json())["denied_entities"] == denied(agents.order_desk, "update")
     assert with_edit.status_code == 200, with_edit.content
     unowned.refresh_from_db()
     assert unowned.realtime_agent_definition_id == realtime_parts.refund_agent.pk

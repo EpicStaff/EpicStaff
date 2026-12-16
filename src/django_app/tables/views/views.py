@@ -3,7 +3,6 @@ import time
 from collections import defaultdict
 from typing import ClassVar
 
-from agents.models import AgentDefinition
 from ai_models.serializers.default_config_serializers import DefaultModelsSerializer
 from django.conf import settings
 from django.db import transaction
@@ -43,8 +42,11 @@ from tables.clients import KnowledgeClient
 from tables.clients.errors import ClientResourceNotFoundError
 from tables.exceptions import (
     CodeRunTargetNotFoundError,
-    DocumentConfigNotFoundException,
     InvalidChunkParametersException,
+    NotificationEmailNotSentError,
+    QuickstartFailedError,
+    QuickstartNotFoundError,
+    QuickstartRefusedError,
 )
 from tables.filters import SessionFilter
 from tables.models import (
@@ -66,13 +68,13 @@ from tables.serializers.model_serializers import (
     TelegramTriggerNodeDataFieldsSerializer,
 )
 from tables.serializers.quickstart_serializers import (
+    QuickstartApplySerializer,
     QuickstartConfigSerializer,
     QuickstartSerializer,
     QuickstartStatusSerializer,
 )
 from tables.serializers.serializers import (
     BulkIdsSerializer,
-    InitRealtimeSerializer,
     NotifyEmailSerializer,
     ProcessRagIndexingEstimateSerializer,
     ProcessRagIndexingSerializer,
@@ -93,13 +95,9 @@ from tables.services.knowledge_services.indexing_service import IndexingService
 from tables.services.knowledge_services.naive_rag_service import NaiveRagService
 from tables.services.notification_email_sender import NotificationEmailSender
 from tables.services.quickstart_service import QuickstartService
-from tables.services.realtime_service import RealtimeService
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import (
     RunAdmissionRefusedError,
-    RunKind,
-    RunSubject,
-    assert_run_admitted,
 )
 from tables.services.run_python_code_service import RunPythonCodeService
 from tables.services.secrets import SecretResolver
@@ -139,7 +137,6 @@ from tables.swagger_schemas.python_code_schemas import RUN_PYTHON_CODE_POST
 from tables.swagger_schemas.python_node_test_mode_schema import (
     LAST_TEST_INPUT_SWAGGER as _LAST_TEST_INPUT_SWAGGER,
 )
-from tables.swagger_schemas.realtime_schemas import INIT_REALTIME_POST
 from tables.swagger_schemas.sessions_schema import (
     GET_UPDATES_GET,
     RUN_SESSION_POST,
@@ -173,7 +170,6 @@ converter_service = ConverterService()
 session_manager_service = SessionManagerService()
 session_test_run_service = SessionTestRunService(session_manager_service=session_manager_service)
 run_python_code_service = RunPythonCodeService()
-realtime_service = RealtimeService()
 quickstart_service = QuickstartService()
 notification_email_sender = NotificationEmailSender()
 
@@ -309,7 +305,8 @@ class SessionViewSet(
         for backend in list(self.filter_backends):
             queryset = backend().filter_queryset(request, queryset, self)
 
-        queryset = queryset.values("graph_id", "status").annotate(count=Count("status"))
+        # An explicit ordering would be added to GROUP BY and split the counts per session.
+        queryset = queryset.order_by().values("graph_id", "status").annotate(count=Count("status"))
         data = defaultdict(lambda: defaultdict(int))
         for row in queryset:
             data[row["graph_id"]][row["status"]] = row["count"]
@@ -320,8 +317,7 @@ class SessionViewSet(
     @action(detail=False, methods=["post"], url_path="bulk_delete")
     def bulk_delete(self, request):
         body = BulkIdsSerializer(data=request.data)
-        if not body.is_valid():
-            return Response({"detail": body.error_message}, status=status.HTTP_400_BAD_REQUEST)
+        body.is_valid(raise_exception=True)
         ids = body.validated_data["ids"]
 
         # Count the requested sessions before deleting: delete() also counts the
@@ -398,15 +394,14 @@ class RunSession(APIView):
         got_mb = round(total_size / 1024 / 1024, 2)
 
         if got_mb > max_mb:
-            return Response(
-                {"files": [f"Total files size exceeds {max_mb:.2f} MB (got {got_mb:.2f} MB)"]},
-                status=400,
+            raise ValidationError(
+                {"files": [f"Total files size exceeds {max_mb:.2f} MB (got {got_mb:.2f} MB)"]}
             )
 
         serializer = RunSessionSerializer(data=request.data)
         if not serializer.is_valid():
             logger.warning(f"Invalid data received in request: {serializer.errors}")
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            raise ValidationError(serializer.errors)
 
         callback_url = serializer.validated_data.get("callback_url")
         callback_secret = serializer.validated_data.get("callback_secret")
@@ -486,13 +481,13 @@ class RunSession(APIView):
         except APIException as error:
             # The run path raises its domain errors as APIExceptions. Any 4xx one (such as a
             # flow without an entry point, an undeclared secret or a deleted LLM provider)
-            # keeps the existing 400 with its message in `error`. A 5xx one, like any other
-            # exception, goes to the global handler, which answers without the internal text
-            # (503 for an exhausted database pool).
+            # is answered as a 400 that keeps the error's own code and text. A 5xx one, like
+            # any other exception, goes to the global handler, which answers without the
+            # internal text (503 for an exhausted database pool).
             if status.is_server_error(error.status_code):
                 raise
             logger.warning("Session for graph_id {} not started: {}", graph_id, error)
-            return Response(status=status.HTTP_400_BAD_REQUEST, data={"error": str(error)})
+            raise ValidationError(error.detail) from error
 
         return Response(
             data={"session_id": session_id},
@@ -620,19 +615,14 @@ class NotifyEmailView(APIView):
     @not_a_user_change
     def post(self, request, *args, **kwargs):
         serializer = NotifyEmailSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.is_valid(raise_exception=True)
 
         to_email = serializer.validated_data["to"]
         subject = serializer.validated_data["subject"]
         message = serializer.validated_data["message"]
 
-        sent, error = notification_email_sender.send(to=to_email, subject=subject, message=message)
-        if not sent:
-            return Response(
-                {"message": f"Failed to send notification email: {error}"},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+        if not notification_email_sender.send(to=to_email, subject=subject, message=message):
+            raise NotificationEmailNotSentError()
 
         return Response({"sent": True}, status=status.HTTP_200_OK)
 
@@ -692,8 +682,10 @@ class RunPythonCodeAPIView(APIView):
             return Response({"execution_id": execution_id}, status=status.HTTP_200_OK)
 
         python_code = serializer.validated_data["python_code"]
+        # Worded and coded like the field's own answer to an id that does not exist.
         not_found = ValidationError(
-            {"python_code_id": [f'Invalid pk "{python_code.pk}" - object does not exist.']}
+            {"python_code_id": [f'Invalid pk "{python_code.pk}" - object does not exist.']},
+            code="does_not_exist",
         )
         if not PythonCode.objects.filter(
             self._python_code_visible_q(org_id), pk=python_code.pk
@@ -760,114 +752,6 @@ class RunPythonCodeAPIView(APIView):
         return visible
 
 
-class InitRealtimeAPIView(APIView):
-    # A realtime session is a person's voice conversation; plugins have no part in it.
-    permission_classes = [IsAuthenticated, DenyPluginCredential]
-    _org_context = OrgContextService()
-
-    @extend_schema(**INIT_REALTIME_POST)
-    @not_a_user_change
-    def post(self, request):
-        logger.info("Received POST request to start a new session.")
-
-        serializer = InitRealtimeSerializer(data=request.data)
-        if not serializer.is_valid():
-            logger.warning(f"Invalid data received in request: {serializer.errors}")
-            return Response(
-                data={"error": str(serializer.errors)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        agent_definition_id = serializer.validated_data["agent_definition_id"]
-        config = serializer.validated_data.get("config", {})
-        # Visibility only, no behavior change: `config` is the dict that gets
-        # setattr-merged onto `RealtimeAgentChatData` in RealtimeService
-        # (see realtime_service.py's _apply_config_overrides). connection_key
-        # doesn't exist yet at this point, so correlate by
-        # agent_definition_id — logged so a future occurrence of a
-        # null-org_id (or any other unexpected-field) session can be traced
-        # back to exactly what config payload the caller sent.
-        logger.info(
-            "init-realtime: agent_definition_id={} config={}",
-            agent_definition_id,
-            config,
-        )
-
-        if isinstance(request.auth, ApiKey) and request.auth.key_type == ApiKey.KeyType.SYSTEM:
-            # Trusted internal caller (realtime's Twilio MediaStream bridge, see
-            # _voice_stream_handler) has no end-user session and therefore no
-            # X-Organization-Id to send. It already resolved the agent definition
-            # server-side (via RealtimeChannelViewSet.lookup_by_token, itself
-            # scoped by the channel's own org), so org is derived here from the
-            # definition's own `org` FK instead of requiring a header —
-            # same approach as lookup_by_token. This branch never runs for a
-            # JWT/user session: request.auth is only an ApiKey instance for
-            # API-key-authenticated requests (see ApiKeyAuthentication).
-            #
-            # Restricted to key_type=SYSTEM:
-            # a self-issued key_type=USER ApiKey must NOT hit this bypass — it
-            # would let any org member start a realtime session on ANY org's
-            # agent (org is derived here from the definition's own row, with no
-            # ownership/membership check). A USER-type key instead falls
-            # through to the else branch below, which resolves org from
-            # X-Organization-Id / the key owner's membership and enforces
-            # AGENTS.READ normally — same as a JWT session.
-            agent_definition = AgentDefinition.objects.filter(pk=agent_definition_id).first()
-            if agent_definition is None:
-                raise self._no_such_agent_definition(agent_definition_id)
-            org_id = agent_definition.org_id
-            # Twilio's MediaStream bridge has no end-user session (see comment
-            # above) — created_by/user_id stays None for these sessions.
-            user_id = None
-        else:
-            # Starting a realtime session reads the agent, so it needs View on that
-            # agent. An agent outside the active org, or one the caller cannot view,
-            # is rejected like a missing id: existence never leaks.
-            org_id = self._org_context.resolve(
-                request=request, view_kwargs=getattr(self, "kwargs", {})
-            )
-            assert_org_permission(
-                user=request.user,
-                org_id=org_id,
-                resource_type=ResourceType.AGENTS,
-                action=Permission.READ,
-            )
-            EntityPermissionResolver.for_user(request.user, org_id).assert_can(
-                kind_for("agent"),
-                [agent_definition_id],
-                Permission.READ,
-                not_found=self._no_such_agent_definition(agent_definition_id),
-            )
-            # Browser /chats flow: a real authenticated user (JWT session or
-            # USER-type ApiKey) is making this request — attribute the
-            # resulting RealtimeSessionItem rows to them via created_by.
-            user_id = request.user.id if getattr(request.user, "is_authenticated", False) else None
-
-        # Outside the try below, whose generic handler would turn the 409 into a 400.
-        assert_run_admitted(RunSubject(RunKind.REALTIME, agent_definition_id, org_id))
-
-        try:
-            connection_key = realtime_service.init_realtime_agent_definition(
-                agent_definition_id=agent_definition_id,
-                config=config,
-                user_id=user_id,
-                org_id=org_id,
-            )
-        except Exception as e:
-            logger.exception(
-                f"Error occurred while creating realtime agent for agent_definition_id {agent_definition_id}"
-            )
-            return Response(status=status.HTTP_400_BAD_REQUEST, data={"error": str(e)})
-        else:
-            return Response(data={"connection_key": connection_key}, status=status.HTTP_201_CREATED)
-
-    @staticmethod
-    def _no_such_agent_definition(agent_definition_id: int) -> ValidationError:
-        return ValidationError(
-            {"agent_definition_id": f'Invalid pk "{agent_definition_id}" - object does not exist.'}
-        )
-
-
 class QuickstartView(APIView):
     """
     API endpoint for managing quickstart configurations.
@@ -892,29 +776,21 @@ class QuickstartView(APIView):
             resource_type=self.rbac_resource_type,
             action=Permission.READ,
         )
-        try:
-            supported_providers = list(quickstart_service.get_supported_providers())
-            last_config = quickstart_service.get_last_quickstart(org_id)
-            is_synced = (
-                quickstart_service.is_synced(last_config, org_id=org_id) if last_config else False
-            )
+        supported_providers = list(quickstart_service.get_supported_providers())
+        last_config = quickstart_service.get_last_quickstart(org_id)
+        is_synced = (
+            quickstart_service.is_synced(last_config, org_id=org_id) if last_config else False
+        )
 
-            data = QuickstartStatusSerializer(
-                {
-                    "supported_providers": supported_providers,
-                    "last_config": last_config,
-                    "is_synced": is_synced,
-                },
-                context={"request": request},
-            ).data
-            return Response(data, status=status.HTTP_200_OK)
-
-        except Exception as e:
-            logger.error(f"Error getting quickstart status: {e!s}")
-            return Response(
-                data={"detail": "Failed to retrieve quickstart status"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        data = QuickstartStatusSerializer(
+            {
+                "supported_providers": supported_providers,
+                "last_config": last_config,
+                "is_synced": is_synced,
+            },
+            context={"request": request},
+        ).data
+        return Response(data, status=status.HTTP_200_OK)
 
     @extend_schema(**QUICKSTART_POST)
     def post(self, request):
@@ -948,14 +824,9 @@ class QuickstartView(APIView):
         if not result.get("success", False):
             # A curated refusal is the caller's to fix (400); anything else is a
             # server failure, and its message is already the generic one.
-            return Response(
-                data={"detail": "Error quickstart", "error": result.get("error")},
-                status=(
-                    status.HTTP_500_INTERNAL_SERVER_ERROR
-                    if result.get("unexpected", False)
-                    else status.HTTP_400_BAD_REQUEST
-                ),
-            )
+            if result.get("unexpected", False):
+                raise QuickstartFailedError(result["error"])
+            raise QuickstartRefusedError(result["error"])
 
         config_name = result["config_name"]
         configs = QuickstartConfigSerializer(
@@ -978,8 +849,10 @@ class QuickstartView(APIView):
 
 class QuickstartApplyView(APIView):
     """
-    Applies a quickstart config to DefaultModels.
-    If config_name is omitted, the most recently created quickstart config is used.
+    Applies the organization's latest quickstart config to DefaultModels.
+
+    With `overwrite` false (the default) only empty defaults are filled; with true every
+    default quickstart covers is replaced.
 
     Writes the active organization's DefaultModels row and requires LLM config create and
     update permissions.
@@ -1000,14 +873,17 @@ class QuickstartApplyView(APIView):
                 resource_type=self.rbac_resource_type,
                 action=required_action,
             )
+        serializer = QuickstartApplySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         last = quickstart_service.get_last_quickstart(org_id)
         if not last:
-            return Response(
-                {"detail": "No quickstart config found. Run POST /quickstart/ first."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            raise QuickstartNotFoundError()
 
-        dm = quickstart_service.apply_to_default_models(last["config_name"], org_id=org_id)
+        dm = quickstart_service.apply_to_default_models(
+            last["config_name"],
+            org_id=org_id,
+            overwrite=serializer.validated_data["overwrite"],
+        )
         return Response(
             DefaultModelsSerializer(dm, context={"request": request}).data,
             status=status.HTTP_200_OK,
@@ -1030,8 +906,7 @@ class ProcessRagIndexingView(RagOrgLookupMixin, OrgScopedServiceViewSetMixin, AP
     @extend_schema(**PROCESS_RAG_INDEXING_POST)
     def post(self, request):
         serializer = ProcessRagIndexingSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.is_valid(raise_exception=True)
         rag_id = serializer.validated_data["rag_id"]
         rag_type = serializer.validated_data["rag_type"]
         document_config_ids = serializer.validated_data["document_config_ids"]
@@ -1039,10 +914,7 @@ class ProcessRagIndexingView(RagOrgLookupMixin, OrgScopedServiceViewSetMixin, AP
         org_id = self.get_active_org_id()
         model = self._RAG_MODELS.get(rag_type)
         if model is None:
-            return Response(
-                {"error": f"Unknown rag_type '{rag_type}'."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            raise ValidationError({"rag_type": [f"Unknown rag_type '{rag_type}'."]})
         rag = self.get_in_active_org_or_404(
             model, rag_id, self._RAG_ORG_PATH, entity_action=Permission.UPDATE
         )
@@ -1107,6 +979,7 @@ class ProcessRagIndexingView(RagOrgLookupMixin, OrgScopedServiceViewSetMixin, AP
                 strategy=RAGStrategy(rag_type),
                 rag_id=rag_id,
                 document_ids=frozenset(document_config_ids),
+                org_id=org_id,
                 embedding_api_key=embedding_api_key,
                 llm_api_key=llm_api_key,
                 embedding_extra_headers=embedding_extra_headers,
@@ -1115,6 +988,8 @@ class ProcessRagIndexingView(RagOrgLookupMixin, OrgScopedServiceViewSetMixin, AP
                 llm_connection=llm_connection,
                 embedding_parameters=indexing_data["embedder_parameters"],
                 llm_parameters=indexing_data["llm_parameters"],
+                embedding_main_secret_argument=indexing_data["embedder_main_secret_argument"],
+                llm_main_secret_argument=indexing_data["llm_main_secret_argument"],
             )
         record_rag_change(rag.base_rag_type.source_collection, changed=True)
 
@@ -1146,8 +1021,7 @@ class ProcessRagIndexingEstimateView(RagOrgLookupMixin, OrgScopedServiceViewSetM
     @reads_only
     def post(self, request):
         serializer = ProcessRagIndexingEstimateSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.is_valid(raise_exception=True)
         rag_id = serializer.validated_data["rag_id"]
         rag_type = serializer.validated_data["rag_type"]
         document_config_ids = serializer.validated_data["document_config_ids"]
@@ -1160,22 +1034,18 @@ class ProcessRagIndexingEstimateView(RagOrgLookupMixin, OrgScopedServiceViewSetM
         )
 
         if rag_type == "graph":
-            return Response(
-                {"error": "Estimate is not available for GraphRAG."},
-                status=status.HTTP_400_BAD_REQUEST,
+            raise ValidationError(
+                {"rag_type": ["Estimate is not available for GraphRAG."]},
+                code="estimate_not_available",
             )
 
         try:
             chunking_overrides = NaiveRagService.resolve_effective_document_configs(
                 rag_id, document_configs
             )
-        except DocumentConfigNotFoundException as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-        except InvalidChunkParametersException as e:
-            return Response(
-                {"error": e.errors[0]["reason"], "errors": e.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        except (ValidationError, InvalidChunkParametersException) as error:
+            # The service names positions in `document_configs`, the body field they came from.
+            raise ValidationError({"document_configs": error.detail}) from error
 
         with KnowledgeClient(timeout=self._KNOWLEDGE_TIMEOUT_SECONDS) as client:
             estimate = client.index_estimate(
@@ -1196,10 +1066,7 @@ class CancelRagIndexingView(OrgScopedServiceViewSetMixin, APIView):
     def delete(self, request, rag_type: str, rag_id: int):
         model = self._RAG_MODELS.get(rag_type)
         if model is None:
-            return Response(
-                {"error": f"Unknown rag_type '{rag_type}'."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            raise ValidationError({"rag_type": [f"Unknown rag_type '{rag_type}'."]})
         rag = self.get_in_active_org_or_404(
             model, rag_id, self._RAG_ORG_PATH, entity_action=Permission.UPDATE
         )

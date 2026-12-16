@@ -120,3 +120,49 @@ async def test_a_library_with_extras_reaches_the_resolver_as_written(monkeypatch
     await UVProvider.apply(venv_path, "requests[socks,security]>=2.0, <3")
 
     assert sent[0] == "requests[socks,security]>=2.0, <3"
+
+
+async def test_resolve_compiles_without_installing_or_touching_the_venv_lock(
+    commands, venv_path, tmp_path
+):
+    """An update check only asks what would be installed: the venv's own lock and its
+    packages stay as the last build left them."""
+    await UVProvider.resolve(venv_path, "pandas>=2.0", wheelhouse=tmp_path)
+
+    [command] = commands
+    assert command[:2] == ("pip", "compile")
+    output = command[command.index("--output-file") + 1]
+    assert Path(output) != UVProvider.get_lock_file(venv_path)
+    assert command[command.index("--python") + 1] == str(UVProvider.get_python_binary(venv_path))
+    assert command[command.index("--find-links") + 1] == str(tmp_path)
+
+
+async def test_resolve_sends_the_requirements_on_stdin(monkeypatch, venv_path):
+    sent: list[str | None] = []
+
+    async def record(*args: str, input=None, **kwargs):
+        sent.append(input)
+
+    monkeypatch.setattr(UVProvider, "run", record)
+
+    await UVProvider.resolve(venv_path, "pandas>=2.0", "requests[socks]>=2.0")
+
+    assert sent == ["pandas>=2.0\nrequests[socks]>=2.0"]
+
+
+async def test_resolve_returns_the_pins_by_canonical_name(monkeypatch, venv_path):
+    async def write_resolution(*args: str, **kwargs):
+        output = Path(args[args.index("--output-file") + 1])
+        output.write_text("Pandas==2.2.0\nrequests==2.33.0 ; python_version >= '3.9'\n")
+
+    monkeypatch.setattr(UVProvider, "run", write_resolution)
+
+    assert await UVProvider.resolve(venv_path, "pandas>=2.0", "requests>=2.0") == {
+        "pandas": "2.2.0",
+        "requests": "2.33.0",
+    }
+
+
+async def test_resolve_refuses_a_venv_that_was_never_initialised(venv_path):
+    with pytest.raises(ValueError):
+        await UVProvider.resolve(venv_path / "missing", "requests")

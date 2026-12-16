@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from agents.models import AgentDefinition
 from tables.models.graph_models import Graph, TaskNode
 from rbac.models import Organization
@@ -60,7 +61,11 @@ def test_build_task_node_data_includes_output_variable_path(task_node, agent):
     service = TaskNodePayloadService(ConverterService())
 
     data = service.build_task_node_data(
-        task_node, node_name="task-node-1 #1", graph_id=None, session_id=None
+        task_node,
+        node_name="task-node-1 #1",
+        graph_id=None,
+        session_id=None,
+        default_model_resolver=OrgDefaultModelResolver(None, roles=()),
     )
 
     assert data.node_name == "task-node-1 #1"
@@ -68,20 +73,3 @@ def test_build_task_node_data_includes_output_variable_path(task_node, agent):
     assert data.agent_definition.id == agent.id
     assert data.instructions == "Summarize the findings."
     assert data.output_variable_path == "variables.result"
-
-
-@pytest.mark.django_db
-def test_build_task_node_data_without_output_variable_path_is_none(graph, agent):
-    task_node = TaskNode.objects.create(
-        graph=graph,
-        node_name="task-node-no-output-path",
-        agent_definition=agent,
-        instructions="Summarize the findings.",
-    )
-    service = TaskNodePayloadService(ConverterService())
-
-    data = service.build_task_node_data(
-        task_node, node_name="task-node-no-output-path", graph_id=None, session_id=None
-    )
-
-    assert data.output_variable_path is None

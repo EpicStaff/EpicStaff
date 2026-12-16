@@ -23,5 +23,5 @@ def build_prechunker(
         UnsupportedError: If no prechunker is registered for `strategy`.
     """
     if strategy not in _STRATEGIES:
-        raise UnsupportedError("index strategy", strategy)
+        raise UnsupportedError(that="index strategy", got=strategy)
     return _STRATEGIES[strategy](uow, content_reader)

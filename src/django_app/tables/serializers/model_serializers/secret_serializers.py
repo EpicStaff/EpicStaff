@@ -68,6 +68,7 @@ class SecretSerializer(
             OrgScopedUniqueTogetherValidator(
                 queryset=Secret.objects.all(),
                 fields=["name"],
+                error_field="name",
                 message="A secret with this name already exists in this organization.",
             )
         ]

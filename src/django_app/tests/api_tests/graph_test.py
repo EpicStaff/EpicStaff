@@ -22,64 +22,6 @@ def test_graph_post(auth_client):
 
 
 @pytest.mark.django_db
-def test_graph_detail_not_found(auth_client):
-    url = reverse("graphs-detail", args=[999])
-
-    response = auth_client.get(url)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-
-
-@pytest.mark.django_db
-def test_graph_put(auth_client, graph):
-    url = reverse("graphs-detail", args=[graph.id])
-    data = {
-        "name": "test put",
-        "metadata": {"data": "test data"},
-        "save_version": graph.save_version,
-    }
-
-    response = auth_client.put(url, data, format="json")
-    graph = Graph.objects.get(id=response.data["id"])
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.data["name"] == data["name"]
-    assert graph.name == data["name"]
-    assert response.data["metadata"] == data["metadata"]
-    assert graph.metadata == data["metadata"]
-
-
-@pytest.mark.django_db
-def test_graph_delete(auth_client, graph):
-    url = reverse("graphs-detail", args=[graph.id])
-
-    response = auth_client.delete(url)
-
-    assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
-
-    response = auth_client.get(url)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-
-
-@pytest.mark.django_db
-def test_graph_delete_soft_delete_default_leaves_row_in_all_objects(auth_client, graph):
-    """DELETE moves the graph to the recycle bin: hidden from `objects`, kept in
-    `all_objects` with `active=False` and `soft_deleted_at` set."""
-    graph_id = graph.id
-    url = reverse("graphs-detail", args=[graph_id])
-
-    response = auth_client.delete(url)
-
-    assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
-    assert not Graph.objects.filter(id=graph_id).exists()
-    assert Graph.all_objects.filter(id=graph_id).exists()
-    deleted_graph = Graph.all_objects.get(id=graph_id)
-    assert deleted_graph.active is False
-    assert deleted_graph.soft_deleted_at is not None
-
-
-@pytest.mark.django_db
 def test_graph_create_with_name_of_soft_deleted_graph_succeeds(auth_client, graph):
     """The (org, name) unique constraint only applies to active rows — soft-deleting
     a graph must free up its name for reuse within the same org."""

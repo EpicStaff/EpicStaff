@@ -11,21 +11,24 @@ from domain.models.realtime_tool import RealtimeTool
 from google import genai
 from google.genai import types
 from loguru import logger
-from src.shared.public_error import (
-    PublicErrorMessage,
-    build_public_error_message,
-    new_error_correlation_id,
-)
+from src.shared.realtime_voices import voice_ids
 from src.shared.untrusted_content import wrap_untrusted_tool_result
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from infrastructure.providers.base_realtime_agent_client import BaseRealtimeAgentClient
+from infrastructure.providers.base_realtime_agent_client import (
+    TOOL_CALL_FAILED_RESULT,
+    BaseRealtimeAgentClient,
+)
 from infrastructure.providers.gemini.event_handlers.gemini_client_event_handler import (
     GeminiClientEventHandler,
 )
 from infrastructure.providers.gemini.event_handlers.gemini_server_event_handler import (
     GeminiServerEventHandler,
 )
+
+_DEFAULT_VOICE = "Puck"
+# Read at import, so an image missing the catalog fails at start, not on the first call.
+_GEMINI_VOICE_IDS = voice_ids("gemini")
 
 # Close codes a server sends when it, not the request, is the problem (going away,
 # internal error, restart, try again later, bad gateway): the handle may still be
@@ -101,7 +104,7 @@ class GeminiRealtimeAgentClient(BaseRealtimeAgentClient):
         tool_manager_service: ToolManagerService = None,
         rt_tools: list[RealtimeTool] | None = None,
         model: str = "gemini-2.0-flash-live-001",
-        voice: str = "Puck",
+        voice: str = "",
         instructions: str = "You are a helpful assistant",
         temperature: float | None = None,
         org_id: int | None = None,
@@ -115,21 +118,15 @@ class GeminiRealtimeAgentClient(BaseRealtimeAgentClient):
             user_id=user_id,
         )
 
-        valid_gemini_voices = {
-            "Puck",
-            "Charon",
-            "Kore",
-            "Fenrir",
-            "Aoede",
-            "Leda",
-            "Orus",
-            "Zephyr",
-        }
         self.tool_manager_service = tool_manager_service
         self.model = model
-        self.voice = voice if voice in valid_gemini_voices else "Puck"
-        if self.voice != voice:
-            logger.warning(f"Gemini: invalid voice '{voice}', falling back to 'Puck'")
+        # Empty means the default voice. Definitions saved before the voice was checked
+        # may hold an OpenAI voice, which Gemini would refuse.
+        self.voice = voice if voice in _GEMINI_VOICE_IDS else _DEFAULT_VOICE
+        if voice and self.voice != voice:
+            logger.warning(
+                "Gemini: voice {!r} is not in the catalog, using {}", voice, _DEFAULT_VOICE
+            )
         self.instructions = instructions
         self.temperature = temperature
 
@@ -530,13 +527,18 @@ class GeminiRealtimeAgentClient(BaseRealtimeAgentClient):
             )
             result_str = str(tool_result)
         except Exception as e:
-            correlation_id = new_error_correlation_id()
             logger.exception(
-                f"Gemini: Tool execution failed [correlation_id={correlation_id}]: {e}"
+                "Gemini: Tool execution failed connection_key={} org_id={} user_id={}"
+                " model={} tool={} call_id={}: {}",
+                self.connection_key,
+                self.org_id,
+                self.user_id,
+                self.model,
+                tool_name,
+                call_id,
+                e,
             )
-            result_str = build_public_error_message(
-                PublicErrorMessage.TOOL_EXECUTION_FAILED, correlation_id
-            )
+            result_str = TOOL_CALL_FAILED_RESULT
 
         if self._session is None:
             logger.warning(

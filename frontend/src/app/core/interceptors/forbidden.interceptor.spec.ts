@@ -1,13 +1,8 @@
-// Side-effect import: this module's `declare module '@angular/common/http'` augmentation
-// (adding `validationErrors` to HttpErrorResponse) only applies to files TypeScript actually
-// compiles together. ProfileService's dependency graph pulls in shared/utils/http-error.util.ts,
-// which reads that property, so without this import the whole spec program fails to type-check.
-import './validation-errors.interceptor';
-
 import { HttpClient, HttpContext, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
+import { extractErrorCode } from '@shared/utils';
 import { firstValueFrom } from 'rxjs';
 import type { Mock } from 'vitest';
 
@@ -24,6 +19,7 @@ import {
 } from '../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../services/config';
 import { ToastMessage, ToastService } from '../../services/notifications';
+import { entityRefusalEnvelope } from '../../shared/testing/error-envelope.testing';
 import { activeOrgInterceptor } from './active-org.interceptor';
 import { forbiddenInterceptor } from './forbidden.interceptor';
 import { wasHandledByForbiddenInterceptor } from './forbidden-interceptor-handled.util';
@@ -32,9 +28,9 @@ import { SKIP_FORBIDDEN_RELOAD } from './skip-forbidden-reload.context';
 
 const CURRENT_PAGE = '/agents';
 
-/** A 403 as the backend sends it. */
+/** A 403 as the backend sends it: the error envelope. */
 function forbidden(code: string, message: string): object {
-    return { status_code: 403, code, message };
+    return { type: 'client_error', errors: [{ code, detail: message, attr: null, context: null }] };
 }
 
 describe('forbiddenInterceptor', () => {
@@ -72,7 +68,7 @@ describe('forbiddenInterceptor', () => {
         return errors;
     }
 
-    function refuse(url: string, body: object): void {
+    function refuse(url: string, body: object | null): void {
         http.expectOne(url).flush(body, { status: 403, statusText: 'Forbidden' });
     }
 
@@ -100,7 +96,7 @@ describe('forbiddenInterceptor', () => {
 
         refuse('/api/flows/1/', forbidden(code, 'Refused by a rule on this row.'));
 
-        expect(errors.map((error) => error.error.code)).toEqual([code]);
+        expect(errors.map((error) => extractErrorCode(error))).toEqual([code]);
         http.expectNone(PROFILE_URL);
         expect(await shownToasts()).toEqual([]);
         expect(await navigations()).toEqual([]);
@@ -109,23 +105,24 @@ describe('forbiddenInterceptor', () => {
     it.each([
         {
             code: 'entity_permission_denied',
-            body: {
-                message: `You can't edit the flow "Billing": your role does not have Edit on it.`,
+            body: entityRefusalEnvelope(`You can't edit the flow "Billing": your role does not have Edit on it.`, {
                 denied_entities: [{ entity_type: 'flow', id: 4, name: 'Billing', action: 'update' }],
-                hidden_denied_count: 0,
-            },
+            }),
             toast: `You can't edit the flow "Billing": your role does not have Edit on it.`,
         },
         {
             code: 'trigger_nodes_require_use_permission',
-            body: {
-                message: 'Creating trigger nodes requires Run on their flows.',
-                denied_entities: [
-                    { entity_type: 'flow', id: 4, name: 'Billing', action: 'use' },
-                    { entity_type: 'flow', id: null, name: 'Payroll', action: 'use' },
-                ],
-                hidden_denied_count: 2,
-            },
+            body: entityRefusalEnvelope(
+                'Creating trigger nodes requires Run on their flows.',
+                {
+                    denied_entities: [
+                        { entity_type: 'flow', id: 4, name: 'Billing', action: 'use' },
+                        { entity_type: 'flow', id: null, name: 'Payroll', action: 'use' },
+                    ],
+                    hidden_denied_count: 2,
+                },
+                'trigger_nodes_require_use_permission'
+            ),
             toast: `Creating trigger nodes requires Run on their flows. Not allowed: Flow "Billing", Flow "Payroll" … and 2 you can't see.`,
         },
     ])(
@@ -133,9 +130,9 @@ describe('forbiddenInterceptor', () => {
         async ({ code, body, toast }) => {
             const errors = send('/api/flows/1/');
 
-            refuse('/api/flows/1/', { status_code: 403, code, ...body });
+            refuse('/api/flows/1/', body);
 
-            expect(errors.map((error) => error.error.code)).toEqual([code]);
+            expect(errors.map((error) => extractErrorCode(error))).toEqual([code]);
             expect(await shownToasts()).toEqual([{ type: 'error', message: toast }]);
             http.expectNone(PROFILE_URL);
             expect(await navigations()).toEqual([]);
@@ -150,7 +147,7 @@ describe('forbiddenInterceptor', () => {
 
         refuse('/api/flows/1/', forbidden('entity_permission_denied', `You can't edit the flow "Billing".`));
 
-        expect(errors.map((error) => error.error.code)).toEqual(['entity_permission_denied']);
+        expect(errors.map((error) => extractErrorCode(error))).toEqual(['entity_permission_denied']);
         expect(await shownToasts()).toEqual([]);
         http.expectNone(PROFILE_URL);
     });
@@ -171,7 +168,7 @@ describe('forbiddenInterceptor', () => {
 
             refuse('/api/graphs/1/save/', forbidden('entity_permission_denied', `You can't give a machine Edit.`));
 
-            expect(errors.map((error) => error.error.code)).toEqual(['entity_permission_denied']);
+            expect(errors.map((error) => extractErrorCode(error))).toEqual(['entity_permission_denied']);
             expect(wasHandledByForbiddenInterceptor(errors[0], INLINE)).toBe(false);
             expect(await shownToasts()).toEqual([]);
             http.expectNone(PROFILE_URL);

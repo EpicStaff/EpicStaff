@@ -50,13 +50,7 @@ _ACCESS_CHANGE_KEYS = frozenset(
 
 def _built_in_role_needs_org_id() -> FormValidationError:
     return FormValidationError(
-        [
-            {
-                "field": "org_id",
-                "value": None,
-                "reason": "Required for a built-in role, which belongs to no organization.",
-            }
-        ]
+        {"org_id": ["Required for a built-in role, which belongs to no organization."]}
     )
 
 

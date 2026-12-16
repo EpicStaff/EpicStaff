@@ -20,6 +20,9 @@ class VenvTable(Table, tablename="venv"):
     libs = JSONB(default=list)
     hash = Varchar(null=True, default=None)
     status = Varchar(length=20, choices=VenvStatus, default=VenvStatus.DECLARED)
+    # Why the last build failed. `error` holds the failure's own words only when they
+    # name nothing but the user's input; what a client reads is chosen from the code.
+    error_code = Varchar(null=True, default=None)
     error = Text(null=True, default=None)
     # Unique where set, by a partial index (see the migration).
     system_key = Varchar(null=True, default=None)
@@ -49,6 +52,8 @@ class WheelTable(Table, tablename="wheel"):
     upload_sha256 = Varchar(length=64)
     version = Varchar(null=True, default=None)
     status = Varchar(length=20, choices=WheelStatus, default=WheelStatus.DECLARED)
+    # Recorded the same way as on the venv table.
+    error_code = Varchar(null=True, default=None)
     error = Text(null=True, default=None)
     is_deleted = Boolean(default=False)
     created_at = Timestamptz(default=TimestamptzNow())

@@ -14,29 +14,46 @@ scheduled. FakeStreamClient yields control on every call instead.
 import asyncio
 import json
 import types
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fakeredis import FakeAsyncRedis
 
-from services.agent_task_service import AgentTaskError, AgentTaskService, AgentTaskTimeoutError
+from services.agent_task_service import (
+    AgentResultContractError,
+    AgentTaskError,
+    AgentTaskService,
+    AgentTaskTimeoutError,
+)
 from services.graph.events import StopEvent
 from services.graph.exceptions import StopSession
+from services.graph.graph_session_manager_service import GraphSessionManagerService
 from src.shared.models import (
     AgentDefinitionData,
     AgentNodeData,
     AgentNodeTaskData,
     LLMConfigData,
     LLMData,
+    SessionData,
     TaskNodeData,
 )
 from src.shared.models.agent_service import AgentRequest
+from src.shared.models.graph_nodes import EdgeData, GraphData
 from src.shared.models.storage_scope import StorageCredentials
 from src.shared.models.surfaces import CombinedSurfaceData
 from src.shared.redis_streams import StreamEnvelope, agent_result_stream
+from utils.singleton_meta import SingletonMeta
 
 pytestmark = pytest.mark.asyncio
 
 LLM = LLMData(provider="openai", config=LLMConfigData(model="gpt-4o"))
 COMPLETED = ("agent.result", {"final_text": "done", "stop_reason": "completed"})
+RATE_LIMIT_ERROR = {
+    "code": "llm_rate_limit",
+    "detail": 'The provider\'s rate limit for model "gpt-4o" was reached.',
+    "attr": None,
+}
+RAW_AGENT_ERROR = "boom at internal-host:8000"
 
 
 class FakeStreamClient:
@@ -160,16 +177,36 @@ def _leftover_run_keys(client, service) -> list[str]:
             ("agent.result", {"stop_reason": "max_consecutive_failures", "final_text": "summary"}),
             {"stop_reason": "max_consecutive_failures", "final_text": "summary"},
         ),
-        (("agent.result", {"stop_reason": "llm_error", "error": "LLM call failed"}), AgentTaskError("LLM call failed")),
-        (("agent.error", {"error": "boom"}), AgentTaskError("boom")),
+        (
+            ("agent.result", {"stop_reason": "llm_error", "error": RATE_LIMIT_ERROR}),
+            AgentTaskError(RATE_LIMIT_ERROR["detail"], code=RATE_LIMIT_ERROR["code"]),
+        ),
+        (("agent.error", {"error": RATE_LIMIT_ERROR}), AgentTaskError(RATE_LIMIT_ERROR["detail"], code=RATE_LIMIT_ERROR["code"])),
+        # A failure without the {code, detail} the contract promises is never shown.
+        (("agent.error", {"error": RAW_AGENT_ERROR}), AgentResultContractError),
+        (("agent.result", {"stop_reason": "llm_error"}), AgentResultContractError),
+        (("agent.result", {"stop_reason": "timeout", "error": None}), AgentResultContractError),
+        (("agent.error", {}), AgentResultContractError),
     ],
-    ids=["completed", "max-consecutive-failures", "failure-stop-reason", "agent-error"],
+    ids=[
+        "completed",
+        "max-consecutive-failures",
+        "failure-stop-reason",
+        "agent-error",
+        "agent-error-plain-string",
+        "failure-stop-reason-without-error",
+        "failure-stop-reason-null-error",
+        "agent-error-without-error",
+    ],
 )
 async def test_run_ends_with_the_agents_answer_and_leaves_no_keys(service, client, reply, expected):
     result, _ = await _run(service, client, replies=[reply])
 
     if isinstance(expected, Exception):
-        assert isinstance(result, type(expected)) and str(result) == str(expected)
+        assert (type(result), str(result), result.code) == (type(expected), str(expected), expected.code)
+    elif expected is AgentResultContractError:
+        assert type(result) is AgentResultContractError
+        assert RAW_AGENT_ERROR not in str(result)
     else:
         assert result == expected
     assert _leftover_run_keys(client, service) == []
@@ -276,6 +313,7 @@ async def test_timeout_raises_after_forwarding_what_arrived_and_leaves_no_keys(c
     )
 
     assert isinstance(result, AgentTaskTimeoutError)
+    assert str(result) == "The agent service didn't answer in time."
     assert collected == ["agent.task_start"]
     assert _leftover_run_keys(client, service) == []
 
@@ -409,3 +447,113 @@ async def test_wait_is_bounded_by_the_agents_execution_limit(client, max_executi
 
     first_wait_ms = next(block for name, block in client.reads if name.startswith(service.result_stream_prefix))
     assert first_wait_ms / 1000 == pytest.approx(expected_timeout_s, abs=1)
+
+
+# ---------------------------------------------------------------------------
+# What a session's agent and task nodes tell the agent about the run
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def session_manager(service):
+    """The real session manager, building the session's real graph, with this file's
+    AgentTaskService and fake stream client behind its agent-backed nodes."""
+    SingletonMeta._instances.pop(GraphSessionManagerService, None)
+    redis_service = Mock()
+    redis_service.aupdate_session_status = AsyncMock()
+    redis_service.aset_session_final_variables = AsyncMock()
+    redis_service.aadd_graph_message = AsyncMock()
+    # Task nodes read earlier remembered outputs from Redis.
+    redis_service.aioredis_client = FakeAsyncRedis(decode_responses=True)
+    yield GraphSessionManagerService(
+        redis_service=redis_service,
+        python_code_executor_service=Mock(),
+        session_schema_channel="session_schema",
+        session_timeout_channel="session_timeout",
+        stop_session_channel="stop_session",
+        knowledge_search_service=Mock(),
+        secrets_cryptographer=Mock(),
+        agent_task_service=service,
+    )
+    SingletonMeta._instances.pop(GraphSessionManagerService, None)
+
+
+def _session_with(node_kind: str, token_budget: int | None) -> SessionData:
+    if node_kind == "agent_node":
+        graph = GraphData(
+            name="agent_node_graph",
+            agent_node_list=[_agent_node(task_count=1, max_execution_time=None)],
+            edge_list=[EdgeData(start_key="__start__", end_key="agent_node_1")],
+            entrypoint="agent_node_1",
+            end_node=None,
+        )
+    else:
+        graph = GraphData(
+            name="task_node_graph",
+            task_node_list=[_task_node()],
+            edge_list=[EdgeData(start_key="__start__", end_key="task_node_1")],
+            entrypoint="task_node_1",
+            end_node=None,
+        )
+    return SessionData(
+        id=321, org_id=17, graph=graph, initial_state={}, token_budget=token_budget, audit_retention_days=0
+    )
+
+
+@pytest.mark.parametrize("node_kind", ["agent_node", "task_node"])
+@pytest.mark.parametrize(
+    ("run_budget", "default_budget", "expected_budget"),
+    [
+        pytest.param(500, 800, 500, id="run-budget-wins"),
+        pytest.param(None, 800, 800, id="default-budget-applies"),
+        pytest.param(None, None, None, id="no-budget"),
+    ],
+)
+async def test_agent_request_carries_the_org_the_session_and_the_resolved_token_budget(
+    session_manager, service, client, monkeypatch, node_kind, run_budget, default_budget, expected_budget
+):
+    # CREW_TOKEN_BUDGET, as settings read it at start-up, wherever the crew resolves it.
+    for module in ("settings", "services.agent_task_service", "services.graph.graph_session_manager_service"):
+        monkeypatch.setattr(f"{module}.DEFAULT_TOKEN_BUDGET", default_budget, raising=False)
+    session_data = _session_with(node_kind, run_budget)
+
+    _, agent = await _run(service, client, run=lambda: session_manager.run_session(session_data, StopEvent()))
+
+    assert agent.request is not None
+    sent = {field: agent.request.get(field, "<missing>") for field in ("org_id", "session_id", "token_budget")}
+    assert sent == {"org_id": 17, "session_id": 321, "token_budget": expected_budget}
+
+
+@pytest.mark.parametrize("node_kind", ["agent_node", "task_node"])
+@pytest.mark.parametrize(
+    ("stop_reason", "session_stop_reason"),
+    [
+        pytest.param("token_budget_reached", "token budget exceeded", id="token-budget"),
+        pytest.param("spend_limit_reached", "spend limit reached", id="spend-limit"),
+    ],
+)
+async def test_agent_run_refused_by_the_ledger_stops_the_session_without_an_error_card(
+    session_manager, service, client, node_kind, stop_reason, session_stop_reason
+):
+    # The agent ends the run on a refused LLM call and says why only in its stop reason.
+    refused = ("agent.result", {"final_text": None, "stop_reason": stop_reason, "token_usage": {"total_tokens": 500}})
+
+    await _run(
+        service,
+        client,
+        run=lambda: session_manager.run_session(_session_with(node_kind, 500), StopEvent()),
+        replies=[refused],
+    )
+
+    redis_service = session_manager.redis_service
+    status_calls = redis_service.aupdate_session_status.call_args_list
+    assert [(call.kwargs["status"], call.kwargs.get("reason")) for call in status_calls] == [
+        ("run", None),
+        ("stop", session_stop_reason),
+    ]
+    # Before spend limits a budget stop showed no node error, and a refusal still shows none.
+    streamed_types = [
+        json.loads(call.args[1])["message_data"]["message_type"]
+        for call in redis_service.aadd_graph_message.call_args_list
+    ]
+    assert "error" not in streamed_types

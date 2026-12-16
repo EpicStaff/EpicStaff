@@ -13,7 +13,9 @@ from tables.import_export.constants import (
     MAX_BORROWED_SURFACE_COPIES,
     MAX_BORROWED_SURFACE_COPY_BYTES,
 )
+from tables.import_export.default_model_choices import SOURCE_DEFAULT_LLM_CONFIG_KEY
 from tables.import_export.enums import EntityType
+from tables.import_export.registry import EntityRegistry
 from tables.import_export.serializers.agent_definition import AgentDefinitionImportSerializer
 from tables.import_export.serializers.mcp_tools import McpToolImportSerializer
 from tables.import_export.serializers.python_tools import (
@@ -43,7 +45,8 @@ def convert_to_current_version(export_data: dict) -> dict:
 
     The version conversions trust the file's shape, so it is checked first (see
     `_shape_errors`); the version before that, because a newer release may write
-    another shape. Runs before anything is written.
+    another shape. Keys that name no entity type, such as types whose models were
+    deleted, are never read. Runs before anything is written.
 
     Raises:
         ValidationError: The version is not a whole number, is below 1 or newer
@@ -84,6 +87,45 @@ def prepare_import_data(export_data: dict) -> dict:
     return nest_owned_surface_entries(_copy_borrowed_owned_surfaces(export_data))
 
 
+def leave_out_disabled_entities(
+    export_data: dict, registry: EntityRegistry
+) -> tuple[dict, list[dict]]:
+    """Split off the entries of the entity types whose feature is switched off.
+
+    Run by both import services on the prepared bundle, so no import path creates
+    them, and by the import review (`InspectService`), so it lists none of them; the
+    rest of the file imports as usual. Nothing in an export refers to a
+    type that can be switched off (the voice configs), so leaving one out breaks no
+    other entry. The input is not modified.
+
+    Returns:
+        The bundle without those types, and one `{"entity_type", "entity_id", "name"}`
+        per entry left out, in file order; `name` is the entry's `custom_name`, else
+        its `name`, else None.
+    """
+    kept = {}
+    skipped = []
+    for entity_type, entries in export_data.items():
+        if registry.is_enabled(entity_type):
+            kept[entity_type] = entries
+            continue
+        skipped.extend(
+            {
+                "entity_type": entity_type,
+                "entity_id": entry.get("id"),
+                "name": _skipped_entry_name(entry),
+            }
+            for entry in entries
+        )
+    return kept, skipped
+
+
+def _skipped_entry_name(entry: dict) -> str | None:
+    # The file is untrusted: a name that isn't text is reported as text.
+    name = entry.get("custom_name") or entry.get("name")
+    return None if name is None else str(name)
+
+
 # The shape the version conversions and the checks below rely on, by field name,
 # wherever the field appears in an entry (a top-level entry or a flow's node) or in
 # an object nested one level inside an entry. The conversions read no deeper, so
@@ -101,7 +143,16 @@ _NESTED_OBJECT_LIST_FIELDS = (
 _FREE_FORM_OBJECT_FIELDS = ("parameters", "connection", "args_schema", "headers", "extra_headers")
 _TEXT_FIELDS = ("node_name", "libraries")
 # Used as dictionary keys while converting, so an object or list there would fail.
-_REFERENCE_FIELDS = ("id", "model", "prompt_id", "prompt_key", "data_type")
+# The carried default config is held to the same rule by choice: resolving it would
+# not fail, but an export only ever writes an id there, so anything else is refused.
+_REFERENCE_FIELDS = (
+    "id",
+    "model",
+    "prompt_id",
+    "prompt_key",
+    "data_type",
+    SOURCE_DEFAULT_LLM_CONFIG_KEY,
+)
 # A 400 lists this many shape errors at most; its body is stored on a TransferJob too.
 _MAX_SHAPE_ERRORS = 20
 
@@ -300,7 +351,7 @@ def _agent_surface_errors(export_data: dict) -> list[str]:
         if not _is_int(agent_id):
             continue
         label = f"AgentDefinition {agent_id}"
-        for llm_config_field in ("llm_config", "fcm_llm_config", "fallback_llm_config"):
+        for llm_config_field in ("llm_config", "fallback_llm_config"):
             llm_config_id = entry.get(llm_config_field)
             if llm_config_id is not None and not _is_int(llm_config_id):
                 errors.append(f"{label}: {llm_config_field} must be an integer id or null.")
@@ -518,7 +569,7 @@ def _lookup_value_errors(export_data: dict) -> list[str]:
     errors = []
     for entity_type, (serializer_class, field_names) in _LOOKUP_FIELDS.items():
         for entry in export_data.get(entity_type, []):
-            label = f"{entity_type} {entry.get('id')}"
+            label = _lookup_entry_label(entity_type, entry)
             if not _is_int(entry.get("id")):
                 errors.append(f"{label}: id must be an integer.")
             looked_up_entry = entry
@@ -536,6 +587,14 @@ def _lookup_value_errors(export_data: dict) -> list[str]:
                 if not python_code.is_valid():
                     errors.append(f"{label} python_code: {_field_messages(python_code.errors)}")
     return errors
+
+
+def _lookup_entry_label(entity_type: EntityType, entry: dict) -> str:
+    """Name the entry by its name, which the user knows; its id is only the export file's."""
+    name = entry.get("name")
+    if isinstance(name, str) and name.strip():
+        return f"{entity_type} '{name.strip()}'"
+    return f"{entity_type} {entry.get('id')}"
 
 
 def _field_messages(errors_by_field: dict) -> str:

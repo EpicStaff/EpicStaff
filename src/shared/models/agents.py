@@ -26,7 +26,6 @@ class AgentData(BaseModel):
     max_retry_limit: int
     llm: LLMData | None = None
     embedder: EmbedderData | None = None
-    function_calling_llm: LLMData | None
     knowledge_collection_id: int | None
 
     rag_type_id: str | None = None
@@ -60,8 +59,13 @@ class RealtimeAgentChatData(BaseModel):
     rag_embedder_parameters: dict[str, Any] | None = None
     rag_llm_connection: dict[str, str] | None = None
     rag_llm_parameters: dict[str, Any] | None = None
+    # The LiteLLM argument each API key is sent as (`oci_key` for OCI).
+    rag_embedder_main_secret_argument: str = "api_key"
+    rag_llm_main_secret_argument: str = "api_key"
     llm: LLMData | None = None
     rt_model_name: str
+    # Per-token prices of the voice model, from Django's litellm price list; `{}` when unknown.
+    rt_model_prices: dict[str, float] = {}
     rt_api_key: str | None = None
     rt_api_key_secret_id: int | None = Field(default=None, exclude=True)
     rt_base_url: str | None = None

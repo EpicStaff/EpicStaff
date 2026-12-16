@@ -118,6 +118,11 @@ class Permission(IntFlag):
 | `flows` | Start and stop runs; write trigger nodes (§5.3) | `get_runnable_graph`, `get_accessible_session`, `trigger_node_access` |
 | `chats` | Operator support work: claim, release, reply, test conversation | the chat service, through the effective-permissions endpoint |
 
+On `files` and `knowledge_sources`, `EXPORT` gates download and the bulk ZIP (storage
+`download-zip`; several `document_ids` on knowledge `download`). Single-file preview, and the
+knowledge `content` text, return the same data inline and need only `READ`, by design: a role
+that can read a file can view it.
+
 ### 2.2 Built-in roles (declared in `rbac/access/builtin_roles.json`)
 
 The four built-in roles — name, description and every permission they hold — are declared in
@@ -605,9 +610,9 @@ attribute it nests it under.
 and the write point lets it propagate (rolling back any open transaction).
 `custom_exception_handler` (`utils/exception_handler.py`) renders it as a `ValidationError`
 of `denial.field_errors()`, nested along `field_path`: the usual 400 envelope with the field
-named in `message`, e.g. `("python_code", "secret_ids")` →
-`{"python_code": {"secret_ids": [...]}}`. Graph bulk save catches it and reports it per node, as
-`{"errors": {"<list_key>": [{"index", "errors": {...}}]}}`. The config import strategy also
+as the item's `attr`, e.g. `("python_code", "secret_ids")` → `attr` `python_code.secret_ids`.
+Graph bulk save catches it and reports it per node, with `attr`
+`<list_key>.<index>.python_code.secret_ids`. The config import strategy also
 catches it and raises the same `ValidationError`, like every other rejection in that strategy
 (its callers and unit tests handle one kind of error). Because the check runs after
 validation, a shape error (an undeclared `get_secret`) wins over a `USE` denial.
@@ -660,9 +665,9 @@ All mixins live in `rbac/scoping/mixins.py` and share `OrgScopedResolverMixin`
 | Mixin | Use for | Declares | Behavior |
 |---|---|---|---|
 | `OrgScopedViewSetMixin` | Top-level resources owning an `org` FK (Graph, AgentDefinition, LLMConfig, SourceCollection, Label, …) | — | filters `org_id=active`, stamps `org_id` + `created_by` on create |
-| `OrgScopedChildViewSetMixin` | Children scoped through a parent FK (nodes, edges, sessions, RealtimeAgent, …) | `org_filter_path = "graph__org_id"` | filters through the path; on create asserts the parent is in the active org (404 otherwise); does NOT stamp org |
+| `OrgScopedChildViewSetMixin` | Children scoped through a parent FK (nodes, edges, sessions, …) | `org_filter_path = "graph__org_id"` | filters through the path; on create asserts the parent is in the active org (404 otherwise); does NOT stamp org |
 | `OrgScopedHybridViewSetMixin` | Shared built-ins + per-org custom rows (LLMModel via `is_custom`, PythonCodeTool via `built_in`, …) | `global_visibility_q`, `custom_create_values` | lists built-ins OR own-org rows; creates always stamped org + forced out of the built-in subset |
-| `BuiltInWriteProtectedMixin` | Any hybrid registry whose built-ins must be immutable via the API (the four provider `*Model` tables) | — | 403 `built_in_model_immutable` on update/destroy of an `org IS NULL` row, **including for superadmin**; place after the org mixin |
+| `BuiltInWriteProtectedMixin` | Any hybrid registry whose built-ins must be immutable via the API (the provider `*Model` tables: `LLMModel`, `EmbeddingModel`) | — | 403 `built_in_model_immutable` on update/destroy of an `org IS NULL` row, **including for superadmin**; place after the org mixin |
 | `OrgScopedQuerysetMixin` | Non-standard scope (multiple parents, hybrid-parent visibility) | `get_org_scope_q(org_id)`, optional `scope_distinct` | applies your Q |
 | `OrgScopedServiceViewSetMixin` | Views delegating to services with raw ids (knowledge endpoints) | — | `get_in_active_org_or_404(model, pk, org_path=...)` helper |
 
@@ -675,10 +680,10 @@ Queryset scoping protects reads; **FK references in writes** are protected by de
 fields (`rbac/scoping/fields.py`):
 
 - `OrgScopedPrimaryKeyRelatedField(queryset=..., org_lookup="org_id")` — strict targets
-  (AgentDefinition, Graph, LLMConfig, RealtimeConfig, McpTool, PythonCodeToolConfig…).
+  (AgentDefinition, Graph, LLMConfig, OpenAIRealtimeConfig, McpTool, PythonCodeToolConfig…).
   `org_lookup` accepts paths like `"graph__org_id"`.
 - `OrgVisiblePrimaryKeyRelatedField(queryset=...)` — hybrid targets (LLMModel,
-  EmbeddingModel, Realtime*Model, PythonCodeTool): built-ins (`built_in=True` /
+  EmbeddingModel, PythonCodeTool): built-ins (`built_in=True` /
   `is_custom=False`) OR own-org rows. Use this one for hybrid targets, otherwise built-ins
   become unreferenceable.
 - `org_visible_q(model, org_id)` / `org_visible_queryset(model, org_id)` — the same rule
@@ -729,7 +734,11 @@ Serializer rules for org-scoped models:
 
 `utils/exception_handler.custom_exception_handler` renders domain exceptions from
 `rbac/exceptions.py` as
-`{"status_code": ..., "code": "...", "message": "..."}`. Reuse existing codes
+`{"type", "errors": [{"code", "detail", "attr", "context"}]}`: `type` is
+`client_error` below 500 and `server_error` from 500 up, `errors` is never empty, and `attr`
+names the field at fault as a dotted path (null for an error of the request as a whole).
+A field error is a dict `detail` (`FormValidationError({"name": ["..."]})`), and extra facts
+safe to show any client go in the exception's `context`. Reuse existing codes
 (`org_context_required`, `org_membership_required`, `organization_deactivated`, `permission_denied`,
 `built_in_role_immutable`, `built_in_model_immutable`, `last_org_admin`,
 `last_superadmin`, …) and add new exceptions

@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from functools import cached_property
 
 from django.db.models import Exists, OuterRef
-from django.http import HttpResponse
+from django.http import StreamingHttpResponse
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
@@ -22,7 +22,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
-from tables.exceptions import NotInRecycleBinError
+from tables.exceptions import NotInRecycleBinError, StoragePathExists
 from tables.models import StorageFile
 from tables.serializers.recycle_bin_serializers import (
     RecycleBinBulkPurgeResponseSerializer,
@@ -71,6 +71,7 @@ from tables.swagger_schemas.storage_schema import (
     STORAGE_UPLOAD_LIMITS_SWAGGER,
     STORAGE_USAGE_SWAGGER,
 )
+from tables.utils.streaming import async_chunks
 from tables.views.recycle_bin_mixins import (
     PURGE_ACTIONS,
     RECYCLE_BIN_ACTION_MAP,
@@ -266,7 +267,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         ]
         return Response(response)
 
-    def _file_content_response(self, request, disposition: str) -> HttpResponse:
+    def _file_content_response(self, request, disposition: str) -> StreamingHttpResponse:
         org_id = self.get_active_org_id()
         params = StoragePathQuerySerializer(data=request.query_params)
         params.is_valid(raise_exception=True)
@@ -275,22 +276,21 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         item = self._item_at(path, not_found=not_found)
 
         try:
-            download = self.manager.download(org_id, item.path, request.headers.get("Range"))
+            stream = self.manager.open_download(org_id, item.path, request.headers.get("Range"))
         except FileNotFoundError as e:
             raise not_found from e
 
         filename = path.rstrip("/").split("/")[-1] if path else "file"
-        response = HttpResponse(
-            download.content,
+        response = StreamingHttpResponse(
+            async_chunks(stream.chunks),
             content_type="application/octet-stream",
-            status=status.HTTP_206_PARTIAL_CONTENT
-            if download.content_range
-            else status.HTTP_200_OK,
+            status=status.HTTP_206_PARTIAL_CONTENT if stream.content_range else status.HTTP_200_OK,
         )
+        response["Content-Length"] = str(stream.content_length)
         response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
         response["Accept-Ranges"] = "bytes"
-        if download.content_range:
-            response["Content-Range"] = download.content_range
+        if stream.content_range:
+            response["Content-Range"] = stream.content_range
         return response
 
     @extend_schema(**STORAGE_DOWNLOAD_SWAGGER)
@@ -316,10 +316,10 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
             zip_filename, zip_chunks, skipped = self.manager.download_zip(
                 org_id, paths, access=self._access
             )
-            response = HttpResponse(b"".join(zip_chunks), content_type="application/zip")
-        except FileNotFoundError as e:
+        except (FileNotFoundError, ValueError) as e:
             raise ValidationError({"paths": str(e)}) from e
 
+        response = StreamingHttpResponse(async_chunks(zip_chunks), content_type="application/zip")
         response["Content-Disposition"] = f'attachment; filename="{zip_filename}"'
         # Only files the caller can view are ever left out by name; nothing they cannot
         # view is packed, named or counted.
@@ -339,14 +339,12 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
 
         try:
             self.manager.info(org_id, path)
-            return Response(
-                {"detail": f"Path already exists: {path}"},
-                status=status.HTTP_409_CONFLICT,
-            )
         except FileNotFoundError:
             pass
         except ValueError as e:
             raise ValidationError({"detail": str(e)}) from e
+        else:
+            raise StoragePathExists(path)
 
         try:
             self.manager.mkdir(org_id, path, user=request.user)
@@ -698,6 +696,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
                             "renamed_from": restored.renamed_from,
                             # A file loses its links on delete (db_sync._delete_links_to).
                             "links_restored": False,
+                            "created_flow": None,
                         }
                         for restored in result.restored
                     ],

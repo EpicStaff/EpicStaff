@@ -27,10 +27,12 @@ import {
     SearchComponent,
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
-import { escapeHtml } from '@shared/utils';
+import { escapeHtml, extractApiErrors } from '@shared/utils';
 import { filter, finalize, Observable, switchMap, tap } from 'rxjs';
 
+import { importEntityResult } from '../../../../core/models/import-result.model';
 import { TransferExportService } from '../../../../core/services/transfer-export.service';
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../services/notifications';
 import { AUDIT_FIELD_CATALOG, AuditLookupOptions } from '../../models/audit-domain.models';
 import {
@@ -52,8 +54,6 @@ import {
 import { AuditMatchScopeComponent } from '../audit-match-scope/audit-match-scope.component';
 
 const MAX_CARD_CHIPS = 3;
-const NAME_ERROR_PREFIX = 'name: ';
-const FIELD_ERROR_SEPARATOR = '; ';
 // Key of the presets block in the backend import summary.
 const PRESET_IMPORT_ENTITY = 'AuditFilterPreset';
 const SHARE_DIALOG_MESSAGE = 'This preset will become available to your team in Shared Presets.';
@@ -200,9 +200,12 @@ export class AuditPresetsComponent implements OnInit {
         if (editor === null) {
             return [];
         }
-        return describeAuditFilter({ ...editor.state, mode: 'builder' }, this.catalog, this.vocabularies()).filter(
-            (chip) => chip.key !== 'matchScope'
-        );
+        return describeAuditFilter(
+            { ...editor.state, mode: 'builder' },
+            this.catalog,
+            this.vocabularies(),
+            this.displayZone()
+        ).filter((chip) => chip.key !== 'matchScope');
     });
 
     protected readonly canSave = computed(() => {
@@ -222,6 +225,7 @@ export class AuditPresetsComponent implements OnInit {
     private readonly presetsStorage = inject(AuditPresetsStorageService);
     private readonly transferExport = inject(TransferExportService);
     private readonly toastService = inject(ToastService);
+    private readonly displayZone = inject(UserPreferencesService).displayZone;
     private readonly confirmationDialog = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly injector = inject(Injector);
@@ -442,11 +446,10 @@ export class AuditPresetsComponent implements OnInit {
             )
             .subscribe({
                 next: (summary) => {
-                    const created = summary[PRESET_IMPORT_ENTITY]?.created.count ?? 0;
+                    const presets = importEntityResult(summary, PRESET_IMPORT_ENTITY);
+                    const created = presets?.created.count ?? 0;
                     // Two presets in the file can match the same existing one; name it once.
-                    const reusedNames = [
-                        ...new Set(summary[PRESET_IMPORT_ENTITY]?.reused.items.map((item) => item.name) ?? []),
-                    ];
+                    const reusedNames = [...new Set(presets?.reused.items.map((item) => item.name) ?? [])];
                     this.toastService.success(importSummaryMessage(created, reusedNames));
                 },
                 error: (error: HttpErrorResponse) => this.toastError(error, 'Could not import presets.'),
@@ -522,7 +525,8 @@ export class AuditPresetsComponent implements OnInit {
 
     private toCard(preset: AuditPreset): AuditPresetCard {
         const state = restorePresetState(preset.filter_body, this.catalog);
-        const chips = state === null ? [] : describeAuditFilter(state, this.catalog, this.vocabularies());
+        const chips =
+            state === null ? [] : describeAuditFilter(state, this.catalog, this.vocabularies(), this.displayZone());
         return {
             preset,
             state,
@@ -577,13 +581,9 @@ export class AuditPresetsComponent implements OnInit {
         }
     }
 
-    // First field error of a 400, without the `name: ` label the user doesn't need to see.
+    // First error of a 400, without the field name the user doesn't need to see.
     private backendMessage(error: HttpErrorResponse, fallback: string): string {
-        const message: unknown = error.status === 400 ? error.error?.message : null;
-        const firstError = typeof message === 'string' ? message.split(FIELD_ERROR_SEPARATOR)[0] : '';
-        if (firstError === '') {
-            return fallback;
-        }
-        return firstError.startsWith(NAME_ERROR_PREFIX) ? firstError.slice(NAME_ERROR_PREFIX.length) : firstError;
+        const firstError = error.status === 400 ? extractApiErrors(error)[0] : undefined;
+        return firstError?.detail || fallback;
     }
 }

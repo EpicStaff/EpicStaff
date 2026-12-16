@@ -13,7 +13,6 @@ import copy
 import pytest
 
 from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.services.import_service import ImportService
@@ -153,60 +152,32 @@ class TestWebhookTriggerImportPathCollision:
         export_data = _export_graph(export_service, source_graph)
 
         [exported_trigger] = export_data[EntityType.WEBHOOK_TRIGGER]
-        assert set(exported_trigger) == {
-            "id",
-            "path",
-            "source_mode",
-            "allowed_source_cidrs",
-            "is_enabled",
-        }
+        assert exported_trigger["path"] == "exported-path"
+        assert not {"public_id", "legacy_path_route"} & exported_trigger.keys()
 
 
 @pytest.mark.django_db
-class TestFindAvailablePath:
-    def test_a_path_only_another_org_holds_is_returned_unchanged(self, acme, beta):
-        WebhookTrigger.objects.create(path="busy-elsewhere", org=acme)
+@pytest.mark.parametrize(
+    ("held_paths", "path", "expected"),
+    [
+        ([("acme", "busy-elsewhere", False)], "busy-elsewhere", "busy-elsewhere"),
+        ([("beta", "busy", False), ("beta", "busy-2", False)], "busy", "busy-3"),
+        ([("beta", "binned", True)], "binned", "binned"),
+        (
+            [("beta", "b" * WEBHOOK_TRIGGER_PATH_MAX_LENGTH, False)],
+            "b" * WEBHOOK_TRIGGER_PATH_MAX_LENGTH,
+            "b" * (WEBHOOK_TRIGGER_PATH_MAX_LENGTH - 2) + "-2",
+        ),
+    ],
+    ids=["held-by-another-org", "next-free-number", "binned-trigger", "long-path-shortened"],
+)
+def test_find_available_path_picks_a_path_free_in_the_org(
+    acme, beta, held_paths, path, expected
+):
+    orgs = {"acme": acme, "beta": beta}
+    for org_name, held_path, binned in held_paths:
+        trigger = WebhookTrigger.objects.create(path=held_path, org=orgs[org_name])
+        if binned:
+            trigger.delete()
 
-        assert find_available_path("busy-elsewhere", beta.id) == "busy-elsewhere"
-
-    def test_a_path_the_org_holds_moves_to_the_next_free_number(self, beta):
-        WebhookTrigger.objects.create(path="busy", org=beta)
-        WebhookTrigger.objects.create(path="busy-2", org=beta)
-
-        assert find_available_path("busy", beta.id) == "busy-3"
-
-    def test_a_binned_trigger_does_not_hold_its_path(self, beta):
-        WebhookTrigger.objects.create(path="binned", org=beta).delete()
-
-        assert find_available_path("binned", beta.id) == "binned"
-
-    def test_a_long_path_is_shortened_so_the_number_fits(self, beta):
-        long_path = "b" * WEBHOOK_TRIGGER_PATH_MAX_LENGTH
-        WebhookTrigger.objects.create(path=long_path, org=beta)
-
-        result = find_available_path(long_path, beta.id)
-
-        assert result == "b" * (WEBHOOK_TRIGGER_PATH_MAX_LENGTH - 2) + "-2"
-
-
-@pytest.mark.django_db
-class TestWebhookTriggerFindExisting:
-    def _find_existing(self, path, org_id):
-        strategy = entity_registry.get_strategy(EntityType.WEBHOOK_TRIGGER)
-        return strategy.find_existing({"path": path}, IDMapper(), org_id=org_id)
-
-    def test_the_orgs_trigger_with_the_path_is_found(self, acme, beta):
-        WebhookTrigger.objects.create(path="both", org=acme)
-        own = WebhookTrigger.objects.create(path="both", org=beta)
-
-        assert self._find_existing("both", beta.id) == own
-
-    def test_other_orgs_triggers_are_never_returned(self, acme, beta):
-        WebhookTrigger.objects.create(path="foreign", org=acme)
-
-        assert self._find_existing("foreign", beta.id) is None
-
-    def test_an_earlier_org_suffixed_rename_is_not_taken_for_the_path(self, beta):
-        WebhookTrigger.objects.create(path=f"renamed-org{beta.id}", org=beta)
-
-        assert self._find_existing("renamed", beta.id) is None
+    assert find_available_path(path, beta.id) == expected

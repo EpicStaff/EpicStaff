@@ -3,10 +3,14 @@ import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import { AppSvgIconComponent, CopyButtonComponent } from '@shared/components';
 
 import { GraphMessage, MessageType } from '../../../../models/graph-session-message.model';
+import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe';
+
+// What the card shows for a message that is no error at all.
+const UNKNOWN_ERROR_TEXT = JSON.stringify({ error: 'Unknown error' }, null, 2);
 
 @Component({
     selector: 'app-error-message',
-    imports: [CommonModule, AppSvgIconComponent, CopyButtonComponent],
+    imports: [CommonModule, AppSvgIconComponent, CopyButtonComponent, RuntimeNodeLabelPipe],
     template: `
         <div class="session-message error-container">
             <div
@@ -21,7 +25,7 @@ import { GraphMessage, MessageType } from '../../../../models/graph-session-mess
                 </div>
                 <div class="icon-container">
                     <app-svg-icon
-                        icon="alert-circle"
+                        icon="alert-triangle"
                         size="1rem"
                     />
                 </div>
@@ -31,7 +35,11 @@ import { GraphMessage, MessageType } from '../../../../models/graph-session-mess
                         class="message-toggle"
                         [attr.aria-expanded]="isMessageExpanded"
                     >
-                        Error
+                        @if (message.name) {
+                            {{ message.name | runtimeNodeLabel }} failed
+                        } @else {
+                            Error
+                        }
                     </button>
                 </h3>
             </div>
@@ -136,7 +144,7 @@ import { GraphMessage, MessageType } from '../../../../models/graph-session-mess
                 border-radius: 8px;
                 padding: var(--message-padding, 0.5rem 1rem);
                 box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-                border-left: 4px solid #ff6b6b;
+                border-left: 4px solid var(--color-error);
             }
 
             .error-header {
@@ -152,7 +160,7 @@ import { GraphMessage, MessageType } from '../../../../models/graph-session-mess
                 align-items: center;
 
                 app-svg-icon {
-                    color: #ff6b6b;
+                    color: var(--color-error);
                 }
             }
 
@@ -160,7 +168,7 @@ import { GraphMessage, MessageType } from '../../../../models/graph-session-mess
                 width: 28px;
                 height: 28px;
                 border-radius: 50%;
-                background-color: #ff6b6b;
+                background-color: var(--color-error);
                 display: flex;
                 align-items: center;
                 justify-content: center;
@@ -223,7 +231,7 @@ import { GraphMessage, MessageType } from '../../../../models/graph-session-mess
 
                 app-svg-icon {
                     margin-right: 8px;
-                    color: #ff6b6b;
+                    color: var(--color-error);
                     margin-left: -3px;
                 }
             }
@@ -258,7 +266,7 @@ import { GraphMessage, MessageType } from '../../../../models/graph-session-mess
             .toggle-button {
                 background-color: transparent;
                 border: none;
-                color: #ff6b6b;
+                color: var(--color-error);
                 font-size: 0.875rem;
                 cursor: pointer;
                 padding: 0.5rem;
@@ -319,27 +327,17 @@ export class ErrorMessageComponent {
     }
 
     // ---------- Primary Error Details ----------
-    get errorDetails(): string | Record<string, unknown> {
-        if (
-            this.message.message_data &&
-            this.message.message_data.message_type === MessageType.ERROR &&
-            'details' in this.message.message_data
-        ) {
-            return this.message.message_data.details;
-        }
-        return { error: 'Unknown error' };
-    }
-
     getFormattedErrorDetails(): string {
-        const details = this.errorDetails;
-        if (typeof details === 'string') {
-            // Remove surrounding quotes if present
-            if (details.startsWith('"') && details.endsWith('"')) {
-                return details.substring(1, details.length - 1);
-            }
-            return details;
+        const messageData = this.message.message_data;
+        if (messageData?.message_type !== MessageType.ERROR) return UNKNOWN_ERROR_TEXT;
+        // A stored session is untyped JSON: an old message can hold something other than an error item.
+        const detail: unknown = messageData.error?.detail;
+        if (typeof detail !== 'string' || !detail) return UNKNOWN_ERROR_TEXT;
+        // Remove surrounding quotes if present
+        if (detail.startsWith('"') && detail.endsWith('"')) {
+            return detail.substring(1, detail.length - 1);
         }
-        return JSON.stringify(details, null, 2);
+        return detail;
     }
 
     // ---------- Additional Data Subsection ----------

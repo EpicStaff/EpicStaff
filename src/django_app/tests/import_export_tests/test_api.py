@@ -1,71 +1,49 @@
+from io import BytesIO
+
 import pytest
 
 from django.urls import reverse
 
-from ai_models.models import LLMConfig
+from ai_models.models import LLMConfig, LLMConfigTag
 from tables.models import Graph, PythonCode, PythonCodeTool, PythonNode
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.registry import entity_registry
 from tables.import_export.enums import EntityType
 
+from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
+from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 
 
-# ──────────────────────────────────────────
-# Import Endpoints
-# ──────────────────────────────────────────
+def _not_a_flow_file():
+    return data_to_json_file(
+        data={"main_entity": EntityType.LABEL, EntityType.LABEL: []}, filename="wrong.json"
+    )
 
 
-@pytest.mark.django_db
-class TestImportEndpoints:
-    def _export_to_file(self, entity_type, entity_ids, filename="test_export.json"):
-        service = ExportService(entity_registry)
-        export_data = service.export_entities(
-            entity_type, entity_ids, policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-        return data_to_json_file(data=export_data, filename=filename)
-
-    def test_graph_import(self, auth_client, rich_seeded_db):
-        graph = rich_seeded_db["graph"]
-        file = self._export_to_file(EntityType.GRAPH, [graph.id])
-
-        graph_count_before = Graph.objects.count()
-
-        url = reverse("graphs-import-entity")
-        response = auth_client.post(url, {"file": file}, format="multipart")
-
-        assert response.status_code == 200
-        assert Graph.objects.count() == graph_count_before + 1
-
-
-# ──────────────────────────────────────────
-# Error Cases
-# ──────────────────────────────────────────
+def _invalid_json_file():
+    file = BytesIO(b"not valid json at all {{{")
+    file.name = "bad.json"
+    return file
 
 
 @pytest.mark.django_db
-class TestImportErrors:
-    def test_import_wrong_entity_type(self, auth_client, rich_seeded_db):
-        """A payload whose main_entity is not a flow is rejected with 400."""
-        export_data = {"main_entity": EntityType.LABEL, EntityType.LABEL: []}
-        file = data_to_json_file(data=export_data, filename="wrong.json")
+@pytest.mark.parametrize(
+    "make_file",
+    [
+        pytest.param(_not_a_flow_file, id="main entity is not a flow"),
+        pytest.param(_invalid_json_file, id="invalid json"),
+    ],
+)
+def test_flow_import_refuses_a_file_that_is_not_a_flow_export(auth_client, make_file):
+    graph_count_before = Graph.objects.count()
 
-        url = reverse("graphs-import-entity")
-        response = auth_client.post(url, {"file": file}, format="multipart")
+    response = auth_client.post(
+        reverse("graphs-import-entity"), {"file": make_file()}, format="multipart"
+    )
 
-        assert response.status_code == 400
-
-    def test_import_invalid_json(self, auth_client, rich_seeded_db):
-        """Garbage bytes return 400."""
-        from io import BytesIO
-
-        file = BytesIO(b"not valid json at all {{{")
-        file.name = "bad.json"
-
-        url = reverse("graphs-import-entity")
-        response = auth_client.post(url, {"file": file}, format="multipart")
-
-        assert response.status_code == 400
+    assert response.status_code == 400
+    assert Graph.objects.count() == graph_count_before
 
 
 def _python_nodes(export_data):
@@ -80,31 +58,19 @@ def _set_python_code(export_data, value):
 
 # Each case crashed a version conversion before the file's shape was checked.
 MALFORMED_FLOW_FILES = {
-    "flow nodes not a list": (
-        lambda data: data[EntityType.GRAPH][0].update(nodes="none"),
-        "nodes must be a list of objects",
-    ),
-    "python_code not an object": (
-        lambda data: _set_python_code(data, "def main(): pass"),
-        "python_code must be an object or null",
-    ),
-    "tool entry not an object": (
-        lambda data: data.update({EntityType.PYTHON_CODE_TOOL: [1]}),
-        "PythonCodeTool must be a list of objects",
-    ),
-    "parameters not an object": (
-        lambda data: data.update({EntityType.LLM_CONFIG: [{"id": 1, "parameters": [0.2]}]}),
-        "LLMConfig 1: parameters must be an object or null",
+    "flow nodes not a list": lambda data: data[EntityType.GRAPH][0].update(nodes="none"),
+    "python_code not an object": lambda data: _set_python_code(data, "def main(): pass"),
+    "tool entry not an object": lambda data: data.update({EntityType.PYTHON_CODE_TOOL: [1]}),
+    "parameters not an object": lambda data: data.update(
+        {EntityType.LLM_CONFIG: [{"id": 1, "parameters": [0.2]}]}
     ),
 }
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("malform", "message"), MALFORMED_FLOW_FILES.values(), ids=MALFORMED_FLOW_FILES.keys()
-)
+@pytest.mark.parametrize("malform", MALFORMED_FLOW_FILES.values(), ids=MALFORMED_FLOW_FILES.keys())
 def test_a_malformed_unversioned_flow_file_is_refused_and_writes_nothing(
-    auth_client, rich_seeded_db, malform, message
+    auth_client, rich_seeded_db, malform
 ):
     graph = rich_seeded_db["graph"]
     PythonNode.objects.create(
@@ -127,6 +93,50 @@ def test_a_malformed_unversioned_flow_file_is_refused_and_writes_nothing(
     )
 
     assert response.status_code == 400, response.content
-    assert message in response.json()["message"]
     counts_after = (Graph.objects.count(), LLMConfig.objects.count(), PythonCodeTool.objects.count())
     assert counts_after == counts_before
+
+
+CRAFTED_TAG_KEY = "llm_configs__connection__base_url__startswith"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "guess",
+    ["https://beta-private", "https://wrong-guess"],
+    ids=["right-guess", "wrong-guess"],
+)
+def test_flow_import_result_does_not_answer_a_lookup_path_into_another_org(
+    auth_client, rich_seeded_db, beta, guess
+):
+    """The reused/created split of an import must not depend on another org's data."""
+    shared_tag = LLMConfigTag.objects.create(name="shared-tag")
+    beta_config = LLMConfig.objects.create(
+        custom_name="beta config",
+        model=rich_seeded_db["llm_config"].model,
+        org=beta,
+        connection={"base_url": "https://beta-private.example/v1"},
+    )
+    beta_config.tags.add(shared_tag)
+    # The path does tell the guesses apart; the import must not let it.
+    assert LLMConfigTag.objects.filter(**{CRAFTED_TAG_KEY: "https://beta-private"}).exists()
+    assert not LLMConfigTag.objects.filter(**{CRAFTED_TAG_KEY: "https://wrong-guess"}).exists()
+    export_data = ExportService(entity_registry).export_entities(
+        EntityType.GRAPH, [rich_seeded_db["graph"].id], policy=UNRESTRICTED_EXPORT_POLICY
+    ).data
+    export_data[EntityType.LLM_CONFIG_TAG] = [
+        {"id": 9001, "name": "shared-tag", "predefined": False, CRAFTED_TAG_KEY: guess}
+    ]
+    tag_count_before = LLMConfigTag.objects.count()
+
+    response = auth_client.post(
+        reverse("graphs-import-entity"),
+        {"file": data_to_json_file(data=export_data, filename="flow.json")},
+        format="multipart",
+    )
+
+    assert response.status_code == 200, response.content
+    tag_summary = response.json()[EntityType.LLM_CONFIG_TAG]
+    assert tag_summary["created"]["count"] == 0
+    assert [item["id"] for item in tag_summary["reused"]["items"]] == [shared_tag.id]
+    assert LLMConfigTag.objects.count() == tag_count_before

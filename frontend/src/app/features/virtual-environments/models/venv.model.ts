@@ -61,6 +61,9 @@ export interface VenvLib {
     name: string;
     specification: string;
     version: string | null;
+    // The newer version an update would install within the specification, as the sandbox's daily
+    // check last found it; null when there is none. Set by the server only: a request leaves it out.
+    available_version?: string | null;
     description: string | null;
     // Whether the build resolves this name against an uploaded custom library instead of PyPI.
     is_custom: boolean;
@@ -68,8 +71,8 @@ export interface VenvLib {
 
 export interface VenvLibUpdate {
     name: string;
-    currentVersion: string;
-    latestVersion: string;
+    installedVersion: string;
+    availableVersion: string;
 }
 
 // The gateway injects `owner` and `created_at` from its org-scoped binding row; the

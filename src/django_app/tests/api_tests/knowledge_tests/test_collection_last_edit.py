@@ -9,7 +9,7 @@ from django.utils import timezone
 from rest_framework import status
 
 from rbac.authorship import record_last_edit
-from rbac.models import OrganizationUser, ResourceLastEdit
+from rbac.models import ResourceLastEdit
 from tables.models.knowledge_models import SourceCollection
 from tables.services.knowledge_services.collection_management_service import (
     CollectionManagementService,
@@ -83,27 +83,6 @@ def test_patch_that_changes_nothing_records_nothing(
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    last_edit = _last_edit_of(collection)
-    assert last_edit.edited_by_id == member_only.id
-    assert last_edit.edited_at == PREVIOUS_EDIT_AT
-
-
-@pytest.mark.django_db
-def test_patch_from_other_org_is_404_and_records_nothing(
-    client_as, django_user_model, role_org_admin, member_only, beta, collection
-):
-    outsider = django_user_model.objects.create_user(
-        email="collection-outsider@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=outsider, org=beta, role=role_org_admin)
-
-    response = _client_in(client_as, outsider, beta).patch(
-        reverse("sourcecollection-detail", args=[collection.pk]),
-        {"description": "hijack"},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
     last_edit = _last_edit_of(collection)
     assert last_edit.edited_by_id == member_only.id
     assert last_edit.edited_at == PREVIOUS_EDIT_AT

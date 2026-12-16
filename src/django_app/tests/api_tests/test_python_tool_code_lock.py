@@ -42,6 +42,7 @@ from tests.entity_permission_fixtures import (
     store,
     without_digits,
 )
+from tests.error_envelope import error_context, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE = (
@@ -190,7 +191,7 @@ def test_tool_code_edit_refused_when_an_agent_using_it_reaches_a_file_the_editor
     allowed = _patch(admin_client, tool.pk, change)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.json()["message"] == LOCKED
+    assert error_text(refused.json()) == LOCKED
     assert unchanged == (use_storage, "def main(): return 1", None, {})
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
 
@@ -227,9 +228,9 @@ def test_tool_used_by_a_hidden_agent_still_locks_without_naming_it(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
-    assert body["message"] == LOCKED
-    assert body["denied_entities"] == []
-    assert body["hidden_denied_count"] == 1
+    assert error_text(body) == LOCKED
+    assert error_context(body)["denied_entities"] == []
+    assert error_context(body)["hidden_denied_count"] == 1
     assert "Accountant" not in response.content.decode()
     assert "report.csv" not in response.content.decode()
 
@@ -283,7 +284,7 @@ def test_venv_libraries_locked_by_a_tool_running_in_it(
         allowed = admin_client.patch(url, {"libs": [{"name": "requests"}]}, format="json")
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.json()["denied_entities"][0]["name"] == "report.csv"
+    assert error_context(refused.json())["denied_entities"][0]["name"] == "report.csv"
     assert renamed.status_code == status.HTTP_200_OK, renamed.content
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
 
@@ -327,7 +328,7 @@ def test_an_agent_in_the_recycle_bin_still_locks_the_tool(
     assert binned.status_code == status.HTTP_204_NO_CONTENT, binned.content
     assert AgentDefinition.deleted_objects.filter(pk=agent.pk).exists()
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["message"] == LOCKED
+    assert error_text(response.json()) == LOCKED
     assert "Accountant" not in response.content.decode()
 
 
@@ -358,6 +359,6 @@ def test_the_lock_answers_before_the_broken_connections_conflict(
     tool.python_code.refresh_from_db()
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.json()["message"] == LOCKED
+    assert error_text(refused.json()) == LOCKED
     assert conflict.status_code == status.HTTP_409_CONFLICT, conflict.content
     assert (tool.variables, tool.python_code.code) == ([], "def main(): return 1")

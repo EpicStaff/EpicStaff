@@ -101,90 +101,13 @@ def check_embedding_model_write(actor: SecretActor | None, instance, data: dict)
 
 
 @_one_write
-def check_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of a RealtimeConfig's API-key secret."""
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
-@_one_write
-def check_realtime_transcription_config_write(
-    actor: SecretActor | None, instance, data: dict
-) -> None:
-    """Gate a change of a RealtimeTranscriptionConfig's API-key secret."""
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
-#: The secret fields of an OpenAIRealtimeConfig. Both keys are sent to the config's one
-#: `base_url`, so a key moved from one field to the other reaches nothing new.
-_OPENAI_REALTIME_SECRET_ATTRIBUTES = ("api_key_secret", "transcription_api_key_secret")
-
-
-@_one_write
-def check_openai_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate an OpenAIRealtimeConfig write: its two API-key secrets and its `base_url`.
-
-    The realtime service sends the realtime key and the transcription key to the
-    config's `base_url` alike, so either one makes the `base_url` a destination
-    of a secret.
-    """
-    for attribute in _OPENAI_REALTIME_SECRET_ATTRIBUTES:
-        _check_secret_reference(
-            actor,
-            instance,
-            data,
-            attribute=attribute,
-            same_destination_attributes=_OPENAI_REALTIME_SECRET_ATTRIBUTES,
-        )
-    current_base_url = _persisted_value(instance, "base_url")
-    secret_use_service.check_destination(
-        actor,
-        field_path=("base_url",),
-        secret_ids=_referenced_secret_ids_after_write(
-            instance, data, *_OPENAI_REALTIME_SECRET_ATTRIBUTES
-        ),
-        current=current_base_url,
-        incoming=data.get("base_url", current_base_url),
-    )
-
-
-@_one_write
-def check_elevenlabs_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of an ElevenLabsRealtimeConfig's API-key secret.
-
-    The config has no destination field: the realtime service always calls ElevenLabs.
-    """
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
-@_one_write
-def check_gemini_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of a GeminiRealtimeConfig's API-key secret.
-
-    The config has no destination field: the realtime service always calls Gemini.
-    """
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
-@_one_write
 def check_system_one_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a change of a SystemOneConfig's API-key secret.
 
     The config has no destination field: the TypeSafe and OpenAI endpoints are constants.
     Choosing an LLM config is not a secret use, as for agents.
     """
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
-@_one_write
-def check_twilio_channel_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of a TwilioChannel's auth-token secret.
-
-    The channel has no destination field: the stored token verifies the signature of
-    Twilio's inbound requests and is sent only to Twilio's API (webhook setup and the
-    phone-number ownership check, also run when another channel claims its number or
-    when it is restored), whose host is a constant.
-    """
-    _check_secret_reference(actor, instance, data, attribute="auth_token_secret")
+    check_secret_reference(actor, instance, data, attribute="api_key_secret")
 
 
 @_one_write
@@ -194,12 +117,12 @@ def check_mcp_tool_write(actor: SecretActor | None, instance, data: dict) -> Non
     The agent service opens the MCP client on `transport` and sends the auth
     secret with every request to it, so `transport` is the secret's destination.
     """
-    _check_secret_reference(actor, instance, data, attribute="auth_secret")
+    check_secret_reference(actor, instance, data, attribute="auth_secret")
     current_transport = _persisted_value(instance, "transport")
     secret_use_service.check_destination(
         actor,
         field_path=("transport",),
-        secret_ids=_referenced_secret_ids_after_write(instance, data, "auth_secret"),
+        secret_ids=referenced_secret_ids_after_write(instance, data, "auth_secret"),
         current=current_transport,
         incoming=data.get("transport", current_transport),
     )
@@ -229,7 +152,7 @@ def check_telegram_trigger_node_write(actor: SecretActor | None, instance, data:
     The node has no destination field: the bot key is only ever sent to the
     Telegram Bot API at its fixed host.
     """
-    _check_secret_reference(actor, instance, data, attribute="telegram_bot_api_key_secret")
+    check_secret_reference(actor, instance, data, attribute="telegram_bot_api_key_secret")
 
 
 @_one_write
@@ -550,8 +473,8 @@ def _check_model_config_write(
         actor, endpoint_names, current_connection, incoming_connection
     )
 
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-    carried_secret_ids = _referenced_secret_ids_after_write(instance, data, "api_key_secret")
+    check_secret_reference(actor, instance, data, attribute="api_key_secret")
+    carried_secret_ids = referenced_secret_ids_after_write(instance, data, "api_key_secret")
     carried_marker_names: set[str] = set()
     for field_name in _MODEL_CONFIG_MARKER_FIELDS:
         current_value = _persisted_value(instance, field_name)
@@ -841,7 +764,7 @@ def _refuse_endpoint_change_by_principal(
         raise ModelEndpointNotSettableError(fields=changed)
 
 
-def _check_secret_reference(
+def check_secret_reference(
     actor: SecretActor | None,
     instance,
     data: dict,
@@ -850,6 +773,9 @@ def _check_secret_reference(
     same_destination_attributes: tuple[str, ...] = (),
 ) -> None:
     """Gate a change of the secret FK `attribute`, reported under its API field `<attribute>_id`.
+
+    The building block of a check for an entity whose secret is a plain FK; other apps
+    write theirs with it.
 
     Args:
         same_destination_attributes: The secret FKs of the row, `attribute` among them,
@@ -873,7 +799,7 @@ def _check_secret_reference(
     )
 
 
-def _referenced_secret_ids_after_write(instance, data: dict, *attributes: str) -> frozenset:
+def referenced_secret_ids_after_write(instance, data: dict, *attributes: str) -> frozenset:
     """The secrets the row references through the secret FKs `attributes` once `data` is written."""
     return frozenset().union(
         *(

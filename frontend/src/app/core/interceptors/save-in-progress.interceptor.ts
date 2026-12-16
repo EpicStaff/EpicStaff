@@ -1,6 +1,7 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { HttpStatus } from '@shared/models';
+import { extractErrorCode, extractServerMessage } from '@shared/utils';
 import { catchError, throwError } from 'rxjs';
 
 import { ToastService } from '../../services/notifications';
@@ -12,7 +13,7 @@ export function isOrgSaveInProgress(error: unknown): boolean {
     return (
         error instanceof HttpErrorResponse &&
         error.status === HttpStatus.Conflict &&
-        error.error?.code === ORG_SAVE_IN_PROGRESS_CODE
+        extractErrorCode(error) === ORG_SAVE_IN_PROGRESS_CODE
     );
 }
 
@@ -26,7 +27,7 @@ export const saveInProgressInterceptor: HttpInterceptorFn = (req, next) => {
     return next(req).pipe(
         catchError((err: HttpErrorResponse) => {
             if (isOrgSaveInProgress(err)) {
-                toast.warning(err.error?.message ?? err.error?.detail);
+                toast.warning(extractServerMessage(err) ?? 'Another save is in progress. Try again in a moment.');
             }
             return throwError(() => err);
         })

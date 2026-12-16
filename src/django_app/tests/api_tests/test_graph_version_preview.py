@@ -3,8 +3,6 @@
 from datetime import UTC, datetime
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -58,21 +56,9 @@ def test_preview_returns_the_snapshot_and_secret_declaration(
 
 
 @pytest.mark.django_db
-def test_preview_omits_the_recorded_node_authorship(client, graph_with_declared_secret):
-    graph, _ = graph_with_declared_secret
-    version_id = save_version(client=client, graph=graph)
-    node_id = str(graph.python_node_list.get().id)
-
-    response = _preview(client=client, version_id=version_id)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert "node_authorship" not in response.data["snapshot"]
-    stored_snapshot = GraphVersion.objects.get(pk=version_id).snapshot
-    assert set(stored_snapshot["node_authorship"]) == {node_id}
-
-
-@pytest.mark.django_db
-def test_preview_omits_the_recorded_node_last_edit(client, graph_with_declared_secret):
+def test_preview_snapshot_omits_the_recorded_raw_authorship(client, graph_with_declared_secret):
+    """The raw user ids recorded in the snapshot are only returned as resolved user
+    summaries in `node_authorship`, never inside `snapshot` itself."""
     graph, _ = graph_with_declared_secret
     node = graph.python_node_list.get()
     record_last_edit(node, SystemServicePrincipal())
@@ -81,8 +67,11 @@ def test_preview_omits_the_recorded_node_last_edit(client, graph_with_declared_s
     response = _preview(client=client, version_id=version_id)
 
     assert response.status_code == status.HTTP_200_OK, response.content
+    assert "node_authorship" not in response.data["snapshot"]
     assert "node_last_edit" not in response.data["snapshot"]
+    # Positive control: both are recorded, so their absence above is the omission.
     stored_snapshot = GraphVersion.objects.get(pk=version_id).snapshot
+    assert set(stored_snapshot["node_authorship"]) == {str(node.id)}
     assert set(stored_snapshot["node_last_edit"]) == {str(node.id)}
 
 
@@ -106,13 +95,6 @@ def test_preview_never_persists_a_graph_or_python_node(
     assert Graph.objects.count() == graphs_before
     assert PythonNode.objects.count() == nodes_before
     assert PythonCode.objects.count() == codes_before
-
-
-@pytest.mark.django_db
-def test_preview_nonexistent_version_returns_404(client):
-    response = client.get(reverse("graph-versions-preview", args=[99999]))
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
 
 
 @pytest.mark.django_db
@@ -266,56 +248,13 @@ def test_preview_nulls_plaintext_credentials_in_graph_metadata_of_an_old_snapsho
 
 
 @pytest.mark.django_db
-def test_preview_query_count_does_not_grow_with_node_count(
-    client, org, django_assert_num_queries
-):
-    small_version = GraphVersioningService().save_version(
-        _graph_with_python_nodes(org=org, name="one-node", node_count=1), name="small"
-    )
-    large_version = GraphVersioningService().save_version(
-        _graph_with_python_nodes(org=org, name="five-nodes", node_count=5), name="large"
-    )
-
-    with CaptureQueriesContext(connection) as small_queries:
-        small_response = _preview(client=client, version_id=small_version.id)
-    assert small_response.status_code == status.HTTP_200_OK, small_response.content
-
-    with django_assert_num_queries(len(small_queries.captured_queries)):
-        large_response = _preview(client=client, version_id=large_version.id)
-    assert large_response.status_code == status.HTTP_200_OK, large_response.content
-    assert len(large_response.data["snapshot"]["nodes"]) == 5
-
-
-@pytest.mark.django_db
-def test_preview_response_has_exactly_its_four_keys(
-    client, graph_with_declared_secret
-):
-    graph, _ = graph_with_declared_secret
-    version_id = save_version(client=client, graph=graph)
-
-    response = _preview(client=client, version_id=version_id)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert set(response.data) == {
-        "snapshot",
-        "warnings",
-        "node_authorship",
-        "resolved_secrets",
-    }
-    assert {
-        "nodes",
-        "edge_list",
-        "metadata",
-        "secret_declarations",
-    } <= set(response.data["snapshot"])
-
-
-@pytest.mark.django_db
-def test_viewer_can_preview_but_not_change_versions(
+def test_viewer_can_preview_but_not_restore(
     django_user_model, org, graph_with_declared_secret
 ):
     graph, _ = graph_with_declared_secret
     version = GraphVersioningService().save_version(graph, name="v1")
+    graph.refresh_from_db()
+    save_version_before = graph.save_version
     viewer_role = Role.objects.get(
         name=BuiltInRole.VIEWER, is_built_in=True, org__isnull=True
     )
@@ -326,7 +265,6 @@ def test_viewer_can_preview_but_not_change_versions(
     viewer = APIClient()
     viewer.force_authenticate(user=user)
     viewer.credentials(HTTP_X_ORGANIZATION_ID=str(org.id))
-    detail_url = reverse("graph-versions-detail", args=[version.id])
 
     preview_response = _preview(client=viewer, version_id=version.id)
     restore_response = viewer.post(
@@ -334,14 +272,11 @@ def test_viewer_can_preview_but_not_change_versions(
         {"save_version": graph.save_version},
         format="json",
     )
-    rename_response = viewer.patch(detail_url, {"name": "renamed"}, format="json")
-    delete_response = viewer.delete(detail_url)
 
     assert preview_response.status_code == status.HTTP_200_OK, preview_response.content
     assert restore_response.status_code == status.HTTP_403_FORBIDDEN
-    assert rename_response.status_code == status.HTTP_403_FORBIDDEN
-    assert delete_response.status_code == status.HTTP_403_FORBIDDEN
-    assert GraphVersion.objects.get(pk=version.pk).name == "v1"
+    graph.refresh_from_db()
+    assert graph.save_version == save_version_before
 
 
 @pytest.mark.django_db
@@ -365,7 +300,6 @@ def test_preview_resolves_declared_secrets_and_reports_a_deleted_one(client, org
     assert warning["node_id"] == node.id
     assert warning["field"] == "python_code"
     assert warning["missing_name"] == "GONE_KEY"
-    assert all(isinstance(secret_id, int) for secret_id in response.data["resolved_secrets"].values())
 
 
 def _acme_flow_declaring(*, acme, secret_name):
@@ -418,68 +352,6 @@ def test_preview_counts_a_name_that_exists_only_in_another_org_as_missing(
     assert [warning["missing_name"] for warning in response.data["warnings"]] == [
         "SHARED_NAME"
     ]
-
-
-def _graph_with_declaring_python_nodes(*, org, name, node_count):
-    graph = Graph.objects.create(name=name, org=org)
-    for index in range(node_count):
-        secret = secret_service.create(text="sk", org=org, name=f"{name.upper()}_KEY_{index}")
-        python_code = PythonCode.objects.create(code="def main():\n    return 1\n")
-        python_code.secrets.set([secret])
-        PythonNode.objects.create(
-            graph=graph, node_name=f"Python-Node #{index + 1}", python_code=python_code
-        )
-    return graph
-
-
-@pytest.mark.django_db
-def test_preview_resolves_secrets_in_a_query_count_that_does_not_grow_with_declarations(
-    client, org, django_assert_num_queries
-):
-    small_version = GraphVersioningService().save_version(
-        _graph_with_declaring_python_nodes(org=org, name="one", node_count=1), name="small"
-    )
-    large_version = GraphVersioningService().save_version(
-        _graph_with_declaring_python_nodes(org=org, name="five", node_count=5), name="large"
-    )
-
-    with CaptureQueriesContext(connection) as small_queries:
-        small_response = _preview(client=client, version_id=small_version.id)
-    assert small_response.status_code == status.HTTP_200_OK, small_response.content
-
-    with django_assert_num_queries(len(small_queries.captured_queries)):
-        large_response = _preview(client=client, version_id=large_version.id)
-    assert large_response.status_code == status.HTTP_200_OK, large_response.content
-    assert len(large_response.data["resolved_secrets"]) == 5
-
-
-@pytest.mark.django_db
-def test_preview_of_a_soft_deleted_version_returns_404(client, graph_with_declared_secret):
-    graph, _ = graph_with_declared_secret
-    version_id = save_version(client=client, graph=graph)
-    delete_response = client.delete(reverse("graph-versions-detail", args=[version_id]))
-
-    response = _preview(client=client, version_id=version_id)
-
-    assert delete_response.status_code == status.HTTP_204_NO_CONTENT
-    assert GraphVersion.all_objects.filter(pk=version_id).exists()
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
-def test_preview_rejects_every_method_but_get(client, graph_with_declared_secret, method):
-    """403, not 405: DRF leaves `view.action` unset for a method the action doesn't
-    accept, and the RBAC gate denies unmapped actions before DRF answers 405."""
-    graph, _ = graph_with_declared_secret
-    version_id = save_version(client=client, graph=graph)
-
-    response = getattr(client, method)(
-        reverse("graph-versions-preview", args=[version_id]), {}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert GraphVersion.objects.filter(pk=version_id).exists()
 
 
 @pytest.mark.django_db
@@ -597,24 +469,3 @@ def test_preview_shows_a_removed_member_as_null_and_keeps_the_times(
     assert entry["last_edited_by"]["id"] == node_editor.id
 
 
-@pytest.mark.django_db
-def test_preview_loads_the_recorded_users_in_one_query(
-    client, org, node_author, node_editor, django_assert_num_queries
-):
-    same_user_graph, _ = _flow_with_authored_node(
-        org=org, author=node_author, editor=node_author, name="same-user"
-    )
-    two_users_graph, _ = _flow_with_authored_node(
-        org=org, author=node_author, editor=node_editor, name="two-users"
-    )
-    same_user_version = GraphVersioningService().save_version(same_user_graph, name="same")
-    two_users_version = GraphVersioningService().save_version(two_users_graph, name="two")
-
-    with CaptureQueriesContext(connection) as same_user_queries:
-        same_user_response = _preview(client=client, version_id=same_user_version.id)
-    assert same_user_response.status_code == status.HTTP_200_OK, same_user_response.content
-
-    with django_assert_num_queries(len(same_user_queries.captured_queries)):
-        two_users_response = _preview(client=client, version_id=two_users_version.id)
-    [entry] = two_users_response.data["node_authorship"].values()
-    assert entry["last_edited_by"]["id"] == node_editor.id

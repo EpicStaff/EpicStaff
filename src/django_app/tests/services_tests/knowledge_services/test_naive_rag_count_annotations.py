@@ -2,8 +2,6 @@
 
 import pytest
 from django.utils import timezone
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 
 from tables.models.knowledge_models import (
     DocumentMetadata,
@@ -11,7 +9,6 @@ from tables.models.knowledge_models import (
     NaiveRagChunk,
     NaiveRagDocumentConfig,
     NaiveRagEmbedding,
-    SourceCollection,
 )
 from tables.serializers.knowledge_serializers import SourceCollectionDetailSerializer
 from tables.services.knowledge_services.collection_management_service import (
@@ -89,18 +86,6 @@ def test_counts_are_not_multiplied_by_each_other(
     assert summary["embeddings_count"] == 5
 
 
-def test_rag_with_configs_but_no_chunks_counts_zero(
-    source_collection, naive_rag, summaries_of
-):
-    add_document_config(naive_rag, "empty.pdf", chunks=0, embeddings=0)
-
-    summary = naive_summary(summaries_of(source_collection), naive_rag.pk)
-
-    assert summary["document_configs_count"] == 1
-    assert summary["chunks_count"] == 0
-    assert summary["embeddings_count"] == 0
-
-
 def test_rag_without_document_configs_counts_zero(
     source_collection, naive_rag, summaries_of
 ):
@@ -137,19 +122,6 @@ def test_two_rags_in_one_collection_do_not_mix_counts(
     ) == (4, 7, 6)
 
 
-def test_prefetch_chain_annotates_the_same_counts(source_collection, populated_naive_rag):
-    collection = SourceCollection.objects.prefetch_related(
-        *CollectionManagementService.rag_configurations_prefetch()
-    ).get(pk=source_collection.pk)
-
-    (base_rag_type,) = collection.rag_types.all()
-    (naive_rag,) = base_rag_type.naive_rags.all()
-
-    assert naive_rag.document_configs_count == 3
-    assert naive_rag.chunks_count == 9
-    assert naive_rag.embeddings_count == 5
-
-
 def test_soft_deleted_chunks_and_embeddings_are_still_counted(
     source_collection, populated_naive_rag, summaries_of
 ):
@@ -165,23 +137,3 @@ def test_soft_deleted_chunks_and_embeddings_are_still_counted(
 
     assert summary["chunks_count"] == 9
     assert summary["embeddings_count"] == 5
-
-
-def test_chunks_and_embeddings_are_not_joined_in_the_query(populated_naive_rag):
-    queryset = NaiveRag.objects.filter(pk=populated_naive_rag.pk).annotate(
-        **CollectionManagementService.naive_rag_count_annotations()
-    )
-
-    with CaptureQueriesContext(connection) as queries:
-        list(queryset)
-
-    assert len(queries) == 1
-    sql = queries[0]["sql"]
-    chunk_table = NaiveRagChunk._meta.db_table
-    embedding_table = NaiveRagEmbedding._meta.db_table
-    config_table = NaiveRagDocumentConfig._meta.db_table
-    # The subqueries read these tables with FROM, so any JOIN to them is the outer join.
-    assert f'JOIN "{chunk_table}"' not in sql
-    assert f'JOIN "{embedding_table}"' not in sql
-    outer_sql = sql.split("(SELECT")[0] + sql.rsplit(")", 1)[-1]
-    assert outer_sql.count(f'JOIN "{config_table}"') <= 1

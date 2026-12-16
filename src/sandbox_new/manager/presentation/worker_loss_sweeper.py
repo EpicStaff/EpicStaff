@@ -26,13 +26,14 @@ import time
 from collections.abc import Callable
 
 from common.contracts import ExecutionJobMessage
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
 from src.shared.bench_log import BENCH_LEVEL
 
 from manager.application.ports import AbstractJobFailureSink
 from manager.application.registry import ExecutionRegistry
 from manager.application.worker_contact import WorkerContact
-from manager.application.worker_loss import WORKER_LOST_MESSAGE, fail_lost_jobs
+from manager.application.worker_loss import fail_lost_jobs
 
 __all__ = ["HEARTBEAT_SILENCE_SECONDS", "WorkerLossSweeper"]
 
@@ -40,9 +41,6 @@ __all__ = ["HEARTBEAT_SILENCE_SECONDS", "WorkerLossSweeper"]
 # beats mean it is gone or stuck -- generous enough to ride out GC pauses and load
 # spikes on either side.
 HEARTBEAT_SILENCE_SECONDS = 60.0
-
-# The same wording the worker uses when it expires a job itself.
-_EXPIRED_MESSAGE = "Sandbox overloaded: the job waited {waited} s in the queue and was not run."
 
 
 class WorkerLossSweeper:
@@ -116,9 +114,8 @@ class WorkerLossSweeper:
             )
             await self._failure_sink.fail(
                 job.execution_id,
-                _EXPIRED_MESSAGE.format(waited=waited),
+                SandboxFailureCode.OVERLOADED,
                 session_id=job.session_id,
-                not_run_reason="overloaded",
                 reply_to_crew_channel=job.reply_to_crew_channel,
             )
 
@@ -132,8 +129,7 @@ class WorkerLossSweeper:
             logger.warning("No live worker; failing queued job {}", job.execution_id)
             await self._failure_sink.fail(
                 job.execution_id,
-                WORKER_LOST_MESSAGE,
+                SandboxFailureCode.WORKER_LOST,
                 session_id=job.session_id,
-                not_run_reason="worker_lost",
                 reply_to_crew_channel=job.reply_to_crew_channel,
             )

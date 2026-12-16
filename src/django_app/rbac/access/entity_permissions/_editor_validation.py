@@ -2,14 +2,11 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
-from functools import reduce
-from operator import or_
 from typing import TYPE_CHECKING
 
 from django.db.models import Model
 
-from rbac.access.bitmask import actions_to_bitmask, bitmask_to_actions
-from rbac.access.catalog import applicable_actions_for
+from rbac.access.bitmask import actions_to_bitmask
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._editor_lines import _listed
 from rbac.access.entity_permissions.dependencies import ActionDependencies
@@ -22,7 +19,13 @@ from rbac.validation.base import BaseRBACValidator, FieldError
 if TYPE_CHECKING:
     from rbac.access.entity_permissions.editor import EntityRuleChange, RoleAccessChanges
 
-# The fields are the keys the role endpoints take these changes under.
+# The fields are the keys the role endpoints take these changes under. An error about one
+# entry of a list names it by its position in the request, `entity_permission_changes.3`,
+# as `RoleValidationService` does. That position is the change's position here: these
+# checks run only after `RoleValidationService` passed, so every entry was cleaned, in
+# order, and a kind is listed once at most. `permissions` is the exception: an entry
+# granting nothing is dropped when cleaned, and a removed resource type is not listed at
+# all, so an error about a resource type names the whole field.
 _DEFAULT_ACTIONS_FIELD = "permissions"
 _AUTO_GRANT_FIELD = "auto_grant_new_entities"
 _RULES_FIELD = "entity_permission_changes"
@@ -116,9 +119,7 @@ class _AccessChangeValidator(BaseRBACValidator):
             _GIVEN_EVERYWHERE_FIELD: changes.give_actions_everywhere,
             _REMOVED_EVERYWHERE_FIELD: changes.remove_actions_everywhere,
         }
-        return [
-            FieldError(field, None, _BUILT_IN_ROLE) for field, given in refused.items() if given
-        ]
+        return [FieldError(field, _BUILT_IN_ROLE) for field, given in refused.items() if given]
 
     def _default_action_errors(self, default_actions: Mapping[str, int]) -> list[FieldError]:
         errors = []
@@ -126,9 +127,8 @@ class _AccessChangeValidator(BaseRBACValidator):
             for dependencies in self._dependencies_of(resource_type):
                 lacking = dependencies.violations(mask)
                 if lacking:
-                    value = {"resource_type": resource_type, "actions": lacking}
                     reason = _requires(dependencies, lacking)
-                    errors.append(FieldError(_DEFAULT_ACTIONS_FIELD, value, reason))
+                    errors.append(FieldError(f"{_DEFAULT_ACTIONS_FIELD}.{resource_type}", reason))
         return errors
 
     def _existing_items_undecided_errors(self, changes: "RoleAccessChanges") -> list[FieldError]:
@@ -160,12 +160,11 @@ class _AccessChangeValidator(BaseRBACValidator):
                 removed & ~changes.remove_actions_everywhere.get(kind, 0)
                 for kind, removed in removed_from_items.items()
             ):
-                removed = reduce(or_, removed_from_items.values())
-                actions = bitmask_to_actions(
-                    removed, applicable=applicable_actions_for(resource_type)
+                errors.append(
+                    FieldError(
+                        f"{_DEFAULT_ACTIONS_FIELD}.{resource_type}", _EXISTING_ITEMS_UNDECIDED
+                    )
                 )
-                value = {"resource_type": resource_type, "actions": actions}
-                errors.append(FieldError(_DEFAULT_ACTIONS_FIELD, value, _EXISTING_ITEMS_UNDECIDED))
         return errors
 
     @staticmethod
@@ -178,7 +177,7 @@ class _AccessChangeValidator(BaseRBACValidator):
     @staticmethod
     def _auto_grant_errors(auto_grant: Mapping[str, bool]) -> list[FieldError]:
         return [
-            FieldError(_AUTO_GRANT_FIELD, {"resource_type": resource_type}, _NO_AUTO_GRANT)
+            FieldError(f"{_AUTO_GRANT_FIELD}.{resource_type}", _NO_AUTO_GRANT)
             for resource_type in auto_grant
             if not _has_auto_grant(resource_type)
         ]
@@ -193,27 +192,27 @@ class _AccessChangeValidator(BaseRBACValidator):
         folders exempts nothing there either.
         """
         errors = []
-        for kind, mask in given.items():
+        for index, (kind, mask) in enumerate(given.items()):
             lacking = kind.dependencies.violations(mask, is_folder_rule=True)
             if lacking:
-                value = {"entity_kind": kind.code, "actions": lacking}
                 reason = _requires(kind.dependencies, lacking)
-                errors.append(FieldError(_GIVEN_EVERYWHERE_FIELD, value, reason))
+                errors.append(FieldError(f"{_GIVEN_EVERYWHERE_FIELD}.{index}.actions", reason))
         return errors
 
     def _rule_errors(
         self, rules: Sequence["EntityRuleChange"], targets: Mapping[tuple[str, int], Model]
     ) -> list[FieldError]:
         times_listed = Counter((rule.kind.code, rule.entity_id) for rule in rules)
-        # Keyed by item: an item listed twice is named once.
+        # Keyed by item: an item listed twice is named once, at its first position.
         errors = {}
-        for rule in rules:
+        for index, rule in enumerate(rules):
             item_key = (rule.kind.code, rule.entity_id)
+            if item_key in errors:
+                continue
             listed_twice = _LISTED_TWICE if times_listed[item_key] > 1 else None
             reason = listed_twice or self._refusal(rule, targets.get(item_key))
             if reason:
-                value = {"entity_kind": rule.kind.code, "entity_id": rule.entity_id}
-                errors[item_key] = FieldError(_RULES_FIELD, value, reason)
+                errors[item_key] = FieldError(f"{_RULES_FIELD}.{index}", reason)
         return list(errors.values())
 
     def _refusal(self, rule: "EntityRuleChange", item: Model | None) -> str | None:

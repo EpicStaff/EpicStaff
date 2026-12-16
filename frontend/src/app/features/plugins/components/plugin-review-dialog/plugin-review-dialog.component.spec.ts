@@ -87,7 +87,12 @@ describe('PluginReviewDialogComponent', () => {
                 () =>
                     new HttpErrorResponse({
                         status: 409,
-                        error: { status_code: 409, code: 'review_outdated', message: 'Review outdated.' },
+                        error: {
+                            type: 'client_error',
+                            errors: [
+                                { code: 'review_outdated', detail: 'Review outdated.', attr: null, context: null },
+                            ],
+                        },
                     })
             )
         );
@@ -109,10 +114,15 @@ describe('PluginReviewDialogComponent', () => {
                     new HttpErrorResponse({
                         status: 400,
                         error: {
-                            status_code: 400,
-                            code: 'invalid_plugin_settings',
-                            message: 'Invalid settings.',
-                            errors: [{ loc: 'settings.units', message: 'Choose metric or imperial.' }],
+                            type: 'client_error',
+                            errors: [
+                                {
+                                    code: 'invalid_plugin_settings',
+                                    detail: 'Choose metric or imperial.',
+                                    attr: 'settings.units',
+                                    context: null,
+                                },
+                            ],
                         },
                     })
             )
@@ -123,5 +133,36 @@ describe('PluginReviewDialogComponent', () => {
 
         expect(storage.getPackageReview).toHaveBeenCalledTimes(1);
         expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+
+    describe('a beta version', () => {
+        function betaNotice(): string | null {
+            return element.querySelector('.dialog__beta')?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+        }
+
+        it('says it is a beta version when the market listed it as one', () => {
+            open({ review: buildUpgradePackageReview({ version: '0.7.0-beta.1', market_channel: 'beta' }) });
+
+            expect(betaNotice()).toBe(
+                'This is a beta version: a pre-release the market offers for testing, which may change before its ' +
+                    'stable release.'
+            );
+        });
+
+        it.each([
+            ['a stable version from a market', 'stable' as const],
+            ['an upload', null],
+        ])('says nothing of beta for %s', (_case, channel) => {
+            open({ review: buildUpgradePackageReview({ market_channel: channel }) });
+
+            expect(betaNotice()).toBeNull();
+        });
+
+        it('says it of a beta version waiting for review, whose review it loads', () => {
+            storage.getPackageReview.mockReturnValue(of(buildUpgradePackageReview({ market_channel: 'beta' })));
+            open({ packageId: 12 });
+
+            expect(betaNotice()).not.toBeNull();
+        });
     });
 });

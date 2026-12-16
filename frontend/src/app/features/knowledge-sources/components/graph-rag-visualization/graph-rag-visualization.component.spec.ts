@@ -156,16 +156,24 @@ describe('GraphRagVisualizationComponent', () => {
 
     it('retries a 5XX load once after a 300ms backoff, then shows the error', () => {
         vi.useFakeTimers();
-        httpMock
-            .expectOne(INITIAL_REQUEST_URL)
-            .flush({ message: 'unavailable' }, { status: 503, statusText: 'Service Unavailable' });
+        httpMock.expectOne(INITIAL_REQUEST_URL).flush(
+            {
+                type: 'server_error',
+                errors: [{ code: 'unknown', detail: 'unavailable', attr: null, context: null }],
+            },
+            { status: 503, statusText: 'Service Unavailable' }
+        );
         vi.advanceTimersByTime(299);
         httpMock.expectNone(INITIAL_REQUEST_URL);
 
         vi.advanceTimersByTime(1);
-        httpMock
-            .expectOne(INITIAL_REQUEST_URL)
-            .flush({ message: 'unavailable' }, { status: 503, statusText: 'Service Unavailable' });
+        httpMock.expectOne(INITIAL_REQUEST_URL).flush(
+            {
+                type: 'server_error',
+                errors: [{ code: 'unknown', detail: 'unavailable', attr: null, context: null }],
+            },
+            { status: 503, statusText: 'Service Unavailable' }
+        );
         fixture.detectChanges();
 
         expect(query('app-fetch-error-state')).not.toBeNull();
@@ -173,9 +181,13 @@ describe('GraphRagVisualizationComponent', () => {
 
     it('does not retry a 4XX load', () => {
         vi.useFakeTimers();
-        httpMock
-            .expectOne(INITIAL_REQUEST_URL)
-            .flush({ code: 'not_found', message: 'GraphRag not found' }, { status: 404, statusText: 'Not Found' });
+        httpMock.expectOne(INITIAL_REQUEST_URL).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'not_found', detail: 'GraphRag not found', attr: null, context: null }],
+            },
+            { status: 404, statusText: 'Not Found' }
+        );
         vi.advanceTimersByTime(300);
         fixture.detectChanges();
 

@@ -1,9 +1,12 @@
 import { CommonModule } from '@angular/common';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
+import { UserDatePipe } from '@shared/pipes';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { GraphDto } from '../../models/graph.model';
@@ -34,6 +37,8 @@ describe('FlowSessionsTableComponent per-session actions', () => {
         TestBed.configureTestingModule({
             providers: [
                 provideRouter([]),
+                provideHttpClient(),
+                provideHttpClientTesting(),
                 {
                     provide: PermissionsService,
                     useValue: {
@@ -45,7 +50,7 @@ describe('FlowSessionsTableComponent per-session actions', () => {
         });
         TestBed.overrideComponent(FlowSessionsTableComponent, {
             set: {
-                imports: [CommonModule, HasEntityActionDirective, FlowSessionTypeFilterDropdownComponent],
+                imports: [CommonModule, HasEntityActionDirective, FlowSessionTypeFilterDropdownComponent, UserDatePipe],
                 schemas: [CUSTOM_ELEMENTS_SCHEMA],
             },
         });

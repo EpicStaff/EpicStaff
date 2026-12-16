@@ -59,6 +59,7 @@ from tests.entity_permission_fixtures import (
     store,
     without_digits,
 )
+from tests.error_envelope import error_context, error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -263,7 +264,7 @@ def test_subflow_reference_needs_view_and_run_on_the_subflow(support_client, ite
     assert hidden.status_code == 400, hidden.content
     assert without_digits(hidden) == without_digits(missing)
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == [
+    assert error_context(view_only.json())["denied_entities"] == [
         {
             "entity_type": "flow",
             "id": items.view_only_subflow.id,
@@ -606,7 +607,7 @@ def test_hidden_secret_is_refused_like_a_missing_one_next_to_another_invalid_fie
     missing = create_config(MISSING_ID - 1)
 
     assert hidden.status_code == 400, hidden.content
-    assert "api_key_secret_id" in hidden.json()["message"]
+    assert "api_key_secret_id" in error_text(hidden.json())
     assert without_digits(hidden) == without_digits(missing)
     assert not LLMConfig.objects.filter(custom_name="Payroll model").exists()
 
@@ -660,7 +661,7 @@ def test_restore_refuses_a_subflow_the_restorer_cannot_run(
     response = _bring_back(support_client, version, route)
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {
             "entity_type": "flow",
             "id": items.view_only_subflow.id,
@@ -875,7 +876,7 @@ def test_twilio_lookup_needs_use_on_the_secret(support_client, items):
     hidden = look_up(items.hidden_secret.id)
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == [
+    assert error_context(view_only.json())["denied_entities"] == [
         {"entity_type": "secret", "id": items.secret.id, "name": "Orders key", "action": "use"}
     ]
     assert hidden.status_code == 400, hidden.content

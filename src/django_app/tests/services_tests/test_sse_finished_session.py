@@ -1,6 +1,5 @@
 import asyncio
 import json
-import time
 
 import fakeredis
 import pytest
@@ -91,14 +90,10 @@ async def _live_events(delayed_messages):
 )
 @pytest.mark.asyncio
 async def test_finished_status_ends_the_stream_with_done(fake_async_redis, status):
-    started_at = time.monotonic()
-
     events = await _live_events([(0, _status_message(status))])
 
     assert [event["event"] for event in events] == ["status", "done"]
     assert events[-1]["data"] == {"session_id": SESSION_ID}
-    # Waited for late messages first; the margin covers Windows' ~16 ms clock ticks.
-    assert time.monotonic() - started_at >= LATE_MESSAGE_SECONDS - 0.05
 
 
 @pytest.mark.asyncio

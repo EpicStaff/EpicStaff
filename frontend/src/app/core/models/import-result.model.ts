@@ -49,15 +49,6 @@ export interface MCPToolImportResultItem extends ImportResultItem {
     transport?: string | null;
 }
 
-export interface RealtimeModelImportResultItem extends ImportResultItem {
-    provider_name?: string | null;
-    is_custom?: boolean | null;
-}
-
-export interface RealtimeConfigImportResultItem extends ImportResultItem {
-    custom_name?: string | null;
-}
-
 export interface EntityTypeResult<T extends ImportResultItem = ImportResultItem> {
     total: number;
     created: {
@@ -70,6 +61,14 @@ export interface EntityTypeResult<T extends ImportResultItem = ImportResultItem>
     };
 }
 
+/** A file entry the import left out, because its feature is off on this server (voice configs without voice). */
+export interface SkippedImportEntry {
+    entity_type: string;
+    /** The entry's id in the file; the file is untrusted, so it may be missing. */
+    entity_id: number | string | null;
+    name: string | null;
+}
+
 export interface ImportResult {
     Flow?: EntityTypeResult<FlowImportResultItem>;
     Project?: EntityTypeResult<ProjectImportResultItem>;
@@ -78,9 +77,24 @@ export interface ImportResult {
     LLMConfig?: EntityTypeResult<LLMConfigImportResultItem>;
     PythonCodeTool?: EntityTypeResult<PythonCodeToolImportResultItem>;
     MCPTool?: EntityTypeResult<MCPToolImportResultItem>;
-    RealtimeModel?: EntityTypeResult<RealtimeModelImportResultItem>;
-    RealtimeConfig?: EntityTypeResult<RealtimeConfigImportResultItem>;
-    [key: string]: EntityTypeResult | undefined;
+    /** Not an entity type: read the entity types through {@link importEntityResults} / {@link importEntityResult}. */
+    skipped?: SkippedImportEntry[];
+    [entityType: string]: EntityTypeResult | SkippedImportEntry[] | undefined;
+}
+
+function isEntityTypeResult(value: ImportResult[string]): value is EntityTypeResult {
+    return value !== undefined && !Array.isArray(value);
+}
+
+/** The per-entity-type summaries of an import result, without the keys that are not entity types (`skipped`). */
+export function importEntityResults(result: ImportResult): [string, EntityTypeResult][] {
+    return Object.entries(result).filter((entry): entry is [string, EntityTypeResult] => isEntityTypeResult(entry[1]));
+}
+
+/** The summary of one entity type; undefined when the result has none, or the key is not an entity type. */
+export function importEntityResult(result: ImportResult, entityType: string): EntityTypeResult | undefined {
+    const value = result[entityType];
+    return isEntityTypeResult(value) ? value : undefined;
 }
 
 export interface ImportFlowRequestOptions {

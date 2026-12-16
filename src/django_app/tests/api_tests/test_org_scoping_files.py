@@ -40,17 +40,11 @@ def client_member(db, django_user_model, org_a):  # files = CRU + EXPORT
     )
 
 
-@pytest.fixture
-def client_viewer(db, django_user_model, org_a):  # files = READ only
-    return _client(
-        _user(django_user_model, org_a, BuiltInRole.VIEWER, "fv@example.com"), org_a
-    )
-
-
 @pytest.mark.django_db
-def test_cross_org_move_denied_for_member(client_member, org_a, org_b):
+@pytest.mark.parametrize("operation", ["move", "copy"])
+def test_cross_org_transfer_denied_for_member(client_member, org_a, org_b, operation):
     resp = client_member.post(
-        "/api/storage/move/",
+        f"/api/storage/{operation}/",
         {
             "from_path": "a.txt",
             "to_path": "b.txt",
@@ -60,18 +54,3 @@ def test_cross_org_move_denied_for_member(client_member, org_a, org_b):
         format="json",
     )
     assert resp.status_code == 403  # cross-org transfer is superadmin-only
-
-
-@pytest.mark.django_db
-def test_cross_org_copy_denied_for_member(client_member, org_a, org_b):
-    resp = client_member.post(
-        "/api/storage/copy/",
-        {
-            "from_path": "a.txt",
-            "to_path": "b.txt",
-            "source_org_id": org_a.id,
-            "destination_org_id": org_b.id,
-        },
-        format="json",
-    )
-    assert resp.status_code == 403

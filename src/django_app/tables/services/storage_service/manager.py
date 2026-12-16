@@ -1,10 +1,10 @@
-import io
 import mimetypes
 import re
 import uuid
 import zipfile
 from collections.abc import Iterator, Mapping
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Case, F, IntegerField, Q, QuerySet, Sum, Value, When
 from django.db.models.functions import Lower
@@ -16,13 +16,18 @@ from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from src.shared.models import UserAction
 from tables.models import StorageFile
 from tables.services.storage_service.access import _SEEN_IN_FULL, StoragePathAccess, _Appearance
-from tables.services.storage_service.base import AbstractStorageBackend, SourceCleanupError
+from tables.services.storage_service.base import (
+    READ_CHUNK_SIZE,
+    AbstractStorageBackend,
+    SourceCleanupError,
+)
 from tables.services.storage_service.dataclasses import (
     BinPurgeGrant,
     FileDownload,
     FileInfo,
     FileListItem,
     FolderInfo,
+    ObjectStream,
     PurgedBinEntry,
     TreeNode,
 )
@@ -44,6 +49,32 @@ from utils.logger import logger
 
 # A search counts its matches up to here; past it the total says "more than this".
 _SEARCH_COUNT_CAP = 1000
+
+
+class _ZipStreamSink:
+    """Write-only, non-seekable target for ZipFile that hands written bytes back to the caller.
+
+    Having no tell/seek makes zipfile switch to data descriptors, so entries are
+    written strictly forward and nothing has to be rewound.
+    """
+
+    def __init__(self) -> None:
+        self._pending: list[bytes] = []
+
+    def write(self, data: bytes) -> int:
+        self._pending.append(bytes(data))
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def drain(self) -> list[bytes]:
+        """Return the non-empty bytes written since the last drain and forget them."""
+        pending = b"".join(self._pending)
+        self._pending.clear()
+        return [pending] if pending else []
+
+
 # Digits capped: int() refuses strings past 4300 digits, which would surface as a 500.
 _BYTE_RANGE = re.compile(r"bytes=(\d{1,18})-(\d{0,18})")
 
@@ -358,8 +389,8 @@ class StorageManager:
             if access.appearance(path).shown
         }
 
-    def download(self, org_id: int, path: str, range_header: str | None = None) -> FileDownload:
-        """Return the content of the file at `path`; a path ending with "/" names a folder, never a file.
+    def _existing_file_key(self, org_id: int, path: str) -> str:
+        """Storage key of the file at `path`; a path ending with "/" names a folder, never a file.
 
         Raises:
             FileNotFoundError: No file is stored at `path`.
@@ -371,13 +402,29 @@ class StorageManager:
         )
         if not file_exists:
             raise FileNotFoundError(f"File does not exist: {path}")
-        key = self._build_storage_key(org_id, path)
+        return self._build_storage_key(org_id, path)
 
+    def download(self, org_id: int, path: str) -> FileDownload:
+        """Read the whole file into memory; for server-side consumers, not client downloads."""
+        return FileDownload(self._backend.download(self._existing_file_key(org_id, path)))
+
+    def open_download(
+        self, org_id: int, path: str, range_header: str | None = None
+    ) -> ObjectStream:
+        """Open a file for streaming to a client, honoring a single-range Range header.
+
+        An unparsable Range header streams the whole file.
+
+        Raises:
+            FileNotFoundError: The org has no such file.
+            RangeNotSatisfiable: The range starts past the end of the file.
+        """
+        key = self._existing_file_key(org_id, path)
         # Offsets come from the object, not StorageFile.size: agent writes can skip the row.
         byte_range = _parse_byte_range(range_header)
         if byte_range is None:
-            return FileDownload(self._backend.download(key))
-        return FileDownload(*self._backend.download_range(key, *byte_range))
+            return self._backend.open_object(key)
+        return self._backend.open_object(key, *byte_range)
 
     def delete(self, org_id: int, path: str, *, user: object | None) -> uuid.UUID | None:
         """Move a file, or a folder with everything under it, to the recycle bin.
@@ -818,20 +865,32 @@ class StorageManager:
             FileNotFoundError: Nothing the caller can view is stored at a path.
             EntityPermissionDeniedError: The one file asked for lacks Export.
         """
-        single_path = len(paths) == 1
+        unique_paths = list(dict.fromkeys(paths))
+        single_path = len(unique_paths) == 1
         entries: list[tuple[str, str]] = []  # (storage_path, arcname)
         skipped: list[StorageFile] = []
+        seen_storage_paths: set[str] = set()
         resolved_row = None
+
+        def add_entry(storage_path: str, arcname: str) -> None:
+            # A file reached twice (repeated path, or inside another selected
+            # folder) is archived once.
+            if storage_path in seen_storage_paths:
+                return
+            if len(entries) >= settings.MAX_ARCHIVE_ENTRIES:
+                raise ValueError(f"The download has more than {settings.MAX_ARCHIVE_ENTRIES} files")
+            seen_storage_paths.add(storage_path)
+            entries.append((storage_path, arcname))
 
         def pack(file_row: StorageFile, arcname: str) -> None:
             if access.appearance(file_row.path).viewable:
                 if access.holds(file_row.path, Permission.EXPORT):
-                    entries.append((file_row.path, arcname))
+                    add_entry(file_row.path, arcname)
                 else:
                     skipped.append(file_row)
 
-        found = access.items(paths, Permission.READ)
-        for path in paths:
+        found = access.items(unique_paths, Permission.READ)
+        for path in unique_paths:
             row = found.get(path)
             if row is None:
                 raise FileNotFoundError(f"Path does not exist: {path}")
@@ -844,7 +903,7 @@ class StorageManager:
                 file_rows = StorageFile.objects.filter(
                     org_id=org_id, path__startswith=row.path, item_type="file"
                 ).order_by("path")
-                for file_row in file_rows:
+                for file_row in file_rows.iterator():
                     arcname = (
                         file_row.path[len(row.path) :] if single_path else file_row.path.lstrip("/")
                     )
@@ -856,14 +915,20 @@ class StorageManager:
         return zip_filename, self._stream_zip(org_id, entries), skipped
 
     def _stream_zip(self, org_id: int, entries: list[tuple[str, str]]) -> Iterator[bytes]:
-        """Build a zip archive in memory from resolved (storage_path, arcname) entries."""
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        """Stream a zip of resolved (storage_path, arcname) entries without buffering it whole.
+
+        Each file is read from the backend in chunks and compressed straight into
+        the output, so memory stays bounded by the chunk size, not the archive size.
+        """
+        sink = _ZipStreamSink()
+        with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as archive:
             for storage_path, arcname in entries:
-                file_bytes = self._backend.download(self._build_storage_key(org_id, storage_path))
-                archive.writestr(arcname, file_bytes)
-        buffer.seek(0)
-        yield buffer.read()
+                key = self._build_storage_key(org_id, storage_path)
+                with archive.open(arcname, "w", force_zip64=True) as entry:
+                    for chunk in self._backend.iter_object(key, READ_CHUNK_SIZE):
+                        entry.write(chunk)
+                        yield from sink.drain()
+        yield from sink.drain()
 
     def list_tree(
         self,

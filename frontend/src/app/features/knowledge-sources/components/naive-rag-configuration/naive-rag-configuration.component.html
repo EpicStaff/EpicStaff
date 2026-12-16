@@ -53,6 +53,7 @@
             [statusFilter]="statusFilter()"
             [ragId]="naiveRagId()"
             [collection]="collection()"
+            [tourMode]="isTourMode()"
             [(selectedRagDocId)]="selectedRagDocId"
             (docsCheckChange)="filteredAndCheckedDocIds.set($event)"
             (applyBulkUpdate)="applyPendingBulkEdit($event)"

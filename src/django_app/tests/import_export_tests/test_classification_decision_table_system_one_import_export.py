@@ -160,33 +160,22 @@ def _import_node(graph, node_data, id_mapper=None, org_id=None):
 
 
 @pytest.mark.django_db
-def test_import_refuses_invalid_questions_and_creates_nothing(default_org):
+@pytest.mark.parametrize(
+    "prompt_overrides, refused_field",
+    [
+        ({"questions": {"class": {"type": "noul"}}}, "questions"),
+        ({"questions": QUESTIONS, "input_map": {"company": 5}}, "input_map"),
+        ({"kind": "bogus"}, "kind"),
+    ],
+    ids=["questions", "input_map", "kind"],
+)
+def test_import_refuses_an_invalid_prompt_entry(default_org, prompt_overrides, refused_field):
     graph = Graph.objects.create(name="target", org=default_org)
 
     with pytest.raises(ValidationError) as error:
-        _import_node(graph, _node_data(questions={"class": {"type": "noul"}}))
+        _import_node(graph, _node_data(**prompt_overrides))
 
-    assert "questions" in error.value.detail
-
-
-@pytest.mark.django_db
-def test_import_refuses_an_invalid_input_map(default_org):
-    graph = Graph.objects.create(name="target", org=default_org)
-
-    with pytest.raises(ValidationError) as error:
-        _import_node(graph, _node_data(questions=QUESTIONS, input_map={"company": 5}))
-
-    assert "input_map" in error.value.detail
-
-
-@pytest.mark.django_db
-def test_import_refuses_an_unknown_kind(default_org):
-    graph = Graph.objects.create(name="target", org=default_org)
-
-    with pytest.raises(ValidationError) as error:
-        _import_node(graph, _node_data(kind="bogus"))
-
-    assert "kind" in error.value.detail
+    assert refused_field in error.value.detail
 
 
 @pytest.mark.django_db

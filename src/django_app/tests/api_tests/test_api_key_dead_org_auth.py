@@ -5,15 +5,12 @@ permission paths never look at the org again, so this is the only gate they meet
 """
 
 import pytest
-from django.urls import reverse
 from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser
 from tables.models import Graph, Session
 from tests.fixtures import redis_client_mock  # noqa: F401
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-
-DEAD_KEY_MESSAGE = "API key is no longer valid for its organization"
 
 ENDPOINTS = [
     ("post", "/api/run-session/", "run-session"),
@@ -30,10 +27,9 @@ def _key_client(issue_api_key, user, org):
     return client
 
 
-def _call(client, method, url, graph):
-    if method == "post":
-        return client.post(url, {"graph_id": graph.pk}, format="json")
-    return client.get(url)
+def _deactivate(org):
+    org.is_active = False
+    org.save(update_fields=["is_active"])
 
 
 @pytest.fixture
@@ -47,41 +43,31 @@ def acme_graph(acme):
     [(method, url) for method, url, _ in ENDPOINTS],
     ids=[name for *_, name in ENDPOINTS],
 )
-def test_superadmin_key_of_deactivated_org_is_401(
+def test_superadmin_key_of_deactivated_org_is_401_and_does_nothing(
     issue_api_key, superadmin, acme, acme_graph, method, url, redis_client_mock
 ):
     client = _key_client(issue_api_key, superadmin, acme)
-    acme.is_active = False
-    acme.save(update_fields=["is_active"])
+    _deactivate(acme)
 
-    response = _call(client, method, url, acme_graph)
+    if method == "post":
+        response = client.post(url, {"graph_id": acme_graph.pk}, format="json")
+    else:
+        response = client.get(url)
 
     assert response.status_code == 401, response.content
-    assert response.json()["message"] == DEAD_KEY_MESSAGE
-
-
-@pytest.mark.django_db
-def test_superadmin_key_of_deactivated_org_starts_no_session(
-    issue_api_key, superadmin, acme, acme_graph, redis_client_mock
-):
-    client = _key_client(issue_api_key, superadmin, acme)
-    acme.is_active = False
-    acme.save(update_fields=["is_active"])
-
-    client.post(reverse("run-session"), {"graph_id": acme_graph.pk}, format="json")
-
     assert not Session.objects.filter(graph=acme_graph).exists()
 
 
 @pytest.mark.django_db
-def test_key_of_owner_whose_membership_was_deleted_is_401(issue_api_key, member_only, acme):
+@pytest.mark.parametrize("situation", ["org-deactivated", "membership-deleted"])
+def test_member_key_is_401_once_its_org_is_out_of_reach(issue_api_key, member_only, acme, situation):
     client = _key_client(issue_api_key, member_only, acme)
-    OrganizationUser.objects.filter(user=member_only, org=acme).delete()
+    if situation == "org-deactivated":
+        _deactivate(acme)
+    else:
+        OrganizationUser.objects.filter(user=member_only, org=acme).delete()
 
-    response = client.get("/api/profile/")
-
-    assert response.status_code == 401, response.content
-    assert response.json()["message"] == DEAD_KEY_MESSAGE
+    assert client.get("/api/profile/").status_code == 401
 
 
 @pytest.mark.django_db
@@ -98,8 +84,7 @@ def test_key_of_active_org_still_works(request, issue_api_key, owner, acme):
 @pytest.mark.django_db
 def test_system_key_is_unaffected_by_deactivated_orgs(issue_api_key, acme):
     raw_key, _ = issue_api_key(user=None, name="system")
-    acme.is_active = False
-    acme.save(update_fields=["is_active"])
+    _deactivate(acme)
     client = APIClient()
     client.credentials(HTTP_X_API_KEY=raw_key)
 

@@ -45,6 +45,7 @@ from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
 from rbac.identity.tickets import sse_ticket_service
 from rbac.models import Organization, OrganizationUser
 from rbac.models.enums import Permission, ResourceType
+from realtime.models import ConversationRecording, RealtimeAgentChat, RealtimeAgentDefinition, RealtimeChannel
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.partial_export_service import (
@@ -56,7 +57,6 @@ from tables.models import (
     NodeStorageAccessList,
     PythonCode,
     PythonNode,
-    RealtimeAgentDefinition,
     StorageFile,
 )
 from tables.models.flow_assistant_models import FlowAssistant, FlowAssistantConversation
@@ -66,8 +66,6 @@ from tables.models.graph_models import (
     GraphVersion,
 )
 from tables.models.knowledge_models import NaiveRagChunk
-from tables.models.realtime_models import ConversationRecording, RealtimeAgentChat
-from tables.models.webhook_models import RealtimeChannel
 from tables.models.python_models import PythonCodeToolConfig
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.storage_service.db_sync import StorageFileSync
@@ -506,6 +504,7 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "graphs-subflow-usage": _detail("flow"),
     "graphs-storage-access-summary": _detail("flow"),
     "graphs-light-detail": _detail("flow"),
+    "graph-my-view-settings": _detail("flow", kwarg="graph_id", bodies={"put": {"settings": {}}}),
     **{
         f"{basename}-detail": _detail("flow", names=_child(route))
         for basename, (route, _) in _NODE_ROUTES.items()
@@ -878,7 +877,7 @@ ALLOW_LISTED: dict[str, str] = {
             "mcptool-purge", "mcptool-bulk-purge", "sourcecollection-purge",
             "sourcecollection-bulk-purge", "secret-purge", "secret-bulk-purge", "surface-purge",
             "surface-bulk-purge", "storage-purge", "realtimechannel-purge",
-            "realtimechannel-bulk-purge",
+            "realtimechannel-bulk-purge", "flow-versions-bin-purge", "flow-versions-bin-bulk-purge",
         ],
         _SUPERADMIN_ONLY,
     ),
@@ -914,6 +913,12 @@ ALLOW_LISTED: dict[str, str] = {
     ),
     "run-session-subscribe-swagger": "swagger docs only: the handler does nothing",
     **dict.fromkeys(
+        ["flow-versions-bin-recycle-bin-contents", "flow-versions-bin-restore",
+         "flow-versions-bin-bulk-restore"],
+        "a binned version is not an item of the six kinds; it follows its flow, pinned in "
+        "test_entity_permissions_recycle_bin.py",
+    ),
+    **dict.fromkeys(
         ["realtimesessionitem-list", "realtimesessionitem-detail"],
         "an item reaches its agent only through the chat sharing its connection key, which "
         "the sweep cannot build; pinned in test_entity_permissions_agents.py",
@@ -928,7 +933,7 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "password_reset_confirm", "admin_password_reset", "swagger_token", "profile",
         "profile_avatar", "profile_tour_complete", "profile_password_change_request",
         "profile_password_change_confirm", "profile_api_keys", "profile_api_key_detail",
-        "profile_api_key_revoke",
+        "profile_api_key_revoke", "profile_preferences_section",
     ),
     "names a role, member, user, organization or API key": (
         "permissions_catalog", "permissions_me", "permissions_me_orgs", "admin-memberships",
@@ -940,18 +945,15 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "admin-user-detail", "admin-user-deactivate", "admin-user-grant-superadmin",
         "admin-user-reactivate", "admin-user-revoke-superadmin", "admin-role-list",
         "admin-role-detail", "admin-role-duplicate", "admin-api-key-list",
-        "admin-api-key-detail", "admin-api-key-revoke",
+        "admin-api-key-detail", "admin-api-key-revoke", "organization-spend",
+        "admin-organization-model-policy", "admin-organization-model-policy-models",
     ),
     "model providers, LLM, embedding and realtime configuration, voice settings": (
         "provider-list", "provider-detail", "llmmodel-list", "llmmodel-detail",
         "llmconfig-list", "llmconfig-bulk-delete", "llmconfig-detail",
         "systemoneconfig-list", "systemoneconfig-bulk-delete", "systemoneconfig-detail",
         "embeddingmodel-list", "embeddingmodel-detail", "embeddingconfig-list",
-        "embeddingconfig-bulk-delete", "embeddingconfig-detail", "realtimemodel-list",
-        "realtimemodel-detail", "realtimeconfig-list", "realtimeconfig-detail",
-        "realtimetranscriptionmodel-list", "realtimetranscriptionmodel-detail",
-        "realtimetranscriptionconfig-list", "realtimetranscriptionconfig-detail",
-        "openairealtimeconfig-list", "openairealtimeconfig-bulk-delete",
+        "embeddingconfig-bulk-delete", "embeddingconfig-detail", "openairealtimeconfig-list", "openairealtimeconfig-bulk-delete",
         "openairealtimeconfig-detail", "elevenlabsrealtimeconfig-list",
         "elevenlabsrealtimeconfig-bulk-delete", "elevenlabsrealtimeconfig-detail",
         "geminirealtimeconfig-list", "geminirealtimeconfig-bulk-delete",
@@ -981,13 +983,18 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "transfer-jobs-detail", "transfer-jobs-download", "transfer-jobs-download-ticket",
     ),
     "lists and creates that name no item (each kind's list-omits-hidden test covers them)": (
-        "graphs-list", "graphs-light-list", "graphs-recycle-bin", "graphorganization-list",
+        "graphs-list", "graphs-light-list", "graphs-recycle-bin", "flow-versions-bin-recycle-bin",
+        "graphorganization-list",
         "graphorganizationuser-list", "agentdefinition-list", "agentdefinition-recycle-bin",
         "pythoncodetool-recycle-bin", "mcptool-list",
         "mcptool-recycle-bin", "sourcecollection-list", "sourcecollection-recycle-bin",
         "secret-list", "secret-recycle-bin", "storage-recycle-bin", "storage-upload-limits",
         "recycle-bin-settings", "recycle-bin-empty", "graph-rag-table-link-pairs",
         "telegram-trigger-available-fields", "flow-assistant-audit-conversations",
+    ),
+    "organization-wide dashboard lists; no item is addressed": (
+        "dashboard-report", "dashboard-stats", "dashboard-live", "dashboard-active-triggers",
+        "dashboard-flows", "dashboard-sources",
     ),
     "service, health and documentation routes": (
         "audit_token", "system_info", "internal-user-actions", "notify-email",

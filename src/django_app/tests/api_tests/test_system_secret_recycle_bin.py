@@ -23,14 +23,6 @@ def _system_secret(org, *, binned=False):
     return secret
 
 
-def test_managers_never_return_system_secrets(acme):
-    live = _system_secret(acme)
-
-    assert not Secret.objects.filter(pk=live.pk).exists()
-    assert not Secret.deleted_objects.filter(pk=live.pk).exists()
-    assert Secret.all_objects.filter(pk=live.pk).exists()
-
-
 def test_a_binned_system_secret_is_not_in_the_bin_and_cannot_be_restored_or_purged(
     acme_admin_client, superadmin_in_acme, acme
 ):

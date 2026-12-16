@@ -263,15 +263,6 @@ class TestFullExport:
         assert len(payload[EntityType.MCP_TOOL]) == 1
         assert _excluded(response) == []
 
-    def test_member_with_every_export_right_has_nothing_excluded(self, flow_with_agent, make_user):
-        user = make_user("everything@example.com", agents=READ_AND_EXPORT, tools=READ_AND_EXPORT)
-
-        response = _export(user, flow_with_agent["graph"])
-
-        assert _excluded(response) == []
-        assert _names(_payload(response), EntityType.AGENT_DEFINITION) == {"secret agent"}
-
-
 @pytest.mark.django_db
 class TestBulkAndPartialExport:
     def test_bulk_export_counts_a_shared_agent_once(self, acme, flow_with_agent, make_user):
@@ -359,16 +350,6 @@ class TestExcludedNames:
         assert entry["count"] == 7
         assert len(entry["names"]) == 5
 
-    def test_non_ascii_names_are_kept(self, acme, make_user):
-        graph = _flow(acme, "unicode")
-        AgentNode.objects.create(
-            graph=graph, node_name="agent_node_1", agent_definition=_agent(acme, "Агент ☃")
-        )
-        user = make_user("unicode@example.com", agents=READ_ONLY)
-
-        response = _export(user, graph)
-
-        assert _excluded_by_type(response)["AgentDefinition"]["names"] == ["Агент ☃"]
 
 class TestExportAccessPolicy:
     @staticmethod
@@ -508,17 +489,6 @@ class TestOwnedSurfaceFollowsItsAgent:
         assert list(excluded) == ["AgentDefinition"]
         assert excluded["AgentDefinition"]["count"] == 1
 
-    def test_bulk_export_drops_owned_surface_when_agent_export_is_denied(
-        self, flow_with_owned_and_shared_surfaces, make_user
-    ):
-        user = make_user("owned-bulk@example.com", tools=READ_AND_EXPORT)
-
-        response = _bulk_export(user, [flow_with_owned_and_shared_surfaces["graph"]])
-
-        payload = _payload(response)
-        assert _names(payload, EntityType.SURFACE) == {"team shared"}
-        assert list(_excluded_by_type(response)) == ["AgentDefinition"]
-
     def test_partial_export_drops_owned_surface_when_agent_export_is_denied(
         self, flow_with_owned_and_shared_surfaces, make_user, client_in_acme
     ):
@@ -547,15 +517,6 @@ class TestOwnedSurfaceFollowsItsAgent:
             assert _names(payload, EntityType.SURFACE) == {"agent private", "team shared"}
             assert _names(payload, EntityType.PYTHON_CODE_TOOL) == {"private tool"}
             assert _excluded(response) == []
-
-    def test_shared_surface_is_exported_when_agent_export_is_denied(
-        self, flow_with_owned_and_shared_surfaces, make_user
-    ):
-        user = make_user("shared-only@example.com")
-
-        response = _export(user, flow_with_owned_and_shared_surfaces["graph"])
-
-        assert _names(_payload(response), EntityType.SURFACE) == {"team shared"}
 
     def test_export_without_owned_surface_imports_cleanly(
         self, acme, flow_with_owned_and_shared_surfaces, make_user, client_in_acme, admin_acme

@@ -10,6 +10,7 @@ import { PermissionsService } from '../../../services/auth/permissions.service';
 import { ProfileService } from '../../../services/auth/profile.service';
 import { ConfigService } from '../../../services/config';
 import { ToastService } from '../../../services/notifications';
+import { entityRefusalEnvelope } from '../../../shared/testing/error-envelope.testing';
 import { storedZip } from '../../../shared/utils/read-export-envelope.testing';
 import { AgentDefinition, CreateAgentDefinitionRequest } from '../models/agent-definition.model';
 import { Surface, SurfaceStorageItem } from '../models/surface.model';
@@ -269,8 +270,8 @@ function agentOf(id: number, name: string): AgentDefinition {
         instructions: '',
         instruction_list: [],
         llm_config: null,
+        use_default_llm_config: false,
         fallback_llm_config: null,
-        fcm_llm_config: null,
         agent_definition_realtime_config_id: null,
         has_realtime_definition: false,
         default_surfaces: [],
@@ -278,7 +279,6 @@ function agentOf(id: number, name: string): AgentDefinition {
         max_iter: 20,
         max_rpm: 10,
         max_execution_time: 60,
-        cache: true,
         max_retry_limit: 2,
         default_temperature: 0.7,
         max_tool_calls: 15,
@@ -420,9 +420,15 @@ describe('AgentsPageStore duplicateAgent', () => {
         store.duplicateAgent(3);
         backend.expectOne({ method: 'POST', url: COPY_URL }).flush(
             {
-                status_code: 403,
-                code: 'agent_with_owned_surfaces_requires_surfaces_create_permission',
-                message,
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'agent_with_owned_surfaces_requires_surfaces_create_permission',
+                        detail: message,
+                        attr: null,
+                        context: null,
+                    },
+                ],
             },
             { status: 403, statusText: 'Forbidden' }
         );
@@ -430,6 +436,61 @@ describe('AgentsPageStore duplicateAgent', () => {
         expect(toast.error).toHaveBeenCalledExactlyOnceWith(message);
         expect(store.agents().map((row) => row.name)).toEqual(['Invoice Reader']);
         expect(store.saving()).toBe(false);
+    });
+});
+
+describe('AgentsPageStore instruction list save errors', () => {
+    const AGENT_URL = `${AGENTS_URL}3/`;
+    const DUPLICATE_NAME = 'Instruction names must be unique.';
+    let store: AgentsPageStore;
+    let backend: HttpTestingController;
+    let toast: ToastService;
+
+    beforeEach(() => {
+        ({ store, backend } = storeOverFakeBackend());
+        toast = TestBed.inject(ToastService);
+        vi.spyOn(toast, 'error');
+        loadPage(store, backend, [agentOf(3, 'Invoice Reader')]);
+        store.selectAgent(3);
+        store.updateInstructionList(3, [
+            { name: 'Qualify', content: 'a' },
+            { name: 'Qualify', content: 'b' },
+        ] as AgentDefinition['instruction_list']);
+    });
+
+    afterEach(() => backend.verify());
+
+    it.each([
+        [
+            'the error envelope, on the list',
+            {
+                type: 'validation_error',
+                errors: [{ code: 'invalid', detail: DUPLICATE_NAME, attr: 'instruction_list' }],
+            },
+        ],
+        [
+            'the error envelope, on one item',
+            {
+                type: 'validation_error',
+                errors: [{ code: 'invalid', detail: DUPLICATE_NAME, attr: 'instruction_list.1.name' }],
+            },
+        ],
+    ])('shows a refusal of the list read from %s under the list, not in a toast', (_shape, body) => {
+        backend.expectOne({ method: 'PATCH', url: AGENT_URL }).flush(body, { status: 400, statusText: 'Bad Request' });
+
+        expect(store.selectedAgentInstructionListError()).toBe(DUPLICATE_NAME);
+        expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it('toasts a refusal of anything else with its field in front', () => {
+        const body = {
+            type: 'validation_error',
+            errors: [{ code: 'locked', detail: 'The agent is locked.', attr: 'name' }],
+        };
+        backend.expectOne({ method: 'PATCH', url: AGENT_URL }).flush(body, { status: 400, statusText: 'Bad Request' });
+
+        expect(store.selectedAgentInstructionListError()).toBeNull();
+        expect(toast.error).toHaveBeenCalledExactlyOnceWith('name: The agent is locked.');
     });
 });
 
@@ -534,7 +595,7 @@ describe('AgentsPageStore agent export', () => {
         expect(start.request.body).toEqual({ ids: [2], include_knowledge: false });
         // Refused, so no job is polled after the test.
         start.flush(
-            { status_code: 429, code: 'too_many_jobs', message: 'Busy.' },
+            { type: 'client_error', errors: [{ code: 'too_many_jobs', detail: 'Busy.', attr: null, context: null }] },
             { status: 429, statusText: 'Too Many Requests' }
         );
     });
@@ -585,7 +646,10 @@ describe('AgentsPageStore agent export', () => {
             store.confirmAgentExport();
             backend
                 .expectOne({ method: 'POST', url: EXPORT_JOBS_URL })
-                .flush({ status_code: status, code, message }, { status, statusText });
+                .flush(
+                    { type: 'client_error', errors: [{ code, detail: message, attr: null, context: null }] },
+                    { status, statusText }
+                );
             backend.match((request) => request.method === 'GET');
 
             expect(toast.error).toHaveBeenCalledExactlyOnceWith(message);
@@ -597,12 +661,13 @@ describe('AgentsPageStore agent export', () => {
 
     it('loads the agents again when an agent to export is gone', () => {
         store.exportAgent(2);
-        backend
-            .expectOne({ method: 'POST', url: EXPORT_JOBS_URL })
-            .flush(
-                { status_code: 404, code: 'export_entities_not_found', message: 'Not found.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+        backend.expectOne({ method: 'POST', url: EXPORT_JOBS_URL }).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'export_entities_not_found', detail: 'Not found.', attr: null, context: null }],
+            },
+            { status: 404, statusText: 'Not Found' }
+        );
 
         backend.expectOne(isGet(AGENTS_URL)).flush(page([agentOf(1, 'Alpha'), agentOf(3, 'Gamma')]));
         backend.expectOne(isGet(SURFACES_URL)).flush(page([]));
@@ -836,13 +901,11 @@ describe('AgentsPageStore surface copies and file access refusals', () => {
         last_edited_by: null,
         last_edited_at: null,
     } as Surface;
-    const FOLDER_REFUSAL = {
-        status_code: 403,
-        code: 'entity_permission_denied',
-        message: 'You can\'t give a machine view on the folder "hr": your role lacks View on something inside it.',
+    const FOLDER_REFUSAL_SENTENCE =
+        'You can\'t give a machine view on the folder "hr": your role lacks View on something inside it.';
+    const FOLDER_REFUSAL = entityRefusalEnvelope(FOLDER_REFUSAL_SENTENCE, {
         denied_entities: [{ entity_type: 'file', id: 31, name: 'hr', action: 'read' }],
-        hidden_denied_count: 0,
-    };
+    });
     let store: AgentsPageStore;
     let backend: HttpTestingController;
     let toast: ToastService;
@@ -887,7 +950,7 @@ describe('AgentsPageStore surface copies and file access refusals', () => {
             .expectOne({ method: 'POST', url: SURFACES_URL })
             .flush(FOLDER_REFUSAL, { status: 403, statusText: 'Forbidden' });
 
-        expect(store.surfaceSaveError()).toMatchObject({ surfaceId, fileAccessRefusal: FOLDER_REFUSAL.message });
+        expect(store.surfaceSaveError()).toMatchObject({ surfaceId, fileAccessRefusal: FOLDER_REFUSAL_SENTENCE });
         expect(toast.error).not.toHaveBeenCalled();
     });
 });

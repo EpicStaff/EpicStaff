@@ -171,9 +171,6 @@ class FakeGhcr:
     def branch_slugs(self, repository):
         return set()
 
-    def packages(self, repository):
-        return ["django_app"]
-
     def versions(self, package):
         return [version(1), kept_latest()]
 
@@ -187,9 +184,6 @@ class FakeGhcr:
 class UnreadableManifestGhcr(FakeGhcr):
     """The registry cannot serve the manifests of one package's kept images."""
 
-    def packages(self, repository):
-        return ["agent", "django_app"]
-
     def children_of(self, package):
         def children(digest):
             if package == "agent":
@@ -200,8 +194,17 @@ class UnreadableManifestGhcr(FakeGhcr):
 
 
 class MainTest(unittest.TestCase):
+    def setUp(self):
+        # main can exit before it builds a Ghcr, so the fake's record is cleared per test.
+        FakeGhcr.deleted = []
+
     def run_main(self, ghcr=FakeGhcr, **env):
-        environ = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "EpicStaff/EpicStaff", **env}
+        environ = {
+            "GITHUB_TOKEN": "token",
+            "GITHUB_REPOSITORY": "EpicStaff/EpicStaff",
+            "PACKAGES": "django_app",
+            **env,
+        }
         with (
             mock.patch.object(cleanup, "Ghcr", ghcr),
             mock.patch.dict(os.environ, environ, clear=True),
@@ -220,9 +223,17 @@ class MainTest(unittest.TestCase):
         self.assertEqual(FakeGhcr.deleted, [("django_app", 1)])
 
     def test_a_package_with_unreadable_manifests_is_skipped_and_the_run_fails(self):
-        self.assertEqual(self.run_main(UnreadableManifestGhcr, DRY_RUN="false"), 1)
+        exit_code = self.run_main(
+            UnreadableManifestGhcr, PACKAGES="agent,django_app", DRY_RUN="false"
+        )
+        self.assertEqual(exit_code, 1)
         self.assertEqual(FakeGhcr.deleted, [("django_app", 1)])
         self.assertIn("::error::agent: skipped, nothing deleted", self.output)
+
+    def test_an_empty_package_list_fails(self):
+        with self.assertRaises(SystemExit):
+            self.run_main(PACKAGES="", DRY_RUN="false")
+        self.assertEqual(FakeGhcr.deleted, [])
 
 
 if __name__ == "__main__":

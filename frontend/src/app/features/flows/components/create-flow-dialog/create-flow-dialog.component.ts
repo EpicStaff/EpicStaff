@@ -1,6 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, Inject, inject, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
@@ -10,9 +11,12 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { EnterSubmitDirective, ServerErrorsDirective, ServerErrorsRef } from '@shared/directives';
+import { extractFieldErrorMessages } from '@shared/utils';
 import { of, Subscription } from 'rxjs';
 import { finalize, map, switchMap } from 'rxjs/operators';
 
+import { CreateFlowTourActions } from '../../../create-flow-tour/create-flow-tour-actions.service';
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../create-flow-tour/create-flow-tour-anchors';
 import { CreateGraphDtoRequest, GraphDto } from '../../models/graph.model';
 import { FlowsStorageService } from '../../services/flows-storage.service';
 
@@ -46,23 +50,36 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
     public selectedIcon: string | null = null;
     public isSubmitting = false;
     public readonly nameErrorsRef = new ServerErrorsRef();
+    protected readonly CREATE_FLOW_TOUR_ANCHORS = CREATE_FLOW_TOUR_ANCHORS;
 
     private flowsStorageService = inject(FlowsStorageService);
+    private tourActions = inject(CreateFlowTourActions);
 
     @ViewChild(LabelDropdownComponent)
     private labelDropdown?: LabelDropdownComponent;
     private keydownSubscription?: Subscription;
+    private unregisterTourDialog?: () => void;
+    private unregisterTourNameValue?: () => void;
 
     constructor(
         public dialogRef: DialogRef<GraphDto | undefined>,
         @Inject(DIALOG_DATA) public data: FlowDialogData
     ) {
+        this.unregisterTourDialog = this.tourActions.registerCreateFlowDialog(
+            () => this.dialogRef.close(),
+            () => this.onSubmit()
+        );
         this.flowForm = new FormGroup({
             name: new FormControl('', [Validators.required]),
             description: new FormControl(''),
             flow_icon: new FormControl(''),
             label_ids: new FormControl<number[]>([]),
         });
+
+        const nameValue = toSignal(this.flowForm.controls['name'].valueChanges, {
+            initialValue: this.flowForm.controls['name'].value as string,
+        });
+        this.unregisterTourNameValue = this.tourActions.registerFlowNameValue(nameValue);
 
         if (data && data.isEdit && data.flow) {
             this.isEditMode = true;
@@ -99,6 +116,8 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
 
     ngOnDestroy(): void {
         this.keydownSubscription?.unsubscribe();
+        this.unregisterTourDialog?.();
+        this.unregisterTourNameValue?.();
     }
 
     onSubmit(): void {
@@ -118,11 +137,7 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
             .some((f) => f.name.toLowerCase() === trimmedName.toLowerCase() && f.id !== this.originalFlow?.id);
         if (isDuplicate) {
             this.nameErrorsRef.setErrors([
-                {
-                    field: 'name',
-                    value: trimmedName,
-                    reason: 'A flow with this name already exists. Please choose a different name.',
-                },
+                { attr: 'name', detail: 'A flow with this name already exists. Please choose a different name.' },
             ]);
             return;
         }
@@ -143,7 +158,7 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
                 .pipe(finalize(() => (this.isSubmitting = false)))
                 .subscribe({
                     next: (updatedFlow) => this.dialogRef.close(updatedFlow),
-                    error: (err: HttpErrorResponse) => this.setNameError(err, trimmedName, 'update'),
+                    error: (err: HttpErrorResponse) => this.setNameError(err, 'update'),
                 });
             return;
         }
@@ -176,9 +191,10 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
             )
             .subscribe({
                 next: (newFlow: GraphDto) => {
+                    this.tourActions.notifyCreateFlowSubmitting();
                     this.dialogRef.close(newFlow);
                 },
-                error: (err: HttpErrorResponse) => this.setNameError(err, trimmedName, 'create'),
+                error: (err: HttpErrorResponse) => this.setNameError(err, 'create'),
             });
     }
 
@@ -191,13 +207,13 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
         this.flowForm.get('flow_icon')?.setValue(icon || '');
     }
 
-    private setNameError(err: HttpErrorResponse, name: string, action: 'create' | 'update'): void {
-        const nameError = err?.error?.name?.[0] as string | undefined;
-        const reason = nameError?.toLowerCase().includes('already exists')
+    private setNameError(err: HttpErrorResponse, action: 'create' | 'update'): void {
+        const nameError = extractFieldErrorMessages(err, 'name')[0];
+        const detail = nameError?.toLowerCase().includes('already exists')
             ? 'A flow with this name already exists. Please choose a different name.'
             : action === 'create'
               ? 'Failed to create flow. Please try again.'
               : 'Failed to update flow. Please try again.';
-        this.nameErrorsRef.setErrors([{ field: 'name', value: name, reason }]);
+        this.nameErrorsRef.setErrors([{ attr: 'name', detail }]);
     }
 }

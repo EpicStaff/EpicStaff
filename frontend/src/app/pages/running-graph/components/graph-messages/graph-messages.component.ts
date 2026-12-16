@@ -49,7 +49,6 @@ import { WarningMessagesComponent } from '../warning-messages/warning-messages.c
 import { ClassificationDtMessageComponent } from './components/classification-dt-message/classification-dt-message.component';
 import { ErrorMessageComponent } from './components/error-message/error-message.component';
 import { ExtractedChunksMessageComponent } from './components/extracted-chunks/extracted-chunks-message.component';
-import { FindingsMessageComponent } from './components/findings-message/findings-message.component';
 import { FinishMessageComponent } from './components/finish-message/finish-message.component';
 import { KeyValueMessageComponent } from './components/key-value-message/key-value-message.component';
 import { LlmMessageComponent } from './components/llm-message/llm-message.component';
@@ -96,7 +95,6 @@ const RENDERABLE_MESSAGE_TYPES: ReadonlySet<string> = new Set([
     MessageType.CONDITION_GROUP,
     MessageType.CONDITION_GROUP_MANIPULATION,
     MessageType.CLASSIFICATION_PROMPT,
-    MessageType.FINDINGS,
     MessageType.KEY_VALUE,
 ]);
 
@@ -164,7 +162,6 @@ const TERMINAL_STATUSES = new Set<GraphSessionStatus>([
         ErrorMessageComponent,
         RunTransitionComponent,
         ExtractedChunksMessageComponent,
-        FindingsMessageComponent,
         KeyValueMessageComponent,
         ClassificationDtMessageComponent,
         WarningMessagesComponent,
@@ -532,8 +529,8 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
                     }
                     this.loadMoreMessages();
                 },
-                error: (err) => {
-                    this.toast.error(err.error?.detail || 'Failed to fetch session');
+                error: () => {
+                    this.toast.error('Failed to fetch session');
                     void this.router.navigate(['/sessions']);
                 },
             });
@@ -787,7 +784,6 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
             case MessageType.SUBGRAPH_START:
             case MessageType.SUBGRAPH_FINISH:
             case MessageType.SUBGRAPH_DISPATCH:
-            case MessageType.FINDINGS:
             case MessageType.KEY_VALUE:
                 return true;
             default:

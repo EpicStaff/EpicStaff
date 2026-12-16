@@ -5,43 +5,30 @@ from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.converter_service import ConverterService
 
 
-@pytest.fixture
-def org(db):
-    return Organization.objects.create(name="Org ConverterPrices")
-
-
-@pytest.fixture
-def provider(db):
-    return Provider.objects.get_or_create(name="openai")[0]
-
-
 @pytest.mark.django_db
-def test_llm_config_prices_reach_the_wire_model(org, provider):
-    model = LLMModel.objects.create(name="gateway-model-priced", llm_provider=provider)
-    config = LLMConfig.objects.create(
-        custom_name="priced",
-        model=model,
-        org=org,
-        input_cost_per_token=0.000001,
-        output_cost_per_token=0.000004,
-    )
+@pytest.mark.parametrize(
+    ("prices", "expected_in_agent_dump"),
+    [
+        (
+            {"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000004},
+            {"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000004},
+        ),
+        ({}, {}),
+    ],
+    ids=["priced", "unpriced-left-out"],
+)
+def test_llm_config_prices_reach_the_agent_only_when_set(prices, expected_in_agent_dump):
+    org = Organization.objects.create(name="Org ConverterPrices")
+    provider = Provider.objects.get_or_create(name="openai")[0]
+    model = LLMModel.objects.create(name="gateway-model", llm_provider=provider)
+    config = LLMConfig.objects.create(custom_name="cfg", model=model, org=org, **prices)
 
     data = ConverterService().convert_llm_config_to_pydantic(config)
 
-    assert data.config.input_cost_per_token == 0.000001
-    assert data.config.output_cost_per_token == 0.000004
-
-
-@pytest.mark.django_db
-def test_unpriced_llm_config_stays_null_and_out_of_the_agent_dump(org, provider):
-    model = LLMModel.objects.create(name="gateway-model-unpriced", llm_provider=provider)
-    config = LLMConfig.objects.create(custom_name="unpriced", model=model, org=org)
-
-    data = ConverterService().convert_llm_config_to_pydantic(config)
-
-    assert data.config.input_cost_per_token is None
-    assert data.config.output_cost_per_token is None
-    # The agent builds its litellm kwargs from this dump.
+    # The agent builds its litellm kwargs from this dump; a null price must not appear.
     dumped = data.config.model_dump(exclude_none=True)
-    assert "input_cost_per_token" not in dumped
-    assert "output_cost_per_token" not in dumped
+    assert {
+        key: dumped[key]
+        for key in ("input_cost_per_token", "output_cost_per_token")
+        if key in dumped
+    } == expected_in_agent_dump

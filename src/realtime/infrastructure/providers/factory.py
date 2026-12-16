@@ -2,6 +2,7 @@ from collections.abc import Awaitable, Callable
 
 from application.tool_manager_service import ToolManagerService
 from domain.models.realtime_tool import RealtimeTool
+from domain.models.realtime_usage import RealtimeUsage
 from domain.ports.i_realtime_agent_client import IRealtimeAgentClient
 from foundation.cryptographer import AbstractCryptographer
 from src.shared.models import RealtimeAgentChatData
@@ -17,6 +18,7 @@ from infrastructure.providers.openai.openai_realtime_agent_client import (
     OpenaiRealtimeAgentClient,
     TurnDetectionMode,
 )
+from infrastructure.transcription.transcription_model import transcription_model_name
 
 _DEFAULT_LLM = "gemini-2.5-flash"
 
@@ -43,10 +45,13 @@ class RealtimeAgentClientFactory:
         tool_manager_service: ToolManagerService,
         on_server_event: Callable[[dict], Awaitable[None]],
         is_twilio: bool = False,
+        on_usage: Callable[[RealtimeUsage], Awaitable[None]] | None = None,
     ) -> IRealtimeAgentClient:
         """
         Construct and return the correct provider adapter.
         Returns a fully built but NOT yet connected client — caller must await connect().
+        `on_usage` receives the usage of every response the provider reports; ElevenLabs
+        reports none, so its calls are not metered.
 
         Raises:
             SecretDecryptionError: `config.rt_api_key` is not a valid transport ciphertext.
@@ -74,6 +79,7 @@ class RealtimeAgentClientFactory:
                 user_id=config.user_id,
             )
             client.is_twilio = is_twilio
+            client.on_usage = on_usage
             return client
 
         if config.rt_provider == "elevenlabs":
@@ -89,12 +95,14 @@ class RealtimeAgentClientFactory:
                 instructions=instructions,
                 temperature=config.temperature,
                 llm_model=llm_model,
+                tts_model=config.rt_model_name,
                 language=config.language,
                 org_id=config.org_id,
                 user_id=config.user_id,
                 rt_agent_definition_id=config.rt_agent_definition_id,
             )
             client.is_twilio = is_twilio
+            client.on_usage = on_usage
             return client
 
         # Default: OpenAI
@@ -113,6 +121,8 @@ class RealtimeAgentClientFactory:
             org_id=config.org_id,
             user_id=config.user_id,
             base_url=config.rt_base_url,
+            transcription_model=transcription_model_name(config),
         )
         client.is_twilio = is_twilio
+        client.on_usage = on_usage
         return client

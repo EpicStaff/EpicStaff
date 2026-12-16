@@ -7,6 +7,7 @@
             <a
                 class="flows-prefix"
                 routerLink="/flows"
+                [attr.data-tour]="tourAnchors.backToList"
             >
                 <app-svg-icon
                     icon="arrow-left"
@@ -43,6 +44,7 @@
                     @case ('unsaved') {
                         <span
                             class="save-status-chip save-status-chip--unsaved"
+                            [attr.data-tour]="tourAnchors.saveStatus"
                             matTooltip="Unsaved changes"
                             matTooltipPosition="below"
                             [appCollapseOnOverflow]="true"
@@ -60,6 +62,7 @@
                     @case ('saved') {
                         <span
                             class="save-status-chip save-status-chip--saved"
+                            [attr.data-tour]="tourAnchors.saveStatus"
                             matTooltip="All changes saved"
                             matTooltipPosition="below"
                             [appCollapseOnOverflow]="true"
@@ -77,6 +80,7 @@
                     @case ('saving') {
                         <span
                             class="save-status-chip save-status-chip--saving"
+                            [attr.data-tour]="tourAnchors.saveStatus"
                             matTooltip="Saving changes"
                             matTooltipPosition="below"
                             [appCollapseOnOverflow]="true"
@@ -91,6 +95,7 @@
                     @case ('reconnecting') {
                         <span
                             class="save-status-chip save-status-chip--reconnecting"
+                            [attr.data-tour]="tourAnchors.saveStatus"
                             matTooltip="Reconnecting to the server. Changes by other editors will show up once the connection is back."
                             matTooltipPosition="below"
                             [appCollapseOnOverflow]="true"
@@ -108,6 +113,7 @@
                     @case ('connection-lost') {
                         <span
                             class="save-status-chip save-status-chip--connection-lost"
+                            [attr.data-tour]="tourAnchors.saveStatus"
                             matTooltip="Connection to the server was lost. Reload the page to see changes by other editors."
                             matTooltipPosition="below"
                             [appCollapseOnOverflow]="true"
@@ -143,6 +149,7 @@
                 type="button"
                 class="sessions-button"
                 aria-label="Sessions"
+                [attr.data-tour]="tourAnchors.sessionsButton"
                 (focus)="showTooltipOnKeyboardFocus($event, sessionsTooltip)"
                 (blur)="sessionsTooltip.hide()"
                 [appCollapseOnOverflow]="true"
@@ -211,6 +218,7 @@
                 #saveSplitOrigin="cdkOverlayOrigin"
                 cdkOverlayOrigin
                 class="save-split-btn"
+                [attr.data-tour]="tourAnchors.saveButton"
                 [class.disabled]="isSaving || isRunning || isPreviewMode()"
                 [appCollapseOnOverflow]="true"
                 collapseOnOverflowTarget=".btn-label"
@@ -312,6 +320,7 @@
                     class="run-button"
                     data-test="flow-header-run-button"
                     aria-label="Run"
+                    [attr.data-tour]="tourAnchors.runButton"
                     [appCollapseOnOverflow]="true"
                     collapseOnOverflowTarget=".btn-label"
                     collapseOnOverflowClass="btn--icon-only"

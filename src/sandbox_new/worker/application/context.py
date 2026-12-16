@@ -2,13 +2,16 @@
 
 Each step reads what earlier steps put here and writes what later steps need. It
 also carries the outcome: once the pipeline finishes, the orchestrator reads
-``returncode``/``stdout``/``stderr``/``result_data`` off the context to build the
-wire result. Errors are recorded here via ``fail`` rather than raised, so a failing
-step ends the run cleanly instead of taking the worker down.
+``returncode``/``stdout``/``stderr``/``result_data``/``failure`` off the context to build
+the result. Errors are recorded here via ``fail`` rather than raised, so a failing
+step ends the run cleanly instead of taking the worker down. A failure is recorded as
+what failed only; the text a user reads for it is chosen where the result leaves the
+sandbox.
 """
 
 from pathlib import Path
 
+from common.failure_codes import SandboxFailureCode
 from pydantic import BaseModel, ConfigDict
 
 from worker.domain.models import IsolationPlan, Job, StorageMutations
@@ -48,6 +51,8 @@ class ExecutionContext(BaseModel):
     stdout: str = ""
     stderr: str = ""
     result_data: str | None = None
+    # Set when the sandbox failed the run itself; stderr keeps only the child's output.
+    failure: SandboxFailureCode | None = None
     # Set once the run has reached a terminal state; the pipeline stops here.
     completed: bool = False
 
@@ -66,9 +71,12 @@ class ExecutionContext(BaseModel):
         """Mark the run finished with whatever outcome fields are already set."""
         self.completed = True
 
-    def fail(self, error: Exception | str, returncode: int = 1) -> None:
-        """Record a failure as the run's outcome and mark it finished."""
-        message = str(error)
-        self.stderr = f"{self.stderr}\n{message}" if self.stderr else message
+    def fail(self, failure: SandboxFailureCode, returncode: int = 1) -> None:
+        """Record why the sandbox failed the run and mark the run finished.
+
+        Whatever the child already wrote to stderr stays there, unchanged. The cause
+        behind the failure is the failing step's to log.
+        """
+        self.failure = failure
         self.returncode = returncode
         self.completed = True

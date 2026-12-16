@@ -1,6 +1,7 @@
 <div
     class="dialog-container"
     data-test="create-flow-dialog"
+    [attr.data-tour]="CREATE_FLOW_TOUR_ANCHORS.createFlowDialog"
     (appEnterSubmit)="onSubmit()"
     [appEnterSubmitDisabled]="!flowForm.valid || isSubmitting"
 >

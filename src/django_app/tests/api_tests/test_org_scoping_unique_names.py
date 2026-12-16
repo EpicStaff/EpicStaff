@@ -14,6 +14,7 @@ from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool, PythonCodeToolConfig
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tests.error_envelope import error_context
 
 pytestmark = pytest.mark.django_db
 
@@ -63,6 +64,16 @@ NAMED = {
     "graph": ("/api/graphs/", lambda org: Graph.objects.create(name="dup", metadata={"nodes": [], "edges": []}, org=org), lambda existing: {"name": "dup", "save_version": 1}),
 }
 
+# The field each form shows the duplicate-name error under.
+NAME_FIELD = {
+    "llm-config": "custom_name",
+    "embedding-config": "custom_name",
+    "mcp-tool": "name",
+    "python-code-tool": "name",
+    "python-code-tool-config": "name",
+    "graph": "name",
+}
+
 
 @pytest.mark.parametrize("resource", list(NAMED))
 def test_a_name_taken_in_the_same_org_is_a_clean_400(client_a, org_a, resource):
@@ -71,7 +82,7 @@ def test_a_name_taken_in_the_same_org_is_a_clean_400(client_a, org_a, resource):
     resp = client_a.post(url, body(make(org_a)), format="json")
 
     assert resp.status_code == 400
-    assert "already exists" in str(resp.data)
+    assert (NAME_FIELD[resource], "unique") in [(error["attr"], error["code"]) for error in resp.data["errors"]]
 
 
 def test_the_same_name_in_another_org_is_allowed(client_a, org_b):
@@ -124,17 +135,6 @@ def test_a_soft_deleted_tools_name_can_be_reused(client_a):
     assert recreated.data["name"] == "dup"
 
 
-def test_deleting_a_custom_tool_moves_it_to_the_recycle_bin(client_a, org_a):
-    tool = _tool(org=org_a, name="to-delete")
-
-    resp = client_a.delete(f"/api/python-code-tool/{tool.id}/")
-
-    assert resp.status_code == 204, resp.data
-    assert not PythonCodeTool.objects.filter(id=tool.id).exists()
-    kept = PythonCodeTool.all_objects.get(id=tool.id)
-    assert (kept.active, kept.soft_deleted_at is not None) == (False, True)
-
-
 def test_a_built_in_tool_cannot_be_deleted(client_a):
     built_in = _tool(built_in=True, name="builtin")
 
@@ -142,7 +142,7 @@ def test_a_built_in_tool_cannot_be_deleted(client_a):
 
     # No role holds Delete on a shared built-in tool, so the per-item check refuses it.
     assert resp.status_code == 403, resp.data
-    assert resp.json()["denied_entities"] == [
+    assert error_context(resp.json())["denied_entities"] == [
         {"entity_type": "python_tool", "id": built_in.id, "name": "builtin", "action": "delete"}
     ]
     untouched = PythonCodeTool.all_objects.get(id=built_in.id)

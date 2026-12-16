@@ -9,7 +9,10 @@ line break the splice misses (a bare carriage return, a form feed) move a line o
 block the reviewed source shows it in. Before the code runs, the source refuses an
 entrypoint the code does not bind at its top level, so it cannot name a builtin (`open`)
 or a wrapper import (`get_secret`). That check parses the code, so it runs here, in the
-child under its timeout, not in the manager.
+child under its timeout, not in the manager. The code is compiled as ``<code>``, so a
+syntax error names the line in the user's code and no server path, and its source is
+registered in ``linecache`` under ``<code>`` so that ``inspect.getsource`` works on the
+user's functions, as JIT decorators need.
 
 This is mechanism, not policy: the real network/filesystem boundary is the
 kernel-enforced seccomp/Landlock filter the launcher installs before this source runs.
@@ -40,6 +43,7 @@ import sys
 import json
 import ast as __sys_ast
 import traceback as __sys_traceback
+import linecache as __sys_linecache
 
 # Message-quality aid only, NOT a security control -- the real boundary is
 # the kernel-enforced seccomp/Landlock filter launcher.py installs before
@@ -115,6 +119,10 @@ try:
         globals()[k] = v
 
     __sys_code = {code!r}
+    # A None mtime keeps linecache.checkcache from evicting the entry: there is no file.
+    __sys_linecache.cache["<code>"] = (
+        len(__sys_code), None, __sys_code.splitlines(True), "<code>"
+    )
     # Compiling the parsed tree, not the text again, keeps parser warnings to one copy.
     __sys_tree = __sys_ast.parse(__sys_code, "<code>")
     if {entrypoint!r} not in __sys_top_level_names(__sys_tree):

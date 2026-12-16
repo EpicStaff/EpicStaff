@@ -90,8 +90,7 @@ class DefaultBaseModel(models.Model):
     # deleted) updates the DB with a raw UPDATE that save()'s cache-pop never
     # sees. Other processes bound their staleness to this TTL instead of
     # serving a dangling FK forever -- the same 60s tolerance this codebase
-    # already accepts for `realtime`'s channel-lookup cache (see
-    # RedisService.publish_channel_invalidation in redis_service.py).
+    # already accepts for the voice service's channel-lookup cache.
 
     class Meta:
         abstract = True
@@ -253,7 +252,7 @@ class EnabledToggleManager(models.Manager):
 class EnabledToggleFields(models.Model):
     """
     Mixin for models with a reversible, operator-facing `is_enabled`
-    toggle -- e.g. RealtimeChannel, which an operator can switch off
+    toggle -- e.g. a voice channel, which an operator can switch off
     and back on at will.
 
     Deliberately separate from SoftDeleteFields: a soft-deleted row is
@@ -280,7 +279,9 @@ class EnabledToggleFields(models.Model):
         default_manager_name = "objects"
 
 
-def soft_delete_consistency_constraint() -> models.CheckConstraint:
+def soft_delete_consistency_constraint(
+    name: str = "%(app_label)s_%(class)s_soft_delete_consistency",
+) -> models.CheckConstraint:
     """
     Reject any row where active/soft_deleted_at disagree.
 
@@ -289,13 +290,18 @@ def soft_delete_consistency_constraint() -> models.CheckConstraint:
     Meta — confirmed empirically. Every concrete SoftDeleteFields
     model must therefore call this in its own Meta.constraints; it
     cannot be relied on from SoftDeleteFields.Meta alone.
+
+    Args:
+        name: Only for a model that moved to another app: the default name
+            embeds the app label, so a moved model passes the name its
+            database constraint already has instead of renaming it.
     """
     return models.CheckConstraint(
         check=(
             models.Q(active=True, soft_deleted_at__isnull=True)
             | models.Q(active=False, soft_deleted_at__isnull=False)
         ),
-        name="%(app_label)s_%(class)s_soft_delete_consistency",
+        name=name,
     )
 
 
@@ -433,8 +439,7 @@ class SoftDeleteFields(models.Model):
 class SoftDeleteMixin(SoftDeleteFields):
     """
     A recycle-bin root: every model in `bin_resources()`
-    (tables/services/recycle_bin/registry.py), plus GraphVersion, which is binned
-    on its own but has no bin tab.
+    (tables/services/recycle_bin/registry.py).
 
     `delete()` always moves the row and its soft-delete subtree to the recycle
     bin through DeleteService and returns the batch id (None if the row was

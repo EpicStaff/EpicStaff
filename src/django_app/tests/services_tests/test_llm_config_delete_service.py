@@ -68,24 +68,6 @@ def _bucket(result, config_id, resource_type):
 
 
 @pytest.mark.django_db
-def test_agent_using_one_config_as_both_models_is_one_agent(org_a):
-    """`llm_config` and `fcm_llm_config` on the same config are one agent, not two."""
-    config = _config(org_a)
-    agent = AgentDefinition.objects.create(
-        org=org_a, name="bot", llm_config=config, fcm_llm_config=config
-    )
-
-    result = LLMConfigDeleteService(
-        org_id=org_a.id, effective=_can_read(*_ALL_BUCKETS), user=None
-    ).preview([config.id])
-
-    agents = _bucket(result, config.id, ResourceType.AGENTS)
-    assert [(ref.id, ref.name) for ref in agents.visible_refs] == [
-        (agent.id, "bot")
-    ]
-
-
-@pytest.mark.django_db
 def test_flow_reached_through_a_node_and_an_assistant_is_one_flow(org_a):
     """The containing flow is reported once, whichever path found it."""
     config = _config(org_a)
@@ -171,7 +153,7 @@ def test_unreferenced_configs_are_removed_on_the_queryset_path(org_a):
 
 @pytest.mark.django_db
 def test_another_orgs_references_are_not_usage(org_a, org_b):
-    """Every one of the 7 source queries filters the referencing row by org.
+    """Every one of the 6 source queries filters the referencing row by org.
 
     Each source below lives in org B and points at org A's config. Cross-org
     FKs cannot be created through the API, but the guard must not depend on
@@ -179,9 +161,7 @@ def test_another_orgs_references_are_not_usage(org_a, org_b):
     flow or collection name in this org's preview.
     """
     config = _config(org_a)
-    AgentDefinition.objects.create(
-        org=org_b, name="foreign", llm_config=config, fcm_llm_config=config
-    )
+    AgentDefinition.objects.create(org=org_b, name="foreign", llm_config=config)
     graph = _graph(org_b, "foreign")
     node = ClassificationDecisionTableNode.objects.create(
         graph=graph, default_llm_config=config, fallback_llm_config=config

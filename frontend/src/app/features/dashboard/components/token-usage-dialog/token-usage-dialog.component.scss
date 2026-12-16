@@ -1,0 +1,42 @@
+@use '../../styles/dashboard-card';
+
+:host {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.token-usage-dialog__name {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+
+    .ti {
+        color: var(--color-text-secondary);
+    }
+}
+
+.token-usage-dialog__hint {
+    display: flex;
+    align-items: center;
+    justify-content: inherit;
+    flex: 1;
+    align-self: stretch;
+}
+
+.token-usage-dialog__muted {
+    color: var(--color-text-secondary);
+}
+
+.token-usage-dialog__unknown::after {
+    content: ' *';
+    color: var(--color-text-secondary);
+}
+
+.token-usage-dialog__flow-link {
+    @include dashboard-card.flow-link;
+}
+
+.token-usage-dialog__table--drillable ::ng-deep .table-row {
+    cursor: pointer;
+}

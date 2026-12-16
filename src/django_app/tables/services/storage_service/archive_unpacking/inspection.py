@@ -6,13 +6,15 @@ import zlib
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from tables.exceptions import StorageQuotaExceeded
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
+from tables.services.storage_service.archive_unpacking.names import names_with_children
 from tables.services.storage_service.archive_unpacking.safe_readers import (
+    SUPPORTED_ZIP_COMPRESSION,
     UnsafeTarHeader,
     is_tar,
     open_tar,
     zip_entry_count,
 )
-from tables.services.storage_service.path_utils import check_new_name
+from tables.services.storage_service.path_utils import check_name_length, check_new_name
 
 # Bytes with one of these signatures that fail to parse are a broken archive, not a plain file.
 _ARCHIVE_SIGNATURES = (b"PK\x03\x04", b"\x1f\x8b", b"\xfd7zXZ\x00")
@@ -20,11 +22,6 @@ _ARCHIVE_SIGNATURES = (b"PK\x03\x04", b"\x1f\x8b", b"\xfd7zXZ\x00")
 # empty stream: "BZh" alone also starts plain text.
 _BZIP2_BLOCK_MAGICS = (b"1AY&SY", b"\x17rE8P\x90")
 _TAR_MAGIC_OFFSET = 257
-
-# Other methods (Deflate64, implode) pass the directory check and fail only on extraction.
-_SUPPORTED_ZIP_COMPRESSION = frozenset(
-    {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA}
-)
 
 
 def inspect_archive(
@@ -55,6 +52,7 @@ def inspect_archive(
                 raise ArchiveLimitExceeded(f"Archive contains more than {max_entries} entries")
             safe_name = sanitize_storage_path(name, allow_empty=False)
             check_new_name(safe_name)
+            check_name_length(safe_name)
             if is_dir:
                 dirs.add(safe_name)
                 continue
@@ -70,20 +68,14 @@ def inspect_archive(
             )
         if not entries:
             raise ValueError(f"Archive '{filename}' is empty")
-        folders = dirs | {parent for f in files for parent in _parents(f)}
-        if clash := sorted(files & folders):
+        # A file clashes with a folder entry, or with a folder another entry sits in.
+        if clash := sorted((files & dirs) | names_with_children(files, files | dirs)):
             raise ValueError(
                 f"Archive '{filename}' has a file and a folder with the same name: {clash[0]!r}"
             )
         return sorted(dirs)
     finally:
         file_object.seek(pos)
-
-
-def _parents(path: str) -> list[str]:
-    """ "a/b/c.txt" -> ["a", "a/b"]."""
-    parts = path.split("/")
-    return ["/".join(parts[:i]) for i in range(1, len(parts))]
 
 
 def _has_archive_signature(file_object) -> bool:
@@ -112,7 +104,9 @@ def _zip_members(file_object, filename: str, max_entries: int):
                     continue
                 if entry.flag_bits & 0x1:
                     raise ValueError(f"Archive '{filename}' contains password-protected files")
-                if entry.compress_type not in _SUPPORTED_ZIP_COMPRESSION:
+                # Other methods (Deflate64, implode) would pass the directory check and fail
+                # only on extraction; bzip2 and LZMA would inflate without a memory bound.
+                if entry.compress_type not in SUPPORTED_ZIP_COMPRESSION:
                     method = zipfile.compressor_names.get(entry.compress_type, entry.compress_type)
                     raise ValueError(
                         f"Archive '{filename}' compresses {entry.filename!r} with an unsupported "

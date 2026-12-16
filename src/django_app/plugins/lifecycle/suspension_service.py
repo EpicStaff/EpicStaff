@@ -7,9 +7,12 @@ the running sessions of such flows are stopped once the suspension commits. Its 
 until `purge_after`. Resume undoes all of it except the keys: the node's next credentials
 fetch mints new ones.
 
-A grant is suspended on its own (`suspension_cause` grant) or because its plugin was
-uninstalled (`uninstall`); a reinstall resumes only the second kind. Deleting a grant's data
-takes the same steps first when the grant is not suspended yet (`withdraw_access`).
+A grant is suspended by a Superadmin (`suspension_cause` grant), because its plugin was
+uninstalled (`uninstall`), or by someone acting in the organization from the Store
+(`organization`). A reinstall resumes only `uninstall` ones; someone acting in the organization
+resumes only `organization` ones (`resume(..., allowed_causes=...)`, checked under the grant's
+lock), so a Superadmin's suspension binds the organization. Deleting a grant's data takes the
+same steps first when the grant is not suspended yet (`withdraw_access`).
 
 Lock order (`lifecycle_locks`): the plugin, then the grant, then its hook jobs. Keys are
 locked through their service account: grant, then account, then keys, the order
@@ -25,6 +28,7 @@ from django.utils import timezone
 from plugins.activity.recorder import ActivityRecorder
 from plugins.audit import log_grant_resumed, log_grant_suspended
 from plugins.configuration.grace_period import grace_period
+from plugins.exceptions import GrantSuspendedBySuperadminError
 from plugins.lifecycle.grant_actions import GrantAction, assert_grant_action
 from plugins.lifecycle.grant_settling import SETTLED_FIELDS, settle_grant
 from plugins.lifecycle.lifecycle_locks import lock_grant
@@ -44,8 +48,10 @@ SUSPENDED_BEFORE_HOOK_FINISHED = "Suspended before the hook finished."
 
 
 class PluginSuspensionService:
-    def suspend(self, identifier: str, grant_id: int, actor) -> PluginGrant:
-        """Suspend a grant, in one transaction.
+    def suspend(
+        self, identifier: str, grant_id: int, actor, *, cause: str = SuspensionCause.GRANT
+    ) -> PluginGrant:
+        """Suspend a grant, in one transaction, for `cause` (`grant` or `organization`).
 
         Fails the grant's open hook jobs, keeps the data until now plus the grace period,
         revokes every key of its service account (the account stays) and records the
@@ -65,13 +71,20 @@ class PluginSuspensionService:
             self.suspend_locked(
                 grant,
                 actor=actor,
-                cause=SuspensionCause.GRANT,
+                cause=cause,
                 purge_after=now + grace_period(),
                 now=now,
             )
         return grant
 
-    def resume(self, identifier: str, grant_id: int, actor) -> PluginGrant:
+    def resume(
+        self,
+        identifier: str,
+        grant_id: int,
+        actor,
+        *,
+        allowed_causes: frozenset[str] | None = None,
+    ) -> PluginGrant:
         """Resume a suspended grant, in one transaction.
 
         The grant goes where `settle_grant` says: `install_failed` when its install hook never
@@ -80,14 +93,22 @@ class PluginSuspensionService:
         suspension committed; the node's next credentials fetch mints new ones.
         `last_hook_error` stays.
 
+        Args:
+            allowed_causes: The suspension causes this caller may resume; None for all. Checked
+                with the grant locked, so the cause cannot change between the check and the
+                resume.
+
         Raises:
             GrantNotFoundError: No such grant of this plugin.
             GrantNotSuspendedError: The grant is not suspended.
             PluginUninstallingError: The plugin is uninstalled or being deleted.
+            GrantSuspendedBySuperadminError: The suspension's cause is not in `allowed_causes`.
         """
         with transaction.atomic():
             grant = lock_grant(identifier, grant_id)
             assert_grant_action(grant, GrantAction.RESUME)
+            if allowed_causes is not None and grant.suspension_cause not in allowed_causes:
+                raise GrantSuspendedBySuperadminError()
             self.resume_locked(grant, actor=actor, now=timezone.now())
         log_grant_resumed(actor, grant)
         return grant

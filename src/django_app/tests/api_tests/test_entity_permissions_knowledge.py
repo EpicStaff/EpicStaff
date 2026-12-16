@@ -30,6 +30,7 @@ from tests.entity_permission_fixtures import (
     stocked,
     without_digits,
 )
+from tests.error_envelope import error_codes, error_context
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 
@@ -238,7 +239,7 @@ def test_without_the_action_is_403(support_client, knowledge, route, action):
     response = send(support_client, *ROUTES[route](ids_of(knowledge.view_only)))
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == denied(knowledge.view_only.collection, action)
+    assert error_context(response.json())["denied_entities"] == denied(knowledge.view_only.collection, action)
 
 
 @pytest.mark.django_db
@@ -250,7 +251,7 @@ def test_rag_api_view_that_changes_needs_edit_on_the_collection(support_client, 
     response = send(support_client, *RAG_API_VIEWS[view](ids_of(knowledge.view_only)))
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == denied(knowledge.view_only.collection, "update")
+    assert error_context(response.json())["denied_entities"] == denied(knowledge.view_only.collection, "update")
 
 
 @pytest.mark.django_db
@@ -355,7 +356,7 @@ def test_collection_bulk_delete_is_all_or_nothing(support_client, knowledge):
     )
 
     assert with_view_only.status_code == 403, with_view_only.content
-    assert with_view_only.json()["denied_entities"] == denied(view_only, "delete")
+    assert error_context(with_view_only.json())["denied_entities"] == denied(view_only, "delete")
     # A hidden id is left out like a missing one; the rest is deleted.
     assert with_hidden.status_code == 200, with_hidden.content
     assert with_hidden.json()["deleted_count"] == 1
@@ -378,7 +379,7 @@ def test_document_bulk_delete_needs_edit_on_every_collection(support_client, kno
     )
 
     assert with_view_only.status_code == 403, with_view_only.content
-    assert with_view_only.json()["denied_entities"] == denied(view_only.collection, "update")
+    assert error_context(with_view_only.json())["denied_entities"] == denied(view_only.collection, "update")
     assert with_hidden.status_code == 200, with_hidden.content
     assert with_hidden.json()["deleted_documents"] == [
         {
@@ -407,7 +408,7 @@ def test_upload_into_a_view_only_collection_is_403(support_client, knowledge):
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == denied(view_only, "update")
+    assert error_context(response.json())["denied_entities"] == denied(view_only, "update")
     assert not DocumentMetadata.objects.filter(file_name="new.txt").exists()
 
 
@@ -426,8 +427,8 @@ def test_document_download_needs_export_on_the_collection(support_client, knowle
     exportable = download(knowledge.editable.document)
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied(knowledge.view_only.collection, "export")
-    assert hidden.status_code == 404, hidden.content
+    assert error_context(view_only.json())["denied_entities"] == denied(knowledge.view_only.collection, "export")
+    assert hidden.status_code == 400, hidden.content
     assert without_digits(hidden) == without_digits(missing)
     assert exportable.status_code == 200, exportable.content
     assert exportable.content == b"Refund policies text"
@@ -455,12 +456,12 @@ def test_document_copy_needs_view_on_the_source_and_edit_on_the_target(
     allowed = copy(editable.collection.pk, editable.document)
 
     assert into_view_only.status_code == 403, into_view_only.content
-    assert into_view_only.json()["denied_entities"] == denied(view_only.collection, "update")
+    assert error_context(into_view_only.json())["denied_entities"] == denied(view_only.collection, "update")
     assert into_hidden.status_code == 404, into_hidden.content
     assert without_digits(into_hidden) == without_digits(into_missing)
     # View on the source is enough: a copy asks no Export.
     assert from_view_only.status_code == 201, from_view_only.content
-    assert from_hidden.status_code == 404, from_hidden.content
+    assert from_hidden.status_code == 400, from_hidden.content
     assert without_digits(from_hidden) == without_digits(from_missing)
     # Copying a document into its own collection is skipped, not refused.
     assert allowed.status_code == 201, allowed.content
@@ -509,9 +510,9 @@ def test_editing_a_shared_file_everywhere_needs_edit_on_every_collection_it_reac
     response = edit_text(support_client, document, "all_collections")
 
     assert response.status_code == 403, response.content
-    assert response.json()["code"] == "entity_permission_denied"
-    assert response.json()["denied_entities"] == (denied(reached, "update") if named else [])
-    assert response.json()["hidden_denied_count"] == hidden_count
+    assert error_codes(response.json())[0] == "entity_permission_denied"
+    assert error_context(response.json())["denied_entities"] == (denied(reached, "update") if named else [])
+    assert error_context(response.json())["hidden_denied_count"] == hidden_count
     assert "Payroll records" not in response.content.decode()
     document.refresh_from_db()
     copy.refresh_from_db()
@@ -625,11 +626,11 @@ def test_import_from_storage_needs_export_on_each_file_chosen_by_id(
     assert hidden.status_code == 404, hidden.content
     assert hidden.json() == missing.json()
     assert without_export.status_code == 403, without_export.content
-    assert without_export.json()["denied_entities"] == [
+    assert error_context(without_export.json())["denied_entities"] == [
         {"entity_type": "file", "id": view_only_file.pk, "name": "notes.txt", "action": "export"}
     ]
     assert into_view_only.status_code == 403, into_view_only.content
-    assert into_view_only.json()["denied_entities"] == denied(knowledge.view_only.collection, "update")
+    assert error_context(into_view_only.json())["denied_entities"] == denied(knowledge.view_only.collection, "update")
     assert exportable.status_code == 201, exportable.content
     assert [row["reason"] for row in exportable.json()["skipped"]] == ["unsupported_type"]
     assert set(DocumentMetadata.objects.filter(source_collection=target).values_list(

@@ -55,8 +55,11 @@ class DocumentIdRewriter:
         positions = pc.index_in(values, options=pc.SetLookupOptions(self._old_ids, skip_nulls=True))
         if positions.null_count:
             unknown = pc.filter(values, pc.is_null(positions))[0].as_py()
+            # The id goes to the log through the error's fields, never into the reason.
             raise InvalidArtifactArchiveError(
-                reason=f"Document ID {unknown} in column '{column}' not found in the provided mapping."
+                reason=f"a document id in column '{column}' is missing from the mapping",
+                document_id=unknown,
+                column=column,
             )
 
         new_values = pc.take(self._new_ids, positions).cast(field.type)

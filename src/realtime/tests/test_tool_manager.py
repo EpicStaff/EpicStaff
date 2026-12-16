@@ -5,29 +5,74 @@ from tests.fixtures import DummyToolExecutor
 from tests.conftest import CONNECTION_KEY, seal
 
 
+STOP_TOOL_FALLBACK_DESCRIPTION = "Call this when the user asks you to stop listening."
+
+
 @pytest.mark.parametrize(
-    ("with_controller", "rag_type_id", "expected_tools"),
+    ("rt_provider", "wake_word", "transcript_api_key", "rag_type_id", "expected_tools"),
     [
-        (True, "naive:2", {"stop_agent_tool", "knowledge_tool"}),
+        ("openai", "wake", "transcript_api_key", "naive:2", {"stop_agent_tool", "knowledge_tool"}),
         # A collection is only searchable once its RAG type is known.
-        (True, None, {"stop_agent_tool"}),
-        # ElevenLabs has its own VAD, so no mode controller and no stop tool.
-        (False, "naive:2", {"knowledge_tool"}),
+        ("openai", "wake", "transcript_api_key", None, {"stop_agent_tool"}),
+        # After a stop nothing could wake the agent again: there is no wake word, or
+        # nothing transcribes the audio to hear it.
+        ("openai", None, "transcript_api_key", "naive:2", {"knowledge_tool"}),
+        ("openai", "", "transcript_api_key", "naive:2", {"knowledge_tool"}),
+        ("openai", "   ", "transcript_api_key", "naive:2", {"knowledge_tool"}),
+        ("openai", "wake", None, "naive:2", {"knowledge_tool"}),
+        ("elevenlabs", "wake", "transcript_api_key", "naive:2", {"knowledge_tool"}),
+        ("gemini", "wake", "transcript_api_key", "naive:2", {"knowledge_tool"}),
     ],
-    ids=["both", "collection-without-rag-type", "no-mode-controller"],
+    ids=[
+        "both",
+        "collection-without-rag-type",
+        "no-wake-word",
+        "blank-wake-word",
+        "whitespace-wake-word",
+        "no-transcription-key",
+        "elevenlabs",
+        "gemini",
+    ],
 )
-def test_built_in_tools_are_registered_for_the_session(tool_manager, sample_chat_data, with_controller, rag_type_id, expected_tools):
+def test_built_in_tools_are_registered_for_the_session(
+    tool_manager, sample_chat_data, rt_provider, wake_word, transcript_api_key, rag_type_id, expected_tools
+):
     from src.shared.models import NaiveRagSearchConfig
 
+    sample_chat_data.rt_provider = rt_provider
+    sample_chat_data.wake_word = wake_word
+    sample_chat_data.transcript_api_key = transcript_api_key
     sample_chat_data.rag_type_id = rag_type_id
     sample_chat_data.rag_search_config = NaiveRagSearchConfig()
 
-    tool_manager.register_tools_from_rt_agent_chat_data(
-        sample_chat_data, chat_mode_controller=MagicMock() if with_controller else None
-    )
+    tool_manager.register_tools_from_rt_agent_chat_data(sample_chat_data, chat_mode_controller=MagicMock())
 
     executors = tool_manager.connection_tool_executors[CONNECTION_KEY]
     assert {executor.tool_name for executor in executors} == expected_tools
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stop_prompt", "description"),
+    [
+        ("Say goodbye to stop the agent", "Say goodbye to stop the agent"),
+        ("", STOP_TOOL_FALLBACK_DESCRIPTION),
+        (None, STOP_TOOL_FALLBACK_DESCRIPTION),
+    ],
+    ids=["stop-prompt", "blank-stop-prompt", "no-stop-prompt"],
+)
+async def test_the_stop_tool_is_offered_with_the_stop_prompt_or_the_fallback(
+    tool_manager, sample_chat_data, stop_prompt, description
+):
+    sample_chat_data.wake_word = "Jarvis"
+    sample_chat_data.stop_prompt = stop_prompt
+    sample_chat_data.knowledge_collection_id = None
+    tool_manager.register_tools_from_rt_agent_chat_data(sample_chat_data, chat_mode_controller=MagicMock())
+
+    tools = await tool_manager.get_realtime_tool_models(CONNECTION_KEY)
+
+    [stop_tool] = [tool for tool in tools if tool.name == "stop_agent_tool"]
+    assert stop_tool.description == description
 
 
 @pytest.mark.asyncio

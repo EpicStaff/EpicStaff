@@ -24,6 +24,10 @@ frontend → django_app POST /api/audit/token/ (RBAC) → JWT → auditor GET/PO
 
 **Permission.** Sessions are gated by resource `audit` / token claim `AUDIT`; user actions by resource `user_audit` / claim `USER_AUDIT` (actions `read`, `export`). `POST /api/audit/token/` mints both claims, and refuses only a viewer with neither.
 
+**Token claims and scope.** The token carries `iss`, `iat`, `exp`, `user_id`, `org_id`, `org_created_at`, `retention_days`, `AUDIT` and `USER_AUDIT`. `verify_user_jwt` (`app/core/security.py`) requires `org_created_at` and rejects with `401` a value that is not a finite, non-negative number or is later than `iat`. `BaseScopeArgs.from_claims` (`app/domains/base.py`) is the one place that turns claims into a scope, and `ScopingPolicy` turns that scope into three filters on every read: `org_id` equals the token's, `event_time` is at or after `org_created_at`, and `event_time` is within `retention_days` (0 = no window; superadmin and Org Admin always get 0). The `org_created_at` bound exists because an organization never sees audit events older than itself: deleting an organization leaves its events in OpenSearch, and an organization that later gets the same id (a database restored from an older backup, or reset while the OpenSearch volume is kept) must not read them. The bound has no tolerance margin and is exact to the millisecond: OpenSearch stores `event_time` in whole milliseconds, so it reads events from the creation millisecond on. A scope missing `org_id` or `org_created_at` raises `MissingScopeError` instead of compiling a query.
+
+**Deploying a token claim change.** `django_app` and `auditor` must both run the version that knows `org_created_at`. An `auditor` that requires it answers `401` to tokens from an older `django_app` until that is upgraded too; a token lives at most `AUDIT_TOKEN_TTL_SECONDS`, so after both are upgraded the frontend's next token works.
+
 **Adding a domain.** Add the event model under `src/shared/models/audit/`, then a package under `app/domains/<name>/` (`domain.py`, `index.py`, `fields.py`, `schemas.py`, `docs.py`, `mappings/`) and register it in `app/domains/registry.py` behind its own switch. `app/domains/user_actions/` is the flat example (no computed fields, no match-scope); `sessions` is the one with expansion.
 
 ---
@@ -34,7 +38,7 @@ This is the seam the whole `auditor` service is built around — swapping backen
 
 1. **Write a new repository**: `src/auditor/app/repositories/<newdb>_repository.py`, implementing `AuditRepository` (`repositories/base.py`):
    - `write_batch(events: list[T])` — must be idempotent by `event.id` (re-sending the same id overwrites, never duplicates — this is what makes the client's retry-on-failure path safe). On OpenSearch this holds within one receive month: a retry received after midnight UTC on the 1st lands in the next month's index, next to the first copy (see "Cross-month retry duplicates" below).
-   - `query(query: dict, cursor, size)` — `query` is a fully-compiled, backend-native query clause (the output of `repositories/compiler.py::QueryCompiler.compile()` plus the always-injected org_id/retention_days scoping); translate it into the new DB's native query shape. Return `(events, next_cursor | None)`.
+   - `query(query: dict, cursor, size)` — `query` is a fully-compiled, backend-native query clause (the output of `repositories/compiler.py::QueryCompiler.compile()` plus the always-injected `org_id`/`org_created_at`/`retention_days` scoping); translate it into the new DB's native query shape. Return `(events, next_cursor | None)`.
    - `distinct_values(query: dict, field: str, limit: int)` — the distinct non-empty values of `field` among the events matching the same kind of scoped `query`, ascending, at most `limit` (the first `limit` in that order). Backs the value-list route; on OpenSearch it is one `terms` aggregation ordered by `_key` with `size: 0` hits.
    - `close()`.
 2. **Write a client wrapper**: `src/auditor/app/db/<newdb>_client.py`, mirroring `db/opensearch_client.py` — built during `lifespan` (`app/main.py`), never at import time.
@@ -110,7 +114,7 @@ Authorization: Bearer <token with "USER_AUDIT": ["read"]>
 ```
 
 - **Which fields.** Only those a domain declares in `AuditDomain.value_fields` (`user_actions`: `target_type`; `sessions`: none, so it has no such route at all). Any other field answers `404`. `AuditDomain.__post_init__` rejects, at import time, a value field that is not a keyword select field of the domain's catalog (unknown, analyzed text, numeric, computed, aliased, or a flattened path): a `terms` aggregation on any of those fails or returns nothing useful.
-- **Auth and scope.** Exactly as search: `require_audit_action(domain, "read")`, then `domain.scoping` with the token's `org_id` and `retention_days`, so another org's values and values recorded only before the retention window never appear.
+- **Auth and scope.** Exactly as search: `require_audit_action(domain, "read")`, then `domain.scoping` with `BaseScopeArgs.from_claims(claims)`, so another org's values, values recorded before the organization was created, and values recorded only before the retention window never appear.
 - **Shape.** Distinct non-empty values, sorted ascending, no counts, at most `MAX_LISTED_VALUES` (200, `app/controllers/query_routes.py`). Past the cap the first 200 in sorted order are returned, without a truncation flag.
 - **Adding a field.** Add it to the domain's `value_fields` in `app/domains/<name>/domain.py`. The route is mounted by `build_values_router(domain)` only when that set is non-empty.
 
@@ -133,7 +137,8 @@ schedules the actual query/write as a `BackgroundTasks` task, returning
   `require_audit_action(domain, "export")`.
 - `GET /api/audit/{domain.name}/export/{job_id}` — poll status; while
   pending/failed returns `{"status": ...}` (`404` if the job isn't found,
-  isn't yours, or belongs to a different domain; `500` if it failed). Once
+  isn't yours, or belongs to a different domain; `500` with code
+  `export_failed` if it failed). Once
   `completed`, streams the file back as a `FileResponse` (`410` if the file
   already expired off disk). CSV columns come from
   `SessionAuditEvent.model_fields`, not from the first row, so an empty result
@@ -152,9 +157,15 @@ triple from its own JWT claims and its own route — org and user are checked
 together, not `user_id` alone, so a user who lost `AUDIT:export` in org A
 can't still reach an org-A job via a token minted for org B; domain is checked
 so a job created under one audit domain can never be downloaded/deleted
-through another domain's export routes. A non-owner, a wrong-domain job, and a
-missing job all get a `404`, never a `403`, so ownership can't be probed from
-the outside.
+through another domain's export routes. A job created before the token's
+`org_created_at` belongs to a deleted organization that had the same id, so it
+is treated as missing on every route, and the list leaves it out. A non-owner,
+a wrong-domain job, a job older than the organization, and a missing job all
+get a `404`, never a `403`, so ownership can't be probed from the outside.
+
+The export runs as a FastAPI background task in the same process, with the
+`BaseScopeArgs` built from the token that started it, so the scope (lower bound
+included) is fixed when the job is created; nothing is rebuilt from the job hash.
 
 ### Redis-backed job tracking
 
@@ -299,7 +310,7 @@ route on an *existing* domain's concern goes inside that concern's factory
 function; a genuinely new concern gets its own `build_<x>_router(domain)`
 factory following the same shape. Pick the right auth dependency:
 - Producer-only write path → `Depends(verify_ingest_api_key)` (`app/core/security.py`).
-- End-user read/export path → `Depends(require_audit_action(domain, "read"))` or `Depends(require_audit_action(domain, "export"))` — these are independently gated by the token's `actions` claim, so don't reuse one for the other. Always read `org_id`/`retention_days` off `claims`, never from a request parameter — those two must never be client-widenable.
+- End-user read/export path → `Depends(require_audit_action(domain, "read"))` or `Depends(require_audit_action(domain, "export"))` — these are independently gated by the token's `actions` claim, so don't reuse one for the other. Always build the scope with `BaseScopeArgs.from_claims(claims)`, never from a request parameter — `org_id`, `org_created_at` and `retention_days` must never be client-widenable.
 - If you add a new tag/route group, add a matching entry to `OPENAPI_TAGS` in `app/swagger_schemas.py` (imported into `main.py`) so `/docs` documents which auth scheme it uses — that's the single least-obvious thing about this API (two schemes on different route groups).
 
 ---

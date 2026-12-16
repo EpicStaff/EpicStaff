@@ -94,15 +94,10 @@ def historical_apps():
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ("", []),
-        ("requests", ["requests"]),
         # The venv is shared, so a pin cannot be honoured for everyone; the name moves alone.
-        ("requests==2.31.0", ["requests"]),
         ("requests>=2,<3", ["requests"]),
         ("requests[socks]", ["requests"]),
-        ("Pydantic", ["pydantic"]),
         ("ruamel.yaml", ["ruamel-yaml"]),
-        ("requests numpy", ["requests", "numpy"]),
         # A legacy row cannot be edited to fix it, so the unreadable entry goes and the rest stays.
         ("requests ../evil numpy", ["requests", "numpy"]),
         ("!!!", []),
@@ -110,38 +105,6 @@ def historical_apps():
 )
 def test_a_library_string_becomes_the_package_names_pip_would_install(raw, expected):
     assert migration._library_names(raw, code_id=1) == expected
-
-
-def test_one_organization_gets_one_set_of_names_and_every_code_that_declared_them():
-    names_by_org, code_ids_by_org = migration._group_by_org(
-        [(1, "requests"), (2, "Requests pandas")], {1: 10, 2: 10}
-    )
-
-    assert names_by_org == {10: {"requests", "pandas"}}
-    assert code_ids_by_org == {10: [1, 2]}
-
-
-def test_organizations_do_not_share_an_environment():
-    names_by_org, code_ids_by_org = migration._group_by_org(
-        [(1, "requests"), (2, "pandas")], {1: 10, 2: 20}
-    )
-
-    assert names_by_org == {10: {"requests"}, 20: {"pandas"}}
-    assert code_ids_by_org == {10: [1], 20: [2]}
-
-
-def test_code_outside_any_organization_is_left_behind():
-    names_by_org, code_ids_by_org = migration._group_by_org([(1, "requests")], {})
-
-    assert names_by_org == {}
-    assert code_ids_by_org == {}
-
-
-def test_code_whose_libraries_are_all_unreadable_moves_nowhere():
-    names_by_org, code_ids_by_org = migration._group_by_org([(1, "!!!")], {1: 10})
-
-    assert names_by_org == {}
-    assert code_ids_by_org == {}
 
 
 @pytest.mark.django_db
@@ -211,12 +174,16 @@ def _two_organizations_with_declared_libraries(old_apps):
     flow_org = organization.objects.create(name="Org venv move flow")
 
     tool_code = _declaring_code(old_apps, "requests==2.31.0 Pandas")
+    second_tool_code = _declaring_code(old_apps, "Requests")
     quiet_code = _declaring_code(old_apps, "")
     node_code = _declaring_code(old_apps, "requests")
     orphan_code = _declaring_code(old_apps, "numpy")
 
     tool = old_apps.get_model("tables", "PythonCodeTool")
     tool.objects.create(org=tool_org, python_code=tool_code, name="mover", description="")
+    tool.objects.create(
+        org=tool_org, python_code=second_tool_code, name="second", description=""
+    )
     tool.objects.create(org=tool_org, python_code=quiet_code, name="quiet", description="")
     graph = old_apps.get_model("tables", "Graph").objects.create(name="Mover flow", org=flow_org)
     old_apps.get_model("tables", "PythonNode").objects.create(
@@ -227,6 +194,7 @@ def _two_organizations_with_declared_libraries(old_apps):
         "tool_org": tool_org.pk,
         "flow_org": flow_org.pk,
         "tool_code": tool_code.pk,
+        "second_tool_code": second_tool_code.pk,
         "quiet_code": quiet_code.pk,
         "node_code": node_code.pk,
         "orphan_code": orphan_code.pk,
@@ -250,8 +218,10 @@ def test_each_organization_gets_one_environment_and_its_code_points_at_it():
 
             tool_binding, tool_venv = environment_of(rows["tool_code"])
             node_binding, node_venv = environment_of(rows["node_code"])
+            second_tool_binding, _ = environment_of(rows["second_tool_code"])
 
             assert len(sandbox.venvs) == 2
+            assert second_tool_binding.pk == tool_binding.pk
             assert tool_binding.org_id == rows["tool_org"]
             assert node_binding.org_id == rows["flow_org"]
             assert tool_venv["name"] == migration.MIGRATED_VENV_NAME

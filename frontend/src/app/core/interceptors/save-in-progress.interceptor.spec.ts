@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 
 import { ToastService } from '../../services/notifications';
+import { errorEnvelope } from '../../shared/testing/error-envelope.testing';
 import { wasHandledByForbiddenInterceptor } from './forbidden-interceptor-handled.util';
 import { saveInProgressInterceptor } from './save-in-progress.interceptor';
 
@@ -36,7 +37,7 @@ describe('saveInProgressInterceptor', () => {
     }
 
     it('shows the server sentence once and marks the error as handled', async () => {
-        const errors = conflict({ status_code: 409, code: 'org_save_in_progress', message: SENTENCE });
+        const errors = conflict(errorEnvelope('org_save_in_progress', SENTENCE));
 
         expect(errors).toHaveLength(1);
         expect(wasHandledByForbiddenInterceptor(errors[0])).toBe(true);
@@ -44,7 +45,7 @@ describe('saveInProgressInterceptor', () => {
     });
 
     it('leaves any other 409 to its caller', async () => {
-        const errors = conflict({ code: 'graph_version_conflict', message: 'Graph has been modified.' });
+        const errors = conflict(errorEnvelope('graph_version_conflict', 'Graph has been modified.'));
 
         expect(errors).toHaveLength(1);
         expect(wasHandledByForbiddenInterceptor(errors[0])).toBe(false);

@@ -27,7 +27,7 @@ def org_b(db):
 
 def _version(org, name="v1"):
     graph = Graph.objects.create(name="g", metadata={"nodes": [], "edges": []}, org=org)
-    return GraphVersion.objects.create(graph=graph, name=name, snapshot={})
+    return GraphVersion.objects.create(graph=graph, org_id=graph.org_id, name=name, snapshot={})
 
 
 def _flow_editor():
@@ -84,7 +84,6 @@ def test_bulk_delete_soft_deletes_the_version_without_recording_a_deleter(
 
 @pytest.mark.django_db
 def test_another_orgs_version_is_not_found(org_a, org_b):
-    """The org is reached through the parent graph; GraphVersion has no org column."""
     foreign = _version(org_b)
 
     result = GraphVersionDeleteService(

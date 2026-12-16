@@ -1,7 +1,7 @@
 <div
     class="dialog-container"
     (appEnterSubmit)="save()"
-    [appEnterSubmitDisabled]="form.invalid"
+    [appEnterSubmitDisabled]="saveBlockedByVoice()"
 >
     <div class="header">
         <h2 class="dialog-title">Additional Settings</h2>
@@ -31,35 +31,27 @@
     </div>
 
     <div class="scrollable-content">
-        <app-general-tab
-            class="tab-content"
-            [class.visible-tab]="activeTab() === TabId.GENERAL"
-            [form]="form"
-            [combinedLLMs]="combinedLLMs()"
-            [loadingLLMs]="loadingLLMs()"
-        />
         <app-execution-tab
             class="tab-content"
             [class.visible-tab]="activeTab() === TabId.EXECUTION"
             [form]="form"
         />
-        <app-voice-tab
-            class="tab-content"
-            [class.visible-tab]="activeTab() === TabId.VOICE"
-            [form]="form"
-            [activeProvider]="activeProvider()"
-            [openaiConfigItems]="openaiConfigItems()"
-            [elevenLabsConfigItems]="elevenLabsConfigItems()"
-            [geminiConfigItems]="geminiConfigItems()"
-            [voicesMap]="voicesMap()"
-            (providerChange)="onProviderSelect($event)"
-        />
-        <app-advanced-tab
-            class="tab-content"
-            [class.visible-tab]="activeTab() === TabId.ADVANCED"
-            [form]="form"
-            cacheTooltip="Not available yet — response caching is not supported by the runtime."
-        />
+        @if (isRealtimeEnabled) {
+            <app-voice-tab
+                class="tab-content"
+                [class.visible-tab]="activeTab() === TabId.VOICE"
+                [form]="form"
+                [activeProvider]="activeProvider()"
+                [openaiConfigItems]="openaiConfigItems()"
+                [elevenLabsConfigItems]="elevenLabsConfigItems()"
+                [geminiConfigItems]="geminiConfigItems()"
+                [voicesMap]="voicesMap()"
+                [voicesError]="voicesError()"
+                [unofferedVoiceMessage]="unofferedVoiceMessage()"
+                [unofferedVoiceBlocksSave]="saveBlockedByVoice()"
+                (providerChange)="onProviderSelect($event)"
+            />
+        }
     </div>
 
     <div class="actions">
@@ -71,7 +63,7 @@
         </app-button>
         <app-button
             type="primary"
-            [disabled]="form.invalid"
+            [disabled]="form.invalid || saveBlockedByVoice()"
             (click)="save()"
         >
             Save changes

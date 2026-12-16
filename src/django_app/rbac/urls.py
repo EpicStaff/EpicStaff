@@ -1,3 +1,4 @@
+from ai_models.views.model_policy import OrganizationModelPolicyAdminViewSet
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
@@ -23,7 +24,10 @@ from rbac.views.auth import (
 )
 from rbac.views.memberships import MembershipAdminViewSet
 from rbac.views.organization_retention import OrganizationRetentionAdminViewSet
-from rbac.views.organizations import OrganizationAdminViewSet, OrganizationSelfServiceViewSet
+from rbac.views.organizations import (
+    OrganizationAdminViewSet,
+    OrganizationSelfServiceViewSet,
+)
 from rbac.views.permissions import (
     MyOrgsPermissionsView,
     MyPermissionsView,
@@ -36,6 +40,7 @@ from rbac.views.profile import (
     ProfileTourCompleteView,
     ProfileView,
 )
+from rbac.views.profile_preferences import ProfilePreferenceSectionView
 from rbac.views.role_entity_permissions import RoleEntityPermissionsViewSet
 from rbac.views.roles import RoleAdminViewSet
 from rbac.views.users import UserAdminViewSet
@@ -80,6 +85,11 @@ urlpatterns = [
         "api/profile/avatar/",
         ProfileAvatarView.as_view(),
         name="profile_avatar",
+    ),
+    path(
+        "api/profile/preferences/<str:section>/",
+        ProfilePreferenceSectionView.as_view(),
+        name="profile_preferences_section",
     ),
     path(
         "api/profile/tours/<str:tour_key>/complete/",
@@ -160,6 +170,16 @@ urlpatterns = [
         "api/admin/roles/<int:pk>/entity-permissions/files/",
         RoleEntityPermissionsViewSet.as_view({"get": "files"}),
         name="admin-role-file-entity-permissions",
+    ),
+    path(
+        "api/admin/organizations/<int:pk>/model-policy/",
+        OrganizationModelPolicyAdminViewSet.as_view({"get": "retrieve", "patch": "partial_update"}),
+        name="admin-organization-model-policy",
+    ),
+    path(
+        "api/admin/organizations/<int:pk>/model-policy/models/",
+        OrganizationModelPolicyAdminViewSet.as_view({"get": "selectable_models"}),
+        name="admin-organization-model-policy-models",
     ),
     path("api/admin/", include(admin_router.urls)),
 ]

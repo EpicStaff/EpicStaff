@@ -113,7 +113,7 @@ def rule_masks(kind, role):
 
 def refused_items(raised):
     """The items a refusal names and how many more it only counts."""
-    body = raised.value.extra_response_data
+    body = raised.value.context
     named = [(entity["name"], entity["action"]) for entity in body["denied_entities"]]
     return named, body["hidden_denied_count"]
 
@@ -324,7 +324,7 @@ def test_giving_an_action_everywhere_over_twenty_five_flows_beyond_the_saver_nam
             actor=acting_with(saver),
         )
 
-    body = raised.value.extra_response_data
+    body = raised.value.context
     assert len(body["denied_entities"]) == 20
     assert {entity["action"] for entity in body["denied_entities"]} == {"update"}
     assert (body["more_denied_count"], body["hidden_denied_count"]) == (5, 0)

@@ -2,6 +2,7 @@ import hashlib
 import json
 import uuid
 
+from ai_models.default_model_config import DefaultModelRole, UsesDefaultModelConfig
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import models
 from django.db.models import F
@@ -864,6 +865,9 @@ class ScheduleTriggerNode(
     max_runs = models.IntegerField(null=True, blank=True)
     current_runs = models.IntegerField(default=0)
     next_run_date_time = models.DateTimeField(null=True, blank=True)
+    # Set when a once-mode run was skipped because the scheduler was down at its
+    # start time; cleared when the schedule is reconfigured or reactivated.
+    missed_run_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         default_manager_name = "objects"
@@ -885,6 +889,7 @@ class ScheduleTriggerNode(
             "node_number",
             "current_runs",
             "next_run_date_time",
+            "missed_run_at",
         ]
         data = {
             f.name: str(getattr(self, f.attname))
@@ -902,7 +907,11 @@ class ClassificationDecisionTableNode(
     NumberedNode,
     NodeIdentityMixin,
     SoftDeleteFields,
+    UsesDefaultModelConfig,
 ):
+    default_model_config_field = "default_llm_config"
+    default_model_role = DefaultModelRole.CLASSIFICATION_DECISION_TABLE
+
     graph = models.ForeignKey(
         "Graph",
         on_delete=models.CASCADE,
@@ -977,6 +986,9 @@ class ClassificationDecisionTableNode(
         constraints = [
             soft_delete_consistency_constraint(),
             node_uuid_unique_constraint(),
+            UsesDefaultModelConfig.default_or_own_constraint(
+                "default_llm_config", "cdt_node_default_or_own_llm_config"
+            ),
         ]
 
 
@@ -1121,11 +1133,18 @@ class GraphNote(
         ]
 
 
-class GraphVersion(SoftDeleteMixin):
+class GraphVersion(LastEditTrackedModel, SoftDeleteMixin):
     graph = models.ForeignKey(
         "Graph",
         on_delete=models.CASCADE,
         related_name="versions",
+    )
+    # Always the flow's org; stored on the version so the recycle bin can scope it by
+    # its own org column, like every other bin resource.
+    org = models.ForeignKey(
+        "rbac.Organization",
+        on_delete=models.CASCADE,
+        related_name="+",
     )
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")

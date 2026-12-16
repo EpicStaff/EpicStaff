@@ -1,6 +1,10 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
-from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
+from tables.swagger_schemas.common_schemas import (
+    UNAUTHORIZED_401_RESPONSE,
+    error_example,
+    errors_example,
+)
 
 from rbac.serializers.auth import (
     FirstSetupRequestSerializer,
@@ -52,7 +56,7 @@ API_KEY_VALIDATE_GET = {
             examples=[
                 OpenApiExample(
                     "API key missing",
-                    value={"detail": "API key required"},
+                    value=error_example("permission_denied", "API key required", status_code=403),
                     response_only=True,
                 ),
             ],
@@ -89,45 +93,23 @@ FIRST_SETUP_POST = {
             examples=[
                 OpenApiExample(
                     "Missing fields",
-                    value={
-                        "status_code": 400,
-                        "code": "invalid",
-                        "message": "Validation failed",
-                        "errors": [
-                            {
-                                "field": "email",
-                                "value": None,
-                                "reason": "This field is required.",
-                            },
-                            {
-                                "field": "password",
-                                "value": "***",
-                                "reason": "This field is required.",
-                            },
-                        ],
-                    },
+                    value=errors_example(
+                        ("invalid", "This field is required.", "email"),
+                        ("invalid", "This field is required.", "password"),
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     "Invalid email / weak password",
-                    value={
-                        "status_code": 400,
-                        "code": "invalid",
-                        "message": "Validation failed",
-                        "errors": [
-                            {
-                                "field": "email",
-                                "value": "not-an-email",
-                                "reason": "Enter a valid email address.",
-                            },
-                            {
-                                "field": "password",
-                                "value": "***",
-                                "reason": "This password is too short. It must contain at least 8 characters.",
-                            },
-                        ],
-                    },
+                    value=errors_example(
+                        ("invalid", "Enter a valid email address.", "email"),
+                        (
+                            "invalid",
+                            "This password is too short. It must contain at least 8 characters.",
+                            "password",
+                        ),
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -149,11 +131,11 @@ FIRST_SETUP_POST = {
             examples=[
                 OpenApiExample(
                     "Setup already completed",
-                    value={
-                        "status_code": 409,
-                        "code": "setup_already_completed",
-                        "message": "Setup has already been completed",
-                    },
+                    value=error_example(
+                        "setup_already_completed",
+                        "Setup has already been completed",
+                        status_code=409,
+                    ),
                     response_only=True,
                     status_codes=["409"],
                 ),
@@ -181,11 +163,7 @@ TOKEN_INTROSPECT_POST = {
             examples=[
                 OpenApiExample(
                     "Missing token field",
-                    value={
-                        "status_code": 400,
-                        "code": "invalid",
-                        "message": "token: This field is required.",
-                    },
+                    value=error_example("required", "This field is required.", "token"),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -198,9 +176,9 @@ TOKEN_INTROSPECT_POST = {
             examples=[
                 OpenApiExample(
                     "System API key required",
-                    value={
-                        "detail": "System API key required",
-                    },
+                    value=error_example(
+                        "permission_denied", "System API key required", status_code=403
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),
@@ -233,23 +211,10 @@ LOGIN_POST = {
             examples=[
                 OpenApiExample(
                     "Missing fields",
-                    value={
-                        "status_code": 400,
-                        "code": "invalid",
-                        "message": "Validation failed",
-                        "errors": [
-                            {
-                                "field": "email",
-                                "value": None,
-                                "reason": "This field is required.",
-                            },
-                            {
-                                "field": "password",
-                                "value": "***",
-                                "reason": "This field is required.",
-                            },
-                        ],
-                    },
+                    value=errors_example(
+                        ("invalid", "This field is required.", "email"),
+                        ("invalid", "This field is required.", "password"),
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -287,11 +252,10 @@ LOGOUT_POST = {
             examples=[
                 OpenApiExample(
                     "Invalid or expired refresh token",
-                    value={
-                        "status_code": 400,
-                        "code": "invalid_or_expired_refresh",
-                        "message": "Refresh token is invalid, expired, or already revoked.",
-                    },
+                    value=error_example(
+                        "invalid_or_expired_refresh",
+                        "Refresh token is invalid, expired, or already revoked.",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -319,13 +283,17 @@ REFRESH_POST = {
             examples=[
                 OpenApiExample(
                     "No refresh token",
-                    value={"detail": "No refresh token."},
+                    value=error_example(
+                        "refresh_token_missing", "No refresh token.", status_code=401
+                    ),
                     response_only=True,
                     status_codes=["401"],
                 ),
                 OpenApiExample(
                     "Token expired",
-                    value={"detail": "Token is invalid or expired."},
+                    value=error_example(
+                        "refresh_token_rejected", "Token is invalid or expired.", status_code=401
+                    ),
                     response_only=True,
                     status_codes=["401"],
                 ),
@@ -352,23 +320,10 @@ RESET_USER_POST = {
             examples=[
                 OpenApiExample(
                     "Missing fields",
-                    value={
-                        "status_code": 400,
-                        "code": "invalid",
-                        "message": "Validation failed",
-                        "errors": [
-                            {
-                                "field": "email",
-                                "value": None,
-                                "reason": "This field is required.",
-                            },
-                            {
-                                "field": "password",
-                                "value": "***",
-                                "reason": "This field is required.",
-                            },
-                        ],
-                    },
+                    value=errors_example(
+                        ("invalid", "This field is required.", "email"),
+                        ("invalid", "This field is required.", "password"),
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -395,7 +350,11 @@ SSE_TICKET_POST = {
             examples=[
                 OpenApiExample(
                     "No user context",
-                    value={"detail": "This endpoint requires a user context."},
+                    value=error_example(
+                        "permission_denied",
+                        "This endpoint requires a user context.",
+                        status_code=403,
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),
@@ -416,29 +375,15 @@ SWAGGER_TOKEN_POST = {
         200: SwaggerTokenResponseSerializer,
         401: OpenApiResponse(
             response=OpenApiTypes.STR,
-            description="Invalid credentials — username/password combination is wrong.",
+            description="Invalid credentials — username or password is blank, or the pair matches no active account.",
             examples=[
                 OpenApiExample(
                     "Invalid credentials",
-                    value={"error": "Invalid credentials"},
+                    value=error_example(
+                        "invalid_credentials", "Invalid credentials", status_code=401
+                    ),
                     response_only=True,
                     status_codes=["401"],
-                ),
-            ],
-        ),
-        403: OpenApiResponse(
-            response=OpenApiTypes.STR,
-            description="Authentication failed.",
-            examples=[
-                OpenApiExample(
-                    "Authentication failed",
-                    value={
-                        "status_code": 403,
-                        "code": "authentication_failed",
-                        "message": "AuthenticationFailed: No active account found with the given credentials",
-                    },
-                    response_only=True,
-                    status_codes=["403"],
                 ),
             ],
         ),
@@ -479,7 +424,11 @@ WS_TICKET_POST = {
             examples=[
                 OpenApiExample(
                     "No user context",
-                    value={"detail": "This endpoint requires a user context."},
+                    value=error_example(
+                        "permission_denied",
+                        "This endpoint requires a user context.",
+                        status_code=403,
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),

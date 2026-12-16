@@ -3,6 +3,7 @@ import contextlib
 import sys
 
 import uvicorn
+from app.core.log_sanitizer import escape_control_characters
 from app.core.settings import settings
 from app.main import create_app
 from loguru import logger
@@ -15,6 +16,8 @@ def uvicorn_log_level(level: str) -> str:
 
 async def main():
     logger.remove()
+    # A patcher, not a sink filter, so every sink added later is covered too.
+    logger.configure(patcher=escape_control_characters)
     logger.add(sys.stderr, level=settings.LOG_LEVEL, diagnose=False)
 
     app = create_app()

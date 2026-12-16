@@ -24,9 +24,9 @@ missing one.
 
 | Permission | Endpoints |
 |---|---|
-| `READ` | list, tree, search, info, preview, usage, upload-limits; copy (on what is copied) |
+| `READ` | list, tree, search, info, preview, files, usage, upload-limits, recycle-bin, recycle-bin/{id}/contents; copy (on what is copied) |
 | `EXPORT` | download, download-zip |
-| `CREATE` | upload (replacing an existing file also needs `UPDATE` on it), mkdir — on the destination folder; also on the destination folder of move and copy |
+| `CREATE` | upload (replacing an existing file also needs `UPDATE` on it), mkdir — on the destination folder; also on the destination folder of move and copy; recycle-bin/restore |
 | `UPDATE` | rename, move (on the item) |
 | `DELETE` | delete |
 
@@ -34,6 +34,9 @@ Files are not attached to flows. Each machine of a flow node (a code node slot, 
 Extractor or Audio node) owns a file access list, and agents get files through their
 surfaces; both are saved with the node or surface. The files a flow's nodes may act on are
 listed by `GET /api/graphs/{id}/storage-access-summary/` (View on the flow).
+
+`recycle-bin/purge` deletes for good, so only a superadmin may call it, and only from a
+signed-in session: every API key gets `403`.
 
 A caller lacking the required permission gets `403`. Built-in role grants:
 Org Admin = C R U D E; Member = C R U E; Viewer = R.
@@ -291,6 +294,7 @@ Downloads a single file as a binary stream. Requires `files:export`; to view a f
 **Response:** `200 OK`
 - Content-Type: `application/octet-stream`
 - Header: `Content-Disposition: attachment; filename="<name>"`
+- Header: `Content-Length` (the body is streamed, never held whole by the server)
 - Body: Binary file stream
 
 **Error:** `400 Bad Request`
@@ -317,6 +321,7 @@ Returns a single file's content for in-app viewing. Requires `files:read`. Same 
 **Response:** `200 OK` (whole file) or `206 Partial Content` (with `Range`)
 - Content-Type: `application/octet-stream`
 - Header: `Content-Disposition: inline; filename="<name>"`
+- Header: `Content-Length` (the body is streamed)
 - Header: `Content-Range` (206 only)
 - Body: Binary file stream
 
@@ -457,7 +462,7 @@ folder name for an archive could be claimed in it (`storage_unavailable`).
 An aborted upload leaves no object and no row behind.
 
 ```json
-{"status_code": 400, "code": "invalid", "message": "'setup.exe' has a blocked executable extension"}
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "'setup.exe' has a blocked executable extension", "attr": null, "context": null}]}
 ```
 
 ---
@@ -475,14 +480,16 @@ Packages one or more files and/or folders into a ZIP archive and streams it. Fol
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `paths` | string[] | Yes | Paths to include in the ZIP |
+| `paths` | string[] | Yes | Paths to include in the ZIP (at most 1000) |
 
 **Response:** `200 OK`
 - Content-Type: `application/zip`
 - Header: `Content-Disposition: attachment; filename="download.zip"`
 - Body: Binary ZIP stream
 
-**Error:** `400 Bad Request`
+A file selected more than once (a repeated path, or inside another selected folder) is included once. The archive is built while streaming, so it is never held in memory whole.
+
+**Error:** `400 Bad Request` when `paths` is empty or has more than 1000 entries, a path does not exist, or the selection holds more files than `DJANGO_MAX_ARCHIVE_ENTRIES`.
 ```json
 {"paths": "..."}
 ```
@@ -507,7 +514,7 @@ Creates a new folder at the specified path, including any intermediate directori
 
 **Error:** `409 Conflict`
 ```json
-{"detail": "Path already exists: reports/2026"}
+{"type": "client_error", "errors": [{"code": "storage_path_exists", "detail": "Path already exists: reports/2026", "attr": null, "context": null}]}
 ```
 
 ---
@@ -598,12 +605,12 @@ Renames a file or folder in-place. Cannot rename to a blocked executable extensi
 
 **Error (destination exists):** `400 Bad Request`
 ```json
-{"to": "Destination already exists: ..."}
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "Destination already exists: ...", "attr": "to", "context": null}]}
 ```
 
 **Error (blocked extension):** `400 Bad Request`
 ```json
-{"detail": "..."}
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "...", "attr": null, "context": null}]}
 ```
 
 ---
@@ -721,7 +728,7 @@ Lists all files written to storage during a session's execution. This endpoint l
 
 ### Blocked Executable Extensions
 
-Uploading or renaming to any of these extensions is rejected.
+Uploading or renaming to any of these extensions is rejected. Trailing dots and spaces are ignored, so `tool.exe.` is rejected like `tool.exe`: Windows drops them when it saves the file.
 
 | Platform | Extensions |
 |----------|------------|
@@ -744,7 +751,7 @@ These archive formats are rejected on upload.
 
 These formats are accepted and automatically extracted into a subfolder named after the archive stem.
 
-`.zip`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`
+`.zip`, `.tar`, `.tgz`, `.taz`, `.tar.gz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.xz`, `.txz`
 
 ---
 

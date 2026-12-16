@@ -3,7 +3,6 @@ from django.db import IntegrityError, transaction
 from rest_framework.test import APIClient
 
 from ai_models.models import EmbeddingModel, LLMModel, Provider
-from tables.models.llm_models import RealtimeModel, RealtimeTranscriptionModel
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 
@@ -54,8 +53,6 @@ def client_admin_b(db, django_user_model, org_b, role_admin):
 _REGISTRIES = [
     ("llm-models", "llm_provider", LLMModel),
     ("embedding-models", "embedding_provider", EmbeddingModel),
-    ("realtime-models", "provider", RealtimeModel),
-    ("realtime-transcription-models", "provider", RealtimeTranscriptionModel),
 ]
 
 
@@ -94,6 +91,8 @@ def test_duplicate_name_within_one_org_is_a_400_not_a_500(
 
     second = client_admin_a.post(f"/api/{route}/", payload, format="json")
     assert second.status_code == 400, (route, second.status_code, second.data)
+    # The form shows the error under the field that holds the taken name.
+    assert [(error["attr"], error["code"]) for error in second.data["errors"]] == [("name", "unique")]
 
 
 @pytest.mark.django_db

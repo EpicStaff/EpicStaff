@@ -583,7 +583,7 @@ describe('FlowVersionPreviewComponent', () => {
         await respondWith(1, oldSnapshot);
 
         const element = fixture.nativeElement as HTMLElement;
-        expect(element.querySelector('.preview-state--error')).toBeNull();
+        expect(element.querySelector('.preview-state--warning')).toBeNull();
         expect(
             previewFlowService()
                 .nodes()

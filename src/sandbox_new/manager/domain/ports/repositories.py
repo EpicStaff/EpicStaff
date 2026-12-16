@@ -63,6 +63,14 @@ class AbstractVenvRepository(abc.ABC):
         pass
 
     @abc.abstractmethod
+    async def retrieve_for_update(self, id: int) -> Venv | None:
+        """Return the venv and lock its row until the unit of work ends.
+
+        Another write to the row waits until then, so what the caller decides from the
+        venv still holds when it saves it.
+        """
+
+    @abc.abstractmethod
     async def remove(self, obj: Venv):
         pass
 

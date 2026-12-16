@@ -12,7 +12,7 @@ from tables.serializers.serializers import (
 )
 from tables.serializers.storage_serializers import SessionOutputFileSerializer
 from tables.serializers.utils.bulk_ids import BULK_DELETE_MAX_IDS
-from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
+from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE, error_example
 
 RUN_SESSION_POST = {
     "summary": "Start a new session",
@@ -59,19 +59,21 @@ RUN_SESSION_POST = {
             examples=[
                 OpenApiExample(
                     "File size exceeded",
-                    value={"files": ["Total files size exceeds 10.00 MB (got 15.32 MB)"]},
+                    value=error_example(
+                        "invalid", "Total files size exceeds 10.00 MB (got 15.32 MB)", "files"
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     "Validation error",
-                    value={"graph_id": ["A valid integer is required."]},
+                    value=error_example("invalid", "A valid integer is required.", "graph_id"),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
-                    "Internal error",
-                    value={"error": "Connection refused"},
+                    "Flow cannot start",
+                    value=error_example("error", "No node connected to start node"),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -84,11 +86,11 @@ RUN_SESSION_POST = {
             examples=[
                 OpenApiExample(
                     "Permission denied",
-                    value={
-                        "status_code": 403,
-                        "code": "permission_denied",
-                        "message": "You do not have permission to perform this action.",
-                    },
+                    value=error_example(
+                        "permission_denied",
+                        "You do not have permission to perform this action.",
+                        status_code=403,
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),
@@ -103,11 +105,9 @@ RUN_SESSION_POST = {
             examples=[
                 OpenApiExample(
                     "Graph not found",
-                    value={
-                        "status_code": 404,
-                        "code": "graph_not_found",
-                        "message": "Provided graph does not exist",
-                    },
+                    value=error_example(
+                        "graph_not_found", "Provided graph does not exist", status_code=404
+                    ),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -177,22 +177,19 @@ RUN_SESSION_TEST_POST = {
             examples=[
                 OpenApiExample(
                     "Payload is not an object",
-                    value={
-                        "status_code": 400,
-                        "code": "invalid",
-                        "message": "payload: Test payload must be a JSON object.",
-                    },
+                    value=error_example(
+                        "invalid", "Test payload must be a JSON object.", "payload"
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     "Payload does not fit the Telegram node",
-                    value={
-                        "status_code": 400,
-                        "code": "test_run_payload_invalid",
-                        "message": "payload: 'message.photo': field not selected on this node",
-                        "errors": ["'message.photo': field not selected on this node"],
-                    },
+                    value=error_example(
+                        "test_run_payload_invalid",
+                        "'message.photo': field not selected on this node",
+                        "payload",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -205,11 +202,11 @@ RUN_SESSION_TEST_POST = {
             examples=[
                 OpenApiExample(
                     "Permission denied",
-                    value={
-                        "status_code": 403,
-                        "code": "permission_denied",
-                        "message": "You do not have permission to perform this action.",
-                    },
+                    value=error_example(
+                        "permission_denied",
+                        "You do not have permission to perform this action.",
+                        status_code=403,
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),
@@ -224,11 +221,7 @@ RUN_SESSION_TEST_POST = {
             examples=[
                 OpenApiExample(
                     "Node not found",
-                    value={
-                        "status_code": 404,
-                        "code": "not_found",
-                        "message": "Not found.",
-                    },
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -482,7 +475,7 @@ SESSION_RETRIEVE_GET = {
             examples=[
                 OpenApiExample(
                     "Not found",
-                    value={"detail": "No Session matches the given query."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -503,7 +496,7 @@ SESSION_DESTROY_DELETE = {
             examples=[
                 OpenApiExample(
                     "Not found",
-                    value={"detail": "No Session matches the given query."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -576,13 +569,17 @@ SESSION_BULK_DELETE_POST = {
             examples=[
                 OpenApiExample(
                     "Invalid ids",
-                    value={"detail": "ids must be a list of positive integers."},
+                    value=error_example(
+                        "invalid_item", "Must be a list of positive integers.", "ids"
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     "Too many ids",
-                    value={"detail": f"ids must have at most {BULK_DELETE_MAX_IDS} items."},
+                    value=error_example(
+                        "max_length", f"Must have at most {BULK_DELETE_MAX_IDS} items.", "ids"
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -594,9 +591,36 @@ SESSION_BULK_DELETE_POST = {
             description=(
                 "The caller lacks `delete` on the `flows` resource type in the active org, or can view "
                 "the flow of a requested session but lacks `delete` on it. In the second case nothing is "
-                "deleted; the body names such flows in `denied_entities` (at most 20) and counts "
-                "the rest in `more_denied_count`."
+                "deleted; the error's `context` names such flows in `denied_entities` (at most "
+                "20) and counts the rest in `more_denied_count`."
             ),
+            examples=[
+                OpenApiExample(
+                    "Delete refused on a flow",
+                    value=error_example(
+                        "entity_permission_denied",
+                        (
+                            'You can\'t delete the flow "Support bot": your role does not '
+                            "have Delete on it."
+                        ),
+                        context={
+                            "denied_entities": [
+                                {
+                                    "entity_type": "flow",
+                                    "id": 7,
+                                    "name": "Support bot",
+                                    "action": "delete",
+                                }
+                            ],
+                            "hidden_denied_count": 0,
+                            "more_denied_count": 0,
+                        },
+                        status_code=403,
+                    ),
+                    response_only=True,
+                    status_codes=["403"],
+                ),
+            ],
         ),
     },
 }
@@ -616,7 +640,29 @@ SESSION_WARNINGS_GET = {
         "RAG whose index is outdated. Keys: `node_id`, `node_name`, `node_type`, `flow_id`, "
         "`flow_name` (the flow the node is in), `collection_id`, `collection_name`, "
         "`rag_type` (`naive` or `graph`), `rag_id`, `outdated_reasons` (reason code to "
-        "detail).\n\n"
+        "detail).\n"
+        "- `knowledge_rag_not_searched`: a node of the flow or of one of its subflows has a "
+        "knowledge collection it does not search in this run, because no RAG of the "
+        "collection of a searched type has an index to search. A naive RAG has one once any "
+        "of its documents is embedded, whatever its status; a graph RAG once a build of it "
+        "has finished. So a RAG is not searched while it has no index at all (never indexed, "
+        "or its first indexing is running, failed or was cancelled before it indexed "
+        "anything); a graph RAG that has an index is also not searched while it is being "
+        "indexed again, or once all its indexed documents were removed. A RAG that has an "
+        "index and whose indexing failed, was cancelled or (naive only) is running is "
+        "searched, with `knowledge_rag_searched_with_previous_index`. Keys: `node_id`, "
+        "`node_name`, `node_type`, `flow_id`, `flow_name`, `collection_id`, "
+        "`collection_name`, `rag_type`, `rag_id` and "
+        "`rag_status` (the status of the RAG the run skips).\n"
+        "- `knowledge_rag_searched_with_previous_index`: a node of the flow or of one of its "
+        "subflows searches a RAG whose last indexing did not finish (`rag_status` is "
+        "`failed`, `cancelled` or `processing`), so it is searched in the index it has so "
+        "far: the one an earlier indexing built or, for a naive RAG, the documents already "
+        "embedded, even by the unfinished indexing itself. Results may be incomplete or out "
+        "of date. Same keys as "
+        "`knowledge_rag_not_searched`.\n"
+        "A RAG gets at most one of `knowledge_rag_outdated`, `knowledge_rag_not_searched` and "
+        "`knowledge_rag_searched_with_previous_index` per node.\n\n"
         "`collection_name` and `flow_name` are null when the name could not be looked up. "
         "An entry may also be a plain string: a warning about the run's variables, as "
         "earlier versions recorded them. Show a string as it is."
@@ -664,6 +710,45 @@ SESSION_WARNINGS_GET = {
                                     "that searches use the current documents."
                                 ),
                             },
+                            {
+                                "type": "knowledge_rag_not_searched",
+                                "node_id": 12,
+                                "node_name": "Answer question",
+                                "node_type": "TaskNode",
+                                "flow_id": 8,
+                                "flow_name": "Support flow",
+                                "collection_id": 5,
+                                "collection_name": "Release notes",
+                                "rag_type": "naive",
+                                "rag_id": 11,
+                                "rag_status": "failed",
+                                "reason": (
+                                    "The Naive RAG of knowledge collection 'Release notes', "
+                                    "used by 'Answer question', is not searched in this run: "
+                                    "its indexing failed. Index it again so that the run "
+                                    "can search it."
+                                ),
+                            },
+                            {
+                                "type": "knowledge_rag_searched_with_previous_index",
+                                "node_id": 14,
+                                "node_name": "Summarize",
+                                "node_type": "AgentNode",
+                                "flow_id": 8,
+                                "flow_name": "Support flow",
+                                "collection_id": 6,
+                                "collection_name": "Product guide",
+                                "rag_type": "naive",
+                                "rag_id": 12,
+                                "rag_status": "cancelled",
+                                "reason": (
+                                    "The Naive RAG of knowledge collection 'Product guide', "
+                                    "used by 'Summarize', is searched in the index it has so "
+                                    "far, as its last indexing was cancelled. Results may "
+                                    "be incomplete or out of date. Index it again so that "
+                                    "searches use the current documents."
+                                ),
+                            },
                         ]
                     },
                     response_only=True,
@@ -695,7 +780,7 @@ SESSION_WARNINGS_GET = {
             examples=[
                 OpenApiExample(
                     "Not found",
-                    value={"detail": "No Session matches the given query."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -729,11 +814,11 @@ STOP_SESSION_POST = {
             examples=[
                 OpenApiExample(
                     "Permission denied",
-                    value={
-                        "status_code": 403,
-                        "code": "permission_denied",
-                        "message": "You do not have permission to perform this action.",
-                    },
+                    value=error_example(
+                        "permission_denied",
+                        "You do not have permission to perform this action.",
+                        status_code=403,
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),
@@ -748,11 +833,7 @@ STOP_SESSION_POST = {
             examples=[
                 OpenApiExample(
                     "Session not found",
-                    value={
-                        "status_code": 404,
-                        "code": "session_not_found",
-                        "message": "Session not found.",
-                    },
+                    value=error_example("session_not_found", "Session not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -787,11 +868,7 @@ GET_UPDATES_GET = {
             examples=[
                 OpenApiExample(
                     "Session not found",
-                    value={
-                        "status_code": 404,
-                        "code": "session_not_found",
-                        "message": "Session not found.",
-                    },
+                    value=error_example("session_not_found", "Session not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -815,7 +892,7 @@ SESSION_OUTPUT_FILES_GET = {
             examples=[
                 OpenApiExample(
                     "Not found",
-                    value={"detail": "No Session matches the given query."},
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),

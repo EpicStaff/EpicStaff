@@ -11,6 +11,7 @@ import { CurrentUserRefreshService } from '../../../services/auth/current-user-r
 import { ConfigService } from '../../../services/config';
 import { ToastService } from '../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../services/recycle-bin';
+import { entityRefusalEnvelope } from '../../../shared/testing/error-envelope.testing';
 import { StorageItem, StorageRenameResponse, StorageTransferResponse } from '../models/storage.models';
 import { StorageApiService } from './storage-api.service';
 import { StorageTreeFacade } from './storage-tree-facade.service';
@@ -438,12 +439,10 @@ describe('StorageTreeFacade rename', () => {
 
 describe('StorageTreeFacade refused by a per-item rule', () => {
     const storageUrl = '/api/storage/';
-    const refusal = {
-        code: 'entity_permission_denied',
-        message: `You can't delete the file "report.txt": your role does not have Delete on it.`,
+    const refusalSentence = `You can't delete the file "report.txt": your role does not have Delete on it.`;
+    const refusal = entityRefusalEnvelope(refusalSentence, {
         denied_entities: [{ entity_type: 'file', id: 7, name: 'report.txt', action: 'delete' }],
-        hidden_denied_count: 0,
-    };
+    });
     let facade: StorageTreeFacade;
     let http: HttpTestingController;
     let toastError: ReturnType<typeof vi.fn>;
@@ -479,6 +478,6 @@ describe('StorageTreeFacade refused by a per-item rule', () => {
         http.expectOne(`${storageUrl}usage/`).flush({ flows: unused, surfaces: unused, agents: unused });
         http.expectOne(`${storageUrl}delete/`).flush(refusal, { status: 403, statusText: 'Forbidden' });
 
-        expect(toastError.mock.calls).toEqual([[refusal.message]]);
+        expect(toastError.mock.calls).toEqual([[refusalSentence]]);
     });
 });

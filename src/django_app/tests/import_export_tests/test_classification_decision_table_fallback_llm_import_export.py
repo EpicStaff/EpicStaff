@@ -48,29 +48,17 @@ def imported_node(id_mapper) -> ClassificationDecisionTableNode:
 
 
 @pytest.mark.django_db
-def test_flow_export_carries_the_fallback_config(source_flow, export_service):
-    graph, node, fallback = source_flow
-
-    data = export_service.export_entities(
-        EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-    ).data
-
-    assert FALLBACK_NAME in [config["custom_name"] for config in data[EntityType.LLM_CONFIG]]
-    [exported_node] = data[EntityType.GRAPH][0]["nodes"]
-    assert exported_node["fallback_llm_config"] == fallback.id
-
-
-@pytest.mark.django_db
-def test_flow_import_into_the_same_org_points_at_the_mapped_config(
+def test_flow_round_trip_carries_the_fallback_config_and_points_at_the_mapped_one(
     source_flow, export_service, import_service, default_org
 ):
     graph, _, fallback = source_flow
+
     data = export_service.export_entities(
         EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
     ).data
-
     id_mapper, _ = import_service.import_data(data, EntityType.GRAPH, org_id=default_org.id)
 
+    assert FALLBACK_NAME in [config["custom_name"] for config in data[EntityType.LLM_CONFIG]]
     node = imported_node(id_mapper)
     assert node.fallback_llm_config_id == id_mapper.get_or_none(EntityType.LLM_CONFIG, fallback.id)
     assert node.fallback_llm_config.org_id == default_org.id

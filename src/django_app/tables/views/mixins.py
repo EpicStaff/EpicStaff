@@ -7,7 +7,7 @@ from rbac.authorship import resolve_author
 from rbac.models import ApiKey
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from src.shared.models import UserAction
@@ -85,16 +85,15 @@ class CopyActionMixin:
                     instance, name=name, user=request.user, **extra
                 )
                 record_copy(instance, result.instance)
-        except IntegrityError:
+        except IntegrityError as error:
             logger.warning(
                 "Copy of %s#%s raced on a unique constraint; client should retry.",
                 self.copy_service_class.__name__,
                 pk,
             )
-            return Response(
-                {"message": "A copy with that name was just created; please retry."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            raise ValidationError(
+                "A copy with that name was just created; please retry.", code="copy_name_taken"
+            ) from error
         return Response(
             {
                 **self.copy_serializer_class(
@@ -170,8 +169,8 @@ class BulkDeleteActionMixin:
     OpenAPI schema is attached on each concrete ViewSet with
     `@extend_schema_view`, not here.
 
-    Must come **before** `RecycleBinActionsMixin` in a viewset's bases:
-    `RecycleBinActionsMixin.perform_destroy` does not call `super()`, so the
+    Must come **before** `RecycleBinActionsMixin` (or `RecycleBinDestroyMixin`) in a
+    viewset's bases: their `perform_destroy` does not call `super()`, so the
     other order silently drops the `in_use_restricted` guard on single DELETE.
 
     Single `DELETE` runs the same usage rule as bulk, so a caller cannot bypass a
@@ -257,8 +256,7 @@ class _ItemBulkDeleteToRecycleBinMixin:
 
     def _bulk_delete_to_recycle_bin(self, request) -> Response:
         body = BulkIdsSerializer(data=request.data)
-        if not body.is_valid():
-            return Response({"detail": body.error_message}, status=status.HTTP_400_BAD_REQUEST)
+        body.is_valid(raise_exception=True)
         ids = body.validated_data["ids"]
         # Each binned item records itself; a request that binned none records nothing.
         mark_request_handled()
@@ -294,14 +292,11 @@ class ToolUsageActionsMixin:
             if not isinstance(ids, list) or not all(
                 isinstance(i, int) and not isinstance(i, bool) for i in ids
             ):
-                return Response(
-                    {"detail": "ids must be a list of integers."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+                raise ValidationError({"ids": ["Must be a list of integers."]}, code="invalid")
             if len(ids) > self.MAX_USAGE_IDS:
-                return Response(
-                    {"detail": (f"maximum {self.MAX_USAGE_IDS} allowed, got {len(ids)}")},
-                    status=status.HTTP_400_BAD_REQUEST,
+                raise ValidationError(
+                    {"ids": [f"Must have at most {self.MAX_USAGE_IDS} items, got {len(ids)}."]},
+                    code="max_length",
                 )
             ids = set(ids)
 
@@ -313,15 +308,17 @@ class ToolUsageActionsMixin:
         )
 
         if not ids and len(rows) > self.MAX_USAGE_IDS:
-            return Response(
+            raise ValidationError(
                 {
-                    "detail": (
-                        f"more than {self.MAX_USAGE_IDS} tools visible to this "
-                        "org; pass explicit `ids` (<= the max) to scope the "
-                        "request instead of omitting it."
-                    )
+                    "ids": [
+                        (
+                            f"More than {self.MAX_USAGE_IDS} tools are visible to this "
+                            "org; pass explicit `ids` (<= the max) to scope the "
+                            "request instead of omitting it."
+                        )
+                    ]
                 },
-                status=status.HTTP_400_BAD_REQUEST,
+                code="required",
             )
 
         serializer = ToolUsageSerializer(rows, many=True)

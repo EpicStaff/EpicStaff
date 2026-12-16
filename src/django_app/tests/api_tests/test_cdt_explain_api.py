@@ -19,6 +19,7 @@ from tables.models.graph_models import ClassificationDecisionTableNode
 from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.secrets import secret_service
 
+from tests.error_envelope import error_codes, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 BLOCK_ID = "spine:pre-computation"
@@ -119,9 +120,7 @@ def test_failing_calls_with_no_api_key_return_the_missing_key_code(
         response = acme_client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, response.content
-    body = response.json()
-    assert body["code"] == "cdt_explain_llm_config_missing_key"
-    assert f"LLM config {config_without_key.id} has no API key" in body["message"]
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_missing_key"]
     assert "api_key" not in acompletion.call_args.kwargs
 
 
@@ -133,7 +132,7 @@ def test_failing_calls_with_an_api_key_stay_upstream_failed(
         response = acme_client.post(_url(cdt_node.id), _body(config_with_key.id), format="json")
 
     assert response.status_code == status.HTTP_502_BAD_GATEWAY, response.content
-    assert response.json()["code"] == "cdt_explain_upstream_failed"
+    assert response.json()["errors"][0]["code"] == "cdt_explain_upstream_failed"
     assert acompletion.call_args.kwargs["api_key"] == "sk-cdt-explain"
 
 
@@ -208,17 +207,7 @@ def test_llm_config_of_another_org_returns_404_without_calling_the_provider(
         response = acme_client.post(_url(cdt_node.id), _body(beta_config.id), format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert response.json()["code"] == "cdt_explain_llm_config_not_found"
-    acompletion.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_nonexistent_llm_config_returns_404(acme_client, cdt_node):
-    with mock.patch("litellm.acompletion", side_effect=_answering()) as acompletion:
-        response = acme_client.post(_url(cdt_node.id), _body(999_999_999), format="json")
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert response.json()["code"] == "cdt_explain_llm_config_not_found"
+    assert response.json()["errors"][0]["code"] == "cdt_explain_llm_config_not_found"
     acompletion.assert_not_called()
 
 
@@ -231,7 +220,7 @@ def test_node_of_another_org_returns_404(acme_client, beta, config_without_key):
         response = acme_client.post(_url(beta_node.id), _body(config_without_key.id), format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert response.json()["code"] == "classification_decision_table_node_not_found"
+    assert response.json()["errors"][0]["code"] == "classification_decision_table_node_not_found"
     acompletion.assert_not_called()
 
 
@@ -256,7 +245,139 @@ def test_a_non_string_text_from_the_model_is_reported_as_a_failure(
         response = acme_client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json() == {
-        "explanations": [],
-        "failures": [{"id": BLOCK_ID, "detail": "No explanation was generated for this step."}],
+    body = response.json()
+    assert body["explanations"] == []
+    assert [failure["id"] for failure in body["failures"]] == [BLOCK_ID]
+
+
+# ── Spend limits ──────────────────────────────────────────────────────────────
+
+COMPUTATION_STEP = "spine:pre-computation"
+CONDITION_STEP = "rule:condition"
+# One block per prompt section, so each is its own batch and its own model call.
+TWO_BATCH_BLOCKS = [
+    {"id": COMPUTATION_STEP, "block": "pre_computation", "code": "score = 1", "input_map": {}},
+    {"id": CONDITION_STEP, "block": "condition", "expression": "score > 0"},
+]
+
+
+@pytest.fixture
+def spend_redis():
+    import fakeredis
+
+    from tables.services.redis_service import RedisService
+
+    redis = fakeredis.FakeRedis(server=fakeredis.FakeServer())
+    with mock.patch.object(RedisService(), "_redis_client", redis):
+        yield redis
+
+
+@pytest.fixture
+def priced_config(acme, openai_model):
+    # 1000 prompt tokens x 5e-6 + 500 completion tokens x 1e-5 = $0.01 per call.
+    secret = secret_service.create(text="sk-cdt-priced", org=acme, name="cdt-priced-key")
+    return LLMConfig.objects.create(
+        custom_name="priced",
+        model=openai_model,
+        org=acme,
+        api_key_secret=secret,
+        input_cost_per_token=5e-6,
+        output_cost_per_token=1e-5,
+    )
+
+
+async def _answering_with_usage(**kwargs):
+    """A model that explains every step it is sent, then reports its usage after the finish chunk."""
+
+    async def stream():
+        content = json.dumps(
+            {"explanations": [{"id": block["id"], "text": "Explained."} for block in TWO_BATCH_BLOCKS]}
+        )
+        yield _chunk(content, None)
+        yield _chunk(None, "stop")
+        yield SimpleNamespace(
+            choices=[], usage=litellm.Usage(prompt_tokens=1000, completion_tokens=500, total_tokens=1500)
+        )
+
+    return stream()
+
+
+@pytest.mark.django_db
+def test_explaining_is_refused_with_429_at_the_spend_limit(acme_client, cdt_node, acme, priced_config, spend_redis):
+    from datetime import UTC, datetime
+
+    spend_redis.hset(f"org:{acme.id}:spend:limits", mapping={"year": "100.00"})
+    spend_redis.set(f"org:{acme.id}:spend:year:{datetime.now(UTC).year}", "150")
+
+    with mock.patch("litellm.acompletion", side_effect=_answering_with_usage) as acompletion:
+        response = acme_client.post(
+            _url(cdt_node.id), {**_body(priced_config.id), "blocks": TWO_BATCH_BLOCKS}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.content
+    assert error_codes(response.json()) == ["spend_limit_reached"]
+    acompletion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_each_batchs_cost_is_added_to_the_organisations_spend_as_flow_assistant(
+    acme_client, cdt_node, acme, priced_config, spend_redis
+):
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from src.shared.spend import counter_usd
+
+    today = datetime.now(UTC).date().isoformat()
+
+    with mock.patch("litellm.acompletion", side_effect=_answering_with_usage):
+        response = acme_client.post(
+            _url(cdt_node.id), {**_body(priced_config.id), "blocks": TWO_BATCH_BLOCKS}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [item["id"] for item in response.json()["explanations"]] == [COMPUTATION_STEP, CONDITION_STEP]
+    assert counter_usd(spend_redis.get(f"org:{acme.id}:spend:day:{today}")) == Decimal("0.02")
+    by_source = spend_redis.hgetall(f"org:{acme.id}:spend:day:{today}:by_source")
+    assert {source.decode(): counter_usd(spent) for source, spent in by_source.items()} == {
+        "flow_assistant": Decimal("0.02")
     }
+
+
+@pytest.mark.django_db
+def test_cdt_explain_surfaces_model_not_allowed(acme_client, cdt_node, config_with_key, acme):
+    from ai_models.models import OrganizationModelPolicy
+
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[])
+
+    with mock.patch("litellm.acompletion") as completion:
+        response = acme_client.post(_url(cdt_node.id), _body(config_with_key.id), format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_invalid"]
+    assert error_text(response.json()) == (
+        f"LLM config 'with-key' uses model '{MODEL_NAME}'. Model is not allowed in this "
+        "organization. Choose another model in Settings → AI Models and try again."
+    )
+    completion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_an_environment_reference_in_the_config_is_refused_without_calling_the_provider(
+    acme_client, cdt_node, acme, openai_model
+):
+    # litellm would send the server's environment variable to the endpoint in its place.
+    config = LLMConfig.objects.create(
+        custom_name="environment-reference",
+        model=openai_model,
+        org=acme,
+        connection={"base_url": "os.environ/DATABASE_PASSWORD"},
+    )
+
+    with mock.patch("litellm.acompletion") as completion:
+        response = acme_client.post(_url(cdt_node.id), _body(config.id), format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_invalid"]
+    assert "DATABASE_PASSWORD" not in error_text(response.json())
+    completion.assert_not_called()

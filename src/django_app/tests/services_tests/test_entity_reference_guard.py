@@ -60,7 +60,7 @@ def test_new_references_are_refused_all_together_naming_every_item(guard, items)
             }
         )
 
-    assert refusal.value.extra_response_data["denied_entities"] == [
+    assert refusal.value.context["denied_entities"] == [
         {"entity_type": "flow", "id": items.view_only_flow.id, "name": "Order status", "action": "use"},
         # Out of the caller's sight: named, as a reference to it shows its name, without its id.
         {"entity_type": "flow", "id": None, "name": "Payroll", "action": "read"},
@@ -104,7 +104,7 @@ def test_an_importer_writes_only_where_its_references_are_checked_before_commit(
             Graph.objects.create(name="Imported flow", org=acme)
             id_mapper._note_references(flow_reference)
 
-    assert refusal.value.extra_response_data["denied_entities"] == [
+    assert refusal.value.context["denied_entities"] == [
         {"entity_type": "flow", "id": items.view_only_flow.id, "name": "Order status", "action": "use"}
     ]
     assert not Graph.objects.filter(name="Imported flow").exists()

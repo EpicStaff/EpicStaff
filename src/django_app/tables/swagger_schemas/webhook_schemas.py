@@ -4,13 +4,13 @@ from tables.serializers.model_serializers import (
     TelegramWebhookInfoSerializer,
     WebhookTriggerFlowsSerializer,
 )
-from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
+from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE, error_example
 
 _TRIGGER_NODE_USE_PERMISSION_DESCRIPTION = (
     "Requires Run (USE) on the node's flow besides Edit on it: a trigger node starts "
     "flow runs by itself. Without it the response is 403 "
-    "`trigger_nodes_require_use_permission`, naming the flow in `denied_entities`, and "
-    "nothing is written."
+    "`trigger_nodes_require_use_permission`, its `context` naming the flow in "
+    "`denied_entities`, and nothing is written."
 )
 
 WEBHOOK_TRIGGER_NODE_CREATE = {
@@ -108,8 +108,8 @@ _ATTACHED_TRIGGER_USE_DESCRIPTION = (
     "also requires Run (USE) on every flow holding such a node, since its auth, path "
     "or switch decides whether those nodes receive deliveries; without it the "
     "response is 403 `trigger_nodes_require_use_permission` and nothing is written. "
-    "`denied_entities` names the flows the caller can view, `hidden_denied_count` "
-    "counts the others. A trigger with no attached nodes needs only the webhooks "
+    "The error's `context` names the flows the caller can view in `denied_entities` "
+    "and counts the others in `hidden_denied_count`. A trigger with no attached nodes needs only the webhooks "
     "permission."
 )
 
@@ -201,14 +201,12 @@ _TELEGRAM_BOT_KEY_REJECTED_422 = OpenApiResponse(
     examples=[
         OpenApiExample(
             "Bot key rejected",
-            value={
-                "status_code": 422,
-                "code": "telegram_bot_key_rejected",
-                "message": (
-                    "Telegram rejected this bot key. Check the secret selected as the bot "
-                    "key on this node."
-                ),
-            },
+            value=error_example(
+                "telegram_bot_key_rejected",
+                "Telegram rejected this bot key. Check the secret selected as the bot "
+                "key on this node.",
+                status_code=422,
+            ),
             response_only=True,
             status_codes=["422"],
         ),
@@ -250,11 +248,10 @@ TELEGRAM_TRIGGER_NODE_WEBHOOK_INFO_GET = {
             examples=[
                 OpenApiExample(
                     "No bot key",
-                    value={
-                        "status_code": 400,
-                        "code": "telegram_bot_key_not_configured",
-                        "message": "This Telegram trigger node has no bot key configured.",
-                    },
+                    value=error_example(
+                        "telegram_bot_key_not_configured",
+                        "This Telegram trigger node has no bot key configured.",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -275,11 +272,11 @@ TELEGRAM_TRIGGER_NODE_WEBHOOK_INFO_GET = {
             examples=[
                 OpenApiExample(
                     "Telegram unavailable",
-                    value={
-                        "status_code": 502,
-                        "code": "telegram_webhook_info_unavailable",
-                        "message": "Could not fetch webhook info from Telegram.",
-                    },
+                    value=error_example(
+                        "telegram_webhook_info_unavailable",
+                        "Could not fetch webhook info from Telegram.",
+                        status_code=502,
+                    ),
                     response_only=True,
                     status_codes=["502"],
                 ),
@@ -308,11 +305,10 @@ TELEGRAM_TRIGGER_NODE_REGISTER_WEBHOOK_POST = {
             examples=[
                 OpenApiExample(
                     "No bot key",
-                    value={
-                        "status_code": 400,
-                        "code": "telegram_bot_key_not_configured",
-                        "message": "This Telegram trigger node has no bot key configured.",
-                    },
+                    value=error_example(
+                        "telegram_bot_key_not_configured",
+                        "This Telegram trigger node has no bot key configured.",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -334,20 +330,20 @@ TELEGRAM_TRIGGER_NODE_REGISTER_WEBHOOK_POST = {
             examples=[
                 OpenApiExample(
                     "No Telegram secret on the trigger",
-                    value={
-                        "status_code": 409,
-                        "code": "telegram_registration_blocked",
-                        "message": (
-                            "This node's configuration does not allow registering its webhook."
-                        ),
-                        "registration_blocker": {
-                            "code": "no_telegram_secret",
-                            "message": (
-                                "No Telegram secret configured for this webhook trigger. Set "
-                                "one via the trigger's `auth_secret_id` before registering."
-                            ),
+                    value=error_example(
+                        "telegram_registration_blocked",
+                        "This node's configuration does not allow registering its webhook.",
+                        context={
+                            "registration_blocker": {
+                                "code": "no_telegram_secret",
+                                "message": (
+                                    "No Telegram secret configured for this webhook trigger. Set "
+                                    "one via the trigger's `auth_secret_id` before registering."
+                                ),
+                            }
                         },
-                    },
+                        status_code=409,
+                    ),
                     response_only=True,
                     status_codes=["409"],
                 ),
@@ -367,14 +363,12 @@ TELEGRAM_TRIGGER_NODE_REGISTER_WEBHOOK_POST = {
             examples=[
                 OpenApiExample(
                     "Registration failed",
-                    value={
-                        "status_code": 502,
-                        "code": "telegram_registration_failed",
-                        "message": (
-                            "Telegram could not register the webhook. Check the panel "
-                            "status and try again."
-                        ),
-                    },
+                    value=error_example(
+                        "telegram_registration_failed",
+                        "Telegram could not register the webhook. Check the panel "
+                        "status and try again.",
+                        status_code=502,
+                    ),
                     response_only=True,
                     status_codes=["502"],
                 ),

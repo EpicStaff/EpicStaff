@@ -23,7 +23,7 @@ import {
 } from '@shared/components';
 import { DragScrollDirective } from '@shared/directives';
 import { BulkDeleteService, LABELS_STORE } from '@shared/services';
-import { extractHttpErrorMessage, showCopyWarnings } from '@shared/utils';
+import { httpFailureReason, isSpendLimitRefusal, showCopyWarnings } from '@shared/utils';
 import { filter, switchMap } from 'rxjs/operators';
 
 import { ToastService } from '../../../../../../services/notifications';
@@ -323,10 +323,15 @@ export class MyFlowsComponent implements AfterViewChecked {
                     console.error('Invalid response from run graph API:', response);
                 }
             },
-            error: (err) => {
+            error: (err: HttpErrorResponse) => {
                 console.error(`Error running flow ${flow.id}`, err);
                 this.toastService.error(
-                    `Error running flow "${flow.name}": ${extractHttpErrorMessage(err, 'Failed to run flow')}`
+                    `Couldn't run "${flow.name}". ${httpFailureReason(err)}`,
+                    undefined,
+                    undefined,
+                    {
+                        fullText: isSpendLimitRefusal(err),
+                    }
                 );
             },
         });

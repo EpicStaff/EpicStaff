@@ -2,10 +2,7 @@
 
 import pytest
 
-from tables.serializers.graph_rag_serializers import (
-    GraphRagDetailSerializer,
-    GraphRagSerializer,
-)
+from tables.serializers.graph_rag_serializers import GraphRagSerializer
 from tables.serializers.naive_rag_serializers import NaiveRagSerializer
 from tables.services.knowledge_services.collection_management_service import (
     CollectionManagementService,
@@ -30,34 +27,24 @@ USAGE = {
 }
 
 
-def test_new_rags_start_with_empty_usage(naive_rag, graph_rag):
-    naive_rag.refresh_from_db()
-    graph_rag.refresh_from_db()
+@pytest.mark.parametrize(
+    ("serializer_class", "rag_fixture"),
+    [(NaiveRagSerializer, "naive_rag"), (GraphRagSerializer, "graph_rag")],
+    ids=["naive", "graph"],
+)
+def test_rag_serializer_exposes_stored_usage(request, serializer_class, rag_fixture):
+    rag = request.getfixturevalue(rag_fixture)
+    rag.indexing_usage = USAGE
+    rag.save(update_fields=["indexing_usage"])
 
-    assert naive_rag.indexing_usage == {}
-    assert graph_rag.indexing_usage == {}
-
-
-def test_naive_rag_serializer_exposes_stored_usage(naive_rag):
-    naive_rag.indexing_usage = USAGE
-    naive_rag.save(update_fields=["indexing_usage"])
-
-    assert NaiveRagSerializer(naive_rag).data["indexing_usage"] == USAGE
+    assert serializer_class(rag).data["indexing_usage"] == USAGE
 
 
-def test_graph_rag_serializers_expose_stored_usage(graph_rag):
-    graph_rag.indexing_usage = USAGE
-    graph_rag.save(update_fields=["indexing_usage"])
-
-    assert GraphRagSerializer(graph_rag).data["indexing_usage"] == USAGE
-    assert GraphRagDetailSerializer(graph_rag).fields["indexing_usage"].read_only
-
-
-def test_usage_is_read_only_in_the_rag_serializers(naive_rag, graph_rag):
+def test_client_cannot_write_usage(naive_rag):
     serializer = NaiveRagSerializer(naive_rag, data={"indexing_usage": USAGE}, partial=True)
+
     assert serializer.is_valid()
     assert "indexing_usage" not in serializer.validated_data
-    assert GraphRagSerializer(graph_rag).fields["indexing_usage"].read_only
 
 
 def test_collection_rag_summaries_carry_usage(source_collection, naive_rag, graph_rag):

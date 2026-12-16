@@ -32,6 +32,7 @@ from tables.serializers.model_serializers.graph_serializers import GraphNoteSeri
 from tables.views.model_view_sets import GraphNoteViewSet, GraphViewSet
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.entity_permission_fixtures import give_rule
+from tests.error_envelope import error_codes, error_context, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
@@ -271,16 +272,23 @@ def test_edit_refused_on_a_default_flow_with_denied_entities(support_client, flo
 
     assert response.status_code == 403, response.content
     assert response.json() == {
-        "status_code": 403,
-        "code": "entity_permission_denied",
-        "message": (
-            'You can\'t edit the flow "Order status": your role does not have Edit on it.'
-        ),
-        "denied_entities": [
-            {"entity_type": "flow", "id": flow.id, "name": "Order status", "action": "update"}
+        "type": "client_error",
+        "errors": [
+            {
+                "code": "entity_permission_denied",
+                "detail": (
+                    'You can\'t edit the flow "Order status": your role does not have Edit on it.'
+                ),
+                "attr": None,
+                "context": {
+                    "denied_entities": [
+                        {"entity_type": "flow", "id": flow.id, "name": "Order status", "action": "update"}
+                    ],
+                    "hidden_denied_count": 0,
+                    "more_denied_count": 0,
+                },
+            }
         ],
-        "hidden_denied_count": 0,
-        "more_denied_count": 0,
     }
     flow.refresh_from_db()
     assert flow.name == "Order status"
@@ -306,7 +314,7 @@ def test_detail_action_without_its_bit_names_the_flow(
     response = send(support_client, method, graph_url(flow.id, action), body)
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "flow", "id": flow.id, "name": "Order status", "action": refused_action}
     ]
     assert is_live(flow)
@@ -355,7 +363,7 @@ def test_delete_by_uuid_without_delete_names_the_flow(support_client, support, a
     response = support_client.delete(f"{GRAPHS_URL}uuid/{flow.uuid}/")
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "flow", "id": flow.id, "name": "Order status", "action": "delete"}
     ]
     assert is_live(flow)
@@ -392,7 +400,7 @@ def test_create_is_refused_when_only_the_computed_mask_holds_it(
     response = client.post(GRAPHS_URL + action.format(id=source.id), body, format="json")
 
     assert response.status_code == 403, response.content
-    assert response.json()["code"] == "permission_denied"
+    assert error_codes(response.json())[0] == "permission_denied"
     assert not Graph.objects.filter(name="New flow").exists()
 
 
@@ -447,11 +455,8 @@ def test_view_without_a_kind_is_unchanged(acme, member_of, org_client_as):
     assert opened.status_code == 200, opened.content
     assert "entity_actions_allowed" not in opened.json()
     assert edited.status_code == 403, edited.content
-    assert edited.json() == {
-        "status_code": 403,
-        "code": "permission_denied",
-        "message": "You do not have permission to update llm_configs.",
-    }
+    assert error_codes(edited.json()) == ["permission_denied"]
+    assert error_text(edited.json()) == "You do not have permission to update llm_configs."
 
 
 # ---- the cost: no query per item, none for the object check ----
@@ -560,7 +565,7 @@ def test_assert_entity_action_names_every_flow_lacking_the_action(graph_view, fl
     with pytest.raises(EntityPermissionDeniedError) as refusal:
         graph_view.assert_entity_action([flows.refund_bot.id, flows.order_status.id], UPDATE)
 
-    assert refusal.value.extra_response_data["denied_entities"] == [
+    assert refusal.value.context["denied_entities"] == [
         {
             "entity_type": "flow",
             "id": flows.order_status.id,
@@ -621,7 +626,7 @@ def test_child_edit_needs_edit_on_its_flow(call_notes, notes, flows):
 
     assert allowed.status_code == 200, allowed.data
     assert refused.status_code == 403, refused.data
-    assert refused.data["denied_entities"] == [
+    assert error_context(refused.data)["denied_entities"] == [
         {
             "entity_type": "flow",
             "id": flows.order_status.id,
@@ -669,7 +674,7 @@ def test_child_never_moves_into_another_flow(call_notes, notes, flows):
     )
 
     assert response.status_code == 400, response.data
-    assert response.data["message"] == "graph: graph cannot be changed"
+    assert error_text(response.data) == "graph: graph cannot be changed"
     notes.on_refund_bot.refresh_from_db()
     assert notes.on_refund_bot.graph_id == flows.refund_bot.id
 
@@ -691,8 +696,7 @@ def refusal_of(response, parent_id):
     The message echoes that id back, so two refusals are the same answer when they
     differ in nothing else.
     """
-    message = response.data["message"].replace(f'"{parent_id}"', '"<parent id>"')
-    return response.status_code, {**response.data, "message": message}
+    return response.status_code, error_text(response.data).replace(f'"{parent_id}"', '"<parent id>"')
 
 
 @pytest.mark.django_db
@@ -710,14 +714,7 @@ def test_child_under_a_hidden_flow_is_refused_like_a_missing_or_foreign_one(
     foreign = refusal_of(write_under(foreign_flow.id), foreign_flow.id)
 
     assert hidden == missing == foreign
-    assert hidden == (
-        400,
-        {
-            "status_code": 400,
-            "code": "invalid",
-            "message": 'graph: Invalid pk "<parent id>" - object does not exist.',
-        },
-    )
+    assert hidden == (400, 'graph: Invalid pk "<parent id>" - object does not exist.')
     assert GraphNote.objects.filter(graph=flows.payroll).count() == 1
     notes.on_refund_bot.refresh_from_db()
     assert notes.on_refund_bot.graph_id == flows.refund_bot.id

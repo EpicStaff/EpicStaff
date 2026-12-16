@@ -1,4 +1,5 @@
 import { HttpContext, HttpErrorResponse } from '@angular/common/http';
+import { extractErrorCode } from '@shared/utils';
 
 import { INLINE_FORBIDDEN_CODES } from './inline-forbidden-codes.context';
 import { isOrgSaveInProgress } from './save-in-progress.interceptor';
@@ -46,7 +47,7 @@ export function wasHandledByForbiddenInterceptor(
         error instanceof HttpErrorResponse &&
         error.status === 403 &&
         !requestContext.get(SKIP_FORBIDDEN_RELOAD) &&
-        !requestContext.get(INLINE_FORBIDDEN_CODES).has(error.error?.code) &&
-        !BUSINESS_RULE_FORBIDDEN_CODES.has(error.error?.code)
+        !requestContext.get(INLINE_FORBIDDEN_CODES).has(extractErrorCode(error) ?? '') &&
+        !BUSINESS_RULE_FORBIDDEN_CODES.has(extractErrorCode(error) ?? '')
     );
 }

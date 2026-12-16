@@ -91,6 +91,18 @@ SCOPED_CASES = [
         lambda c, f: c.get(f"/api/admin/organizations/{f.beta.id}/retention/"),
         NOT_FOUND,
     ),
+    (
+        "api/admin/organizations/<int:pk>/model-policy/",
+        lambda c, f: c.get(f"/api/admin/organizations/{f.beta.id}/model-policy/"),
+        NOT_FOUND,
+    ),
+    (
+        "api/admin/organizations/<int:pk>/model-policy/models/",
+        lambda c, f: c.get(
+            f"/api/admin/organizations/{f.beta.id}/model-policy/models/", {"kind": "llm"}
+        ),
+        NOT_FOUND,
+    ),
     ("api/admin/^organizations/$", lambda c, f: c.get("/api/admin/organizations/", {"org_ids": f.beta.id}), OK),
     (
         "api/admin/^organizations/(?P<pk>[0-9]+)/$",
@@ -199,6 +211,13 @@ KEY_REFUSED = {
     "api/admin/plugins/<str:identifier>/restart/",
     "api/admin/plugins/<str:identifier>/development/",
     "api/admin/plugins/<str:identifier>/development/runtime-file/",
+    "api/admin/plugin-market-sources/",
+    "api/admin/plugin-market-sources/preview/",
+    "api/admin/plugin-market-sources/<int:source_id>/",
+    "api/admin/plugin-market-sources/<int:source_id>/sync/",
+    "api/admin/plugin-market-sources/<int:source_id>/keys/confirm/",
+    "api/admin/plugin-market-sources/<int:source_id>/read-token/",
+    "api/admin/plugin-store/install/",
 }
 
 
@@ -353,8 +372,17 @@ def beta_admin_acme_member(django_user_model, acme, beta, role_member, role_org_
         lambda acme, beta, acme_role: f"/api/admin/organizations/{acme.id}/",
         lambda acme, beta, acme_role: f"/api/admin/organizations/{beta.id}/",
         lambda acme, beta, acme_role: f"/api/admin/organizations/{acme.id}/retention/",
+        lambda acme, beta, acme_role: f"/api/admin/organizations/{acme.id}/model-policy/",
+        lambda acme, beta, acme_role: f"/api/admin/organizations/{acme.id}/model-policy/models/?kind=llm",
     ],
-    ids=["acme-role", "acme-organization", "beta-organization", "acme-retention"],
+    ids=[
+        "acme-role",
+        "acme-organization",
+        "beta-organization",
+        "acme-retention",
+        "acme-model-policy",
+        "acme-model-policy-models",
+    ],
 )
 def test_key_of_a_member_who_administers_another_org_reads_nothing_by_id(
     key_client, beta_admin_acme_member, acme, beta, url_of

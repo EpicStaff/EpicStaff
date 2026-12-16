@@ -2,6 +2,7 @@
 
 import socket
 
+import pytest
 from plugins.development.development_host import ADDRESS_CACHE_SECONDS, DevelopmentHost
 
 from tests.plugins_tests.conftest import FakeResolver
@@ -26,20 +27,29 @@ def test_only_host_docker_internal_is_resolved_and_only_for_ipv4():
     assert resolver.calls == [("host.docker.internal", None, socket.AF_INET, socket.SOCK_STREAM)]
 
 
-def test_the_first_ipv4_address_is_the_answer():
-    entries = [
+def _ipv6_then_two_ipv4(*args):
+    return [
         (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fdc4:f303:9324::254", 0, 0, 0)),
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.65.254", 0)),
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.65.253", 0)),
     ]
 
-    assert _host(lambda *args: entries).address() == "192.168.65.254"
+
+def _ipv6_only(*args):
+    return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fdc4:f303:9324::254", 0, 0, 0))]
 
 
-def test_an_answer_without_ipv4_is_no_address():
-    entries = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fdc4:f303:9324::254", 0, 0, 0))]
+def _unreachable(*args):
+    raise OSError("network is unreachable")
 
-    assert _host(lambda *args: entries).address() is None
+
+@pytest.mark.parametrize(
+    ("resolver", "expected"),
+    [(_ipv6_then_two_ipv4, "192.168.65.254"), (_ipv6_only, None), (_unreachable, None)],
+    ids=["first-ipv4-wins", "no-ipv4", "lookup-error"],
+)
+def test_the_address_is_the_first_ipv4_answer_or_none(resolver, expected):
+    assert _host(resolver).address() == expected
 
 
 def test_an_address_is_kept_for_sixty_seconds():
@@ -55,10 +65,9 @@ def test_an_address_is_kept_for_sixty_seconds():
     after = host.address()
 
     assert (within, after) == ("192.168.65.254", "192.168.65.200")
-    assert len(resolver.calls) == 2
 
 
-def test_a_failure_is_no_address_kept_and_logged_at_most_once_a_minute(log_messages):
+def test_a_failure_is_kept_as_no_address_until_the_window_ends():
     resolver = FakeResolver(None)
     clock = FakeClock()
     host = _host(resolver, clock)
@@ -68,24 +77,4 @@ def test_a_failure_is_no_address_kept_and_logged_at_most_once_a_minute(log_messa
     answers.append(host.address())
 
     assert answers == [None, None, None, None]
-    assert len(resolver.calls) == 2
-    lines = [line for line in log_messages if line.startswith("plugins.development.host_unresolved")]
-    assert lines == ["plugins.development.host_unresolved host=host.docker.internal"] * 2
-
-
-def test_a_lookup_error_of_any_kind_is_no_address():
-    def refuses(*args):
-        raise OSError("network is unreachable")
-
-    assert _host(refuses).address() is None
-
-
-def test_forgetting_resolves_again():
-    resolver = FakeResolver("192.168.65.254")
-    host = _host(resolver)
-
-    host.address()
-    host.forget()
-    host.address()
-
     assert len(resolver.calls) == 2

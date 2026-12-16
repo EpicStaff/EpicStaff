@@ -5,6 +5,7 @@ from tables.serializers.model_serializers.secret_serializers import (
     SecretSerializer,
     SecretValueSerializer,
 )
+from tables.swagger_schemas.common_schemas import error_example
 
 SECRET_USAGE_GET = {
     "summary": "Secret usage",
@@ -163,9 +164,39 @@ SECRET_VALUE_PUT = {
                 "trigger nodes authenticate with it and the caller lacks Run on one of "
                 "their flows (`trigger_nodes_require_use_permission`): a new value "
                 "re-keys those triggers, so it needs Run on every such flow. "
-                "`denied_entities` names the flows the caller can view, "
-                "`hidden_denied_count` counts the others; the value is unchanged."
+                "The error's `context` names the flows the caller can view in "
+                "`denied_entities` and counts the others in `hidden_denied_count`; "
+                "the value is unchanged."
             ),
+            examples=[
+                OpenApiExample(
+                    "Trigger nodes need Run on their flow",
+                    value=error_example(
+                        "trigger_nodes_require_use_permission",
+                        (
+                            "Trigger nodes (webhook, Telegram, schedule) start flow runs, so "
+                            "creating or editing them requires the Run permission on their "
+                            'flows. You can\'t run the flow "Support bot": your role does not '
+                            "have Run on it."
+                        ),
+                        context={
+                            "denied_entities": [
+                                {
+                                    "entity_type": "flow",
+                                    "id": 7,
+                                    "name": "Support bot",
+                                    "action": "use",
+                                }
+                            ],
+                            "hidden_denied_count": 0,
+                            "more_denied_count": 0,
+                        },
+                        status_code=403,
+                    ),
+                    response_only=True,
+                    status_codes=["403"],
+                ),
+            ],
         ),
         404: OpenApiResponse(
             response=OpenApiTypes.OBJECT,

@@ -1,0 +1,54 @@
+@use 'settings-layout' as layout;
+
+:host {
+    display: block;
+}
+
+// The title with a section's own actions, if it projects any, on its line at the right; the description under them
+// across the whole width, so the actions (kept in place, hidden at times) take no room from it.
+.settings-section__header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+        'title actions'
+        'description description';
+    align-items: center;
+    column-gap: layout.$row-gap;
+    row-gap: 4px;
+    // Stays at the top of the scrolling content while the rows scroll under it, with the page's background so they
+    // don't show through. The room above it is the content area's top inset, which the content area leaves to it.
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: var(--settings-content-inset-top, 0px) 0 16px;
+    background-color: var(--color-background-body);
+}
+
+.settings-section__actions {
+    grid-area: actions;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 12px;
+
+    // A section with no actions keeps the whole width for its title.
+    &:empty {
+        display: none;
+    }
+}
+
+// As tall as a menu row, with the text centred in it, so the title sits on the same line as the first menu row.
+.settings-section__title {
+    grid-area: title;
+    display: flex;
+    align-items: center;
+    min-height: layout.$menu-row-height;
+    margin: 0;
+    color: var(--color-text-primary);
+}
+
+.settings-section__description {
+    grid-area: description;
+    margin: 0;
+    color: var(--color-text-secondary);
+}

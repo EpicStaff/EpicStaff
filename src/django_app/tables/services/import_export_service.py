@@ -113,7 +113,9 @@ class ViewSetImportExportService:
     ) -> dict:
         """Import the export archive at `path`; returns the import summary.
 
-        Used by the import job, which owns the file and deletes it afterwards.
+        Used by the import job, which owns the file and deletes it afterwards. Besides
+        the summary's per-type keys, `skipped` lists the file's entries left out because
+        their feature is switched off (see `leave_out_disabled_entities`), empty when none.
         `actor` is who the import's user-action records name (see `ImportService.import_data`).
 
         Raises:
@@ -133,7 +135,7 @@ class ViewSetImportExportService:
                 archive=archive,
                 actor=actor,
             )
-        return id_mapper.get_detailed_summary(registry)
+        return {**id_mapper.get_detailed_summary(registry), "skipped": id_mapper.skipped}
 
     def inspect_entity(self, file, org_id: int | None = None) -> dict:
         """Review a `.json` export or the `export.json` of a `.zip` one.

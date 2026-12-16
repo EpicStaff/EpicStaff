@@ -1,7 +1,7 @@
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
-import { FILE_TYPES, MAX_DOCUMENT_SIZE } from '../constants/constants';
+import { FILE_TYPES } from '../constants/constants';
 import {
     ImportFromStorageResponse,
     StorageImportCandidate,
@@ -68,14 +68,17 @@ export function buildStorageImportSummary(response: ImportFromStorageResponse): 
 }
 
 /**
- * Client-side guess only: `FILE_TYPES` and `MAX_DOCUMENT_SIZE` duplicate the server rules
- * by hand, and folders are expanded on the server. The server response is authoritative.
+ * Client-side guess only: `FILE_TYPES` duplicates the server's type list by hand, and folders
+ * are expanded on the server. The server response is authoritative.
+ *
+ * `maxFileBytes` null (limits not loaded yet) means do not flag on size here — the server
+ * is authoritative. Same policy as features/files.
  */
-export function isLikelyUnsupportedDocument(candidate: StorageImportCandidate): boolean {
+export function isLikelyUnsupportedDocument(candidate: StorageImportCandidate, maxFileBytes: number | null): boolean {
     if (candidate.type !== 'file') return false;
     const dotIndex = candidate.name.lastIndexOf('.');
     const extension = dotIndex > 0 ? candidate.name.slice(dotIndex + 1).toLowerCase() : '';
     const isSupportedType = FILE_TYPES.includes(extension);
-    const isTooLarge = (candidate.size ?? 0) >= MAX_DOCUMENT_SIZE;
+    const isTooLarge = maxFileBytes !== null && (candidate.size ?? 0) >= maxFileBytes;
     return !isSupportedType || isTooLarge;
 }

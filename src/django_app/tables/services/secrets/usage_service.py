@@ -11,8 +11,8 @@ from tables.services.secrets.usage_sources import (
     HITS_ASSEMBLERS,
     READABLE_NEVER,
     SHAPE_PROJECTIONS,
-    USAGE_SOURCES,
     UsageHit,
+    usage_sources,
 )
 
 _FLOW = kind_for("flow")
@@ -59,7 +59,7 @@ class SecretUsageService:
                     entity_permissions=entity_permissions,
                 ),
             )
-            for source in USAGE_SOURCES
+            for source in usage_sources()
         ]
 
         readable_keys: dict[int, set] = defaultdict(set)
@@ -84,7 +84,7 @@ class SecretUsageService:
         """
         first, *rest = [
             source.count_pairs(org_id=org_id, secret_ids=secret_ids, readability=READABLE_NEVER)
-            for source in USAGE_SOURCES
+            for source in usage_sources()
         ]
         usage_keys: dict[int, set] = defaultdict(set)
         for secret_id, usage_key, _ in first.union(*rest):
@@ -228,7 +228,7 @@ class SecretUsageService:
             return []
 
         by_shape: dict[str, list] = defaultdict(list)
-        for source in USAGE_SOURCES:
+        for source in usage_sources():
             readability = source.readability(
                 readable_types=readable_types,
                 org_id=org_id,

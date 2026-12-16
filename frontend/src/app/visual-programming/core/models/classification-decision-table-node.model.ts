@@ -95,7 +95,13 @@ export interface GetClassificationDecisionTableNodeRequest extends AuthorshipFie
     post_input_map: Record<string, string>;
     post_output_variable_path: string | null;
     prompt_configs: PromptConfigBackend[];
+    /** Null while `use_default_llm_config` is set. */
     default_llm_config: number | null;
+    /**
+     * The Default LLM follows the organization's current default Classification Decision Table config, resolved when
+     * a session starts. Absent from a server that predates it.
+     */
+    use_default_llm_config?: boolean;
     /** Absent from a server that predates the fallback LLM. */
     fallback_llm_config?: number | null;
     default_next_node_id: number | null;
@@ -118,7 +124,10 @@ export interface CreateClassificationDecisionTableNodeRequest {
     post_input_map: Record<string, string> | null;
     post_output_variable_path: string | null;
     prompt_configs: CreatePromptConfigRequest[];
+    /** Must be null while `use_default_llm_config` is set. */
     default_llm_config: number | null;
+    /** Sent on every save: a new node without it gets the flag from the server, turned on when a default exists. */
+    use_default_llm_config: boolean;
     fallback_llm_config: number | null;
     default_next_node_id?: number | null;
     default_next_node_temp_id?: string | null;

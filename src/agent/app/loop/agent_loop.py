@@ -21,23 +21,33 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 import litellm
+import redis.asyncio as aioredis
 from foundation.cryptographer import AbstractCryptographer, CryptographerError
 from loguru import logger
 
 from app.emitters.base import Emitter
 from app.exceptions import FallbackLLMFailedError, RunCancelled, SecretDecryptionError
 from app.llm.client import LLMChunk, LLMClient
+from app.llm.failure_kinds import classify_llm_failure, failure_cause
 from app.llm.router_pool import CONNECTION_KEY
 from app.logging_utils import format_exception_for_log, redact_messages, redact_value
 from app.loop.context import AgentContext
+from app.loop.result import LlmSecretReference, LoopCallFailed, LoopResult, LoopTimedOut
 from app.loop.stop_policy import StopPolicy
 from app.secret_decryption import decrypt_header_markers
 from app.tools.registry import ToolRegistry
 from app.usage import TokenUsageAccumulator
-from shared.litellm_model_names import litellm_call_model, litellm_routed_provider
+from shared.litellm_environment_references import EnvironmentReferenceError
+from shared.litellm_model_names import (
+    litellm_call_model,
+    litellm_generation_kwargs,
+    litellm_model_capability,
+    litellm_routed_provider,
+)
 from shared.llm_fallback_triggers import FALLBACK_TRIGGERS
-from shared.models.agent_service import LoopResult, StopReason, ToolResult
+from shared.models.agent_service import StopReason, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
+from shared.spend import SpendLimitReached, SpendSource, TokenBudgetReached, acheck, arecord
 from shared.untrusted_content import wrap_untrusted_tool_result
 
 # litellm sends OpenAI/Azure gpt-5.4+ calls that carry function tools to the Responses
@@ -47,7 +57,12 @@ _STORE_OPT_OUT_PROVIDERS = frozenset({"openai", "azure"})
 
 # Custom token prices: LiteLLMClient reads them to cost the usage, then strips them
 # before the provider call.
-_PRICING_FIELDS = ("input_cost_per_token", "output_cost_per_token")
+_PRICING_FIELDS = (
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "cache_read_cost_per_token",
+    "cache_write_cost_per_token",
+)
 
 
 async def _raise_if_cancelled(context: AgentContext) -> None:
@@ -65,6 +80,26 @@ def _model_str(context: AgentContext) -> str:
 
 def _llm_name(llm: LLMData) -> str:
     return llm.config.custom_name or llm.config.model
+
+
+def _call_failure(error: Exception, context: AgentContext) -> LoopCallFailed:
+    secret = (
+        LlmSecretReference(config_name=error.config_name, field_name=error.field_name)
+        if isinstance(error, SecretDecryptionError)
+        else None
+    )
+    cause = failure_cause(error)
+    environment_reference = cause if isinstance(cause, EnvironmentReferenceError) else None
+    return LoopCallFailed(
+        kind=classify_llm_failure(error),
+        # After a switch, active_llm is the fallback: the model that failed last.
+        model_name=context.active_llm.config.model,
+        secret=secret,
+        setting_name=environment_reference.argument_name if environment_reference else None,
+        environment_reference_prefix=(
+            environment_reference.prefix if environment_reference else None
+        ),
+    )
 
 
 def _safe_context_window(model_str: str) -> int | None:
@@ -90,9 +125,7 @@ def _open_sealed_extra_headers(
     try:
         return decrypt_header_markers(extra_headers, cryptographer, register_secret=register_secret)
     except CryptographerError:
-        raise SecretDecryptionError(
-            f'LLM config "{llm_name}": extra_headers could not be decrypted.'
-        ) from None
+        raise SecretDecryptionError(llm_name, "extra_headers") from None
 
 
 def _open_sealed_connection(
@@ -115,9 +148,7 @@ def _open_sealed_connection(
         try:
             opened["api_key"] = cryptographer.decrypt(llm_config.api_key)
         except CryptographerError:
-            raise SecretDecryptionError(
-                f'LLM config "{llm_name}": api_key could not be decrypted.'
-            ) from None
+            raise SecretDecryptionError(llm_name, "api_key") from None
         register_secret(opened["api_key"])
     if llm_config.connection:
         try:
@@ -125,9 +156,7 @@ def _open_sealed_connection(
                 llm_config.connection, cryptographer, register_secret=register_secret
             )
         except CryptographerError:
-            raise SecretDecryptionError(
-                f'LLM config "{llm_name}": connection could not be decrypted.'
-            ) from None
+            raise SecretDecryptionError(llm_name, "connection") from None
     return llm_config.model_copy(update=opened).connection_kwargs()
 
 
@@ -154,9 +183,10 @@ def _build_model_config(
     """
     llm_config = context.active_llm.config
     model = _model_str(context)
+    model_identity = litellm_call_model(context.active_llm.provider, llm_config.model)
     provider = litellm_routed_provider(model)
     config = {
-        **llm_config.to_litellm_kwargs(provider=provider),
+        **litellm_generation_kwargs(llm_config, model=model_identity),
         "model": model,
         # RouterPool puts these on the Router deployment; LiteLLMClient never sends them
         # as call kwargs. They hold the decrypted secrets.
@@ -178,6 +208,12 @@ def _build_model_config(
 
     if context.tool_choice is not None:
         config["tool_choice"] = context.tool_choice
+        # litellm rejects a forced choice (a named tool or "required") for models that refuse one.
+        if (
+            context.tool_choice not in ("auto", "none")
+            and litellm_model_capability(model_identity, "supports_forced_tool_use") is False
+        ):
+            config["tool_choice"] = "auto"
 
     return config
 
@@ -232,6 +268,11 @@ class DefaultAgentLoop(AgentLoop):
     ``ToolResult(is_error=True)`` and fed back to the LLM — they never abort
     the loop.  LLM-level exceptions and wall-clock limit exhaustion terminate
     the loop and return a partial ``LoopResult``.
+
+    With ``redis`` set, every LLM call is first checked against the session's token
+    budget and the organisation's spend limits (``shared.spend.acheck``) and its usage is added to the session total right
+    after it (``shared.spend.arecord``). A refused call ends the loop with
+    ``TOKEN_BUDGET_REACHED`` or ``SPEND_LIMIT_REACHED`` and never reaches the fallback LLM.
     """
 
     def __init__(
@@ -239,10 +280,13 @@ class DefaultAgentLoop(AgentLoop):
         llm: LLMClient,
         cryptographer: AbstractCryptographer,
         context_warning_ratio: float | None = None,
+        *,
+        redis: aioredis.Redis | None = None,
     ) -> None:
         self._llm = llm
         self._cryptographer = cryptographer
         self._context_warning_ratio = context_warning_ratio
+        self._redis = redis
 
     async def run(
         self,
@@ -259,24 +303,46 @@ class DefaultAgentLoop(AgentLoop):
             if time_limit is None:
                 return await self._run_inner(context, tools, emitter, stop, state)
 
-            return await asyncio.wait_for(
-                self._run_inner(context, tools, emitter, stop, state),
-                timeout=time_limit,
-            )
+            # Only here is a TimeoutError the wall-clock limit; without a limit it is an
+            # ordinary failure, handled below.
+            try:
+                return await asyncio.wait_for(
+                    self._run_inner(context, tools, emitter, stop, state),
+                    timeout=time_limit,
+                )
+            except TimeoutError:
+                logger.warning(
+                    "loop timeout correlation_id={} iterations={}",
+                    context.correlation_id,
+                    state.iterations,
+                )
+                return LoopResult(
+                    stop_reason=StopReason.TIMEOUT.value,
+                    final_text=state.final_text,
+                    tool_invocations=state.tool_invocations,
+                    iterations=state.iterations,
+                    token_usage=state.usage.to_token_usage(),
+                    failure=LoopTimedOut(agent_name=context.agent.name, time_limit_s=time_limit),
+                )
 
-        except TimeoutError:
-            logger.warning(
-                "loop timeout correlation_id={} iterations={}",
+        except (TokenBudgetReached, SpendLimitReached) as refusal:
+            stop_reason = (
+                StopReason.TOKEN_BUDGET_REACHED
+                if isinstance(refusal, TokenBudgetReached)
+                else StopReason.SPEND_LIMIT_REACHED
+            )
+            logger.info(
+                "loop {} correlation_id={} iterations={}",
+                stop_reason.value,
                 context.correlation_id,
                 state.iterations,
             )
             return LoopResult(
-                stop_reason=StopReason.TIMEOUT.value,
+                stop_reason=stop_reason.value,
                 final_text=state.final_text,
                 tool_invocations=state.tool_invocations,
                 iterations=state.iterations,
                 token_usage=state.usage.to_token_usage(),
-                error=f"execution exceeded {time_limit}s",
             )
 
         except Exception as error:
@@ -291,7 +357,7 @@ class DefaultAgentLoop(AgentLoop):
                 tool_invocations=state.tool_invocations,
                 iterations=state.iterations,
                 token_usage=state.usage.to_token_usage(),
-                error=str(error),
+                failure=_call_failure(error, context),
             )
 
     async def _run_inner(
@@ -349,7 +415,7 @@ class DefaultAgentLoop(AgentLoop):
                     entry["args"] += fragment.arguments_delta
 
                 if chunk.usage:
-                    state.usage.add(chunk.usage)
+                    await self._add_usage(context, state, chunk.usage)
                     prompt_tokens = int(chunk.usage.get("prompt_tokens", 0))
 
             if _model_str(context) != model_str:
@@ -537,8 +603,13 @@ class DefaultAgentLoop(AgentLoop):
         error, or a trigger error with no fallback configured, escapes unchanged.
 
         Raises:
+            TokenBudgetReached: The session's token budget refuses the call.
+            SpendLimitReached: The organisation's spend limit refuses the call.
             FallbackLLMFailedError: The fallback LLM failed too.
         """
+        # Before the primary call and outside its error handling, so a refusal never
+        # switches to the fallback LLM.
+        await self._check_spend(context)
         yielded = False
 
         try:
@@ -580,6 +651,31 @@ class DefaultAgentLoop(AgentLoop):
                 f"{type(fallback_error).__name__}."
             ) from fallback_error
 
+    async def _check_spend(self, context: AgentContext) -> None:
+        if self._redis is None:
+            return
+        await acheck(
+            self._redis,
+            org_id=context.org_id,
+            session_id=context.session_id,
+            token_budget=context.token_budget,
+        )
+
+    async def _add_usage(self, context: AgentContext, state: _RunState, usage: dict) -> None:
+        """Add one LLM call's usage to the run's totals and to the session's spend ledger."""
+        state.usage.add(usage)
+        if self._redis is None:
+            return
+        call_usage = TokenUsageAccumulator()
+        call_usage.add(usage)
+        await arecord(
+            self._redis,
+            org_id=context.org_id,
+            usage=call_usage.to_token_usage(),
+            source=SpendSource.AGENT,
+            session_id=context.session_id,
+        )
+
     def _call_llm(
         self, context: AgentContext, tools: list, model_config: dict
     ) -> AsyncIterator[LLMChunk]:
@@ -602,7 +698,11 @@ class DefaultAgentLoop(AgentLoop):
         args_str: str,
         timeout: float | None = None,
     ) -> ToolResult:
-        """Coalesce all tool-execution failure modes into ``ToolResult(is_error=True)``."""
+        """Coalesce all tool-execution failure modes into ``ToolResult(is_error=True)``.
+
+        Raises:
+            SpendLimitReached: The tool's provider call was refused at the spend limit.
+        """
         try:
             args = json.loads(args_str) if args_str else {}
 
@@ -634,6 +734,11 @@ class DefaultAgentLoop(AgentLoop):
                 content=f"Tool '{name}' timed out after {timeout}s",
                 is_error=True,
             )
+
+        except SpendLimitReached:
+            # A tool's own provider call refused at the spend limit ends the run, like the
+            # loop's own LLM call does; the model gets no result to retry.
+            raise
 
         except Exception as error:
             return ToolResult(
@@ -673,7 +778,7 @@ class DefaultAgentLoop(AgentLoop):
                 text_buf += chunk.delta_text
 
             if chunk.usage:
-                state.usage.add(chunk.usage)
+                await self._add_usage(context, state, chunk.usage)
 
         if text_buf:
             context.append_message({"role": "assistant", "content": text_buf})

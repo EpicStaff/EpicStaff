@@ -24,11 +24,11 @@ from tables.models import PythonCode, PythonCodeTool, User
 from tables.serializers.utils.description_sanitizer import sanitize_description
 
 # Scalar fields compared for reuse, next to the rename-aware name match,
-# get_org_scope_q and python_code_key. An explicit allowlist, not
-# create_filters over the whole exported dict: legacy files carry
-# created_at/updated_at (and the source org), which a re-created tool never
-# matches. built_in is left out because create_entity always stores False: a
-# built-in whose code changed would otherwise be copied again on every import.
+# get_org_scope_q and python_code_key. An explicit allowlist, not every
+# exported key: legacy files carry created_at/updated_at (and the source org),
+# which a re-created tool never matches. built_in is left out because
+# create_entity always stores False: a built-in whose code changed would
+# otherwise be copied again on every import.
 COMPARED_FIELDS = ("description", "variables", "use_storage")
 
 
@@ -137,7 +137,7 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
         # one out of the candidate window.
         compared = compared_values(PythonCodeTool, self.serializer_class, data, COMPARED_FIELDS)
         description = compared.pop("description", None)
-        filters, null_filters = create_filters(compared)
+        filters, null_filters = create_filters(compared, COMPARED_FIELDS)
         description_q = Q()
         if description is not None:
             stored_forms = [description, sanitize_description(description)]

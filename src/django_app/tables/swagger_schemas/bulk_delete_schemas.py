@@ -7,7 +7,7 @@ from tables.serializers.serializers import (
     BulkDeleteRequestSerializer,
     BulkDeleteResultSerializer,
 )
-from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
+from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE, error_example
 
 CROSS_ORG_CASCADE_409_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.STR,
@@ -19,14 +19,12 @@ CROSS_ORG_CASCADE_409_RESPONSE = OpenApiResponse(
     examples=[
         OpenApiExample(
             "Cross-org cascade",
-            value={
-                "status_code": 409,
-                "code": "cross_org_cascade",
-                "message": (
-                    "This item is linked to data it can't be deleted with. "
-                    "Nothing was deleted. Contact an administrator."
-                ),
-            },
+            value=error_example(
+                "cross_org_cascade",
+                "This item is linked to data it can't be deleted with. "
+                "Nothing was deleted. Contact an administrator.",
+                status_code=409,
+            ),
             response_only=True,
             status_codes=["409"],
         ),
@@ -97,7 +95,7 @@ def _partial_example(bucket_types: tuple[ResourceType, ...]) -> OpenApiExample:
     )
 
 
-def _bulk_delete_post_schema(
+def bulk_delete_post_schema(
     *,
     model_name: str,
     gate: ResourceType,
@@ -186,8 +184,8 @@ def _flow_action_403(model_name: str, action: str) -> OpenApiResponse:
             f"The caller lacks `{action}` on the `flows` resource type in the active org, "
             f"or can view the flow of a requested `{model_name}` but lacks `{action}` on "
             "it. In the second case nothing is deleted, the dry run included, and the "
-            "body names such flows in `denied_entities` (at most 20) and counts the rest in "
-            "`more_denied_count`."
+            "error's `context` names such flows in `denied_entities` (at most 20) and counts "
+            "the rest in `more_denied_count`."
         ),
     )
 
@@ -204,7 +202,7 @@ def _with_flow_not_found(schema: dict) -> dict:
 
 
 GRAPH_BULK_DELETE_POST = _with_flow_not_found(
-    _bulk_delete_post_schema(
+    bulk_delete_post_schema(
         model_name="Graph",
         gate=ResourceType.FLOWS,
         bucket_types=(ResourceType.FLOWS,),
@@ -215,7 +213,7 @@ GRAPH_BULK_DELETE_POST = _with_flow_not_found(
     )
 )
 GRAPH_VERSION_BULK_DELETE_POST = _with_flow_not_found(
-    _bulk_delete_post_schema(
+    bulk_delete_post_schema(
         model_name="GraphVersion",
         gate=ResourceType.FLOWS,
         bucket_types=(),
@@ -225,7 +223,7 @@ GRAPH_VERSION_BULK_DELETE_POST = _with_flow_not_found(
         },
     )
 )
-LLM_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
+LLM_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
     model_name="LLMConfig",
     gate=ResourceType.LLM_CONFIGS,
     bucket_types=(
@@ -234,22 +232,12 @@ LLM_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
         ResourceType.KNOWLEDGE_SOURCES,
     ),
 )
-EMBEDDING_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
+EMBEDDING_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
     model_name="EmbeddingConfig",
     gate=ResourceType.LLM_CONFIGS,
     bucket_types=(ResourceType.KNOWLEDGE_SOURCES,),
 )
-_REALTIME_CONFIG = {"gate": ResourceType.LLM_CONFIGS, "bucket_types": (ResourceType.AGENTS,)}
-OPENAI_REALTIME_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
-    model_name="OpenAIRealtimeConfig", **_REALTIME_CONFIG
-)
-ELEVENLABS_REALTIME_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
-    model_name="ElevenLabsRealtimeConfig", **_REALTIME_CONFIG
-)
-GEMINI_REALTIME_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
-    model_name="GeminiRealtimeConfig", **_REALTIME_CONFIG
-)
-SYSTEM_ONE_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
+SYSTEM_ONE_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
     model_name="SystemOneConfig",
     gate=ResourceType.LLM_CONFIGS,
     bucket_types=(),

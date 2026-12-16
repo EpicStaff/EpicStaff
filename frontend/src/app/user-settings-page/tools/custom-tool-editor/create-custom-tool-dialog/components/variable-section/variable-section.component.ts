@@ -3,7 +3,9 @@ import { ChangeDetectionStrategy, Component, computed, effect, input, output, si
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, DynamicTableComponent } from '@shared/components';
 
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../../features/create-tool-tour/create-tool-tour-anchors';
 import { TableColumnDef, TableRow } from '../../../../../../shared/components/dynamic-table/dynamic-table.models';
+import { SelectItem } from '../../../../../../shared/components/select/select.component';
 import {
     createCellExtraValidators,
     VALUE_EDITOR_COLUMN_DEFS,
@@ -29,8 +31,24 @@ export class VariableSectionComponent {
     rowDropListConnectedTo = input<string[]>([]);
     rowSyncRevision = input<number>(0);
 
+    /** Forwarded straight to `app-dynamic-table.getCellTourAnchor`. See the table's input for the contract. */
+    getCellTourAnchor = input<((row: TableRow, colKey: string, rowIndex: number) => string | null) | null>(null);
+
+    /** Forwarded to `app-dynamic-table.getCellDropdownTourAnchor`. */
+    getCellDropdownTourAnchor = input<((row: TableRow, colKey: string, rowIndex: number) => string | null) | null>(
+        null
+    );
+
+    /** Forwarded to `app-dynamic-table.getCellOptionTourAnchor`. */
+    getCellOptionTourAnchor = input<
+        ((row: TableRow, colKey: string, item: SelectItem, rowIndex: number) => string | null) | null
+    >(null);
+
     mode = input<VariableSectionMode>('rows');
     readOnly = input<boolean>(false);
+
+    /** Overrides the computed section-header + add-button anchor. Used by the drilled view of the parameters table. */
+    addButtonTourAnchorOverride = input<string | null>(null);
 
     rowsChange = output<Record<string, unknown>[]>();
     navigateRow = output<{ row: TableRow; rowIndex: number; sectionType: VariableInputType }>();
@@ -45,6 +63,29 @@ export class VariableSectionComponent {
 
     private readonly indexRevision = signal(0);
     readonly effectiveRowSyncRevision = computed(() => this.rowSyncRevision() + this.indexRevision());
+
+    /** `data-tour` anchor on the section header, so the Create Tool tour can spotlight each section by its input type. */
+    readonly sectionHeaderTourAnchor = computed<string | null>(() => {
+        // The anchor goes on the top-level section header only — drilled-in views reuse the same component in
+        // array-values mode, which is not part of the tour.
+        if (this.isArrayValuesMode()) return null;
+        switch (this.config().inputType) {
+            case 'user_input':
+                return CREATE_TOOL_TOUR_ANCHORS.userInputSection;
+            case 'agent_input':
+                return CREATE_TOOL_TOUR_ANCHORS.agentInputSection;
+            case 'mixed':
+                return CREATE_TOOL_TOUR_ANCHORS.mixedSection;
+        }
+    });
+
+    /** `data-tour` anchor on the user-input section's add-row button. Null for other sections. */
+    readonly sectionAddButtonTourAnchor = computed<string | null>(() => {
+        const override = this.addButtonTourAnchorOverride();
+        if (override) return override;
+        if (this.isArrayValuesMode()) return null;
+        return this.config().inputType === 'user_input' ? CREATE_TOOL_TOUR_ANCHORS.userInputAddButton : null;
+    });
 
     readonly effectiveColumnDefs = computed<TableColumnDef[]>(() => {
         const base = this.config().columnDefs;

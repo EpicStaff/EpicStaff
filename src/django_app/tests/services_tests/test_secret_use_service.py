@@ -63,7 +63,7 @@ def actor(django_user_model, default_org, secrets):
 def refused_secrets(refusal):
     return [
         (entity["name"], entity["action"])
-        for entity in refusal.value.extra_response_data["denied_entities"]
+        for entity in refusal.value.context["denied_entities"]
     ]
 
 

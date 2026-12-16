@@ -11,6 +11,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import AgentNode, Graph, TaskNode
 from tables.models.python_models import PythonCode, PythonCodeTool
 from tests.entity_permission_fixtures import client_of, give_rule, make_role
+from tests.error_envelope import error_context
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
@@ -78,7 +79,9 @@ class TestToolUpdateBreaksConnections:
         response = _patch(client, tool, [_variable("db_uri"), _variable("token")])
 
         assert response.status_code == 409, response.json()
-        assert response.json()["broken_connections"] == [
+        (error,) = response.json()["errors"]
+        assert error["code"] == "tool_update_breaks_connections"
+        assert error["context"]["broken_connections"] == [
             {
                 "surface": "impact-surface",
                 "flow": None,
@@ -94,7 +97,7 @@ class TestToolUpdateBreaksConnections:
                 "missing_settings": ["token"],
             },
         ]
-        assert response.json()["hidden_count"] == 0
+        assert error_context(response.json())["hidden_count"] == 0
         tool.refresh_from_db()
         assert [variable["name"] for variable in tool.variables] == ["db_uri"]
 
@@ -132,9 +135,9 @@ class TestToolUpdateBreaksConnections:
         assert response.status_code == 409, response.json()
         assert [
             (entry["surface"], entry["flow"], entry["node"])
-            for entry in response.json()["broken_connections"]
+            for entry in error_context(response.json())["broken_connections"]
         ] == [("Refund surface", None, None), (None, "Refund flow", "Refund task")]
-        assert response.json()["hidden_count"] == 2
+        assert error_context(response.json())["hidden_count"] == 2
         assert "Payroll" not in response.content.decode()
 
     def test_confirming_saves_the_update(self, client, tool, connections):
@@ -163,3 +166,64 @@ class TestToolUpdateBreaksConnections:
         response = _patch(client, tool, [_variable("db_uri", default_value=None)])
 
         assert response.status_code == 200, response.json()
+
+
+# The shape some tools hold instead of a list of variables: an args JSON schema, from an
+# API create or an import of an old export.
+SCHEMA_SHAPED_VARIABLES = {"properties": {"text": {"type": "string"}}, "required": ["text"]}
+
+
+@pytest.fixture
+def tool_with_schema_shaped_variables(tool):
+    PythonCodeTool.objects.filter(pk=tool.pk).update(variables=SCHEMA_SHAPED_VARIABLES)
+    tool.refresh_from_db()
+    return tool
+
+
+@pytest.mark.django_db
+class TestToolWhoseVariablesAreNotAList:
+    def test_replacing_them_with_a_list_saves_it(self, client, tool_with_schema_shaped_variables):
+        response = _patch(client, tool_with_schema_shaped_variables, [_variable("db_uri")])
+
+        assert response.status_code == 200, response.content
+        tool_with_schema_shaped_variables.refresh_from_db()
+        assert [variable["name"] for variable in tool_with_schema_shaped_variables.variables] == [
+            "db_uri"
+        ]
+
+    def test_the_old_value_counts_as_no_variables_for_broken_connections(
+        self, client, acme, tool_with_schema_shaped_variables
+    ):
+        surface = Surface.objects.create(org=acme, name="schema-surface")
+        surface.python_tools.create(
+            python_tool=tool_with_schema_shaped_variables, mode="allow", settings={}
+        )
+
+        response = _patch(client, tool_with_schema_shaped_variables, [_variable("db_uri")])
+
+        assert response.status_code == 409, response.content
+        (error,) = response.json()["errors"]
+        assert error["context"]["broken_connections"] == [
+            {
+                "surface": "schema-surface",
+                "flow": None,
+                "node": None,
+                "connection": "impact-tool",
+                "missing_settings": ["db_uri"],
+            }
+        ]
+
+    def test_a_stored_non_dict_entry_does_not_hide_the_valid_ones(self, client, acme, tool):
+        PythonCodeTool.objects.filter(pk=tool.pk).update(variables=["token", _variable("db_uri")])
+        surface = Surface.objects.create(org=acme, name="mixed-surface")
+        surface.python_tools.create(python_tool=tool, mode="allow", settings={})
+
+        response = _patch(client, tool, [_variable("db_uri"), _variable("token")])
+
+        # db_uri was already required by the stored value, so only token is new.
+        assert response.status_code == 409, response.content
+        (error,) = response.json()["errors"]
+        assert [
+            connection["missing_settings"]
+            for connection in error["context"]["broken_connections"]
+        ] == [["token"]]

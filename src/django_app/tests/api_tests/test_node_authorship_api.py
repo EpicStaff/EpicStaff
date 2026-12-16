@@ -6,13 +6,10 @@ from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser
 from tables.models.graph_models import (
-    ClassificationDecisionTableNode,
-    DecisionTableNode,
     GraphNote,
     PythonNode,
     ScheduleTriggerNode,
     StartNode,
-    TelegramTriggerNode,
 )
 from tests.fixtures import *  # noqa: F401,F403
 from tests.user_summary_helpers import expected_user_summary
@@ -49,236 +46,44 @@ def _author_id(model, pk: int) -> int | None:
     return model._base_manager.values_list("created_by_id", flat=True).get(pk=pk)
 
 
-# ---- REST create ----
+# ---- REST create and update ----
 
 
 @pytest.mark.django_db
-def test_create_graph_note_stamps_acting_user(auth_client, regular_user, graph):
+@pytest.mark.parametrize(
+    ("basename", "model", "body"),
+    [
+        ("graphnote", GraphNote, {"content": "hello", "metadata": {}}),
+        ("startnode", StartNode, {"variables": {}}),
+    ],
+)
+def test_create_stamps_acting_user_and_shows_author(
+    auth_client, regular_user, graph, basename, model, body
+):
+    response = auth_client.post(_list_url(basename), {"graph": graph.id, **body}, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert _author_id(model, response.data["id"]) == regular_user.id
+    assert response.data["created_by"] == expected_user_summary(regular_user)
+
+
+@pytest.mark.django_db
+def test_created_by_in_create_body_is_ignored(auth_client, regular_user, editor, graph):
     response = auth_client.post(
         _list_url("graphnote"),
-        {"graph": graph.id, "content": "hello", "metadata": {}},
+        {"graph": graph.id, "content": "spoof", "metadata": {}, "created_by": editor.id},
         format="json",
     )
 
     assert response.status_code == status.HTTP_201_CREATED, response.content
     assert _author_id(GraphNote, response.data["id"]) == regular_user.id
-    assert response.data["created_by"] == expected_user_summary(regular_user)
 
 
 @pytest.mark.django_db
-def test_create_start_node_stamps_acting_user_and_shows_author(auth_client, regular_user, graph):
-    response = auth_client.post(
-        _list_url("startnode"), {"graph": graph.id, "variables": {}}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert _author_id(StartNode, response.data["id"]) == regular_user.id
-    assert response.data["created_by"] == expected_user_summary(regular_user)
-
-
-@pytest.mark.django_db
-def test_create_schedule_trigger_node_stamps_acting_user(auth_client, regular_user, graph):
-    response = auth_client.post(
-        _list_url("scheduletriggernode"),
-        {"graph": graph.id, "node_name": "nightly"},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert _author_id(ScheduleTriggerNode, response.data["id"]) == regular_user.id
-    assert response.data["created_by"] == expected_user_summary(regular_user)
-
-
-@pytest.mark.django_db
-def test_create_python_node_stamps_acting_user(auth_client, regular_user, graph):
-    response = auth_client.post(
-        _list_url("pythonnode"),
-        {"graph": graph.id, "node_name": "py", "python_code": _PYTHON_CODE_DATA},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert _author_id(PythonNode, response.data["id"]) == regular_user.id
-
-
-@pytest.mark.django_db
-def test_create_telegram_trigger_node_stamps_acting_user(
-    auth_client, regular_user, graph, mock_telegram_service
-):
-    response = auth_client.post(
-        _list_url("telegramtriggernode"),
-        {"graph": graph.id, "node_name": "telegram", "fields": []},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert _author_id(TelegramTriggerNode, response.data["id"]) == regular_user.id
-    assert response.data["created_by"] == expected_user_summary(regular_user)
-
-
-@pytest.mark.django_db
-def test_create_decision_table_node_stamps_acting_user(auth_client, regular_user, graph):
-    response = auth_client.post(
-        _list_url("decisiontablenode"),
-        {"graph": graph.id, "node_name": "decide", "condition_groups": []},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert _author_id(DecisionTableNode, response.data["id"]) == regular_user.id
-
-
-@pytest.mark.django_db
-def test_create_classification_decision_table_node_stamps_acting_user(
-    auth_client, regular_user, graph
-):
-    response = auth_client.post(
-        _list_url("classificationdecisiontablenode"),
-        {"graph": graph.id, "node_name": "classify"},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert _author_id(ClassificationDecisionTableNode, response.data["id"]) == regular_user.id
-    assert response.data["created_by"] == expected_user_summary(regular_user)
-
-
-def _spoofed_author(user, shape: str):
-    if shape == "id":
-        return user.id
-    return {"id": user.id, "display_name": "Spoofed", "avatar_url": None}
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("shape", ["id", "summary"])
-def test_created_by_in_create_body_is_ignored(shape, auth_client, regular_user, editor, graph):
-    response = auth_client.post(
-        _list_url("graphnote"),
-        {
-            "graph": graph.id,
-            "content": "spoof",
-            "metadata": {},
-            "created_by": _spoofed_author(editor, shape),
-        },
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert _author_id(GraphNote, response.data["id"]) == regular_user.id
-    assert response.data["created_by"] == expected_user_summary(regular_user)
-
-
-# ---- REST update ----
-
-
-def _python_node(graph, python_code):
-    return PythonNode.objects.create(graph=graph, python_code=python_code, node_name="py")
-
-
-UPDATE_CASES = [
-    pytest.param(
-        lambda graph, python_code: GraphNote.objects.create(graph=graph, content="note"),
-        "graphnote",
-        {"content": "edited"},
-        id="graph_note",
-    ),
-    pytest.param(
-        lambda graph, python_code: StartNode.objects.create(graph=graph, variables={}),
-        "startnode",
-        {"variables": {"topic": "x"}},
-        id="start_node",
-    ),
-    pytest.param(_python_node, "pythonnode", {"node_name": "renamed"}, id="python_node"),
-    pytest.param(
-        lambda graph, python_code: ScheduleTriggerNode.objects.create(
-            graph=graph, node_name="nightly"
-        ),
-        "scheduletriggernode",
-        {"node_name": "renamed"},
-        id="schedule_trigger_node",
-    ),
-    pytest.param(
-        lambda graph, python_code: TelegramTriggerNode.objects.create(
-            graph=graph, node_name="telegram"
-        ),
-        "telegramtriggernode",
-        {"node_name": "renamed"},
-        id="telegram_trigger_node",
-    ),
-    pytest.param(
-        lambda graph, python_code: DecisionTableNode.objects.create(
-            graph=graph, node_name="decide"
-        ),
-        "decisiontablenode",
-        {"node_name": "renamed"},
-        id="decision_table_node",
-    ),
-    pytest.param(
-        lambda graph, python_code: ClassificationDecisionTableNode.objects.create(
-            graph=graph, node_name="classify"
-        ),
-        "classificationdecisiontablenode",
-        {"pre_input_map": {"a": "b"}},
-        id="classification_decision_table_node",
-    ),
-]
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(("make_node", "basename", "payload"), UPDATE_CASES)
-def test_update_of_unauthored_node_leaves_it_unauthored(
-    make_node, basename, payload, editor_client, graph, python_code, mock_telegram_service
-):
-    node = make_node(graph, python_code)
-
-    response = editor_client.patch(_detail_url(basename, node.pk), payload, format="json")
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert _author_id(type(node), node.pk) is None
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(("make_node", "basename", "payload"), UPDATE_CASES)
-def test_update_of_authored_node_keeps_author(
-    make_node,
-    basename,
-    payload,
-    editor_client,
-    regular_user,
-    graph,
-    python_code,
-    mock_telegram_service,
-):
-    node = make_node(graph, python_code)
-    type(node)._base_manager.filter(pk=node.pk).update(created_by=regular_user)
-
-    response = editor_client.patch(_detail_url(basename, node.pk), payload, format="json")
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert _author_id(type(node), node.pk) == regular_user.id
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("shape", ["id", "summary"])
-def test_created_by_in_update_body_is_ignored(shape, editor_client, regular_user, graph):
-    note = GraphNote.objects.create(graph=graph, content="note")
-
-    response = editor_client.patch(
-        _detail_url("graphnote", note.pk),
-        {"content": "edited", "created_by": _spoofed_author(regular_user, shape)},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert _author_id(GraphNote, note.pk) is None
-    assert response.data["created_by"] is None
-
-
-@pytest.mark.django_db
-def test_created_by_in_update_body_cannot_replace_author(
-    editor_client, editor, regular_user, graph
-):
-    note = GraphNote.objects.create(graph=graph, content="note", created_by=regular_user)
+@pytest.mark.parametrize("authored", [False, True], ids=["unauthored", "authored"])
+def test_update_never_changes_the_author(authored, editor_client, editor, regular_user, graph):
+    author = regular_user if authored else None
+    note = GraphNote.objects.create(graph=graph, content="note", created_by=author)
 
     response = editor_client.patch(
         _detail_url("graphnote", note.pk),
@@ -287,7 +92,11 @@ def test_created_by_in_update_body_cannot_replace_author(
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert _author_id(GraphNote, note.pk) == regular_user.id
+    assert _author_id(GraphNote, note.pk) == (regular_user.id if authored else None)
+
+
+def _python_node(graph, python_code):
+    return PythonNode.objects.create(graph=graph, python_code=python_code, node_name="py")
 
 
 # ---- graph bulk save ----

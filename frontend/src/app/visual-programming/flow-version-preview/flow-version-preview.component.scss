@@ -119,7 +119,7 @@ app-flow-graph {
     gap: var(--space-sm);
     color: var(--color-text-secondary);
 
-    &--error {
-        color: var(--color-status-error);
+    &--warning {
+        color: var(--color-warning);
     }
 }

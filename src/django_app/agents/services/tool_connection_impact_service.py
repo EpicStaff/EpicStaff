@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from tables.models.python_models import normalize_tool_variables
 
 from agents.models.surface_models import (
     AgentInlineSurfacePythonTool,
@@ -16,7 +17,7 @@ from agents.validators.surface_validator import required_user_inputs
 class ToolConnectionImpactService:
     @staticmethod
     def find_broken_connections(
-        tool, new_variables: list[dict], *, _resolver: EntityPermissionResolver
+        tool, new_variables: object, *, _resolver: EntityPermissionResolver
     ) -> tuple[list[dict], int]:
         """Return the tool's connections that `new_variables` would leave unable to run.
 
@@ -30,13 +31,16 @@ class ToolConnectionImpactService:
         view are named: a shared surface, a surface of an agent the caller can view, a
         node of a flow the caller can view. The other broken connections are counted.
 
+        `new_variables` is the request's value, unchecked in shape, so it is read like a
+        stored one: a value that is not a list counts as no variables.
+
         Returns:
             The named broken connections, and how many more break in places the
             caller cannot view.
         """
-        newly_required = required_user_inputs(new_variables) - required_user_inputs(
-            tool.variables or []
-        )
+        newly_required = required_user_inputs(
+            normalize_tool_variables(new_variables)
+        ) - required_user_inputs(tool.declared_variables)
         if not newly_required:
             return [], 0
 

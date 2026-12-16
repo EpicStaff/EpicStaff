@@ -15,12 +15,11 @@ Every resource request carries the active organization in the `X-Organization-Id
 Every org-scoped resource is one of:
 
 - **Strict** — owned by exactly one org (an `org` foreign key). Examples: Graph, Agent, Crew, Task,
-  the config rows (`LLMConfig`, `EmbeddingConfig`, `RealtimeConfig`, `RealtimeTranscriptionConfig`),
-  `McpTool`, `PythonCodeToolConfig`, `SourceCollection`, `Label`.
+  the config rows (`LLMConfig`, `EmbeddingConfig`, `OpenAIRealtimeConfig`,
+  `ElevenLabsRealtimeConfig`, `GeminiRealtimeConfig`), `McpTool`, `PythonCodeToolConfig`, `SourceCollection`, `Label`.
 - **Hybrid** — either a **shared built-in** (visible to every org, no owning org) **or** an org's own
-  **custom** row (org-private). Examples: `LLMModel` / `EmbeddingModel` / `RealtimeModel` /
-  `RealtimeTranscriptionModel` (built-ins have `is_custom = false`); `PythonCodeTool` (built-ins have
-  `built_in = true`).
+  **custom** row (org-private). Examples: `LLMModel` / `EmbeddingModel` (built-ins have
+  `is_custom = false`); `PythonCodeTool` (built-ins have `built_in = true`).
 
 ## Read isolation
 
@@ -42,8 +41,7 @@ orphan row.
 
 This rule is applied uniformly wherever such references appear, including (non-exhaustive):
 
-- **Agent** — `llm_config`, `fcm_llm_config`, `knowledge_collection`, `rag`, `tool_ids`, and the
-  nested realtime-agent's `realtime_config` / `realtime_transcription_config`.
+- **Agent** — `llm_config`, `fcm_llm_config`, `knowledge_collection`, `rag`, `tool_ids`.
 - **Task** — `agent`, `crew`, `tool_ids`.
 - **Crew** — `manager_llm_config`, `memory_llm_config`, `planning_llm_config`, `embedding_config`, `agents`.
 - **Task** — context tasks must belong to the task's own crew (⇒ same org).
@@ -57,8 +55,7 @@ This rule is applied uniformly wherever such references appear, including (non-e
 - **init-realtime** (`POST /api/init-realtime/`) requires `AGENTS.READ` and an `agent_id` in the active
   org.
 - **Configs → model** (hybrid targets — shared built-ins allowed, other orgs' custom rows rejected):
-  `LLMConfig.model`, `EmbeddingConfig.model`, `RealtimeConfig.realtime_model`,
-  `RealtimeTranscriptionConfig.realtime_transcription_model`.
+  `LLMConfig.model`, `EmbeddingConfig.model`.
 - **Tool configs** (hybrid target): `PythonCodeToolConfig.tool`; `PythonCodeToolConfigField.tool`.
 - **Graph nodes**: `SubGraphNode.subgraph`.
 - **Label** — `parent`.

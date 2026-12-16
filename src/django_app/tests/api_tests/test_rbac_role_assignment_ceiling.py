@@ -12,6 +12,7 @@ from rbac.models import OrganizationUser, Role, RoleFlowEntityPermission, RolePe
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes, error_context
 
 MEMBERSHIPS_URL = "/api/admin/memberships/"
 ROLES_URL = "/api/admin/roles/"
@@ -93,9 +94,9 @@ def test_assign_role_refused_when_role_exceeds_assigner_on_one_item(
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
         body = response.json()
-        assert body["code"] == "permission_escalation_denied"
-        assert body["denied_entities"] == []
-        assert body["hidden_denied_count"] == 1
+        assert error_codes(body)[0] == "permission_escalation_denied"
+        assert error_context(body)["denied_entities"] == []
+        assert error_context(body)["hidden_denied_count"] == 1
         assert "Payroll" not in response.content.decode()
     membership.refresh_from_db()
     assert membership.role == role_viewer
@@ -108,7 +109,7 @@ def test_add_member_refused_when_role_exceeds_assigner_on_one_item(
     response = add_member(client_as(team_lead), acme, role_member, newcomer)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.json()["code"] == "permission_escalation_denied"
+    assert error_codes(response.json())[0] == "permission_escalation_denied"
     assert not OrganizationUser.objects.filter(user=newcomer).exists()
 
 
@@ -214,8 +215,8 @@ def test_assigning_a_role_that_views_new_flows_needs_the_same_of_the_assigner(
     membership.refresh_from_db()
     if expected_status == status.HTTP_403_FORBIDDEN:
         body = response.json()
-        assert body["code"] == "permission_escalation_denied"
-        assert (body["denied_entities"], body["hidden_denied_count"]) == ([], 0)
+        assert error_codes(body)[0] == "permission_escalation_denied"
+        assert (error_context(body)["denied_entities"], error_context(body)["hidden_denied_count"]) == ([], 0)
         assert membership.role == night_shift
     else:
         assert membership.role == reader
@@ -246,8 +247,8 @@ def test_deleting_a_role_does_not_reassign_holders_beyond_the_deleter(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
     body = response.json()
-    assert body["code"] == "permission_escalation_denied"
-    assert (body["denied_entities"], body["hidden_denied_count"]) == ([], 1)
+    assert error_codes(body)[0] == "permission_escalation_denied"
+    assert (error_context(body)["denied_entities"], error_context(body)["hidden_denied_count"]) == ([], 1)
     assert "Payroll" not in response.content.decode()
     assert Role.objects.filter(pk=interns.pk).exists()
     membership.refresh_from_db()
@@ -321,11 +322,11 @@ def test_saving_a_rule_beyond_the_callers_own_actions_on_the_item_is_403(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     body = response.json()
-    assert body["code"] == "permission_escalation_denied"
-    assert body["denied_entities"] == [
+    assert error_codes(body)[0] == "permission_escalation_denied"
+    assert error_context(body)["denied_entities"] == [
         {"entity_type": "flow", "id": refund_bot.id, "name": "Refund bot", "action": "update"}
     ]
-    assert body["hidden_denied_count"] == 0
+    assert error_context(body)["hidden_denied_count"] == 0
     assert not RoleFlowEntityPermission.objects.filter(role=support).exists()
     support.refresh_from_db()
     assert support.name == "Support"
@@ -391,11 +392,11 @@ def test_creating_a_role_that_gives_actions_on_every_flow_beyond_the_caller_is_4
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     body = response.json()
-    assert body["code"] == "permission_escalation_denied"
-    assert body["denied_entities"] == [
+    assert error_codes(body)[0] == "permission_escalation_denied"
+    assert error_context(body)["denied_entities"] == [
         {"entity_type": "flow", "id": refund_bot.id, "name": "Refund bot", "action": "update"}
     ]
-    assert body["hidden_denied_count"] == 0
+    assert error_context(body)["hidden_denied_count"] == 0
     assert not Role.objects.filter(name="Editors").exists()
 
 
@@ -421,9 +422,9 @@ def test_creating_a_role_with_the_checkbox_on_needs_it_on_the_callers_role(
 
     assert with_it_on.status_code == status.HTTP_403_FORBIDDEN
     refusal = with_it_on.json()
-    assert refusal["code"] == "permission_escalation_denied"
+    assert error_codes(refusal)[0] == "permission_escalation_denied"
     # The same keys as a refusal about items, empty.
-    assert (refusal["denied_entities"], refusal["hidden_denied_count"]) == ([], 0)
+    assert (error_context(refusal)["denied_entities"], error_context(refusal)["hidden_denied_count"]) == ([], 0)
     assert not Role.objects.filter(name="Readers").exists()
     assert with_it_off.status_code == status.HTTP_201_CREATED, with_it_off.json()
 
@@ -443,8 +444,8 @@ def test_default_actions_beyond_the_callers_own_are_refused_in_the_same_shape(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     body = response.json()
-    assert body["code"] == "permission_escalation_denied"
-    assert (body["denied_entities"], body["hidden_denied_count"]) == ([], 0)
+    assert error_codes(body)[0] == "permission_escalation_denied"
+    assert (error_context(body)["denied_entities"], error_context(body)["hidden_denied_count"]) == ([], 0)
     assert not RolePermission.objects.filter(role=support).exists()
 
 

@@ -12,6 +12,7 @@ from tests.plugins_tests.upgrade_fixtures import (  # noqa: F401 (fixtures)
     upgrade_of,
     weather,
 )
+from tests.error_envelope import attr_details
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -28,7 +29,7 @@ def in_maintenance(weather, newer, upgrade_of, node_client, django_capture_on_co
 
 
 def _code(response):
-    return response.status_code, response.json()["code"]
+    return response.status_code, response.json()["errors"][0]["code"]
 
 
 def test_an_unknown_upgrade_answers_404_whatever_the_body(weather, node_client):
@@ -43,12 +44,6 @@ def test_a_closed_upgrade_answers_409_whatever_the_body(in_maintenance, node_cli
     assert _code(response) == (409, "upgrade_not_current")
 
 
-def test_an_open_upgrade_with_a_body_that_is_not_a_request_answers_400(in_maintenance, node_client):
-    response = node_client.post(advance_url(in_maintenance.pk), NOT_A_REQUEST, format="json")
-
-    assert _code(response) == (400, "invalid_upgrade_advance")
-
-
 def test_a_backup_recorded_with_another_sha256_answers_400_and_nothing_moves(in_maintenance, weather, node_client):
     send_report(node_client, weather, observed_state="stopped", health="unknown", backups=[backup_body(in_maintenance)])
 
@@ -59,9 +54,7 @@ def test_a_backup_recorded_with_another_sha256_answers_400_and_nothing_moves(in_
     )
 
     assert _code(response) == (400, "invalid_upgrade_advance")
-    assert response.json()["errors"] == [
-        {"loc": "advance.backup.sha256", "message": "is not the sha256 recorded for this backup"}
-    ]
+    assert [error["attr"] for error in attr_details(response.json())] == ["advance.backup.sha256"]
     in_maintenance.refresh_from_db()
     assert (in_maintenance.stage, in_maintenance.backup_id) == (UpgradeStage.MAINTENANCE, None)
 

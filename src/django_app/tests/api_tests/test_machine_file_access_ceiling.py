@@ -28,6 +28,7 @@ from tables.models.node_storage_access_models import NodeStorageAccessItem, Node
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
+from tests.error_envelope import error_context, error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -169,7 +170,7 @@ def test_cannot_give_a_node_edit_on_a_file_the_saver_can_only_view(viewer_client
     response = _create_python_node(viewer_client, flow, _row(report, can_edit=ALLOW))
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "update"}
     ]
     assert not PythonNode.objects.filter(graph=flow).exists()
@@ -219,7 +220,7 @@ def test_folder_edit_row_needs_edit_on_everything_inside(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
-    assert body["denied_entities"] == [
+    assert error_context(body)["denied_entities"] == [
         {
             "entity_type": "file",
             "id": folder_with_a_hidden_file.pk,
@@ -227,7 +228,7 @@ def test_folder_edit_row_needs_edit_on_everything_inside(
             "action": "update",
         }
     ]
-    assert body["hidden_denied_count"] == 1
+    assert error_context(body)["hidden_denied_count"] == 1
 
 
 @pytest.mark.django_db
@@ -242,11 +243,11 @@ def test_a_folder_refusal_names_what_inside_the_saver_sees_and_counts_the_rest(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
-    assert body["denied_entities"] == [
+    assert error_context(body)["denied_entities"] == [
         {"entity_type": "file", "id": viewable.pk, "name": "b.csv", "action": "update"},
         {"entity_type": "file", "id": folder.pk, "name": "payroll", "action": "update"},
     ]
-    assert body["hidden_denied_count"] == 1
+    assert error_context(body)["hidden_denied_count"] == 1
 
 
 @pytest.mark.django_db
@@ -274,11 +275,11 @@ def test_a_folder_refused_itself_and_for_its_contents_is_counted_once(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
-    assert {entity["id"] for entity in body["denied_entities"]} == {
+    assert {entity["id"] for entity in error_context(body)["denied_entities"]} == {
         storage_file.pk for storage_file in inside_docs
     }
     # "docs" and "zz" are the two more items; the hidden "sealed.csv" is counted apart.
-    assert (body["more_denied_count"], body["hidden_denied_count"]) == (2, 1)
+    assert (error_context(body)["more_denied_count"], error_context(body)["hidden_denied_count"]) == (2, 1)
 
 
 @pytest.mark.django_db
@@ -296,11 +297,11 @@ def test_a_folder_row_of_two_actions_is_refused_when_an_item_inside_lacks_only_o
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
-    assert body["denied_entities"] == [
+    assert error_context(body)["denied_entities"] == [
         {"entity_type": "file", "id": view_only.pk, "name": "b.csv", "action": "update"},
         {"entity_type": "file", "id": folder.pk, "name": "ledger", "action": "update"},
     ]
-    assert body["hidden_denied_count"] == 0
+    assert error_context(body)["hidden_denied_count"] == 0
     assert not PythonNode.objects.filter(graph=flow).exists()
 
 
@@ -319,7 +320,7 @@ def test_giving_edit_on_a_folder_needs_create_on_the_folders_inside_it(
     response = _create_python_node(client, flow, _row(folder, can_edit=ALLOW))
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "file", "id": archive.pk, "name": "archive", "action": "create"},
         {"entity_type": "file", "id": folder.pk, "name": "contracts", "action": "create"},
     ]
@@ -344,11 +345,11 @@ def test_files_of_another_org_under_the_same_folder_path_are_never_counted_or_na
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
-    assert body["denied_entities"] == [
+    assert error_context(body)["denied_entities"] == [
         {"entity_type": "file", "id": viewable.pk, "name": "b.csv", "action": "update"},
         {"entity_type": "file", "id": folder.pk, "name": "payroll", "action": "update"},
     ]
-    assert body["hidden_denied_count"] == 1
+    assert error_context(body)["hidden_denied_count"] == 1
 
 
 @pytest.fixture
@@ -368,10 +369,10 @@ def test_giving_view_or_list_on_a_folder_needs_view_on_everything_inside(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
-    assert body["denied_entities"] == [
+    assert error_context(body)["denied_entities"] == [
         {"entity_type": "file", "id": hr_folder.pk, "name": "hr", "action": "read"}
     ]
-    assert body["hidden_denied_count"] == 1
+    assert error_context(body)["hidden_denied_count"] == 1
     assert "salaries" not in response.content.decode()
     assert not PythonNode.objects.filter(graph=flow).exists()
 
@@ -431,7 +432,7 @@ def test_changing_code_under_a_granted_row_needs_every_granted_action(
         )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "delete"}
     ]
     node.python_code.refresh_from_db()
@@ -521,7 +522,7 @@ def test_file_extractor_list_rejects_edit_and_delete(admin_client, flow, report)
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    message = response.json()["message"]
+    message = error_text(response.json())
     assert "This node can only view files." in message
     assert "can_edit" in message and "can_delete" in message and "can_view" not in message
     assert not FileExtractorNode.objects.filter(graph=flow).exists()
@@ -555,7 +556,7 @@ def test_surface_row_widened_from_view_to_delete_is_checked(viewer_client, acme,
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "delete"}
     ]
     assert SurfaceStorageItem.objects.get(surface=surface).can_delete == UNSET
@@ -576,7 +577,7 @@ def test_inline_surface_rows_are_checked_in_bulk_save(viewer_client, flow, repor
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["denied_entities"][0]["id"] == report.pk
+    assert error_context(response.json())["denied_entities"][0]["id"] == report.pk
     assert not TaskNode.objects.filter(graph=flow).exists()
 
 
@@ -627,7 +628,7 @@ def test_a_row_another_surface_of_the_node_already_covers_still_needs_its_action
     response = viewer_client.patch(f"/api/tasknodes/{node.pk}/", change, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "file", "id": final.pk, "name": "final.csv", "action": "update"}
     ]
     assert list(node.surface_list.all()) == [shared]
@@ -660,8 +661,8 @@ def test_a_row_on_a_path_that_normalizes_to_another_one_is_refused_at_save(
         stored = NodeStorageAccessItem.objects.filter(storage_file=odd)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.json()["message"] == (
-        f'{list_field}: storage_file: Invalid pk "{odd.pk}" - object does not exist.'
+    assert error_text(response.json()) == (
+        f'{list_field}.0.storage_file: Invalid pk "{odd.pk}" - object does not exist.'
     )
     assert not stored.exists()
 
@@ -863,7 +864,7 @@ def test_attaching_a_surface_granting_edit_on_a_folder_the_caller_cannot_edit_is
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["hidden_denied_count"] == 1
+    assert error_context(response.json())["hidden_denied_count"] == 1
     assert not node.surface_list.exists()
 
 
@@ -977,8 +978,8 @@ def test_copying_a_node_whose_attached_surface_grants_what_the_copier_lacks_is_r
     response = editor_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert "Finance editing" in response.json()["message"]
-    assert response.json()["hidden_denied_count"] == 1
+    assert "Finance editing" in error_text(response.json())
+    assert error_context(response.json())["hidden_denied_count"] == 1
     assert Graph.objects.count() == flows_before
 
 
@@ -997,8 +998,8 @@ def test_a_copy_refusal_counts_a_hidden_file_reached_through_two_surfaces_once(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
-    assert body["hidden_denied_count"] == 1
-    assert "Finance editing" in body["message"] and "Finance review" in body["message"]
+    assert error_context(body)["hidden_denied_count"] == 1
+    assert "Finance editing" in error_text(body) and "Finance review" in error_text(body)
 
 
 @pytest.mark.django_db
@@ -1053,7 +1054,7 @@ def test_setting_a_default_surface_with_rows_the_caller_lacks_is_refused(
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "update"}
     ]
     assert not AgentDefaultSurface.objects.filter(agent_definition=agent).exists()
@@ -1092,7 +1093,7 @@ def test_moving_a_default_surface_from_flows_to_realtime_is_checked(
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "update"}
     ]
     assert AgentDefaultSurface.objects.get(agent_definition=agent).place == "flow"
@@ -1111,7 +1112,7 @@ def test_handing_a_surface_to_a_new_owner_agent_checks_the_rows_its_chat_gets(
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "update"}
     ]
     editing_surface.refresh_from_db()

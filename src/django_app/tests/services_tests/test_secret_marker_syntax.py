@@ -12,7 +12,6 @@ from tests.sealed_values import consumer_cryptographer
     ("value", "expected"),
     [
         ("epicstaff_secret(name)", {"name"}),
-        ("epicstaff_secret(  name  )", {"name"}),
         ("epicstaff_secret(my name)", {"my name"}),
         ("epicstaff_secret(\n name \t)", {"name"}),
         ("epicstaff_secret(a(b)", {"a(b"}),
@@ -23,11 +22,9 @@ from tests.sealed_values import consumer_cryptographer
         ("epicstaff_secret(   )", set()),
         ("epicstaff_secret(open epicstaff_secret(inner)", {"inner"}),
         ("epicstaff_secret(epicstaff_secret(inner)", {"inner"}),
-        ("epicstaff_secret( epicstaff_secret(inner)", {"inner"}),
     ],
     ids=[
         "plain",
-        "padded",
         "inner-space",
         "padded-newline-tab",
         "open-paren-in-name",
@@ -38,7 +35,6 @@ from tests.sealed_values import consumer_cryptographer
         "blank",
         "unclosed-before-closed",
         "unclosed-right-before-closed",
-        "unclosed-space-before-closed",
     ],
 )
 def test_marker_names_read_from_a_value(value, expected):

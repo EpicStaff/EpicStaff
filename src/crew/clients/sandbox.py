@@ -5,6 +5,10 @@ the result on its own Redis result channel, which this client never touches. Wha
 adds is the guarantee that a run never waits forever: a full sandbox is retried for a
 bounded budget, and a pending result is checked against the sandbox every
 `STATUS_POLL_INTERVAL_SECONDS` so an execution the sandbox lost is reported, not awaited.
+
+Every failure leaves this client as a `SandboxError` whose message is fit to show the
+user: the `detail` of a 4xx answer in foundation's error envelope, or a fixed fact. Any
+other answer body (a 5xx, a proxy's HTML page, an empty body) is only logged.
 """
 
 import asyncio
@@ -20,7 +24,6 @@ from foundation.transport.http import (
     AsyncClient,
     ClientBadGatewayError,
     ClientConnectionError,
-    ClientError,
     ClientGatewayTimeoutError,
     ClientHTTPStatusError,
     ClientNotFoundError,
@@ -28,6 +31,7 @@ from foundation.transport.http import (
     ClientUnavailableError,
 )
 from src.shared.models.sandbox_execution import ExecutionRequest
+from src.shared.sandbox_answers import log_unshown_answer, refusal_error
 from src.shared.sandbox_errors import (
     SandboxError,
     SandboxExecutionLostError,
@@ -106,7 +110,8 @@ class SandboxClient(AsyncClient):
         Raises:
             SandboxOverloadedError: The sandbox was still full when the budget ran out.
             SandboxUnreachableError: The sandbox could not be reached within the budget.
-            SandboxError: The sandbox refused the execution; the message is its error body.
+            SandboxError: The sandbox refused the execution; the message is the `detail`
+                of its 4xx error envelope, or a fixed fact for any other answer.
         """
         payload = request.model_dump(mode="json")
         deadline = monotonic() + self.queue_timeout
@@ -121,14 +126,14 @@ class SandboxClient(AsyncClient):
                 # filled up; re-posting would then wait on a 503 for nothing.
                 if earlier_attempt_unanswered and await self._is_known(request.execution_id):
                     return
-                failure: SandboxError = SandboxOverloadedError(self.queue_timeout)
+                failure: SandboxError = SandboxOverloadedError()
                 requested_wait = _retry_after_seconds(error.response)
             except _UNANSWERED_ERRORS:
                 earlier_attempt_unanswered = True
                 failure = SandboxUnreachableError()
                 requested_wait = 0.0
             except ClientHTTPStatusError as error:
-                raise SandboxError(error.response.text) from error
+                raise refusal_error(error.response) from None
 
             remaining = deadline - monotonic()
             if remaining <= 0:
@@ -151,11 +156,21 @@ class SandboxClient(AsyncClient):
             SandboxExecutionLostError: The sandbox does not know the execution: it was
                 lost on a restart, or its result was published long enough ago to be
                 forgotten.
+            SandboxUnreachableError: No usable answer: the request timed out, the
+                connection failed, or the sandbox answered 5xx. Worth asking again.
+            SandboxError: The sandbox refused the request with another 4xx.
         """
         try:
             response = await self.get(f"/executions/{quote(execution_id, safe='')}")
         except ClientNotFoundError:
             raise SandboxExecutionLostError() from None
+        except (ClientTimeoutError, ClientConnectionError):
+            raise SandboxUnreachableError() from None
+        except ClientHTTPStatusError as error:
+            if error.response.status_code >= 500:
+                log_unshown_answer(error.response)
+                raise SandboxUnreachableError() from None
+            raise refusal_error(error.response) from None
         return response.json()["status"]
 
     async def wait_for_result[T](
@@ -178,6 +193,7 @@ class SandboxClient(AsyncClient):
                 result arrived.
             SandboxUnreachableError: `MAX_STATUS_FAILURES` status checks in a row failed.
             SandboxResultTimeoutError: `backstop` seconds passed without a result.
+            SandboxError: The sandbox refused a status check with a 4xx other than 404.
         """
         result_task = asyncio.ensure_future(result)
         timeout = asyncio.timeout(backstop)
@@ -187,7 +203,7 @@ class SandboxClient(AsyncClient):
         except TimeoutError:
             # The result itself may raise TimeoutError; only an expired backstop is ours.
             if timeout.expired():
-                raise SandboxResultTimeoutError(backstop) from None
+                raise SandboxResultTimeoutError() from None
             raise
         finally:
             result_task.cancel()
@@ -205,11 +221,7 @@ class SandboxClient(AsyncClient):
                 if result_task.done():
                     return result_task.result()
                 raise
-            except (ClientTimeoutError, ClientConnectionError):
-                consecutive_failures += 1
-            except ClientHTTPStatusError as error:
-                if error.response.status_code < 500:
-                    raise
+            except SandboxUnreachableError:
                 consecutive_failures += 1
             else:
                 consecutive_failures = 0
@@ -219,7 +231,7 @@ class SandboxClient(AsyncClient):
     async def _is_known(self, execution_id: str) -> bool:
         try:
             await self.status(execution_id)
-        except (SandboxExecutionLostError, ClientError):
+        except SandboxError:
             return False
         return True
 

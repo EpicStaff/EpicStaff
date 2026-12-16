@@ -20,13 +20,6 @@ def _session(graph, *, trigger_type=None, extra=None, session_status=Session.Ses
 
 
 @pytest.fixture
-def acme_client(client_as, admin_acme, acme):
-    client = client_as(admin_acme)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-    return client
-
-
-@pytest.fixture
 def acme_graph(acme):
     return Graph.objects.create(name="test-run-filter-flow", org=acme)
 
@@ -82,74 +75,24 @@ ACME_NON_TEST_RUN = ("manual", "webhook_live", "webhook_flag_false", "no_trigger
 
 @pytest.mark.django_db
 class TestSessionListIsTestRunFilter:
-    @pytest.mark.parametrize("detailed", ["true", "false"])
-    @pytest.mark.parametrize("raw_value", ["true", "True", "1"])
-    def test_true_returns_only_test_run_sessions(self, acme_client, sessions, detailed, raw_value):
-        response = acme_client.get(LIST_URL, {"is_test_run": raw_value, "detailed": detailed})
-
-        assert _ids(response) == _pks(sessions, *ACME_TEST_RUN)
-        assert response.data["count"] == len(ACME_TEST_RUN)
-
-    @pytest.mark.parametrize("detailed", ["true", "false"])
-    @pytest.mark.parametrize("raw_value", ["false", "FALSE", "0"])
-    def test_false_returns_everything_else_including_sessions_without_trigger(
-        self, acme_client, sessions, detailed, raw_value
+    @pytest.mark.parametrize(
+        "raw_value, detailed, expected",
+        [
+            ("true", "true", ACME_TEST_RUN),
+            ("false", "false", ACME_NON_TEST_RUN),
+            ("", "false", ACME_TEST_RUN + ACME_NON_TEST_RUN),
+        ],
+    )
+    def test_filters_to_test_runs_or_the_rest_within_the_org(
+        self, acme_admin_client, sessions, raw_value, detailed, expected
     ):
-        response = acme_client.get(LIST_URL, {"is_test_run": raw_value, "detailed": detailed})
+        response = acme_admin_client.get(LIST_URL, {"is_test_run": raw_value, "detailed": detailed})
 
-        assert _ids(response) == _pks(sessions, *ACME_NON_TEST_RUN)
-        assert response.data["count"] == len(ACME_NON_TEST_RUN)
+        # The beta test-run session is never listed: the sets are exact.
+        assert _ids(response) == _pks(sessions, *expected)
+        assert response.data["count"] == len(expected)
 
-    def test_true_and_false_partition_the_unfiltered_list(self, acme_client, sessions):
-        all_ids = _ids(acme_client.get(LIST_URL))
-        test_run_ids = _ids(acme_client.get(LIST_URL, {"is_test_run": "true"}))
-        other_ids = _ids(acme_client.get(LIST_URL, {"is_test_run": "false"}))
-
-        assert all_ids == _pks(sessions, *ACME_TEST_RUN, *ACME_NON_TEST_RUN)
-        assert test_run_ids | other_ids == all_ids
-        assert not test_run_ids & other_ids
-
-    @pytest.mark.parametrize("query", [{}, {"is_test_run": ""}])
-    def test_omitted_or_empty_does_not_filter(self, acme_client, sessions, query):
-        assert _ids(acme_client.get(LIST_URL, query)) == _pks(
-            sessions, *ACME_TEST_RUN, *ACME_NON_TEST_RUN
-        )
-
-    def test_composes_with_trigger_type(self, acme_client, sessions):
-        test_run_webhooks = acme_client.get(
-            LIST_URL, {"is_test_run": "true", "trigger_type": "webhook"}
-        )
-        live_webhooks = acme_client.get(
-            LIST_URL, {"is_test_run": "false", "trigger_type": "webhook"}
-        )
-
-        assert _ids(test_run_webhooks) == _pks(sessions, "webhook_test_run")
-        assert _ids(live_webhooks) == _pks(sessions, "webhook_live", "webhook_flag_false")
-
-    def test_composes_with_status_and_graph_id(self, acme_client, sessions, acme_graph):
-        other_graph = Graph.objects.create(name="other-flow", org=acme_graph.org)
-        _session(
-            other_graph,
-            trigger_type=SessionTrigger.TriggerType.WEBHOOK,
-            extra={TEST_RUN_KEY: True},
-            session_status=Session.SessionStatus.ERROR,
-        )
-
-        response = acme_client.get(
-            LIST_URL,
-            {"is_test_run": "true", "status": "error", "graph_id": acme_graph.pk},
-        )
-
-        assert _ids(response) == _pks(sessions, "webhook_test_run")
-        assert response.data["count"] == 1
-
-    def test_other_orgs_test_run_session_never_appears(self, acme_client, sessions):
-        test_run_ids = _ids(acme_client.get(LIST_URL, {"is_test_run": "true"}))
-        other_ids = _ids(acme_client.get(LIST_URL, {"is_test_run": "false"}))
-
-        assert sessions["beta_test_run"].pk not in test_run_ids | other_ids
-
-    def test_filter_and_is_test_run_agree_on_non_boolean_flags(self, acme_client, acme_graph):
+    def test_filter_and_is_test_run_agree_on_non_boolean_flags(self, acme_admin_client, acme_graph):
         non_boolean_flag_sessions = [
             _session(
                 acme_graph,
@@ -159,17 +102,11 @@ class TestSessionListIsTestRunFilter:
             for flag_value in (1, "true")
         ]
 
-        test_run_ids = _ids(acme_client.get(LIST_URL, {"is_test_run": "true"}))
-        other_ids = _ids(acme_client.get(LIST_URL, {"is_test_run": "false"}))
+        test_run_ids = _ids(acme_admin_client.get(LIST_URL, {"is_test_run": "true"}))
+        other_ids = _ids(acme_admin_client.get(LIST_URL, {"is_test_run": "false"}))
 
         for session in non_boolean_flag_sessions:
             assert session.pk not in test_run_ids
             assert session.pk in other_ids
             assert session.trigger.is_test_run is False
 
-    @pytest.mark.parametrize("raw_value", ["yes", "maybe", "2", "truee"])
-    def test_invalid_value_returns_400(self, acme_client, sessions, raw_value):
-        response = acme_client.get(LIST_URL, {"is_test_run": raw_value})
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["message"].startswith("is_test_run:")

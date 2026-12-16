@@ -1,6 +1,5 @@
 """
-API tests for initializing a realtime session from a RealtimeAgentDefinition
-(the AgentDefinition-based counterpart to the legacy RealtimeAgent flow).
+API tests for initializing a realtime session from a RealtimeAgentDefinition.
 
 Covers:
 - Happy path: agent_definition_id -> 201 + connection_key, redis publish with
@@ -10,13 +9,19 @@ Covers:
 - Place filtering: place=CHAT-only surfaces are excluded; owned surfaces with
   no explicit AgentDefaultSurface row are included (implicit ALL).
 - Graph-rag tie-break: basic search config wins over local when both are set.
-- Validation: missing agent_definition_id -> 400; unknown agent_definition_id
-  -> 400.
+- Knowledge is searched only through a RAG with a usable index, whatever its status.
+- Refusals: another org's definition answers like an unknown id (400); an
+  LLM config the model does not accept -> 400, nothing published; a storage tool in an
+  org without its storage credential -> 500 org_storage_credential_missing; the voice
+  agent's organisation at its spend limit -> 429, nothing published.
 """
 
 import json
 import re
+from datetime import UTC, datetime
+from unittest.mock import patch
 
+import fakeredis
 import pytest
 from django.urls import reverse
 from rest_framework import status
@@ -29,8 +34,10 @@ from agents.models.surface_models import (
     SurfaceKnowledge,
     SurfaceNaiveSearchConfig,
     SurfacePythonTool,
+    SurfaceStorageItem,
     ToolMode,
 )
+from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.collection_models import (
     BaseRagType,
     SourceCollection,
@@ -38,8 +45,11 @@ from tables.models.knowledge_models.collection_models import (
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.models.python_models import PythonCode, PythonCodeTool
-from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentDefinition
+from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
+from tables.services.redis_service import RedisService
+from tests.error_envelope import error_codes, error_text
 from tests.fixtures import *  # noqa: F401,F403
+from tests.knowledge_index import index_graph_rag, index_naive_rag
 
 
 # ---------------------------------------------------------------------------
@@ -101,10 +111,12 @@ def naive_collection(default_org):
 @pytest.fixture
 def completed_naive_rag(naive_collection):
     base_rag_type = BaseRagType.objects.get(source_collection=naive_collection)
-    return NaiveRag.objects.create(
+    naive_rag = NaiveRag.objects.create(
         base_rag_type=base_rag_type,
         rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
     )
+    index_naive_rag(naive_rag)
+    return naive_rag
 
 
 @pytest.fixture
@@ -121,9 +133,11 @@ def graph_collection(default_org):
 @pytest.fixture
 def completed_graph_rag(graph_collection):
     base_rag_type = BaseRagType.objects.get(source_collection=graph_collection)
-    return GraphRag.objects.create(
-        base_rag_type=base_rag_type,
-        rag_status=GraphRag.GraphRagStatus.COMPLETED,
+    return index_graph_rag(
+        GraphRag.objects.create(
+            base_rag_type=base_rag_type,
+            rag_status=GraphRag.GraphRagStatus.COMPLETED,
+        )
     )
 
 
@@ -139,49 +153,25 @@ def _published_payload(redis_client_mock) -> dict:
 
 
 @pytest.mark.django_db
-def test_init_realtime_agent_definition_happy_path(
-    rt_agent_definition, auth_client, redis_client_mock
-):
-    url = reverse("init-realtime")
-
-    response = auth_client.post(
-        url,
-        data={"agent_definition_id": rt_agent_definition.pk},
-        format="json",
-    )
-    response_data = response.json()
-
-    assert response.status_code == status.HTTP_201_CREATED, response_data
-    assert "connection_key" in response_data
-    assert isinstance(response_data["connection_key"], str)
-
-    redis_client_mock.publish.assert_called_once()
-
-    payload = _published_payload(redis_client_mock)
-    agent_definition = rt_agent_definition.agent_definition
-    assert payload["role"] == agent_definition.name
-    assert payload["goal"] == agent_definition.description
-    assert payload["backstory"] == agent_definition.instructions
-    assert payload["memory"] is False
-
-
-@pytest.mark.django_db
-def test_init_realtime_agent_definition_populates_created_by_for_browser_session(
+def test_init_realtime_agent_definition_publishes_the_agent_schema(
     rt_agent_definition, auth_client, regular_user, redis_client_mock
 ):
-    """Same finding-#33 follow-up as the legacy agent_id path: a browser
-    `/chats` session on an AgentDefinition-backed voice agent still has a
-    real authenticated user, so `user_id` must be populated."""
-    url = reverse("init-realtime")
-
+    """A browser session publishes the definition's role/goal/backstory and the
+    signed-in user's id, so the realtime service can attribute the session."""
     response = auth_client.post(
-        url,
+        reverse("init-realtime"),
         data={"agent_definition_id": rt_agent_definition.pk},
         format="json",
     )
 
     assert response.status_code == status.HTTP_201_CREATED, response.json()
-    assert _published_payload(redis_client_mock)["user_id"] == regular_user.id
+    assert response.json()["connection_key"]
+    payload = _published_payload(redis_client_mock)
+    assert payload["role"] == "voice-agent"
+    assert payload["goal"] == "Helps with voice tasks"
+    assert payload["backstory"] == "Be concise and helpful"
+    assert payload["memory"] is False
+    assert payload["user_id"] == regular_user.id
 
 
 # ---------------------------------------------------------------------------
@@ -322,37 +312,110 @@ def test_init_realtime_agent_definition_graph_rag_basic_wins_over_local(
 
 
 # ---------------------------------------------------------------------------
-# 5. Validation
+# 4b. A voice agent searches a RAG only through a usable index, whatever its status
 # ---------------------------------------------------------------------------
-
-
-def _other_orgs_realtime_agent_definition_id(org_b):
-    other_rt_agent_definition = RealtimeAgentDefinition.objects.create(
-        agent_definition=AgentDefinition.objects.create(org=org_b, name="other-org-agent"),
-        openai_config=OpenAIRealtimeConfig.objects.create(custom_name="other-org-openai-config", org=org_b),
-    )
-    return {"agent_definition_id": other_rt_agent_definition.pk}
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "body",
-    [lambda org_b: {}, lambda org_b: {"agent_definition_id": 999999}, _other_orgs_realtime_agent_definition_id],
-    ids=["no-id", "unknown-id", "other-orgs-definition"],
+    ("rag_type", "rag_status", "indexed", "is_searched"),
+    [
+        # An outdated, partly failed or failed re-index keeps an index the agent searches.
+        ("naive", "outdated", True, True),
+        ("naive", "partial", True, True),
+        ("naive", "failed", True, True),
+        ("graph", "outdated", True, True),
+        ("graph", "failed", True, True),
+        # Nothing indexed: left out, completed or not.
+        ("naive", "completed", False, False),
+        ("graph", "completed", False, False),
+    ],
 )
-def test_init_realtime_refuses_a_definition_the_caller_cannot_use(auth_client, org_b, body):
-    """An unknown id and another org's id get the same answer, so a guessed pk
-    reveals nothing (the view's broad except turns the missing-agent 404 into 400)."""
+def test_init_realtime_searches_a_collection_only_through_an_indexed_rag(
+    rt_agent_definition,
+    auth_client,
+    redis_client_mock,
+    naive_collection,
+    graph_collection,
+    rag_type,
+    rag_status,
+    indexed,
+    is_searched,
+):
+    collection = naive_collection if rag_type == "naive" else graph_collection
+    base_rag_type = BaseRagType.objects.get(source_collection=collection)
+    if rag_type == "naive":
+        rag = NaiveRag.objects.create(base_rag_type=base_rag_type, rag_status=rag_status)
+        if indexed:
+            index_naive_rag(rag)
+    else:
+        rag = GraphRag.objects.create(base_rag_type=base_rag_type, rag_status=rag_status)
+        if indexed:
+            index_graph_rag(rag)
+    agent_definition = rt_agent_definition.agent_definition
+    surface = Surface.objects.create(org=agent_definition.org, name="voice-index-surface")
+    knowledge = SurfaceKnowledge.objects.create(surface=surface, collection=collection)
+    if rag_type == "naive":
+        SurfaceNaiveSearchConfig.objects.create(surface_knowledge=knowledge)
+    else:
+        SurfaceGraphBasicSearchConfig.objects.create(surface_knowledge=knowledge)
+    AgentDefaultSurface.objects.create(
+        agent_definition=agent_definition, surface=surface, place=SurfacePlace.REALTIME
+    )
+
+    response = auth_client.post(
+        reverse("init-realtime"),
+        data={"agent_definition_id": rt_agent_definition.pk},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.json()
+    payload = _published_payload(redis_client_mock)
+    assert payload["rag_type_id"] == (f"{rag_type}:{rag.pk}" if is_searched else None)
+
+
+# ---------------------------------------------------------------------------
+# 5. Validation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_init_realtime_refuses_another_orgs_definition_like_an_unknown_one(
+    auth_client, org_b, redis_client_mock
+):
+    """Another org's id gets the same answer as an unknown id, so a guessed pk
+    reveals nothing (both are refused as a nonexistent `agent_definition_id`)."""
+    other_rt_agent_definition = RealtimeAgentDefinition.objects.create(
+        agent_definition=AgentDefinition.objects.create(org=org_b, name="other-org-agent"),
+        openai_config=OpenAIRealtimeConfig.objects.create(custom_name="other-org-openai-config", org=org_b),
+    )
     url = reverse("init-realtime")
     unknown = auth_client.post(url, data={"agent_definition_id": 999999}, format="json")
 
-    data = body(org_b)
-
-    response = auth_client.post(url, data=data, format="json")
+    response = auth_client.post(
+        url, data={"agent_definition_id": other_rt_agent_definition.pk}, format="json"
+    )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    if "agent_definition_id" in data:
-        assert re.sub(r"\d", "", response.content.decode()) == re.sub(r"\d", "", unknown.content.decode())
+    assert re.sub(r"\d", "", response.content.decode()) == re.sub(r"\d", "", unknown.content.decode())
+    redis_client_mock.publish.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("with_realtime_part", [False, True], ids=["no-realtime-part", "no-provider-config"])
+def test_init_realtime_refuses_an_agent_without_a_usable_realtime_config(
+    agent_definition, auth_client, redis_client_mock, with_realtime_part
+):
+    if with_realtime_part:
+        RealtimeAgentDefinition.objects.create(agent_definition=agent_definition)
+
+    response = auth_client.post(
+        reverse("init-realtime"), data={"agent_definition_id": agent_definition.pk}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert error_codes(response.json()) == ["realtime_agent_not_configured"]
+    assert [item["attr"] for item in response.json()["errors"]] == ["agent_definition_id"]
 
 
 @pytest.mark.django_db
@@ -368,7 +431,91 @@ def test_init_realtime_refuses_an_llm_config_whose_settings_the_model_does_not_a
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    message = response.json()["error"]
-    assert message.startswith(f"LLM config '{llm_config.custom_name}' has settings its model does not accept: temperature")
-    assert message.endswith("Edit the config in Settings → AI Models and try again.")
+    assert error_codes(response.json()) == ["config_needs_review"]
+    message = error_text(response.json())
+    assert llm_config.custom_name in message
+    assert "temperature" in message
     redis_client_mock.publish.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_init_realtime_without_the_orgs_storage_credential_gets_the_missing_credential_code(
+    rt_agent_definition, auth_client, redis_client_mock
+):
+    agent_definition = rt_agent_definition.agent_definition
+    surface = Surface.objects.create(org=agent_definition.org, name="storage-surface")
+    storage_tool = PythonCodeTool.objects.create(
+        name="voice-storage-tool",
+        description="test",
+        python_code=PythonCode.objects.create(code="def main(): pass"),
+        use_storage=True,
+    )
+    SurfacePythonTool.objects.create(surface=surface, python_tool=storage_tool, mode=ToolMode.ALLOW)
+    report = StorageFile.objects.create(
+        org=agent_definition.org, name="report.txt", path="reports/report.txt"
+    )
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=report, can_view="allow")
+    AgentDefaultSurface.objects.create(
+        agent_definition=agent_definition, surface=surface, place=SurfacePlace.REALTIME
+    )
+
+    response = auth_client.post(
+        reverse("init-realtime"), data={"agent_definition_id": rt_agent_definition.pk}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR, response.content
+    assert error_codes(response.json()) == ["org_storage_credential_missing"]
+    redis_client_mock.publish.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# 6. Spend limit
+# ---------------------------------------------------------------------------
+
+
+class _RecordingRedis(fakeredis.FakeRedis):
+    """RedisService's client over a fake server, keeping the channels it publishes to."""
+
+    def __init__(self):
+        super().__init__(server=fakeredis.FakeServer())
+        self.published = []
+
+    def publish(self, channel, message, *args, **kwargs):
+        self.published.append(channel)
+        return super().publish(channel, message, *args, **kwargs)
+
+
+@pytest.mark.django_db
+def test_init_realtime_is_refused_with_429_at_the_voice_agents_spend_limit(
+    rt_agent_definition, auth_client
+):
+    redis = _RecordingRedis()
+    org_id = rt_agent_definition.agent_definition.org_id
+    year = datetime.now(UTC).year
+    redis.hset(f"org:{org_id}:spend:limits", mapping={"year": "100.00"})
+    redis.set(f"org:{org_id}:spend:year:{year}", "150")
+
+    with patch.object(RedisService(), "_redis_client", redis):
+        response = auth_client.post(
+            reverse("init-realtime"),
+            data={"agent_definition_id": rt_agent_definition.pk},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.content
+    body = response.json()
+    assert body["type"] == "client_error"
+    [refusal] = body["errors"]
+    assert (refusal["code"], refusal["attr"], refusal["context"]) == (
+        "spend_limit_reached",
+        None,
+        {
+            "period": "year",
+            "limit_usd": "100.00",
+            "spent_usd": "150.000000",
+            "resets_at": f"{year + 1}-01-01T00:00:00Z",
+        },
+    )
+    assert refusal["detail"]
+    # No realtime session was handed to the realtime service.
+    assert redis.published == []

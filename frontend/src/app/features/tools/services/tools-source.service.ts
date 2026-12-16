@@ -1,8 +1,8 @@
 import { inject, Injectable } from '@angular/core';
-import { ToolsSource } from '@shared/components';
 import { GetMcpToolRequest, GetPythonCodeToolRequest } from '@shared/models';
 import { Observable } from 'rxjs';
 
+import { ToolsSource } from '../models/tools-source.model';
 import { CustomToolsService } from './custom-tools/custom-tools.service';
 import { McpToolsService } from './mcp-tools/mcp-tools.service';
 

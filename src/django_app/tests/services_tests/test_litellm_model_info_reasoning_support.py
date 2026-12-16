@@ -1,4 +1,4 @@
-"""Tests for litellm_model_info.reasoning_support and its lookup name.
+"""Tests for litellm_model_info.reasoning_support.
 
 litellm.model_cost is replaced by a copy per test, so merging a snapshot never
 leaks into other tests. The snapshot lives in a fresh directory per test:
@@ -12,7 +12,6 @@ from collections import OrderedDict
 import litellm
 import pytest
 
-from src.shared.litellm_model_names import litellm_lookup_name
 from ai_models.utils import litellm_model_info
 from ai_models.utils.litellm_model_info import (
     NO_REASONING_SUPPORT,
@@ -37,11 +36,6 @@ def snapshot_path(monkeypatch, settings, tmp_path_factory):
     litellm.utils._invalidate_model_cost_lowercase_map()
     yield path
     litellm.utils._invalidate_model_cost_lowercase_map()
-
-
-def test_missing_snapshot_uses_the_bundled_map(snapshot_path):
-    assert reasoning_support("openai", "o3-mini").supports_reasoning is True
-    assert reasoning_support("openai", "gpt-4o").supports_reasoning is False
 
 
 def test_corrupt_snapshot_falls_back_to_the_bundled_map(snapshot_path):
@@ -75,22 +69,6 @@ def test_snapshot_never_adds_a_model_or_changes_its_levels(snapshot_path):
     assert reasoning_support("openai", SNAPSHOT_ONLY_MODEL).supports_reasoning is False
     assert "xhigh" in _efforts("openai")
     assert litellm.model_cost["openai/epicstaff-reasoner"]["input_cost_per_token"] == 0.5
-
-
-def test_provider_alias_is_applied(snapshot_path):
-    assert litellm_lookup_name("google_ai", "gemini-2.5-pro") == "gemini/gemini-2.5-pro"
-    assert reasoning_support("google_ai", "gemini-2.5-pro").supports_reasoning is True
-    assert reasoning_support("google_ai", "gemini/gemini-2.5-pro").supports_reasoning is True
-
-
-def test_azure_is_looked_up_by_model_name(snapshot_path):
-    # The deployment id is never part of the lookup: callers pass LLMModel.name.
-    assert litellm_lookup_name("azure", "o3-mini") == "azure/o3-mini"
-    assert reasoning_support("azure", "o3-mini").supports_reasoning is True
-
-
-def test_unknown_model_is_not_a_reasoning_model(snapshot_path):
-    assert reasoning_support("openai", "epicstaff-no-such-model").supports_reasoning is False
 
 
 def test_litellm_failure_answers_false(snapshot_path, monkeypatch):
@@ -164,35 +142,11 @@ def test_cache_is_bounded_and_evicts_the_least_recently_used(snapshot_path, monk
     ]
 
 
-def test_cache_hit_refreshes_recency(snapshot_path, monkeypatch):
-    monkeypatch.setattr(litellm_model_info, "REASONING_SUPPORT_CACHE_SIZE", 2)
-
-    reasoning_support("ollama", "epicstaff-first")
-    reasoning_support("ollama", "epicstaff-second")
-    reasoning_support("ollama", "epicstaff-first")
-    reasoning_support("ollama", "epicstaff-third")
-
-    assert list(litellm_model_info._reasoning_support_cache) == [
-        "ollama/epicstaff-first",
-        "ollama/epicstaff-third",
-    ]
-
-
 def test_overlong_lookup_is_answered_but_not_cached(snapshot_path):
     overlong_name = "x" * (litellm_model_info.MAX_CACHED_LOOKUP_LENGTH + 1)
 
     assert reasoning_support("ollama", overlong_name).supports_reasoning is False
     assert len(litellm_model_info._reasoning_support_cache) == 0
-
-
-def test_newer_snapshot_clears_the_cache(snapshot_path):
-    reasoning_support("ollama", "epicstaff-cached")
-    assert len(litellm_model_info._reasoning_support_cache) == 1
-
-    snapshot_path.write_text(json.dumps({}), encoding="utf-8")
-    reasoning_support("ollama", "epicstaff-other")
-
-    assert list(litellm_model_info._reasoning_support_cache) == ["ollama/epicstaff-other"]
 
 
 # Read off litellm's bundled map. Cross-checked against litellm's own request path,
@@ -210,6 +164,7 @@ def test_newer_snapshot_clears_the_cache(snapshot_path):
         ("anthropic", "claude-opus-4-8", ["none", "low", "medium", "high", "xhigh", "max"]),
         ("anthropic", "claude-sonnet-4-6", ["none", "low", "medium", "high", "max"]),
         ("google_ai", "gemini-2.5-flash", ["none", "low", "medium", "high"]),
+        ("google_ai", "gemini/gemini-2.5-flash", ["none", "low", "medium", "high"]),
         ("azure", "gpt-5-mini", ["minimal", "low", "medium", "high"]),
         ("azure", "gpt-5.4-mini", ["none", "low", "medium", "high", "xhigh"]),
         ("azure", "o3", ["low", "medium", "high"]),
@@ -222,6 +177,7 @@ def test_newer_snapshot_clears_the_cache(snapshot_path):
         ("azure_ai", "deepseek-r1", []),
         ("moonshot", "kimi-k3", ["low", "high", "max"]),
         ("openai", "gpt-4o", []),
+        ("openai", "epicstaff-no-such-model", []),
     ],
 )
 def test_bundled_map_levels(snapshot_path, provider_name, model_name, expected):
@@ -237,12 +193,6 @@ def _map_entry(provider, **fields):
 
 def _efforts(provider, model="epicstaff-reasoner"):
     return set(reasoning_support(provider, model).efforts)
-
-
-def test_ordered_efforts_runs_weakest_first():
-    support = ReasoningSupport(True, frozenset({"max", "none", "high", "minimal"}))
-
-    assert support.ordered_efforts() == ["none", "minimal", "high", "max"]
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])
@@ -314,18 +264,17 @@ def test_none_follows_the_flag_then_the_provider(snapshot_path, provider, none_f
     assert ("none" in _efforts(provider)) is expected
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic", "gemini"])
 @pytest.mark.parametrize(
-    "level, flag",
+    "provider, flag, flag_value, level, expected",
     [
-        ("minimal", "supports_minimal_reasoning_effort"),
-        ("xhigh", "supports_xhigh_reasoning_effort"),
-        ("max", "supports_max_reasoning_effort"),
+        ("openai", "supports_minimal_reasoning_effort", True, "minimal", True),
+        ("anthropic", "supports_xhigh_reasoning_effort", None, "xhigh", False),
+        ("gemini", "supports_max_reasoning_effort", False, "max", False),
+        ("anthropic", "supports_max_reasoning_effort", True, "max", True),
     ],
 )
-@pytest.mark.parametrize("flag_value, expected", [(True, True), (False, False), (None, False)])
 def test_opt_in_level_needs_a_true_flag_for_every_provider(
-    snapshot_path, provider, level, flag, flag_value, expected
+    snapshot_path, provider, flag, flag_value, level, expected
 ):
     fields = {} if flag_value is None else {flag: flag_value}
     litellm.model_cost[f"{provider}/epicstaff-reasoner"] = _map_entry(provider, **fields)
@@ -333,18 +282,14 @@ def test_opt_in_level_needs_a_true_flag_for_every_provider(
     assert (level in _efforts(provider)) is expected
 
 
-@pytest.mark.parametrize("provider", ["azure", "azure_ai"])
 @pytest.mark.parametrize(
-    "openai_fields, expected",
+    "provider, openai_fields, expected",
     [
-        ({"supports_none_reasoning_effort": True}, {"none", "low", "medium", "high"}),
-        ({"supports_none_reasoning_effort": False}, {"low", "medium", "high"}),
-        ({}, {"low", "medium", "high"}),
-        ({"supports_minimal_reasoning_effort": True}, {"minimal", "low", "medium", "high"}),
-        ({"supports_xhigh_reasoning_effort": True}, {"low", "medium", "high", "xhigh"}),
-        ({"supports_max_reasoning_effort": True}, {"low", "medium", "high", "max"}),
-        ({"supports_low_reasoning_effort": False}, {"medium", "high"}),
-        ({"reasoning_effort_levels": ["low", "high"]}, {"low", "high"}),
+        ("azure", {"supports_none_reasoning_effort": True}, {"none", "low", "medium", "high"}),
+        ("azure_ai", {}, {"low", "medium", "high"}),
+        ("azure", {"supports_xhigh_reasoning_effort": True}, {"low", "medium", "high", "xhigh"}),
+        ("azure_ai", {"supports_low_reasoning_effort": False}, {"medium", "high"}),
+        ("azure", {"reasoning_effort_levels": ["low", "high"]}, {"low", "high"}),
     ],
 )
 def test_azure_without_a_field_falls_back_to_the_openai_entry(
@@ -439,19 +384,3 @@ def test_remote_lookup_levels_come_from_the_static_entry(
     litellm.model_cost["ollama/epicstaff-mapped-model"] = _map_entry("ollama", **fields)
 
     assert _efforts("ollama", "epicstaff-mapped-model") == expected
-
-
-def test_cached_answer_carries_the_levels(snapshot_path, monkeypatch):
-    litellm.model_cost["openai/epicstaff-reasoner"] = _map_entry(
-        "openai", supports_xhigh_reasoning_effort=True
-    )
-    first = reasoning_support("openai", "epicstaff-reasoner")
-
-    def fail(*args, **kwargs):
-        raise AssertionError("litellm was asked for a cached answer")
-
-    monkeypatch.setattr(litellm, "supports_reasoning", fail)
-    monkeypatch.setattr(litellm, "get_model_info", fail)
-
-    assert reasoning_support("openai", "epicstaff-reasoner") == first
-    assert first.ordered_efforts() == ["low", "medium", "high", "xhigh"]

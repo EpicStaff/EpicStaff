@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from helpers.accounts import create_account, create_role, jwt_client, login
-from helpers.api import ApiClient, assert_error, page_results
+from helpers.api import ApiClient, assert_error, assert_field_error, page_results
 from helpers.bootstrap import Bootstrap, unique_suffix
 from helpers.flows import assert_session_ended, run_flow_and_wait
 from helpers.rbac_matrix import MATRIX_RESOURCES, MatrixResource
@@ -160,8 +160,7 @@ def llm_config_body(model_id: int, secret_id: int | None = None) -> dict:
 
 
 def assert_secret_use_refused(response, field: str = "api_key_secret_id") -> None:
-    envelope = assert_error(response, 400, "invalid")
-    assert field in envelope["message"], envelope
+    assert_field_error(response, 400, field, "invalid")
 
 
 def test_llm_config_bound_to_a_secret_needs_secrets_use_on_create(

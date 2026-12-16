@@ -1,5 +1,7 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
+from foundation.schemas import INTERNAL_ERROR_DETAIL, UNKNOWN_ERROR_CODE, ErrorDetailSchema
+from utils.exception_handler import render_error
 
 from tables.exceptions import (
     CodeWithSecretsRequiresSecretsUsePermissionError,
@@ -7,17 +9,40 @@ from tables.exceptions import (
     TriggerNodesRequireUsePermissionError,
 )
 
+
+def error_example(
+    code: str,
+    detail: str,
+    attr: str | None = None,
+    *,
+    context: dict | None = None,
+    status_code: int = 400,
+) -> dict:
+    """Return the body of an error answer naming one problem, for an `OpenApiExample` value."""
+    return render_error(
+        status_code, [ErrorDetailSchema(code=code, detail=detail, attr=attr, context=context)]
+    )
+
+
+def errors_example(*items: tuple[str, str, str | None], status_code: int = 400) -> dict:
+    """Return the body of an error answer naming several problems, each `(code, detail, attr)`."""
+    return render_error(
+        status_code,
+        [ErrorDetailSchema(code=code, detail=detail, attr=attr) for code, detail, attr in items],
+    )
+
+
 UNAUTHORIZED_401_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.STR,
     description="Request is not authenticated — credentials are missing or invalid.",
     examples=[
         OpenApiExample(
             "Not authenticated",
-            value={
-                "status_code": 401,
-                "code": "not_authenticated",
-                "message": "NotAuthenticated: Authentication credentials were not provided.",
-            },
+            value=error_example(
+                "not_authenticated",
+                "Authentication credentials were not provided.",
+                status_code=401,
+            ),
             response_only=True,
             status_codes=["401"],
         ),
@@ -32,11 +57,7 @@ INTERNAL_SERVER_ERROR_500_RESPONSE = OpenApiResponse(
     examples=[
         OpenApiExample(
             "Server error",
-            value={
-                "status_code": 500,
-                "code": "OperationalError",
-                "message": "Unpredictable error",
-            },
+            value=error_example(UNKNOWN_ERROR_CODE, INTERNAL_ERROR_DETAIL, status_code=500),
             response_only=True,
             status_codes=["500"],
         ),
@@ -48,26 +69,28 @@ TRIGGER_NODES_REQUIRE_USE_403_RESPONSE = OpenApiResponse(
     description=(
         "The request would create or edit a trigger node (webhook, Telegram, schedule) "
         "and the caller lacks Run (USE) on its flow; nothing was written. "
-        "`denied_entities` names the flow, `hidden_denied_count` counts flows the caller "
-        "cannot view. Also returned as the standard `permission_denied` 403 when the "
+        "The error's `context` names the flow in `denied_entities` and counts flows the "
+        "caller cannot view in `hidden_denied_count`. Also returned as the standard `permission_denied` 403 when the "
         "caller lacks the endpoint's own permission."
     ),
     examples=[
         OpenApiExample(
             "Trigger nodes require Run on the flow",
-            value={
-                "status_code": 403,
-                "code": TriggerNodesRequireUsePermissionError.default_code,
-                "message": (
+            value=error_example(
+                TriggerNodesRequireUsePermissionError.default_code,
+                (
                     f"{TriggerNodesRequireUsePermissionError.default_detail} You can't run "
                     'the flow "Support bot": your role does not have Run on it.'
                 ),
-                "denied_entities": [
-                    {"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}
-                ],
-                "hidden_denied_count": 0,
-                "more_denied_count": 0,
-            },
+                context={
+                    "denied_entities": [
+                        {"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}
+                    ],
+                    "hidden_denied_count": 0,
+                    "more_denied_count": 0,
+                },
+                status_code=403,
+            ),
             response_only=True,
             status_codes=["403"],
         ),
@@ -86,11 +109,11 @@ FLOW_WITH_TRIGGER_NODES_403_RESPONSE = OpenApiResponse(
     examples=[
         OpenApiExample(
             "Flow with trigger nodes requires Use",
-            value={
-                "status_code": 403,
-                "code": FlowWithTriggerNodesRequiresUsePermissionError.default_code,
-                "message": FlowWithTriggerNodesRequiresUsePermissionError.default_detail,
-            },
+            value=error_example(
+                FlowWithTriggerNodesRequiresUsePermissionError.default_code,
+                FlowWithTriggerNodesRequiresUsePermissionError.default_detail,
+                status_code=403,
+            ),
             response_only=True,
             status_codes=["403"],
         ),
@@ -99,11 +122,11 @@ FLOW_WITH_TRIGGER_NODES_403_RESPONSE = OpenApiResponse(
 
 _CODE_WITH_SECRETS_403_EXAMPLE = OpenApiExample(
     "Code with secrets requires Use on secrets",
-    value={
-        "status_code": 403,
-        "code": CodeWithSecretsRequiresSecretsUsePermissionError.default_code,
-        "message": CodeWithSecretsRequiresSecretsUsePermissionError.default_detail,
-    },
+    value=error_example(
+        CodeWithSecretsRequiresSecretsUsePermissionError.default_code,
+        CodeWithSecretsRequiresSecretsUsePermissionError.default_detail,
+        status_code=403,
+    ),
     response_only=True,
     status_codes=["403"],
 )

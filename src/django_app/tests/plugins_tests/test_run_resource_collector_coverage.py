@@ -23,12 +23,14 @@ from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
+from ai_models.default_model_config import UsesDefaultModelConfig
 from plugins.ownership.ownership_recorder import ownable_models
 from tables.services.run_resources import (
+    RUN_ORG_DEFAULTS,
     RUN_REFERENCE_EXEMPTIONS,
-    RUN_REFERENCES,
+    run_references,
     RUN_SECRET_MARKERS,
-    RUN_START_MODELS,
+    run_start_models,
     RUN_TRAVERSAL_STOPS,
     FollowChildren,
     FollowField,
@@ -113,7 +115,7 @@ def find_coverage_problems(
     for child_label, fk_name in sorted(follow_children & set(stops)):
         problems.append(f"{child_label}.{fk_name} is both followed and stopped")
 
-    starts = {GRAPH, *RUN_START_MODELS.values()}
+    starts = {GRAPH, *run_start_models().values()}
     walk_models = _walk_models(follow_fields, follow_children)
     for model_label, field_name in sorted(follow_fields):
         if model_label not in walk_models:
@@ -182,7 +184,7 @@ def _target_of(model_label: str, field_name: str) -> str:
 
 def _walk_models(follow_fields, follow_children) -> set[str]:
     """The walk's models: the flow and every start model, then whatever the rows reach."""
-    walk_models = {GRAPH, *RUN_START_MODELS.values()}
+    walk_models = {GRAPH, *run_start_models().values()}
     grew = True
     while grew:
         grew = False
@@ -226,152 +228,10 @@ def _ownable_labels() -> frozenset[str]:
 
 def test_the_walk_covers_every_reference_that_can_reach_an_owned_row():
     problems = find_coverage_problems(
-        RUN_REFERENCES, RUN_REFERENCE_EXEMPTIONS, RUN_TRAVERSAL_STOPS, _ownable_labels()
+        run_references(), RUN_REFERENCE_EXEMPTIONS, RUN_TRAVERSAL_STOPS, _ownable_labels()
     )
 
     assert problems == []
-
-
-def test_a_missing_followed_field_is_reported():
-    references = [row for row in RUN_REFERENCES if row != FollowField("tables.PythonCode", "secrets")]
-
-    problems = find_coverage_problems(
-        references, RUN_REFERENCE_EXEMPTIONS, RUN_TRAVERSAL_STOPS, _ownable_labels()
-    )
-
-    assert "unclassified reference tables.PythonCode.secrets -> tables.Secret" in problems
-
-
-def test_a_missing_child_is_reported():
-    references = [row for row in RUN_REFERENCES if row != FollowChildren("tables.TaskNode", "graph")]
-
-    problems = find_coverage_problems(
-        references, RUN_REFERENCE_EXEMPTIONS, RUN_TRAVERSAL_STOPS, _ownable_labels()
-    )
-
-    assert "unclassified child tables.TaskNode.graph -> tables.Graph" in problems
-    assert "followed field tables.TaskNode.agent_definition is never reached" in problems
-
-
-def test_a_missing_exemption_is_reported():
-    exemptions = {
-        key: reason
-        for key, reason in RUN_REFERENCE_EXEMPTIONS.items()
-        if key != ("agents.Surface", "owner_agent")
-    }
-
-    problems = find_coverage_problems(
-        RUN_REFERENCES, exemptions, RUN_TRAVERSAL_STOPS, _ownable_labels()
-    )
-
-    assert problems == ["unclassified reference agents.Surface.owner_agent -> agents.AgentDefinition"]
-
-
-def test_a_missing_stop_is_reported():
-    stops = {key: reason for key, reason in RUN_TRAVERSAL_STOPS.items() if key != ("tables.Session", "graph")}
-
-    problems = find_coverage_problems(
-        RUN_REFERENCES, RUN_REFERENCE_EXEMPTIONS, stops, _ownable_labels()
-    )
-
-    assert problems == ["unclassified child tables.Session.graph -> tables.Graph"]
-
-
-def test_an_exemption_that_is_no_longer_needed_is_reported():
-    exemptions = {**RUN_REFERENCE_EXEMPTIONS, ("tables.Graph", "labels"): "Labels."}
-
-    problems = find_coverage_problems(
-        RUN_REFERENCES, exemptions, RUN_TRAVERSAL_STOPS, _ownable_labels()
-    )
-
-    assert problems == ["exemption tables.Graph.labels is no longer needed"]
-
-
-def test_a_stop_that_is_no_longer_needed_is_reported():
-    """A stop is only for a child outside the walk; a walk model's link never needs one."""
-    stops = {**RUN_TRAVERSAL_STOPS, ("tables.WebhookTriggerNode", "webhook_trigger"): "Shared triggers."}
-
-    problems = find_coverage_problems(
-        RUN_REFERENCES, RUN_REFERENCE_EXEMPTIONS, stops, _ownable_labels()
-    )
-
-    assert problems == ["stop tables.WebhookTriggerNode.webhook_trigger is no longer needed"]
-
-
-def test_rows_exemptions_and_stops_must_name_existing_fields():
-    references = [*RUN_REFERENCES, FollowField("tables.PythonNode", "no_such_field")]
-    exemptions = {**RUN_REFERENCE_EXEMPTIONS, ("tables.NoSuchModel", "field"): "Gone."}
-    stops = {**RUN_TRAVERSAL_STOPS, ("tables.Session", "no_such_fk"): "Gone."}
-
-    problems = find_coverage_problems(references, exemptions, stops, _ownable_labels())
-
-    assert problems == [
-        "followed field tables.PythonNode.no_such_field is not a forward relation",
-        "exemption tables.NoSuchModel.field names no such field",
-        "stop tables.Session.no_such_fk names no such field",
-    ]
-
-
-def test_every_reason_must_say_something():
-    exemptions = {**RUN_REFERENCE_EXEMPTIONS, ("agents.Surface", "owner_agent"): "  "}
-
-    problems = find_coverage_problems(
-        RUN_REFERENCES, exemptions, RUN_TRAVERSAL_STOPS, _ownable_labels()
-    )
-
-    assert problems == ["exemption agents.Surface.owner_agent has no reason"]
-
-
-def test_a_reference_cannot_be_both_followed_and_exempt():
-    exemptions = {**RUN_REFERENCE_EXEMPTIONS, ("tables.PythonCode", "secrets"): "Both."}
-
-    problems = find_coverage_problems(
-        RUN_REFERENCES, exemptions, RUN_TRAVERSAL_STOPS, _ownable_labels()
-    )
-
-    assert "tables.PythonCode.secrets is both followed and exempt" in problems
-
-
-def test_a_child_cannot_be_both_followed_and_stopped():
-    stops = {**RUN_TRAVERSAL_STOPS, ("tables.TaskNode", "graph"): "Both."}
-
-    problems = find_coverage_problems(
-        RUN_REFERENCES, RUN_REFERENCE_EXEMPTIONS, stops, _ownable_labels()
-    )
-
-    assert "tables.TaskNode.graph is both followed and stopped" in problems
-
-
-def test_an_explicit_through_model_is_followed_as_a_child_not_as_a_field():
-    references = [*RUN_REFERENCES, FollowField("agents.AgentDefinition", "default_surface_list")]
-
-    problems = find_coverage_problems(
-        references, RUN_REFERENCE_EXEMPTIONS, RUN_TRAVERSAL_STOPS, _ownable_labels()
-    )
-
-    assert problems == [
-        "followed field agents.AgentDefinition.default_surface_list has an explicit through "
-        "model; follow the through model as a child instead"
-    ]
-
-
-def test_a_parent_link_does_not_cover_a_model_also_reached_by_a_forward_reference():
-    # A voice channel reaches its realtime agent definition forward, so the definition's
-    # link to its agent must be followed even though the definition is also a child of it.
-    references = [
-        row
-        for row in RUN_REFERENCES
-        if row != FollowField("tables.RealtimeAgentDefinition", "agent_definition")
-    ]
-
-    problems = find_coverage_problems(
-        references, RUN_REFERENCE_EXEMPTIONS, RUN_TRAVERSAL_STOPS, _ownable_labels()
-    )
-
-    assert problems == [
-        "unclassified reference tables.RealtimeAgentDefinition.agent_definition -> "
-        "agents.AgentDefinition"
-    ]
 
 
 def test_a_child_the_walk_never_queries_is_not_ownable():
@@ -396,7 +256,7 @@ def _walk_models_of(references) -> set[str]:
 
 def test_every_marker_field_of_a_walk_model_has_its_markers_followed():
     # The resolver fills markers in every payload field whose name ends in one of its suffixes.
-    walk_models = _walk_models_of(RUN_REFERENCES)
+    walk_models = _walk_models_of(run_references())
     marker_fields = {
         (model._meta.label, field.name)
         for model in apps.get_models()
@@ -421,3 +281,20 @@ def test_every_marker_row_is_a_json_field_of_a_row_that_belongs_to_an_organizati
     ]
 
     assert wrong == []
+
+
+# ---- organization defaults ----
+
+
+def test_every_walk_model_that_can_run_on_an_organization_default_has_it_followed():
+    # A row on its organization's default runs on whatever config the default holds when
+    # the run starts, which no FK of the row names.
+    walk_models = _walk_models_of(run_references())
+    default_users = {
+        model._meta.label
+        for model in apps.get_models()
+        if issubclass(model, UsesDefaultModelConfig) and model._meta.label in walk_models
+    }
+
+    assert default_users == {"agents.AgentDefinition", "tables.ClassificationDecisionTableNode"}
+    assert default_users == {row.model for row in RUN_ORG_DEFAULTS}

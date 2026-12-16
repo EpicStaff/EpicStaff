@@ -21,6 +21,7 @@ from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.storage_service.db_sync import StorageFileSync
 from tests.entity_permission_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import attr_details, error_codes, error_context
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
@@ -173,12 +174,7 @@ def test_removing_a_default_action_without_the_flag_is_400_and_saves_nothing(adm
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    [error] = response.json()["errors"]
-    assert (error["field"], error["value"]) == (
-        "permissions",
-        {"resource_type": "flows", "actions": ["export"]},
-    )
-    assert error["reason"] == FLAG_NEEDED
+    assert attr_details(response.json()) == [{"attr": "permissions.flows", "detail": FLAG_NEEDED}]
     assert RolePermission.objects.get(role=support, resource_type="flows").permissions == READ | EXPORT
     assert not RoleFlowEntityPermission.objects.filter(role=support).exists()
     assert actions_on(support, "flow", refund_bot) == READ | EXPORT
@@ -293,7 +289,7 @@ def test_the_flag_is_needed_only_when_an_action_leaves_a_type_with_items_and_sta
         assert stored[changed_type] == sum(ACTION_BITS[action] for action in actions_after)
     else:
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert [error["field"] for error in response.json()["errors"]] == ["permissions"]
+        assert [error["attr"] for error in response.json()["errors"]] == [f"permissions.{changed_type}"]
         assert stored == stored_before
 
 
@@ -337,7 +333,7 @@ def test_giving_actions_everywhere_without_view_is_400_whatever_the_flows_hold(
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     # On the key, or on its one entry: the request alone is refused, never an item.
-    assert [error["field"].split("[")[0] for error in response.json()["errors"]] == [
+    assert [error["attr"].split(".")[0] for error in response.json()["errors"]] == [
         "give_actions_everywhere"
     ]
     assert actions_on(support, "flow", refund_bot) == READ | EXPORT
@@ -631,7 +627,7 @@ def test_built_in_role_needs_an_organization(admin_client, role_member):
     response = admin_client.get(items_url(role_member), {"entity_kind": "flow"})
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert [error["field"] for error in response.json()["errors"]] == ["org_id"]
+    assert [error["attr"] for error in response.json()["errors"]] == ["org_id"]
 
 
 @pytest.mark.django_db
@@ -899,7 +895,7 @@ def test_file_search_together_with_a_folder_is_400(admin_client, support, acme):
     response = admin_client.get(files_url(support), {"search": "budget", "parent_path": "reports/"})
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert [error["field"] for error in response.json()["errors"]] == ["search"]
+    assert [error["attr"] for error in response.json()["errors"]] == ["search"]
 
 
 @pytest.mark.django_db
@@ -971,7 +967,7 @@ def test_file_tree_rejects_a_path_starting_with_a_slash(admin_client, support):
     response = admin_client.get(files_url(support), {"parent_path": "/finance/"})
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert [error["field"] for error in response.json()["errors"]] == ["parent_path"]
+    assert [error["attr"] for error in response.json()["errors"]] == ["parent_path"]
 
 
 # ---- what the caller may turn on ----
@@ -1007,9 +1003,9 @@ def test_unknown_entity_kind_is_400(admin_client, support, entity_kind):
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     errors = response.json()["errors"]
-    assert [error["field"] for error in errors] == ["entity_kind"]
+    assert [error["attr"] for error in errors] == ["entity_kind"]
     if entity_kind == "file":
-        assert "entity-permissions/files/" in errors[0]["reason"]
+        assert "entity-permissions/files/" in errors[0]["detail"]
 
 
 @pytest.mark.django_db
@@ -1248,9 +1244,9 @@ def test_folder_reset_that_would_give_the_role_more_than_the_admin_holds_is_refu
     response = limited_admin_client.patch(role_url(support), reset_with_inside(hr), format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["code"] == "permission_escalation_denied"
-    assert response.json()["denied_entities"] == []
-    assert response.json()["hidden_denied_count"] == 1
+    assert error_codes(response.json())[0] == "permission_escalation_denied"
+    assert error_context(response.json())["denied_entities"] == []
+    assert error_context(response.json())["hidden_denied_count"] == 1
     assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]
 
 
@@ -1262,7 +1258,7 @@ def test_include_inside_on_a_file_is_400(admin_client, support, acme, folder_wit
     response = admin_client.patch(role_url(support), {"entity_permission_changes": [change]}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert [error["field"] for error in response.json()["errors"]] == ["entity_permission_changes"]
+    assert [error["attr"] for error in response.json()["errors"]] == ["entity_permission_changes.0"]
     assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]
 
 
@@ -1378,9 +1374,9 @@ def test_dry_run_of_removing_everywhere_counts_the_rules(limited_admin_client, s
 @pytest.mark.parametrize(
     ("entry", "field"),
     [
-        ({"entity_kind": "nothing", "actions": ["update"]}, "[0].entity_kind"),
-        ({"entity_kind": "flow", "actions": ["fly"]}, "[0].actions"),
-        ({"entity_kind": "flow", "actions": []}, "[0].actions"),
+        ({"entity_kind": "nothing", "actions": ["update"]}, ".0.entity_kind"),
+        ({"entity_kind": "flow", "actions": ["fly"]}, ".0.actions"),
+        ({"entity_kind": "flow", "actions": []}, ".0.actions"),
     ],
     ids=["unknown-kind", "unknown-action", "no-action"],
 )
@@ -1388,7 +1384,7 @@ def test_actions_everywhere_refuse_an_unknown_kind_or_action(admin_client, suppo
     response = admin_client.patch(role_url(support), {key: [entry]}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert [error["field"] for error in response.json()["errors"]] == [f"{key}{field}"]
+    assert [error["attr"] for error in response.json()["errors"]] == [f"{key}{field}"]
     assert flow_rules(support)["Payroll bot"] == READ | UPDATE
 
 

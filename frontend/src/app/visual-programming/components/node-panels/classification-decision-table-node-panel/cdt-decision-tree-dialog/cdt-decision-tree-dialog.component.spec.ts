@@ -105,6 +105,16 @@ function explained(id: string, text: string): CdtExplainResponse['explanations']
     return { id, text, generated_by: 'gpt-4o-mini' };
 }
 
+function explainError(status: number, code: string, detail = 'Refused.'): HttpErrorResponse {
+    return new HttpErrorResponse({
+        status,
+        error: {
+            type: status >= 500 ? 'server_error' : 'client_error',
+            errors: [{ code, detail, attr: null, context: null }],
+        },
+    });
+}
+
 describe('CdtDecisionTreeDialogComponent — explanations', () => {
     let fixture: ComponentFixture<CdtDecisionTreeDialogComponent>;
     let host: HTMLElement;
@@ -433,15 +443,7 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
                             failures: [],
                         })
                 )
-                .mockReturnValueOnce(
-                    throwError(
-                        () =>
-                            new HttpErrorResponse({
-                                status: 404,
-                                error: { code: 'cdt_explain_llm_config_not_found' },
-                            })
-                    )
-                );
+                .mockReturnValueOnce(throwError(() => explainError(404, 'cdt_explain_llm_config_not_found')));
 
             clickExplainAll();
 

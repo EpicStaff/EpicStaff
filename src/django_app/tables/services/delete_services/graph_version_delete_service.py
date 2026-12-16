@@ -30,7 +30,7 @@ class GraphVersionDeleteService(BaseDeleteService):
     _followed_item = ("flow", "graph")
 
     def get_deletable_queryset(self) -> models.QuerySet:
-        """Versions of this org's graphs. GraphVersion has no org column."""
+        """Versions of this org's graphs."""
         return self.model.objects.filter(graph__org_id=self.org_id)
 
     def collect_usage(self, ids: list[int]) -> dict[int, UsageReport]:

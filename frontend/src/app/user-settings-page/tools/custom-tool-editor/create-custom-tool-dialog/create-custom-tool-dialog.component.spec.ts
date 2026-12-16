@@ -26,6 +26,7 @@ import {
     provideLoadedExecutionTimeoutLimits,
     TEST_EXECUTION_TIMEOUT_LIMITS,
 } from '../../../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
+import { entityRefusalEnvelope, errorEnvelope } from '../../../../shared/testing/error-envelope.testing';
 import { NodeSecretsFieldComponent } from '../../../../visual-programming/components/node-secrets-field/node-secrets-field.component';
 import { CodeEditorComponent } from '../code-editor/code-editor.component';
 import { ParametersTableViewComponent } from './components/parameters-table-view/parameters-table-view.component';
@@ -195,6 +196,21 @@ function timeoutInput(fixture: ComponentFixture<CreateCustomToolDialogComponent>
     return dialogElement(fixture).querySelector('app-execution-timeout-field input');
 }
 
+/** The 409 the backend sends when a tool change leaves connections without a required setting. */
+function brokenConnectionsRefusal(brokenConnections: unknown[]): unknown {
+    return {
+        type: 'client_error',
+        errors: [
+            {
+                code: 'tool_update_breaks_connections',
+                detail: 'This change makes a setting required that some connections do not set.',
+                attr: null,
+                context: { broken_connections: brokenConnections },
+            },
+        ],
+    };
+}
+
 describe('CreateCustomToolDialogComponent', () => {
     const TOOL_READING_SECRET: GetPythonCodeToolRequest = {
         ...STORED_TOOL,
@@ -246,18 +262,15 @@ describe('CreateCustomToolDialogComponent', () => {
                 () =>
                     new HttpErrorResponse({
                         status: 409,
-                        error: {
-                            code: 'tool_update_breaks_connections',
-                            broken_connections: [
-                                {
-                                    surface: 'Shared',
-                                    flow: null,
-                                    node: null,
-                                    connection: 'production',
-                                    missing_settings: ['token'],
-                                },
-                            ],
-                        },
+                        error: brokenConnectionsRefusal([
+                            {
+                                surface: 'Shared',
+                                flow: null,
+                                node: null,
+                                connection: 'production',
+                                missing_settings: ['token'],
+                            },
+                        ]),
                     })
             )
         );
@@ -373,13 +386,9 @@ describe('CreateCustomToolDialogComponent', () => {
         TestBed.inject(HttpTestingController)
             .expectOne({ method: 'PUT', url: '/api/python-code-tool/7/' })
             .flush(
-                {
-                    status_code: 403,
-                    code: 'entity_permission_denied',
-                    message,
+                entityRefusalEnvelope(message, {
                     denied_entities: [{ entity_type: 'file', id: 3, name: 'report.csv', action: 'delete' }],
-                    hidden_denied_count: 0,
-                },
+                }),
                 { status: 403, statusText: '' }
             );
         fixture.detectChanges();
@@ -398,7 +407,7 @@ describe('CreateCustomToolDialogComponent', () => {
                 () =>
                     new HttpErrorResponse({
                         status: 409,
-                        error: { code: 'tool_update_breaks_connections', broken_connections: [] },
+                        error: brokenConnectionsRefusal([]),
                     })
             )
         );
@@ -523,7 +532,10 @@ describe('CreateCustomToolDialogComponent per-item rules', () => {
                 () =>
                     new HttpErrorResponse({
                         status: 409,
-                        error: { code: 'tool_update_breaks_connections', broken_connections: [], hidden_count: 2 },
+                        error: errorEnvelope('tool_update_breaks_connections', 'Refused.', {
+                            broken_connections: [],
+                            hidden_count: 2,
+                        }),
                     })
             )
         );

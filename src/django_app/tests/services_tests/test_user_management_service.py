@@ -1,17 +1,6 @@
-"""Sequential (non-concurrent) service-layer tests for UserManagementService.
-
-These tests cover branches in revoke_superadmin and set_user_active that are
-not exercised by the HTTP-layer tests in tests/api_tests/test_rbac_user_management.py.
-Plain @pytest.mark.django_db is sufficient here -- no cross-connection
-visibility or FOR UPDATE serialization is under test.
-
-What is NOT duplicated here:
-  - HTTP permission gates (401/403) -- those belong to the API test suite.
-  - Successful revoke when two active superadmins exist -- already covered in
-    TestGrantRevokeSuperadmin.test_revoke_when_two_active_superadmins.
-  - LastSuperadminError on single-superadmin revoke via the API -- already
-    covered in TestLastSuperadminGuard.test_revoke_last_superadmin_400.
-"""
+"""UserManagementService: what revoking superadmin and deleting a user remove, keep and
+roll back. Gates, wrong phrases and the simple flag flips are pinned over HTTP in
+tests/api_tests/test_rbac_user_management.py and tests/api_tests/test_delete_users.py."""
 
 
 import uuid
@@ -24,16 +13,8 @@ from tables.models.graph_models import Graph, GraphNote, GraphVersion
 from tables.models.flow_assistant_models import FlowAssistant, FlowAssistantConversation
 from rbac.models import ApiKey, Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
-from rbac.exceptions import (
-    InvalidVerificationPhraseError,
-    LastSuperadminError,
-    SelfAccountDeletionError,
-    UserNotFoundError,
-)
+from rbac.exceptions import LastSuperadminError, UserNotFoundError
 from rbac.governance.users import UserManagementService
-from rbac.identity.credential_revocation import CredentialRevocationService
-
-UserModel = get_user_model()
 
 
 @pytest.fixture
@@ -77,17 +58,6 @@ def inactive_superadmin(db, django_user_model):
     )
 
 
-@pytest.fixture
-def plain_user(db, django_user_model):
-    """An ordinary user with no superadmin flag."""
-    return django_user_model.objects.create_user(
-        email="plain-seq@example.com",
-        password="StrongPass123!",
-        is_superadmin=False,
-        is_active=True,
-    )
-
-
 @pytest.mark.django_db
 def test_revoke_inactive_superadmin_flips_flag(
     service, active_superadmin, inactive_superadmin
@@ -110,76 +80,6 @@ def test_revoke_inactive_superadmin_flips_flag(
 
     inactive_superadmin.refresh_from_db()
     assert inactive_superadmin.is_superadmin is False
-
-
-@pytest.mark.django_db
-def test_revoke_nonexistent_user_raises_user_not_found(service, active_superadmin):
-    """revoke_superadmin raises UserNotFoundError for an id that does not
-    correspond to any User row. The active_superadmin fixture ensures there is
-    at least one active superadmin so the quorum guard is not the binding
-    constraint; the not-found path triggers in the else-branch."""
-    nonexistent_id = 999_999_999
-
-    with pytest.raises(UserNotFoundError):
-        service.revoke_superadmin(actor=None, target_user_id=nonexistent_id)
-
-
-@pytest.mark.django_db
-def test_revoke_non_superadmin_is_idempotent(service, active_superadmin, plain_user):
-    """Calling revoke_superadmin on a plain user (is_superadmin=False) returns
-    the user without error and leaves is_superadmin False. The target is in the
-    else-branch (not in the active-superadmin map); the if target.is_superadmin
-    guard short-circuits the write."""
-    result = service.revoke_superadmin(actor=None, target_user_id=plain_user.pk)
-
-    assert result.pk == plain_user.pk
-    assert result.is_superadmin is False
-
-    plain_user.refresh_from_db()
-    assert plain_user.is_superadmin is False
-
-
-@pytest.mark.django_db
-def test_set_user_active_false_flips_is_active(service, active_superadmin, plain_user):
-    """Deactivating a plain user (not in the active-superadmin map) succeeds
-    without LastSuperadminError and sets is_active=False."""
-    result = service.set_user_active(
-        actor=None, target_user_id=plain_user.pk, value=False
-    )
-
-    assert result.pk == plain_user.pk
-    assert result.is_active is False
-
-    plain_user.refresh_from_db()
-    assert plain_user.is_active is False
-
-
-@pytest.mark.django_db
-def test_set_user_active_true_flips_is_active(service, active_superadmin, plain_user):
-    """Reactivating an inactive plain user succeeds and sets is_active=True."""
-    plain_user.is_active = False
-    plain_user.save(update_fields=["is_active"])
-
-    result = service.set_user_active(
-        actor=None, target_user_id=plain_user.pk, value=True
-    )
-
-    assert result.pk == plain_user.pk
-    assert result.is_active is True
-
-    plain_user.refresh_from_db()
-    assert plain_user.is_active is True
-
-
-@pytest.mark.django_db
-def test_set_user_active_false_on_plain_user_does_not_raise_last_superadmin(
-    service, active_superadmin, plain_user
-):
-    """Deactivating a plain user never raises LastSuperadminError regardless
-    of the active-superadmin quorum, because the target is not in the map."""
-    # active_superadmin is the only active superadmin; plain_user is not one
-    service.set_user_active(actor=None, target_user_id=plain_user.pk, value=False)
-    # reaching here without exception is the assertion
 
 
 # ---------------------------------------------------------------------------
@@ -209,23 +109,6 @@ def target_user(db, django_user_model):
 
 
 @pytest.mark.django_db
-def test_delete_user_unknown_id_raises_not_found(db, actor):
-    with pytest.raises(UserNotFoundError):
-        UserManagementService().preview_delete(
-            actor=actor, target_user_id=999999
-        )
-
-
-@pytest.mark.django_db
-def test_delete_user_dry_run_deletes_nothing(actor, target_user):
-    UserManagementService().preview_delete(
-        actor=actor, target_user_id=target_user.pk
-    )
-    target_user.refresh_from_db()
-    assert target_user.pk is not None
-
-
-@pytest.mark.django_db
 def test_delete_user_preview_reports_memberships_and_api_keys(actor, target_user, issue_api_key):
     role = Role.objects.get(name=BuiltInRole.MEMBER, is_built_in=True, org__isnull=True)
     first_org = Organization.objects.create(name="Preview Membership Org One")
@@ -240,18 +123,6 @@ def test_delete_user_preview_reports_memberships_and_api_keys(actor, target_user
 
     assert preview.affected_resources["memberships"] == 2
     assert preview.affected_resources["api_keys"] == 1
-
-
-@pytest.mark.django_db
-def test_delete_user_preview_omits_memberships_and_api_keys_when_the_user_has_none(
-    actor, target_user
-):
-    preview = UserManagementService().preview_delete(
-        actor=actor, target_user_id=target_user.pk
-    )
-
-    assert "memberships" not in preview.affected_resources
-    assert "api_keys" not in preview.affected_resources
 
 
 @pytest.mark.django_db
@@ -279,68 +150,6 @@ def test_delete_user_dry_run_prediction_matches_what_the_delete_actually_removes
     )
 
     assert preview.affected_resources == actual.affected_resources
-
-
-@pytest.mark.django_db
-def test_delete_user_report_passes_through_the_documented_serializer(actor, target_user):
-    """UserDeleteReportSerializer must accept the real preview_delete output, not just a hand-written fixture."""
-    import dataclasses
-
-    from rbac.serializers.delete import UserDeleteReportSerializer
-
-    report = UserManagementService().preview_delete(
-        actor=actor, target_user_id=target_user.pk
-    )
-
-    serializer = UserDeleteReportSerializer(data=dataclasses.asdict(report))
-    assert serializer.is_valid(), serializer.errors
-
-
-@pytest.mark.django_db
-def test_delete_user_report_is_stable_across_calls(actor, target_user, issue_api_key):
-    """Two service calls against the same target report an identical affected_resources block."""
-    # Enriched with a real outstanding refresh token, minted the same way
-    # `test_deleting_a_user_blacklists_their_refresh_tokens` does, and a live
-    # API key, so this exercises the same `revoke_all_credentials_for_user`
-    # path the reports must agree across.
-    from rest_framework_simplejwt.tokens import RefreshToken
-
-    RefreshToken.for_user(target_user)
-    issue_api_key(user=target_user)
-
-    service = UserManagementService()
-    preview = service.preview_delete(actor=actor, target_user_id=target_user.pk)
-    actual = service.delete_user(
-        actor=actor,
-        target_user_id=target_user.pk,
-        verification_phrase=f"delete-{target_user.email}",
-    )
-    assert preview.affected_resources == actual.affected_resources
-
-
-@pytest.mark.django_db
-def test_real_delete_removes_the_user(actor, target_user, django_user_model):
-    UserManagementService().delete_user(
-        actor=actor,
-        target_user_id=target_user.pk,
-        verification_phrase=f"delete-{target_user.email}",
-    )
-    assert not django_user_model.objects.filter(pk=target_user.pk).exists()
-
-
-@pytest.mark.django_db
-def test_deleting_a_user_preserves_their_authored_content(actor, target_user):
-    org = Organization.objects.create(name="Authored Org")
-    graph = Graph.objects.create(name="kept", org=org, created_by=target_user)
-
-    UserManagementService().delete_user(
-        actor=actor,
-        target_user_id=target_user.pk,
-        verification_phrase=f"delete-{target_user.email}",
-    )
-
-    graph.refresh_from_db()
-    assert graph.created_by is None
 
 
 @pytest.mark.django_db
@@ -433,28 +242,23 @@ def test_deleting_a_user_removes_their_memberships(actor, target_user):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("dry_run", [True, False], ids=["preview", "delete"])
-@pytest.mark.parametrize("target", ["self", "last-superadmin"])
-def test_protected_account_is_refused_with_a_400_and_kept(db, django_user_model, actor, dry_run, target):
-    if target == "self":
-        victim, error, code = actor, SelfAccountDeletionError, "cannot_delete_self"
-    else:
-        victim = django_user_model.objects.create_user(email="last-superadmin@x.com", password="StrongPass123!")
-        victim.is_superadmin = True
-        victim.save(update_fields=["is_superadmin"])
-        # `actor` is the only OTHER superadmin; demote it so the victim is the last one.
-        django_user_model.objects.filter(pk=actor.pk).update(is_superadmin=False)
-        error, code = LastSuperadminError, None
+def test_the_last_superadmin_is_refused_with_a_400_and_kept(django_user_model, actor, dry_run):
+    victim = django_user_model.objects.create_user(
+        email="last-superadmin@x.com", password="StrongPass123!", is_superadmin=True
+    )
+    # `actor` is the only OTHER superadmin; demote it so the victim is the last one.
+    django_user_model.objects.filter(pk=actor.pk).update(is_superadmin=False)
     service = UserManagementService()
 
-    with pytest.raises(error) as raised:
+    with pytest.raises(LastSuperadminError) as raised:
         if dry_run:
             service.preview_delete(actor=actor, target_user_id=victim.pk)
         else:
-            service.delete_user(actor=actor, target_user_id=victim.pk, verification_phrase=f"delete-{victim.email}")
+            service.delete_user(
+                actor=actor, target_user_id=victim.pk, verification_phrase=f"delete-{victim.email}"
+            )
 
     assert raised.value.status_code == 400
-    if code:
-        assert raised.value.default_code == code
     assert django_user_model.objects.filter(pk=victim.pk).exists()
 
 
@@ -563,77 +367,8 @@ def test_files_are_only_removed_once_the_delete_commits(
     assert stored.exists()
 
 
-class _RecordingCredentialRevoker(CredentialRevocationService):
-    """Records which users the delete tried to log out."""
-
-    def __init__(self):
-        self.revoked_user_ids = []
-
-    def revoke_all_credentials_for_user(self, user) -> None:
-        self.revoked_user_ids.append(user.pk)
-        super().revoke_all_credentials_for_user(user)
-
-
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "phrase_template",
-    [
-        pytest.param(None, id="missing"),
-        pytest.param("", id="empty"),
-        pytest.param("delete-", id="prefix-only"),
-        pytest.param("{target}", id="bare-email-without-prefix"),
-        pytest.param("Delete-{target}", id="capitalised-prefix"),
-        pytest.param("delete-{target_upper}", id="case-changed-email"),
-        pytest.param("delete-{target} ", id="trailing-space"),
-        pytest.param("delete-{actor}", id="another-users-email"),
-    ],
-)
-def test_delete_user_with_a_wrong_phrase_raises_before_any_side_effect(
-    actor, target_user, django_user_model, phrase_template
-):
-    revoker = _RecordingCredentialRevoker()
-    phrase = (
-        None
-        if phrase_template is None
-        else phrase_template.format(
-            target=target_user.email,
-            target_upper=target_user.email.upper(),
-            actor=actor.email,
-        )
-    )
-
-    with pytest.raises(InvalidVerificationPhraseError):
-        UserManagementService(credential_revoker=revoker).delete_user(
-            actor=actor, target_user_id=target_user.pk, verification_phrase=phrase
-        )
-
-    assert revoker.revoked_user_ids == []
-    assert django_user_model.objects.filter(pk=target_user.pk).exists()
-
-
-@pytest.mark.django_db
-def test_delete_user_with_the_correct_phrase_invalidates_sessions(actor, target_user):
-    revoker = _RecordingCredentialRevoker()
-
-    UserManagementService(credential_revoker=revoker).delete_user(
-        actor=actor,
-        target_user_id=target_user.pk,
-        verification_phrase=f"delete-{target_user.email}",
-    )
-
-    assert revoker.revoked_user_ids == [target_user.pk]
-
-
-@pytest.mark.django_db
-def test_self_delete_guard_precedes_the_phrase_check(actor):
-    with pytest.raises(SelfAccountDeletionError):
-        UserManagementService().delete_user(
-            actor=actor, target_user_id=actor.pk, verification_phrase=None
-        )
-
-
-@pytest.mark.django_db
-def test_unknown_user_is_not_found_before_the_phrase_is_checked(actor):
+def test_deleting_an_unknown_user_is_not_found(actor):
     with pytest.raises(UserNotFoundError):
         UserManagementService().delete_user(
             actor=actor, target_user_id=999_999, verification_phrase=None

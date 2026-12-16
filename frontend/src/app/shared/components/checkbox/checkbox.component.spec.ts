@@ -69,3 +69,50 @@ describe('CheckboxComponent', () => {
         expect(hovers).toEqual([shown]);
     });
 });
+
+/** A labelled checkbox with a hint it may be described by. */
+@Component({
+    imports: [CheckboxComponent],
+    template: `
+        <label>
+            <app-checkbox [ariaDescribedBy]="describedBy()" />
+            Remember me
+        </label>
+        <p id="remember-hint">Keeps you signed in on this device.</p>
+    `,
+})
+class DescribedHostComponent {
+    readonly describedBy = signal<string | null>(null);
+}
+
+describe('CheckboxComponent description', () => {
+    let fixture: ComponentFixture<DescribedHostComponent>;
+
+    function describedBox(): HTMLInputElement {
+        return (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    }
+
+    beforeEach(() => {
+        TestBed.configureTestingModule({ imports: [DescribedHostComponent] });
+        fixture = TestBed.createComponent(DescribedHostComponent);
+        fixture.detectChanges();
+    });
+
+    it('has no description unless given one', () => {
+        expect(describedBox().hasAttribute('aria-describedby')).toBe(false);
+    });
+
+    it('is described by the elements it is given, and by none once they are taken away', () => {
+        fixture.componentInstance.describedBy.set('remember-hint');
+        fixture.detectChanges();
+
+        const describedBy = describedBox().getAttribute('aria-describedby')!;
+        expect((fixture.nativeElement as HTMLElement).querySelector(`#${describedBy}`)!.textContent).toBe(
+            'Keeps you signed in on this device.'
+        );
+
+        fixture.componentInstance.describedBy.set(null);
+        fixture.detectChanges();
+        expect(describedBox().hasAttribute('aria-describedby')).toBe(false);
+    });
+});

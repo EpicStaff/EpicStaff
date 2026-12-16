@@ -18,13 +18,15 @@ import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { AppSvgIconComponent, ConfirmationDialogService, UnsavedChangesDialogService } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode, DefaultConfigOption, LlmConfigSelection, ResourceCode, USE_DEFAULT_CONFIG } from '@shared/models';
 import { of, Subject } from 'rxjs';
 
+import { GuidedTourService } from '../../../../core/guided-tour';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-tour-actions.service';
 import { StorageTreeFacade } from '../../../files/services/storage-tree-facade.service';
 import { AgentDefinition } from '../../models/agent-definition.model';
 import { Surface } from '../../models/surface.model';
@@ -44,8 +46,8 @@ const AGENT: AgentDefinition = {
     instructions: '',
     instruction_list: [],
     llm_config: null,
+    use_default_llm_config: false,
     fallback_llm_config: null,
-    fcm_llm_config: null,
     agent_definition_realtime_config_id: null,
     has_realtime_definition: false,
     default_surfaces: [],
@@ -54,7 +56,6 @@ const AGENT: AgentDefinition = {
     max_iter: 20,
     max_rpm: 10,
     max_execution_time: 60,
-    cache: true,
     max_retry_limit: 2,
     default_temperature: 0.7,
     max_tool_calls: 15,
@@ -131,6 +132,7 @@ function render(
             { provide: ConfirmationDialogService, useValue: {} },
             // The breadcrumb group picker reads the org's groups.
             { provide: AgentGroupsStorageService, useValue: { labelTree: signal([]), loadLabels: () => of([]) } },
+            { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
         ],
     });
     // Only the editor header is under test: the explorer and editor panes stay unrendered custom elements.
@@ -342,17 +344,19 @@ describe('AgentDefinitionsPageComponent deleting a surface', () => {
 class LlmModelSelectorStubComponent implements ControlValueAccessor {
     readonly excludedConfigId = input<number | null>(null);
     readonly readonly = input(false);
+    readonly defaultConfigOption = input<DefaultConfigOption | null>(null);
+    readonly ariaLabelledby = input<string | null>(null);
 
-    private onChange: (configId: number | null) => void = () => undefined;
+    private onChange: (selection: LlmConfigSelection) => void = () => undefined;
 
-    /** What picking a model in the real selector does to the form. */
-    pick(configId: number): void {
-        this.onChange(configId);
+    /** What picking a model (or "Use Default") in the real selector does to the form. */
+    pick(selection: LlmConfigSelection): void {
+        this.onChange(selection);
     }
 
     writeValue(): void {}
 
-    registerOnChange(onChange: (configId: number | null) => void): void {
+    registerOnChange(onChange: (selection: LlmConfigSelection) => void): void {
         this.onChange = onChange;
     }
 
@@ -437,6 +441,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
                     },
                 },
                 { provide: ProfileService, useValue: { currentUserSignal: signal({ id: 7 }) } },
+                { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
             ],
         });
         TestBed.overrideComponent(AgentDefinitionsPageComponent, {
@@ -630,6 +635,10 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
     }
 
     const SAVE_FAILED = { status: 400, statusText: 'Bad Request' };
+    const NAME_TAKEN = {
+        type: 'client_error',
+        errors: [{ code: 'invalid', detail: 'Name is taken', attr: null, context: null }],
+    };
 
     it.each(LEAVE_FOR_ANOTHER_PLACE)(
         "saves a saved agent's pending edit without asking, and goes once it is saved, on $way",
@@ -655,7 +664,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
     async function leaveAndFailToSave(start: (typeof LEAVE_FOR_ANOTHER_PLACE)[number]['start']) {
         const rendered = renderEdited(false, true);
         const { left } = start(rendered.fixture);
-        expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).flush({ detail: 'Name is taken' }, SAVE_FAILED);
+        expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).flush(NAME_TAKEN, SAVE_FAILED);
         await settle(rendered.fixture);
         return { ...rendered, left };
     }
@@ -713,7 +722,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
     it('keeps an edit whose save on blur failed, and saves it when the user leaves', async () => {
         const { fixture } = renderEdited(false, true);
         descriptionInput(fixture).blur();
-        expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).flush({ detail: 'Name is taken' }, SAVE_FAILED);
+        expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).flush(NAME_TAKEN, SAVE_FAILED);
         await settle(fixture);
 
         expect(descriptionInput(fixture).value).toBe('Reads CVs');
@@ -816,7 +825,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
             const { fixture, overlay, save } = await renderSaving();
 
             follow(fixture);
-            save.flush({ detail: 'Name is taken' }, SAVE_FAILED);
+            save.flush(NAME_TAKEN, SAVE_FAILED);
             await settle(fixture);
 
             expect(dialogText(overlay).title).not.toBe('');
@@ -850,7 +859,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
             const { fixture, overlay } = renderNamedDraft();
 
             const { left } = start(fixture);
-            expectAgentRequest('POST', AGENTS_URL).flush({ detail: 'Name is taken' }, SAVE_FAILED);
+            expectAgentRequest('POST', AGENTS_URL).flush(NAME_TAKEN, SAVE_FAILED);
             await settle(fixture);
             expect(dialogText(overlay).title).not.toBe('');
             await choose(fixture, overlay, 'Keep editing');
@@ -1020,7 +1029,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
     });
 
     /** Picks the primary and the fallback model in the editor's two model selectors. */
-    function pickModels(fixture: PageFixture, primary: number, fallback: number): DebugElement[] {
+    function pickModels(fixture: PageFixture, primary: LlmConfigSelection, fallback: number): DebugElement[] {
         const selectors = fixture.debugElement.queryAll(By.directive(LlmModelSelectorStubComponent));
         (selectors[0].componentInstance as LlmModelSelectorStubComponent).pick(primary);
         (selectors[1].componentInstance as LlmModelSelectorStubComponent).pick(fallback);
@@ -1028,30 +1037,45 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         return selectors;
     }
 
-    it('sends the picked fallback LLM with the primary when saving an agent', () => {
-        const { fixture } = renderEdited(false, true);
+    const PRIMARY_MODEL_CHOICES = [
+        { primary: 'its own model', picked: 1, sent: { llm_config: 1, use_default_llm_config: false } },
+        {
+            primary: 'the default model',
+            picked: USE_DEFAULT_CONFIG,
+            sent: { llm_config: null, use_default_llm_config: true },
+        },
+    ] as const;
 
-        const [, fallbackSelector] = pickModels(fixture, 1, 2);
-        fallbackSelector.triggerEventHandler('modelSelected');
+    it.each(PRIMARY_MODEL_CHOICES)(
+        'sends the picked fallback LLM with the primary when saving an agent on $primary',
+        ({ picked, sent }) => {
+            const { fixture } = renderEdited(false, true);
 
-        expect(expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).request.body).toMatchObject({
-            llm_config: 1,
-            fallback_llm_config: 2,
-        });
-    });
+            const [, fallbackSelector] = pickModels(fixture, picked, 2);
+            fallbackSelector.triggerEventHandler('modelSelected');
 
-    it('sends the picked fallback LLM when creating a named draft', () => {
-        const { fixture } = renderNamedDraft();
+            expect(expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).request.body).toMatchObject({
+                ...sent,
+                fallback_llm_config: 2,
+            });
+        }
+    );
 
-        pickModels(fixture, 1, 2);
-        nameInput(fixture).blur();
+    it.each(PRIMARY_MODEL_CHOICES)(
+        'sends the picked fallback LLM when creating a named draft on $primary',
+        ({ picked, sent }) => {
+            const { fixture } = renderNamedDraft();
 
-        expect(expectAgentRequest('POST', AGENTS_URL).request.body).toMatchObject({
-            name: DRAFT_NAME,
-            llm_config: 1,
-            fallback_llm_config: 2,
-        });
-    });
+            pickModels(fixture, picked, 2);
+            nameInput(fixture).blur();
+
+            expect(expectAgentRequest('POST', AGENTS_URL).request.body).toMatchObject({
+                name: DRAFT_NAME,
+                ...sent,
+                fallback_llm_config: 2,
+            });
+        }
+    );
 
     it('starts an empty draft on Discard & leave into another Create agent, even after Keep editing', async () => {
         const { fixture, overlay } = renderEdited(true, true);
@@ -1107,5 +1131,25 @@ describe('AgentDefinitionsPageComponent surface owned by an agent', () => {
         ['is editable when the user may edit its agent', [ActionCode.Read, ActionCode.Update], false],
     ])('%s', (_case, ownerActions, readOnly) => {
         expect(detailReadOnly(ownerActions)).toBe(readOnly);
+    });
+});
+
+describe('AgentDefinitionsPageComponent Create Agent tour draft discarder', () => {
+    it('cancels an in-progress draft when the tour fires its draft discarder, and does nothing without one', () => {
+        const { fixture } = render(true);
+        const store = fixture.debugElement.injector.get(AgentsPageStore);
+        const cancelDraft = vi.fn();
+        Object.assign(store, { cancelDraft });
+        const tourActions = TestBed.inject(CreateAgentTourActions);
+
+        // `render(true)` passes permission grants, not drafting state; the stub store's `isDraftingAgent` defaults
+        // to false, so no draft is open and the tour's call must be a no-op.
+        tourActions.discardDraftAgent();
+        expect(cancelDraft).not.toHaveBeenCalled();
+
+        (store.isDraftingAgent as WritableSignal<boolean>).set(true);
+        tourActions.discardDraftAgent();
+
+        expect(cancelDraft).toHaveBeenCalledTimes(1);
     });
 });

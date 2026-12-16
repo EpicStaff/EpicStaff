@@ -4,7 +4,9 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, CheckboxComponent, HiddenItemLockComponent } from '@shared/components';
 import { LabelDropDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { getLabelColorOption, ResourceCode } from '@shared/models';
+import { knownZone } from '@shared/utils';
 
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { GetGraphLightRequest, VisibleSubflowLightDto } from '../../models/graph.model';
 import { FlowsStorageService } from '../../services/flows-storage.service';
 import { LabelsStorageService } from '../../services/labels-storage.service';
@@ -68,6 +70,7 @@ export class FlowCardComponent {
 
     private readonly labelsStorage = inject(LabelsStorageService);
     private readonly flowsStorage = inject(FlowsStorageService);
+    private readonly displayZone = inject(UserPreferencesService).displayZone;
 
     public isMenuOpen = false;
     public isExpanded = signal<boolean>(false);
@@ -109,6 +112,7 @@ export class FlowCardComponent {
                 month: 'short',
                 day: 'numeric',
                 year: 'numeric',
+                timeZone: knownZone(this.displayZone()),
             }) +
             ', ' +
             d.toLocaleTimeString('en-US', {
@@ -116,6 +120,7 @@ export class FlowCardComponent {
                 minute: '2-digit',
                 second: '2-digit',
                 hour12: false,
+                timeZone: knownZone(this.displayZone()),
             })
         );
     }
@@ -127,6 +132,7 @@ export class FlowCardComponent {
             month: 'short',
             day: 'numeric',
             year: 'numeric',
+            timeZone: knownZone(this.displayZone()),
         });
     }
 
@@ -138,6 +144,7 @@ export class FlowCardComponent {
             minute: '2-digit',
             second: '2-digit',
             hour12: false,
+            timeZone: knownZone(this.displayZone()),
         });
     }
 

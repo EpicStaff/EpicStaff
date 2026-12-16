@@ -44,7 +44,12 @@ from tables.services.recycle_bin.authorship import BinEntryAuthorship, authorshi
 from tables.services.recycle_bin.bin_contents_service import CONTENTS_LIMIT, SHOW_ALL_LIMIT
 from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.bulk_results import BulkFailure, BulkPurgeResult, BulkRestoreResult
-from tables.services.recycle_bin.presentation import BinContent, BinDetail, HiddenContents
+from tables.services.recycle_bin.presentation import (
+    BinContent,
+    BinDetail,
+    ContentCount,
+    HiddenContents,
+)
 from tables.services.recycle_bin.restore_service import RestoreResult
 from tables.services.storage_service.dataclasses import PurgedBinEntry
 from tables.services.storage_service.db_sync import _ancestor_paths, _name_of, _parent_of
@@ -105,15 +110,20 @@ class StorageRecycleBinEntry:
     # What a folder brings back that the user cannot view: counted, never named.
     hidden_contents: list[HiddenContents] = field(default_factory=list)
     contents_total: int = 0
+    contents_counts: list[ContentCount] = field(default_factory=list)
+    # A storage entry has no owner.
+    owner_in_bin: bool = False
+    owner_id: int | None = None
 
 
 class _FolderContents(NamedTuple):
     named: list[BinContent]
     hidden: list[HiddenContents]
     total: int
+    counts: list[ContentCount]
 
 
-_NO_CONTENTS = _FolderContents([], [], 0)
+_NO_CONTENTS = _FolderContents([], [], 0, [])
 
 
 class StorageRecycleBinService:
@@ -244,6 +254,7 @@ class StorageRecycleBinService:
                     contents=contents.named,
                     hidden_contents=contents.hidden,
                     contents_total=contents.total,
+                    contents_counts=contents.counts,
                 )
             )
         return entries
@@ -312,7 +323,8 @@ class StorageRecycleBinService:
         limit: int,
     ) -> dict[tuple[uuid.UUID, str], _FolderContents]:
         """What each binned folder, as (batch, path), brings back: the rows of its batch
-        below its path, at most `limit` of them named.
+        below its path, at most `limit` of them named, and how many there are of each
+        kind: files first, then folders.
 
         A row `access` cannot view is counted by its type, never named. Two queries
         for all the folders together, so a page of folders costs no query per row (each
@@ -362,11 +374,15 @@ class StorageRecycleBinService:
         )
 
         total_by_folder: dict[tuple[uuid.UUID, str], int] = defaultdict(int)
+        count_by_folder: dict[tuple[uuid.UUID, str], dict[str, int]] = defaultdict(
+            lambda: dict.fromkeys(_ITEM_TYPES, 0)
+        )
         hidden_by_folder: dict[tuple[uuid.UUID, str], dict[str, int]] = defaultdict(
             lambda: dict.fromkeys(_ITEM_TYPES, 0)
         )
         for batch, folder, item_type, count, shown in counts:
             total_by_folder[batch, folder] += count
+            count_by_folder[batch, folder][item_type] += count
             hidden_by_folder[batch, folder][item_type] += count - shown
         named_by_folder: dict[tuple[uuid.UUID, str], list[BinContent]] = defaultdict(list)
         for batch, folder, path, item_type in named:
@@ -382,6 +398,11 @@ class StorageRecycleBinService:
                     if hidden_by_folder[folder][item_type]
                 ],
                 total=total_by_folder[folder],
+                counts=[
+                    ContentCount(kind=item_type, count=count_by_folder[folder][item_type])
+                    for item_type in _ITEM_TYPES
+                    if count_by_folder[folder][item_type]
+                ],
             )
             for folder in folders
         }

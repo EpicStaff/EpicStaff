@@ -3,30 +3,20 @@ from copy import deepcopy
 from ai_models.domain.specs import ModelKind
 from ai_models.models import EmbeddingConfig, LLMConfig
 from ai_models.services.config_validation import ConfigValidationService
-from django.db.models import Q
+from django.db.models import Field, Q
 from rbac.authorship import resolve_author
 from rest_framework.exceptions import ValidationError
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.configs import (
-    ElevenLabsRealtimeConfigImportSerializer,
     EmbeddingConfigImportSerializer,
-    GeminiRealtimeConfigImportSerializer,
     LLMConfigImportSerializer,
-    OpenAIRealtimeConfigImportSerializer,
-    RealtimeConfigImportSerializer,
-    RealtimeTranscriptionConfigImportSerializer,
     SystemOneConfigImportSerializer,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import create_filters, ensure_unique_identifier
-from tables.models import RealtimeConfig, RealtimeTranscriptionConfig, SystemOneConfig
-from tables.models.realtime_models import (
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
-    OpenAIRealtimeConfig,
-)
+from tables.models import SystemOneConfig
 from tables.services.secrets import SecretUseDeniedError
 from tables.services.secrets.exceptions import ModelEndpointNotSettableError
 from tables.services.secrets.secret_use_checks import (
@@ -137,55 +127,51 @@ class BaseConfigStrategy(EntityImportExportStrategy):
 
     def find_existing(self, data, id_mapper, org_id: int | None = None):
         data_copy = deepcopy(data)
-        data_copy.pop("id", None)
-        data_copy.pop("tags", None)
-        data_copy.pop("org", None)
-
         fk_filters = self.resolve_fk_filters(data_copy, id_mapper)
-        filters, null_filters = create_filters(self._known_fields_only(data_copy))
+        compared_fields = self._compared_fields()
+        filters, null_filters = create_filters(data_copy, [field.name for field in compared_fields])
 
         return (
             self.config_model.objects.filter(
                 **filters,
                 **null_filters,
                 **fk_filters,
-                **self._defaults_for_missing_fields(data_copy),
+                **self._defaults_for_missing_fields(data_copy, compared_fields),
             )
             .filter(self.get_org_scope_q(org_id))
             .first()
         )
 
-    def _known_fields_only(self, data: dict) -> dict:
-        # A file from a newer version can carry fields this version does not have;
-        # filtering on them would raise FieldError.
-        concrete_field_names = {
-            name
-            for field in self.config_model._meta.concrete_fields
-            for name in (field.name, field.attname)
-        }
-        return {name: value for name, value in data.items() if name in concrete_field_names}
+    def _compared_fields(self) -> list[Field]:
+        """Return the config's columns a reuse lookup compares: those the import stores.
 
-    def _defaults_for_missing_fields(self, data: dict) -> dict:
+        The config's own non-relation columns the import serializer writes. The model
+        is matched by resolve_fk_filters; org, secret and author are not compared, and
+        neither is a key the file carries beyond these (created_at, a column of a newer
+        version, a lookup path).
+        """
+        writable_field_names = {
+            name for name, field in self.serializer_class().fields.items() if not field.read_only
+        }
+        return [
+            field
+            for field in self.config_model._meta.concrete_fields
+            if not field.primary_key
+            and not field.is_relation
+            and field.name in writable_field_names
+        ]
+
+    def _defaults_for_missing_fields(self, data: dict, compared_fields: list[Field]) -> dict:
         """Filter missing imported fields on the value create_entity would store for them.
 
         A file from an older version lacks fields added since. Its config is created
         with each such field's model default, so only a config holding those defaults
         is equivalent. Without this an older file would reuse a config whose newer
         settings (e.g. a reasoning effort) differ from what the file describes.
-        Fields the import serializer does not write (created_at, secrets) are not
-        part of the comparison.
         """
-        writable_field_names = {
-            name for name, field in self.serializer_class().fields.items() if not field.read_only
-        }
         filters = {}
-        for field in self.config_model._meta.concrete_fields:
-            if (
-                field.primary_key
-                or field.is_relation
-                or field.name in data
-                or field.name not in writable_field_names
-            ):
+        for field in compared_fields:
+            if field.name in data:
                 continue
             default = field.get_default()
             if default is None:
@@ -295,21 +281,14 @@ class EmbeddingConfigStrategy(BaseCatalogConfigStrategy):
     secret_use_check = staticmethod(check_embedding_config_write)
 
 
-class RealtimeConfigStrategy(BaseConfigStrategy):
-    entity_type = EntityType.REALTIME_CONFIG
-    model_entity_type = EntityType.REALTIME_MODEL
-    config_model = RealtimeConfig
-    serializer_class = RealtimeConfigImportSerializer
+class BaseCustomNamedConfigStrategy(EntityImportExportStrategy):
+    """A config owned by one organization, named by `custom_name`, with no model row.
 
+    Subclasses set `entity_type`, `config_model` and `serializer_class`. An import reuses
+    a config of the same `custom_name` and `model_name` in the organization, and renames a
+    new one whose name is taken.
+    """
 
-class RealtimeTranscriptionConfigStrategy(BaseConfigStrategy):
-    entity_type = EntityType.REALTIME_TRANSCRIPTION_CONFIG
-    model_entity_type = EntityType.REALTIME_TRANSCRIPTION_MODEL
-    config_model = RealtimeTranscriptionConfig
-    serializer_class = RealtimeTranscriptionConfigImportSerializer
-
-
-class BaseProviderRealtimeConfigStrategy(EntityImportExportStrategy):
     config_model = None
     serializer_class = None
 
@@ -339,7 +318,7 @@ class BaseProviderRealtimeConfigStrategy(EntityImportExportStrategy):
             base_name=data["custom_name"],
             existing_names=existing_names,
         )
-        serializer = self.serializer_class(data={**data, "org": org_id}, context={"org_id": org_id})
+        serializer = self.serializer_class(data={**data, "org": org_id})
         serializer.is_valid(raise_exception=True)
         return serializer.save(created_by=resolve_author(kwargs.get("user")))
 
@@ -355,25 +334,7 @@ class BaseProviderRealtimeConfigStrategy(EntityImportExportStrategy):
         return None
 
 
-class OpenAIRealtimeConfigStrategy(BaseProviderRealtimeConfigStrategy):
-    entity_type = EntityType.OPENAI_REALTIME_CONFIG
-    config_model = OpenAIRealtimeConfig
-    serializer_class = OpenAIRealtimeConfigImportSerializer
-
-
-class ElevenLabsRealtimeConfigStrategy(BaseProviderRealtimeConfigStrategy):
-    entity_type = EntityType.ELEVENLABS_REALTIME_CONFIG
-    config_model = ElevenLabsRealtimeConfig
-    serializer_class = ElevenLabsRealtimeConfigImportSerializer
-
-
-class GeminiRealtimeConfigStrategy(BaseProviderRealtimeConfigStrategy):
-    entity_type = EntityType.GEMINI_REALTIME_CONFIG
-    config_model = GeminiRealtimeConfig
-    serializer_class = GeminiRealtimeConfigImportSerializer
-
-
-class SystemOneConfigStrategy(BaseProviderRealtimeConfigStrategy):
+class SystemOneConfigStrategy(BaseCustomNamedConfigStrategy):
     # No Secret Use check: the entity's secret never travels in a file, and it has no markers.
     entity_type = EntityType.SYSTEM_ONE_CONFIG
     config_model = SystemOneConfig

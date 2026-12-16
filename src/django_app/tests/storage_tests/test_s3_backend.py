@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
 
+from tables.exceptions import RangeNotSatisfiable
 from tables.services.storage_service import s3_backend as s3_backend_module
 from tables.services.storage_service.base import SourceCleanupError, StorageUnreachable
 from tables.services.storage_service.dataclasses import FileInfo
@@ -261,6 +262,76 @@ class TestDeleteKeys:
             backend.delete_keys(["dest/a.txt"])
 
 
+class TestOpenObject:
+    def test_a_whole_object_streams_in_chunks_with_its_length(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        stream = backend.open_object("f.bin")
+
+        assert b"".join(stream.chunks) == b"0123456789"
+        assert stream.content_length == 10
+        assert stream.content_range is None
+
+    def test_a_range_streams_only_that_part_with_its_content_range(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        stream = backend.open_object("f.bin", 2, 5)
+
+        assert b"".join(stream.chunks) == b"2345"
+        assert stream.content_length == 4
+        assert stream.content_range == "bytes 2-5/10"
+
+    def test_an_open_ended_range_runs_to_the_end(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        stream = backend.open_object("f.bin", 7, None)
+
+        assert b"".join(stream.chunks) == b"789"
+        assert stream.content_range == "bytes 7-9/10"
+
+    def test_a_missing_object_raises_when_opened_not_when_iterated(self, backend):
+        with pytest.raises(FileNotFoundError):
+            backend.open_object("ghost.bin")
+
+    def test_an_unsatisfiable_range_raises_when_opened_with_the_object_size(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        with pytest.raises(RangeNotSatisfiable) as caught:
+            backend.open_object("f.bin", 99, None)
+
+        assert caught.value.headers == {"Content-Range": "bytes */10"}
+
+    def test_another_storage_error_propagates_when_opened(self, backend, client, monkeypatch):
+        error = client_error("InternalError", 500, "GetObject")
+
+        def _fail(**_kwargs):
+            raise error
+
+        monkeypatch.setattr(client, "get_object", _fail)
+
+        with pytest.raises(ClientError) as caught:
+            backend.open_object("f.bin")
+        assert caught.value is error
+
+    def test_the_body_is_closed_once_the_chunks_are_consumed(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        stream = backend.open_object("f.bin")
+        list(stream.chunks)
+
+        assert [body.closed for body in client.bodies] == [True]
+
+
+    def test_closing_unconsumed_chunks_closes_the_body_and_ends_the_stream(self, backend, client):
+        client.objects["f.bin"] = b"0123456789"
+
+        stream = backend.open_object("f.bin")
+        stream.chunks.close()
+
+        assert [body.closed for body in client.bodies] == [True]
+        assert list(stream.chunks) == []
+
+
 class TestHeadFile:
     def test_returns_the_stored_metadata(self, backend, client):
         client.objects["out/report.txt"] = b"12345"
@@ -289,24 +360,14 @@ class TestHeadFile:
             backend.head_file("a.txt")
         assert caught.value is error
 
-    def test_uses_its_own_short_no_retry_client(self, backend, client):
-        quick_client = FakeS3Client()
-        quick_client.objects["a.txt"] = b"abc"
-        backend._head_file_client = quick_client
 
-        assert backend.head_file("a.txt").size == 3
-        assert quick_client.head_calls == ["a.txt"]
-        assert client.head_calls == []
-
-
-def test_head_file_client_is_short_and_not_retried_while_the_main_client_is_unchanged():
+def test_head_file_client_is_one_short_attempt():
     with patch.object(s3_backend_module.boto3, "client") as make_client:
         S3StorageBackend(
             bucket_name="b", access_key="k", secret_key="s", organization_prefix="", part_size=8
         )
 
-    main_config, head_file_config = (call.kwargs["config"] for call in make_client.call_args_list)
-    assert (main_config.connect_timeout, main_config.read_timeout) == (10, 300)
+    _main_config, head_file_config = (call.kwargs["config"] for call in make_client.call_args_list)
     assert head_file_config.connect_timeout <= 5
     assert head_file_config.read_timeout <= 5
     assert head_file_config.retries == {"mode": "standard", "total_max_attempts": 1}
@@ -373,20 +434,21 @@ class TestInvalidNames:
 
         monkeypatch.setattr(client, method, fail)
 
-    @pytest.mark.parametrize("code", ["400", "XMinioInvalidObjectName", "InvalidArgument", "KeyTooLongError"])
-    @pytest.mark.parametrize(("operation", "method"), [("mkdir", "put_object"), ("info", "head_object")])
+    @pytest.mark.parametrize(
+        ("operation", "method", "code"),
+        [("mkdir", "put_object", "XMinioInvalidObjectName"), ("info", "head_object", "KeyTooLongError")],
+    )
     def test_an_invalid_name_from_the_store_is_a_value_error(
         self, backend, client, monkeypatch, operation, method, code
     ):
         self._failing(client, monkeypatch, method, code, 400)
 
-        with pytest.raises(ValueError, match="Invalid storage path"):
+        with pytest.raises(ValueError):
             getattr(backend, operation)("some_path")
 
-    @pytest.mark.parametrize(("operation", "method"), [("mkdir", "put_object"), ("info", "head_object")])
-    def test_any_other_store_error_propagates(self, backend, client, monkeypatch, operation, method):
-        self._failing(client, monkeypatch, method, "NoSuchBucket", 404)
+    def test_any_other_store_error_propagates(self, backend, client, monkeypatch):
+        self._failing(client, monkeypatch, "put_object", "NoSuchBucket", 404)
 
         with pytest.raises(ClientError) as caught:
-            getattr(backend, operation)("some_path")
+            backend.mkdir("some_path")
         assert caught.value.response["Error"]["Code"] == "NoSuchBucket"

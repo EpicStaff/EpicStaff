@@ -139,23 +139,22 @@ class RoleValidationService(BaseRBACValidator):
             return errors
         trimmed = value.strip()
         if len(trimmed) == 0:
-            return [FieldError("name", value, "Must not be blank.")]
+            return [FieldError("name", "Must not be blank.")]
         if len(trimmed) > _MAX_NAME:
-            return [FieldError("name", value, f"Must be {_MAX_NAME} characters or fewer.")]
+            return [FieldError("name", f"Must be {_MAX_NAME} characters or fewer.")]
         if trimmed.lower() in _RESERVED_NAMES:
-            return [FieldError("name", value, "This name is reserved for built-in roles.")]
+            return [FieldError("name", "This name is reserved for built-in roles.")]
         return []
 
     def _validate_description(self, value: Any) -> list[FieldError]:
         if value is None:
             return []
         if not isinstance(value, str):
-            return [FieldError("description", value, "Must be a string or null.")]
+            return [FieldError("description", "Must be a string or null.")]
         if len(value) > _MAX_DESCRIPTION:
             return [
                 FieldError(
                     "description",
-                    value,
                     f"Must be {_MAX_DESCRIPTION} characters or fewer.",
                 )
             ]
@@ -176,16 +175,16 @@ class RoleValidationService(BaseRBACValidator):
         if value is None:
             return [], {}, []
         if not isinstance(value, list):
-            return [], {}, [FieldError("permissions", value, "Must be a list.")]
+            return [], {}, [FieldError("permissions", "Must be a list.")]
 
         cleaned: list[dict] = []
         auto_grant: dict[str, bool] = {}
         errors: list[FieldError] = []
         seen_resource_types: set = set()
         for index, entry in enumerate(value):
-            field = f"permissions[{index}]"
+            field = f"permissions.{index}"
             if not isinstance(entry, dict):
-                errors.append(FieldError(field, entry, "Must be an object."))
+                errors.append(FieldError(field, "Must be an object."))
                 continue
             resource_type = entry.get("resource_type")
             actions = entry.get("actions", [])
@@ -194,7 +193,6 @@ class RoleValidationService(BaseRBACValidator):
                 errors.append(
                     FieldError(
                         f"{field}.resource_type",
-                        resource_type,
                         "Unknown resource type.",
                     )
                 )
@@ -203,7 +201,6 @@ class RoleValidationService(BaseRBACValidator):
                 errors.append(
                     FieldError(
                         f"{field}.resource_type",
-                        resource_type,
                         "Duplicate resource_type; list each resource at most once.",
                     )
                 )
@@ -216,22 +213,20 @@ class RoleValidationService(BaseRBACValidator):
                     errors.append(
                         FieldError(
                             f"{field}.auto_grant_new_entities",
-                            applies_to_new_items,
                             "Must be true or false.",
                         )
                     )
                     continue
                 auto_grant[resource_type] = applies_to_new_items
             if not isinstance(actions, list):
-                errors.append(FieldError(f"{field}.actions", actions, "Must be a list."))
+                errors.append(FieldError(f"{field}.actions", "Must be a list."))
                 continue
             platform = platform_actions_for(resource_type)
             bad_platform = [a for a in actions if a in platform]
             if bad_platform:
                 errors.append(
                     FieldError(
-                        f"{field}.{resource_type}.actions",
-                        actions,
+                        f"{field}.actions",
                         f"Actions {bad_platform} are platform-level (superadmin-only) "
                         f"and cannot be granted.",
                     )
@@ -241,8 +236,7 @@ class RoleValidationService(BaseRBACValidator):
             if bad:
                 errors.append(
                     FieldError(
-                        f"{field}.{resource_type}.actions",
-                        actions,
+                        f"{field}.actions",
                         f"Actions {bad} are not applicable to {resource_type}.",
                     )
                 )
@@ -265,18 +259,17 @@ class RoleValidationService(BaseRBACValidator):
         if value is None:
             return [], []
         if not isinstance(value, list):
-            return [], [FieldError("entity_permission_changes", value, "Must be a list.")]
+            return [], [FieldError("entity_permission_changes", "Must be a list.")]
         if len(value) > ENTITY_PERMISSION_CHANGES_MAX:
             reason = f"List at most {ENTITY_PERMISSION_CHANGES_MAX} changes in one save."
-            # The list itself is not echoed back: it is what was too large.
-            return [], [FieldError("entity_permission_changes", len(value), reason)]
+            return [], [FieldError("entity_permission_changes", reason)]
 
         cleaned: list[dict] = []
         errors: list[FieldError] = []
         for index, entry in enumerate(value):
-            field = f"entity_permission_changes[{index}]"
+            field = f"entity_permission_changes.{index}"
             if not isinstance(entry, dict):
-                errors.append(FieldError(field, entry, "Must be an object."))
+                errors.append(FieldError(field, "Must be an object."))
                 continue
             entry_errors = [
                 *self._entity_kind_errors(field, entry.get("entity_kind")),
@@ -309,13 +302,13 @@ class RoleValidationService(BaseRBACValidator):
         if value is None:
             return [], []
         if not isinstance(value, list):
-            return [], [FieldError(field, value, "Must be a list.")]
+            return [], [FieldError(field, "Must be a list.")]
         cleaned: list[dict] = []
         errors: list[FieldError] = []
         for index, entry in enumerate(value):
-            entry_field = f"{field}[{index}]"
+            entry_field = f"{field}.{index}"
             if not isinstance(entry, dict):
-                errors.append(FieldError(entry_field, entry, "Must be an object."))
+                errors.append(FieldError(entry_field, "Must be an object."))
                 continue
             entity_kind = entry.get("entity_kind")
             entry_errors = [
@@ -324,7 +317,7 @@ class RoleValidationService(BaseRBACValidator):
             ]
             if not entry_errors and any(listed["entity_kind"] == entity_kind for listed in cleaned):
                 reason = "Listed more than once; list each kind at most once."
-                entry_errors.append(FieldError(f"{entry_field}.entity_kind", entity_kind, reason))
+                entry_errors.append(FieldError(f"{entry_field}.entity_kind", reason))
             errors.extend(entry_errors)
             if not entry_errors:
                 bitmask = actions_to_bitmask(entry["actions"])
@@ -334,21 +327,21 @@ class RoleValidationService(BaseRBACValidator):
     @staticmethod
     def _everywhere_actions_errors(field: str, actions: Any) -> list[FieldError]:
         if not isinstance(actions, list):
-            return [FieldError(f"{field}.actions", actions, "Must be a list.")]
+            return [FieldError(f"{field}.actions", "Must be a list.")]
         # An empty list asks for nothing, and an empty removal would still drop the
         # actions an item holds without View.
         if not actions:
-            return [FieldError(f"{field}.actions", actions, "Name at least one action.")]
+            return [FieldError(f"{field}.actions", "Name at least one action.")]
         unknown = [action for action in actions if action not in _ACTION_CODES]
         if unknown:
-            return [FieldError(f"{field}.actions", actions, f"Unknown actions {unknown}.")]
+            return [FieldError(f"{field}.actions", f"Unknown actions {unknown}.")]
         return []
 
     @staticmethod
     def _entity_kind_errors(field: str, entity_kind: Any) -> list[FieldError]:
         if isinstance(entity_kind, str) and entity_kind in ENTITY_PERMISSION_KINDS:
             return []
-        return [FieldError(f"{field}.entity_kind", entity_kind, "Unknown entity kind.")]
+        return [FieldError(f"{field}.entity_kind", "Unknown entity kind.")]
 
     @staticmethod
     def _entity_id_errors(field: str, entity_id: Any) -> list[FieldError]:
@@ -356,33 +349,33 @@ class RoleValidationService(BaseRBACValidator):
         # `True` is an `int` to Python.
         if isinstance(entity_id, int) and not isinstance(entity_id, bool):
             return []
-        return [FieldError(f"{field}.entity_id", entity_id, "Must be an integer.")]
+        return [FieldError(f"{field}.entity_id", "Must be an integer.")]
 
     @staticmethod
     def _keep_existing_item_actions_errors(value: Any) -> list[FieldError]:
         # None is "not given": whether the save needs it is decided by RolePermissionEditor.
         if value is None or isinstance(value, bool):
             return []
-        return [FieldError(_KEEP_EXISTING_FIELD, value, "Must be true or false.")]
+        return [FieldError(_KEEP_EXISTING_FIELD, "Must be true or false.")]
 
     @staticmethod
     def _include_inside_errors(field: str, entry: dict) -> list[FieldError]:
         include_inside = entry.get("include_inside", False)
         if not isinstance(include_inside, bool):
-            return [FieldError(f"{field}.include_inside", include_inside, "Must be true or false.")]
+            return [FieldError(f"{field}.include_inside", "Must be true or false.")]
         return []
 
     @staticmethod
     def _rule_actions_errors(field: str, entry: dict) -> list[FieldError]:
         # Leaving `actions` out is refused: only an explicit null removes a rule.
         if "actions" not in entry:
-            return [FieldError(f"{field}.actions", None, "This field is required.")]
+            return [FieldError(f"{field}.actions", "This field is required.")]
         actions = entry["actions"]
         if actions is None:
             return []
         if not isinstance(actions, list):
-            return [FieldError(f"{field}.actions", actions, "Must be a list or null.")]
+            return [FieldError(f"{field}.actions", "Must be a list or null.")]
         unknown = [action for action in actions if action not in _ACTION_CODES]
         if unknown:
-            return [FieldError(f"{field}.actions", actions, f"Unknown actions {unknown}.")]
+            return [FieldError(f"{field}.actions", f"Unknown actions {unknown}.")]
         return []

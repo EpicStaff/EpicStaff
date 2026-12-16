@@ -250,15 +250,17 @@
                                                     />
                                                     <span>Chat</span>
                                                 </label>
-                                                <label class="surface-card__place">
-                                                    <app-checkbox
-                                                        ariaLabel="Realtime"
-                                                        [checked]="realtimeChecked()"
-                                                        [disabled]="placesBusy() || everywhereChecked()"
-                                                        (changed)="onTogglePlace('realtime', $event)"
-                                                    />
-                                                    <span>Realtime</span>
-                                                </label>
+                                                @if (isRealtimeEnabled) {
+                                                    <label class="surface-card__place">
+                                                        <app-checkbox
+                                                            ariaLabel="Realtime"
+                                                            [checked]="realtimeChecked()"
+                                                            [disabled]="placesBusy() || everywhereChecked()"
+                                                            (changed)="onTogglePlace('realtime', $event)"
+                                                        />
+                                                        <span>Realtime</span>
+                                                    </label>
+                                                }
                                             </div>
                                         }
                                     </div>

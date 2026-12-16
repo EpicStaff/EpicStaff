@@ -25,6 +25,7 @@ def make_row(**overrides):
         "libs": [],
         "hash": "1abc",
         "status": "completed",
+        "error_code": None,
         "error": None,
         "system_key": None,
         "created_at": datetime(2026, 10, 14, 11, 17, 37, tzinfo=UTC),
@@ -55,8 +56,16 @@ def test_to_domain_treats_a_null_libraries_column_as_empty():
     assert VenvMapper.to_domain(make_row(libs=None)).libs == []
 
 
-def test_to_domain_carries_the_error_text():
-    assert VenvMapper.to_domain(make_row(status="failed", error="uv blew up")).error == "uv blew up"
+def test_to_domain_carries_the_failure_code_and_text():
+    venv = VenvMapper.to_domain(
+        make_row(
+            status="failed",
+            error_code="package_not_found",
+            error="Package 'ghost' does not exist.",
+        )
+    )
+
+    assert (venv.error_code, venv.error) == ("package_not_found", "Package 'ghost' does not exist.")
 
 
 def test_dump_libs_round_trips_through_to_domain():
@@ -100,3 +109,23 @@ def test_to_domain_keeps_a_system_key_the_sandbox_no_longer_pins():
 
 def test_to_domain_reads_no_system_key_as_none():
     assert VenvMapper.to_domain(make_row()).system_key is None
+
+
+def test_libraries_round_trip_their_available_version():
+    libs = [
+        make_library(
+            name="pandas", specification=">=2.0", version="2.1.0", available_version="2.2.0"
+        )
+    ]
+
+    venv = VenvMapper.to_domain(make_row(libs=VenvMapper.dump_libs(libs)))
+
+    assert venv.libs[0].available_version == "2.2.0"
+
+
+def test_to_domain_reads_a_library_stored_before_available_version_as_none():
+    venv = VenvMapper.to_domain(
+        make_row(libs=[{"name": "pandas", "specification": ">=2.0", "version": "2.1.0"}])
+    )
+
+    assert venv.libs[0].available_version is None

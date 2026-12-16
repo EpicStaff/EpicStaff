@@ -153,7 +153,13 @@ describe('ToolsListComponent export and import', () => {
     it('loads the tools again when a tool to export is gone', () => {
         component.onCardMenuAction({ tool: MCP_CARD, action: 'export', trigger: document.createElement('button') });
 
-        httpMock.expectOne(EXPORT_JOBS_URL).flush({ message: 'Not found.' }, { status: 404, statusText: 'Not Found' });
+        httpMock.expectOne(EXPORT_JOBS_URL).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'unknown', detail: 'Not found.', attr: null, context: null }],
+            },
+            { status: 404, statusText: 'Not Found' }
+        );
 
         httpMock.expectOne((request) => request.url === TOOLS_URL && request.method === 'GET');
     });

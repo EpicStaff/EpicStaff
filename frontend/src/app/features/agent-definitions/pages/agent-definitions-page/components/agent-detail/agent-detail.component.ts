@@ -1,4 +1,6 @@
+import { _IdGenerator } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
+import { HttpErrorResponse } from '@angular/common/http';
 import {
     afterRenderEffect,
     ChangeDetectionStrategy,
@@ -20,11 +22,28 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
-import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
-import { canOnEntity } from '@shared/utils';
+import {
+    ActionCode,
+    DefaultConfigOption,
+    effectiveLlmConfigId,
+    fromLlmConfigSelection,
+    LabelDto,
+    LlmConfigSelection,
+    noDefaultConfigHint,
+    ResourceCode,
+    toLlmConfigSelection,
+    USE_DEFAULT_CONFIG,
+} from '@shared/models';
+import { DefaultModelsStorageService } from '@shared/services';
+import { canOnEntity, extractHttpErrorMessage } from '@shared/utils';
+import { catchError, EMPTY } from 'rxjs';
 
+import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../../../services/config';
 import { ToastService } from '../../../../../../services/notifications';
+import { CREATE_AGENT_TOUR_KEY } from '../../../../../create-agent-tour/create-agent-tour.definition';
+import { CreateAgentTourActions } from '../../../../../create-agent-tour/create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { StorageDragService } from '../../../../../files/services/storage-drag.service';
 import { AgentDefinition, AgentInstruction, AgentSurfacePlace } from '../../../../models/agent-definition.model';
@@ -54,13 +73,13 @@ export interface AgentSavePayload {
     /** Only sent when creating; existing agents save their list via `instructionListChange`. */
     instruction_list?: AgentInstruction[];
     openFirstInstructionInEdit?: boolean;
+    /** Null while `use_default_llm_config` is set: the agent then follows the organization's default agent model. */
     llm_config: number | null;
+    use_default_llm_config: boolean;
     fallback_llm_config: number | null;
-    fcm_llm_config: number | null;
     max_iter?: number;
     max_rpm?: number;
     max_execution_time?: number;
-    cache?: boolean;
     max_retry_limit?: number;
     default_temperature?: number | null;
     max_tool_calls?: number;
@@ -90,7 +109,7 @@ interface RealtimeProviderConfig {
 interface AgentFormValue {
     name: string;
     description: string;
-    llm_config: number | null;
+    llm_config: LlmConfigSelection;
     fallback_llm_config: number | null;
 }
 
@@ -122,6 +141,11 @@ export class AgentDetailComponent implements OnInit {
     private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
     private readonly permissionService = inject(PermissionsService);
     private readonly realtimeApi = inject(RealtimeAgentDefinitionsApiService);
+    /** Voice is on (`REALTIME_ENABLED`): otherwise the agent's voice settings are neither read nor written. */
+    private readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+    private readonly createAgentTourActions = inject(CreateAgentTourActions);
+    private readonly guidedTourService = inject(GuidedTourService);
 
     agent = input<AgentDefinition | null>(null);
     isCreating = input<boolean>(false);
@@ -131,6 +155,11 @@ export class AgentDetailComponent implements OnInit {
     createdFromDraft = input<boolean>(false);
     saving = input<boolean>(false);
     surfaces = input<Surface[]>([]);
+    /**
+     * Every agent in the org, used to detect a duplicate name on the draft (same list already loaded on the Agents
+     * page — no extra request). Empty by default so unit tests not standing up the page see no collisions.
+     */
+    existingAgents = input<AgentDefinition[]>([]);
     saveErrorTick = input<number>(0);
     surfaceSaveError = input<SurfaceSaveError | null>(null);
     surfaceCreateErrorTick = input<number>(0);
@@ -173,23 +202,47 @@ export class AgentDetailComponent implements OnInit {
         return (
             agent !== null &&
             this.permissionService.can(ResourceCode.LlmConfigs, ActionCode.Read) &&
-            this.permissionService.can(ResourceCode.Voice, ActionCode.Read) &&
+            (!this.isRealtimeEnabled || this.permissionService.can(ResourceCode.Voice, ActionCode.Read)) &&
             canOnEntity(agent, ActionCode.Update, this.permissionService, ResourceCode.Agents)
         );
     });
 
+    /**
+     * True while the Create Agent tour is running: the instructions list suppresses side effects (opening the doc
+     * preview, auto-opening the new instruction's rename) so the tour's target stays on screen.
+     */
+    protected readonly createAgentTourActive = computed<boolean>(
+        () => this.guidedTourService.activeTour()?.key === CREATE_AGENT_TOUR_KEY
+    );
+
     readonly form = this.fb.nonNullable.group({
         name: ['', [Validators.required, Validators.maxLength(255)]],
         description: [''],
-        llm_config: [null as number | null],
+        llm_config: [null as LlmConfigSelection],
         fallback_llm_config: [null as number | null],
     });
 
-    // Live (unsaved) LLM selection — the Surfaces panel's RAG config needs this
+    /** The organization's default agent model; null while it has none or the defaults are not loaded yet. */
+    private readonly agentDefaultConfigId = computed<number | null>(
+        () => this.defaultModelsStorage.defaultModels()?.agent_llm_config ?? null
+    );
+
+    /** "Use Default" for the primary model; whether there is a default is unknown until the defaults load. */
+    protected readonly agentDefaultOption = computed<DefaultConfigOption>(() => ({
+        configId: this.defaultModelsStorage.isDefaultModelsLoaded() ? this.agentDefaultConfigId() : undefined,
+        unavailableHint: noDefaultConfigHint('Agent'),
+    }));
+
+    // Live (unsaved) primary selection — the fallback selector and the Surfaces panel's RAG config need it
     // immediately when creating/editing an agent, not just after autosave round-trips.
-    readonly liveLlmConfigId = toSignal(this.form.controls.llm_config.valueChanges, {
+    protected readonly liveLlmSelection = toSignal(this.form.controls.llm_config.valueChanges, {
         initialValue: this.form.controls.llm_config.value,
     });
+
+    /** The config the agent runs with: its own, or the organization's default while it follows it. */
+    readonly liveLlmConfigId = computed<number | null>(() =>
+        effectiveLlmConfigId(this.liveLlmSelection(), this.agentDefaultConfigId())
+    );
 
     readonly instructionList = computed<AgentInstruction[]>(() => this.agent()?.instruction_list ?? []);
 
@@ -204,6 +257,9 @@ export class AgentDetailComponent implements OnInit {
 
     private seededKey: string | null = null;
 
+    /** The draft "Use Default" was preselected on, so a draft is preselected once and a user's pick stays. */
+    private defaultPreselectedKey: string | null = null;
+
     private readonly agentNameInput = viewChild<ElementRef<HTMLInputElement>>('agentNameInput');
 
     /** Set by `requireName()`; the error shows while the name is still empty. */
@@ -212,6 +268,16 @@ export class AgentDetailComponent implements OnInit {
         initialValue: this.form.controls.name.value,
     });
     protected readonly showNameRequired = computed<boolean>(() => this.nameRequested() && !this.nameValue().trim());
+
+    protected readonly isNameDuplicate = computed<boolean>(() => {
+        const trimmed = this.nameValue().trim();
+        if (!trimmed) return false;
+        const lowered = trimmed.toLowerCase();
+        const ownId = this.agent()?.id ?? null;
+        return this.existingAgents().some(
+            (candidate) => candidate.id !== ownId && candidate.name.toLowerCase() === lowered
+        );
+    });
 
     /** Bumped by `requireName()` to focus the name again; each new draft focuses it once on its own. */
     private readonly nameFocusRequest = signal<number>(0);
@@ -228,6 +294,18 @@ export class AgentDetailComponent implements OnInit {
         if (this.focusedNameRequest === request) return;
         this.focusedNameRequest = request;
         input.focus();
+    });
+
+    /**
+     * Registers the draft Name input with the Create Agent tour so its `name` step's Next can trigger the same blur
+     * that a user who clicked outside the field would. Re-runs when the input appears or goes away, and the previous
+     * registration is reversed first.
+     */
+    private readonly registerAgentNameBlurrerForTour = afterRenderEffect((onCleanup) => {
+        const input = this.agentNameInput()?.nativeElement;
+        if (!input || !this.isCreating()) return;
+        const unregister = this.createAgentTourActions.registerAgentNameBlurrer(() => input.blur());
+        onCleanup(unregister);
     });
 
     constructor() {
@@ -261,6 +339,15 @@ export class AgentDetailComponent implements OnInit {
             }
         });
 
+        // A new agent follows the organization's default agent model when there is one. The defaults may arrive
+        // after the draft opened, so this also runs once they load.
+        effect(() => {
+            const defaultConfigId = this.agentDefaultConfigId();
+            const draftKey = this.isCreating() ? `${DRAFT_KEY_PREFIX}${this.draftId()}` : null;
+            if (draftKey == null || defaultConfigId == null) return;
+            untracked(() => this.preselectDefaultLlm(draftKey));
+        });
+
         effect(() => {
             this.saveErrorTick();
             untracked(() => this.keepFailedEdits());
@@ -291,12 +378,32 @@ export class AgentDetailComponent implements OnInit {
                 this.form.enable({ emitEvent: false });
             }
         });
+
+        effect(() => {
+            if (!this.isCreating()) {
+                this.createAgentTourActions.setAgentNameState(null);
+                return;
+            }
+            this.createAgentTourActions.setAgentNameState({
+                hasName: this.nameValue().trim().length > 0,
+                isDuplicate: this.isNameDuplicate(),
+            });
+        });
+        this.destroyRef.onDestroy(() => this.createAgentTourActions.setAgentNameState(null));
     }
 
     ngOnInit(): void {
         // The LLM data (configs/models/providers) is loaded by the embedded
         // app-llm-model-selector itself, which also shows its own loading spinner — so no
-        // redundant load here.
+        // redundant load here. The organization's defaults decide the "Use Default" option.
+        // A failed load leaves the defaults unknown: "Use Default" stays usable and shows no hint.
+        this.defaultModelsStorage
+            .loadDefaultModels()
+            .pipe(
+                catchError(() => EMPTY),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe();
         this.form.valueChanges
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.dirtyChange.emit(this.hasUnsavedEdits()));
@@ -331,10 +438,22 @@ export class AgentDetailComponent implements OnInit {
         this.persist(false);
     }
 
-    /** Whether the form can be saved as it is: editable, and named (or keeping the saved name) within the limit. */
+    /**
+     * Whether the form can be saved as it is: editable, named (or keeping the saved name) within the limit, and — only
+     * when creating — not holding a name that already belongs to another agent in the org. For an existing agent, a
+     * duplicate name is handled in `sendSave()` by keeping the previously-saved name in the payload: edits to other
+     * fields still autosave, and the duplicate inline error stays visible under the Name field. Blocking a duplicate
+     * draft client-side spares a rejected server round-trip, and keeps the guided-tour `name` step from stalling on a
+     * failed create.
+     */
     canSave(): boolean {
         const name = this.form.controls.name;
-        return !this.readOnly() && !name.hasError('maxlength') && !!(name.value.trim() || this.savedSnapshot.name);
+        return (
+            !this.readOnly() &&
+            !name.hasError('maxlength') &&
+            !!(name.value.trim() || this.savedSnapshot.name) &&
+            !(this.isCreating() && this.isNameDuplicate())
+        );
     }
 
     /**
@@ -357,13 +476,27 @@ export class AgentDetailComponent implements OnInit {
         this.autosaveHeld = held;
     }
 
-    /** The backend rejects a fallback with no primary or equal to it, so drop it in the same save. */
+    /**
+     * The backend rejects a fallback with no primary or equal to it, so drop it in the same save. Following the
+     * default counts as a primary; a fallback equal to the default it follows would back nothing up, so it goes too.
+     */
     onPrimaryLlmSelected(): void {
         const { llm_config, fallback_llm_config } = this.form.getRawValue();
-        if (fallback_llm_config != null && (llm_config == null || llm_config === fallback_llm_config)) {
+        const primaryConfigId = effectiveLlmConfigId(llm_config, this.agentDefaultConfigId());
+        if (fallback_llm_config != null && (llm_config == null || primaryConfigId === fallback_llm_config)) {
             this.form.controls.fallback_llm_config.setValue(null);
         }
         this.persist(false);
+    }
+
+    private preselectDefaultLlm(draftKey: string): void {
+        if (this.defaultPreselectedKey === draftKey || this.seededKey !== draftKey) return;
+        this.defaultPreselectedKey = draftKey;
+        const control = this.form.controls.llm_config;
+        if (control.value !== null) return;
+        // Not an edit of the user's: the draft starts this way, so the snapshot moves first and the change reads clean.
+        this.savedSnapshot = { ...this.savedSnapshot, llm_config: USE_DEFAULT_CONFIG };
+        control.setValue(USE_DEFAULT_CONFIG);
     }
 
     private keepSavedNameIfEmptied(): void {
@@ -381,7 +514,11 @@ export class AgentDetailComponent implements OnInit {
         if (!this.canSave()) return;
 
         const v = this.form.getRawValue();
-        const effectiveName = v.name.trim() || this.savedSnapshot.name;
+        // For an existing agent whose typed name collides with another in the org, keep the previously-saved name in the
+        // payload so edits to other fields still autosave (the duplicate name would be rejected by the server). The
+        // inline `.field__error` under the Name field stays visible so the user sees why the name itself didn't save.
+        const keepSavedName = !this.isCreating() && this.isNameDuplicate();
+        const effectiveName = keepSavedName ? this.savedSnapshot.name : v.name.trim() || this.savedSnapshot.name;
 
         const a = this.agent();
         const creating = a?.id == null;
@@ -395,13 +532,11 @@ export class AgentDetailComponent implements OnInit {
             id: a?.id ?? null,
             name: effectiveName,
             description: v.description ?? '',
-            llm_config: v.llm_config,
+            ...fromLlmConfigSelection(v.llm_config),
             fallback_llm_config: v.fallback_llm_config,
-            fcm_llm_config: a?.fcm_llm_config ?? null,
             max_iter: a?.max_iter,
             max_rpm: a?.max_rpm,
             max_execution_time: a?.max_execution_time,
-            cache: a?.cache,
             max_retry_limit: a?.max_retry_limit,
             default_temperature: a?.default_temperature,
             max_tool_calls: a?.max_tool_calls,
@@ -437,7 +572,7 @@ export class AgentDetailComponent implements OnInit {
         return {
             name: a.name,
             description: a.description ?? '',
-            llm_config: a.llm_config,
+            llm_config: toLlmConfigSelection(a),
             fallback_llm_config: a.fallback_llm_config,
         };
     }
@@ -480,6 +615,10 @@ export class AgentDetailComponent implements OnInit {
     openAdditionalSettings(): void {
         const a = this.agent();
         if (!a || this.saving()) return;
+        if (!this.isRealtimeEnabled) {
+            this.openSettingsDialog(a, null);
+            return;
+        }
 
         this.realtimeApi
             .getByAgentId(a.id)
@@ -492,7 +631,6 @@ export class AgentDetailComponent implements OnInit {
 
     private openSettingsDialog(a: AgentDefinition, realtime: RealtimeAgentDefinition | null): void {
         const data: AgentAdditionalSettingsData = {
-            fcm_llm_config: a.fcm_llm_config,
             openai_config: realtime?.openai_config ?? null,
             elevenlabs_config: realtime?.elevenlabs_config ?? null,
             gemini_config: realtime?.gemini_config ?? null,
@@ -501,7 +639,6 @@ export class AgentDetailComponent implements OnInit {
             max_rpm: a.max_rpm,
             max_execution_time: a.max_execution_time,
             max_retry_limit: a.max_retry_limit,
-            cache: a.cache,
             max_tool_calls: a.max_tool_calls,
             tool_timeout: a.tool_timeout,
             max_consecutive_failures: a.max_consecutive_failures,
@@ -512,6 +649,10 @@ export class AgentDetailComponent implements OnInit {
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (!result) return;
+                if (!this.isRealtimeEnabled) {
+                    this.emitAgentSave(a, result);
+                    return;
+                }
                 this.persistRealtimeConfig(
                     a,
                     realtime,
@@ -528,18 +669,19 @@ export class AgentDetailComponent implements OnInit {
 
     private emitAgentSave(a: AgentDefinition, result: AgentAdditionalSettingsResult): void {
         const v = this.form.getRawValue();
-        this.savedSnapshot = { ...v, name: v.name.trim() || a.name };
+        // Same rule as `sendSave()`: when the typed name collides with another agent, keep the previously-saved name
+        // so the Additional Settings save doesn't PATCH a duplicate the server would reject.
+        const effectiveName = this.isNameDuplicate() ? a.name : v.name.trim() || a.name;
+        this.savedSnapshot = { ...v, name: effectiveName };
         this.save.emit({
             id: a.id,
-            name: v.name.trim() || a.name,
+            name: effectiveName,
             description: v.description ?? '',
-            llm_config: v.llm_config,
+            ...fromLlmConfigSelection(v.llm_config),
             fallback_llm_config: v.fallback_llm_config,
-            fcm_llm_config: result.fcm_llm_config,
             max_iter: result.max_iter,
             max_rpm: result.max_rpm,
             max_execution_time: result.max_execution_time,
-            cache: result.cache,
             max_retry_limit: result.max_retry_limit,
             default_temperature: a.default_temperature,
             max_tool_calls: result.max_tool_calls,
@@ -567,8 +709,11 @@ export class AgentDetailComponent implements OnInit {
         }
 
         const noneSelected = next.openai_config == null && next.elevenlabs_config == null && next.gemini_config == null;
-        if (existing != null || noneSelected) {
+        if (existing != null) {
             this.patchRealtimeConfig(a.id, next, onDone);
+        } else if (noneSelected) {
+            // No voice row and no provider picked: there is nothing to save, and no row to update.
+            onDone();
         } else {
             this.createRealtimeConfig(a.id, next, onDone);
         }
@@ -580,8 +725,8 @@ export class AgentDetailComponent implements OnInit {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => onDone(),
-                error: () => {
-                    this.toast.error('Failed to save the realtime model configuration');
+                error: (error: HttpErrorResponse) => {
+                    this.toast.error(extractHttpErrorMessage(error, 'Failed to save the realtime model configuration'));
                     onDone();
                 },
             });
@@ -593,8 +738,8 @@ export class AgentDetailComponent implements OnInit {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => onDone(),
-                error: () => {
-                    this.toast.error('Failed to save the realtime model configuration');
+                error: (error: HttpErrorResponse) => {
+                    this.toast.error(extractHttpErrorMessage(error, 'Failed to save the realtime model configuration'));
                     onDone();
                 },
             });
@@ -621,9 +766,8 @@ export class AgentDetailComponent implements OnInit {
             description: v.description ?? '',
             instruction_list: instructionList,
             openFirstInstructionInEdit: true,
-            llm_config: v.llm_config,
+            ...fromLlmConfigSelection(v.llm_config),
             fallback_llm_config: v.fallback_llm_config,
-            fcm_llm_config: null,
         });
     }
 
@@ -649,4 +793,7 @@ export class AgentDetailComponent implements OnInit {
     protected readonly ActionCode = ActionCode;
     protected readonly ResourceCode = ResourceCode;
     protected readonly tourAnchors = CREATE_AGENT_TOUR_ANCHORS;
+    /** Ids of the model fields' labels, which name their model selects for screen readers. */
+    protected readonly primaryLlmLabelId = inject(_IdGenerator).getId('agent-primary-llm-label-');
+    protected readonly fallbackLlmLabelId = inject(_IdGenerator).getId('agent-fallback-llm-label-');
 }

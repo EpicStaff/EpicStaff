@@ -41,6 +41,7 @@ import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/
 import { ToastService } from '../../../../services/notifications';
 import {
     CreateVenvRequest,
+    UpdateVenvRequest,
     Venv,
     VENV_LIBRARY_SPECIFICATION_PATTERN,
     VENV_LIBRARY_VERSION_PATTERN,
@@ -130,6 +131,11 @@ export class VenvDialogComponent {
         '~=  newer, but only within the last part you wrote (~=1.4 allows 1.5, not 2.0)',
     ].join('\n');
 
+    // What the update check found for each row loaded from the venv; never sent back.
+    private readonly availableVersions = new WeakMap<FormGroup<LibraryRowGroup>, string>();
+    // The libraries as the dialog opened with them, in the shape a save sends.
+    private initialLibs = '[]';
+
     private readonly dialogRef = inject<DialogRef<Venv | null>>(DialogRef);
     private readonly venvsApi = inject(VenvsApiService);
     private readonly toastService = inject(ToastService);
@@ -144,6 +150,7 @@ export class VenvDialogComponent {
                 this.form.controls.libs.push(this.createLibraryRow(lib));
             }
             if (this.libsLock !== null) this.form.controls.libs.disable();
+            this.initialLibs = JSON.stringify(this.buildPayload().libs);
         }
         // disableClose keeps a stray backdrop click from throwing the table away; Escape is asked for, so it cancels.
         this.dialogRef.keydownEvents
@@ -181,6 +188,28 @@ export class VenvDialogComponent {
         );
     }
 
+    /** Sets the row's version to the one the update check found, which the next build then installs. */
+    updateLibrary(row: FormGroup<LibraryRowGroup>): void {
+        const available = this.availableVersions.get(row);
+        if (this.libsLock !== null || !available) return;
+        row.controls.version.setValue(available);
+        row.controls.version.markAsDirty();
+    }
+
+    updateAllLibraries(): void {
+        for (const row of this.updatableRows()) this.updateLibrary(row);
+    }
+
+    protected updatableRows(): FormGroup<LibraryRowGroup>[] {
+        return this.libs.controls.filter((row) => this.pendingUpdate(row) !== null);
+    }
+
+    /** The version the update check found for the row, until the row is set to it. */
+    protected pendingUpdate(row: FormGroup<LibraryRowGroup>): string | null {
+        const available = this.availableVersions.get(row);
+        return available && row.controls.version.value !== available ? available : null;
+    }
+
     removeAllLibraries(): void {
         if (this.libsLock !== null) return;
         this.libs.clear();
@@ -195,9 +224,8 @@ export class VenvDialogComponent {
 
         this.isSubmitting.set(true);
         const body = this.buildPayload();
-        // Locked libraries are not sent: a rename must not look like a change of them.
         const request$: Observable<Venv> = this.data.venv
-            ? this.venvsApi.updateVenv(this.data.venv.id, this.libsLock === null ? body : { name: body.name })
+            ? this.venvsApi.updateVenv(this.data.venv.id, this.buildUpdate(body))
             : this.venvsApi.createVenv(body);
 
         request$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
@@ -229,7 +257,7 @@ export class VenvDialogComponent {
     }
 
     private createLibraryRow(lib?: VenvLib): FormGroup<LibraryRowGroup> {
-        return new FormGroup<LibraryRowGroup>({
+        const row = new FormGroup<LibraryRowGroup>({
             name: new FormControl(lib?.name ?? '', {
                 nonNullable: true,
                 validators: [Validators.required],
@@ -245,6 +273,20 @@ export class VenvDialogComponent {
             }),
             isCustom: new FormControl(lib?.is_custom ?? false, { nonNullable: true }),
         });
+        if (lib?.available_version) this.availableVersions.set(row, lib.available_version);
+        return row;
+    }
+
+    // Any `libs` in an update rebuilds the venv, so they are sent only when they changed: a rename alone must not
+    // rebuild it. Locked libraries are never sent. A failed venv gets them either way, since saving it is how its
+    // build is tried again.
+    private buildUpdate(body: CreateVenvRequest): UpdateVenvRequest {
+        const update: UpdateVenvRequest = { name: body.name };
+        const libsChanged = JSON.stringify(body.libs) !== this.initialLibs;
+        if (this.libsLock === null && (libsChanged || this.data.venv?.status === 'failed')) {
+            update.libs = body.libs;
+        }
+        return update;
     }
 
     private buildPayload(): CreateVenvRequest {

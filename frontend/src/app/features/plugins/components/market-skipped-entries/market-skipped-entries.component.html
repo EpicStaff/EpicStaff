@@ -1,0 +1,39 @@
+<button
+    type="button"
+    class="skipped__toggle text-body-small"
+    [attr.aria-expanded]="isExpanded()"
+    [attr.aria-controls]="isExpanded() ? detailsId : null"
+    (click)="toggle()"
+>
+    <app-svg-icon
+        class="skipped__chevron"
+        icon="chevron-right"
+        size="12px"
+        [class.skipped__chevron--open]="isExpanded()"
+    />
+    <span class="skipped__summary">{{ summary() }}</span>
+</button>
+@if (isExpanded()) {
+    <div
+        class="skipped__details text-body-small"
+        [id]="detailsId"
+    >
+        <ul class="skipped__list">
+            @for (item of items(); track $index) {
+                <li class="skipped__item">
+                    <span class="skipped__label text-body-small-large">{{ item.label }}</span>
+                    @if (item.problems.length) {
+                        <ul class="skipped__problems">
+                            @for (problem of item.problems; track $index) {
+                                <li class="skipped__problem">{{ problem }}</li>
+                            }
+                        </ul>
+                    }
+                </li>
+            }
+        </ul>
+        @if (unlistedCount() > 0) {
+            <p class="skipped__more">and {{ unlistedCount() }} more</p>
+        }
+    </div>
+}

@@ -24,6 +24,9 @@ import {
     CopyButtonComponent,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
+    SearchComponent,
+    SelectComponent,
+    SelectItem,
     WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
     WebhookLegacyUrlComponent,
     WebhookTriggerDialogComponent,
@@ -35,6 +38,7 @@ import {
     ActionCode,
     isWebhookTriggerOffline,
     ResourceCode,
+    WebhookTriggerAuthKind,
     WebhookTriggerModel,
     webhookTriggerName,
 } from '@shared/models';
@@ -54,6 +58,17 @@ function sendersBadge(trigger: WebhookTriggerModel): string | null {
     return `${count} allowed ${count === 1 ? 'sender' : 'senders'}`;
 }
 
+const TRIGGER_TYPES: Record<WebhookTriggerAuthKind, { label: string; icon: string }> = {
+    webhook: { label: 'Webhook', icon: 'ti-world' },
+    telegram: { label: 'Telegram', icon: 'ti-brand-telegram' },
+};
+
+function splitLiveUrl(trigger: WebhookTriggerModel): { urlHead: string; urlTail: string } {
+    const url = trigger.live_url ?? '';
+    const tail = `/${trigger.path}`;
+    return url.endsWith(tail) ? { urlHead: url.slice(0, -tail.length), urlTail: tail } : { urlHead: url, urlTail: '' };
+}
+
 @Component({
     selector: 'app-webhook-triggers-section',
     templateUrl: './webhook-triggers-section.component.html',
@@ -71,6 +86,8 @@ function sendersBadge(trigger: WebhookTriggerModel): string | null {
         TooltipOnOverflowDirective,
         WebhookLegacyUrlComponent,
         WebhookTriggerEnabledSwitchComponent,
+        SearchComponent,
+        SelectComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -94,18 +111,41 @@ export class WebhookTriggersSectionComponent implements OnInit {
     status = signal<LoadingState>(LoadingState.IDLE);
     triggers = signal<WebhookTriggerModel[]>([]);
 
+    protected readonly searchQuery = signal('');
+    protected readonly typeFilter = signal<WebhookTriggerAuthKind | null>(null);
+    protected readonly typeOptions: SelectItem[] = [
+        { name: 'All Types', value: null },
+        { name: 'Webhook', value: 'webhook' },
+        { name: 'Telegram', value: 'telegram' },
+    ];
+
     displayedTriggers = computed(() =>
         this.triggers().map((t) => {
             const isOffline = isWebhookTriggerOffline(t);
+            const type: WebhookTriggerAuthKind = t.auth?.kind ?? 'webhook';
             return {
                 ...t,
                 name: webhookTriggerName(t),
                 sendersBadge: sendersBadge(t),
                 isOffline,
                 statusLabel: isOffline ? 'Offline' : 'Online',
+                type,
+                typeLabel: TRIGGER_TYPES[type].label,
+                typeIcon: TRIGGER_TYPES[type].icon,
+                ...splitLiveUrl(t),
             };
         })
     );
+
+    protected readonly filteredTriggers = computed(() => {
+        const query = this.searchQuery().trim().toLowerCase();
+        const type = this.typeFilter();
+        return this.displayedTriggers().filter(
+            (t) =>
+                (!type || t.type === type) &&
+                (!query || t.name.toLowerCase().includes(query) || (t.live_url ?? '').toLowerCase().includes(query))
+        );
+    });
     /**
      * Shows "Stop old URL" and the Online / Offline switch to a user who may update webhook triggers, as the Edit
      * button is shown. Like an edit, the backend also wants Run on every flow using the trigger, and names the flows

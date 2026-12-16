@@ -1,4 +1,7 @@
-"""The session payload tells crew how long the session's audit events are kept."""
+"""The session payload tells crew how long the session's audit events are kept.
+
+Default, cap and floor of the effective value are pinned in test_organization_retention_service.py.
+"""
 
 import pytest
 from src.shared.retention import DataType, RetentionPolicy, RetentionRule
@@ -12,23 +15,15 @@ from tables.services.trigger_spec import TriggerSpec
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
-def _audit_policy(
-    default_days: int, max_days: int | None, min_days: int | None = None
-) -> RetentionPolicy:
-    return RetentionPolicy(
+@pytest.fixture(autouse=True)
+def retention_policy(settings):
+    settings.RETENTION_POLICY = RetentionPolicy(
         rules={
             DataType.SESSIONS: RetentionRule(default_days=30, max_days=None),
             DataType.CONVERSATIONS: RetentionRule(default_days=30, max_days=None),
-            DataType.AUDIT: RetentionRule(
-                default_days=default_days, max_days=max_days, min_days=min_days
-            ),
+            DataType.AUDIT: RetentionRule(default_days=365, max_days=None),
         }
     )
-
-
-@pytest.fixture(autouse=True)
-def retention_policy(settings):
-    settings.RETENTION_POLICY = _audit_policy(default_days=365, max_days=None)
 
 
 def _session_data_for(org: Organization):
@@ -55,27 +50,6 @@ def test_session_data_carries_effective_audit_retention(acme):
     OrganizationConfig.objects.create(org=acme, retention_audit_days=90)
 
     assert _session_data_for(acme).audit_retention_days == 90
-
-
-@pytest.mark.django_db
-def test_org_without_a_choice_gets_the_instance_default(acme):
-    assert _session_data_for(acme).audit_retention_days == 365
-
-
-@pytest.mark.django_db
-def test_org_choice_above_a_lowered_cap_is_clamped(acme, settings):
-    OrganizationConfig.objects.create(org=acme, retention_audit_days=365)
-    settings.RETENTION_POLICY = _audit_policy(default_days=30, max_days=180)
-
-    assert _session_data_for(acme).audit_retention_days == 180
-
-
-@pytest.mark.django_db
-def test_org_choice_below_a_raised_floor_is_raised_to_the_floor(acme, settings):
-    OrganizationConfig.objects.create(org=acme, retention_audit_days=30)
-    settings.RETENTION_POLICY = _audit_policy(default_days=365, max_days=None, min_days=180)
-
-    assert _session_data_for(acme).audit_retention_days == 180
 
 
 @pytest.mark.django_db

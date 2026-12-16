@@ -23,6 +23,7 @@ from tables.import_export.services.partial_export_service import (
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import PythonNode
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, without_digits
+from tests.error_envelope import error_context
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -98,8 +99,8 @@ def test_bulk_delete_with_one_view_only_id_is_refused_as_a_whole(support_client,
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == denied_delete_of(flows.order_status)
-    assert response.json()["hidden_denied_count"] == 0
+    assert error_context(response.json())["denied_entities"] == denied_delete_of(flows.order_status)
+    assert error_context(response.json())["hidden_denied_count"] == 0
     assert all(map(is_live, vars(flows).values()))
 
 
@@ -115,7 +116,7 @@ def test_bulk_delete_preview_follows_the_same_rule(support_client, flows):
     )
 
     assert refused.status_code == 403, refused.content
-    assert refused.json()["denied_entities"] == denied_delete_of(flows.order_status)
+    assert error_context(refused.json())["denied_entities"] == denied_delete_of(flows.order_status)
     assert with_hidden.status_code == 200, with_hidden.content
     assert with_hidden.json()["deletable_ids"] == [flows.refund_bot.id]
     assert with_hidden.json()["not_found_ids"] == [flows.payroll.id]
@@ -206,7 +207,7 @@ def test_partial_import_without_edit_names_the_flow(support_client, flows, one_n
     response = partial_import(support_client, flow.id, one_node_export)
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "flow", "id": flow.id, "name": "Order status", "action": "update"}
     ]
 

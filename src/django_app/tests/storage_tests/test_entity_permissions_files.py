@@ -22,6 +22,8 @@ from tables.models import StorageFile
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
+from tests.error_envelope import error_context, error_text
+from tests.helpers import streamed_body
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 from tests.storage_tests.storage_writes import store_object, stream_upload
@@ -209,9 +211,9 @@ async def test_upload_stream_needs_create_on_the_target_folder(django_user_model
     assert into_inbox.status_code == 200, into_inbox.text
     assert into_outbox.status_code == 403, into_outbox.text
     # A rule on a folder may hold Create, so a refusal names it there.
-    assert into_outbox.json()["denied_entities"] == refused((outbox, "create"))
+    assert error_context(into_outbox.json())["denied_entities"] == refused((outbox, "create"))
     assert into_root.status_code == 403, into_root.text
-    assert into_root.json()["denied_entities"] == []
+    assert error_context(into_root.json())["denied_entities"] == []
     assert await StorageFile.objects.filter(org=acme, path="inbox/new.csv").aexists()
     assert not await StorageFile.objects.filter(org=acme, path="outbox/new.csv").aexists()
     assert not await StorageFile.objects.filter(org=acme, path="new.csv").aexists()
@@ -230,8 +232,8 @@ def test_folder_delete_is_refused_when_one_item_inside_cannot_be_deleted(member,
     response = client.delete(f"{STORAGE}/delete/", {"paths": ["reports"]}, format="json")
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == refused((view_only, "delete"))
-    assert response.json()["hidden_denied_count"] == 1
+    assert error_context(response.json())["denied_entities"] == refused((view_only, "delete"))
+    assert error_context(response.json())["hidden_denied_count"] == 1
     assert all(
         is_live(acme, path)
         for path in ("reports/", "reports/a.csv", "reports/b.csv", "reports/c.csv")
@@ -253,9 +255,9 @@ def test_folder_delete_refusal_names_twenty_items_inside_and_counts_the_rest(
 
     assert response.status_code == 403, response.content
     body = response.json()
-    assert body["denied_entities"] == refused(*((item, "delete") for item in inside[:20]))
-    assert (body["more_denied_count"], body["hidden_denied_count"]) == (3, 1)
-    assert "… and 3 more." in body["message"]
+    assert error_context(body)["denied_entities"] == refused(*((item, "delete") for item in inside[:20]))
+    assert (error_context(body)["more_denied_count"], error_context(body)["hidden_denied_count"]) == (3, 1)
+    assert "… and 3 more." in error_text(body)
     assert is_live(acme, "reports/00.csv")
 
 
@@ -270,7 +272,7 @@ def test_deleting_several_folders_costs_the_queries_of_deleting_one(member, back
         with CaptureQueriesContext(connection) as captured:
             response = client.delete(f"{STORAGE}/delete/", {"paths": paths}, format="json")
         assert response.status_code == 403, response.content
-        return len(captured), response.json()["denied_entities"]
+        return len(captured), error_context(response.json())["denied_entities"]
 
     refusal_of(folders[:1])  # Warms what a first request caches.
     one, named_for_one = refusal_of(folders[:1])
@@ -291,7 +293,7 @@ def test_folder_move_is_all_or_nothing(member, backend, acme):
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == refused((view_only, "update"))
+    assert error_context(response.json())["denied_entities"] == refused((view_only, "update"))
     assert is_live(acme, "drafts/a.csv") and is_live(acme, "drafts/b.csv")
     assert not StorageFile.objects.filter(org=acme, path__startswith="archive/drafts").exists()
 
@@ -323,7 +325,7 @@ def test_moved_file_keeps_its_own_rule_and_inherits_the_rest_from_the_new_place(
     final = row(acme, "shared/final.csv")
     assert final.id == report.id
     assert delete_report.status_code == 403, delete_report.content
-    assert delete_report.json()["denied_entities"] == refused((final, "delete"))
+    assert error_context(delete_report.json())["denied_entities"] == refused((final, "delete"))
     # Without a rule of its own, the file now takes the rule of the folder it is in.
     assert delete_notes.status_code == 204, delete_notes.content
     assert not is_live(acme, "shared/notes.csv")
@@ -342,7 +344,7 @@ def test_zip_of_a_folder_skips_what_cannot_be_exported(member, backend, acme):
     response = client.post(f"{STORAGE}/download-zip/", {"paths": ["docs"]}, format="json")
 
     assert response.status_code == 200, response.content
-    assert zipfile.ZipFile(io.BytesIO(response.content)).namelist() == ["a.csv"]
+    assert zipfile.ZipFile(io.BytesIO(streamed_body(response))).namelist() == ["a.csv"]
     assert json.loads(response["X-Download-Manifest"]) == {
         "skipped": {"count": 1, "names": ["docs/b.csv"]}
     }
@@ -546,7 +548,7 @@ def test_zip_of_one_file_without_export_is_refused_like_its_download(member, bac
     response = client.post(f"{STORAGE}/download-zip/", {"paths": ["report.csv"]}, format="json")
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == refused((report, "export"))
+    assert error_context(response.json())["denied_entities"] == refused((report, "export"))
 
 
 @pytest.mark.django_db
@@ -590,10 +592,10 @@ def test_rename_into_another_folder_is_all_or_nothing_and_needs_create_there(
     )
 
     assert folder.status_code == 403, folder.content
-    assert folder.json()["denied_entities"] == refused((view_only, "update"))
+    assert error_context(folder.json())["denied_entities"] == refused((view_only, "update"))
     assert is_live(acme, "drafts/a.csv") and not is_live(acme, "open/drafts/")
     assert into_locked.status_code == 403, into_locked.content
-    assert into_locked.json()["denied_entities"] == refused((locked, "create"))
+    assert error_context(into_locked.json())["denied_entities"] == refused((locked, "create"))
     assert is_live(acme, moving.path)
 
 
@@ -613,7 +615,7 @@ async def test_replacing_a_visible_file_by_upload_needs_edit_on_it(
     response = await stream_upload(user, acme, "", "report.csv", b"replaced")
 
     assert response.status_code == 403, response.text
-    assert response.json()["denied_entities"] == refused((report, "update"))
+    assert error_context(response.json())["denied_entities"] == refused((report, "update"))
     assert backend.download(f"org_{acme.id}/report.csv") == b"content of report.csv"
 
 
@@ -660,7 +662,7 @@ def test_view_only_is_refused_by_name_and_the_action_passes(
     with_it = ask("b.csv")
 
     assert without.status_code == 403, without.content
-    assert without.json()["denied_entities"] == refused((view_only, code))
+    assert error_context(without.json())["denied_entities"] == refused((view_only, code))
     assert with_it.status_code == 200, with_it.content
 
 

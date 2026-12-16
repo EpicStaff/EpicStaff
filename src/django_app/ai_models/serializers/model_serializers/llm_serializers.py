@@ -14,7 +14,10 @@ from tables.serializers.utils.mixins import TagHandlingMixin
 from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 from tables.validators.extra_headers_validator import validate_extra_headers
-from tables.validators.token_price_validator import validate_token_prices_set_together
+from tables.validators.token_price_validator import (
+    validate_cache_prices_need_base_prices,
+    validate_token_prices_set_together,
+)
 
 from ai_models.domain.specs import ModelKind
 from ai_models.models import LLMConfig, LLMConfigTag, LLMModel, LLMModelTag
@@ -27,7 +30,10 @@ from ai_models.serializers.utils.catalog_config_fields import (
     CatalogConfigFieldsMixin,
     reject_removed_fields,
 )
-from ai_models.utils.litellm_model_info import model_reasoning_support
+from ai_models.utils.litellm_model_info import (
+    model_needs_prompt_cache_markers,
+    model_reasoning_support,
+)
 
 
 class LLMConfigSerializer(
@@ -49,7 +55,6 @@ class LLMConfigSerializer(
     tags = LLMConfigTagSerializer(many=True, required=False)
     tag_model = LLMConfigTag
     model_kind = ModelKind.LLM
-    provider_field = "llm_provider"
     # Org isolation (hybrid): built-in models OR the caller's active-org custom ones.
     model = OrgVisiblePrimaryKeyRelatedField(
         queryset=LLMModel.objects.all(), required=False, allow_null=True
@@ -62,6 +67,7 @@ class LLMConfigSerializer(
             )
         ]
     )
+    needs_prompt_cache_markers = serializers.SerializerMethodField()
 
     class Meta:
         model = LLMConfig
@@ -71,14 +77,24 @@ class LLMConfigSerializer(
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        # A PATCH may send one price; the other one is then the stored value.
-        validate_token_prices_set_together(
-            attrs.get("input_cost_per_token", getattr(self.instance, "input_cost_per_token", None)),
-            attrs.get(
-                "output_cost_per_token", getattr(self.instance, "output_cost_per_token", None)
-            ),
+        # A PATCH may send some prices; the others are then the stored values.
+        input_price, output_price, cache_read_price, cache_write_price = (
+            attrs.get(field, getattr(self.instance, field, None))
+            for field in (
+                "input_cost_per_token",
+                "output_cost_per_token",
+                "cache_read_cost_per_token",
+                "cache_write_cost_per_token",
+            )
+        )
+        validate_token_prices_set_together(input_price, output_price)
+        validate_cache_prices_need_base_prices(
+            input_price, output_price, cache_read_price, cache_write_price
         )
         return attrs
+
+    def get_needs_prompt_cache_markers(self, config: LLMConfig) -> bool:
+        return model_needs_prompt_cache_markers(config.model)
 
 
 class LLMModelSerializer(
@@ -111,6 +127,7 @@ class LLMModelSerializer(
             OrgScopedUniqueTogetherValidator(
                 queryset=LLMModel.objects.all(),
                 fields=["name", "llm_provider"],
+                error_field="name",
                 message="A model with this name already exists for this provider.",
             )
         ]

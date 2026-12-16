@@ -186,7 +186,7 @@ def _within_named_limit(denied: Sequence[DeniedEntity]) -> tuple[list[DeniedEnti
 def _denial_body(
     denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int = 0
 ) -> dict:
-    """Return the keys every refusal about items adds to its response."""
+    """Return the `context` of every refusal about items: the error item carries these keys."""
     return {
         "denied_entities": [asdict(entity) for entity in denied],
         "hidden_denied_count": hidden_denied_count,
@@ -197,8 +197,8 @@ def _denial_body(
 class EntityPermissionDeniedError(PermissionDenied):
     """The caller's role lacks an action on the items (403).
 
-    The response carries the envelope's `message` (one readable sentence per action
-    and kind), `denied_entities`, `hidden_denied_count` and `more_denied_count`. An
+    The error's `detail` is one readable sentence per action and kind; its `context`
+    holds `denied_entities`, `hidden_denied_count` and `more_denied_count`. An
     item the caller cannot view is usually not named: the caller answers it as a
     missing one, or counts it in `hidden_denied_count` (role ceiling, storage). The one exception is a refused
     reference (`EntityReferenceGuard`): it names such an item by name with a null id,
@@ -230,7 +230,7 @@ class EntityPermissionDeniedError(PermissionDenied):
         super().__init__(
             detail=self._wording(named, hidden_denied_count, more_denied_count) or None
         )
-        self.extra_response_data = _denial_body(named, hidden_denied_count, more_denied_count)
+        self.context = _denial_body(named, hidden_denied_count, more_denied_count)
 
     def _wording(
         self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
@@ -271,8 +271,8 @@ class _CopyReferenceWording:
 class _CopyReferenceDeniedError(EntityPermissionDeniedError):
     """A copy refused because it would reference items the copier may not reference (403).
 
-    The body is every refusal's (`denied_entities`, `hidden_denied_count`,
-    `more_denied_count`); only the message says it is the copy that was refused.
+    The `context` is every refusal's (`denied_entities`, `hidden_denied_count`,
+    `more_denied_count`); only the detail says it is the copy that was refused.
 
     Args:
         copied_kind_code: Code of the kind of item being copied.

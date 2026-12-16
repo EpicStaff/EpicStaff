@@ -1,0 +1,23 @@
+@use '../../styles/dashboard-card';
+
+:host {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.triggers-dialog__trigger {
+    @include dashboard-card.trigger-label;
+}
+
+.triggers-dialog__status {
+    @include dashboard-card.status-dot;
+}
+
+.triggers-dialog__muted {
+    color: var(--color-text-secondary);
+}
+
+.triggers-dialog__flow-link {
+    @include dashboard-card.flow-link;
+}

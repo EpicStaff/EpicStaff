@@ -1,0 +1,24 @@
+<nav
+    class="side-section-nav"
+    [attr.aria-label]="ariaLabel()"
+>
+    @for (item of items(); track item.route) {
+        <a
+            class="row"
+            [routerLink]="item.route"
+            routerLinkActive="row--selected"
+            ariaCurrentWhenActive="page"
+            [matTooltip]="item.label"
+            matTooltipPosition="right"
+            appTooltipOnOverflow=".row__label"
+        >
+            <app-svg-icon
+                class="row__icon"
+                [icon]="item.icon"
+                [size]="item.iconSize ?? '1rem'"
+                aria-hidden="true"
+            />
+            <span class="row__label">{{ item.label }}</span>
+        </a>
+    }
+</nav>

@@ -9,15 +9,13 @@ import websockets
 from application.tool_manager_service import ToolManagerService
 from domain.models.realtime_tool import RealtimeTool
 from loguru import logger
-from src.shared.public_error import (
-    PublicErrorMessage,
-    build_public_error_message,
-    new_error_correlation_id,
-)
 from src.shared.untrusted_content import wrap_untrusted_tool_result
 from starlette.websockets import WebSocketDisconnect
 
-from infrastructure.providers.base_realtime_agent_client import BaseRealtimeAgentClient
+from infrastructure.providers.base_realtime_agent_client import (
+    TOOL_CALL_FAILED_RESULT,
+    BaseRealtimeAgentClient,
+)
 from infrastructure.providers.elevenlabs.elevenlabs_agent_provisioner import (
     ElevenLabsAgentProvisioner,
     remote_agent_name,
@@ -57,6 +55,7 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
         agent_id: str = "",
         agent_provisioner: ElevenLabsAgentProvisioner | None = None,
         llm_model: str = "",
+        tts_model: str | None = None,
         language: str | None = None,
         org_id: int | None = None,
         user_id: int | None = None,
@@ -79,6 +78,8 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
         self.agent_provisioner = agent_provisioner
         self.language = language
         self.llm_model = llm_model
+        # The voice configuration's TTS model; None leaves the choice to the provisioner.
+        self.tts_model = tts_model
         self.rt_agent_definition_id = rt_agent_definition_id
 
         self.base_url = "wss://api.elevenlabs.io/v1/convai/conversation"
@@ -126,6 +127,7 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
                 voice=self.voice,
                 rt_tools=self.rt_tools,
                 llm_model=self.llm_model,
+                tts_model=self.tts_model,
                 language=self.language,
                 temperature=self.temperature,
             )
@@ -163,6 +165,7 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
                     voice=self.voice,
                     rt_tools=self.rt_tools,
                     llm_model=self.llm_model,
+                    tts_model=self.tts_model,
                     language=self.language,
                     temperature=self.temperature,
                 )
@@ -300,11 +303,17 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
                 call_arguments=tool_arguments,
             )
         except Exception as e:
-            correlation_id = new_error_correlation_id()
-            logger.exception(f"Tool execution failed [correlation_id={correlation_id}]: {e!s}")
-            tool_result = build_public_error_message(
-                PublicErrorMessage.TOOL_EXECUTION_FAILED, correlation_id
+            logger.exception(
+                "ElevenLabs: Tool execution failed connection_key={} org_id={} user_id={}"
+                " tool={} call_id={}: {}",
+                self.connection_key,
+                self.org_id,
+                self.user_id,
+                tool_name,
+                call_id,
+                e,
             )
+            tool_result = TOOL_CALL_FAILED_RESULT
         await self.send_function_result(call_id, tool_result)
 
     async def request_response(self, data: dict | None = None) -> None:

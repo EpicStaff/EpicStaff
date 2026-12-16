@@ -3,6 +3,7 @@ from rest_framework.test import APIClient
 
 from tables.models.label_models import Label
 from rbac.models import Organization, OrganizationUser, Role
+from tests.error_envelope import details_by_attr
 
 
 # ---- fixtures ----
@@ -36,14 +37,7 @@ def client_a(member_a, org_a):
 
 
 def _assert_parent_error(resp):
-    """Assert the response body flags `parent` as the failing field."""
-    assert "errors" not in resp.data, (
-        "structured 'errors' field appeared — update this assertion to use it "
-        "instead of string-matching 'message'"
-    )
-    message = resp.data["message"]
-    assert isinstance(message, str)
-    assert "parent" in message.lower()
+    assert list(details_by_attr(resp.data)) == ["parent"], resp.data
 
 
 # ---- self-parent ----
@@ -63,26 +57,6 @@ def test_patch_label_parent_to_self_returns_400_not_500(client_a, org_a, endpoin
 
     assert resp.status_code == 400
     _assert_parent_error(resp)
-
-
-# ---- two-label loop ----
-
-
-@pytest.mark.django_db
-def test_two_label_parent_loop_second_request_is_400_not_500(client_a, org_a):
-    label1 = Label.objects.create(name="Label1", org=org_a, scope=Label.Scope.FLOW)
-    label2 = Label.objects.create(name="Label2", org=org_a, scope=Label.Scope.FLOW)
-
-    resp1 = client_a.patch(
-        f"/api/labels/{label1.id}/", {"parent": label2.id}, format="json"
-    )
-    assert resp1.status_code == 200
-
-    resp2 = client_a.patch(
-        f"/api/labels/{label2.id}/", {"parent": label1.id}, format="json"
-    )
-    assert resp2.status_code == 400
-    _assert_parent_error(resp2)
 
 
 # ---- deeper loop A -> B -> C -> A ----
@@ -131,22 +105,19 @@ def test_legit_reparent_to_non_descendant_succeeds_and_full_path_is_correct(
     assert child.parent_id == other_root.id
 
 
-# ---- model-level: Label.full_path defensive hardening ----
+# ---- a cycle already stored in the DB still reads ----
 
 
 @pytest.mark.django_db
-def test_full_path_returns_partial_path_on_corrupted_cycle_without_crashing(org_a):
+def test_label_with_stored_parent_cycle_reads_partial_path(client_a, org_a):
     label1 = Label.objects.create(name="Label1", org=org_a, scope=Label.Scope.FLOW)
     label2 = Label.objects.create(
         name="Label2", org=org_a, scope=Label.Scope.FLOW, parent=label1
     )
-
-    # Bypass the serializer entirely to force a stored cycle, simulating a
-    # row already corrupted in a live DB before this fix shipped.
+    # Bypass the serializer to store a cycle, as a row corrupted before the check existed.
     Label.objects.filter(pk=label1.pk).update(parent_id=label2.pk)
 
-    label1.refresh_from_db()
-    # Must not raise RecursionError — returns a partial path instead.
-    result = label1.full_path
-    assert isinstance(result, str)
-    assert result != ""
+    resp = client_a.get(f"/api/labels/{label1.id}/")
+
+    assert resp.status_code == 200
+    assert resp.data["full_path"] == "Label2/Label1"

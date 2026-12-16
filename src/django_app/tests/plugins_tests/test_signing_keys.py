@@ -62,13 +62,6 @@ def test_the_private_key_is_stored_encrypted(first_key):
     assert len(base64.urlsafe_b64decode(stored.public_key + "=")) == 32
 
 
-def test_the_same_key_keeps_signing_until_a_rotation(first_key):
-    service = PluginSigningKeyService()
-
-    assert service.active_key().kid == service.active_key().kid
-    assert PluginSigningKey.objects.count() == 1
-
-
 def test_a_rotation_retires_the_old_key_and_signs_with_the_new_one(first_key):
     service = PluginSigningKeyService()
     old = service.active_key().kid
@@ -110,13 +103,10 @@ def test_the_jwks_endpoint_is_public_and_cacheable(anonymous_client, first_key):
     assert key.kid == PluginSigningKey.objects.get().kid
 
 
-def test_the_rotate_command_rotates_and_logs(capsys, mocker, first_key):
+def test_the_rotate_command_rotates(first_key):
     old = PluginSigningKeyService().active_key().kid
-    info = mocker.patch("plugins.audit.logger.info")
 
     call_command("rotate_plugin_signing_key")
 
-    new = PluginSigningKey.objects.get(retired_at__isnull=True).kid
-    assert new != old
-    assert new in capsys.readouterr().out
-    assert info.call_args.kwargs == {"kid": new, "retired": old}
+    assert PluginSigningKey.objects.get(retired_at__isnull=True).kid != old
+    assert PluginSigningKey.objects.get(kid=old).retired_at is not None

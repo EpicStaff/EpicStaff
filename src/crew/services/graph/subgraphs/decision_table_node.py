@@ -1,5 +1,6 @@
 import json
 
+from foundation.schemas import ErrorDetailSchema
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import StreamWriter
@@ -8,17 +9,31 @@ from models.graph_models import GraphMessage
 from models.state import State
 from services.graph.custom_message_writer import CustomSessionMessageWriter
 from services.graph.events import StopEvent
-from services.run_python_code_service import RunPythonCodeService
+from services.graph.exceptions import PublicError
+from services.run_python_code_service import RunPythonCodeService, raise_for_failed_run
 from src.crew.services.graph.session_audit_provider import emit_session_audit_event
 from src.shared.models import (
     ConditionGroupData,
     DecisionTableNodeData,
     PythonCodeData,
 )
+from src.shared.sandbox_answers import sandbox_failure
+from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
 
 
-class DecisionTableNodeDataError(Exception):
-    """Custom exception for errors related to DecisionTableNodeData."""
+class DecisionTableNodeDataError(PublicError):
+    """A condition group failed; the message is the fact streamed to the user."""
+
+    code = "decision_table_failed"
+
+
+def _raise_for_failed_run(python_code_execution_data: dict, group_name: str) -> None:
+    raise_for_failed_run(
+        python_code_execution_data,
+        sandbox_failure(python_code_execution_data),
+        DecisionTableNodeDataError,
+        subject=f'Condition "{group_name}"',
+    )
 
 
 class DecisionTableNodeSubgraph:
@@ -75,6 +90,7 @@ class DecisionTableNodeSubgraph:
                 if not await self._execute_expression(
                     expression=condition.condition,
                     state=state,
+                    group_name=condition_group.group_name,
                 ):
                     condition_group_result = False
                     break
@@ -88,6 +104,7 @@ class DecisionTableNodeSubgraph:
             condition_group_result = await self._execute_expression(
                 expression=condition_group.expression,
                 state=state,
+                group_name=condition_group.group_name,
             )
 
         return condition_group_result
@@ -96,6 +113,7 @@ class DecisionTableNodeSubgraph:
         self,
         manipulation: str | None,
         state: State,
+        group_name: str,
     ) -> bool:
         if manipulation is None:
             return True
@@ -121,24 +139,24 @@ def main(**kwargs) -> bool:
             python_code_execution_data["execution_id"],
             python_code_execution_data["returncode"],
         )
-        if python_code_execution_data["returncode"] != 0:
-            raise DecisionTableNodeDataError(
-                f"Manipulation execution failed with error: {python_code_execution_data['stderr']}"
-            )
+        _raise_for_failed_run(python_code_execution_data, group_name)
 
-        variables = json.loads(python_code_execution_data["result_data"])
+        variables = self._read_result(python_code_execution_data, group_name)
         state["variables"].update(variables)
 
     async def _execute_expression(
         self,
         expression: str,
         state: State,
+        group_name: str,
     ) -> bool:
+        # A result that isn't a boolean comes back as None, so crew can say so without
+        # reading the sandbox's stderr. The expression stays on line 3, where the line
+        # numbers in the user's own errors point.
         code = f"""
 def main(variables: dict) -> bool:
     result: bool = {expression}
-    assert isinstance(result, bool), "Expression must return a boolean value"
-    return result
+    return result if isinstance(result, bool) else None
 """
 
         python_code_data = PythonCodeData(
@@ -151,11 +169,27 @@ def main(variables: dict) -> bool:
             inputs={"variables": state["variables"].model_dump()},
             stop_event=self.stop_event,
         )
-        if python_code_execution_data["returncode"] != 0:
+        _raise_for_failed_run(python_code_execution_data, group_name)
+        result = self._read_result(python_code_execution_data, group_name)
+        if result is None:
             raise DecisionTableNodeDataError(
-                f"Expression execution failed with error: {python_code_execution_data['stderr']}"
+                f'Condition "{group_name}" didn\'t give true or false.'
             )
-        return json.loads(python_code_execution_data["result_data"]) or False
+        return result
+
+    def _read_result(self, python_code_execution_data: dict, group_name: str):
+        try:
+            return json.loads(python_code_execution_data["result_data"])
+        except (TypeError, ValueError) as error:
+            logger.opt(exception=error).error(
+                "Decision table {} got an unreadable code result {!r} (session_id={})",
+                self.node_name,
+                python_code_execution_data["result_data"],
+                self.session_id,
+            )
+            raise DecisionTableNodeDataError(
+                f'Condition "{group_name}": {SANDBOX_SERVER_ERROR_MESSAGE}'
+            ) from error
 
     def execution_order(self, state: State):
         return state["system_variables"]["nodes"][self.node_name]["execution_order"]
@@ -301,6 +335,7 @@ def main(variables: dict) -> bool:
                             await self._execute_manipulation(
                                 manipulation=condition_group.manipulation,
                                 state=state,
+                                group_name=condition_group.group_name,
                             )
                             msg = self.custom_session_message_writer.add_condition_group_manipulation_message(
                                 session_id=self.session_id,
@@ -314,8 +349,9 @@ def main(variables: dict) -> bool:
 
                         decision_node_variables["result_node"] = condition_group.next_node
                 except DecisionTableNodeDataError as e:
-                    error = f"Error executing condition group '{condition_group.group_name}': {e}"
-                    logger.error(error)
+                    logger.error(
+                        "Decision table '{}' routed to its error node: {}", self.node_name, e
+                    )
                     decision_node_variables["result_node"] = (
                         self.decision_table_node_data.next_error_node or END
                     )
@@ -326,7 +362,7 @@ def main(variables: dict) -> bool:
                         writer=writer,
                         execution_order=self.execution_order(state),
                         node_type=self.TYPE,
-                        public_details=error,
+                        public_error=ErrorDetailSchema(code=e.code, detail=str(e)),
                     )
                     await self._publish_message(msg)
 

@@ -1,0 +1,14 @@
+@use '../plugin-dialog' as plugin-dialog;
+
+@include plugin-dialog.plugin-dialog(560px);
+
+.ca-certificates__lead {
+    margin: 0;
+    color: var(--color-text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.ca-certificates__current {
+    margin: 0;
+    color: var(--color-text-primary);
+}

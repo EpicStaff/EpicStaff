@@ -921,9 +921,15 @@ authorization or validation runs:
 
 ```json
 {
-  "status_code": 403,
-  "code": "built_in_role_immutable",
-  "message": "Built-in roles cannot be edited or deleted."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "built_in_role_immutable",
+      "detail": "Built-in roles cannot be edited or deleted.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -945,9 +951,15 @@ change to that file — see [DEV_rbac_backend_guide.md](DEV_rbac_backend_guide.m
 
 ```json
 {
-  "status_code": 400,
-  "code": "org_context_required",
-  "message": "X-Organization-Id header is required for this endpoint."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "org_context_required",
+      "detail": "X-Organization-Id header is required for this endpoint.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -958,9 +970,15 @@ that is not a positive integer.
 
 ```json
 {
-  "status_code": 403,
-  "code": "org_membership_required",
-  "message": "You are not a member of the requested organization."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "org_membership_required",
+      "detail": "You are not a member of the requested organization.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -987,9 +1005,15 @@ to another available org.
 
 ```json
 {
-  "status_code": 403,
-  "code": "permission_denied",
-  "message": "You do not have permission to perform this action."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "permission_denied",
+      "detail": "You do not have permission to perform this action.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -1004,9 +1028,15 @@ organization at all, and `?org_ids=` raises it for a forbidden org id.
 
 ```json
 {
-  "status_code": 403,
-  "code": "permission_escalation_denied",
-  "message": "You cannot grant permissions you do not have in this organization."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "permission_escalation_denied",
+      "detail": "You cannot grant permissions you do not have in this organization.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -1024,9 +1054,15 @@ Superadmin bypasses both. See "The ceiling rule" below.
 
 ```json
 {
-  "status_code": 403,
-  "code": "cannot_delete_own_role",
-  "message": "You cannot delete the role you currently hold."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "cannot_delete_own_role",
+      "detail": "You cannot delete the role you currently hold.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -1039,9 +1075,15 @@ Superadmins never hit it: they hold no membership rows.
 
 ```json
 {
-  "status_code": 400,
-  "code": "role_name_conflict",
-  "message": "A role with this name already exists in this organization."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "role_name_conflict",
+      "detail": "A role with this name already exists in this organization.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -1054,9 +1096,15 @@ overwritten.
 
 ```json
 {
-  "status_code": 404,
-  "code": "role_not_found",
-  "message": "Role not found."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "role_not_found",
+      "detail": "Role not found.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -1070,9 +1118,15 @@ are attempting. All of these are indistinguishable by design; see
 
 ```json
 {
-  "status_code": 404,
-  "code": "organization_not_found",
-  "message": "Organization not found."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "organization_not_found",
+      "detail": "Organization not found.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -1183,12 +1237,19 @@ with the per-item refusal body, under their own code:
 
 ```json
 {
-  "status_code": 403,
-  "code": "trigger_nodes_require_use_permission",
-  "message": "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows. You can't use the flow \"Support bot\": your role does not have Use on it.",
-  "denied_entities": [{"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}],
-  "hidden_denied_count": 0,
-  "more_denied_count": 0
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "trigger_nodes_require_use_permission",
+      "detail": "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows. You can't use the flow \"Support bot\": your role does not have Use on it.",
+      "attr": null,
+      "context": {
+        "denied_entities": [{"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}],
+        "hidden_denied_count": 0,
+        "more_denied_count": 0
+      }
+    }
+  ]
 }
 ```
 
@@ -1219,9 +1280,15 @@ Each of these answers, and writes nothing:
 
 ```json
 {
-  "status_code": 403,
-  "code": "flow_with_trigger_nodes_requires_use_permission",
-  "message": "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, importing or restoring it requires the Run permission on flows."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "flow_with_trigger_nodes_requires_use_permission",
+      "detail": "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, importing or restoring it requires the Run permission on flows.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -1242,15 +1309,19 @@ roles are not touched by the migration; the built-in role seeder applies the cha
 ## Resource scoping coverage
 
 Every workspace/config resource is now scoped to the active org and gated by its `resource_type`.
-Two patterns beyond plain org ownership:
+Three cases differ from plain org ownership:
 
-- **Hybrid (built-in + custom).** Custom **models** (`llm-models`, `embedding-models`,
-  `realtime-models`, `realtime-transcription-models` via `is_custom`) and **python-code tools**
-  (`python-code-tool` via `built_in`) show *built-ins to every org* + *that org's custom rows*.
+- **Hybrid (built-in + custom).** Custom **models** (`llm-models`, `embedding-models` via
+  `is_custom`) and **python-code tools** (`python-code-tool` via `built_in`) show *built-ins to every org* + *that org's custom rows*.
   Creating one through the API always makes it the org's custom row (never a global built-in).
-- **Global registry, superadmin-only writes.** `providers` and the `default-*` config singletons
-  are readable by any member but writable only by a superadmin. Cross-org file `move`/`copy` is
-  likewise superadmin-only.
+- **Global registry, superadmin-only writes.** `providers` is readable by any authenticated
+  user but writable only by a superadmin from a signed-in session (an API key cannot write
+  it). Cross-org file `move`/`copy` is likewise superadmin-only.
+- **One row per organization.** Default models (`default-models`) belong to each organization.
+  `GET /api/default-models/` returns the active organization's row to any member of that
+  organization; a plugin's service account needs `LLM_CONFIGS` `READ`.
+  `PUT /api/default-models/` changes that row and requires `LLM_CONFIGS` `UPDATE` in the active
+  organization.
 
 | Resource type | Endpoints (examples) | Member | Org Admin |
 |---|---|---|---|

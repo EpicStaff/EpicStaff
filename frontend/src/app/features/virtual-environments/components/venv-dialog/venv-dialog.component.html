@@ -55,7 +55,21 @@
         </section>
 
         <section class="venv-dialog__section venv-dialog__libs">
-            <h3 class="venv-dialog__libs-title text-body">Libraries</h3>
+            <div class="venv-dialog__libs-heading">
+                <h3 class="venv-dialog__libs-title text-body">Libraries</h3>
+                @if (libsLock === null && updatableRows().length) {
+                    <app-button
+                        type="outline-primary"
+                        mod="small"
+                        leftIcon="arrow-up"
+                        data-test="venv-dialog-update-all-button"
+                        tooltip="Set every library that has an update to the newest version its specification allows"
+                        (click)="updateAllLibraries()"
+                    >
+                        Update all
+                    </app-button>
+                }
+            </div>
 
             @if (libsLock !== null) {
                 <app-hint-message
@@ -175,17 +189,35 @@
                                     />
                                 </td>
                                 <td>
-                                    <input
-                                        class="venv-dialog__cell-input"
-                                        (keydown.enter)="$event.preventDefault()"
-                                        type="text"
-                                        formControlName="version"
-                                        placeholder="e.g. 2.31.0"
-                                        aria-label="Version"
-                                        [matTooltip]="versionError ?? ''"
-                                        [matTooltipDisabled]="!versionError"
-                                        [class.venv-dialog__cell-input--invalid]="!!versionError"
-                                    />
+                                    @let available = pendingUpdate(row);
+                                    <span class="venv-dialog__version-cell">
+                                        <input
+                                            class="venv-dialog__cell-input"
+                                            (keydown.enter)="$event.preventDefault()"
+                                            type="text"
+                                            formControlName="version"
+                                            placeholder="e.g. 2.31.0"
+                                            aria-label="Version"
+                                            [matTooltip]="versionError ?? ''"
+                                            [matTooltipDisabled]="!versionError"
+                                            [class.venv-dialog__cell-input--invalid]="!!versionError"
+                                        />
+                                        @if (available !== null && libsLock === null) {
+                                            <button
+                                                type="button"
+                                                class="venv-dialog__icon-btn venv-dialog__icon-btn--accent"
+                                                data-test="venv-dialog-update-button"
+                                                [attr.aria-label]="'Update to ' + available"
+                                                [matTooltip]="'Update to ' + available"
+                                                (click)="updateLibrary(row)"
+                                            >
+                                                <app-svg-icon
+                                                    icon="arrow-up"
+                                                    size="14px"
+                                                />
+                                            </button>
+                                        }
+                                    </span>
                                 </td>
                                 <td>
                                     <input

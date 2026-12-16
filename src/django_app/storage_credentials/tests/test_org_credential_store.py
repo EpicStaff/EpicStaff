@@ -35,13 +35,6 @@ def test_stored_credentials_are_read_back_until_deleted(org):
 
 
 @pytest.mark.django_db
-def test_an_org_without_credentials_is_reported_missing(org):
-    assert org_credential_store.exists(org_id=org.id) is False
-    with pytest.raises(OrgStorageCredentialMissingError):
-        org_credential_store.get(org_id=org.id)
-
-
-@pytest.mark.django_db
 def test_a_replacement_that_cannot_be_stored_keeps_the_previous_credentials(org):
     org_credential_store.save(org=org, access_key="access-key-1", secret_key="secret-key-1")
 

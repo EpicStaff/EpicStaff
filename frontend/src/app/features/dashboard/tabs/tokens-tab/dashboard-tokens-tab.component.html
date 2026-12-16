@@ -1,0 +1,88 @@
+@if (reportResource.error() || stats.error() || usage.error()) {
+    <app-fetch-error-state
+        title="Could not load the dashboard"
+        (retry)="reload()"
+    />
+} @else if (!reportResource.hasValue() || !stats.hasValue() || !usage.hasValue()) {
+    <app-loading-spinner />
+} @else if (report(); as report) {
+    @if (kpis(); as kpis) {
+        <div class="tokens-tab__kpis">
+            <app-kpi-card
+                icon="ti-coins"
+                label="Total tokens"
+                [value]="kpis.total"
+            >
+                <app-kpi-delta
+                    [current]="kpis.current.total"
+                    [previous]="kpis.previous.total"
+                    [goodWhenUp]="false"
+                />
+                {{ previousLabel() }}
+            </app-kpi-card>
+            <app-kpi-card
+                icon="ti-arrows-exchange"
+                label="Input / output"
+                [value]="kpis.prompt"
+                [unit]="'/ ' + kpis.completion"
+            >
+                {{ kpis.cachedShare }}% of input tokens cached
+            </app-kpi-card>
+            <app-kpi-card
+                icon="ti-currency-dollar"
+                label="Estimated cost"
+                [value]="kpis.cost"
+            >
+                @if (kpis.current.unknownCost) {
+                    {{ kpis.current.unknownCost }}
+                    {{ kpis.current.unknownCost === 1 ? 'session' : 'sessions' }} without a known price
+                } @else {
+                    <app-kpi-delta
+                        [current]="kpis.current.cost"
+                        [previous]="kpis.previous.cost"
+                        [goodWhenUp]="false"
+                    />
+                    {{ previousLabel() }}
+                }
+            </app-kpi-card>
+            <app-kpi-card
+                icon="ti-activity"
+                label="Tokens per session"
+                [value]="kpis.perSession"
+            >
+                Across {{ kpis.current.sessions }} {{ kpis.current.sessions === 1 ? 'session' : 'sessions' }}
+            </app-kpi-card>
+        </div>
+    }
+
+    <app-tokens-over-time-card
+        [stats]="stats.value().current"
+        [unit]="filters().unit"
+    />
+
+    <div class="tokens-tab__row">
+        <app-token-usage-card
+            kind="flow"
+            title="Usage by flow"
+            icon="ti-share"
+            [rows]="usage.value().flows.rows"
+            [count]="usage.value().flows.count"
+            [periodTotal]="kpis()?.current?.total ?? 0"
+            [range]="filters()"
+        />
+        <app-token-usage-card
+            kind="source"
+            title="Usage by source"
+            icon="ti-key"
+            caption="Who started the session"
+            [rows]="usage.value().sources.rows"
+            [count]="usage.value().sources.count"
+            [periodTotal]="kpis()?.current?.total ?? 0"
+            [range]="filters()"
+        />
+    </div>
+
+    <app-knowledge-usage-card [usage]="report.knowledge_usage" />
+} @else {
+    <app-first-report-state />
+}

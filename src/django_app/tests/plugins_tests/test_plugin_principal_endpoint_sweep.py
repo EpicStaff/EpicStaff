@@ -67,7 +67,8 @@ def test_no_list_or_create_answers_500(sweeper):
     assert failures == []
 
 
-def test_the_main_writes_succeed(sweeper, acme, redis_client_mock, monkeypatch):
+def test_the_main_writes_succeed(sweeper, acme, org_storage, redis_client_mock, monkeypatch):
+    org_storage(acme)
     broadcasts = []
     monkeypatch.setattr(GraphEditNotifier, "_send", staticmethod(lambda graph_id, message: broadcasts.append(message)))
     graph = runnable_graph("Swept flow", acme)

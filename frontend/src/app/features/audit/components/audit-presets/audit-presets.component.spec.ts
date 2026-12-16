@@ -5,7 +5,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { ConfigService } from '../../../../services/config';
 import { AUDIT_FIELD_CATALOG } from '../../models/audit-domain.models';
-import { EMPTY_AUDIT_FILTER } from '../../models/audit-filter.models';
+import { AuditFilterState, EMPTY_AUDIT_FILTER } from '../../models/audit-filter.models';
+import { SESSION_FIELD_CATALOG } from '../../models/audit-filter-options';
 import { AuditPreset } from '../../models/audit-preset.models';
 import { USER_ACTION_FIELD_CATALOG } from '../../models/audit-user-action-filter-options';
 import { AuditPresetsStorageService } from '../../services/audit-presets-storage.service';
@@ -95,7 +96,7 @@ describe('AuditPresetsComponent export and import', () => {
 
     function refuse(start: ReturnType<HttpTestingController['expectOne']>): void {
         start.flush(
-            { status_code: 429, code: 'too_many_jobs', message: 'Busy.' },
+            { type: 'client_error', errors: [{ code: 'too_many_jobs', detail: 'Busy.', attr: null, context: null }] },
             { status: 429, statusText: 'Too Many Requests' }
         );
         fixture.detectChanges();
@@ -119,5 +120,143 @@ describe('AuditPresetsComponent export and import', () => {
         expect(start.request.params.get('domain')).toBe('user_actions');
         // Refused, so no job is polled after the test.
         refuse(start);
+    });
+});
+
+describe('AuditPresetsComponent save errors', () => {
+    let fixture: ComponentFixture<AuditPresetsComponent>;
+    let element: HTMLElement;
+    let httpMock: HttpTestingController;
+
+    beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        TestBed.configureTestingModule({
+            imports: [AuditPresetsComponent],
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: AUDIT_FIELD_CATALOG, useValue: USER_ACTION_FIELD_CATALOG },
+                AuditPresetsStorageService,
+            ],
+        });
+        httpMock = TestBed.inject(HttpTestingController);
+        TestBed.inject(AuditPresetsStorageService).load();
+        httpMock
+            .expectOne((request) => request.url === PRESETS_URL)
+            .flush({ count: 0, next: null, previous: null, results: [] });
+
+        fixture = TestBed.createComponent(AuditPresetsComponent);
+        fixture.componentRef.setInput('scope', 'mine');
+        fixture.componentRef.setInput('currentFilter', EMPTY_AUDIT_FILTER);
+        element = fixture.nativeElement as HTMLElement;
+        fixture.detectChanges();
+    });
+
+    afterEach(() => {
+        httpMock.verify();
+        vi.unstubAllGlobals();
+    });
+
+    function saveNewPreset(name: string): ReturnType<HttpTestingController['expectOne']> {
+        const buttons = (): HTMLButtonElement[] => Array.from(element.querySelectorAll<HTMLButtonElement>('button'));
+        buttons()
+            .find((button) => button.textContent?.trim() === 'Create preset')!
+            .click();
+        fixture.detectChanges();
+        const nameInput = element.querySelector<HTMLInputElement>('#audit-preset-name')!;
+        nameInput.value = name;
+        nameInput.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        buttons()
+            .find((button) => button.textContent?.trim() === 'Save changes')!
+            .click();
+        return httpMock.expectOne((request) => request.method === 'POST' && request.url === PRESETS_URL);
+    }
+
+    function shownError(): string | undefined {
+        return element.querySelector('.preset-form__error')?.textContent?.trim();
+    }
+
+    it('shows the first reason of a refused save, without its field label', () => {
+        const body = {
+            type: 'validation_error',
+            errors: [
+                { code: 'unique', detail: 'A preset with this name already exists.', attr: 'name' },
+                { code: 'invalid', detail: 'Bad.', attr: 'filter_body' },
+            ],
+        };
+        saveNewPreset('Failures').flush(body, { status: 400, statusText: 'Bad Request' });
+        fixture.detectChanges();
+
+        expect(shownError()).toBe('A preset with this name already exists.');
+    });
+
+    it('shows its own words for a failure that is not a refused field', () => {
+        saveNewPreset('Failures').flush(
+            {
+                type: 'server_error',
+                errors: [{ code: 'error', detail: 'Unpredictable error', attr: null, context: null }],
+            },
+            { status: 500, statusText: 'Server Error' }
+        );
+        fixture.detectChanges();
+
+        expect(shownError()).toBe('Could not save the preset.');
+    });
+});
+
+describe('AuditPresetsComponent with a malformed shared preset', () => {
+    afterEach(() => {
+        TestBed.inject(HttpTestingController).verify();
+        vi.unstubAllGlobals();
+    });
+
+    // The server only checks that the panel state is an object, so an API call or an import can save any value.
+    // Each catalog reads the malformed field when it describes the preset on its card.
+    it.each([
+        ['sessions', SESSION_FIELD_CATALOG, { flow: null }],
+        ['user actions', USER_ACTION_FIELD_CATALOG, { selections: { action: {} } }],
+    ])('still lists every shared %s preset', (_domain, catalog, malformed) => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        TestBed.configureTestingModule({
+            imports: [AuditPresetsComponent],
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: AUDIT_FIELD_CATALOG, useValue: catalog },
+                AuditPresetsStorageService,
+            ],
+        });
+        const malformedState = malformed as unknown as AuditFilterState;
+        const shared = (id: number, name: string, state: AuditFilterState): AuditPreset => ({
+            ...preset(id, name),
+            filter_body: { ui_state: { version: 1, state } },
+            is_shared: true,
+        });
+        TestBed.inject(AuditPresetsStorageService).load();
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url === PRESETS_URL)
+            .flush({
+                count: 2,
+                next: null,
+                previous: null,
+                results: [
+                    shared(1, 'Failures', { ...EMPTY_AUDIT_FILTER, kinds: ['event'] }),
+                    shared(2, 'Imported', malformedState),
+                ],
+            });
+
+        const fixture = TestBed.createComponent(AuditPresetsComponent);
+        fixture.componentRef.setInput('scope', 'shared');
+        fixture.componentRef.setInput('currentFilter', EMPTY_AUDIT_FILTER);
+        fixture.detectChanges();
+
+        const names = Array.from(
+            (fixture.nativeElement as HTMLElement).querySelectorAll('.preset-card__name'),
+            (name) => name.textContent?.trim()
+        );
+        expect(names).toEqual(['Failures', 'Imported']);
     });
 });

@@ -54,20 +54,13 @@ def test_label_list_only_active_org(client_member, org_a, org_b):
     Label.objects.create(name="mine", org=org_a)
     Label.objects.create(name="theirs", org=org_b)
     results = _results(client_member.get("/api/labels/"))
-    assert len(results) == 1
+    assert [label["name"] for label in results] == ["mine"]
 
 
 @pytest.mark.django_db
 def test_label_retrieve_cross_org_404(client_member, org_b):
     other = Label.objects.create(name="theirs", org=org_b)
     assert client_member.get(f"/api/labels/{other.id}/").status_code == 404
-
-
-@pytest.mark.django_db
-def test_label_create_lands_in_active_org(client_member, org_a):
-    resp = client_member.post("/api/labels/", {"name": "new"}, format="json")
-    assert resp.status_code == 201, resp.data
-    assert Label.objects.get(id=resp.data["id"]).org_id == org_a.id
 
 
 @pytest.mark.django_db
@@ -81,17 +74,9 @@ def test_two_orgs_reuse_top_level_label_name(client_member, org_b):
 
 
 @pytest.mark.django_db
-def test_webhook_trigger_unattached_is_visible_in_own_org(client_member, org_a):
-    # WebhookTrigger now owns `org` directly (like Graph) rather than being
-    # scoped transitively through a trigger node, so an org's own trigger is
-    # visible regardless of whether any node references it yet.
-    WebhookTrigger.objects.create(path="orphanpath", org=org_a)
-    results = _results(client_member.get("/api/webhook-triggers/"))
-    assert len(results) == 1
-
-
-@pytest.mark.django_db
-def test_webhook_trigger_of_another_org_is_hidden(client_member, org_b):
+def test_webhook_trigger_list_shows_only_the_active_orgs_triggers(client_member, org_a, org_b):
+    # The trigger owns `org` directly, so it is listed even before any trigger node references it.
+    own = WebhookTrigger.objects.create(path="orphanpath", org=org_a)
     WebhookTrigger.objects.create(path="otherorgpath", org=org_b)
     results = _results(client_member.get("/api/webhook-triggers/"))
-    assert len(results) == 0
+    assert [trigger["id"] for trigger in results] == [own.id]

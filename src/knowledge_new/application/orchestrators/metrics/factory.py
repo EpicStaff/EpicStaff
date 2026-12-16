@@ -30,5 +30,5 @@ def build_metrics(strategy: RAGStrategy, uow: AbstractUnitOfWork) -> AbstractMet
         UnsupportedError: If no metrics orchestrator is registered for `strategy`.
     """
     if strategy not in _STRATEGIES:
-        raise UnsupportedError("metrics strategy", strategy)
+        raise UnsupportedError(that="metrics strategy", got=strategy)
     return _STRATEGIES[strategy](uow)

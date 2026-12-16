@@ -256,20 +256,48 @@ docker compose -f docker-compose.yaml --env-file ./.env down             # stop
 
 ### External volumes and network
 
-The compose file declares `sandbox_venvs`, `crew_pgdata`, `media_data`, and
-`mcp-network` as `external: true`, so Compose will not create them. Create them once
-per machine:
+The compose file declares `sandbox_venvs`, `crew_pgdata`, `media_data`,
+`opensearch_data`, `storage_data` and `mcp-network` as `external: true`, so Compose will
+not create them. Create them once per machine (with your `INSTANCE_PREFIX` in front of each
+volume name if you set one):
 
 ```bash
 docker volume create sandbox_venvs
 docker volume create crew_pgdata
 docker volume create media_data
+docker volume create opensearch_data
+docker volume create storage_data
 docker network create mcp-network
 ```
 
-Because `crew_pgdata` is external, `docker compose down -v` does **not** delete the
-database. Remove it explicitly with `docker volume rm crew_pgdata` (and recreate it)
-if you want a fresh DB.
+`docker compose down -v` does **not** delete the external volumes: the main database
+(`crew_pgdata`), uploaded media (`media_data`), sandbox environments (`sandbox_venvs`),
+the audit index (`opensearch_data`) and the storage service's files (`storage_data`:
+Storage files, knowledge collection documents, avatars and uploaded plugin packages).
+Remove one explicitly with `docker volume rm <name>` (and recreate it) if you want it
+fresh. Reset `crew_pgdata` and `storage_data` together: the database lists the stored files,
+so a new database leaves the old files orphaned and new files leave the database pointing
+at files that are gone.
+
+**`down -v` still deletes every other volume of the project**, among them data you may
+want to keep:
+
+- `chat_pgdata`: the chat service's database.
+- `plugins_pgdata`: the plugin databases (`plugins_db`).
+- `es_plugins_data`: the plugin backends' own files, code, environments and logs, and the
+  backups taken before plugin upgrades.
+- `plugin_spa`: the approved plugins' web files.
+- `auditor_data`: audit trail export files.
+- `plugin_egress_policy`: the plugin egress proxy's policy, which the plugin node writes again.
+- `redis_data` and the temporary volumes.
+
+Use plain `docker compose down` to stop the stack and keep all of them.
+
+**Coming from a version that kept the stored files in the project volume** (releases up to
+v1.7.x and earlier `developer` checkouts): if `docker volume ls` lists `<project>_rustfs_data`
+(`src_rustfs_data` by default) but no `storage_data`, copy the files into the new volume before
+the first start. The commands are in step 5 of
+[Upgrading to a newer release](../.github/release-bundle/INSTALL.md#upgrading-to-a-newer-release).
 
 ### `src/.env`
 
@@ -294,7 +322,7 @@ the machine it runs on, hyperthreads counted: 1-3 small, 4-7 medium, 8 or more l
 server itself, or pick the size under advanced settings.
 
 With an existing `src/.env`, `--setup` offers to change features (it rewrites only
-`CHAT_ENABLED`, `SESSION_AUDIT_TRAIL_ENABLED`, `USER_AUDIT_TRAIL_ENABLED`, `PLUGINS_ENABLED` and `COMPOSE_PROFILES`; turning
+`CHAT_ENABLED`, `SESSION_AUDIT_TRAIL_ENABLED`, `USER_AUDIT_TRAIL_ENABLED`, `PLUGINS_ENABLED`, `REALTIME_ENABLED` and `COMPOSE_PROFILES`; turning
 plugins on also fills unset plugin secrets, asks for the plugin addresses (`PLUGINS_HOST_TEMPLATE`,
 pre-filled with `{id}-app.<parent of EpicStaff's host>`) unless it is valid, and locally moves EpicStaff to `http://epicstaff.localhost`, the host plugins need), tune performance and limits
 (server size, the longest a code node may run, the log level of every service), add missing settings, or start

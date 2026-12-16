@@ -1,6 +1,7 @@
-import { ModelTypes } from '@shared/models';
+import { GetDefaultModelsResponse, ProviderModelType } from '@shared/models';
 
-import { GetDefaultModelsResponse } from '../models/default-models.model';
+/** The config kinds a default-model card picks from: the ones the shared model selector and config dialog handle. */
+export type DefaultLlmsCardConfigType = ProviderModelType;
 
 export interface DefaultLlmsCard {
     id: string;
@@ -9,5 +10,5 @@ export interface DefaultLlmsCard {
     description: string;
     selectLabel: string;
     icon: string;
-    configType: ModelTypes;
+    configType: DefaultLlmsCardConfigType;
 }

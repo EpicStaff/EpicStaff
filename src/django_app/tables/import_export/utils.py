@@ -1,17 +1,38 @@
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 from django.conf import settings
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
 from proxies.sandbox.models import SandboxVenvBinding
 from rbac.models import Organization
 from rest_framework.exceptions import ValidationError
+from utils.exception_handler import UNLABELLED_ERROR_KEYS
 
 from tables.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
 from tables.models.label_models import Label
+
+
+def flatten_error_detail(detail) -> str:
+    """Render DRF's nested error detail as one line of text, for a transfer job's message.
+
+    A job reports one `{code, message}`, not the error items an HTTP answer lists, so
+    each message is prefixed with the field it is about.
+    """
+    if isinstance(detail, dict):
+        return "; ".join(
+            flatten_error_detail(value)
+            if key in UNLABELLED_ERROR_KEYS
+            else f"{key}: {flatten_error_detail(value)}"
+            for key, value in detail.items()
+        )
+
+    if isinstance(detail, (list, tuple)):
+        return "; ".join(flatten_error_detail(item) for item in detail)
+
+    return str(detail)
 
 
 def clean_base_name(base_name: str) -> str:
@@ -126,15 +147,26 @@ def filter_by_name_or_renamed_copy(queryset: QuerySet, name: str | None) -> Quer
     )
 
 
-def create_filters(data: dict) -> tuple[dict, dict]:
-    """Get fields from given data and separate filters for isnull fields and actual values"""
+def create_filters(data: dict, field_names: Iterable[str]) -> tuple[dict, dict]:
+    """Return a reuse lookup's equality and isnull filters for the `field_names` in `data`.
+
+    Only `field_names` become filter keywords; the import file's other keys are
+    ignored. `data` comes from an untrusted file, and any key of it that reached the
+    ORM would be a lookup path of the file's choosing -- one that crosses relations
+    (`llm_configs__connection__base_url__startswith`) into another organization's
+    rows, answered by whether the entry was reused or created. So the caller names
+    the model fields it compares, never the file. Names absent from `data` are left out.
+    """
     filters, null_filters = {}, {}
 
-    for field, value in data.items():
+    for field_name in field_names:
+        if field_name not in data:
+            continue
+        value = data[field_name]
         if value is None:
-            null_filters[f"{field}__isnull"] = True
+            null_filters[f"{field_name}__isnull"] = True
         else:
-            filters[field] = value
+            filters[field_name] = value
 
     return filters, null_filters
 

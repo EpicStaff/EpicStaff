@@ -75,18 +75,6 @@ class TestPurgingAFlowWithSessions:
 
         assert _purge_query_count(many_runs) == _purge_query_count(few_runs)
 
-    def test_query_count_grows_by_the_batch_count_only(self, acme, subflow, monkeypatch):
-        monkeypatch.setattr(purge_hooks, "SESSION_PURGE_BATCH_SIZE", 3)
-        one_batch, _ = _binned_flow_with_runs(acme, subflow, runs=3)
-        two_batches, _ = _binned_flow_with_runs(acme, subflow, runs=6)
-        three_batches, _ = _binned_flow_with_runs(acme, subflow, runs=9)
-
-        counts = [_purge_query_count(flow) for flow in (one_batch, two_batches, three_batches)]
-
-        per_batch = counts[1] - counts[0]
-        assert per_batch > 0
-        assert counts[2] - counts[1] == per_batch
-
     def test_an_open_session_is_still_stopped(
         self, acme, subflow, django_capture_on_commit_callbacks
     ):

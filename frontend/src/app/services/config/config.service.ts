@@ -12,10 +12,14 @@ export interface AppConfig {
     auditorUrl?: string;
     isChatEnabled?: boolean;
     chatApiUrl?: string;
+    /** Voice is on (`REALTIME_ENABLED`); a config without the key keeps every voice page hidden. */
+    isRealtimeEnabled?: boolean;
     isSessionAuditEnabled?: boolean;
     isUserAuditEnabled?: boolean;
     /** The plugin platform is on (`PLUGINS_ENABLED`); nothing plugin-related renders while it is off. */
     isPluginsEnabled?: boolean;
+    /** The dashboard is on (`DASHBOARD_ENABLED`); a config without the key keeps it on. */
+    isDashboardEnabled?: boolean;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -36,9 +40,11 @@ export class ConfigService {
                 auditorUrl: environment.auditorUrl,
                 isChatEnabled: environment.isChatEnabled ?? false,
                 chatApiUrl: environment.chatApiUrl,
+                isRealtimeEnabled: environment.isRealtimeEnabled ?? false,
                 isSessionAuditEnabled: environment.isSessionAuditEnabled ?? false,
                 isUserAuditEnabled: environment.isUserAuditEnabled ?? false,
                 isPluginsEnabled: environment.isPluginsEnabled ?? false,
+                isDashboardEnabled: environment.isDashboardEnabled,
             });
             return;
         }
@@ -56,9 +62,11 @@ export class ConfigService {
                             auditorUrl: environment.auditorUrl,
                             isChatEnabled: environment.isChatEnabled ?? false,
                             chatApiUrl: environment.chatApiUrl,
+                            isRealtimeEnabled: environment.isRealtimeEnabled ?? false,
                             isSessionAuditEnabled: environment.isSessionAuditEnabled ?? false,
                             isUserAuditEnabled: environment.isUserAuditEnabled ?? false,
                             isPluginsEnabled: environment.isPluginsEnabled ?? false,
+                            isDashboardEnabled: environment.isDashboardEnabled,
                         } as AppConfig);
                     })
                 )
@@ -73,6 +81,7 @@ export class ConfigService {
                 realtimeApiUrl: environment.realtimeApiUrl,
                 auditorUrl: environment.auditorUrl,
                 isChatEnabled: false,
+                isRealtimeEnabled: false,
                 isSessionAuditEnabled: false,
                 isUserAuditEnabled: false,
                 isPluginsEnabled: false,
@@ -123,8 +132,16 @@ export class ConfigService {
         return this.configSignal()?.isPluginsEnabled === true;
     }
 
+    get isDashboardEnabled(): boolean {
+        return this.configSignal()?.isDashboardEnabled !== false;
+    }
+
     get isChatEnabled(): boolean {
         return this.configSignal()?.isChatEnabled ?? false;
+    }
+
+    get isRealtimeEnabled(): boolean {
+        return this.configSignal()?.isRealtimeEnabled === true;
     }
 
     get chatApiUrl(): string {

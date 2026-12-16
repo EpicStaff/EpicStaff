@@ -48,7 +48,8 @@ services:
       start_period: 10s
 
 # The main file declares these as external, shared with the dev stack. Here they are
-# project-local, so `down -v` removes them and an e2e run never touches the dev database.
+# project-local, so `down -v` removes them and an e2e run never touches the dev database or
+# stored files.
 volumes:
   crew_pgdata:
     external: false
@@ -62,3 +63,6 @@ volumes:
   opensearch_data:
     external: false
     name: e2e_opensearch_data
+  storage_data:
+    external: false
+    name: e2e_storage_data

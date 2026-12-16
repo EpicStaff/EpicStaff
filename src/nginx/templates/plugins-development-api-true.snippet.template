@@ -1,5 +1,5 @@
 # PLUGINS_DEV_MODE=true: the development API listener, on port 8082. A development backend on the
-# developer's machine (epicstaff-plugin dev) calls EpicStaff's API here with the development keys
+# developer's machine (epicstaff-store dev) calls EpicStaff's API here with the development keys
 # of its development runtime file. docker-compose.plugins-dev.yaml publishes this port on the
 # host's 127.0.0.1 only; src/docker-compose.yaml never publishes it.
 #

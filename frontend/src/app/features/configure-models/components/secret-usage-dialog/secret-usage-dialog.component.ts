@@ -1,5 +1,4 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ComponentType } from '@angular/cdk/overlay';
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -25,18 +24,14 @@ import {
     LoadingSpinnerComponent,
     ModelConfigDialogComponent,
     ModelConfigDialogData,
-    TranscriptionModelConfigDialogComponent,
-    VoiceModelConfigDialogComponent,
 } from '@shared/components';
 import { NodeType, SecretUsageResourceType } from '@shared/models';
 import {
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     RealtimeChannelService,
-    RealtimeConfigStorageService,
     SecretsApiService,
     SystemOneConfigStorageService,
-    TranscriptionConfigStorageService,
 } from '@shared/services';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { Observable } from 'rxjs';
@@ -45,6 +40,7 @@ import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { McpToolDialogComponent } from '../../../../features/tools/components/mcp-tool-dialog/mcp-tool-dialog.component';
 import { CustomToolsService } from '../../../../features/tools/services/custom-tools/custom-tools.service';
 import { McpToolsService } from '../../../../features/tools/services/mcp-tools/mcp-tools.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { CreateCustomToolDialogComponent } from '../../../../user-settings-page/tools/custom-tool-editor/create-custom-tool-dialog/create-custom-tool-dialog.component';
 import {
@@ -76,8 +72,6 @@ const NODE_TYPE_LABELS: Partial<Record<NodeType, string>> = {
 const CONFIG_TYPE_LABELS = new Map<SecretUsageResourceType, string>([
     ['llm_config', 'LLM'],
     ['embedding_config', 'Embedding'],
-    ['realtime_config', 'Voice'],
-    ['realtime_transcription_config', 'Transcription'],
     ['system_one_config', 'System One'],
     ['twilio_channel', 'Twilio Channel'],
     ['webhook_trigger_auth', 'Webhook Auth'],
@@ -112,12 +106,11 @@ export class SecretUsageDialogComponent implements OnInit {
     private readonly toastService = inject(ToastService);
     private readonly llmConfigStorageService = inject(LlmConfigStorageService);
     private readonly embeddingConfigStorageService = inject(EmbeddingConfigStorageService);
-    private readonly realtimeConfigStorageService = inject(RealtimeConfigStorageService);
-    private readonly transcriptionConfigStorageService = inject(TranscriptionConfigStorageService);
     private readonly systemOneConfigStorageService = inject(SystemOneConfigStorageService);
     private readonly mcpToolsService = inject(McpToolsService);
     private readonly customToolsService = inject(CustomToolsService);
     private readonly realtimeChannelService = inject(RealtimeChannelService);
+    private readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
 
     public readonly secretName = this.data.secretName;
     public readonly nodeTypeLabels = NODE_TYPE_LABELS;
@@ -165,6 +158,11 @@ export class SecretUsageDialogComponent implements OnInit {
 
     public configTypeLabel(type: SecretUsageResourceType): string {
         return CONFIG_TYPE_LABELS.get(type) ?? '';
+    }
+
+    /** A Twilio channel opens from the voice channels, which the server has only while voice is on. */
+    protected canOpen(item: SecretUsageResourceItem): boolean {
+        return item.type !== 'twilio_channel' || this.isRealtimeEnabled;
     }
 
     public scrollToCategory(key: string): void {
@@ -260,16 +258,6 @@ export class SecretUsageDialogComponent implements OnInit {
                     configs: () => this.embeddingConfigStorageService.getAllConfigs(),
                     open: (configId) => this.openModelConfig({ kind: 'embedding', configId }),
                 };
-            case 'realtime_config':
-                return {
-                    configs: () => this.realtimeConfigStorageService.getAllConfigs(),
-                    open: (configId) => this.openConfigDialog(VoiceModelConfigDialogComponent, configId),
-                };
-            case 'realtime_transcription_config':
-                return {
-                    configs: () => this.transcriptionConfigStorageService.getAllConfigs(),
-                    open: (configId) => this.openConfigDialog(TranscriptionModelConfigDialogComponent, configId),
-                };
             case 'system_one_config':
                 return {
                     configs: () => this.systemOneConfigStorageService.getAllConfigs(),
@@ -288,16 +276,6 @@ export class SecretUsageDialogComponent implements OnInit {
     /** The System One dialog sizes itself. */
     private openSystemOneConfig(configId: number): void {
         this.dialog.open(SystemOneConfigDialogComponent, { autoFocus: false, data: { configId } });
-    }
-
-    private openConfigDialog(component: ComponentType<unknown>, configId: number): void {
-        this.dialog.open(component, {
-            height: '800px',
-            maxHeight: '90vh',
-            width: '560px',
-            autoFocus: false,
-            data: { configId },
-        });
     }
 
     private navigateToTool(item: SecretUsageResourceItem): void {

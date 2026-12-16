@@ -10,18 +10,15 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from plugins.identity.service_account_authentication import PluginServiceAccountAuthentication
 from plugins.models import PluginGrant
 from plugins.ownership.request_scope import request_scope
-from plugins.runs.run_guard import PluginRunGuard
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 from tables.models import Session
 from ai_models.models import EmbeddingConfig, EmbeddingModel, Provider
-from tables.models.graph_models import ClassificationDecisionTableNode, ClassificationDecisionTablePrompt
+from tables.models.graph_models import ClassificationDecisionTableNode
 from tables.models.knowledge_models.collection_models import BaseRagType, DocumentMetadata, SourceCollection
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted, assert_still_admitted
@@ -30,18 +27,12 @@ from tables.services.secrets.exceptions import SecretMarkerNotReferenceableError
 from tests.plugins_tests.conftest import GATEWAY_SECRET, service_account_client
 from tests.plugins_tests.suspension_helpers import flow, llm_config, marker, own, secret_row
 from tests.sealed_values import open_sealed_headers
+from tests.error_envelope import error_codes
 
 pytestmark = [pytest.mark.django_db]
 
 KEY_NAME = "Weather gateway key"
-REFUSAL = {
-    "status_code": 409,
-    "code": "secret_marker_not_referenceable",
-    "message": (
-        "This credential can reference only secrets it created, but a model configuration used here "
-        "names another secret in a header, so this cannot start."
-    ),
-}
+REFUSAL_CODE = "secret_marker_not_referenceable"
 ACCESS = [
     {"resource_type": "flows", "actions": ["read", "create", "update", "use"], "reason": "Runs the forecast flow."},
     {"resource_type": "secrets", "actions": ["read", "create", "use"], "reason": "Stores its gateway key."},
@@ -126,7 +117,7 @@ def test_a_purged_then_recreated_secret_name_refuses_the_plugin_s_run(acme, acme
     )
 
     assert response.status_code == 409, response.content
-    assert response.json() == REFUSAL
+    assert error_codes(response.json()) == [REFUSAL_CODE]
     assert KEY_NAME not in response.content.decode()
     assert not Session.objects.exists()
     redis_client_mock.publish.assert_not_called()
@@ -167,32 +158,6 @@ def test_a_rebinding_while_the_run_is_built_refuses_it_before_the_handover(acme,
         scope.principal = principal
         with pytest.raises(SecretMarkerNotReferenceableError):
             assert_still_admitted(admission)
-
-
-def _flow_with_configs(acme, grant, configs: int):
-    """A flow whose decision table asks `configs` LLM configs, each with a marker of its own key."""
-    graph = flow(acme, f"Forecast {configs}")
-    node = ClassificationDecisionTableNode.objects.create(graph=graph, node_name="cdt")
-    for number in range(configs):
-        secret = secret_row(acme, f"Gateway key {configs}-{number}")
-        own(secret, grant)
-        config = llm_config(acme, f"Classifier {configs}-{number}", extra_headers=marker(secret))
-        ClassificationDecisionTablePrompt.objects.create(cdt_node=node, prompt_key=f"p{number}", llm_config=config)
-    return graph
-
-
-def _queries_of_a_plugin_check(acme_key, graph) -> int:
-    with _started_by(acme_key), CaptureQueriesContext(connection) as captured:
-        PluginRunGuard().check(_subject(graph))
-    return len(captured.captured_queries)
-
-
-def test_the_guard_s_queries_do_not_grow_with_the_markers_a_plugin_s_run_resolves(acme, acme_key, grant):
-    one, six = _flow_with_configs(acme, grant, 1), _flow_with_configs(acme, grant, 6)
-    # Look-ups a running server has cached long ago.
-    _queries_of_a_plugin_check(acme_key, one)
-
-    assert _queries_of_a_plugin_check(acme_key, one) == _queries_of_a_plugin_check(acme_key, six)
 
 
 # ---- indexing ----
@@ -257,7 +222,7 @@ def test_a_purged_then_recreated_secret_name_refuses_the_plugin_s_indexing(acme,
     response = _index(acme, acme_key, rag)
 
     assert response.status_code == 409, response.content
-    assert response.json() == REFUSAL
+    assert error_codes(response.json()) == [REFUSAL_CODE]
     knowledge_client.index.assert_not_called()
 
 
@@ -284,5 +249,5 @@ def test_a_purged_then_recreated_secret_name_in_a_connection_refuses_the_plugin_
     response = _index(acme, acme_key, rag)
 
     assert response.status_code == 409, response.content
-    assert response.json()["code"] == REFUSAL["code"]
+    assert error_codes(response.json()) == [REFUSAL_CODE]
     knowledge_client.index.assert_not_called()

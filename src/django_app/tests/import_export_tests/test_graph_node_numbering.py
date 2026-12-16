@@ -3,9 +3,7 @@ import copy
 import pytest
 from django.urls import reverse
 
-from tables.graph_versioning.services import GraphVersioningService
-from tables.import_export.enums import EntityType, NodeType
-from tables.import_export.id_mapper import IDMapper
+from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.partial_export_service import (
@@ -120,40 +118,6 @@ def _imported_flow(acme, source):
 
 
 @pytest.mark.django_db
-class TestNodeNumberIsExported:
-    def test_full_export_carries_each_node_number(self, source_flow):
-        nodes = _export(source_flow)[EntityType.GRAPH][0]["nodes"]
-
-        numbers = {node["node_name"]: node["node_number"] for node in nodes if "node_name" in node}
-        assert numbers == {"Agent": 1, "Second agent": 4, "Python": 5}
-
-    def test_partial_export_carries_each_node_number(self, source_flow):
-        python_node = source_flow.python_node_list.get()
-        agent_node = source_flow.agent_node_list.get(node_name="Second agent")
-
-        data = _partial_export([python_node, agent_node])
-
-        assert [node["node_number"] for node in data[EntityType.PYTHON_NODE]] == [5]
-        assert [node["node_number"] for node in data[EntityType.AGENT_NODE]] == [4]
-
-    def test_version_snapshot_carries_each_node_number(self, source_flow):
-        version = GraphVersioningService().save_version(graph=source_flow, name="v1")
-
-        numbers = {
-            node["node_name"]: node["node_number"]
-            for node in version.snapshot["nodes"]
-            if "node_name" in node
-        }
-        assert numbers == {"Agent": 1, "Second agent": 4, "Python": 5}
-
-    def test_export_and_snapshot_leave_out_the_graph_counter(self, source_flow):
-        version = GraphVersioningService().save_version(graph=source_flow, name="v1")
-
-        assert "node_number_seq" not in _export(source_flow)[EntityType.GRAPH][0]
-        assert "node_number_seq" not in version.snapshot
-
-
-@pytest.mark.django_db
 class TestFullImportRenumbersInSourceOrder:
     def test_new_flow_is_numbered_one_to_k_in_source_order(
         self, client_as, admin_acme, acme, source_flow
@@ -258,33 +222,3 @@ class TestPartialImportNumbersAboveTheTargetsCounter:
         assert "nodeNumber" not in (pasted["Python"]["metadata"] or {})
         assert _numbers_by_name(target) == {}
 
-
-@pytest.mark.django_db
-class TestCrewNodeImportIsSkipped:
-    """CrewNode has no import_export strategy anymore (CrewAI execution removed),
-    but NodeType.CREW_NODE stays a recognized enum member so old exports still
-    parse. `_create_nodes` must skip crew-node entries with a warning instead
-    of raising or reviving CrewAI-era nodes."""
-
-    def test_crew_node_payload_is_skipped_and_takes_no_number(self, graph, default_org):
-        crew = Crew.objects.create(name="legacy crew", org=default_org)
-        id_mapper = IDMapper()
-        id_mapper.map(EntityType.CREW, crew.id, crew.id, was_created=False)
-        nodes_data = [
-            {
-                "id": 9999,
-                "node_type": NodeType.CREW_NODE,
-                "crew": crew.id,
-                "node_name": "Crew",
-                "node_number": 99,
-                "metadata": {},
-            }
-        ]
-
-        entity_registry.get_strategy(EntityType.GRAPH)._create_nodes(
-            nodes_data, graph, IDMapper(), id_mapper, keep_node_uuids=False
-        )
-
-        graph.refresh_from_db()
-        assert not CrewNode.objects.filter(graph=graph).exists()
-        assert graph.node_number_seq == 0

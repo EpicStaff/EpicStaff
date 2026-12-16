@@ -10,6 +10,7 @@ import pytest
 
 from manager.application.orchestrators import VenvBuildOrchestrator
 from manager.domain.enums import VenvStatus, WheelStatus
+from manager.application.ports.errors import PackageNotFoundError
 from manager.domain.errors import VenvNotFoundError
 from manager.domain.models import CustomLibrary, Wheel
 from tests.builders import make_library, make_venv
@@ -85,18 +86,35 @@ async def test_build_marks_the_venv_processing_before_it_starts(uow, uv_provider
     assert seen == [VenvStatus.PROCESSING]
 
 
-async def test_build_failure_marks_the_venv_failed_with_the_error_text(
-    uow, uv_provider, venvs_dir
-, file_storage):
+async def test_an_unexpected_build_failure_records_the_generic_code_and_keeps_no_text(
+    uow, uv_provider, venvs_dir, file_storage
+):
+    """The exception's own words can name paths and internals: they stay in the log."""
     stored = uow.venv_repo.seed(make_venv())[0]
-    uv_provider.fail_apply = RuntimeError("uv pip compile failed")
+    uv_provider.fail_apply = RuntimeError("/var/lib/sandbox/venvs/builds/venv-7 is read-only")
 
     await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(stored)
 
     failed = uow.venv_repo.rows[stored.id]
     assert failed.status is VenvStatus.FAILED
-    assert failed.error == "uv pip compile failed"
+    assert (failed.error_code, failed.error) == ("server_error", None)
     assert uv_provider.install_local_calls == []
+
+
+async def test_a_uv_failure_keeps_its_text_naming_the_users_package(
+    uow, uv_provider, venvs_dir, file_storage
+):
+    stored = uow.venv_repo.seed(make_venv(libs=[make_library(name="ghost-package")]))[0]
+    uv_provider.fail_apply = PackageNotFoundError(package="ghost-package")
+
+    await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(stored)
+
+    failed = uow.venv_repo.rows[stored.id]
+    assert failed.status is VenvStatus.FAILED
+    assert (failed.error_code, failed.error) == (
+        "package_not_found",
+        "Package 'ghost-package' does not exist.",
+    )
 
 
 def install_target(uv_provider):
@@ -430,7 +448,7 @@ async def test_a_venv_fails_when_the_library_has_no_built_version_and_none_comin
 
     failed = uow.venv_repo.rows[stored.id]
     assert failed.status is VenvStatus.FAILED
-    assert "acme-core" in failed.error
+    assert (failed.error_code, failed.error) == ("custom_library_not_published", None)
 
 
 async def test_a_venv_fails_when_it_names_a_library_nobody_stored(
@@ -442,7 +460,7 @@ async def test_a_venv_fails_when_it_names_a_library_nobody_stored(
 
     failed = uow.venv_repo.rows[stored.id]
     assert failed.status is VenvStatus.FAILED
-    assert "never-uploaded" in failed.error
+    assert (failed.error_code, failed.error) == ("custom_library_name_not_found", None)
 
 
 async def test_a_venv_refused_before_the_build_is_never_marked_processing(

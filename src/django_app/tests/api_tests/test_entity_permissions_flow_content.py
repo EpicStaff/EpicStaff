@@ -40,6 +40,7 @@ from tests.entity_permission_fixtures import (
     give_rule,
     make_role,
 )
+from tests.error_envelope import error_context, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, UPDATE, DELETE, USE = Permission.READ, Permission.UPDATE, Permission.DELETE, Permission.USE
@@ -159,7 +160,7 @@ def test_creating_a_node_in_a_view_only_flow_is_403(support_client, flows, route
     allowed = support_client.post(f"/api/{route}/", body, format="json")
 
     assert refused.status_code == 403, refused.content
-    assert refused.json()["denied_entities"] == denied_update_of(flows.order_status)
+    assert error_context(refused.json())["denied_entities"] == denied_update_of(flows.order_status)
     assert not stored.exists()
     assert allowed.status_code == 201, allowed.content
     assert stored_in_editable.count() == 1
@@ -207,7 +208,7 @@ def test_a_patch_naming_another_flow_is_refused_and_the_node_stays(
         for target in (other_editable.id, flows.payroll.id, MISSING_ID)
     ]
 
-    assert {(answer.status_code, answer.json()["message"]) for answer in answers} == {
+    assert {(answer.status_code, error_text(answer.json())) for answer in answers} == {
         (400, "graph: graph cannot be changed")
     }
     node.refresh_from_db()
@@ -227,7 +228,7 @@ def test_run_needs_run_on_that_flow_not_on_the_type(support_user, flows):
     with pytest.raises(GraphNotFoundError):
         get_runnable_graph(support_user, graph_id=flows.payroll.id, api_key_org_id=None)
 
-    assert refusal.value.extra_response_data["denied_entities"] == [
+    assert refusal.value.context["denied_entities"] == [
         {"entity_type": "flow", "id": flows.order_status.id, "name": "Order status", "action": "use"}
     ]
 
@@ -284,11 +285,11 @@ def test_session_bulk_delete_needs_delete_not_edit_on_the_flow(
     )
 
     assert refused.status_code == 403, refused.content
-    assert {entity["name"] for entity in refused.json()["denied_entities"]} == {
+    assert {entity["name"] for entity in error_context(refused.json())["denied_entities"]} == {
         "Refund bot",
         "Order status",
     }
-    assert {entity["action"] for entity in refused.json()["denied_entities"]} == {"delete"}
+    assert {entity["action"] for entity in error_context(refused.json())["denied_entities"]} == {"delete"}
     assert deleted.status_code == 200, deleted.content
     assert deleted.json()["deleted"] == 1
     assert set(Session.objects.values_list("id", flat=True)) == {editable_run.id, view_only_run.id}
@@ -304,7 +305,7 @@ def test_session_delete_needs_delete_not_edit_on_the_flow(
     deleted = support_client.delete(f"/api/sessions/{run_of_a_deletable_flow.id}/")
 
     assert refused.status_code == 403, refused.content
-    assert refused.json()["denied_entities"] == [
+    assert error_context(refused.json())["denied_entities"] == [
         {"entity_type": "flow", "id": flows.refund_bot.id, "name": "Refund bot", "action": "delete"}
     ]
     assert deleted.status_code == 204, deleted.content
@@ -320,7 +321,7 @@ def test_run_python_code_of_a_view_only_flow_is_403(support_client, flows):
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == denied_update_of(flows.order_status)
+    assert error_context(response.json())["denied_entities"] == denied_update_of(flows.order_status)
 
 
 # ---- flow assistant ----
@@ -356,15 +357,19 @@ def test_version_restore_needs_edit_on_the_flow(support_client, flows):
             format="json",
         )
 
-    view_only = GraphVersion.objects.create(graph=flows.order_status, name="v1", snapshot={})
-    hidden = GraphVersion.objects.create(graph=flows.payroll, name="v1", snapshot={})
+    view_only = GraphVersion.objects.create(
+        graph=flows.order_status, org=flows.order_status.org, name="v1", snapshot={}
+    )
+    hidden = GraphVersion.objects.create(
+        graph=flows.payroll, org=flows.payroll.org, name="v1", snapshot={}
+    )
 
     refused = restore(view_only.id, flows.order_status)
     hidden_response = restore(hidden.id, flows.payroll)
     missing_response = restore(MISSING_ID, flows.payroll)
 
     assert refused.status_code == 403, refused.content
-    assert refused.json()["denied_entities"] == denied_update_of(flows.order_status)
+    assert error_context(refused.json())["denied_entities"] == denied_update_of(flows.order_status)
     assert hidden_response.status_code == 404, hidden_response.content
     assert hidden_response.json() == missing_response.json()
 
@@ -382,7 +387,9 @@ def test_deleting_a_version_needs_edit_on_its_flow(support_client, flows, route)
         )
 
     versions = {
-        name: GraphVersion.objects.create(graph=getattr(flows, name), name="v1", snapshot={})
+        name: GraphVersion.objects.create(
+            graph=getattr(flows, name), org=getattr(flows, name).org, name="v1", snapshot={}
+        )
         for name in ("refund_bot", "order_status", "payroll")
     }
 
@@ -391,7 +398,7 @@ def test_deleting_a_version_needs_edit_on_its_flow(support_client, flows, route)
     with_edit = delete(versions["refund_bot"].id)
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == denied_update_of(flows.order_status)
+    assert error_context(view_only.json())["denied_entities"] == denied_update_of(flows.order_status)
     assert without_id(hidden, versions["payroll"].id) == without_id(missing, MISSING_ID)
     assert hidden.status_code == (404 if route == "destroy" else 207), hidden.content
     assert with_edit.status_code in (200, 204), with_edit.content

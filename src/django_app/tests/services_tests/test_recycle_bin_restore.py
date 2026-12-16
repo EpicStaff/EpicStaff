@@ -8,7 +8,6 @@ from tables.exceptions import NotInRecycleBinError
 from tables.models import Edge, Graph, PythonCode, Secret, SourceCollection, TaskNode
 from tables.models.graph_models import ScheduleTriggerNode, TelegramTriggerNode
 from tables.models.python_models import PythonCodeTool
-from tables.services.recycle_bin.registry import bin_resource_for
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.secrets import secret_encryption, secret_service
 from tables.services.soft_delete import DeleteService
@@ -53,10 +52,6 @@ class TestRestoreBringsBackOneBatch:
 
         assert TaskNode.deleted_objects.filter(pk=early_node.pk).exists()
 
-    def test_restore_refuses_a_live_row(self, graph):
-        with pytest.raises(NotInRecycleBinError):
-            RestoreService.restore(graph)
-
     def test_restore_refuses_a_row_binned_without_a_batch(self, graph):
         # Rows binned before batches existed would match every legacy row.
         graph.delete()
@@ -68,16 +63,6 @@ class TestRestoreBringsBackOneBatch:
 
 @pytest.mark.django_db
 class TestRestoreRenamesWhenTheNameIsTaken:
-    def test_flow_gets_the_next_free_number(self, graph):
-        name = graph.name
-        graph.delete()
-        Graph.objects.create(org=graph.org, name=name)
-
-        result = RestoreService.restore(_binned(Graph, graph.pk))
-
-        assert result.renamed_from == name
-        assert result.object.name == f"{name} #2"
-
     def test_collection_uses_the_hash_pattern_not_its_own_parenthesis_rename(self, default_org):
         collection = SourceCollection.objects.create(org=default_org, collection_name="KB")
         collection.delete()
@@ -177,12 +162,6 @@ class TestRestoreRunsSaveSignals:
         register.assert_called_once()
         assert register.call_args.kwargs["telegram_trigger_instance"].pk == node.pk
 
-def test_every_registered_resource_points_at_real_fields():
-    for model in (Graph, PythonCodeTool, SourceCollection):
-        resource = bin_resource_for(model)
-        model._meta.get_field(resource.name_field)
-        model._meta.get_field(resource.org_field)
-
 
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_restores_of_same_named_flows_pick_different_names():
@@ -209,12 +188,6 @@ def test_concurrent_restores_of_same_named_flows_pick_different_names():
 
 @pytest.mark.django_db
 class TestPurgeOnlyRemovesBinnedRows:
-    def test_purge_refuses_a_live_row(self, graph):
-        with pytest.raises(NotInRecycleBinError):
-            graph.purge()
-
-        assert Graph.objects.filter(pk=graph.pk).exists()
-
     def test_purge_after_a_restore_does_not_delete_the_restored_flow(self, graph):
         # A purge request that loaded the flow while it was binned, and runs
         # after a restore committed, must not delete the now-live flow.

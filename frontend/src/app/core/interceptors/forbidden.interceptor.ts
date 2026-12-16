@@ -1,6 +1,6 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { formatDeniedEntitiesMessage } from '@shared/utils';
+import { extractErrorCode, formatDeniedEntitiesMessage } from '@shared/utils';
 import { catchError, concatWith, throwError } from 'rxjs';
 
 import { CurrentUserRefreshService } from '../../services/auth/current-user-refresh.service';
@@ -32,8 +32,8 @@ export const forbiddenInterceptor: HttpInterceptorFn = (req, next) => {
             if (!wasHandledByForbiddenInterceptor(err, req.context)) {
                 return throwError(() => err);
             }
-            if (ROLE_UNCHANGED_FORBIDDEN_CODES.has(err.error?.code)) {
-                toast.error(formatDeniedEntitiesMessage(err.error));
+            if (ROLE_UNCHANGED_FORBIDDEN_CODES.has(extractErrorCode(err) ?? '')) {
+                toast.error(formatDeniedEntitiesMessage(err));
                 return throwError(() => err);
             }
             return currentUserRefresh.handleForbidden(req, err).pipe(concatWith(throwError(() => err)));

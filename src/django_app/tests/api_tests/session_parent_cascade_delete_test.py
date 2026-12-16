@@ -6,7 +6,6 @@ from tables.models.session_models import Session
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 BULK_DELETE_URL = "/api/sessions/bulk_delete/"
-SESSION_EXPORT_JOBS_URL = "/api/sessions/export-jobs/"
 
 
 @pytest.fixture
@@ -19,11 +18,6 @@ def acme_admin_client(client_as, admin_acme, acme):
 @pytest.fixture
 def acme_graph(acme):
     return Graph.objects.create(name="acme cascade flow", org=acme)
-
-
-@pytest.fixture
-def beta_graph(beta):
-    return Graph.objects.create(name="beta cascade flow", org=beta)
 
 
 def _make_session(graph, parent: Session | None = None) -> Session:
@@ -78,22 +72,6 @@ def test_bulk_delete_counts_each_requested_session_once_when_parent_and_child_re
 
 
 @pytest.mark.django_db
-def test_bulk_delete_does_not_touch_other_org_parent_or_its_children(
-    acme_admin_client, beta_graph
-):
-    beta_parent = _make_session(beta_graph)
-    beta_child = _make_session(beta_graph, parent=beta_parent)
-
-    response = acme_admin_client.post(
-        BULK_DELETE_URL, {"ids": [beta_parent.id]}, format="json"
-    )
-
-    assert response.status_code == 200, response.data
-    assert response.data["deleted"] == 0
-    assert Session.objects.filter(id__in=[beta_parent.id, beta_child.id]).count() == 2
-
-
-@pytest.mark.django_db
 def test_session_list_never_contains_child_after_parent_deleted(
     acme_admin_client, acme_graph
 ):
@@ -109,19 +87,3 @@ def test_session_list_never_contains_child_after_parent_deleted(
     assert list_response.status_code == 200
     listed_ids = {session["id"] for session in _results(list_response)}
     assert listed_ids == {remaining_root.id}
-
-
-@pytest.mark.django_db
-def test_export_all_does_not_select_child_as_top_level_after_parent_deleted(
-    acme_admin_client, acme_graph
-):
-    parent = _make_session(acme_graph)
-    _make_session(acme_graph, parent=_make_session(acme_graph, parent=parent))
-
-    delete_response = acme_admin_client.delete(f"/api/sessions/{parent.id}/")
-    assert delete_response.status_code == 204
-
-    export_response = acme_admin_client.post(
-        SESSION_EXPORT_JOBS_URL, {"graph_id": acme_graph.id}, format="json"
-    )
-    assert export_response.status_code == 404

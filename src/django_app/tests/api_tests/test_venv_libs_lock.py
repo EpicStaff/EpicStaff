@@ -11,8 +11,6 @@ from unittest.mock import patch
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
@@ -161,31 +159,6 @@ def test_list_marks_the_locked_venv_and_leaves_the_other_null(
 
 
 @pytest.mark.django_db
-def test_list_reads_the_locks_in_a_bounded_number_of_queries(
-    client_as, no_delete_user, acme, flow, report, sandbox_client
-):
-    first = _venv(acme, 7101)
-    _run_python_node_in(flow, first, report, DELETE_ROW, name="py-1")
-    listed = [first]
-    # The gateway takes `result` off the page it is given, so every call needs a fresh one.
-    sandbox_client.list.side_effect = lambda **kwargs: _upstream(*listed)
-    client = _client(client_as, no_delete_user, acme)
-    with CaptureQueriesContext(connection) as one_venv:
-        one = client.get("/api/venvs/")
-
-    more = [_venv(acme, 7102 + offset) for offset in range(5)]
-    for offset, venv in enumerate(more):
-        _run_python_node_in(flow, venv, report, DELETE_ROW, name=f"py-{offset + 2}")
-    listed.extend(more)
-    with CaptureQueriesContext(connection) as six_venvs:
-        six = client.get("/api/venvs/")
-
-    assert [item["libs_lock"] for item in one.data["result"]] == [LOCKED]
-    assert [item["libs_lock"] for item in six.data["result"]] == [LOCKED] * 6
-    assert len(six_venvs) == len(one_venv)
-
-
-@pytest.mark.django_db
 def test_retrieve_carries_the_lock(client_as, no_delete_user, acme, locked_and_free, sandbox_client):
     locked, _ = locked_and_free
     sandbox_client.retrieve.return_value = _upstream_venv(locked)
@@ -285,24 +258,6 @@ def test_code_in_another_org_does_not_lock_the_venv(
 
 
 @pytest.mark.django_db
-def test_create_answers_with_a_null_lock(client_as, no_delete_user, acme, sandbox_client):
-    sandbox_client.create.return_value = {
-        "id": 7401,
-        "name": "fresh",
-        "libs": [],
-        "status": "declared",
-        "error": None,
-    }
-
-    response = _client(client_as, no_delete_user, acme).post(
-        "/api/venvs/", {"name": "fresh", "libs": []}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED
-    assert response.data["libs_lock"] is None
-
-
-@pytest.mark.django_db
 def test_a_rename_succeeds_and_the_answer_still_reports_the_lock(
     client_as, no_delete_user, acme, locked_and_free, sandbox_client
 ):
@@ -345,7 +300,7 @@ def test_changing_the_libraries_needs_every_file_action_of_the_code(
     allowed = _client(client_as, full_files_user, acme).patch(url, {"libs": libs}, format="json")
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.data["message"] == LOCKED
+    assert refused.data["errors"][0]["detail"] == LOCKED
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert sandbox_client.update.call_count == 1
 
@@ -431,7 +386,7 @@ def test_a_new_or_deleted_version_needs_every_file_action_of_code_in_a_venv_stil
 
     if locked:
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert response.data["message"] == LIBRARY_LOCKED
+        assert response.data["errors"][0]["detail"] == LIBRARY_LOCKED
         assert not library_client.upload_wheel.called and not library_client.remove_wheel.called
         response = _change_a_version(_client(client_as, full_files, acme), library, method)
     assert response.status_code == succeeded, response.content

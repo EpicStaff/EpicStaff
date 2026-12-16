@@ -1,6 +1,8 @@
 import { Dialog } from '@angular/cdk/dialog';
-import { Component, signal } from '@angular/core';
+import { OverlayContainer } from '@angular/cdk/overlay';
+import { Component, DebugElement, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { AuthorshipDetailsDialogService, ModelConfigDialogComponent } from '@shared/components';
@@ -9,6 +11,7 @@ import {
     ElevenLabsRealtimeConfig,
     EmbeddingConfig,
     GeminiRealtimeConfig,
+    GetDefaultModelsResponse,
     GetLlmConfigRequest,
     LlmLibraryModel,
     LlmLibraryProviderGroup,
@@ -20,6 +23,7 @@ import {
 } from '@shared/models';
 import {
     BulkDeleteService,
+    DefaultModelsStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     LLMLibraryService,
@@ -28,13 +32,12 @@ import {
 import { EMPTY, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { DefaultLlmsSectionComponent } from '../../components/default-llms-section/default-llms-section.component';
 import { LlmLibraryCardComponent } from '../../components/llm-library-card/llm-library-card.component';
 import { RealtimeConfigDialogComponent } from '../../components/realtime-config-dialog/realtime-config-dialog.component';
 import { SystemOneConfigDialogComponent } from '../../components/system-one-config-dialog/system-one-config-dialog.component';
-import { GetDefaultModelsResponse } from '../../models/default-models.model';
-import { DefaultModelsStorageService } from '../../services/default-models-storage.service';
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';
@@ -56,12 +59,14 @@ const LLM_CONFIG: GetLlmConfigRequest = {
     connection: {},
     needs_review: false,
     review_reasons: [],
+    model_allowed: true,
     timeout: null,
     is_visible: true,
     input_cost_per_token: null,
     output_cost_per_token: null,
     tags: [],
     created_at: '2026-03-12T13:28:23Z',
+    needs_prompt_cache_markers: false,
     created_by: OWNER,
     last_edited_by: null,
     last_edited_at: null,
@@ -77,6 +82,7 @@ const EMBEDDING_CONFIG: EmbeddingConfig = {
     connection: {},
     needs_review: false,
     review_reasons: [],
+    model_allowed: true,
     api_key_secret_id: null,
     is_visible: true,
     extra_headers: {},
@@ -183,12 +189,9 @@ function providerGroup(
 const NO_DEFAULTS: GetDefaultModelsResponse = {
     id: 1,
     agent_llm_config: null,
-    agent_fcm_llm_config: null,
-    voice_llm_config: null,
-    transcription_llm_config: null,
-    project_manager_llm_config: null,
-    memory_embedding_config: null,
-    memory_llm_config: null,
+    flow_assistant_llm_config: null,
+    cdt_llm_config: null,
+    embedding_config: null,
 };
 
 /** The Default Models body loads and saves on its own; the page only places it. */
@@ -206,7 +209,7 @@ beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
 function realtimeStorageStub(configs: VoiceConfig[] = []): object {
-    return { configs: signal(configs), getAllConfigs: () => of(configs) };
+    return { configs: signal(configs), getAllConfigs: vi.fn(() => of(configs)) };
 }
 
 function render(
@@ -216,11 +219,15 @@ function render(
         queryParams = {},
         voiceConfigs = [],
         systemOneConfigs = [TYPESAFE_CONFIG],
+        defaults = NO_DEFAULTS,
+        isRealtimeEnabled = true,
     }: {
         grantedActions?: ActionCode[];
         queryParams?: Record<string, string>;
         voiceConfigs?: VoiceConfig[];
         systemOneConfigs?: SystemOneConfig[];
+        defaults?: GetDefaultModelsResponse;
+        isRealtimeEnabled?: boolean;
     } = {}
 ): {
     fixture: ComponentFixture<AiModelsPageComponent>;
@@ -240,8 +247,6 @@ function render(
         ),
         loadLlmData: () => of(undefined),
         loadEmbeddingData: () => of(undefined),
-        loadRealtimeData: () => of(undefined),
-        loadTranscriptionData: () => of(undefined),
     };
     TestBed.configureTestingModule({
         providers: [
@@ -269,12 +274,13 @@ function render(
             {
                 provide: DefaultModelsStorageService,
                 useValue: {
-                    defaultModels: signal(NO_DEFAULTS),
-                    loadDefaultModels: () => of(NO_DEFAULTS),
-                    markDefaultModelsOutdated: vi.fn(),
+                    defaultModels: signal(defaults),
+                    loadDefaultModels: () => of(defaults),
+                    reloadDefaultModels: () => of(defaults),
                 },
             },
             { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
+            { provide: ConfigService, useValue: { isRealtimeEnabled } },
             { provide: Dialog, useValue: { open: openDialog } },
             {
                 provide: PermissionsService,
@@ -318,6 +324,25 @@ function tick(fixture: ComponentFixture<AiModelsPageComponent>, model: LlmLibrar
 }
 
 describe('AiModelsPageComponent', () => {
+    it('marks the embedding config the Embedding Model role uses as Default, and not the LLM config sharing its id', () => {
+        const llmModel = libraryModel(ModelTypes.LLM, SHARED_ID);
+        const embeddingModel = libraryModel(ModelTypes.EMBEDDING, SHARED_ID);
+        const { fixture } = render([llmModel, embeddingModel], {
+            defaults: { ...NO_DEFAULTS, embedding_config: SHARED_ID },
+        });
+        const defaultBadge = (model: LlmLibraryModel): DebugElement | null =>
+            fixture.debugElement
+                .queryAll(By.directive(LlmLibraryCardComponent))
+                .find((card) => (card.componentInstance as LlmLibraryCardComponent).model() === model)!
+                .query(By.css('.llm-card__badge--default'));
+
+        const marked = defaultBadge(embeddingModel)!;
+
+        expect((marked.nativeElement as HTMLElement).textContent!.trim()).toBe('Default');
+        expect(marked.injector.get(MatTooltip).message).toBe('Embedding Model');
+        expect(defaultBadge(llmModel)).toBeNull();
+    });
+
     it('bulk-deletes only the ticked cards the Capabilities filter still shows, telling the embedding from the LLM sharing its id', () => {
         const llmModel = libraryModel(ModelTypes.LLM, SHARED_ID);
         const embeddingModel = libraryModel(ModelTypes.EMBEDDING, SHARED_ID);
@@ -467,4 +492,49 @@ describe('AiModelsPageComponent', () => {
 
         expect(systemOneStorage.getAllConfigs).toHaveBeenCalledExactlyOnceWith(true);
     });
+
+    it.each([
+        { voice: true, shown: true },
+        { voice: false, shown: false },
+    ])(
+        'shows the Voice section, filter and Create model kind, and loads voice configs, only while voice is on (voice on: $voice)',
+        ({ voice, shown }) => {
+            const { fixture } = render([libraryModel(ModelTypes.LLM, SHARED_ID)], {
+                voiceConfigs: VOICE_CONFIGS,
+                isRealtimeEnabled: voice,
+                grantedActions: [ActionCode.Create],
+            });
+            const page = fixture.nativeElement as HTMLElement;
+            const text = (element: Element): string => element.textContent!.replace(/\s+/g, ' ').trim();
+            const voiceStorages = [
+                OpenAIRealtimeConfigStorageService,
+                ElevenLabsRealtimeConfigStorageService,
+                GeminiRealtimeConfigStorageService,
+            ].map((storage) => TestBed.inject<unknown>(storage) as { getAllConfigs: ReturnType<typeof vi.fn> });
+
+            const sectionHeadings = Array.from(page.querySelectorAll('h1, h2, h3, h4, h5, h6')).map(text);
+            click(
+                fixture,
+                Array.from(page.querySelectorAll('button')).find((button) => text(button) === 'All capabilities')!
+            );
+            const filterOptions = Array.from(
+                TestBed.inject(OverlayContainer).getContainerElement().querySelectorAll('button')
+            ).map(text);
+            click(fixture, page.querySelector<HTMLButtonElement>('.add-button')!);
+            const createKinds = Array.from(
+                TestBed.inject(OverlayContainer)
+                    .getContainerElement()
+                    .querySelectorAll('[data-test^="ai-models-create-menu-item-"]'),
+                (item) => item.getAttribute('data-test')!.replace('ai-models-create-menu-item-', '')
+            );
+
+            expect(sectionHeadings.some((heading) => heading.startsWith('Voice'))).toBe(shown);
+            expect(createKinds).toContain('llm');
+            expect(createKinds.includes('voice')).toBe(shown);
+            expect(filterOptions).toContain('LLM');
+            expect(filterOptions.includes('Voice')).toBe(shown);
+            expect(voiceStorages.every((storage) => storage.getAllConfigs.mock.calls.length > 0)).toBe(shown);
+            expect(voiceStorages.some((storage) => storage.getAllConfigs.mock.calls.length > 0)).toBe(shown);
+        }
+    );
 });

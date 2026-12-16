@@ -1,0 +1,8 @@
+// A warning the reader should see before they act, in a box: a beta version under review, a deprecated version.
+@mixin plugin-warning-box {
+    margin: 0;
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--transparent-orange-8);
+    color: var(--color-warning);
+}

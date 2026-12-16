@@ -56,6 +56,7 @@ from tests.entity_permission_fixtures import (
     store,
     without_digits,
 )
+from tests.error_envelope import error_codes, error_context, error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.transfer_job_helpers import run_job
@@ -172,7 +173,7 @@ def test_export_job_with_a_view_only_flow_is_refused(support_client, items, endp
 
     assert response.status_code == 403, response.content
     kind_code = EXPORT_ENDPOINTS[endpoint][2]
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": kind_code, "id": item.pk, "name": f"{kind_code} A", "action": "export"}
     ]
     assert not TransferJob.objects.exists()
@@ -271,7 +272,7 @@ def test_download_is_refused_after_export_was_removed(support_client, support_ro
     hidden = support_client.get(f"/api/transfer-jobs/{finished.job.id}/download/")
 
     assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == [
+    assert error_context(view_only.json())["denied_entities"] == [
         {"entity_type": "flow", "id": flow.pk, "name": "flow B", "action": "export"}
     ]
     assert hidden.status_code == 403, hidden.content
@@ -306,7 +307,7 @@ def test_import_replace_needs_edit_on_the_replaced_flow(support_client, support_
     replaced = _import_replacing(support_client, flows.B)
 
     assert refused.status_code == 403, refused.content
-    assert refused.json()["denied_entities"] == [
+    assert error_context(refused.json())["denied_entities"] == [
         {"entity_type": "flow", "id": view_only.pk, "name": "flow D", "action": "update"}
     ]
     # A hidden flow is never written over: the file lands as a new flow, as one whose
@@ -414,11 +415,11 @@ def test_copy_is_refused_naming_an_agent_the_copier_cannot_access(
     referenced_noun = {"AgentDefinition": "agent", "PythonCodeTool": "python tool"}.get(
         type(referenced).__name__, "secret"
     )
-    assert body["message"] == (
+    assert error_text(body) == (
         f'Can\'t copy: this {noun} uses the {referenced_noun} "{referenced.name}", '
         "which you can't access."
     )
-    assert {(entry["id"], entry["name"]) for entry in body["denied_entities"]} == {
+    assert {(entry["id"], entry["name"]) for entry in error_context(body)["denied_entities"]} == {
         (None, referenced.name)
     }
     assert model.objects.count() == before
@@ -491,7 +492,7 @@ def test_restore_needs_use_on_each_secret_the_version_newly_declares(
     if status == 403:
         # Out of sight, it is named without its id, as the flow's reference to it shows it.
         refused = ("use",) if rule & READ else ("read", "use")
-        assert response.json()["denied_entities"] == [
+        assert error_context(response.json())["denied_entities"] == [
             {
                 "entity_type": "secret",
                 "id": secret.pk if rule & READ else None,
@@ -534,7 +535,7 @@ def test_restore_needs_use_on_a_secret_another_node_holds(
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "secret", "id": secret.pk, "name": "Payroll key", "action": "use"}
     ]
     assert not PythonNode.objects.get(node_name="reader").python_code.secrets.exists()
@@ -576,7 +577,7 @@ def test_restore_needs_use_on_a_bot_token_the_flow_does_not_hold(
     assert response.status_code == status, response.content
     held = TelegramTriggerNode.objects.filter(graph=flow, telegram_bot_api_key_secret=token)
     if status == 403:
-        assert response.json()["denied_entities"] == [
+        assert error_context(response.json())["denied_entities"] == [
             {"entity_type": "secret", "id": token.pk, "name": "Bot key", "action": "use"}
         ]
         assert not held.exists()
@@ -605,7 +606,7 @@ def test_restore_without_run_on_the_flow_is_refused_before_its_bot_token(
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["code"] == "flow_with_trigger_nodes_requires_use_permission"
+    assert error_codes(response.json())[0] == "flow_with_trigger_nodes_requires_use_permission"
     assert not TelegramTriggerNode.objects.filter(graph=flow).exists()
 
 
@@ -661,10 +662,10 @@ def test_flow_copy_is_refused_for_each_reference_it_would_carry(
     response = support_client.post(f"/api/graphs/{flow.pk}/copy/", {}, format="json")
 
     assert response.status_code == 403, response.content
-    assert response.json()["message"] == (
+    assert error_text(response.json()) == (
         f'Can\'t copy: this flow uses the {noun} "{name}", which you can\'t access.'
     )
-    assert {(entry["id"], entry["name"]) for entry in response.json()["denied_entities"]} == {
+    assert {(entry["id"], entry["name"]) for entry in error_context(response.json())["denied_entities"]} == {
         (None, name)
     }
     assert Graph.objects.count() == flows_before
@@ -679,7 +680,7 @@ def test_flow_copy_names_a_declared_secret_in_view_without_use(
     response = support_client.post(f"/api/graphs/{flow.pk}/copy/", {}, format="json")
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "secret", "id": secret.pk, "name": "Payroll key", "action": "use"}
     ]
 
@@ -697,10 +698,10 @@ def test_python_tool_copy_names_a_declared_secret_without_use(
     response = support_client.post(f"/api/python-code-tool/{tool.pk}/copy/", {}, format="json")
 
     assert response.status_code == 403, response.content
-    assert response.json()["message"] == (
+    assert error_text(response.json()) == (
         'Can\'t copy: this python tool uses the secret "Payroll key", which you can\'t access.'
     )
-    assert {(entry["id"], entry["action"]) for entry in response.json()["denied_entities"]} == (
+    assert {(entry["id"], entry["action"]) for entry in error_context(response.json())["denied_entities"]} == (
         {(secret.pk, "use")} if rule else {(None, "read"), (None, "use")}
     )
     assert PythonCodeTool.objects.count() == tools_before
@@ -772,7 +773,7 @@ def test_exporting_all_sessions_takes_only_flows_the_caller_may_export(support_c
     assert every_session.status_code == 202, every_session.content
     assert TransferJob.objects.get().request["ids"] == [sessions["B"].pk]
     assert of_a_view_only_flow.status_code == 403, of_a_view_only_flow.content
-    assert of_a_view_only_flow.json()["denied_entities"] == [
+    assert error_context(of_a_view_only_flow.json())["denied_entities"] == [
         {"entity_type": "flow", "id": flows.A.pk, "name": "flow A", "action": "export"}
     ]
     assert of_a_hidden_flow.status_code == 404, of_a_hidden_flow.content

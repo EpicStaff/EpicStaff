@@ -20,32 +20,29 @@ def _export_and_import(export_service, import_service, source: Graph) -> Graph:
 
 
 @pytest.mark.django_db
-def test_import_drops_unsafe_colour_and_keeps_the_note(
-    export_service, import_service, default_org
+@pytest.mark.parametrize(
+    ("stored_metadata", "imported_metadata"),
+    [
+        (
+            {
+                "position": {"x": 10, "y": 20},
+                "backgroundColor": "url(https://attacker.example/pixel.png)",
+            },
+            {"position": {"x": 10, "y": 20}},
+        ),
+        ({"backgroundColor": "#2ABA6B"}, {"backgroundColor": "#2ABA6B"}),
+    ],
+    ids=["unsafe-colour-dropped", "valid-colour-kept"],
+)
+def test_import_keeps_the_note_and_only_a_valid_colour(
+    export_service, import_service, default_org, stored_metadata, imported_metadata
 ):
     source = Graph.objects.create(name="flow", org=default_org)
     # Written through the ORM: a file can carry any value, the API never would.
-    GraphNote.objects.create(
-        graph=source,
-        content="legacy",
-        metadata={
-            "position": {"x": 10, "y": 20},
-            "backgroundColor": "url(https://attacker.example/pixel.png)",
-        },
-    )
+    GraphNote.objects.create(graph=source, content="legacy", metadata=stored_metadata)
 
     imported = _export_and_import(export_service, import_service, source)
 
     [note] = GraphNote.objects.filter(graph=imported)
     assert note.content == "legacy"
-    assert note.metadata == {"position": {"x": 10, "y": 20}}
-
-
-@pytest.mark.django_db
-def test_import_keeps_a_valid_colour(export_service, import_service, default_org):
-    source = Graph.objects.create(name="flow", org=default_org)
-    GraphNote.objects.create(graph=source, content="n", metadata={"backgroundColor": "#2ABA6B"})
-
-    imported = _export_and_import(export_service, import_service, source)
-
-    assert GraphNote.objects.get(graph=imported).metadata == {"backgroundColor": "#2ABA6B"}
+    assert note.metadata == imported_metadata

@@ -48,10 +48,6 @@ def test_every_operation_has_exactly_one_tag(schema: dict) -> None:
     assert not untagged, f"operations without exactly one tag: {untagged}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Product defect: POST /api/internal/user-actions/ is in the catch-all 'Other' group of the API docs",
-)
 def test_no_operation_is_in_the_catch_all_group(schema: dict) -> None:
     ungrouped = [
         f"{method.upper()} {path}"

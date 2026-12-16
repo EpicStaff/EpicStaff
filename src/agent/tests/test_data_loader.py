@@ -165,18 +165,12 @@ async def test_data_loader_redacts_python_code_tool_secrets():
 @pytest.mark.asyncio
 async def test_data_loader_redacts_agent_llm_secrets():
     """An agent's resolved LLM config carries a plaintext provider api_key and any
-    auth extra_headers; a blanket passthrough of `llm`/`fcm_llm` would leak both —
-    on either field, since `fcm_llm` is the same `LLMData` shape as `llm`."""
+    auth extra_headers; a blanket passthrough of `llm` would leak both."""
     api_key_marker = "SENSITIVE_OPENAI_API_KEY_11223"
     header_marker = "SENSITIVE_BEARER_TOKEN_44556"
-    fcm_api_key_marker = "SENSITIVE_FCM_API_KEY_77889"
     blob = copy.deepcopy(EXAMPLE_BLOB)
     blob["agents"][0]["llm"]["config"]["api_key"] = api_key_marker
     blob["agents"][0]["llm"]["config"]["extra_headers"] = {"Authorization": header_marker}
-    blob["agents"][0]["fcm_llm"] = {
-        "provider": "openai",
-        "config": {"model": "gpt-4o-mini", "api_key": fcm_api_key_marker},
-    }
 
     request = AgentRequest(correlation_id="test-corr-123", **blob)
     envelope = StreamEnvelope(
@@ -197,9 +191,7 @@ async def test_data_loader_redacts_agent_llm_secrets():
     request_line = log_line_starting_with(logs, "AgentRequest correlation_id=")
     assert api_key_marker not in request_line
     assert header_marker not in request_line
-    assert fcm_api_key_marker not in request_line
     assert "gpt-4o" in request_line
-    assert "gpt-4o-mini" in request_line
     assert loaded_request.agents[0].llm.config.api_key == api_key_marker
 
 
@@ -284,15 +276,10 @@ async def test_validation_failure_raises_unchanged_data_load_error_text():
 
 
 @pytest.mark.asyncio
-async def test_validation_failure_publishes_unchanged_error_payload_to_crew():
-    """The ``agent.error`` payload crew reads is the raw ``DataLoadError`` text,
-    unaffected by the redacted log line."""
+async def test_validation_failure_publishes_the_generic_fact_to_crew():
+    """The ``DataLoadError`` text can quote the rejected request: crew gets a fixed fact."""
     rejected_marker = "SENSITIVE_RUN_TYPE_MARKER_16180"
     blob = _wire_blob(run_type=rejected_marker)
-
-    with pytest.raises(DataLoadError) as raised:
-        await _loader_returning(json.dumps(blob)).load(_ENVELOPE)
-    expected_error_text = str(raised.value)
 
     publish_calls: list[dict] = []
 
@@ -318,8 +305,8 @@ async def test_validation_failure_publishes_unchanged_error_payload_to_crew():
     assert len(publish_calls) == 1
     assert publish_calls[0]["fields"]["type"] == "agent.error"
     published = json.loads(publish_calls[0]["fields"]["payload"])
-    assert published["error"] == expected_error_text
-    assert rejected_marker in published["error"]
+    assert published["error"] == {"code": "agent_failed", "detail": "The agent failed.", "attr": None, "context": None}
+    assert rejected_marker not in publish_calls[0]["fields"]["payload"]
 
 
 @pytest.mark.asyncio

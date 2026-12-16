@@ -18,6 +18,7 @@ from rbac.models.enums import Permission
 from tables.models import Graph, McpTool, PythonCode, PythonCodeTool, Secret
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tests.entity_permission_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes, error_context
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
@@ -150,9 +151,9 @@ def test_duplicate_copies_rules_on_items_the_copier_cannot_see_or_is_refused_by_
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
     body = refused.json()
-    assert body["code"] == "permission_escalation_denied"
-    assert body["denied_entities"] == []
-    assert body["hidden_denied_count"] == 1
+    assert error_codes(body)[0] == "permission_escalation_denied"
+    assert error_context(body)["denied_entities"] == []
+    assert error_context(body)["hidden_denied_count"] == 1
     assert "Payroll" not in refused.content.decode()
     assert not Role.objects.filter(name="Viewing copy").exists()
 
@@ -169,7 +170,7 @@ def test_refused_duplicate_leaves_nothing_behind(limited_admin_client, acme):
     response = limited_admin_client.post(duplicate_url(deleting), {"name": "Deleting copy"}, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["code"] == "permission_escalation_denied"
+    assert error_codes(response.json())[0] == "permission_escalation_denied"
     assert Role.objects.count() == roles_before
     assert RoleFlowEntityPermission.objects.count() == rules_before
     assert RolePermission.objects.count() == rows_before
@@ -324,7 +325,7 @@ def test_duplicate_to_another_org_is_held_to_the_copiers_access_there(
     assert response.status_code == expected_status, response.content
     copies = Role.objects.filter(org=beta, name="Flow editor")
     if expected_status == status.HTTP_403_FORBIDDEN:
-        assert response.json()["code"] == "permission_escalation_denied"
+        assert error_codes(response.json())[0] == "permission_escalation_denied"
         assert not copies.exists()
     else:
         assert flow_rules(copies.get()) == {}
@@ -335,7 +336,7 @@ def test_duplicate_into_an_org_the_caller_is_not_a_member_of_is_refused(admin_cl
     response = admin_client.post(duplicate_url(support), {"name": "Support", "org_id": beta.id}, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["code"] == "org_membership_required"
+    assert error_codes(response.json())[0] == "org_membership_required"
     assert not Role.objects.filter(org=beta, name="Support").exists()
 
 
@@ -351,7 +352,7 @@ def test_duplicate_needs_roles_create_in_the_target_org(client_as, django_user_m
     response = copier.post(duplicate_url(support), {"name": "Support", "org_id": beta.id}, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["code"] == "permission_denied"
+    assert error_codes(response.json())[0] == "permission_denied"
     assert not Role.objects.filter(org=beta, name="Support").exists()
 
 
@@ -365,7 +366,7 @@ def test_duplicate_of_a_role_the_caller_cannot_read_is_404(admin_client, beta):
     response = admin_client.post(duplicate_url(beta_role), {"name": "Stolen"}, format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert response.json()["code"] == "role_not_found"
+    assert error_codes(response.json())[0] == "role_not_found"
     assert "Beta secret role" not in response.content.decode()
     assert not Role.objects.filter(name="Stolen").exists()
 
@@ -389,7 +390,7 @@ def test_duplicate_name_conflict_answers_role_name_conflict(admin_client, suppor
     response = admin_client.post(duplicate_url(support), {"name": "taken"}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.json()["code"] == "role_name_conflict"
+    assert error_codes(response.json())[0] == "role_name_conflict"
     assert Role.objects.filter(name__iexact="taken").count() == 1
 
 

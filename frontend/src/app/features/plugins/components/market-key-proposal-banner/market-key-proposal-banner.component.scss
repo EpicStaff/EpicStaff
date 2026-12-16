@@ -1,0 +1,54 @@
+:host {
+    display: block;
+}
+
+.proposal {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 16px;
+    border: 1px solid var(--color-warning);
+    border-radius: 8px;
+    background: var(--transparent-orange-8);
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
+
+    &__title {
+        margin: 0;
+        color: var(--color-warning);
+    }
+
+    &__line {
+        margin: 0;
+    }
+
+    &__endorsing {
+        color: var(--color-text-secondary);
+    }
+
+    &__key {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 4px 16px;
+        margin: 0;
+    }
+
+    &__term {
+        color: var(--color-text-secondary);
+    }
+
+    &__value {
+        margin: 0;
+    }
+
+    &__fingerprint {
+        user-select: all;
+    }
+
+    &__actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding-top: 6px;
+    }
+}

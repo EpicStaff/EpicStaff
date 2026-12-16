@@ -22,7 +22,12 @@ import { EnterSubmitDirective } from '@shared/directives';
 import { notWhitespaceValidator } from '@shared/form-validators';
 import { Secret } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { extractHttpErrorMessage, isAllowedSecretName } from '@shared/utils';
+import {
+    extractFieldErrorMessages,
+    extractHttpErrorMessage,
+    isAllowedSecretName,
+    joinErrorMessages,
+} from '@shared/utils';
 
 import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 
@@ -113,7 +118,11 @@ export class AddSecretDialogComponent {
                 this.isSubmitting.set(false);
                 // Already told in a toast, e.g. a secret whose value the user may not change.
                 if (wasHandledByForbiddenInterceptor(err)) return;
-                this.errorMessage.set(extractHttpErrorMessage(err));
+                // The value is the only field the server can refuse, so its reason is shown without the field name.
+                const valueReasons = extractFieldErrorMessages(err, 'value');
+                this.errorMessage.set(
+                    valueReasons.length ? joinErrorMessages(valueReasons) : extractHttpErrorMessage(err)
+                );
             },
         });
     }

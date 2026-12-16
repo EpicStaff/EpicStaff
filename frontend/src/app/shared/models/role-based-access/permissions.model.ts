@@ -31,6 +31,7 @@ export enum ResourceCode {
     Venvs = 'venvs',
     Chats = 'chats',
     CustomLibraries = 'custom_libraries',
+    Dashboard = 'dashboard',
 }
 
 export interface ActivePermissions {
@@ -97,17 +98,15 @@ export interface DeniedEntity {
     action: ActionCode;
 }
 
-/** Body of a 403 that names the items it refused (`entity_permission_denied`,
- *  `permission_escalation_denied`, `trigger_nodes_require_use_permission`). The sentence to show is `message`. */
-export interface DeniedEntitiesErrorBody {
-    status_code: number;
-    code: string;
-    message: string;
+/** `context` of the error a 403 that names the items it refused carries (`entity_permission_denied`,
+ *  `permission_escalation_denied`, `trigger_nodes_require_use_permission`). The sentence to show is the error's
+ *  `detail`. */
+export interface DeniedEntitiesErrorContext {
     denied_entities: DeniedEntity[];
     /** Refused items the caller cannot see: counted, never named. */
     hidden_denied_count: number;
-    /** Refused items the caller can see but `denied_entities` does not name (it names at most 20). Absent = 0. */
-    more_denied_count?: number;
+    /** Refused items the caller can see but `denied_entities` does not name (it names at most 20). */
+    more_denied_count: number;
 }
 
 /** An action a machine (a surface, a flow node) may take on a file or folder, as the file access lists name it. */

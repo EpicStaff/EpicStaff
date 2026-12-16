@@ -20,6 +20,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     DecisionTableNode,
     FileExtractorNode,
+    GraphVersion,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -29,6 +30,7 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
+from tables.services.recycle_bin.registry import registered_bins
 from tables.services.recycle_bin.sources import RecycleBinSource
 
 # What a detail line that names an item the user may not read says instead of its name.
@@ -54,6 +56,9 @@ class ContentSource:
 
     `resource_type` is the RBAC resource the rows are: a user the bin may not name
     them to (`may_read`) gets only how many there are (the entry's `hidden_contents`).
+    `in_contents_filter` False leaves the rows out of the list's `contents` filter: the tab
+    shows them in a column of their own (a flow's versions, apart from its nodes). A
+    restore brings them back all the same, so `contents_total` still counts them.
     """
 
     model: type[Model]
@@ -61,6 +66,7 @@ class ContentSource:
     name_field: str
     kind: str
     resource_type: ResourceType
+    in_contents_filter: bool = True
 
 
 def _detail_text(text) -> str | None:
@@ -137,6 +143,14 @@ class HiddenContents:
 
 
 @dataclass(frozen=True)
+class ContentCount:
+    """How many contents of one kind a restore brings back, hidden ones included."""
+
+    kind: str
+    count: int
+
+
+@dataclass(frozen=True)
 class BinDetail:
     """One line of basic info about a bin entry. `format` tells the UI how to show `value`."""
 
@@ -164,12 +178,22 @@ class BinPresentation:
             resource with nothing inside.
         named_contents: False to count the contents (contents_total) but never
             name them, e.g. a table's keys, which can be private data.
+        binned_owner_notice: The "Comes back as" line of an entry whose owner is in
+            the bin (BinResource.owner_field): how a restore brings it back then.
     """
 
     detail_fields: tuple[DetailField, ...]
     extra_details: ExtraDetails | None = None
     content_sources: tuple[ContentSource, ...] = ()
     named_contents: bool = True
+    binned_owner_notice: str = (
+        "Shared. Its owner is in the recycle bin. Restore the owner to get it back as its own."
+    )
+
+    @property
+    def contents_filter_sources(self) -> tuple[ContentSource, ...]:
+        """The content sources the list's `contents` filter counts."""
+        return tuple(source for source in self.content_sources if source.in_contents_filter)
 
 
 # Backend node model -> frontend NodeType value
@@ -320,46 +344,6 @@ def _flow_trigger_details(ids: list[int], context: DetailContext) -> dict[int, l
     return details
 
 
-def _voice_channel_details(ids: list[int], context: DetailContext) -> dict[int, list[BinDetail]]:
-    """One notice per channel about what its restore leaves out or checks.
-
-    Deleting an agent clears the channel's link to it, so a channel can come
-    back with no agent. A phone number is checked by the restore itself
-    (restore_hooks.drop_unavailable_phone_number): with the channel's Twilio account
-    first, then against the live channels. The bin only says the check will happen,
-    in the same words whether or not the number is taken: a number is unique among the
-    live channels of every organization, so naming it taken would tell the caller
-    whether another org holds it.
-    """
-    from tables.models import RealtimeChannel
-
-    # twilio__ joins through the base manager, so it reaches the binned Twilio rows.
-    rows = list(
-        RealtimeChannel.all_objects.filter(pk__in=ids).values_list(
-            "pk",
-            "realtime_agent_id",
-            "realtime_agent_definition_id",
-            "twilio__phone_number",
-        )
-    )
-    details: dict[int, list[BinDetail]] = {}
-    for channel_id, agent_id, agent_definition_id, number in rows:
-        notices = []
-        if agent_id is None and agent_definition_id is None:
-            notices.append(
-                "Without an agent: it won't answer calls until you pick one in Settings."
-            )
-        # One notice whether or not a live channel holds the number: the holder may be
-        # a channel of another organization.
-        if number:
-            notices.append(f"Its phone number {number} is checked on restore.")
-        if notices:
-            details[channel_id] = [
-                BinDetail(label="Comes back", value=" ".join(notices), format="notice")
-            ]
-    return details
-
-
 def _secret_usage_details(ids: list[int], context: DetailContext) -> dict[int, list[BinDetail]]:
     """How many resources still link to each secret (a restore reconnects them): a count, never names."""
     from tables.services.secrets import secret_usage_service
@@ -372,7 +356,7 @@ def _secret_usage_details(ids: list[int], context: DetailContext) -> dict[int, l
 
 
 @cache
-def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
+def bin_presentations() -> dict[str, BinPresentation]:
     """Every recycle-bin resource's tab, keyed like `bin_resources()`.
 
     Every field is always sent, null when empty, so a tab shows the same lines
@@ -396,10 +380,28 @@ def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
                 DetailField("Last changed", ("updated_at",), "date"),
             ),
             extra_details=_flow_trigger_details,
-            content_sources=tuple(
-                ContentSource(model, "graph_id", "node_name", node_type, ResourceType.FLOWS)
-                for model, node_type in FLOW_BIN_NODE_TYPES.items()
+            content_sources=(
+                *(
+                    ContentSource(model, "graph_id", "node_name", node_type, ResourceType.FLOWS)
+                    for model, node_type in FLOW_BIN_NODE_TYPES.items()
+                ),
+                ContentSource(
+                    GraphVersion,
+                    "graph_id",
+                    "name",
+                    RecycleBinSource.FLOW_VERSION,
+                    ResourceType.FLOWS,
+                    in_contents_filter=False,
+                ),
             ),
+        ),
+        RecycleBinSource.FLOW_VERSION: BinPresentation(
+            detail_fields=(
+                DetailField("Flow", ("graph__name",), names=ResourceType.FLOWS),
+                DetailField("Description", ("description",)),
+                DetailField("Created", ("created_at",), "date"),
+            ),
+            binned_owner_notice="A new flow. Its flow is in the recycle bin.",
         ),
         # Agents have no created/updated columns.
         RecycleBinSource.AGENT: BinPresentation(
@@ -510,24 +512,9 @@ def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
             ),
             extra_details=_secret_usage_details,
         ),
-        RecycleBinSource.REALTIME_CHANNEL: BinPresentation(
-            detail_fields=(
-                DetailField("Phone number", ("twilio__phone_number",)),
-                DetailField("Account SID", ("twilio__account_sid",)),
-                # A channel answers to a crew agent (named by its role) or an agent definition.
-                DetailField(
-                    "Agent",
-                    (
-                        "realtime_agent__agent__role",
-                        "realtime_agent_definition__agent_definition__name",
-                    ),
-                    names=ResourceType.AGENTS,
-                ),
-            ),
-            extra_details=_voice_channel_details,
-        ),
         RecycleBinSource.WEBHOOK_TRIGGER: BinPresentation(
             detail_fields=(),
             extra_details=_trigger_usage_details,
         ),
+        **{key: registered.presentation for key, registered in registered_bins().items()},
     }

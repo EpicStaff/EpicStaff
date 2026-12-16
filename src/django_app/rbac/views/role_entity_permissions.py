@@ -87,13 +87,10 @@ class RoleEntityPermissionsViewSet(CrossOrgAdminViewSet):
 
 
 def _validated(serializer_class: type[serializers.Serializer], query_params) -> dict:
-    """Return the query read by `serializer_class`, or refuse it in the RBAC validation envelope."""
+    """Return the query read by `serializer_class`, or refuse it with one error per field."""
     query = serializer_class(data=query_params)
     if not query.is_valid():
         raise FormValidationError(
-            [
-                {"field": field, "value": query_params.get(field), "reason": " ".join(reasons)}
-                for field, reasons in query.errors.items()
-            ]
+            {field: [str(reason) for reason in reasons] for field, reasons in query.errors.items()}
         )
     return query.validated_data

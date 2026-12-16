@@ -61,6 +61,7 @@ from tables.models.knowledge_models import (
 )
 from tables.services.storage_service.db_sync import StorageFileSync
 from tests.knowledge_content import stored_document_content
+from tests.error_envelope import error_context
 
 # Only these reach a module that star-imports this one.
 __all__ = [
@@ -107,7 +108,7 @@ def give_rule(role, item, actions):
 def assert_use_denied(response, *secrets):
     """The write was refused once, naming exactly these secrets: ones the caller may view and lacks Use on."""
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == [
+    assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "secret", "id": secret.id, "name": secret.name, "action": "use"}
         for secret in secrets
     ]
@@ -258,7 +259,9 @@ def _session_message(flow):
 CHILD_ROUTES = {
     **NODE_ROUTES,
     "graph-session-messages": _session_message,
-    "graph-versions": lambda flow: GraphVersion.objects.create(graph=flow, name="v1", snapshot={}),
+    "graph-versions": lambda flow: GraphVersion.objects.create(
+        graph=flow, org=flow.org, name="v1", snapshot={}
+    ),
     "sessions": lambda flow: Session.objects.create(graph=flow, status=Session.SessionStatus.END),
 }
 

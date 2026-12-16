@@ -8,6 +8,7 @@ FIFO or an oversized file is tampering, not a reporting problem, so it fails the
 
 import json
 
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
 
 from worker.application.context import ExecutionContext
@@ -40,7 +41,7 @@ class CaptureMutationsStep:
             mutations = json.loads(text)
         except UnsafeControlFileError as error:
             logger.error("Rejected storage mutations file of {}: {}", job.execution_id, error)
-            context.fail(f"Rejected the storage mutations file: {error}.")
+            context.fail(SandboxFailureCode.UNSAFE_CONTROL_FILE)
             return
         except Exception:
             logger.exception("Failed to read storage mutations for {}", job.execution_id)

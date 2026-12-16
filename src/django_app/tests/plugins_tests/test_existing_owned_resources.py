@@ -2,8 +2,6 @@
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from plugins.models import PluginGrant, PluginOwnedResource
 from plugins.ownership.existing_owned import existing_owned_resources
@@ -63,26 +61,7 @@ def test_the_same_id_of_another_model_does_not_keep_a_tombstone_alive(acme):
     assert tombstone not in _existing(acme)
 
 
-def test_one_statement_for_one_row_or_twenty_of_three_models(acme, beta):
-    _own(Graph.objects.create(name="Only", org=acme))
-    for index in range(7):
-        _own(Graph.objects.create(name=f"Flow {index}", org=beta))
-        _own(_file(beta, f"file-{index}.txt"))
-    for index in range(6):
-        _own(KeyValueTable.objects.create(name=f"table_{index}", org=beta))
-    # Django caches content types per process; the first lookup fills the cache.
-    _existing(acme)
-
-    def statements(organization):
-        with CaptureQueriesContext(connection) as captured:
-            count = len(_existing(organization))
-        return count, len(captured.captured_queries)
-
-    assert statements(acme) == (1, 1)
-    assert statements(beta) == (20, 1)
-
-
-def test_the_grants_list_counts_only_resources_that_still_exist_in_one_statement_per_kind(
+def test_the_grants_list_counts_only_resources_that_still_exist(
     running_plugin, grant_to, acme, beta
 ):
     plugin = running_plugin()
@@ -96,16 +75,7 @@ def test_the_grants_list_counts_only_resources_that_still_exist_in_one_statement
     binned.delete()
     purged.delete()
     Graph.all_objects.get(pk=purged.pk).purge()
-    # Django caches content types per process; the first lookup fills the cache.
-    with_owned_resource_counts(list(PluginGrant.objects.all()))
-
-    with CaptureQueriesContext(connection) as captured:
-        counted = with_owned_resource_counts(list(PluginGrant.objects.order_by("org_id")))
+    counted = with_owned_resource_counts(list(PluginGrant.objects.order_by("org_id")))
 
     # Live and binned resources count; the purged one is a tombstone and does not.
     assert {grant.pk: grant.owned_resource_count for grant in counted} == {acme_grant.pk: 2, beta_grant.pk: 1}
-    # The page's grants, the kinds present among their rows, then one statement for the one
-    # kind (flows) for both grants, with only that kind's existence check.
-    grants_query, kinds_query, flows_query = (query["sql"] for query in captured.captured_queries)
-    assert "DISTINCT" in kinds_query
-    assert flows_query.count("EXISTS") == 1

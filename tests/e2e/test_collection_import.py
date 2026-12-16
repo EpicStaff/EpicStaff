@@ -13,7 +13,7 @@ import uuid
 import pytest
 
 from fixtures.llm import Quickstart
-from helpers.api import ApiClient, assert_error
+from helpers.api import ApiClient, assert_error, assert_field_error
 from helpers.bootstrap import unique_suffix
 from helpers.knowledge import create_naive_rag, document_config_ids, index_naive_rag, indexed_chunks, set_chunking
 from helpers.mock_llm import MockLlmClient
@@ -131,8 +131,8 @@ def test_a_file_already_in_the_collection_is_refused_as_a_duplicate(
 
     response = user_client.post(import_path(collection_id), json={"storage_file_ids": [file_id]}, expect=400)
 
-    assert_error(response, 400, "nothing_to_import")
-    assert [item["reason"] for item in response.json()["skipped"]] == ["duplicate"]
+    error = assert_error(response, 400, "nothing_to_import")
+    assert [item["reason"] for item in error["context"]["skipped"]] == ["duplicate"]
     assert listed_documents(user_client, collection_id)["document_count"] == 1
 
 
@@ -142,8 +142,8 @@ def test_a_selection_of_unsupported_files_only_is_refused(user_client: ApiClient
 
     response = user_client.post(import_path(collection_id), json={"storage_file_ids": [file_id]}, expect=400)
 
-    assert_error(response, 400, "nothing_to_import")
-    assert [item["reason"] for item in response.json()["skipped"]] == ["unsupported_type"]
+    error = assert_error(response, 400, "nothing_to_import")
+    assert [item["reason"] for item in error["context"]["skipped"]] == ["unsupported_type"]
 
 
 def test_unknown_storage_id_is_404_and_imports_nothing(user_client: ApiClient, storage_folder: str) -> None:
@@ -161,17 +161,23 @@ def test_unknown_collection_is_404(user_client: ApiClient, storage_folder: str) 
     user_client.post(import_path(MISSING_ID), json={"storage_file_ids": [file_id]}, expect=404)
 
 
+# (body, the field the refusal names: an id's position for a bad id, its code)
 @pytest.mark.parametrize(
-    "body",
-    [{}, {"storage_file_ids": []}, {"storage_file_ids": [0]}, {"storage_file_ids": ["a"]}],
+    ("body", "attr", "code"),
+    [
+        ({}, "storage_file_ids", "required"),
+        ({"storage_file_ids": []}, "storage_file_ids", "empty"),
+        ({"storage_file_ids": [0]}, "storage_file_ids.0", "min_value"),
+        ({"storage_file_ids": ["a"]}, "storage_file_ids.0", "invalid"),
+    ],
     ids=["missing", "empty", "zero-id", "not-an-id"],
 )
-def test_invalid_selection_is_400(user_client: ApiClient, body: dict) -> None:
+def test_invalid_selection_is_400(user_client: ApiClient, body: dict, attr: str, code: str) -> None:
     collection_id = new_collection(user_client)
 
     response = user_client.post(import_path(collection_id), json=body, expect=400)
 
-    assert "storage_file_ids" in response.json()["message"]
+    assert_field_error(response, 400, attr, code)
 
 
 def test_imported_document_is_indexed(

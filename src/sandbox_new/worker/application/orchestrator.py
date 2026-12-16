@@ -28,6 +28,7 @@ masked whatever the flag says.
 import asyncio
 import shutil
 
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.secret_scrubber import scrub
@@ -35,7 +36,7 @@ from src.shared.secret_scrubber import scrub
 from worker.application.context import ExecutionContext
 from worker.application.pipeline import Pipeline
 from worker.application.ports.result_sink import AbstractResultSink
-from worker.domain.models import ExecutionResult, Job, NotRunReason
+from worker.domain.models import ExecutionResult, Job
 
 __all__ = ["ExecutionOrchestrator"]
 
@@ -73,11 +74,10 @@ class ExecutionOrchestrator:
     async def fail(
         self,
         execution_id: str,
-        message: str,
+        failure: SandboxFailureCode,
         *,
         session_id: int | None,
         reply_to_crew_channel: bool,
-        not_run_reason: NotRunReason | None = None,
     ) -> None:
         """Send a failed result for a job without running it.
 
@@ -86,24 +86,20 @@ class ExecutionOrchestrator:
         marked as not run, so it does not count as a completed execution.
 
         Args:
-            message: Shown to the user as the run's stderr. A fixed text, never one
-                built from an exception, which could quote the job's secrets.
+            failure: Why the job was failed; the code of the result's error.
             session_id: The job's session, when known; names it in the manager's BENCH
                 checkpoint.
             reply_to_crew_channel: Echoed from the job, so the result goes to the
                 channel its producer listens on.
-            not_run_reason: Reported as the outcome of the manager's BENCH checkpoint;
-                None reports the result as an ordinary failed run.
         """
         await self._result_sink.send(
             ExecutionResult(
                 execution_id=execution_id,
-                stderr=message,
                 returncode=1,
+                failure=failure,
                 reply_to_crew_channel=reply_to_crew_channel,
                 ran=False,
                 session_id=session_id,
-                not_run_reason=not_run_reason,
             )
         )
 
@@ -130,6 +126,7 @@ class ExecutionOrchestrator:
             stdout=stdout,
             stderr=stderr,
             returncode=context.returncode if context.returncode is not None else 1,
+            failure=context.failure,
             reply_to_crew_channel=context.job.reply_to_crew_channel,
             ran=True,
             session_id=context.job.session_id,

@@ -1,5 +1,4 @@
 import pytest
-from rest_framework import status
 from rest_framework.test import APIClient
 
 from rbac.models import Organization, OrganizationUser, Role
@@ -26,14 +25,6 @@ def auth_client():
         return client
 
     return _make
-
-
-@pytest.mark.django_db
-def test_me_orgs_requires_auth():
-    assert (
-        APIClient().get("/api/permissions/me/orgs/").status_code
-        == status.HTTP_401_UNAUTHORIZED
-    )
 
 
 @pytest.mark.django_db

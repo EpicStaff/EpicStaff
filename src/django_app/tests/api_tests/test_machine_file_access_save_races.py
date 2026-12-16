@@ -37,6 +37,7 @@ from tests.entity_permission_fixtures import (
     make_role,
     store,
 )
+from tests.error_envelope import error_context, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, USE = (
@@ -203,7 +204,7 @@ def test_a_tool_code_edit_read_before_storage_was_turned_on_is_checked_against_s
 
     assert first.status_code == status.HTTP_200_OK, first.content
     assert second.status_code == status.HTTP_403_FORBIDDEN, second.content
-    assert second.json()["message"] == (
+    assert error_text(second.json()) == (
         "Can't edit 'CSV parser': it runs with file access you don't have"
     )
     tool.refresh_from_db()
@@ -300,7 +301,7 @@ def test_a_node_save_read_before_its_rows_were_removed_cannot_put_them_back(
 
     assert first.status_code == status.HTTP_200_OK, first.content
     assert second.status_code == status.HTTP_403_FORBIDDEN, second.content
-    assert second.json()["denied_entities"] == [
+    assert error_context(second.json())["denied_entities"] == [
         {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "delete"}
     ]
     assert _node_state(node) == (OTHER_CODE, [])

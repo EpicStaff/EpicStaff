@@ -8,10 +8,12 @@ import { ResourceCode } from '@shared/models';
 import { EMPTY, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../../../../../services/config';
 import { ToastService } from '../../../../../../../../services/notifications';
 import { StorageApiService } from '../../../../../../../files/services/storage-api.service';
 import { StorageDragService } from '../../../../../../../files/services/storage-drag.service';
 import { CollectionsStorageService } from '../../../../../../../knowledge-sources/services/collections-storage.service';
+import { AgentSurfacePlace } from '../../../../../../models/agent-definition.model';
 import {
     PartialUpdateSurfaceRequest,
     Surface,
@@ -19,6 +21,7 @@ import {
     SurfaceStorageItem,
 } from '../../../../../../models/surface.model';
 import { SurfaceToolOption } from '../../../../../../models/surface-card.model';
+import { SurfaceCategoryId } from '../../../../../../models/surface-category.model';
 import { SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
 import { SurfaceCardComponent } from './surface-card.component';
 import { SurfaceKnowledgeAdvancedComponent } from './surface-knowledge-advanced/surface-knowledge-advanced.component';
@@ -209,6 +212,9 @@ interface RenderMenuOptions {
     isShared?: boolean;
     showMeta?: boolean;
     readOnly?: boolean;
+    surfacePlaces?: AgentSurfacePlace[];
+    currentPlace?: SurfaceCategoryId;
+    isRealtimeEnabled?: boolean;
 }
 
 function renderMenu(options: RenderMenuOptions): {
@@ -240,10 +246,13 @@ function renderMenu(options: RenderMenuOptions): {
             { provide: CollectionsStorageService, useValue: {} },
             { provide: ToastService, useValue: {} },
             { provide: ConfirmationDialogService, useValue: {} },
+            { provide: ConfigService, useValue: { isRealtimeEnabled: options.isRealtimeEnabled ?? false } },
         ],
     });
     const fixture = TestBed.createComponent(SurfaceCardComponent);
     fixture.componentRef.setInput('surface', DETAILS_SURFACE);
+    fixture.componentRef.setInput('surfacePlaces', options.surfacePlaces ?? []);
+    fixture.componentRef.setInput('currentPlace', options.currentPlace ?? null);
     fixture.componentRef.setInput('isShared', options.isShared ?? false);
     fixture.componentRef.setInput('showMeta', options.showMeta ?? false);
     fixture.componentRef.setInput('readOnly', options.readOnly ?? false);
@@ -358,6 +367,7 @@ describe('SurfaceCardComponent "Remove all files"', () => {
                 { provide: CollectionsStorageService, useValue: {} },
                 { provide: ToastService, useValue: {} },
                 { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+                { provide: ConfigService, useValue: { isRealtimeEnabled: false } },
             ],
         });
         const hidden: SurfaceStorageItem = {
@@ -388,6 +398,95 @@ describe('SurfaceCardComponent "Remove all files"', () => {
 
         expect(sent).toEqual([{ storage_items: [hidden] }]);
     });
+});
+
+describe('SurfaceCardComponent places', () => {
+    type PlaceAction = 'check Chat' | 'uncheck Chat' | 'detach from Chat';
+
+    it.each<{
+        voice: string;
+        isRealtimeEnabled: boolean;
+        stored: AgentSurfacePlace[];
+        action: PlaceAction;
+        sent: AgentSurfacePlace[][];
+        detached: boolean;
+    }>([
+        {
+            voice: 'off',
+            isRealtimeEnabled: false,
+            stored: ['flow', 'realtime'],
+            action: 'check Chat',
+            sent: [['chat', 'flow', 'realtime']],
+            detached: false,
+        },
+        {
+            voice: 'on',
+            isRealtimeEnabled: true,
+            stored: ['flow', 'realtime'],
+            action: 'check Chat',
+            sent: [['chat', 'flow', 'realtime']],
+            detached: false,
+        },
+        {
+            voice: 'off',
+            isRealtimeEnabled: false,
+            stored: ['flow', 'chat', 'realtime'],
+            action: 'uncheck Chat',
+            sent: [['flow', 'realtime']],
+            detached: false,
+        },
+        {
+            voice: 'off',
+            isRealtimeEnabled: false,
+            stored: ['chat', 'realtime'],
+            action: 'uncheck Chat',
+            sent: [],
+            detached: false,
+        },
+        {
+            voice: 'on',
+            isRealtimeEnabled: true,
+            stored: ['chat', 'realtime'],
+            action: 'uncheck Chat',
+            sent: [['realtime']],
+            detached: false,
+        },
+        {
+            voice: 'off',
+            isRealtimeEnabled: false,
+            stored: ['chat', 'realtime'],
+            action: 'detach from Chat',
+            sent: [],
+            detached: true,
+        },
+    ])(
+        'with voice $voice and places $stored, $action sends $sent (detached: $detached)',
+        ({ isRealtimeEnabled, stored, action, sent, detached }) => {
+            const { fixture, host, overlay } = renderMenu({
+                canWrite: true,
+                isShared: true,
+                readOnly: true,
+                surfacePlaces: stored,
+                currentPlace: 'chat',
+                isRealtimeEnabled,
+            });
+            const placesSent: AgentSurfacePlace[][] = [];
+            let detachCount = 0;
+            fixture.componentInstance.placesChange.subscribe((places) => placesSent.push(places));
+            fixture.componentInstance.detach.subscribe(() => detachCount++);
+
+            if (action === 'detach from Chat') {
+                host.querySelector<HTMLElement>('[aria-label="Detach from this place"]')!.click();
+            } else {
+                openMenu(fixture);
+                expect(overlay.querySelector('input[aria-label="Realtime"]') !== null).toBe(isRealtimeEnabled);
+                overlay.querySelector<HTMLInputElement>('input[aria-label="Chat"]')!.click();
+            }
+
+            expect(placesSent.map((places) => [...places].sort())).toEqual(sent);
+            expect(detachCount).toBe(detached ? 1 : 0);
+        }
+    );
 });
 
 describe('SurfaceCardComponent tool connections', () => {

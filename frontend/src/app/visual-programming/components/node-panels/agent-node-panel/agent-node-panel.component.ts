@@ -31,7 +31,8 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { ActionCode, effectiveLlmConfigId, NodeType, ResourceCode, toLlmConfigSelection } from '@shared/models';
+import { DefaultModelsStorageService } from '@shared/services';
 import { generateUuid, hiddenReferenceReason } from '@shared/utils';
 import { MarkdownComponent } from 'ngx-markdown';
 import { catchError, of } from 'rxjs';
@@ -190,10 +191,16 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         () => !!this.agentItems().find((agent) => agent.value === this.agentDefinitionId())?.disabled
     );
 
+    /** The model the selected agent runs with: its own, or the organization's default agent model while it follows it. */
     public readonly selectedAgentLlmConfigId = computed<number | null>(() => {
         const id = this.agentDefinitionId();
         if (id == null) return null;
-        return this.agentDefinitions().find((agent) => agent.id === id)?.llm_config ?? null;
+        const agent = this.agentDefinitions().find((definition) => definition.id === id);
+        if (!agent) return null;
+        return effectiveLlmConfigId(
+            toLlmConfigSelection(agent),
+            this.defaultModelsStorage.defaultModels()?.agent_llm_config ?? null
+        );
     });
 
     public readonly agentInvalid = computed<boolean>(() => {
@@ -344,6 +351,7 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         (id) => this.surfacesById().get(id as number)?.name
     );
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly dialog: Dialog = inject(Dialog);
     private readonly injector: Injector = inject(Injector);
     private readonly nodeSurfaceCombineApi: NodeSurfaceCombineApiService = inject(NodeSurfaceCombineApiService);

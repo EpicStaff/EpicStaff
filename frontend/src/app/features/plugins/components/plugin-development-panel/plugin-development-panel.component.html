@@ -33,7 +33,7 @@
                         <dt>Runtime file</dt>
                         <dd data-fact="runtime-file">
                             @if (current.runtime_file_issued_at; as issuedAt) {
-                                Downloaded {{ issuedAt | date: 'medium' }}
+                                Downloaded {{ issuedAt | userDate: 'medium' }}
                             } @else {
                                 Not downloaded
                             }
@@ -65,7 +65,7 @@
                             @if (otherErrorItems().length > 0) {
                                 <ul class="development__error-items">
                                     @for (item of otherErrorItems(); track $index) {
-                                        <li>{{ item.message }}</li>
+                                        <li>{{ item.detail }}</li>
                                     }
                                 </ul>
                             }

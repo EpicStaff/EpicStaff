@@ -27,6 +27,7 @@ import type { Mock } from 'vitest';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { entityRefusalEnvelope, errorEnvelope } from '../../../../shared/testing/error-envelope.testing';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import { CreateRoleDialogComponent, CreateRoleDialogData } from './create-role-dialog.component';
 
@@ -920,13 +921,14 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         it('shows a refusal under the row of the refused items, and the hidden ones above the table', () => {
             changeAndSave();
             expectDryRun().flush(
-                {
-                    status_code: 403,
-                    code: 'permission_escalation_denied',
-                    message: 'You cannot grant permissions you do not have in this organization.',
-                    denied_entities: [{ entity_type: 'flow', id: 1, name: 'Billing', action: ActionCode.Export }],
-                    hidden_denied_count: 2,
-                },
+                entityRefusalEnvelope(
+                    'You cannot grant permissions you do not have in this organization.',
+                    {
+                        denied_entities: [{ entity_type: 'flow', id: 1, name: 'Billing', action: ActionCode.Export }],
+                        hidden_denied_count: 2,
+                    },
+                    'permission_escalation_denied'
+                ),
                 { status: 403, statusText: 'Forbidden' }
             );
             settle();
@@ -939,14 +941,14 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         it('shows the refusal above the table when visible items were left unnamed', () => {
             changeAndSave();
             expectDryRun().flush(
-                {
-                    status_code: 403,
-                    code: 'permission_escalation_denied',
-                    message: 'You cannot grant permissions you do not have. Not allowed: Flow "Billing" … and 5 more.',
-                    denied_entities: [{ entity_type: 'flow', id: 1, name: 'Billing', action: ActionCode.Export }],
-                    hidden_denied_count: 0,
-                    more_denied_count: 5,
-                },
+                entityRefusalEnvelope(
+                    'You cannot grant permissions you do not have. Not allowed: Flow "Billing" … and 5 more.',
+                    {
+                        denied_entities: [{ entity_type: 'flow', id: 1, name: 'Billing', action: ActionCode.Export }],
+                        more_denied_count: 5,
+                    },
+                    'permission_escalation_denied'
+                ),
                 { status: 403, statusText: 'Forbidden' }
             );
             settle();
@@ -954,28 +956,47 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             expect(element.querySelector('.permission-notice--error')?.textContent).toContain('and 5 more');
         });
 
-        it('shows a refused rule on an item under its row, by the item name', () => {
-            changeAndSave();
-            expectDryRun().flush(
-                {
-                    status_code: 400,
-                    code: 'invalid',
-                    message: 'Validation failed',
-                    errors: [
-                        {
-                            field: 'entity_permission_changes',
-                            value: { entity_kind: 'flow', entity_id: 1 },
-                            reason: 'Edit needs View.',
-                        },
-                    ],
-                },
-                { status: 400, statusText: 'Bad Request' }
+        /** Each row's error, by its resource type; a row without one is left out. */
+        function rowErrorsByResource(): Record<string, string> {
+            return Object.fromEntries(
+                Array.from(element.querySelectorAll<HTMLElement>('.row-error')).map((rowError) => [
+                    rowError.previousElementSibling?.getAttribute('data-resource-code') ?? '',
+                    rowError.textContent?.trim() ?? '',
+                ])
             );
+        }
+
+        // Payroll's Edit is the one item change sent, at position 0 of `entity_permission_changes`.
+        it.each([
+            {
+                attr: `permissions.${ResourceCode.Flows}`,
+                rows: { [ResourceCode.Flows]: 'Edit needs View.' },
+                top: undefined,
+            },
+            {
+                attr: 'entity_permission_changes.0',
+                rows: { [ResourceCode.Flows]: 'Payroll: Edit needs View.' },
+                top: undefined,
+            },
+            { attr: 'entity_permission_changes.3', rows: {}, top: 'Edit needs View.' },
+        ])('places a refused role field $attr by where it points', ({ attr, rows, top }) => {
+            renderEditing();
+            openFlowItems();
+            labelledBox('Payroll: Edit').click();
+            settle();
+            clickPrimary();
+
+            expectDryRun().flush(errorEnvelope('invalid', 'Edit needs View.', null, attr), {
+                status: 400,
+                statusText: 'Bad Request',
+            });
             settle();
 
-            expect(element.querySelector('.row-error[role="alert"]')?.textContent?.trim()).toBe(
-                'Billing: Edit needs View.'
-            );
+            expect({
+                rows: rowErrorsByResource(),
+                top: element.querySelector('.permission-notice--error')?.textContent?.trim(),
+            }).toEqual({ rows, top });
+            expect(toast.error).not.toHaveBeenCalled();
         });
     });
 

@@ -45,9 +45,9 @@ app-flow-header {
     align-items: center;
     gap: 0.5rem;
     padding: 0.5rem 1rem;
-    background: var(--maroon-960);
-    color: var(--red-390);
-    border: 1px solid var(--maroon-900);
+    background: var(--color-warning-background);
+    color: var(--color-warning);
+    border: 1px solid color-mix(in srgb, var(--color-warning) 50%, transparent);
     border-radius: 8px;
     font-size: 0.85rem;
     font-weight: 500;
@@ -57,8 +57,8 @@ app-flow-header {
         border-color 0.15s ease;
 
     &:hover {
-        background: color-mix(in srgb, var(--color-error) 20%, transparent);
-        border-color: var(--color-error);
+        background: color-mix(in srgb, var(--color-warning) 20%, transparent);
+        border-color: var(--color-warning);
     }
 }
 

@@ -163,12 +163,17 @@
                             }
 
                             @for (col of columns(); track trackByColKey($index, col)) {
+                                @let cellTourAnchor = getCellTourAnchor()?.(row, col.key, rowIndex) ?? null;
                                 <td
                                     class="dt__td"
                                     [class.dt__td--invalid]="isCellInvalid(row._id, col.key)"
                                     [style.width.px]="getColWidth(col.key)"
                                     [style.min-width.px]="getColWidth(col.key)"
                                     [style.--default-col-w.px]="getDefaultColWidth(col)"
+                                    [attr.data-tour]="isCellTourAnchorOnOwnElement(col, row) ? null : cellTourAnchor"
+                                    [attr.data-tour-no-padding]="
+                                        !isCellTourAnchorOnOwnElement(col, row) && cellTourAnchor ? '' : null
+                                    "
                                 >
                                     <div class="dt__td-inner">
                                         @switch (col.type) {
@@ -179,6 +184,8 @@
                                                             type="button"
                                                             class="dt__navigate-cell"
                                                             [class.dt__navigate-cell--empty]="label.isEmpty"
+                                                            [attr.data-tour]="cellTourAnchor"
+                                                            [attr.data-tour-no-padding]="cellTourAnchor ? '' : null"
                                                             appTooltipOnOverflow=".dt__navigate-cell-text"
                                                             [matTooltip]="label.text"
                                                             (click)="navigateRow.emit({ row, rowIndex })"
@@ -237,6 +244,13 @@
                                                     (ngModelChange)="onCellChange(row._id, col.key, $event)"
                                                     [ngModelOptions]="{ standalone: true }"
                                                     [locked]="!!isCellDisabled()?.(row, col.key)"
+                                                    [triggerDataAnchor]="cellTourAnchor"
+                                                    [dropdownDataAnchor]="
+                                                        getCellDropdownTourAnchor()?.(row, col.key, rowIndex) ?? null
+                                                    "
+                                                    [optionDataAnchorFor]="
+                                                        getCellOptionTourAnchorFn(row, col.key, rowIndex)
+                                                    "
                                                 />
                                             }
                                             @case ('checkbox') {

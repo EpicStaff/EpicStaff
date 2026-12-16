@@ -3,28 +3,26 @@
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from epicstaff_plugin.market_signing import MarketFileError
 from epicstaff_plugin.problems import Problem
 from rest_framework.exceptions import AuthenticationFailed
 from tables.services.run_admission import RunAdmissionRefusedError
 from utils.exceptions import CustomAPIExeption
 
-from plugins.models.enums import GrantState
+from plugins.models.enums import GrantState, MarketFailureCode
 
 if TYPE_CHECKING:
     from plugins.runs.owned_resource_index import BlockingOwner
 
 
 class _ProblemListError(CustomAPIExeption):
-    """An error whose `errors` lists every `{loc, message}` problem found."""
+    """An error with one item per problem found, its `attr` the problem's `loc`."""
 
     def __init__(self, problems: Iterable[Problem]):
-        self.errors = [problem.as_dict() for problem in problems]
-        summary = (
-            self.errors[0]["message"]
-            if len(self.errors) == 1
-            else f"{len(self.errors)} problems found."
-        )
-        super().__init__(detail=f"{self.default_detail} {summary}")
+        messages_by_loc: dict[str, list[str]] = {}
+        for problem in problems:
+            messages_by_loc.setdefault(problem.loc, []).append(problem.message)
+        super().__init__(detail=messages_by_loc)
 
 
 class InvalidPluginError(_ProblemListError):
@@ -67,7 +65,7 @@ class PluginVersionNotNewerError(CustomAPIExeption):
         else:
             detail = f"{version} is not newer than {latest_version}, the version being installed"
         super().__init__(detail=detail)
-        self.extra_response_data = {
+        self.context = {
             "installed_version": installed_version,
             "latest_version": latest_version,
         }
@@ -403,6 +401,73 @@ class GrantNotSuspendedError(CustomAPIExeption):
     default_code = "grant_not_suspended"
 
 
+class GrantSuspendedBySuperadminError(CustomAPIExeption):
+    """Someone acting in the organization tried to resume a grant a Superadmin suspended."""
+
+    status_code = 409
+    default_detail = (
+        "A Superadmin suspended this plugin in your organization, so only a Superadmin can turn "
+        "it back on."
+    )
+    default_code = "grant_suspended_by_superadmin"
+
+
+class PluginRequestNotNeededError(CustomAPIExeption):
+    """A request to add a plugin from someone who can add it to the organization."""
+
+    status_code = 409
+    default_detail = (
+        "You can add this plugin to your organization yourself, so there is no need to request it."
+    )
+    default_code = "plugin_request_not_needed"
+
+
+class PluginRequestTooSoonError(CustomAPIExeption):
+    """A request to add a plugin sooner than the request limits allow; `next_request_at` says
+    when the next one may be made, and `Retry-After` how many seconds that is from now."""
+
+    status_code = 429
+    default_detail = "You asked for this plugin recently."
+    default_code = "plugin_request_too_soon"
+
+    def __init__(self, detail: str, next_request_at: str, retry_after_seconds: int):
+        super().__init__(detail=detail)
+        self.context = {"next_request_at": next_request_at}
+        self.headers = {"Retry-After": str(max(retry_after_seconds, 1))}
+
+
+class PluginRequestNoRecipientError(CustomAPIExeption):
+    """A request to add a plugin when nobody in the organization who can add it has an address."""
+
+    status_code = 409
+    default_detail = (
+        "Nobody in your organization who can add plugins has an email address, so the request "
+        "cannot be sent. Ask your Superadmin."
+    )
+    default_code = "plugin_request_no_recipient"
+
+
+class PluginRequestEmailUnavailableError(CustomAPIExeption):
+    """A request to add a plugin on a deployment that sends no email (no SMTP relay)."""
+
+    status_code = 503
+    default_detail = (
+        "Email is not set up on this EpicStaff, so requests cannot be sent. Ask your Superadmin."
+    )
+    default_code = "plugin_request_email_unavailable"
+
+
+class PluginRequestNotDeliveredError(CustomAPIExeption):
+    """A request to add a plugin whose every email failed; nothing was recorded."""
+
+    status_code = 502
+    default_detail = (
+        "The request email could not be delivered to any of your organization's admins. "
+        "Nothing was recorded; try again later."
+    )
+    default_code = "plugin_request_not_delivered"
+
+
 # How a refused run names the state of the grant that blocks it; every other state is "not active".
 _GRANT_STATE_WORDS = {
     GrantState.SUSPENDED: "suspended",
@@ -429,7 +494,7 @@ class PluginSuspendedError(RunAdmissionRefusedError):
                 "in this organization."
             )
         )
-        self.extra_response_data = {
+        self.context = {
             "plugin": {"identifier": owner.plugin_identifier, "name": owner.plugin_name},
             "organization": {"id": organization_id},
         }
@@ -526,6 +591,236 @@ class OrgRemovedHookNotSkippableError(CustomAPIExeption):
     status_code = 409
     default_detail = "Only a waiting or failed data removal can be skipped."
     default_code = "org_removed_hook_not_skippable"
+
+
+class MarketListingNotFoundError(CustomAPIExeption):
+    """The source's stored listing does not offer the plugin: not listed, unlisted, or no
+    stable version."""
+
+    status_code = 404
+    default_detail = "The market source does not offer this plugin. Load the Store again."
+    default_code = "market_listing_not_found"
+
+
+class MarketListingChangedError(CustomAPIExeption):
+    """The version asked for is not a stable version of the plugin in the stored listing."""
+
+    status_code = 409
+    default_detail = "The market's listing of this plugin has changed. Load the Store again."
+    default_code = "market_listing_changed"
+
+
+class MarketPackageMismatchError(CustomAPIExeption):
+    """The downloaded package is not the one the source's index describes; the message names
+    the field: its size, its sha256, or its manifest's id or version."""
+
+    status_code = 502
+    default_detail = "The downloaded package is not the one the market's index lists."
+    default_code = "market_package_mismatch"
+
+
+class MarketPackageUntrustedError(CustomAPIExeption):
+    """A market package that is not signed with a key its source pins."""
+
+    status_code = 502
+    default_detail = "The package is not signed with a key pinned for its market source."
+    default_code = "market_package_untrusted"
+
+
+class MarketReleaseRevokedError(CustomAPIExeption):
+    """A version of a plugin that its market source's revocations withdrew."""
+
+    status_code = 409
+    default_detail = "The market withdrew this version."
+    default_code = "market_release_revoked"
+
+    def __init__(
+        self,
+        market_name: str,
+        plugin_identifier: str,
+        version: str,
+        reason: str,
+        replacement_version: str | None,
+    ):
+        replacement = (
+            f" It names {replacement_version} as the version to use instead."
+            if replacement_version
+            else ""
+        )
+        super().__init__(
+            detail=(
+                f"The market {market_name} withdrew {plugin_identifier} {version}: {reason}"
+                f"{'' if reason.endswith('.') else '.'}{replacement}"
+            )
+        )
+
+
+class MarketIndexExpiredError(CustomAPIExeption):
+    """An install from a source whose last accepted index.json has expired."""
+
+    status_code = 409
+    default_detail = (
+        "The market's index has expired. Sync the source again once the market has published a "
+        "fresh index."
+    )
+    default_code = "market_index_expired"
+
+
+class PluginIdentifierTakenError(CustomAPIExeption):
+    """An install from the Store of a plugin whose identifier another install or review holds."""
+
+    status_code = 409
+    default_detail = "A plugin with this identifier is already installed or waiting for review."
+    default_code = "plugin_identifier_taken"
+
+
+class MarketSourceRemovedError(CustomAPIExeption):
+    """Approving a market package whose source was removed after the download."""
+
+    status_code = 409
+    default_detail = (
+        "The market source this package was downloaded from has been removed, so the keys it "
+        "was trusted through are gone. Reject the package."
+    )
+    default_code = "market_source_removed"
+
+
+class PluginBoundToMarketError(CustomAPIExeption):
+    """Uploading a package of a plugin installed from a market source."""
+
+    status_code = 409
+    default_detail = (
+        "This plugin was installed from a market source and cannot be changed by upload."
+    )
+    default_code = "plugin_bound_to_market"
+
+
+_MARKET_FAILURE_STATUS = {
+    MarketFailureCode.URL_REFUSED: 400,
+    MarketFailureCode.UNREACHABLE: 502,
+    MarketFailureCode.FILE_TOO_LARGE: 502,
+    MarketFailureCode.INVALID: 502,
+    MarketFailureCode.SIGNATURE_INVALID: 502,
+    MarketFailureCode.KEY_CHANGED: 409,
+    # Recorded on a source by a sync only; no endpoint answers it.
+    MarketFailureCode.KEY_UNCONFIRMED: 502,
+    # 502, not 401 or 403: the SPA would read those as its own session ending.
+    MarketFailureCode.ACCESS_DENIED: 502,
+    MarketFailureCode.SOURCE_EXISTS: 409,
+    MarketFailureCode.SOURCE_NOT_FOUND: 404,
+    MarketFailureCode.ROLLED_BACK: 502,
+    MarketFailureCode.PROTOCOL_UNSUPPORTED: 502,
+    MarketFailureCode.OVER_LIMIT: 502,
+    # A sync records it with a reference to the logged error; adding a source answers it when
+    # the check's child process ended unexpectedly, which a market's file may have caused.
+    MarketFailureCode.SYNC_ERROR: 502,
+    # The source is, or is asked to be, on the internal network while the server's switch
+    # (PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED) is off: only the server administrator can help.
+    MarketFailureCode.INTERNAL_NETWORK_DISABLED: 400,
+    # CA certificates for a source that is not on the internal network, or that are not a
+    # bundle of valid CA certificates; both name the field in `errors`.
+    MarketFailureCode.INTERNAL_CA_REFUSED: 400,
+    MarketFailureCode.INTERNAL_CA_INVALID: 400,
+}
+# The failures whose `problems` the API answers as items, one per problem, `attr` its `loc`.
+_FAILURES_WITH_ERRORS = (
+    MarketFailureCode.INVALID,
+    MarketFailureCode.INTERNAL_CA_REFUSED,
+    MarketFailureCode.INTERNAL_CA_INVALID,
+)
+# How many of an invalid file's problems a stored sync failure names.
+_DESCRIBED_PROBLEMS = 5
+
+
+class MarketError(CustomAPIExeption):
+    """A market source request or sync that failed; `failure_code` says why.
+
+    One type for every market failure, so a sync can record any of them under the same code
+    the API answers with. `market_invalid` answers one item per problem, its `attr` the
+    problem's `loc`, starting with the file's kind (`index.plugins[0].summary`); the internal CA
+    failures answer one, `attr` `internal_ca_certificates`.
+    """
+
+    def __init__(
+        self, failure_code: MarketFailureCode, message: str, problems: Iterable[Problem] = ()
+    ):
+        self.failure_code = failure_code
+        self.status_code = _MARKET_FAILURE_STATUS[failure_code]
+        self.default_code = failure_code.value
+        self.message = message
+        self.problems = tuple(problems)
+        super().__init__(detail=self._detail())
+
+    def _detail(self) -> str | dict[str, list[str]]:
+        """One item per problem, its `attr` the problem's `loc`, for a failure that lists them;
+        else the message."""
+        if self.failure_code not in _FAILURES_WITH_ERRORS or not self.problems:
+            return self.message
+        messages_by_loc: dict[str, list[str]] = {}
+        for problem in self.problems:
+            messages_by_loc.setdefault(problem.loc, []).append(problem.message)
+        return messages_by_loc
+
+    @classmethod
+    def from_market_file_error(cls, error: MarketFileError) -> "MarketError":
+        """Translate the SDK's refusal of a market file: `invalid` is `market_invalid`, a file of
+        another market protocol `market_protocol_unsupported`, and a bad signature or a key that
+        is not trusted `market_signature_invalid`.
+
+        The protocol refusal keeps no problems: its one problem (`<kind>.protocol`) repeats the
+        message, which `describe` would then say twice.
+        """
+        if error.code == "unsupported_protocol":
+            return cls(
+                MarketFailureCode.PROTOCOL_UNSUPPORTED,
+                f"{_sentence(error.message)} Update EpicStaff to read this market.",
+            )
+        code = (
+            MarketFailureCode.INVALID
+            if error.code == "invalid"
+            else MarketFailureCode.SIGNATURE_INVALID
+        )
+        return cls(code, _sentence(error.message), error.problems)
+
+    def describe(self) -> str:
+        """The message with the first problems spelled out, for a sync failure's stored message."""
+        if not self.problems:
+            return self.message
+        described = "; ".join(
+            f"{problem.loc}: {problem.message}" for problem in self.problems[:_DESCRIBED_PROBLEMS]
+        )
+        more = len(self.problems) - _DESCRIBED_PROBLEMS
+        return f"{self.message} {described}" + (f"; and {more} more." if more > 0 else ".")
+
+
+def source_not_found() -> MarketError:
+    return MarketError(MarketFailureCode.SOURCE_NOT_FOUND, "Market source not found.")
+
+
+def _sentence(text: str) -> str:
+    """`text` as a sentence, for the admin page that shows the message as it stands.
+
+    The SDK words some messages as clauses (`the signature of index.json does not verify`).
+    A first word that is a file name (`index.json is signed with ...`) keeps its case.
+    """
+    first_word = text.split(" ", 1)[0]
+    if "." not in first_word:
+        text = text[:1].upper() + text[1:]
+    return text if text.endswith(".") else f"{text}."
+
+
+class AutomaticUpdateSkippedError(Exception):
+    """An automatic update that must not go ahead because a person or the plugin's lifecycle
+    took over: the plugin is no longer installed, or a package of it waits for review.
+
+    Internal: only the market sync's automatic update meets it, and it records nothing (never
+    an API answer, so it has no code).
+    """
+
+
+class PackageAwaitingReviewError(AutomaticUpdateSkippedError):
+    """A package of the plugin is waiting for a Superadmin's review: an automatic update never
+    replaces it."""
 
 
 class PluginHostNotServedHereError(CustomAPIExeption):

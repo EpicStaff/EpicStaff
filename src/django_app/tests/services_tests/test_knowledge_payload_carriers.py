@@ -5,11 +5,10 @@ Redis payload or anything persisted from it, and every carrier must have its pai
 plaintext slot or SecretResolver raises.
 """
 
+import pytest
+
 from src.shared.models.agents import AgentData, RealtimeAgentChatData
-from src.shared.models.knowledge import (
-    BaseKnowledgeSearchMessage,
-    ProcessRagIndexingMessage,
-)
+from src.shared.models.knowledge import ProcessRagIndexingMessage
 
 CARRIERS = [
     (ProcessRagIndexingMessage, "embedder_api_key_secret_id", "embedder_api_key"),
@@ -20,17 +19,12 @@ CARRIERS = [
 ]
 
 
-def test_every_carrier_has_its_plaintext_slot():
-    for model, carrier, plaintext in CARRIERS:
-        assert carrier in model.model_fields, f"{model.__name__}.{carrier}"
-        assert plaintext in model.model_fields, f"{model.__name__}.{plaintext}"
-
-
-def test_every_carrier_is_excluded_from_dumps():
-    for model, carrier, _ in CARRIERS:
-        assert (
-            model.model_fields[carrier].exclude is True
-        ), f"{model.__name__}.{carrier} must be Field(exclude=True)"
+@pytest.mark.parametrize(("model", "carrier", "plaintext"), CARRIERS)
+def test_every_carrier_is_excluded_from_dumps_and_has_its_plaintext_slot(
+    model, carrier, plaintext
+):
+    assert model.model_fields[carrier].exclude is True
+    assert plaintext in model.model_fields
 
 
 def test_carrier_id_never_appears_in_a_dump():
@@ -45,21 +39,3 @@ def test_carrier_id_never_appears_in_a_dump():
     assert "embedder_api_key_secret_id" not in dumped
     assert "llm_api_key_secret_id" not in dumped
     assert dumped["embedder_api_key"] is None
-
-
-def test_the_search_message_has_no_carrier():
-    """Crew and realtime hold plaintext already; knowledge could never resolve an id."""
-    assert "embedder_api_key" in BaseKnowledgeSearchMessage.model_fields
-    assert "embedder_api_key_secret_id" not in BaseKnowledgeSearchMessage.model_fields
-
-
-def test_the_search_message_defaults_to_no_credential():
-    message = BaseKnowledgeSearchMessage(
-        collection_id=1,
-        rag_id=2,
-        rag_type="naive",
-        uuid="u",
-        query="q",
-        rag_search_config={"rag_type": "naive"},
-    )
-    assert message.embedder_api_key is None

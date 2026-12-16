@@ -1,0 +1,54 @@
+<div class="tokens-card__head">
+    <span class="tokens-card__title">
+        <i
+            class="ti ti-chart-bar"
+            aria-hidden="true"
+        ></i>
+        Tokens over time
+    </span>
+    <div class="tokens-card__controls">
+        <div class="tokens-card__toggle">
+            @for (item of metrics; track item.value) {
+                <app-tab-button
+                    mod="sm"
+                    [active]="item.value === metric()"
+                    (action)="metric.set(item.value)"
+                >
+                    {{ item.label }}
+                </app-tab-button>
+            }
+        </div>
+        <div class="tokens-card__toggle">
+            @for (item of chartTypes; track item.type) {
+                <app-tab-button
+                    mod="sm"
+                    [active]="item.type === chartType()"
+                    (action)="chartType.set(item.type)"
+                >
+                    {{ item.label }}
+                </app-tab-button>
+            }
+        </div>
+    </div>
+</div>
+
+<app-dashboard-chart
+    ariaLabel="Tokens over time"
+    [type]="chartType()"
+    [labels]="labels()"
+    [series]="series()"
+    [precision]="metric() === 'cost' ? 2 : 0"
+/>
+
+<div class="tokens-card__legend">
+    @for (item of legend(); track item.label) {
+        <span class="tokens-card__legend-item">
+            <span
+                class="tokens-card__dot"
+                [style.background]="'var(' + item.color + ')'"
+            ></span>
+            {{ item.label }}
+            <strong>{{ item.total }}</strong>
+        </span>
+    }
+</div>

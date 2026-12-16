@@ -6,7 +6,7 @@ reference for both. [Sign and package a plugin](../how-to/sign-and-package.md) s
 one; [Trust and signing](../explanation/trust-and-signing.md) explains the signature.
 
 EpicStaff checks every rule below when a SuperAdmin uploads a package, and
-`epicstaff-plugin validate` checks the same rules on your machine: both use the one definition in
+`epicstaff-store validate` checks the same rules on your machine: both use the one definition in
 the Python SDK (`epicstaff_plugin.contracts.manifest`). The machine-readable form is
 [`manifest.schema.json`](manifest.schema.json) (JSON Schema 2020-12, generated from that
 definition). The schema cannot express the rules that tie two fields together, such as "`access`
@@ -153,7 +153,7 @@ backend needs, in the same terms as the Roles page:
   or `secrets`. One entry per type.
 - `actions`: at least one, distinct, from `read create update delete export use`; each must be an
   action that resource type has and that a role can be given. The catalog differs between
-  EpicStaff versions, so EpicStaff checks this at upload (`epicstaff-plugin validate` checks only
+  EpicStaff versions, so EpicStaff checks this at upload (`epicstaff-store validate` checks only
   the form). `GET /api/permissions/catalog/` on an EpicStaff lists its resource types and their
   actions.
 - `reason`: 1–200 characters, shown to the SuperAdmin who approves the plugin, and to the Org
@@ -286,8 +286,9 @@ gradients and fills are lost. Draw an icon that reads as one shape, on a transpa
 
 #### App menu errors
 
-An upload or an approval of a package with a bad menu is answered `400 invalid_plugin`, and `epicstaff-plugin
-validate`, `pack`, `sign` and `verify` print the same problems as `loc: message` lines:
+An upload or an approval of a package with a bad menu is answered `400 invalid_plugin`, and `epicstaff-store
+validate`, `pack`, `sign` and `verify` print the same problems, grouped by file (with `--json`,
+with the same `loc`):
 
 | `loc` | Message |
 |---|---|
@@ -317,7 +318,7 @@ leaves out, or a backend without `limits`, gets the platform default, capped by 
 | `public_paths[].rate_limit_per_minute` | `PLUGINS_MAX_PUBLIC_REQUESTS_PER_MINUTE` | 120 | — |
 | `public_paths[].max_body_kb` | `PLUGINS_MAX_REQUEST_BODY_MB` × 1024 | 20480 | — |
 
-`epicstaff-plugin validate` checks only the schema bounds; the deployment's maximums are checked
+`epicstaff-store validate` checks only the schema bounds; the deployment's maximums are checked
 at upload. [Limits](limits.md) says which limits this version enforces and how.
 
 ## Package layout
@@ -332,6 +333,7 @@ CONTENTS.json.minisig                 optional: the signature
 icon.svg | icon.png                   the one the manifest names
 icons/<name>.svg | icons/<name>.png   the menu icons spa.navigation names, and no others
 spa/<entry>, spa/**                   with "spa"
+locks/spa/package-lock.json           with "spa" (optional): the app's npm lock, for a market
 backend/src/**                        with "backend"
 backend/requirements.lock             with "backend" (required)
 backend/wheels/*.whl                  with "backend"
@@ -339,8 +341,17 @@ database/migrations/NNN_<name>.sql    with "database"; NNN = three digits, disti
                                       name at most 255 characters
 ```
 
-Any other file is refused, as are `spa/`, `backend/` or `database/` files without their manifest
-section.
+Any other file is refused, as are `spa/`, `backend/`, `database/` or `locks/` files without
+their manifest section. Under `locks/`, only `locks/spa/package-lock.json` is allowed.
+
+### locks/spa/package-lock.json
+
+The single-page app's `package-lock.json`, as npm wrote it. A package holds the built app, not
+its dependencies, so a market checks them against this lock; it is listed in `CONTENTS.json`,
+so the package's signature covers it. `pack` adds it
+([`pack --spa-lock`](cli.md#epicstaff-store-pack)). EpicStaff accepts a package with an app
+without it, and never serves it: only `spa/` is published as the app. It does not count against
+the SPA caps.
 
 ### backend/requirements.lock
 
@@ -353,7 +364,7 @@ So the lock is a pip requirements file that holds nothing but exact pins with ha
   (`; sys_platform == 'win32'`), and has at least one `--hash=sha256:<64 hex digits>`;
 - no other option (`--index-url`, `-e`, `-r`, `--find-links`, ...) and no URL or path
   requirement;
-- it pins `uvicorn` and `epicstaff-plugin`, which run every backend
+- it pins `uvicorn` and `epicstaff-store`, which run every backend
   ([Runtime](runtime.md#how-the-backend-is-started));
 - it does not pin `pip`: the node installs a backend with its own pip, never one from the package.
   The error reads `line N: pip may not be pinned: the plugin node installs a backend with its own
@@ -384,7 +395,8 @@ refused when the node installs the backend, naming the wheel and the platform.
 | Compression | Stored or deflate; no encryption |
 | Paths | UTF-8 in NFC form, `/`-separated and relative: no `..` or `.` segment, no empty segment, no leading `/`, no `\`, no drive letter, no control character, at most 1024 bytes. No two paths may differ only in case, and no file may also be a folder of another (`spa/a` and `spa/a/b.js`), case ignored |
 | Entry types | Regular files only: symbolic links and special files are refused |
-| SPA | At most 2000 files and 50 MiB in total |
+| SPA | At most 2000 files and 50 MiB in total under `spa/` |
+| SPA lock | `locks/spa/package-lock.json` at most 32 MiB, a market's cap on the lock it scans |
 | Migrations | At most 64 MiB in total under `database/migrations/` |
 | Icon | At most 64 KiB |
 | Menu icons | At most 16 KiB each, and at most 12 files under `icons/` |
@@ -394,10 +406,18 @@ refused when the node installs the backend, naming the wheel and the platform.
 
 `icon.png` must be a PNG image. `icon.svg` must be UTF-8 XML with an `<svg>` root, inert and still:
 
+- Only SVG elements: every element is in the SVG namespace (`http://www.w3.org/2000/svg`) and is one SVG 2
+  defines, by its exact name (`clipPath`, not `clippath`): `a`, `circle`, `clipPath`, `defs`, `desc`, `ellipse`, the
+  filter primitives (`fe…`), `filter`, `g`, `image`, `line`, `linearGradient`, `marker`, `mask`, `metadata`, `mpath`,
+  `path`, `pattern`, `polygon`, `polyline`, `radialGradient`, `rect`, `stop`, `style`, `svg`, `switch`, `symbol`,
+  `text`, `textPath`, `title`, `tspan`, `use`, `view`. An XHTML `<iframe>`, `<img>` or `<meta>` runs script or loads
+  a page when the file is opened on its own, and editor data such as Inkscape's `<sodipodi:namedview>` or the RDF in
+  `<metadata>` is refused too: export a plain SVG.
 - No `<script>` or `<foreignObject>` element, and no event-handler attribute (`onload`, `onclick`, …).
 - No DOCTYPE or entity declaration, and no stylesheet processing instruction.
-- No reference outside the file: an `href` or `src` that is not `#…`, a CSS `url(…)` that is not `url(#…)`, or
-  `@import`.
+- No reference outside the file: an `href` or `src` that is not `#…`, a CSS `url(…)` that is not `url(#…)`,
+  `image-set(…)`, `-webkit-image-set(…)` or `src(…)`, or `@import`; and no attribute that names or holds a document, page or
+  image, whatever its value: `srcdoc`, `srcset`, `data`, `poster`, `action`, `formaction`, `ping` or `xml:base`.
 - No animation: no SMIL animation element (`<animate>`, `<set>`, `<animateTransform>`, `<animateMotion>`,
   `<animateColor>`, `<discard>`), and no CSS animation or transition in a `<style>` element or a `style` attribute:
   no `@keyframes` rule and no `animation`, `animation-*`, `transition` or `transition-*` property, with or without a
@@ -406,8 +426,9 @@ refused when the node installs the backend, naming the wheel and the platform.
 - At most 32 `<use>` elements, and none whose target is a `<use>` or holds one, so that `<use>` elements cannot copy
   each other in a chain. A `<use>` refers only to an element of the same file (`#<id>`), like every reference.
 
-These checks read CSS the way a browser does: escapes are decoded first (`u\72l(` is `url(`), every piece of text in
-a `<style>` element counts, and a comment between a property and its colon does not hide it. They read text, not
+These checks read CSS the way a browser does: escapes are decoded first (`u\72l(` is `url(`), and a comment between
+a property and its colon does not hide it. A `<style>` element holds text only: one with a child element is refused,
+since a browser skips the child and joins the text around it. They read text, not
 CSS rules, so these words are refused anywhere in an icon's CSS, in a comment or a string too: `@keyframes`, and
 `animation` or `transition` (or one of their `-*` properties) followed by a colon or a comment.
 
@@ -426,10 +447,14 @@ Problems with the icon are located at `package.icon.svg` or `package.icon.png`, 
 | `is not UTF-8`, `declares an encoding other than UTF-8` | An SVG in another encoding |
 | `must not contain a DOCTYPE or entity declaration`, `must not reference a stylesheet` | A DOCTYPE, an entity declaration or an `<?xml-stylesheet?>` instruction |
 | `is not well-formed XML (<parser error>)`, `does not have an <svg> root element` | Not an SVG document |
+| `contains an element outside the SVG namespace (<name>)` | An element of another namespace (XHTML, an editor's) or of none |
+| `contains an unknown SVG element (<name>)` | An element in the SVG namespace that SVG 2 does not define, or in the wrong case |
 | `contains a <script> element`, `contains a <foreignObject> element` | Script or HTML in the SVG |
 | `has an event handler attribute (<name>)` | An `on…` attribute |
 | `references an outside resource (<attribute>)`, `has a style that references an outside resource` | A reference outside the file, in an attribute or in a `<style>` element |
+| `has a srcdoc attribute`, `has a srcset attribute`, `has a data attribute`, `has a poster attribute`, `has an action attribute`, `has a formaction attribute`, `has a ping attribute`, `has an xml:base attribute` | An attribute that names or holds a document, page or image |
 | `contains an animation element (<name>)` | A SMIL animation element |
+| `has a style with a child element` | A `<style>` element that holds an element, not only text |
 | `has a style with a CSS animation or transition`, `has a CSS animation or transition (style)` | A CSS animation or transition in a `<style>` element or in a `style` attribute |
 | `has more than 32 <use> elements` | Too many `<use>` elements |
 | `has a <use> element whose target is or contains a <use> element` | A chain of `<use>` elements |
@@ -450,7 +475,7 @@ covers the whole package:
   `json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)` encoded as
   UTF-8 gives, without a trailing newline.
 
-`epicstaff-plugin pack` writes it for you.
+`epicstaff-store pack` writes it for you.
 
 ### CONTENTS.json.minisig
 
@@ -465,18 +490,26 @@ plugin=<id> version=<version> contents_sha256=<SHA-256 of CONTENTS.json, lower-c
 
 ## Errors
 
-An upload that breaks a rule is answered `400` with code `invalid_plugin` and one entry per
-problem in `errors`. `epicstaff-plugin validate` prints the same problems as `loc: message`
-lines.
+An upload that breaks a rule is answered `400` with code `invalid_plugin` and one item per
+problem in `errors`, its `attr` the problem's location (`loc`). `epicstaff-store validate --json`
+answers with the same problems, each with its `loc`; without `--json` it prints them grouped by file.
 
 ```json
 {
-  "status_code": 400,
-  "code": "invalid_plugin",
-  "message": "The plugin package is invalid. 2 problems found.",
+  "type": "client_error",
   "errors": [
-    { "loc": "manifest.id", "message": "'admin' is reserved" },
-    { "loc": "package.spa/app.js", "message": "is not listed in CONTENTS.json" }
+    {
+      "code": "invalid_plugin",
+      "detail": "'admin' is reserved",
+      "attr": "manifest.id",
+      "context": null
+    },
+    {
+      "code": "invalid_plugin",
+      "detail": "is not listed in CONTENTS.json",
+      "attr": "package.spa/app.js",
+      "context": null
+    }
   ]
 }
 ```

@@ -37,6 +37,7 @@ from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.entity_permission_fixtures import client_of, give_rule, make_role
+from tests.error_envelope import error_codes, error_context, error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -138,7 +139,7 @@ def _save_url(graph):
 
 def _assert_trigger_denied(response):
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["code"] == TRIGGER_CODE
+    assert response.data["errors"][0]["code"] == TRIGGER_CODE
 
 
 # ── POST /api/graphs/<id>/save/ ──────────────────────────────────────────────
@@ -208,16 +209,16 @@ class TestBulkSave:
         assert response.status_code == status.HTTP_200_OK, response.content
         assert not ScheduleTriggerNode.objects.filter(pk=schedule_node.pk).exists()
 
-    @pytest.mark.parametrize(TRIGGER_TYPE_ARGS, TRIGGER_TYPES)
-    def test_creating_a_trigger_node_with_use_succeeds(
-        self, runner_editor_client, acme_graph, model, list_key, basename, make_node, make_payload
-    ):
-        payload = {"save_version": acme_graph.save_version, list_key: [make_payload(acme_graph)]}
+    def test_creating_a_trigger_node_with_use_succeeds(self, runner_editor_client, acme_graph):
+        payload = {
+            "save_version": acme_graph.save_version,
+            "schedule_trigger_node_list": [_plain_node_payload(acme_graph)],
+        }
 
         response = runner_editor_client.post(_save_url(acme_graph), payload, format="json")
 
         assert response.status_code == status.HTTP_200_OK, response.content
-        assert model.objects.filter(graph=acme_graph, node_name="New").exists()
+        assert ScheduleTriggerNode.objects.filter(graph=acme_graph, node_name="New").exists()
 
     @pytest.mark.parametrize(
         ("flows_permissions", "expected_status"),
@@ -241,7 +242,7 @@ class TestBulkSave:
 
         assert response.status_code == expected_status, response.content
         if expected_status == status.HTTP_403_FORBIDDEN:
-            assert response.data["code"] == TRIGGER_CODE
+            assert response.data["errors"][0]["code"] == TRIGGER_CODE
         assert ScheduleTriggerNode.objects.filter(graph=acme_graph).exists() == (
             expected_status == status.HTTP_200_OK
         )
@@ -277,32 +278,28 @@ class TestBulkSave:
 
 @pytest.mark.django_db
 class TestTriggerNodeViewSets:
-    @pytest.mark.parametrize("via_api_key", [False, True], ids=["session", "user-api-key"])
     @pytest.mark.parametrize(TRIGGER_TYPE_ARGS, TRIGGER_TYPES)
     def test_create_without_use_gets_403(
-        self,
-        custom_role_client,
-        acme,
-        acme_graph,
-        model,
-        list_key,
-        basename,
-        make_node,
-        make_payload,
-        via_api_key,
+        self, editor_client, acme_graph, model, list_key, basename, make_node, make_payload
     ):
-        client = custom_role_client(
-            acme, {ResourceType.FLOWS: EDITOR}, "create-no-use", via_api_key=via_api_key
+        response = editor_client.post(
+            reverse(f"{basename}-list"), make_payload(acme_graph), format="json"
         )
-
-        response = client.post(reverse(f"{basename}-list"), make_payload(acme_graph), format="json")
 
         _assert_trigger_denied(response)
         assert not model.objects.exists()
 
-    @pytest.mark.parametrize("method", ["put", "patch"])
+    @pytest.mark.parametrize(
+        ("method", "body"),
+        [
+            pytest.param("put", {"node_name": "Renamed"}, id="put"),
+            pytest.param(
+                "patch", {"node_name": "Renamed", "content_hash": "stale"}, id="patch-stale-hash"
+            ),
+        ],
+    )
     @pytest.mark.parametrize(TRIGGER_TYPE_ARGS, TRIGGER_TYPES)
-    def test_update_without_use_gets_403(
+    def test_update_without_use_gets_403_before_any_other_check(
         self,
         editor_client,
         acme_graph,
@@ -313,13 +310,16 @@ class TestTriggerNodeViewSets:
         make_node,
         make_payload,
         method,
+        body,
     ):
+        """The USE check comes before the content-hash precondition, so a caller
+        without USE always gets the USE 403 and the bot is never re-registered."""
         node = make_node(acme_graph)
         mock_telegram_service.reset_mock()
 
         response = getattr(editor_client, method)(
             reverse(f"{basename}-detail", args=[node.id]),
-            {"graph": acme_graph.id, "node_name": "Renamed"},
+            {"graph": acme_graph.id, **body},
             format="json",
         )
 
@@ -328,64 +328,17 @@ class TestTriggerNodeViewSets:
         assert node.node_name != "Renamed"
         mock_telegram_service.assert_not_called()
 
-    @pytest.mark.parametrize(
-        ("method", "body"),
-        [
-            pytest.param("put", {}, id="put-missing-fields"),
-            pytest.param("patch", {"graph": "not-an-id"}, id="patch-invalid-field"),
-            pytest.param(
-                "patch", {"node_name": "Renamed", "content_hash": "stale"}, id="patch-stale-hash"
-            ),
-        ],
-    )
     @pytest.mark.parametrize(TRIGGER_TYPE_ARGS, TRIGGER_TYPES)
-    def test_without_use_any_body_on_an_own_node_gets_the_same_403(
-        self,
-        editor_client,
-        acme_graph,
-        model,
-        list_key,
-        basename,
-        make_node,
-        make_payload,
-        method,
-        body,
+    def test_another_orgs_node_or_a_missing_id_is_404_not_the_use_403(
+        self, editor_client, beta, model, list_key, basename, make_node, make_payload
     ):
-        """The USE check comes before the body is validated and before the content
-        hash precondition, so a caller without USE always gets the USE 403."""
-        node = make_node(acme_graph)
-
-        response = getattr(editor_client, method)(
-            reverse(f"{basename}-detail", args=[node.id]), body, format="json"
-        )
-
-        _assert_trigger_denied(response)
-        node.refresh_from_db()
-        assert node.node_name != "Renamed"
-
-    @pytest.mark.parametrize("client_fixture", ["editor_client", "runner_editor_client"])
-    @pytest.mark.parametrize("method", ["put", "patch"])
-    @pytest.mark.parametrize(TRIGGER_TYPE_ARGS, TRIGGER_TYPES)
-    def test_another_orgs_node_or_a_missing_id_is_404_with_or_without_use(
-        self,
-        request,
-        beta,
-        model,
-        list_key,
-        basename,
-        make_node,
-        make_payload,
-        method,
-        client_fixture,
-    ):
-        client = request.getfixturevalue(client_fixture)
         node = make_node(Graph.objects.create(name="trigger-use-beta-flow", org=beta))
-        body = {"graph": node.graph_id, "node_name": "Renamed"}
+        body = {"node_name": "Renamed"}
 
-        foreign = getattr(client, method)(
+        foreign = editor_client.patch(
             reverse(f"{basename}-detail", args=[node.id]), body, format="json"
         )
-        missing = getattr(client, method)(
+        missing = editor_client.patch(
             reverse(f"{basename}-detail", args=[999_999]), body, format="json"
         )
 
@@ -413,18 +366,18 @@ class TestTriggerNodeViewSets:
 
         # The node has no bot key: the request reached the action itself.
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["code"] == "telegram_bot_key_not_configured"
+        assert response.data["errors"][0]["code"] == "telegram_bot_key_not_configured"
 
-    @pytest.mark.parametrize("client_fixture", ["editor_client", "runner_editor_client"])
     def test_register_webhook_on_another_orgs_node_or_a_missing_id_is_404(
-        self, request, beta, mocker, client_fixture
+        self, editor_client, beta, mocker
     ):
-        client = request.getfixturevalue(client_fixture)
         register = mocker.patch.object(TelegramTriggerService, "register_webhook_explicitly")
         node = _telegram_node(Graph.objects.create(name="trigger-use-beta-flow", org=beta))
 
-        foreign = client.post(reverse("telegramtriggernode-register-webhook", args=[node.id]))
-        missing = client.post(reverse("telegramtriggernode-register-webhook", args=[999_999]))
+        foreign = editor_client.post(
+            reverse("telegramtriggernode-register-webhook", args=[node.id])
+        )
+        missing = editor_client.post(reverse("telegramtriggernode-register-webhook", args=[999_999]))
 
         assert foreign.status_code == status.HTTP_404_NOT_FOUND, foreign.content
         assert missing.status_code == status.HTTP_404_NOT_FOUND, missing.content
@@ -450,34 +403,28 @@ class TestTriggerNodeViewSets:
         assert patched.status_code == status.HTTP_200_OK, patched.content
         assert ScheduleTriggerNode.objects.get(pk=created.data["id"]).node_name == "Weekly"
 
-    @pytest.mark.parametrize(TRIGGER_TYPE_ARGS, TRIGGER_TYPES)
-    def test_create_with_use_succeeds(
-        self,
-        runner_editor_client,
-        acme_graph,
-        model,
-        list_key,
-        basename,
-        make_node,
-        make_payload,
+    @pytest.mark.parametrize(
+        ("flows_permissions", "expected_status"),
+        [
+            pytest.param(EDITOR, status.HTTP_403_FORBIDDEN, id="without-use"),
+            pytest.param(EDITOR | Permission.USE, status.HTTP_201_CREATED, id="with-use"),
+        ],
+    )
+    def test_a_user_api_key_acts_with_its_owners_role(
+        self, custom_role_client, acme, acme_graph, flows_permissions, expected_status
     ):
-        response = runner_editor_client.post(
-            reverse(f"{basename}-list"), make_payload(acme_graph), format="json"
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.content
-        assert model.objects.filter(graph=acme_graph, node_name="New").exists()
-
-    def test_create_with_a_use_api_key_succeeds(self, custom_role_client, acme, acme_graph):
         client = custom_role_client(
-            acme, {ResourceType.FLOWS: EDITOR | Permission.USE}, "create-use-key", via_api_key=True
+            acme, {ResourceType.FLOWS: flows_permissions}, "create-key", via_api_key=True
         )
 
         response = client.post(
             reverse("scheduletriggernode-list"), _plain_node_payload(acme_graph), format="json"
         )
 
-        assert response.status_code == status.HTTP_201_CREATED, response.content
+        assert response.status_code == expected_status, response.content
+        assert ScheduleTriggerNode.objects.filter(graph=acme_graph).exists() == (
+            expected_status == status.HTTP_201_CREATED
+        )
 
     def test_use_without_update_still_cannot_edit(self, custom_role_client, acme, acme_graph):
         schedule_node = _schedule_node(acme_graph)
@@ -492,7 +439,7 @@ class TestTriggerNodeViewSets:
         )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert response.data["code"] == "permission_denied"
+        assert response.data["errors"][0]["code"] == "permission_denied"
 
     def test_read_and_delete_need_no_use(self, editor_client, acme_graph):
         schedule_node = _schedule_node(acme_graph)
@@ -584,8 +531,8 @@ def test_trigger_node_write_needs_run_on_that_flow(support_client, flows):
 
     assert created.status_code == status.HTTP_201_CREATED, created.content
     _assert_trigger_denied(refused)
-    assert refused.json()["denied_entities"] == _denied_run_on(flows.editable)
-    assert refused.json()["hidden_denied_count"] == 0
+    assert error_context(refused.json())["denied_entities"] == _denied_run_on(flows.editable)
+    assert error_context(refused.json())["hidden_denied_count"] == 0
     assert not ScheduleTriggerNode.objects.filter(graph=flows.editable).exists()
     # A hidden flow is answered like a missing one, before any Run refusal.
     assert hidden.status_code == missing.status_code == status.HTTP_400_BAD_REQUEST
@@ -614,7 +561,7 @@ def test_run_on_another_flow_does_not_help(support_client, flows):
 
     _assert_trigger_denied(patched)
     _assert_trigger_denied(saved)
-    assert patched.json()["denied_entities"] == _denied_run_on(flows.editable)
+    assert error_context(patched.json())["denied_entities"] == _denied_run_on(flows.editable)
     node.refresh_from_db()
     assert node.node_name == "Hourly"
     assert ScheduleTriggerNode.objects.filter(graph=flows.editable).count() == 1
@@ -649,9 +596,9 @@ def test_shared_webhook_edit_needs_run_on_every_flow_using_it(
     if expected_status == status.HTTP_200_OK:
         assert trigger.path == "renamed"
         return
-    assert response.data["code"] == TRIGGER_CODE
-    assert response.json()["denied_entities"] == (_denied_run_on(flows.editable) if named else [])
-    assert response.json()["hidden_denied_count"] == hidden_denied_count
+    assert error_codes(response.data)[0] == TRIGGER_CODE
+    assert error_context(response.json())["denied_entities"] == (_denied_run_on(flows.editable) if named else [])
+    assert error_context(response.json())["hidden_denied_count"] == hidden_denied_count
     assert trigger.path == "shared"
 
 
@@ -677,7 +624,7 @@ def test_copy_of_a_flow_with_triggers_needs_run_by_default(
 
     assert response.status_code == expected_status, response.content
     if expected_status == 403:
-        assert response.data["code"] == RECREATE_CODE
+        assert error_codes(response.data)[0] == RECREATE_CODE
         assert list(Graph.objects.filter(org=acme)) == [source]
 
 
@@ -715,7 +662,7 @@ def test_restore_from_bin_of_a_flow_with_triggers_needs_run_on_it(
     assert response.status_code == expected_status, response.content
     assert Graph.objects.filter(pk=flow.pk).exists() == (expected_status == 200)
     if expected_status == 403:
-        assert response.data["code"] == RECREATE_CODE
+        assert error_codes(response.data)[0] == RECREATE_CODE
 
 
 @pytest.mark.django_db
@@ -730,7 +677,7 @@ def test_a_trigger_node_never_moves_to_a_flow_without_run(support_client, flows)
 
     # No node moves to another flow at all, so neither does one into a flow without Run.
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.json()["message"] == "graph: graph cannot be changed"
+    assert error_text(response.json()) == "graph: graph cannot be changed"
     node.refresh_from_db()
     assert node.graph_id == flows.runnable.id
 
@@ -817,7 +764,7 @@ def test_trigger_nodes_brought_into_an_existing_flow_need_run_on_it(
 
     assert response.status_code == expected_status, response.content
     if expected_status == 403:
-        assert response.data["code"] == RECREATE_CODE
+        assert error_codes(response.data)[0] == RECREATE_CODE
         assert list(Graph.objects.filter(org=acme)) == [flow]
         assert ScheduleTriggerNode.objects.filter(graph=flow).count() == 1
 

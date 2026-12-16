@@ -1,5 +1,3 @@
-from contextlib import contextmanager
-
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -12,8 +10,7 @@ from rbac.identity.passwords.token_repository import PasswordResetTokenRepositor
 from rbac.models import ApiKey, OrganizationConfig, OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 
-from user_audit import background, middleware
-from user_audit.context import user_action_context
+from user_audit import background
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -26,21 +23,6 @@ PASSWORD = "StrongPass123!"
 def admin_in_two_orgs(admin_acme, beta, role_member):
     OrganizationUser.objects.create(user=admin_acme, org=beta, role=role_member)
     return admin_acme
-
-
-@pytest.fixture
-def request_contexts(monkeypatch):
-    """The user-action context of each request served, to read its `recorded` flag."""
-    contexts = []
-
-    @contextmanager
-    def capturing(request):
-        with user_action_context(request) as context:
-            contexts.append(context)
-            yield context
-
-    monkeypatch.setattr(middleware, "user_action_context", capturing)
-    return contexts
 
 
 def _make_key(owner, org, name):
@@ -148,16 +130,6 @@ def test_login_unknown_email_records_nothing(
     assert sent_events == []
 
 
-def test_login_with_missing_password_records_nothing(
-    api_client, admin_acme, sent_events, django_capture_on_commit_callbacks
-):
-    with django_capture_on_commit_callbacks(execute=True):
-        response = api_client.post(reverse("login"), {"email": admin_acme.email}, format="json")
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert sent_events == []
-
-
 def test_logout_records_signed_out(
     client_as, admin_in_two_orgs, acme, beta, sent_events, django_capture_on_commit_callbacks
 ):
@@ -235,7 +207,6 @@ def test_change_role_records_updated_member_with_previous_role(
 
 
 def test_change_role_to_the_same_role_records_nothing(
-    request_contexts,
     client_as,
     admin_acme,
     acme,
@@ -248,14 +219,14 @@ def test_change_role_to_the_same_role_records_nothing(
     membership = OrganizationUser.objects.create(user=bob, org=acme, role=role_member)
 
     with django_capture_on_commit_callbacks(execute=True):
-        client_as(admin_acme).patch(
+        response = client_as(admin_acme).patch(
             f"/api/admin/memberships/{membership.id}/",
             {"role_id": role_member.id},
             format="json",
         )
 
+    assert response.status_code == status.HTTP_200_OK, response.content
     assert sent_events == []
-    assert request_contexts[-1].recorded is True
 
 
 def test_add_member_records_created_member(
@@ -371,7 +342,7 @@ def test_refused_role_duplicate_records_nothing(
             f"/api/admin/roles/{source.json()['id']}/duplicate/", {"name": "auditor"}, format="json"
         )
 
-    assert refused.json()["code"] == "role_name_conflict"
+    assert refused.json()["errors"][0]["code"] == "role_name_conflict"
     assert sent_events == []
 
 
@@ -399,7 +370,7 @@ def test_role_duplicate_refused_by_the_ceiling_records_nothing(
             f"/api/admin/roles/{source.json()['id']}/duplicate/", {"name": "Cleaner copy"}, format="json"
         )
 
-    assert refused.json()["code"] == "permission_escalation_denied"
+    assert refused.json()["errors"][0]["code"] == "permission_escalation_denied"
     assert sent_events == []
 
 
@@ -408,10 +379,6 @@ def test_role_duplicate_refused_by_the_ceiling_records_nothing(
     [
         ({"name": "Reviewer"}, [("renamed", "Reviewer", "Auditor")]),
         ({"description": "Reads flows"}, [("updated", "Auditor", None)]),
-        (
-            {"permissions": [{"resource_type": "flows", "actions": ["read", "update"]}]},
-            [("updated", "Auditor", None)],
-        ),
         (
             {"name": "Reviewer", "permissions": [], "keep_existing_item_actions": True},
             [("renamed", "Reviewer", "Auditor"), ("updated", "Reviewer", None)],
@@ -437,7 +404,6 @@ def test_role_duplicate_refused_by_the_ceiling_records_nothing(
     ids=[
         "rename",
         "description",
-        "permissions",
         "rename-and-permissions",
         "unchanged",
         "unchanged-with-a-resource-granted-nothing",
@@ -446,7 +412,6 @@ def test_role_duplicate_refused_by_the_ceiling_records_nothing(
 def test_role_update_records_a_rename_and_other_changes_apart(
     change,
     expected,
-    request_contexts,
     client_as,
     admin_acme,
     acme,
@@ -477,7 +442,6 @@ def test_role_update_records_a_rename_and_other_changes_apart(
         (event.action, event.target_name, event.previous_name) for event in sent_events
     ] == expected
     assert all(event.target_id == str(role_id) for event in sent_events)
-    assert request_contexts[-1].recorded is True
 
 
 def test_api_key_create_records_created_in_the_keys_org_only(
@@ -496,7 +460,6 @@ def test_api_key_create_records_created_in_the_keys_org_only(
 
 
 def test_api_key_revoke_records_updated_once(
-    request_contexts,
     admin_acme, acme, sent_events, django_capture_on_commit_callbacks
 ):
     client = _jwt_client(admin_acme)
@@ -512,8 +475,6 @@ def test_api_key_revoke_records_updated_once(
     assert [(e.action, e.org_id, e.target_id, e.target_name) for e in sent_events] == [
         ("updated", acme.id, str(key_id), "ci")
     ]
-    # The repeat revoke changed nothing, yet its request counts as handled.
-    assert request_contexts[-1].recorded is True
 
 
 def test_api_key_delete_records_deleted_with_the_key_name(
@@ -619,8 +580,7 @@ def test_retention_change_records_updated_organization(
     )
 
 
-def test_retention_resent_unchanged_records_nothing_but_marks_the_request_handled(
-    request_contexts,
+def test_retention_resent_unchanged_records_nothing(
     client_as,
     admin_acme,
     acme,
@@ -638,11 +598,10 @@ def test_retention_resent_unchanged_records_nothing_but_marks_the_request_handle
 
     assert response.status_code == status.HTTP_200_OK
     assert sent_events == []
-    assert request_contexts[-1].recorded is True
 
 
-def test_organization_rename_to_the_same_name_records_nothing_but_marks_handled(
-    request_contexts, client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
+def test_organization_rename_to_the_same_name_records_nothing(
+    client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
 ):
     with django_capture_on_commit_callbacks(execute=True):
         response = client_as(admin_acme).patch(
@@ -651,7 +610,6 @@ def test_organization_rename_to_the_same_name_records_nothing_but_marks_handled(
 
     assert response.status_code == status.HTTP_200_OK
     assert sent_events == []
-    assert request_contexts[-1].recorded is True
 
 
 def test_organization_rename_records_renamed_with_previous_name(
@@ -675,7 +633,7 @@ def test_organization_rename_records_renamed_with_previous_name(
 
 
 def test_role_update_dry_run_records_nothing(
-    request_contexts, client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
+    client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
 ):
     client = client_as(admin_acme)
     created = client.post(
@@ -694,5 +652,5 @@ def test_role_update_dry_run_records_nothing(
         )
 
     assert response.status_code == status.HTTP_200_OK, response.content
+    # The middleware's fallback records through the same sender, so this covers it too.
     assert sent_events == []
-    assert request_contexts[-1].recorded is True

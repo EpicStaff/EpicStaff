@@ -4,7 +4,7 @@ import time
 from collections.abc import Callable
 
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Model, QuerySet
 from rest_framework.exceptions import APIException
 from tables.exceptions import NotInRecycleBinError, OrgSaveInProgressError
 from tables.services.checked_save_locks import lock_org_checked_saves
@@ -45,6 +45,11 @@ class RecycleBinBulkService:
         or code declaring secrets without secrets:USE) is reported as failed with that
         refusal; the others are still restored.
 
+        For a resource with `restore_without_owner` (flow versions), the items go newest
+        first and share one set of new owners: the first version of a binned flow that
+        comes back (the newest, unless its restore is refused) makes the new flow, and the
+        others of that flow move into it.
+
         Args:
             binned: The org's bin entries `user` may restore: RecycleBinService.binned()
                 for `resource`, narrowed to the items the user could View.
@@ -56,7 +61,9 @@ class RecycleBinBulkService:
         """
         mark_request_handled()
         result = BulkRestoreResult()
-        roots = cls._roots(binned, ids)
+        new_owners: dict[int, Model] = {}
+        newest_first = resource.restore_without_owner is not None
+        roots = cls._roots(resource, binned, ids, newest_first=newest_first)
         for root in roots:
             try:
                 with transaction.atomic():
@@ -65,7 +72,7 @@ class RecycleBinBulkService:
                     if _assert_may_restore is not None:
                         _assert_may_restore([root])
                     _assert_user_may_restore(resource, user, org_id, root)
-                    restored = RestoreService.restore(root)
+                    restored = RestoreService.restore(root, user=user, new_owners=new_owners)
                 result.restored.append(restored)
             except OrgSaveInProgressError as error:
                 # Every later item would wait out the same lock: report them all now.
@@ -96,7 +103,7 @@ class RecycleBinBulkService:
         """
         mark_request_handled()
         result = BulkPurgeResult()
-        for root in cls._roots(RecycleBinService.binned(resource, org_id), ids):
+        for root in cls._roots(resource, RecycleBinService.binned(resource, org_id), ids):
             pk = root.pk
             try:
                 PurgeService.purge(root, actor=actor)
@@ -108,16 +115,31 @@ class RecycleBinBulkService:
         return result
 
     @staticmethod
-    def _roots(binned: QuerySet, ids: list[int] | None):
-        """The binned rows to act on, re-read one by one: an earlier item may have taken a later one along."""
+    def _roots(
+        resource: BinResource,
+        binned: QuerySet,
+        ids: list[int] | None,
+        *,
+        newest_first: bool = False,
+    ):
+        """The binned rows to act on, re-read one by one: an earlier item may have taken a later one along.
+
+        `newest_first` orders them by when the rows were created, newest first, instead of
+        the order asked for (or, for the whole bin, the most recently deleted first).
+        """
         if ids is None:
-            target_ids = list(
-                binned.order_by("-soft_deleted_at", "-pk").values_list("pk", flat=True)
-            )
+            ordering = _newest_first(resource) if newest_first else ("-soft_deleted_at", "-pk")
+            target_ids = list(binned.order_by(*ordering).values_list("pk", flat=True))
         else:
             target_ids = list(dict.fromkeys(ids))
             if binned.filter(pk__in=target_ids).count() != len(target_ids):
                 raise NotInRecycleBinError()
+            if newest_first:
+                target_ids = list(
+                    binned.filter(pk__in=target_ids)
+                    .order_by(*_newest_first(resource))
+                    .values_list("pk", flat=True)
+                )
         for pk in target_ids:
             root = binned.filter(pk=pk).first()
             if root is not None:
@@ -149,3 +171,9 @@ def _assert_user_may_restore(resource: BinResource, user, org_id: int, root) -> 
     secret_code_access.assert_user_may_restore(user, org_id, root)
     if resource._assert_may_restore_file_access is not None:
         resource._assert_may_restore_file_access(user, org_id, root)
+
+
+def _newest_first(resource: BinResource) -> tuple[str, ...]:
+    """Newest rows first: by `created_at` where the model has one, else by pk."""
+    field_names = {model_field.name for model_field in resource.model._meta.concrete_fields}
+    return ("-created_at", "-pk") if "created_at" in field_names else ("-pk",)

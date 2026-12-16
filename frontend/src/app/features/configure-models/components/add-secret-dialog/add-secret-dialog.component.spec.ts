@@ -7,6 +7,7 @@ import { SecretsStorageService } from '@shared/services';
 import { Subject } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
+import { entityRefusalEnvelope } from '../../../../shared/testing/error-envelope.testing';
 import { AddSecretDialogComponent, AddSecretDialogData } from './add-secret-dialog.component';
 
 const API_URL = 'http://api/';
@@ -149,7 +150,17 @@ describe('AddSecretDialogComponent', () => {
         clickButton(fixture, 'Save');
 
         http.expectOne({ method: 'PUT', url: `${SECRETS_URL}7/value/` }).flush(
-            { message: 'You need permission to use secrets to change a value.' },
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'invalid',
+                        detail: 'You need permission to use secrets to change a value.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
             { status: 400, statusText: 'Bad Request' }
         );
         fixture.detectChanges();
@@ -165,10 +176,10 @@ describe('AddSecretDialogComponent', () => {
         type(fixture, 'textarea', 'sk-new-value');
         clickButton(fixture, 'Save');
 
-        http.expectOne({ method: 'PUT', url: `${SECRETS_URL}7/value/` }).flush(
-            { code: 'entity_permission_denied', message: 'Not allowed.' },
-            { status, statusText: 'Refused' }
-        );
+        http.expectOne({ method: 'PUT', url: `${SECRETS_URL}7/value/` }).flush(entityRefusalEnvelope('Not allowed.'), {
+            status,
+            statusText: 'Refused',
+        });
         fixture.detectChanges();
 
         const shown = (fixture.nativeElement as HTMLElement).querySelector('.add-secret-dialog__error-message p');

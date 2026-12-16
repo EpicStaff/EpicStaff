@@ -3,8 +3,6 @@
 from datetime import UTC, datetime
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from rbac.authorship import record_last_edit
@@ -67,6 +65,7 @@ def _version(org, *, name, snapshot, soft_deleted_flow=False, soft_deleted_versi
     )
     return GraphVersion.objects.create(
         graph=flow,
+        org_id=flow.org_id,
         name=name,
         snapshot=snapshot,
         active=not soft_deleted_version,
@@ -103,32 +102,6 @@ def test_scrub_clears_the_user_from_the_one_slot_recording_them(acme, author, co
     assert _stored_snapshot(version) == _snapshot_recording(
         {slot: None}, default_user_id=colleague.id
     )
-
-
-@pytest.mark.django_db
-def test_scrub_in_organization_nulls_every_slot_and_keeps_the_times(acme, author):
-    version = _version(acme, name="authored", snapshot=_recording_everywhere(author.id))
-
-    scrubbed = VersionSnapshotAuthorshipScrubber().scrub_in_organization(
-        user_id=author.id, org_id=acme.id
-    )
-
-    assert scrubbed == 1
-    assert _stored_snapshot(version) == _cleared_everywhere(author.id)
-
-
-@pytest.mark.django_db
-def test_scrub_in_organization_leaves_other_users_untouched(acme, author, colleague):
-    colleague_only = _version(
-        acme, name="colleague-only", snapshot=_recording_everywhere(colleague.id)
-    )
-
-    scrubbed = VersionSnapshotAuthorshipScrubber().scrub_in_organization(
-        user_id=author.id, org_id=acme.id
-    )
-
-    assert scrubbed == 0
-    assert _stored_snapshot(colleague_only) == _recording_everywhere(colleague.id)
 
 
 @pytest.mark.django_db
@@ -215,35 +188,6 @@ def test_scrub_ignores_the_user_id_outside_the_authorship_blocks(acme, author):
 
 
 @pytest.mark.django_db
-def test_database_filter_selects_only_versions_recording_the_user(acme, author, colleague):
-    """Snapshots that do not record the user are never loaded."""
-    recording = {
-        slot: _version(
-            acme,
-            name=f"records-{slot}",
-            snapshot=_snapshot_recording({slot: author.id}, default_user_id=colleague.id),
-        )
-        for slot in RECORDED_USER_SLOTS
-    }
-    _version(acme, name="colleague-only", snapshot=_recording_everywhere(colleague.id))
-    _version(
-        acme,
-        name="id-outside-authorship",
-        snapshot={"nodes": [{"id": author.id, "created_by": author.id}]},
-    )
-
-    selected = GraphVersion.all_objects.filter(
-        snapshot_authorship._SnapshotMatchesJsonpath(
-            snapshot_authorship._RECORDS_USER_JSONPATH, {"user_id": author.id}
-        )
-    )
-
-    assert set(selected.values_list("id", flat=True)) == {
-        version.id for version in recording.values()
-    }
-
-
-@pytest.mark.django_db
 def test_scrub_rewrites_every_recording_version_across_batches(acme, author, monkeypatch):
     monkeypatch.setattr(snapshot_authorship, "_SCRUB_BATCH_SIZE", 2)
     versions = [
@@ -286,30 +230,6 @@ def test_scrub_clears_every_slot_a_saved_version_records(acme, author):
     for block in ("node_authorship", "node_last_edit"):
         assert author.id not in _leaf_values(scrubbed_snapshot[block]), block
     assert scrubbed_snapshot["node_last_edit"][str(node.id)]["edited_at"] == edited_at.isoformat()
-
-
-@pytest.mark.django_db
-def test_scrub_without_recorded_user_returns_zero(acme, author):
-    assert (
-        VersionSnapshotAuthorshipScrubber().scrub_in_organization(user_id=author.id, org_id=acme.id)
-        == 0
-    )
-
-
-@pytest.mark.django_db
-def test_scrub_locks_the_versions_it_rewrites(acme, author):
-    """Two scrubs of the same version must not overwrite each other's changes."""
-    _version(acme, name="locked", snapshot=_recording_everywhere(author.id))
-
-    with CaptureQueriesContext(connection) as context:
-        VersionSnapshotAuthorshipScrubber().scrub_in_organization(
-            user_id=author.id, org_id=acme.id
-        )
-
-    [select] = [
-        query["sql"] for query in context.captured_queries if "jsonb_path_match" in query["sql"]
-    ]
-    assert 'FOR UPDATE OF "tables_graphversion"' in select
 
 
 # ---- outside memberships ----

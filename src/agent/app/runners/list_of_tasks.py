@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from loguru import logger
 
-from app.constants import FAILURE_STOP_REASONS
+from app.constants import FAILURE_STOP_REASONS, REFUSAL_STOP_REASONS
 from app.emitters.base import Emitter
 from app.enums import EmitterMode, RunType
-from app.exceptions import AgentServiceError
+from app.exceptions import AgentServiceError, LoopFailedError
 from app.logging_utils import format_exception_for_log
 from app.loop.context import AgentContext, CancellationCheck
+from app.loop.result import LoopResult
 from app.output.schema import add_usage
 from app.prompt.single_task import SingleTaskPromptBuilder
 from app.runners.base import Runner
@@ -19,7 +20,6 @@ from app.runners.task_execution import (
 from shared.models.agent_service import (
     AgentRequest,
     AgentTaskSpec,
-    LoopResult,
     TaskRunSummary,
     TokenUsage,
 )
@@ -112,6 +112,9 @@ class ListOfTasksRunner(Runner):
                     attachments=resolved.attachments,
                     correlation_id=request.correlation_id,
                     is_cancelled=is_cancelled,
+                    org_id=request.org_id,
+                    session_id=request.session_id,
+                    token_budget=request.token_budget,
                 )
                 messages = self._prompt_builder.build(
                     agent,
@@ -135,8 +138,8 @@ class ListOfTasksRunner(Runner):
                 )
 
                 if result.stop_reason in FAILURE_STOP_REASONS:
-                    raise AgentServiceError(
-                        f"task '{task.name}' failed: {result.error or result.stop_reason}"
+                    raise LoopFailedError(
+                        f"task '{task.name}' failed: {result.stop_reason}", result.failure
                     )
 
                 logger.debug(
@@ -164,6 +167,10 @@ class ListOfTasksRunner(Runner):
                     )
                 )
                 await emitter.on_task_finish(task.name, task_order, result)
+
+                # The spend ledger refuses every later task's LLM calls too.
+                if result.stop_reason in REFUSAL_STOP_REASONS:
+                    break
 
             assert last_result is not None  # _parse_tasks guarantees >=1 task
 

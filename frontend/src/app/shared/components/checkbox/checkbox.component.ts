@@ -26,6 +26,8 @@ export class CheckboxComponent implements ControlValueAccessor {
     ariaLabel = input<string | null>(null);
     /** The hover text, when it should say more than the label; without it the hover shows `ariaLabel`. */
     tooltip = input<string | null | undefined>(undefined);
+    /** Ids of the elements that describe the box (a hint, a problem), space-separated; none by default. */
+    ariaDescribedBy = input<string | null>(null);
 
     changed = output<boolean>();
 

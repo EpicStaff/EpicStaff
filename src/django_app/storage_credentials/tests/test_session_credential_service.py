@@ -18,13 +18,16 @@ from src.shared.models.graph_nodes import EndNodeData, GraphData, PythonNodeData
 from src.shared.models.sessions import SessionData
 from src.shared.models.storage_scope import StorageAccessEntry, StorageAction, StorageCredentials
 from src.shared.models.tools import PythonCodeData
+from realtime.models import RealtimeAgentChat
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
+    OrgStorageCredentialMissingError,
     TemporaryCredentialIssueError,
 )
 from storage_credentials.models import TemporaryStorageAccount
+from storage_credentials.services.org_credential_store import org_credential_store
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import Graph, PythonCodeResult, RealtimeAgentChat, Session
+from tables.models import Graph, PythonCodeResult, Session
 from tables.services.machine_file_access.compiler import CompiledFileAccess
 
 EVERY_ACTION = frozenset({StorageAction.READ, StorageAction.WRITE, StorageAction.DELETE})
@@ -252,6 +255,20 @@ class TestIssueSessionAccountsWithStorage(TestCase):
         assert mock_gateway_class.call_count == 2
 
 
+    @mock.patch("storage_credentials.services.session_credential_service.StorageAdminGateway")
+    def test_an_org_without_its_storage_credential_gets_the_missing_credential_error(self, mock_gateway_class):
+        org_credential_store.save(org=self.org, access_key="org_access_key", secret_key="org_secret_key")
+        org_credential_store.delete(org_id=self.org.id)
+
+        with pytest.raises(OrgStorageCredentialMissingError):
+            session_credential_service.issue_session_accounts(
+                session_data=_session_data(self.session.id), session_orm=self.session, org=self.org
+            )
+
+        mock_gateway_class.assert_not_called()
+        assert not TemporaryStorageAccount.objects.exists()
+
+
 @mock.patch("storage_credentials.services.session_credential_service.org_credential_store")
 @mock.patch("storage_credentials.services.session_credential_service.StorageAdminGateway")
 class TestMintedPolicyIsOrgPrefixed(TestCase):
@@ -412,6 +429,8 @@ class TestBadPathsAreRejected(TestCase):
             (["reports/../../org_999/"], "isn't allowed"),
             ([], "This run has no files it may use."),
             (["   "], "isn't allowed"),
+            # Normalization would change it: the ceiling judged the path as written.
+            (["/escaped/"], "isn't allowed"),
         ):
             with self.subTest(paths=paths):
                 with pytest.raises(CredentialScopeValidationError, match=re.escape(message)):
@@ -450,17 +469,4 @@ class TestBadPathsAreRejected(TestCase):
 
         assert _object_resources(_minted_policy(gateway)) == [
             f"arn:aws:s3:::{settings.STORAGE_BUCKET_NAME}/org_{self.org.id}/sessions/9/*"
-        ]
-
-    def test_absolute_path_is_confined_to_the_org_prefix(
-        self, mock_gateway_class, mock_org_store
-    ):
-        """A leading "/" must not produce a bucket-root resource."""
-        _stub_org_credentials(mock_org_store)
-        gateway = _stub_gateway(mock_gateway_class, "absolute_path_key")
-
-        self._issue("/escaped/")
-
-        assert _object_resources(_minted_policy(gateway)) == [
-            f"arn:aws:s3:::{settings.STORAGE_BUCKET_NAME}/org_{self.org.id}/escaped/*"
         ]

@@ -11,11 +11,12 @@ from clients.key_value import KeyValueClient
 from clients.subflow_dispatch import SubflowDispatchClient
 from dotdict import DotDict
 from foundation.cryptographer import AbstractCryptographer
+from foundation.schemas import ErrorDetailSchema
 from loguru import logger
 from models.graph_models import GraphMessage
 from services.agent_task_service import AgentTaskService
 from services.graph.events import StopEvent
-from services.graph.exceptions import StopSession
+from services.graph.exceptions import FLOW_FAILED_CODE, StopSession
 from services.graph.graph_builder import SessionGraphBuilder
 from services.knowledge_search_service import KnowledgeSearchService
 from services.redis_service import AsyncPubsubSubscriber, RedisService
@@ -32,41 +33,11 @@ from src.crew.services.graph.session_audit_provider import (
 )
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.models import SessionData, StopSessionMessage
-from src.shared.public_error import (
-    PublicErrorMessage,
-    build_public_error_message,
-    new_error_correlation_id,
-)
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from utils.singleton_meta import SingletonMeta
 
-
-def _extract_finish_token_total(message_data: dict) -> int:
-    """Extract total_tokens from a streamed custom-chunk's message_data, if any.
-
-    Mirrors the extraction logic in
-    tables/services/session_token_usage.py::extract_token_usage so both
-    sides agree on where token usage lives in a "finish" message: AgentNode
-    (services/graph/nodes/agent_node.py) and TaskNode
-    (services/graph/nodes/task_node.py) embed it as output["token_usage"].
-    Subgraph finish messages are re-streamed through the same parent
-    graph.astream() custom-stream (see subgraphs/subgraph_node.py
-    _execute_subgraph -> writer(data)), so nested agent/task nodes' finish
-    messages surface here too and are counted the same way.
-    """
-    if not isinstance(message_data, dict):
-        return 0
-
-    output = message_data.get("output")
-    token_usage = None
-    if isinstance(output, dict) and isinstance(output.get("token_usage"), dict):
-        token_usage = output["token_usage"]
-    elif isinstance(message_data.get("token_usage"), dict):
-        token_usage = message_data["token_usage"]
-
-    if not token_usage:
-        return 0
-
-    return token_usage.get("total_tokens", 0) or 0
+# Shown to the user when a session fails outside a node; the raw error is only logged.
+SESSION_FAILED_MESSAGE = "The flow failed."
 
 
 def _dispatch_session_audit(build_audit_coroutine: Callable[[], Coroutine]) -> None:
@@ -172,6 +143,10 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
 
     async def run_session(self, session_data: SessionData, stop_event: StopEvent):
         session_id = session_data.id
+        # The error item of the card streamed in the current graph step, if any. A failing
+        # node streams its card right before its exception ends the run, so a session that
+        # fails with one set needs no second error item.
+        node_error: dict | None = None
         try:
             audit_context = SessionAuditContext.from_session_data(session_data)
             register_session_audit_context(session_id, audit_context)
@@ -186,14 +161,18 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 )
             )
             # Run-level token hard stop: the run's typed budget, else the global
-            # default. Both None means no limit.
+            # default. Both None means no limit. Every LLM call checks it through the
+            # spend ledger before it runs.
             token_budget = session_data.token_budget
             if token_budget is None:
                 token_budget = DEFAULT_TOKEN_BUDGET
-            # Local to this call -- NOT stored on `self` -- so concurrent
-            # sessions (GraphSessionManagerService is a process-wide
-            # singleton) never share or leak a running total.
-            token_usage_total = 0
+            agent_task_service = (
+                self.agent_task_service.for_session(
+                    org_id=session_data.org_id, session_id=session_id, token_budget=token_budget
+                )
+                if self.agent_task_service is not None
+                else None
+            )
 
             session_graph_builder = SessionGraphBuilder(
                 session_id=session_id,
@@ -202,9 +181,10 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 knowledge_search_service=self.knowledge_search_service,
                 stop_event=stop_event,
                 secrets_cryptographer=self.secrets_cryptographer,
-                agent_task_service=self.agent_task_service,
+                agent_task_service=agent_task_service,
                 key_value_client=self.key_value_client,
                 subflow_dispatch_client=self.subflow_dispatch_client,
+                token_budget=token_budget,
             )
 
             graph = session_graph_builder.compile_from_schema(session_data=session_data)
@@ -221,51 +201,48 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
 
             await self.redis_service.aupdate_session_status(session_id=session_id, status="run")
             final_state = state  # Will be updated with last 'values' chunk
-            async for stream_mode, chunk in graph.astream(
-                input=state,
-                config={"recursion_limit": 1000},
-                stream_mode=["values", "custom"],
-            ):  # TODO: change hardcoded recursion limit
-                if stream_mode == "values":
-                    final_state = chunk
-                elif stream_mode == "custom":
-                    data = chunk.to_payload()
-                    encoded_data = GraphMessage.encode_payload(data)
-                    try:
-                        emit_session_audit_event(encoded_data)
-                    except Exception as audit_exc:
-                        # Audit must never break the primary pipeline - this
-                        # dispatch call must never propagate, no matter what
-                        # goes wrong inside it.
-                        logger.warning("Audit dispatch failed, dropping: {}", audit_exc)
+            try:
+                async for stream_mode, chunk in graph.astream(
+                    input=state,
+                    config={"recursion_limit": 1000},
+                    stream_mode=["values", "custom"],
+                ):  # TODO: change hardcoded recursion limit
+                    if stream_mode == "values":
+                        final_state = chunk
+                        # A step that ends normally handled any error card it streamed.
+                        node_error = None
+                    elif stream_mode == "custom":
+                        data = chunk.to_payload()
+                        encoded_data = GraphMessage.encode_payload(data)
+                        message_data = data.get("message_data") or {}
+                        if message_data.get("message_type") == "error":
+                            node_error = message_data.get("error")
+                        try:
+                            emit_session_audit_event(encoded_data)
+                        except Exception as audit_exc:
+                            # Audit must never break the primary pipeline - this
+                            # dispatch call must never propagate, no matter what
+                            # goes wrong inside it.
+                            logger.warning("Audit dispatch failed, dropping: {}", audit_exc)
 
-                    if token_budget is not None:
-                        token_usage_total += _extract_finish_token_total(
-                            data.get("message_data") or {}
-                        )
-                        if token_usage_total > token_budget:
-                            logger.warning(
-                                f"Session {session_id} exceeded token budget "
-                                f"({token_usage_total} > {token_budget}). "
-                                "Stopping session."
-                            )
-                            stop_event.reason = "token budget exceeded"
-                            # Reuse the existing manual-stop status/path
-                            # (StopEvent default_status="stop") -- same
-                            # mechanism as _handle_stop_session /
-                            # _handle_session_timeout, so the abort is
-                            # handled by the already-exercised StopSession
-                            # flow (nodes' _cleanup_on_stop, EndNode skip,
-                            # etc.) with no new status.
-                            stop_event.set()
+                        await self.redis_service.aadd_graph_message(data["uuid"], encoded_data)
+                    elif stream_mode == "values":
+                        final_state = chunk
 
-                    await self.redis_service.aadd_graph_message(data["uuid"], encoded_data)
-                elif stream_mode == "values":
-                    final_state = chunk
-
-                # Never log the chunk itself: it is the session's full state (variables, LLM
-                # replies), and crew's log mixes every organization's sessions.
-                logger.debug("Session {} streamed a {} chunk", session_id, stream_mode)
+                    # Never log the chunk itself: it is the session's full state (variables, LLM
+                    # replies), and crew's log mixes every organization's sessions.
+                    logger.debug("Session {} streamed a {} chunk", session_id, stream_mode)
+                    stop_event.check_stop()
+            except (TokenBudgetReached, SpendLimitReached) as refusal:
+                # A node's LLM call was refused: end the session through the same
+                # StopSession path as a manual stop (StopEvent default_status="stop").
+                logger.warning("Session {} stopped: {!r}", session_id, refusal)
+                stop_event.reason = (
+                    "token budget exceeded"
+                    if isinstance(refusal, TokenBudgetReached)
+                    else "spend limit reached"
+                )
+                stop_event.set()
                 stop_event.check_stop()
 
             end_node_result = session_graph_builder.end_node_result
@@ -371,12 +348,10 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 )
 
         except Exception as e:
-            correlation_id = new_error_correlation_id()
             logger.opt(exception=e).error(
-                "Failed to start session {session_id}: {error} (correlation_id={correlation_id})",
+                "Failed to start session {session_id}: {error}",
                 session_id=session_id,
                 error=str(e),
-                correlation_id=correlation_id,
             )
             logger.log(
                 BENCH_LEVEL,
@@ -387,14 +362,20 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 reason=type(e).__name__,
             )
 
-            public_error = build_public_error_message(
-                PublicErrorMessage.SESSION_EXECUTION_FAILED, correlation_id
-            )
+            # A node's failure is already on its error card; only a failure outside any
+            # node gets the session-level fact.
+            status_kwargs = {}
+            if not node_error:
+                status_kwargs["error"] = ErrorDetailSchema(
+                    code=FLOW_FAILED_CODE, detail=SESSION_FAILED_MESSAGE
+                ).model_dump()
             await self.redis_service.aupdate_session_status(
-                session_id=session_id, status="error", error=public_error
+                session_id=session_id, status="error", **status_kwargs
             )
             audit_context = get_session_audit_context(session_id)
-            failure_details = {"error": public_error}
+            failure_details = {
+                "error": node_error["detail"] if node_error else SESSION_FAILED_MESSAGE
+            }
             if audit_context is not None:
                 _dispatch_session_audit(
                     lambda: get_session_audit_writer().add_session_end(

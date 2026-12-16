@@ -1,6 +1,8 @@
 """A config row saved before the API validated its JSON fields must fail as a domain error.
 
-The rows are written through the ORM, bypassing the serializer, as older rows were.
+The rows are written through the ORM, bypassing the serializer, as older rows were. A
+value litellm would read as an environment reference (`os.environ/`, `oidc/`) fails the
+same way; it is refused when the client is built, whenever the row was saved.
 """
 
 import pytest
@@ -39,7 +41,29 @@ def test_get_llm_client_raises_invalid_config_naming_the_field(org, model, field
         get_llm_client(config, principal=None)
 
     assert excinfo.value.field_names == [field_name]
-    assert field_name in str(excinfo.value)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stored_value", "prefix"),
+    [("os.environ/DATABASE_PASSWORD", "os.environ/"), ("oidc/env/DATABASE_PASSWORD", "oidc/")],
+    ids=["environ", "oidc"],
+)
+def test_get_llm_client_refuses_an_environment_reference_naming_the_setting_not_the_value(
+    org, model, stored_value, prefix
+):
+    # litellm would send the server's environment variable to the endpoint in its place.
+    config = LLMConfig.objects.create(
+        custom_name="environment-reference", model=model, org=org, connection={"base_url": stored_value}
+    )
+
+    with pytest.raises(InvalidLLMConfigError) as excinfo:
+        get_llm_client(config, principal=None)
+
+    # Named as the argument the call sends: the stored `base_url` is sent as `api_base`.
+    assert excinfo.value.field_names == ["api_base"]
+    assert prefix in str(excinfo.value)
+    assert "DATABASE_PASSWORD" not in str(excinfo.value)
 
 
 @pytest.mark.django_db

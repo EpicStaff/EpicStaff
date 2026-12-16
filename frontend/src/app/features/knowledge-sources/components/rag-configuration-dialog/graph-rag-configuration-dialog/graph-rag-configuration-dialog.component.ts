@@ -4,6 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ButtonComponent } from '@shared/components';
 import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { extractFieldErrors, extractServerMessage, isSpendLimitRefusal } from '@shared/utils';
 import { EMPTY, Observable, of } from 'rxjs';
 import { filter, finalize, switchMap, tap } from 'rxjs/operators';
 
@@ -53,7 +54,7 @@ export class GraphRagConfigurationDialog extends RagConfigurationDialogComponent
         () => this.isPreparingIndexing() || (!this.docConfigIds().length && !this.hasUnsavedChanges())
     );
     runButtonLabel = computed(() => {
-        return this.ragConfiguration()?.indexMode() === 'total_reindex' ? 'Save & Re-index' : 'Save & Run Index';
+        return this.ragConfiguration()?.indexMode() === 'total_reindex' ? 'Reindex selected' : 'Index selected';
     });
     isIndexing = computed(() => this.collectionsStorage.getRagStatus(this.data.ragId, 'graph') === 'processing');
 
@@ -148,11 +149,14 @@ export class GraphRagConfigurationDialog extends RagConfigurationDialogComponent
             )
             .subscribe({
                 error: (err: HttpErrorResponse) => {
-                    if (err?.validationErrors?.length) {
-                        ragComponent.setServerValidationErrors(err.validationErrors);
+                    const fieldErrors = extractFieldErrors(err);
+                    if (fieldErrors.length && ragComponent.showsServerErrorsInline(fieldErrors)) {
+                        ragComponent.setServerValidationErrors(fieldErrors);
                         return;
                     }
-                    this.toast.error(err.error?.message || 'Files re-indexing failed');
+                    this.toast.error(extractServerMessage(err) ?? 'Files re-indexing failed', undefined, undefined, {
+                        fullText: isSpendLimitRefusal(err),
+                    });
                 },
             });
     }

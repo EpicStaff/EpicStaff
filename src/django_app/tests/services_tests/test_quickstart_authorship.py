@@ -5,7 +5,7 @@ from rest_framework import status
 from rbac.identity.api_keys.principals import SystemServicePrincipal
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.llm_models import SystemOneConfig
-from tables.models.realtime_models import GeminiRealtimeConfig, OpenAIRealtimeConfig
+from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from tables.models.secret_models import Secret
 from tables.services.quickstart_service import QuickstartService
 from tests.ai_models_tests.builtin_models import seed_builtin_models
@@ -179,19 +179,3 @@ def test_second_openai_quickstart_creates_a_second_system_one_config(
         SystemOneConfig.objects.filter(org=acme).values_list("custom_name", flat=True)
     ) == {"quickstart_openai", "quickstart_openai_1"}
 
-
-@pytest.mark.django_db
-def test_existing_system_one_config_name_is_skipped_by_quickstart(
-    openai_provider, acme, admin_acme
-):
-    SystemOneConfig.objects.create(
-        custom_name="quickstart_openai", provider="openai", model_name="gpt-6-luna", org=acme
-    )
-
-    result = QuickstartService().quickstart(
-        provider="openai", api_key="sk-test", org_id=acme.id, user=admin_acme
-    )
-
-    assert result["success"], result
-    assert result["config_name"] == "quickstart_openai_1"
-    assert SystemOneConfig.objects.filter(org=acme).count() == 2

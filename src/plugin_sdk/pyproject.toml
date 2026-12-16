@@ -1,7 +1,7 @@
 [project]
 name = "epicstaff-plugin"
 version = "0.1.0"
-description = "Contracts, package format, signing and the command-line tool for EpicStaff plugins."
+description = "Contracts, package format, signing and the runtime for EpicStaff plugins."
 authors = [{ name = "EpicStaff" }]
 # A library for plugin authors, not a service: it supports every Python a plugin
 # backend may use, so the services' exact interpreter pin does not apply.
@@ -15,14 +15,12 @@ dependencies = [
     "pyjwt>=2.15.1,<3",
 ]
 
-[project.scripts]
-epicstaff-plugin = "epicstaff_plugin.cli.main:run"
+# No console script and no terminal UI: the `epicstaff-store` command is its own distribution
+# (src/store_cli), so a plugin backend that pins this library ships none of the tool's code.
 
 [dependency-groups]
 dev = [
     "pytest==8.4.2",
-    # `pack --download-wheels` runs pip, which a uv-made environment does not have.
-    "pip==26.0.1",
     # The Weather sample backend and a real `epicstaff_plugin.serve` run in the tests, at
     # the versions the other services ship (the shared dependency floor).
     "anyio==4.14.2",
@@ -35,6 +33,9 @@ dev = [
     # against a real PostgreSQL, with the driver and pool django_app ships.
     "psycopg[binary,pool]==3.3.4",
     "psycopg-pool==3.3.3",
+    # The market tests check market files and their fixtures against the published JSON
+    # Schemas, with the validator django_app ships.
+    "jsonschema==4.25.1",
 ]
 # The versions django_app ships, transitive ones included. A newer version in this lock would
 # raise the shared dependency floor (.github/dependency-floor.toml) for django_app and add a

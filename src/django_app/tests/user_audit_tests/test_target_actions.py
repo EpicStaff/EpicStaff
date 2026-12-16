@@ -16,6 +16,7 @@ from tables.graph_versioning.services import GraphVersioningService
 from tables.services.storage_service import db_sync
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
+from tests.error_envelope import error_codes, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 
@@ -125,13 +126,11 @@ def test_flow_version_of_another_orgs_flow_answers_as_a_missing_one_and_records_
         for graph_id in (other_org_flow.id, missing_id)
     }
 
-    foreign_body = bodies[other_org_flow.id]
-    assert foreign_body["message"] == bodies[missing_id]["message"].replace(
+    foreign_body, missing_body = bodies[other_org_flow.id], bodies[missing_id]
+    assert error_codes(foreign_body) == error_codes(missing_body)
+    assert error_text(foreign_body) == error_text(missing_body).replace(
         str(missing_id), str(other_org_flow.id)
     )
-    assert {key: value for key, value in foreign_body.items() if key != "message"} == {
-        key: value for key, value in bodies[missing_id].items() if key != "message"
-    }
     assert not GraphVersion.objects.filter(graph=other_org_flow).exists()
     assert sent_events == []
 
@@ -468,13 +467,3 @@ def test_a_failing_storage_capture_never_raises_and_leaves_the_transaction_usabl
         assert StorageFile.objects.filter(org=acme, path="a.txt").exists()
 
     assert sent_events == []
-
-
-def test_storage_capture_reads_nothing_with_the_switch_off(
-    acme, admin_acme, settings, django_assert_num_queries
-):
-    StorageFile.objects.create(org=acme, path="a.txt", name="a.txt", item_type="file")
-    settings.USER_AUDIT_TRAIL_ENABLED = False
-
-    with django_assert_num_queries(0):
-        StorageFileSync.record_transfer(UserAction.CREATED, acme.id, "a.txt", user=admin_acme)

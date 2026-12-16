@@ -73,7 +73,10 @@ async def prepare_system_venvs(app: Litestar):
         venv = await venv_crud_orchestrator.declare_system(system_key)
         venv = await venv_build_orchestrator.prepare(venv)
         if venv.status is not VenvStatus.COMPLETED:
-            raise RuntimeError(f"The {system_key} venv failed to build: {venv.error}")
+            # The cause is in the build's own log lines; the row keeps only its code.
+            raise RuntimeError(
+                f"The {system_key} venv failed to build ({venv.error_code}): see the log above."
+            )
 
 
 @lifespan.on_startup

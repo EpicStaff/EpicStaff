@@ -6,12 +6,15 @@ import {
     computed,
     DestroyRef,
     effect,
+    ElementRef,
+    HostListener,
     Inject,
     inject,
     linkedSignal,
     OnDestroy,
     OnInit,
     signal,
+    ViewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -23,7 +26,14 @@ import {
     InputNumberComponent,
     PaginationControlsComponent,
     SearchComponent,
+    StopButtonComponent,
 } from '@shared/components';
+import {
+    MAX_TABLE_PAGE_SIZE,
+    MIN_TABLE_PAGE_SIZE,
+    SESSION_LIST_DEFAULT_PAGE_SIZE,
+    TABLE_PAGE_SIZE_STEP,
+} from '@shared/constants';
 import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, DateRangeFilter, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import {
@@ -40,10 +50,12 @@ import {
     switchMap,
     takeUntil,
 } from 'rxjs';
+import { GraphMessagesComponent } from 'src/app/pages/running-graph/components/graph-messages/graph-messages.component';
 
 import { ExportFormat } from '../../../../core/models/transfer-job.model';
 import { TransferExportService } from '../../../../core/services/transfer-export.service';
 import { TransferJobsService } from '../../../../core/services/transfer-jobs.service';
+import { ListPreferencesService } from '../../../../services/list-preferences.service';
 import { ToastService } from '../../../../services/notifications';
 import { GraphDto } from '../../models/graph.model';
 import {
@@ -70,19 +82,26 @@ import { SessionRef } from './trigger-display.constants';
         ActionDropdownButtonComponent,
         InputNumberComponent,
         HasEntityActionDirective,
+        StopButtonComponent,
+        GraphMessagesComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class FlowSessionsListComponent implements OnInit, OnDestroy {
+    @ViewChild('bodyRef') bodyRef!: ElementRef<HTMLElement>;
+
     public flow!: GraphDto;
     public sessions = signal<GraphSessionLight[]>([]);
     public isLoaded = signal<boolean>(false);
     public currentPage = signal(1);
-    public pageSize = signal(10);
+    // What the list opens with and falls back to after a failed load. The input below changes the size for this
+    // visit only.
+    private readonly preferredPageSize = inject(ListPreferencesService).pageSize() ?? SESSION_LIST_DEFAULT_PAGE_SIZE;
+    public pageSize = signal(this.preferredPageSize);
     // what the input shows; may hold a half-typed value until it is committed on blur or Enter
     public pageSizeDraft = linkedSignal<number | null>(() => this.pageSize());
-    public readonly pageSizeMin = 10;
-    public readonly pageSizeStep = 10;
+    public readonly pageSizeMin = MIN_TABLE_PAGE_SIZE;
+    public readonly pageSizeStep = TABLE_PAGE_SIZE_STEP;
     public statusFilter = signal<string[]>(['all']);
     // the committed (debounced) search term sent to the API; partial match on the session id
     public idSearch = signal<string>('');
@@ -99,6 +118,13 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
     });
     private reloadTrigger = signal(0);
     public selectedIds = signal<Set<number>>(new Set());
+    public previewSessionId = signal<number | null>(null);
+    public previewSession = computed(() => this.sessions().find((s) => s.id === this.previewSessionId()) ?? null);
+    public isPanelOpen = signal(false);
+    public rightPanelWidth = signal(35);
+    private isResizing = false;
+    private resizeStartX = 0;
+    private resizeStartWidth = 0;
     public isExporting = signal(false);
     public isDeleting = signal(false);
     private cancelLoad$ = new Subject<void>();
@@ -107,7 +133,7 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
     private readonly transferExport = inject(TransferExportService);
     private readonly toastService = inject(ToastService);
     private readonly sessionDeletionService = inject(SessionDeletionService);
-    private readonly pageSizeLimit = 100;
+    private readonly pageSizeLimit = MAX_TABLE_PAGE_SIZE;
     // valid page sizes typed or stepped to; null cancels a pending one (an invalid value was typed after it)
     private readonly pageSizeInput$ = new Subject<number | null>();
     private readonly idSearchInput$ = new Subject<string>();
@@ -209,7 +235,7 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
                         this.totalCount.set(0);
                         this.sessions.set([]);
                         this.isLoaded.set(true);
-                        this.pageSize.set(10);
+                        this.pageSize.set(this.preferredPageSize);
                         this.currentPage.set(1);
                     },
                 });
@@ -328,6 +354,42 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
                 console.error('Failed to stop session', err);
             },
         });
+    }
+
+    public onPreviewSession(sessionId: number | null): void {
+        this.previewSessionId.set(sessionId);
+        this.isPanelOpen.set(sessionId !== null);
+    }
+
+    public togglePanel(): void {
+        if (this.isPanelOpen()) {
+            this.previewSessionId.set(null);
+        }
+        this.isPanelOpen.update((open) => !open);
+    }
+
+    public canStopSession(status: GraphSessionStatus): boolean {
+        return !isTerminalSessionStatus(status);
+    }
+
+    public startResize(event: MouseEvent): void {
+        event.preventDefault();
+        this.isResizing = true;
+        this.resizeStartX = event.clientX;
+        this.resizeStartWidth = this.rightPanelWidth();
+    }
+
+    @HostListener('document:mousemove', ['$event'])
+    public onMouseMove(event: MouseEvent): void {
+        if (!this.isResizing) return;
+        const containerWidth = this.bodyRef.nativeElement.getBoundingClientRect().width;
+        const dxPercent = ((this.resizeStartX - event.clientX) / containerWidth) * 100;
+        this.rightPanelWidth.set(Math.min(60, Math.max(15, this.resizeStartWidth + dxPercent)));
+    }
+
+    @HostListener('document:mouseup')
+    public onMouseUp(): void {
+        this.isResizing = false;
     }
 
     onPageChange(page: number) {

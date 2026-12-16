@@ -83,6 +83,22 @@
                     <code>{{ signer.key_id }}</code>
                 </dd>
             }
+            @if (reviewed.market_source; as source) {
+                <dt>Source</dt>
+                <dd class="review__source">
+                    @if (source.name) {
+                        {{ source.name }} · {{ source.url }}
+                    } @else {
+                        {{ source.url }} (source removed)
+                    }
+                    <app-plugin-source-not-public [visibility]="reviewed.market_source_visibility" />
+                    <app-plugin-build-origin
+                        class="review__build-origin"
+                        [build]="reviewed.market_build_origin"
+                        [declaredSource]="reviewed.market_declared_source"
+                    />
+                </dd>
+            }
         </dl>
     </section>
 
@@ -288,7 +304,7 @@
             </dd>
             <dt>Uploaded</dt>
             <dd>
-                {{ reviewed.uploaded_at | date: 'medium' }}
+                {{ reviewed.uploaded_at | userDate: 'medium' }}
                 @if (reviewed.uploaded_by; as uploader) {
                     by {{ uploader.email }}
                 }
@@ -296,7 +312,7 @@
             @if (reviewed.approved_at) {
                 <dt>Approved</dt>
                 <dd>
-                    {{ reviewed.approved_at | date: 'medium' }}
+                    {{ reviewed.approved_at | userDate: 'medium' }}
                     @if (reviewed.approved_by; as approver) {
                         by {{ approver.email }}
                     }

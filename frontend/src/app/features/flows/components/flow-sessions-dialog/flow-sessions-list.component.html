@@ -16,89 +16,171 @@
         </button>
     </div>
 
-    <div class="dialog-content">
-        <div class="filter-controls">
-            <app-search
-                class="id-search"
-                icon="search-bold"
-                iconSize="1rem"
-                placeholder="Search by ID..."
-                (searchTermChange)="onIdSearchChange($event)"
-            />
-
-            <div class="action-buttons">
-                <button
-                    *appHasEntityAction="[flow, ActionCode.Delete, ResourceCode.Flows]"
-                    type="button"
-                    class="delete-btn"
-                    [class.delete-btn--hidden]="selectedIds().size === 0"
-                    [disabled]="isDeleting()"
-                    (click)="onBulkDelete()"
-                >
-                    Delete Selected
-                </button>
-                <app-action-dropdown-button
-                    *appHasEntityAction="[flow, ActionCode.Export, ResourceCode.Flows]"
-                    [label]="'Export (' + (selectedIds().size === 0 ? totalCount() : selectedIds().size) + ')'"
-                    [items]="exportItems"
-                    [buttonWidth]="null"
-                    [disabled]="isDeleting() || isExporting() || (selectedIds().size === 0 && totalCount() === 0)"
-                    (mainClick)="onExport('json')"
-                    (itemClick)="onExportItemSelected($event)"
+    <div
+        class="dialog-body"
+        #bodyRef
+    >
+        <div class="dialog-content">
+            <div class="filter-controls">
+                <app-search
+                    class="id-search"
+                    icon="search-bold"
+                    iconSize="1rem"
+                    placeholder="Search by ID..."
+                    (searchTermChange)="onIdSearchChange($event)"
                 />
+
+                <div class="action-buttons">
+                    <button
+                        *appHasEntityAction="[flow, ActionCode.Delete, ResourceCode.Flows]"
+                        type="button"
+                        class="delete-btn"
+                        [class.delete-btn--hidden]="selectedIds().size === 0"
+                        [disabled]="isDeleting()"
+                        (click)="onBulkDelete()"
+                    >
+                        Delete Selected
+                    </button>
+                    <app-action-dropdown-button
+                        *appHasEntityAction="[flow, ActionCode.Export, ResourceCode.Flows]"
+                        [label]="'Export (' + (selectedIds().size === 0 ? totalCount() : selectedIds().size) + ')'"
+                        [items]="exportItems"
+                        [buttonWidth]="null"
+                        [disabled]="isDeleting() || isExporting() || (selectedIds().size === 0 && totalCount() === 0)"
+                        (mainClick)="onExport('json')"
+                        (itemClick)="onExportItemSelected($event)"
+                    />
+                </div>
+            </div>
+            <div class="table-container">
+                <app-flow-sessions-table
+                    [sessions]="sessions()"
+                    [flow]="flow"
+                    [isLoading]="!isLoaded()"
+                    [showEmptyState]="isLoaded() && sessions().length === 0"
+                    [selectedIds]="selectedIds()"
+                    (deleteSelected)="onDeleteSelected($event)"
+                    (viewSession)="onViewSession($event)"
+                    (viewStartingSession)="onViewStartingSession($event)"
+                    (stopSession)="onStopSession($event)"
+                    [statusFilter]="statusFilter()"
+                    (statusFilterChange)="onStatusFilterChange($event)"
+                    [trigger]="triggerFilter()"
+                    (triggerFilterChange)="onTriggerFilterChange($event)"
+                    [runTypeFilter]="runTypeFilter()"
+                    (runTypeFilterChange)="onRunTypeFilterChange($event)"
+                    [showDateFilter]="true"
+                    [dateFilter]="dateFilter()"
+                    (dateFilterChange)="onDateFilterChange($event)"
+                    (selectedIdsChange)="onSelectedIdsChange($event)"
+                    [externalPreview]="true"
+                    [activePreviewId]="previewSession()?.id ?? null"
+                    (previewSession)="onPreviewSession($event)"
+                >
+                </app-flow-sessions-table>
+            </div>
+
+            <div class="pagination-container">
+                <div class="page-size-selector">
+                    <span>Sessions to display:</span>
+                    <app-input-number
+                        class="page-size-input"
+                        ariaLabel="Sessions to display"
+                        [alwaysShowSteps]="true"
+                        [min]="pageSizeMin"
+                        [max]="pageSizeMax()"
+                        [stepSize]="pageSizeStep"
+                        [(value)]="pageSizeDraft"
+                        (changed)="onPageSizeChange($event)"
+                        (focusout)="onPageSizeCommit()"
+                        (wheel)="$event.preventDefault()"
+                        (keydown.enter)="onPageSizeCommit()"
+                    />
+                </div>
+                @if (isLoaded() && totalCount() > pageSize()) {
+                    <app-pagination-controls
+                        [pageSize]="pageSize()"
+                        [totalCount]="totalCount()"
+                        [currentPage]="currentPage()"
+                        [maxPagesToShow]="5"
+                        (pageChange)="onPageChange($event)"
+                    >
+                    </app-pagination-controls>
+                }
             </div>
         </div>
-        <div class="table-container">
-            <app-flow-sessions-table
-                [sessions]="sessions()"
-                [flow]="flow"
-                [isLoading]="!isLoaded()"
-                [showEmptyState]="isLoaded() && sessions().length === 0"
-                [selectedIds]="selectedIds()"
-                (deleteSelected)="onDeleteSelected($event)"
-                (viewSession)="onViewSession($event)"
-                (viewStartingSession)="onViewStartingSession($event)"
-                (stopSession)="onStopSession($event)"
-                [statusFilter]="statusFilter()"
-                (statusFilterChange)="onStatusFilterChange($event)"
-                [trigger]="triggerFilter()"
-                (triggerFilterChange)="onTriggerFilterChange($event)"
-                [runTypeFilter]="runTypeFilter()"
-                (runTypeFilterChange)="onRunTypeFilterChange($event)"
-                [showDateFilter]="true"
-                [dateFilter]="dateFilter()"
-                (dateFilterChange)="onDateFilterChange($event)"
-                (selectedIdsChange)="onSelectedIdsChange($event)"
+        <div
+            class="panel-divider"
+            [class.panel-divider--open]="isPanelOpen()"
+            (mousedown)="isPanelOpen() && startResize($event)"
+        >
+            <button
+                type="button"
+                class="panel-toggle-btn"
+                [attr.aria-label]="isPanelOpen() ? 'Close panel' : 'Open panel'"
+                [attr.aria-expanded]="isPanelOpen()"
+                [matTooltip]="isPanelOpen() ? 'Close panel' : 'Open panel'"
+                (click)="togglePanel(); $event.stopPropagation()"
+                (mousedown)="$event.stopPropagation()"
             >
-            </app-flow-sessions-table>
+                <app-svg-icon
+                    [icon]="isPanelOpen() ? 'chevron-right' : 'chevron-left'"
+                    size="16px"
+                />
+            </button>
         </div>
 
-        <div class="pagination-container">
-            <div class="page-size-selector">
-                <span>Sessions to display:</span>
-                <app-input-number
-                    class="page-size-input"
-                    ariaLabel="Sessions to display"
-                    [alwaysShowSteps]="true"
-                    [min]="pageSizeMin"
-                    [max]="pageSizeMax()"
-                    [stepSize]="pageSizeStep"
-                    [(value)]="pageSizeDraft"
-                    (changed)="onPageSizeChange($event)"
-                    (focusout)="onPageSizeCommit()"
-                    (wheel)="$event.preventDefault()"
-                    (keydown.enter)="onPageSizeCommit()"
-                />
-            </div>
-            @if (isLoaded() && totalCount() > pageSize()) {
-                <app-pagination-controls
-                    [pageSize]="pageSize()"
-                    [totalCount]="totalCount()"
-                    [currentPage]="currentPage()"
-                    [maxPagesToShow]="5"
-                    (pageChange)="onPageChange($event)"
-                >
-                </app-pagination-controls>
+        <div
+            class="right-panel"
+            [class.right-panel--open]="isPanelOpen()"
+            [style.width]="isPanelOpen() ? rightPanelWidth() + '%' : '0'"
+        >
+            @if (previewSession(); as session) {
+                <div class="preview-header">
+                    <div class="preview-header-left">
+                        <div class="preview-header-icon">
+                            <app-svg-icon
+                                icon="heartbeat"
+                                size="18px"
+                            />
+                        </div>
+                        <span class="preview-header-title">Session</span>
+                    </div>
+                    <div class="preview-header-actions">
+                        @if (canStopSession(session.status)) {
+                            <app-stop-button
+                                *appHasEntityAction="[flow, ActionCode.Use, ResourceCode.Flows]"
+                                variant="stop"
+                                tooltip="Stop session"
+                                (triggered)="onStopSession(session.id)"
+                            />
+                        }
+                        <span class="preview-session-id-badge">#{{ session.id }}</span>
+                        <button
+                            type="button"
+                            class="preview-open-btn"
+                            aria-label="Open session"
+                            matTooltip="Open session"
+                            (click)="onViewSession(session.id)"
+                        >
+                            <app-svg-icon
+                                icon="arrow-up-right"
+                                size="16px"
+                            />
+                        </button>
+                    </div>
+                </div>
+                <div class="preview-body">
+                    <app-graph-messages
+                        [graphId]="session.graph_id"
+                        [sessionId]="session.id.toString()"
+                        [compact]="true"
+                    ></app-graph-messages>
+                </div>
+            } @else {
+                <div class="preview-empty">
+                    <span>Click Preview to view session details</span>
+                </div>
             }
         </div>
     </div>

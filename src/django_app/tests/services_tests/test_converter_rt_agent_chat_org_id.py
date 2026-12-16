@@ -8,27 +8,28 @@ anyone drive another org's live realtime session.
 
 This test confirms `org_id` is populated correctly from the *authoritative*
 source for the surviving conversion path:
-- `convert_rt_agent_definition_chat_to_pydantic` -> `AgentDefinition.org_id`
+- `RealtimeChatConverter.convert` -> `AgentDefinition.org_id`
   (via `RealtimeAgentDefinition.agent_definition`)
 """
 
 import pytest
 
 from agents.models import AgentDefinition
-from tables.models.realtime_models import (
+from realtime.models import (
     OpenAIRealtimeConfig,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
 )
 from tables.models.secret_models import Secret
 from tables.services.converter_service import ConverterService
+from realtime.services.chat_converter import RealtimeChatConverter
 from tables.services.secrets import secret_encryption
 from tests.fixtures import *  # noqa: F401,F403 — wikipedia_agent, default_org, etc.
 
 
 @pytest.fixture
-def converter() -> ConverterService:
-    return ConverterService()
+def converter() -> RealtimeChatConverter:
+    return RealtimeChatConverter(ConverterService())
 
 
 def _api_key_secret(org, name: str, text: str = "sk-test-key") -> Secret:
@@ -39,7 +40,7 @@ def _api_key_secret(org, name: str, text: str = "sk-test-key") -> Secret:
 
 
 @pytest.mark.django_db
-def test_convert_rt_agent_definition_chat_to_pydantic_populates_org_id_from_definition(
+def test_realtime_chat_converter_populates_org_id_from_definition(
     converter, default_org, llm_config
 ):
     agent_definition = AgentDefinition.objects.create(
@@ -64,9 +65,8 @@ def test_convert_rt_agent_definition_chat_to_pydantic_populates_org_id_from_defi
         openai_config=config,
     )
 
-    data = converter.convert_rt_agent_definition_chat_to_pydantic(
+    data = converter.convert(
         chat
     )
 
     assert data.org_id == default_org.pk
-    assert data.org_id == agent_definition.org_id

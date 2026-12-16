@@ -5,7 +5,10 @@ from concurrent.futures import Executor, Future
 from io import BytesIO
 from typing import Callable
 
+from asgiref.sync import async_to_sync
 from django.db import connection
+
+from tables.models.graph_models import Edge, EndNode, Graph, StartNode
 
 
 def data_to_json_file(data, filename):
@@ -14,6 +17,17 @@ def data_to_json_file(data, filename):
     file_obj.name = filename
     file_obj.seek(0)
     return file_obj
+
+
+def start_to_end_graph(name: str, org) -> Graph:
+    """A flow that runs and uses nothing: a start node wired to an end node.
+
+    run_session refuses a start node that leads nowhere."""
+    graph = Graph.objects.create(name=name, org=org)
+    start_node = StartNode.objects.create(graph=graph, variables={})
+    end_node = EndNode.objects.create(graph=graph, output_map={})
+    Edge.objects.create(graph=graph, start_node_id=start_node.pk, end_node_id=end_node.pk)
+    return graph
 
 
 def run_concurrently(targets: list[Callable]) -> list:
@@ -70,3 +84,18 @@ def _unrestricted_export_policy():
 
 
 UNRESTRICTED_EXPORT_POLICY = _unrestricted_export_policy()
+
+
+def streamed_chunks(response) -> list[bytes]:
+    """The chunks of a streaming response, collected the way a server sends them.
+
+    Views stream through an async iterator, which the sync test client leaves unread."""
+
+    async def collect():
+        return [chunk async for chunk in response]
+
+    return async_to_sync(collect)()
+
+
+def streamed_body(response) -> bytes:
+    return b"".join(streamed_chunks(response))

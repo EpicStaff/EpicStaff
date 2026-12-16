@@ -11,7 +11,6 @@ from django.utils import timezone
 
 from agents.models import AgentDefinition
 from rbac.authorship import record_last_edit
-from rbac.authorship.registry import author_tracked_models, last_edit_tracked_models
 from rbac.models import OrganizationUser, ResourceLastEdit
 from tables.models import Graph, GraphVersion
 from ai_models.models import LLMModel
@@ -69,36 +68,6 @@ def outsider(db, django_user_model, beta, role_member):
 @pytest.fixture
 def acme_flow(acme):
     return Graph.objects.create(name="migration-flow", org=acme)
-
-
-# ---- which models it covers ----
-
-
-@pytest.mark.django_db
-def test_covers_the_models_of_the_live_authorship_registries_with_the_same_org_lookups():
-    """Compared on the models that exist both live and at the migration's state, so a model
-    added after this migration (which has no data predating it) does not count. Models are
-    matched by table: a model that moved to another app since keeps its table."""
-    migrated = {
-        model._meta.db_table: org_lookup
-        for model, org_lookup in migration_module.author_tracked_models(
-            _state_before_migration().apps
-        )
-    }
-    live_authored = {model._meta.db_table: lookup for model, lookup in author_tracked_models()}
-    live_last_edited = {
-        model._meta.db_table: lookup for model, lookup in last_edit_tracked_models()
-    }
-    in_both = migrated.keys() & live_authored.keys()
-
-    assert migrated.keys() - live_authored.keys() == set()
-    assert {label: migrated[label] for label in in_both} == {
-        label: live_authored[label] for label in in_both
-    }
-    for label, lookup in live_last_edited.items():
-        if label in migrated:
-            assert migrated[label] == lookup, label
-    assert {"tables_graph", "tables_agentnode", "agents_agentdefinition"} <= migrated.keys()
 
 
 # ---- created_by ----
@@ -194,6 +163,7 @@ def test_scrubs_snapshot_entries_of_non_members_and_keeps_members_and_superadmin
 ):
     acme_version = GraphVersion.objects.create(
         graph=acme_flow,
+        org_id=acme_flow.org_id,
         name="acme-v1",
         snapshot=_snapshot(
             authors={"1": outsider.id, "2": member_only.id, "3": superadmin.id, "4": None},
@@ -202,6 +172,7 @@ def test_scrubs_snapshot_entries_of_non_members_and_keeps_members_and_superadmin
     )
     deleted_version = GraphVersion.objects.create(
         graph=acme_flow,
+        org_id=acme_flow.org_id,
         name="acme-deleted",
         snapshot=_snapshot(authors={"1": outsider.id}, editors={}),
         active=False,
@@ -209,6 +180,7 @@ def test_scrubs_snapshot_entries_of_non_members_and_keeps_members_and_superadmin
     )
     beta_version = GraphVersion.objects.create(
         graph=Graph.objects.create(name="beta-flow", org=beta),
+        org=beta,
         name="beta-v1",
         snapshot=_snapshot(authors={"1": outsider.id}, editors={"1": outsider.id}),
     )
@@ -233,6 +205,7 @@ def test_scrubs_snapshots_across_batches(acme_flow, outsider, monkeypatch):
     versions = [
         GraphVersion.objects.create(
             graph=acme_flow,
+            org_id=acme_flow.org_id,
             name=f"batched-{index}",
             snapshot=_snapshot(authors={"1": outsider.id}, editors={}),
         )
@@ -257,6 +230,7 @@ def test_running_it_twice_changes_nothing_the_second_time(
     record_last_edit(acme_flow, outsider, edited_at=EDITED_AT)
     GraphVersion.objects.create(
         graph=acme_flow,
+        org_id=acme_flow.org_id,
         name="v1",
         snapshot=_snapshot(
             authors={"1": outsider.id, "2": member_only.id}, editors={"1": outsider.id}

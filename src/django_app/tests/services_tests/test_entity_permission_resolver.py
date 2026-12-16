@@ -25,6 +25,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, Secret
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tests.entity_permission_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_context, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from utils.exception_handler import custom_exception_handler
 
@@ -130,7 +131,7 @@ def test_every_flat_kind_resolves_its_own_rule_and_names_the_item(acme, kind):
     assert resolver.mask_of(kind, item) == READ
     with pytest.raises(EntityPermissionDeniedError) as error:
         resolver.assert_can(kind, [item.pk], DELETE, not_found=NotFound())
-    assert error.value.extra_response_data["denied_entities"] == [
+    assert error.value.context["denied_entities"] == [
         {"entity_type": kind.code, "id": item.pk, "name": "refund_item", "action": "delete"}
     ]
 
@@ -459,7 +460,7 @@ def test_assert_can_lists_every_denied_item(
         )
 
     assert error.value.status_code == 403
-    assert error.value.extra_response_data == {
+    assert error.value.context == {
         "denied_entities": [
             {"entity_type": "flow", "id": flow_b.id, "name": "B", "action": "delete"},
             {"entity_type": "flow", "id": flow_a.id, "name": "A", "action": "delete"},
@@ -479,7 +480,7 @@ def test_assert_can_names_twenty_requested_items_and_counts_the_rest(acme, suppo
     with pytest.raises(EntityPermissionDeniedError) as error:
         support_resolver.assert_can(FLOW, asked, DELETE, not_found=NotFound())
 
-    body = error.value.extra_response_data
+    body = error.value.context
     assert [entity["name"] for entity in body["denied_entities"]] == [
         f"Flow {number:02}" for number in range(24, 4, -1)
     ]
@@ -506,7 +507,7 @@ def test_assert_can_on_every_names_twenty_viewable_items_and_counts_the_rest(
     with django_assert_num_queries(2), pytest.raises(EntityPermissionDeniedError) as error:
         support_resolver.assert_can_on_every(FLOW, asked, USE)
 
-    body = error.value.extra_response_data
+    body = error.value.context
     assert [entity["name"] for entity in body["denied_entities"]] == [
         f"Flow {number:02}" for number in range(20)
     ]
@@ -543,7 +544,7 @@ def test_assert_can_names_only_the_missing_action(acme, support, support_resolve
     with pytest.raises(EntityPermissionDeniedError) as error:
         support_resolver.assert_can(FLOW, [flow.id], READ | USE, not_found=NotFound())
 
-    assert [denied["action"] for denied in error.value.extra_response_data["denied_entities"]] == [
+    assert [denied["action"] for denied in error.value.context["denied_entities"]] == [
         "use"
     ]
 
@@ -560,10 +561,10 @@ def test_assert_can_names_only_actions_a_rule_on_the_item_may_hold(
     with pytest.raises(EntityPermissionDeniedError) as create_lacking:
         support_resolver.assert_can(FLOW, [flow.id], CREATE, not_found=NotFound())
 
-    assert both_lacking.value.extra_response_data["denied_entities"] == [
+    assert both_lacking.value.context["denied_entities"] == [
         {"entity_type": "flow", "id": flow.id, "name": "Refund bot", "action": "delete"}
     ]
-    assert create_lacking.value.extra_response_data["denied_entities"] == []
+    assert create_lacking.value.context["denied_entities"] == []
 
 
 @pytest.mark.django_db
@@ -577,8 +578,8 @@ def test_assert_can_refuses_an_action_the_kind_does_not_have(acme):
 
     assert str(error.value.detail) == "You do not have permission to perform this action."
     response = custom_exception_handler(error.value, {})
-    assert response.data["message"] == "You do not have permission to perform this action."
-    assert response.data["denied_entities"] == []
+    assert error_text(response.data) == "You do not have permission to perform this action."
+    assert error_context(response.data)["denied_entities"] == []
 
 
 @pytest.mark.django_db
@@ -607,7 +608,7 @@ def test_assert_can_names_an_item_once_however_its_id_is_written(
     with pytest.raises(EntityPermissionDeniedError) as error:
         support_resolver.assert_can(FLOW, as_requested(flow.id), DELETE, not_found=NotFound())
 
-    assert error.value.extra_response_data["denied_entities"] == [
+    assert error.value.context["denied_entities"] == [
         {"entity_type": "flow", "id": flow.id, "name": "Refund bot", "action": "delete"}
     ]
 
@@ -683,14 +684,21 @@ def test_denial_is_rendered_with_the_denied_entities():
 
     assert response.status_code == 403
     assert response.data == {
-        "status_code": 403,
-        "code": "entity_permission_denied",
-        "message": 'You can\'t edit the flow "Refund bot": your role does not have Edit on it.',
-        "denied_entities": [
-            {"entity_type": "flow", "id": 7, "name": "Refund bot", "action": "update"}
+        "type": "client_error",
+        "errors": [
+            {
+                "code": "entity_permission_denied",
+                "detail": 'You can\'t edit the flow "Refund bot": your role does not have Edit on it.',
+                "attr": None,
+                "context": {
+                    "denied_entities": [
+                        {"entity_type": "flow", "id": 7, "name": "Refund bot", "action": "update"}
+                    ],
+                    "hidden_denied_count": 0,
+                    "more_denied_count": 0,
+                },
+            }
         ],
-        "hidden_denied_count": 0,
-        "more_denied_count": 0,
     }
 
 
@@ -736,7 +744,7 @@ def test_denial_says_which_items_and_which_action(denied, hidden_denied_count, e
     error = EntityPermissionDeniedError(denied=denied, hidden_denied_count=hidden_denied_count)
 
     assert str(error.detail) == expected
-    assert error.extra_response_data["hidden_denied_count"] == hidden_denied_count
+    assert error.context["hidden_denied_count"] == hidden_denied_count
 
 
 @pytest.mark.parametrize(
@@ -757,7 +765,7 @@ def test_denial_names_at_most_twenty_items_and_counts_hidden_ones_as_hidden(
         for number in range(hidden_items)
     ]
 
-    body = EntityPermissionDeniedError(denied=denied).extra_response_data
+    body = EntityPermissionDeniedError(denied=denied).context
 
     assert len({(entity["entity_type"], entity["name"]) for entity in body["denied_entities"]}) == min(
         named_items + hidden_items, 20
@@ -777,7 +785,7 @@ def test_denial_counts_two_hidden_items_of_one_name_as_two():
         for action in ("read", "use")
     ]
 
-    body = EntityPermissionDeniedError(denied=denied).extra_response_data
+    body = EntityPermissionDeniedError(denied=denied).context
 
     assert [entity["action"] for entity in body["denied_entities"][19:]] == ["read", "use"]
     assert (body["more_denied_count"], body["hidden_denied_count"]) == (0, 1)

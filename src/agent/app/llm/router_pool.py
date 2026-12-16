@@ -17,6 +17,8 @@ import json
 
 from litellm.router import Router
 
+from shared.litellm_environment_references import reject_environment_references
+
 CONNECTION_KEY = "connection"
 """The model_config key holding the provider's connection arguments and main secret
 (`LLMConfigData.connection_kwargs()`), which go on the Router deployment."""
@@ -38,7 +40,11 @@ class RouterPool:
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
     async def get(self, model: str, model_config: dict, rpm: int | None) -> Router:
-        """Return a cached Router for this config, constructing one if needed."""
+        """Return a cached Router for this config, constructing one if needed.
+
+        Raises:
+            EnvironmentReferenceError: A deployment value is a litellm environment reference.
+        """
         key = self._key(model, model_config, rpm)
 
         if key in self._routers:
@@ -52,6 +58,9 @@ class RouterPool:
 
             if rpm is not None:
                 litellm_params["rpm"] = rpm
+
+            # Checked again here because `model` is not part of `connection_kwargs()`.
+            reject_environment_references(litellm_params)
 
             deployment = {
                 "model_name": key[:12],

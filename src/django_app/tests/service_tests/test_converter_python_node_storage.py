@@ -1,6 +1,7 @@
-"""Storage scope a python node's code gets from the converter: the paths its file
-access list allows, then the folders the run may write to — `sessions/<id>/` in a
-real run, the caller's extra folder in a run without a session."""
+"""Storage scope a python node's code gets from the converter in a real run: the paths
+its file access list allows, then the session's own `sessions/<id>/` folder. A run
+without a session is pinned through the endpoint in
+tests/api_tests/test_run_python_code_target.py."""
 
 import pytest
 
@@ -72,14 +73,3 @@ def test_real_run_gets_what_its_list_allows_then_the_session_folder(converter, o
             ),
         ]
     }
-
-
-@pytest.mark.django_db
-def test_run_without_session_appends_the_extra_folder(converter, org, graph):
-    data = converter.convert_python_node_to_pydantic(
-        _python_node(graph), graph_id=graph.pk, extra_storage_paths=["test-runs/python_node-5/"]
-    )
-
-    assert data.python_code.storage_allowed_paths == ["test-runs/python_node-5/"]
-    assert data.python_code.storage_org_prefix == f"org_{org.pk}"
-    assert data.python_code.session_id is None

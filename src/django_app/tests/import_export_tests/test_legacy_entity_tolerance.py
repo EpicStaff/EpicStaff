@@ -75,15 +75,6 @@ def test_legacy_entities_are_skipped_not_raised(legacy_export_data, default_org)
         assert id_mapper.get_created_ids(entity_type) == []
 
 
-@pytest.mark.django_db
-def test_registry_reports_legacy_types_as_unsupported():
-    for entity_type in LEGACY_ENTITY_TYPES:
-        assert entity_registry.has_strategy(entity_type) is False
-
-    assert entity_registry.has_strategy(EntityType.CREW_NODE) is False
-    assert entity_registry.has_strategy(EntityType.GRAPH) is True
-
-
 LEGACY_CONDITIONAL_EDGE_CODE = "def main(**kwargs):\n    return 'legacy branch'\n"
 
 
@@ -176,66 +167,49 @@ def _exported_llm_config_entry(strategy, config, **changes) -> dict:
 
 
 @pytest.mark.django_db
-def test_llm_config_entry_without_parameters_does_not_reuse_a_config_with_some(
-    llm_config_strategy, llm_config, default_org
+@pytest.mark.parametrize(
+    ("stored_parameters", "entry_changes", "drop_parameters", "reused", "imported_parameters"),
+    [
+        (None, {}, True, False, {}),
+        ({}, {}, True, True, {}),
+        (None, {"field_from_a_newer_version": "value"}, False, True, None),
+        (
+            None,
+            {"parameters": {"temperature": 1.1}, "field_from_a_newer_version": "value"},
+            False,
+            False,
+            {"temperature": 1.1},
+        ),
+    ],
+    ids=[
+        "no-parameters-vs-config-with-some-creates",
+        "no-parameters-vs-config-without-reuses",
+        "unknown-field-on-a-match-reuses",
+        "unknown-field-on-a-new-config-creates",
+    ],
+)
+def test_llm_config_entry_from_another_version_is_reused_or_created(
+    llm_config_strategy,
+    llm_config,
+    default_org,
+    stored_parameters,
+    entry_changes,
+    drop_parameters,
+    reused,
+    imported_parameters,
 ):
-    entry = _exported_llm_config_entry(llm_config_strategy, llm_config)
-    del entry["parameters"]
+    if stored_parameters is not None:
+        LLMConfig.objects.filter(pk=llm_config.pk).update(parameters=stored_parameters)
+        llm_config.refresh_from_db()
+    entry = _exported_llm_config_entry(llm_config_strategy, llm_config, **entry_changes)
+    if drop_parameters:
+        del entry["parameters"]
 
     imported = llm_config_strategy.import_entity(
         entry, _llm_model_mapper(llm_config.model), is_main=False, org_id=default_org.id
     )
 
-    assert imported.pk != llm_config.pk
-    imported.refresh_from_db()
-    assert imported.parameters == {}
-
-
-@pytest.mark.django_db
-def test_llm_config_entry_without_parameters_reuses_an_equivalent_config(
-    llm_config_strategy, llm_config, default_org
-):
-    LLMConfig.objects.filter(pk=llm_config.pk).update(parameters={})
-    llm_config.refresh_from_db()
-    entry = _exported_llm_config_entry(llm_config_strategy, llm_config)
-    del entry["parameters"]
-
-    imported = llm_config_strategy.import_entity(
-        entry, _llm_model_mapper(llm_config.model), is_main=False, org_id=default_org.id
-    )
-
-    assert imported.pk == llm_config.pk
-
-
-@pytest.mark.django_db
-def test_llm_config_entry_with_a_field_unknown_to_this_version_imports(
-    llm_config_strategy, llm_config, default_org
-):
-    entry = _exported_llm_config_entry(
-        llm_config_strategy, llm_config, field_from_a_newer_version="value"
-    )
-
-    imported = llm_config_strategy.import_entity(
-        entry, _llm_model_mapper(llm_config.model), is_main=False, org_id=default_org.id
-    )
-
-    assert imported.pk == llm_config.pk
-
-
-@pytest.mark.django_db
-def test_new_llm_config_with_a_field_unknown_to_this_version_is_created(
-    llm_config_strategy, llm_config, default_org
-):
-    entry = _exported_llm_config_entry(
-        llm_config_strategy,
-        llm_config,
-        parameters={"temperature": 1.1},
-        field_from_a_newer_version="value",
-    )
-
-    imported = llm_config_strategy.import_entity(
-        entry, _llm_model_mapper(llm_config.model), is_main=False, org_id=default_org.id
-    )
-
-    assert imported.pk != llm_config.pk
-    assert imported.parameters == {"temperature": 1.1}
+    assert (imported.pk == llm_config.pk) is reused
+    if imported_parameters is not None:
+        imported.refresh_from_db()
+        assert imported.parameters == imported_parameters

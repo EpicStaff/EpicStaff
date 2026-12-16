@@ -10,6 +10,7 @@
         [allSelected]="allVisibleSelected()"
         [showSelect]="selectMode() || hasAnyCard()"
         [isDeleting]="isDeleting()"
+        [showVoice]="isRealtimeEnabled"
         (searchChange)="onSearchChange($event)"
         (sectionFilterChange)="onSectionFilterChange($event)"
         (selectModeEntered)="enterSelectMode()"
@@ -70,7 +71,7 @@
                         @if (section.needsReviewCount > 0 && !selectMode()) {
                             <span class="section-review">
                                 <app-svg-icon
-                                    icon="alert-triangle"
+                                    icon="alert-circle"
                                     size="12px"
                                     aria-hidden="true"
                                 />

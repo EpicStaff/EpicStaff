@@ -353,6 +353,104 @@ def test_a_failed_step_in_the_child_comes_back_as_the_reason(tmp_path):
         )
 
 
+# Every fork of this script stops itself at once, as a child stopped before its execve would be.
+NEVER_EXECS_SCRIPT = """
+import os, signal, time
+from es_plugins.launcher.process_spawn import SpawnError, SpawnSpec, spawn_process
+os.register_at_fork(after_in_child=lambda: os.kill(os.getpid(), signal.SIGSTOP))
+started = time.monotonic()
+try:
+    spawn_process(SpawnSpec(uid=os.getuid(), gid=os.getgid(), argv=["/bin/true"],
+                            environment={}, working_directory="/"), timeout_seconds=0.5)
+except SpawnError as error:
+    print("refused:", error)
+else:
+    print("started")
+print("waited:", time.monotonic() - started)
+try:
+    os.waitpid(-1, os.WNOHANG)
+    print("a child is left")
+except ChildProcessError:
+    print("no child is left")
+"""
+
+
+@pytest.mark.linux
+def test_a_child_stopped_before_execve_is_killed_and_reaped_at_the_deadline():
+    finished = subprocess.run(
+        [sys.executable, "-c", NEVER_EXECS_SCRIPT],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+    )
+    assert finished.returncode == 0, finished.stderr
+    refusal, waited, children = finished.stdout.splitlines()
+
+    assert refusal == "refused: execve: the process did not reach it within 0.5 s"
+    assert 0.5 <= float(waited.removeprefix("waited: ")) < 2
+    assert children == "no child is left"
+
+
+# Run with the launcher's own capabilities (entrypoint.sh): no CAP_KILL, so a child that has
+# switched to the plugin's UID is not the launcher's to signal. The child stops itself just before
+# execve, as one stopped by a process of that UID would.
+STOPPED_BEFORE_EXECVE_WITHOUT_CAP_KILL_SCRIPT = """
+import os, signal, sys
+from es_plugins.launcher.process_spawn import SpawnError, SpawnSpec, spawn_process
+from es_plugins.process_table import ProcessTable
+real_execve = os.execve
+def stop_then_execve(*arguments):
+    os.kill(os.getpid(), signal.SIGSTOP)
+    real_execve(*arguments)
+os.execve = stop_then_execve
+uid = int(sys.argv[1])
+try:
+    spawn_process(SpawnSpec(uid=uid, gid=uid, argv=["/bin/true"], environment={},
+                            working_directory="/"), timeout_seconds=0.5)
+except SpawnError as error:
+    print("refused:", error)
+else:
+    print("started")
+try:
+    os.waitpid(-1, os.WNOHANG)
+    print("a child is left")
+except ChildProcessError:
+    print("no child is left")
+print("left of the UID:", ProcessTable().living_pids_of_uid(uid))
+"""
+LAUNCHER_PRIVILEGES = (
+    "--inh-caps=-all",
+    "--ambient-caps=-all",
+    "--bounding-set=-all,+setuid,+setgid,+chown",
+)
+
+
+@pytest.mark.root
+def test_a_child_stopped_as_the_plugin_is_killed_through_its_uid_by_a_launcher_without_cap_kill():
+    finished = subprocess.run(
+        [
+            "setpriv",
+            *LAUNCHER_PRIVILEGES,
+            sys.executable,
+            "-c",
+            STOPPED_BEFORE_EXECVE_WITHOUT_CAP_KILL_SCRIPT,
+            str(PLUGIN_UID),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+    )
+
+    assert finished.returncode == 0, finished.stderr
+    assert finished.stdout.splitlines() == [
+        "refused: execve: the process did not reach it within 0.5 s",
+        "no child is left",
+        "left of the UID: []",
+    ]
+
+
 def read_status(pid):
     with open(f"/proc/{pid}/status") as status_file:
         return dict(line.rstrip("\n").split(":\t", 1) for line in status_file if ":\t" in line)

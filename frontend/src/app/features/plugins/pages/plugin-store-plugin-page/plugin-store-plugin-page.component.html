@@ -1,0 +1,421 @@
+<div class="plugin-page">
+    <header class="header">
+        <div class="header-titles">
+            <a
+                class="plugin-page__back text-body-medium"
+                [routerLink]="storeUrl"
+                [queryParams]="storeQuery"
+            >
+                <i
+                    class="ti ti-arrow-left"
+                    aria-hidden="true"
+                ></i>
+                Plugin store
+            </a>
+        </div>
+    </header>
+
+    <div class="plugin-page__content">
+        @if (plugin(); as shown) {
+            <article
+                class="store-plugin"
+                [attr.aria-busy]="isLoading()"
+            >
+                <header class="store-plugin__header">
+                    <app-plugin-icon
+                        [src]="iconUrl()"
+                        size="64px"
+                    />
+                    <div class="store-plugin__identity">
+                        <h1 class="store-plugin__name text-h3">
+                            {{ shown.name }}
+                            <span class="store-plugin__version text-body">{{ shown.release.version }}</span>
+                        </h1>
+                        <p class="store-plugin__summary text-body">{{ shown.summary }}</p>
+                        <p class="store-plugin__meta text-body-small">
+                            <span>
+                                By
+                                @if (publisherUrl(); as url) {
+                                    <a
+                                        class="store-plugin__link"
+                                        [href]="url"
+                                        [attr.target]="linkTarget"
+                                        [attr.rel]="linkRel"
+                                        >{{ shown.publisher.name }}</a
+                                    >
+                                } @else {
+                                    {{ shown.publisher.name }}
+                                }
+                            </span>
+                            <span class="store-plugin__separator"> · </span>
+                            <span>From {{ shown.source.name }}</span>
+                            <span class="store-plugin__separator"> · </span>
+                            <code class="store-plugin__identifier">{{ shown.plugin_identifier }}</code>
+                        </p>
+                        <div class="store-plugin__badges">
+                            @if (isBetaRelease()) {
+                                <app-plugin-badge
+                                    label="Beta"
+                                    tone="warning"
+                                />
+                            }
+                            @if (installedLabel(); as label) {
+                                <app-plugin-badge [label]="label" />
+                            }
+                        </div>
+                    </div>
+                    <div class="store-plugin__actions">
+                        @if (canInstall() && installTarget(); as target) {
+                            <app-plugin-store-install-action
+                                [target]="target"
+                                [installed]="shown.installed"
+                                [blocker]="shown.install_blocker"
+                                [blockedReason]="isSourceExpired() ? expiredTooltip : null"
+                                [blockedReasonId]="installBlockedReasonId()"
+                                [reasonShownNearby]="installBlockedReasonId() !== null"
+                                (installRequested)="install(target)"
+                            />
+                        }
+                        @if (canInstall() && updateTarget(); as target) {
+                            <div class="store-plugin__update">
+                                @if (isBetaUpdate()) {
+                                    <span
+                                        class="store-plugin__beta text-body-small"
+                                        [id]="betaUpdateNoticeId"
+                                        >This is a beta version</span
+                                    >
+                                }
+                                <app-button
+                                    type="primary"
+                                    mod="small"
+                                    [ariaDisabled]="isSourceExpired() || flow.installing() !== null"
+                                    [ariaDescribedby]="updateDescribedBy()"
+                                    [tooltip]="isSourceExpired() ? expiredTooltip : undefined"
+                                    (click)="install(target)"
+                                >
+                                    {{ flow.isInstalling(target) ? 'Downloading…' : 'Update to ' + target.version }}
+                                </app-button>
+                            </div>
+                        }
+                        <!-- Always in the page, empty while nothing downloads, so its text is read out when it appears. -->
+                        <span
+                            class="store-plugin__status text-body-small"
+                            role="status"
+                            appTooltipOnOverflow
+                            [matTooltip]="flow.installStatus()"
+                            >{{ flow.installStatus() }}</span
+                        >
+                    </div>
+                </header>
+
+                <app-plugin-store-install-feedback />
+
+                @if (canInstall() && installBlockerText(); as blockerText) {
+                    <p
+                        class="store-plugin__notice store-plugin__notice--warning text-body"
+                        [id]="installBlockerNoticeId"
+                    >
+                        {{ blockerText }}
+                    </p>
+                }
+
+                @if (shown.organization_status !== null) {
+                    <app-plugin-store-organization-panel
+                        [identifier]="shown.plugin_identifier"
+                        [pluginName]="shown.name"
+                        [listingSource]="shown.source"
+                        [status]="shown.organization_status"
+                        [organization]="shown.organization"
+                        [installed]="shown.installed"
+                        (changed)="organizationChanged($event)"
+                        (reloadRequested)="organizationStale()"
+                    />
+                }
+
+                @if (isSourceExpired()) {
+                    <p
+                        class="store-plugin__notice store-plugin__notice--warning text-body"
+                        [id]="expiredNoticeId"
+                    >
+                        This market's listing expired on {{ shown.source.index_expires_at | date: 'medium' }}; details
+                        may be out of date.
+                        @if (canInstall()) {
+                            Installs and updates from {{ shown.source.name }} are refused until it syncs a current
+                            listing.
+                            <a
+                                class="store-plugin__link"
+                                [routerLink]="marketSourcesUrl"
+                                >Go to market sources</a
+                            >
+                        }
+                    </p>
+                }
+
+                @if (!shown.installable_version) {
+                    <p class="store-plugin__notice store-plugin__notice--warning text-body">
+                        No version of {{ shown.name }} can be installed: its source revoked every version it offers.
+                    </p>
+                }
+
+                @if (release(); as current) {
+                    @if (current.deprecated; as deprecation) {
+                        <p class="store-plugin__notice store-plugin__notice--warning text-body">
+                            Version {{ current.version }} is deprecated: {{ deprecation }}
+                        </p>
+                    }
+                    @if (current.warnings.length > 0) {
+                        <section
+                            class="store-plugin__warnings"
+                            aria-labelledby="store-plugin-warnings-title"
+                        >
+                            <h2
+                                id="store-plugin-warnings-title"
+                                class="store-plugin__warnings-title text-body-bold"
+                            >
+                                Review warnings
+                            </h2>
+                            <ul class="store-plugin__warnings-list">
+                                @for (warning of current.warnings; track warning.code + warning.message) {
+                                    <li class="text-body">{{ warning.message }}</li>
+                                }
+                            </ul>
+                        </section>
+                    }
+                }
+
+                @if (descriptionHtml(); as html) {
+                    <section class="store-plugin__section">
+                        <h2 class="store-plugin__section-title text-body-bold">About</h2>
+                        <div
+                            class="store-plugin__markdown text-body"
+                            [innerHTML]="html"
+                        ></div>
+                    </section>
+                }
+
+                <app-market-screenshots
+                    class="store-plugin__section"
+                    [screenshots]="shown.screenshots"
+                    [pluginName]="shown.name"
+                />
+
+                @if (release(); as current) {
+                    <section class="store-plugin__section">
+                        <h2 class="store-plugin__section-title text-body-bold">What it asks for</h2>
+                        <p class="store-plugin__muted text-body-small">Version {{ current.version }}</p>
+
+                        <h3 class="store-plugin__subtitle text-body-medium">Permissions for people</h3>
+                        @if (current.user_permissions.length > 0) {
+                            <table class="store-plugin__table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Permission</th>
+                                        <th scope="col">What it allows</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @for (permission of current.user_permissions; track permission.action) {
+                                        <tr>
+                                            <td>{{ permission.label }}</td>
+                                            <td>{{ permission.description }}</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        } @else {
+                            <p class="store-plugin__none text-body">None</p>
+                        }
+
+                        <app-plugin-store-access-facts
+                            [access]="current.access"
+                            [outboundHosts]="current.outbound_hosts"
+                            [usesDatabase]="current.uses_database"
+                        />
+                    </section>
+
+                    <section class="store-plugin__section">
+                        <h2 class="store-plugin__section-title text-body-bold">Checks and review</h2>
+                        <dl class="store-plugin__facts">
+                            <dt>Market checks</dt>
+                            <dd>{{ checksLabel(current) }}</dd>
+                            <dt>Review</dt>
+                            <dd>
+                                @if (current.review; as review) {
+                                    {{ reviewLabel(current) }} on {{ review.reviewed_at | date: 'mediumDate' }}
+                                } @else {
+                                    Not reported
+                                }
+                            </dd>
+                            @if (current.build; as build) {
+                                <dt>Build</dt>
+                                <dd>
+                                    <app-plugin-build-origin
+                                        [build]="build.by"
+                                        [declaredSource]="build.declared_source"
+                                    />
+                                </dd>
+                            }
+                            <dt>Built from</dt>
+                            <dd>
+                                @if (current.build_source; as build) {
+                                    @if (buildRepositoryUrl(); as repositoryUrl) {
+                                        <a
+                                            class="store-plugin__link"
+                                            [href]="repositoryUrl"
+                                            [attr.target]="linkTarget"
+                                            [attr.rel]="linkRel"
+                                            >{{ build.repository }}</a
+                                        >
+                                    } @else {
+                                        {{ build.repository }}
+                                    }
+                                    · commit <code class="store-plugin__digest">{{ build.commit }}</code>
+                                    @if (build.tag) {
+                                        · tag <code>{{ build.tag }}</code>
+                                        @if (build.tag_signed_by) {
+                                            signed by {{ build.tag_signed_by }}
+                                        }
+                                    }
+                                    <app-plugin-source-not-public [visibility]="build.visibility" />
+                                } @else if (isDeveloperBuild()) {
+                                    Not built from source
+                                } @else {
+                                    Not reported
+                                }
+                            </dd>
+                        </dl>
+                    </section>
+                }
+
+                @if (versions().length > 0) {
+                    <section class="store-plugin__section">
+                        <h2 class="store-plugin__section-title text-body-bold">Versions</h2>
+                        <ul class="store-plugin__versions">
+                            @for (shownVersion of versions(); track shownVersion.version.version) {
+                                @let entry = shownVersion.version;
+                                <li class="store-plugin__version-entry">
+                                    <div class="store-plugin__version-head">
+                                        <span class="text-body-medium">{{ entry.version }}</span>
+                                        <span class="store-plugin__muted text-body-small">{{
+                                            entry.released_at | date: 'mediumDate'
+                                        }}</span>
+                                        @if (entry.channel === 'beta') {
+                                            <app-plugin-badge
+                                                label="Beta"
+                                                tone="warning"
+                                            />
+                                        }
+                                        @if (entry.revoked) {
+                                            <app-plugin-badge
+                                                label="Revoked"
+                                                tone="danger"
+                                            />
+                                        }
+                                        @if (entry.deprecated) {
+                                            <app-plugin-badge
+                                                label="Deprecated"
+                                                tone="warning"
+                                            />
+                                        }
+                                    </div>
+                                    @if (entry.revoked; as revocation) {
+                                        <p class="store-plugin__muted text-body-small">
+                                            Revoked by the source: {{ revocation.reason }}
+                                            @if (revocation.replacement_version) {
+                                                Install {{ revocation.replacement_version }} instead.
+                                            }
+                                        </p>
+                                    }
+                                    @if (entry.deprecated; as deprecation) {
+                                        <p class="store-plugin__muted text-body-small">{{ deprecation }}</p>
+                                    }
+                                    @if (shownVersion.changelogHtml; as html) {
+                                        <details class="store-plugin__changelog">
+                                            <summary class="text-body-small">What's new in {{ entry.version }}</summary>
+                                            <div
+                                                class="store-plugin__markdown text-body"
+                                                [innerHTML]="html"
+                                            ></div>
+                                        </details>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+
+                @if (dataDisclosureHtml(); as html) {
+                    <section class="store-plugin__section">
+                        <h2 class="store-plugin__section-title text-body-bold">What data it sends where</h2>
+                        <div
+                            class="store-plugin__markdown text-body"
+                            [innerHTML]="html"
+                        ></div>
+                    </section>
+                }
+
+                <section class="store-plugin__section">
+                    <h2 class="store-plugin__section-title text-body-bold">Details</h2>
+                    <dl class="store-plugin__facts">
+                        @if (shown.categories.length > 0) {
+                            <dt>Categories</dt>
+                            <dd>{{ shown.categories.join(', ') }}</dd>
+                        }
+                        @if (shown.tags.length > 0) {
+                            <dt>Tags</dt>
+                            <dd>{{ shown.tags.join(', ') }}</dd>
+                        }
+                        @if (shown.synced_at) {
+                            <dt>Last synced</dt>
+                            <dd>{{ shown.synced_at | date: 'medium' }}</dd>
+                        }
+                    </dl>
+                    @if (links().length > 0) {
+                        <ul class="store-plugin__links">
+                            @for (link of links(); track link.label) {
+                                <li>
+                                    <a
+                                        class="store-plugin__link text-body"
+                                        [href]="link.url"
+                                        [attr.target]="linkTarget"
+                                        [attr.rel]="linkRel"
+                                        >{{ link.label }}</a
+                                    >
+                                </li>
+                            }
+                        </ul>
+                    }
+                </section>
+            </article>
+        } @else if (isLoading()) {
+            <app-loading-spinner size="sm" />
+        } @else if (isNotFound()) {
+            <div class="plugin-page__empty">
+                <h1 class="plugin-page__empty-title text-h4">This plugin isn't in the Plugin store</h1>
+                <p class="plugin-page__empty-subtitle text-body">
+                    Its source may no longer list it.
+                    <a
+                        class="store-plugin__link"
+                        [routerLink]="storeUrl"
+                        [queryParams]="storeQuery"
+                        >Browse the Plugin store</a
+                    >
+                </p>
+            </div>
+        } @else if (loadError(); as message) {
+            <div
+                class="plugin-page__error text-body"
+                role="alert"
+            >
+                <span>{{ message }}</span>
+                <app-button
+                    type="outline-primary"
+                    mod="small"
+                    (click)="retry()"
+                >
+                    Retry
+                </app-button>
+            </div>
+        }
+    </div>
+</div>

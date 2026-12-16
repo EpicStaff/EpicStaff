@@ -714,7 +714,7 @@ def test_assert_can_names_the_files_that_lack_the_action(acme, support, django_a
     with django_assert_num_queries(2), pytest.raises(EntityPermissionDeniedError) as error:
         resolver.assert_can(FILE, [deletable.id, kept.id], DELETE, not_found=NotFound())
 
-    assert error.value.extra_response_data == {
+    assert error.value.context == {
         "denied_entities": [
             {"entity_type": "file", "id": kept.id, "name": "b.csv", "action": "delete"}
         ],
@@ -732,7 +732,7 @@ def test_assert_can_names_create_refused_on_a_folder(acme, support):
     with pytest.raises(EntityPermissionDeniedError) as refusal:
         resolver_of(support, acme).assert_can(FILE, [inbox.id], CREATE, not_found=NotFound())
 
-    assert refusal.value.extra_response_data["denied_entities"] == [
+    assert refusal.value.context["denied_entities"] == [
         {"entity_type": "file", "id": inbox.id, "name": "inbox", "action": "create"}
     ]
 

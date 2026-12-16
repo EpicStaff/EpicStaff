@@ -7,7 +7,7 @@ import pytest
 from django.contrib.auth import get_user_model
 
 from rbac.models import Organization
-from tables.models.realtime_models import RealtimeSessionItem
+from realtime.models import RealtimeSessionItem
 
 
 @pytest.mark.django_db

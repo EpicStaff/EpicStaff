@@ -17,22 +17,14 @@ from rbac.access.entity_permissions.registry import PER_ENTITY_RESOURCE_TYPES, k
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.scoping.fields import org_visible_queryset
 from tables.models import (
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
     McpTool,
-    OpenAIRealtimeConfig,
-    RealtimeConfig,
-    RealtimeTranscriptionConfig,
     SystemOneConfig,
 )
 from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.webhook_models import (
-    TwilioChannel,
-    WebhookTriggerAuth,
-)
+from tables.models.webhook_models import WebhookTriggerAuth
 
 # Shared with the declaration validator so the two features cannot drift on which
 # node types exist or what their wire values are.
@@ -61,15 +53,8 @@ NODE_TYPE_TELEGRAM_TRIGGER = "telegram-trigger"
 RESOURCE_TYPE_LLM_CONFIG = "llm_config"
 RESOURCE_TYPE_SYSTEM_ONE_CONFIG = "system_one_config"
 RESOURCE_TYPE_EMBEDDING_CONFIG = "embedding_config"
-RESOURCE_TYPE_REALTIME_CONFIG = "realtime_config"
-RESOURCE_TYPE_REALTIME_TRANSCRIPTION_CONFIG = "realtime_transcription_config"
-RESOURCE_TYPE_OPENAI_REALTIME_CONFIG = "openai_realtime_config"
-RESOURCE_TYPE_OPENAI_REALTIME_TRANSCRIPTION_CONFIG = "openai_realtime_transcription_config"
-RESOURCE_TYPE_ELEVENLABS_REALTIME_CONFIG = "elevenlabs_realtime_config"
-RESOURCE_TYPE_GEMINI_REALTIME_CONFIG = "gemini_realtime_config"
 RESOURCE_TYPE_MCP_TOOL = "mcp_tool"
 RESOURCE_TYPE_PYTHON_CODE_TOOL = "python_code_tool"
-RESOURCE_TYPE_TWILIO_CHANNEL = "twilio_channel"
 RESOURCE_TYPE_WEBHOOK_TRIGGER_AUTH = "webhook_trigger_auth"
 
 #: Sentinels returned by `UsageSource.readability()` when no SQL is needed.
@@ -79,7 +64,6 @@ READABLE_NEVER = "never"
 RBAC_FLOWS = "flows"
 RBAC_TOOLS = "tools"
 RBAC_LLM_CONFIGS = "llm_configs"
-RBAC_VOICE = "voice"
 
 
 @dataclass(frozen=True)
@@ -428,7 +412,9 @@ _WEBHOOK_CONDITIONAL_PATHS: tuple[ConditionalPath, ...] = (
 )
 
 
-USAGE_SOURCES: tuple[UsageSource, ...] = (
+# The sources of the apps that ship with `tables`; other apps add theirs with
+# `register_usage_sources`. All of them: `usage_sources()`.
+TABLES_USAGE_SOURCES: tuple[UsageSource, ...] = (
     # --- FK-declared: the secret is chosen by reference ---
     UsageSource(
         model=LLMConfig,
@@ -458,61 +444,6 @@ USAGE_SOURCES: tuple[UsageSource, ...] = (
         resource_type=RESOURCE_TYPE_EMBEDDING_CONFIG,
     ),
     UsageSource(
-        model=RealtimeConfig,
-        secret_path="api_key_secret_id",
-        category=CATEGORY_LLM_CONFIGS,
-        org_path="org_id",
-        name_field="custom_name",
-        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        resource_type=RESOURCE_TYPE_REALTIME_CONFIG,
-    ),
-    UsageSource(
-        model=RealtimeTranscriptionConfig,
-        secret_path="api_key_secret_id",
-        category=CATEGORY_LLM_CONFIGS,
-        org_path="org_id",
-        name_field="custom_name",
-        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        resource_type=RESOURCE_TYPE_REALTIME_TRANSCRIPTION_CONFIG,
-    ),
-    # --- provider-specific realtime configs: distinct models from RealtimeConfig /
-    UsageSource(
-        model=OpenAIRealtimeConfig,
-        secret_path="api_key_secret_id",
-        category=CATEGORY_LLM_CONFIGS,
-        org_path="org_id",
-        name_field="custom_name",
-        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        resource_type=RESOURCE_TYPE_OPENAI_REALTIME_CONFIG,
-    ),
-    UsageSource(
-        model=OpenAIRealtimeConfig,
-        secret_path="transcription_api_key_secret_id",
-        category=CATEGORY_LLM_CONFIGS,
-        org_path="org_id",
-        name_field="custom_name",
-        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        resource_type=RESOURCE_TYPE_OPENAI_REALTIME_TRANSCRIPTION_CONFIG,
-    ),
-    UsageSource(
-        model=ElevenLabsRealtimeConfig,
-        secret_path="api_key_secret_id",
-        category=CATEGORY_LLM_CONFIGS,
-        org_path="org_id",
-        name_field="custom_name",
-        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        resource_type=RESOURCE_TYPE_ELEVENLABS_REALTIME_CONFIG,
-    ),
-    UsageSource(
-        model=GeminiRealtimeConfig,
-        secret_path="api_key_secret_id",
-        category=CATEGORY_LLM_CONFIGS,
-        org_path="org_id",
-        name_field="custom_name",
-        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        resource_type=RESOURCE_TYPE_GEMINI_REALTIME_CONFIG,
-    ),
-    UsageSource(
         model=McpTool,
         secret_path="auth_secret_id",
         category=CATEGORY_TOOLS,
@@ -531,15 +462,6 @@ USAGE_SOURCES: tuple[UsageSource, ...] = (
         node_type=NODE_TYPE_TELEGRAM_TRIGGER,
     ),
     UsageSource(
-        model=TwilioChannel,
-        secret_path="auth_token_secret_id",
-        category=CATEGORY_CHANNELS,
-        org_path="channel__org_id",
-        name_field="channel__name",
-        rbac_resource_types=frozenset({RBAC_VOICE}),
-        resource_type=RESOURCE_TYPE_TWILIO_CHANNEL,
-    ),
-    UsageSource(
         model=WebhookTriggerAuth,
         secret_path="secret_id",
         category=CATEGORY_CHANNELS,
@@ -552,3 +474,19 @@ USAGE_SOURCES: tuple[UsageSource, ...] = (
     # --- declaration-declared: PythonCode.secrets IS the allow-list ---
     *(_from_python_code_site(site=site) for site in PYTHON_CODE_SITES),
 )
+
+
+_registered_usage_sources: list[UsageSource] = []
+
+
+def register_usage_sources(*sources: UsageSource) -> None:
+    """Add places another app's models reference a Secret, called from the app's `ready()`.
+
+    A secret they reference counts as used: it is listed in its usage and refuses deletion.
+    """
+    _registered_usage_sources.extend(sources)
+
+
+def usage_sources() -> tuple[UsageSource, ...]:
+    """Every place a Secret can be referenced: `TABLES_USAGE_SOURCES` and the registered ones."""
+    return (*TABLES_USAGE_SOURCES, *_registered_usage_sources)

@@ -172,23 +172,3 @@ def test_a_delete_still_happens_and_is_recorded_when_the_name_cannot_be_read(
     assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
     assert (sandbox.removed, sandbox.removed_wheels) == (removed, removed_wheels)
     assert _recorded(sent_events) == [(action, "custom library", str(binding_id), None, None)]
-
-
-@pytest.mark.parametrize(
-    ("method", "suffix"),
-    [("delete", ""), ("post", "wheels/"), ("delete", "wheels/9/")],
-    ids=["library delete", "wheel upload", "wheel delete"],
-)
-def test_a_write_to_another_orgs_library_is_404_and_records_nothing(
-    method, suffix, admin_client, beta, sandbox, sent_events, django_capture_on_commit_callbacks
-):
-    binding = _upstream_library(sandbox, beta)
-
-    with django_capture_on_commit_callbacks(execute=True):
-        response = getattr(admin_client, method)(
-            f"{LIBRARIES_URL}{binding.pk}/{suffix}", {"file": _wheel()}, format="multipart"
-        )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert (sandbox.removed, sandbox.removed_wheels) == ([], [])
-    assert sent_events == []

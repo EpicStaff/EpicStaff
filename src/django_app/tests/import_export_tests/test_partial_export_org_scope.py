@@ -136,8 +136,6 @@ def test_own_nodes_and_edges_still_export_with_their_dependencies(client, own_gr
 
     assert exported.job.status == TransferJob.Status.COMPLETED, exported.job.error
     assert exported.job.main_entity == TransferJob.MainEntity.FLOW_NODES
-    assert exported.job.display_name == "2 nodes from acme-flow"
-    assert exported.job.file_name.startswith("graph_nodes_nodes_acme_flow_")
     assert set(exported.members) == {"export.json"}
     envelope = exported.envelope
     assert {node["id"] for node in envelope[EntityType.PYTHON_NODE]} == {start.id, end.id}

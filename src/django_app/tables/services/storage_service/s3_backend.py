@@ -11,6 +11,7 @@ from django.conf import settings
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from tables.exceptions import RangeNotSatisfiable
 from tables.services.storage_service.base import (
+    READ_CHUNK_SIZE,
     AbstractStorageBackend,
     SourceCleanupError,
     StorageUnreachable,
@@ -19,6 +20,7 @@ from tables.services.storage_service.dataclasses import (
     FileInfo,
     FileListItem,
     FolderInfo,
+    ObjectStream,
     TreeNode,
 )
 from utils.logger import logger
@@ -79,6 +81,37 @@ def _outage_as_storage_unreachable():
         if error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) >= 500:
             raise StorageUnreachable(str(error)) from error
         raise
+
+
+class _BodyChunks:
+    """Chunks of a GetObject body that close it when done, failed or closed.
+
+    A generator's finally never runs when it is closed before it starts, which a
+    response that is never read (a HEAD request) does; close() here always releases
+    the body.
+    """
+
+    def __init__(self, body, chunk_size: int) -> None:
+        self._body = body
+        self._chunks = body.iter_chunks(chunk_size)
+        self._closed = False
+
+    def __iter__(self) -> "_BodyChunks":
+        return self
+
+    def __next__(self) -> bytes:
+        if self._closed:
+            raise StopIteration
+        try:
+            return next(self._chunks)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._body.close()
 
 
 class S3StorageBackend(AbstractStorageBackend):
@@ -331,13 +364,14 @@ class S3StorageBackend(AbstractStorageBackend):
 
         return results
 
-    def download_range(self, path: str, first: int, last: int | None) -> tuple[bytes, str]:
+    def _get_object(self, path: str, byte_range: str | None = None) -> dict:
+        """GetObject for `path`, with unmapped errors left to propagate."""
         full_path = self._full_path(path)
-        byte_range = f"bytes={first}-{'' if last is None else last}"
+        arguments = {"Bucket": self.bucket_name, "Key": full_path}
+        if byte_range is not None:
+            arguments["Range"] = byte_range
         try:
-            response = self.client.get_object(
-                Bucket=self.bucket_name, Key=full_path, Range=byte_range
-            )
+            return self.client.get_object(**arguments)
         except ClientError as error:
             code = error.response["Error"]["Code"]
             if code == "NoSuchKey":
@@ -346,22 +380,28 @@ class S3StorageBackend(AbstractStorageBackend):
                 head = self.client.head_object(Bucket=self.bucket_name, Key=full_path)
                 raise RangeNotSatisfiable(head["ContentLength"]) from error
             raise
-        return response["Body"].read(), response["ContentRange"]
+
+    def open_object(
+        self, path: str, first: int | None = None, last: int | None = None
+    ) -> ObjectStream:
+        byte_range = None
+        if first is not None:
+            byte_range = f"bytes={first}-{'' if last is None else last}"
+        response = self._get_object(path, byte_range)
+        return ObjectStream(
+            chunks=_BodyChunks(response["Body"], READ_CHUNK_SIZE),
+            content_length=response["ContentLength"],
+            content_range=response.get("ContentRange") if byte_range else None,
+        )
 
     def iter_object(self, path: str, chunk_size: int) -> Iterator[bytes]:
         """Yield the object at `path` in chunks, never holding it whole in memory."""
-        full_path = self._full_path(path)
+        response = self._get_object(path)
+        chunks = _BodyChunks(response["Body"], chunk_size)
         try:
-            response = self.client.get_object(Bucket=self.bucket_name, Key=full_path)
-        except ClientError as error:
-            if error.response["Error"]["Code"] == "NoSuchKey":
-                raise FileNotFoundError(f"File does not exist: {path}") from error
-            raise
-        body = response["Body"]
-        try:
-            yield from body.iter_chunks(chunk_size)
+            yield from chunks
         finally:
-            body.close()
+            chunks.close()
 
     def download(self, path: str) -> bytes:
         full_path = self._full_path(path)

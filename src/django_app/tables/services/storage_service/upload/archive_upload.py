@@ -18,7 +18,10 @@ from tables.services.storage_service.archive_unpacking.extraction_guard import (
     ArchiveExtractionGuard,
 )
 from tables.services.storage_service.archive_unpacking.inspection import inspect_archive
-from tables.services.storage_service.archive_unpacking.names import strip_archive_suffix
+from tables.services.storage_service.archive_unpacking.names import (
+    names_with_children,
+    strip_archive_suffix,
+)
 from tables.services.storage_service.dataclasses import BinPurgeGrant
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
@@ -193,8 +196,8 @@ def _unpack_to_storage(org_id, path, filename, buffered, backend, validator, use
         created += [f"{folder_key}/{name}" for name in sizes]
         files = [(f"{folder}/{name}", size) for name, size in sizes.items()]
         # A folder with nothing under it exists in object storage only as a marker.
-        parents = {name.rsplit("/", i)[0] for name in sizes for i in range(1, name.count("/") + 1)}
-        empty_dirs = [d for d in archive_dirs if d not in parents]
+        non_empty_dirs = names_with_children(archive_dirs, sizes)
+        empty_dirs = [d for d in archive_dirs if d not in non_empty_dirs]
         for directory in empty_dirs:
             check_path_length(org_id, f"{folder}/{directory}", is_folder=True)
         for directory in empty_dirs:

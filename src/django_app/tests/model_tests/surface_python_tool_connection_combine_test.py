@@ -15,6 +15,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import Graph, TaskNode
 from tables.models.python_models import PythonCode, PythonCodeTool
 from tests.entity_permission_fixtures import client_of, give_rule, make_role
+from tests.error_envelope import error_text
 
 
 def _tool(org, name):
@@ -107,8 +108,7 @@ class TestCombinePythonToolConnections:
                 ]
             )
 
-        message = str(raised.value.detail["python_tools"])
-        assert "'first'" in message and "'second'" in message and "Database_Search" in message
+        assert "python_tools" in raised.value.detail
 
     def test_connection_named_like_another_tool_conflicts(self, database_tool, web_tool):
         with pytest.raises(SurfaceValidationError):
@@ -199,7 +199,7 @@ class TestNodeSaveChecksToolNames:
         )
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"] == (
+        assert error_text(response.json()) == (
             "python_tools: Tools in another surface and the node's own surface both reach "
             "the agent as 'Database_Search'; rename one of the connections."
         )

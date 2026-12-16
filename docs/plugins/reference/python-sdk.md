@@ -1,9 +1,9 @@
 # Python SDK (`epicstaff-plugin`)
 
 The Python package `epicstaff-plugin` (module `epicstaff_plugin`, in the EpicStaff repository at
-`src/plugin_sdk`) is everything a plugin backend needs from the platform, and the
-`epicstaff-plugin` command-line tool that validates, packs and signs plugins. It supports
-Python 3.12 and 3.13.
+`src/plugin_sdk`) is everything a plugin backend needs from the platform. It supports
+Python 3.12 and 3.13. The [`epicstaff-store`](cli.md) command-line tool that validates, packs and
+signs plugins is a separate package (`src/store_cli`) built on this one; a backend never needs it.
 
 | Module | What it is for |
 |---|---|
@@ -18,7 +18,7 @@ Python 3.12 and 3.13.
 | `epicstaff_plugin.versions` | Comparing plugin versions in SemVer order, as EpicStaff does: an upgrade hook compares `previous_version` with it |
 | `epicstaff_plugin.testing` | Forged contexts, hook calls and runtime files for your tests |
 | `epicstaff_plugin.contracts` | The documents EpicStaff and plugins exchange, as Pydantic models |
-| `epicstaff-plugin` (command) | `validate`, `pack`, `keygen`, `sign`, `verify`, `schema` and `dev`; see the [command-line reference](cli.md) |
+| `epicstaff-store` (command) | `validate`, `pack`, `keygen`, `sign`, `verify`, `schema` and `dev`; see the [command-line reference](cli.md) |
 
 Until the package is published, a plugin's lock gets it from a wheel built from the repository;
 [Sign and package a plugin](../how-to/sign-and-package.md#a-plugin-with-a-backend) shows how.
@@ -78,13 +78,13 @@ is wrong (without a descriptor), or uvicorn is not installed.
 
 | Function | Use |
 |---|---|
-| `create_app()` | The app `serve` runs, built from the environment: it reads the runtime file `EPICSTAFF_PLUGIN_RUNTIME_FILE` names, imports the app `EPICSTAFF_PLUGIN_ENTRYPOINT` names, and returns `build_app(app, runtime)`. Raises `RuntimeConfigError` when the runtime file is not named, unreadable or invalid, and `ServeError` when the entrypoint is not set or does not import. [`epicstaff-plugin dev`](cli.md#epicstaff-plugin-dev) serves it too, as a uvicorn app factory, so a backend runs on your machine exactly as the node composes it |
+| `create_app()` | The app `serve` runs, built from the environment: it reads the runtime file `EPICSTAFF_PLUGIN_RUNTIME_FILE` names, imports the app `EPICSTAFF_PLUGIN_ENTRYPOINT` names, and returns `build_app(app, runtime)`. Raises `RuntimeConfigError` when the runtime file is not named, unreadable or invalid, and `ServeError` when the entrypoint is not set or does not import. [`epicstaff-store dev`](cli.md#epicstaff-store-dev) serves it too, as a uvicorn app factory, so a backend runs on your machine exactly as the node composes it |
 | `build_app(app, runtime, *, hooks=None, epicstaff=None)` | The wrapped app `serve` runs, for tests of your app as the node serves it. `hooks` replaces the process-wide `hook_registry`, and `epicstaff` the `EpicStaffClient` hook handlers get (by default a new one over `runtime`) |
 | `load_entrypoint("module.path:attribute")` | Import an ASGI app by its entrypoint; raises `ServeError` |
 | `inherited_listen_fd()` | The node's listening socket from `EPICSTAFF_PLUGIN_LISTEN_FD`, checked and made non-inheritable, or `None`; raises `ServeError` |
 
 To run your backend on your machine against a local EpicStaff, use
-[`epicstaff-plugin dev`](cli.md#epicstaff-plugin-dev) ([Local
+[`epicstaff-store dev`](cli.md#epicstaff-store-dev) ([Local
 development](../how-to/local-development.md#develop-the-backend-on-your-machine)). In tests, serve
 `build_app` with a runtime file from `epicstaff_plugin.testing.write_runtime_file`
 ([Testing](#testing)).
@@ -284,7 +284,7 @@ The same functions are in `epicstaff_plugin.contracts.versions`.
 | `org.run_flow(graph_id, variables)` | Starts a run; returns its session id |
 | `org.session(session_id)`, `org.wait_for_session(session_id, *, timeout, poll_seconds=2)` | `FlowSession` (`id`, `status`, `finished`, `succeeded`, `variables`, `document`) |
 | `org.upload_file(folder, filename, content)` | Stores bytes in the organization's storage |
-| `EpicStaffApiError` | EpicStaff answered 400 or more: `status`, `code`, `message`, `errors` |
+| `EpicStaffApiError` | EpicStaff answered 400 or more: `status`; `code`, the first item's code; `message`, every item's `detail` (led by `attr: ` when it names a field) joined with `; `; `errors`, the [envelope](error-codes.md)'s items as they came. An answer in another shape gives `code` and `errors` as `None` and its text as `message` |
 | `ServiceAccountUnavailable` | The runtime file holds no key for the organization: `org_id` |
 
 The client never uses a proxy, never follows redirects, reads the organization's key from the

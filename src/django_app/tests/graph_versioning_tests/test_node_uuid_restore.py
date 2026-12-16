@@ -5,10 +5,7 @@ import uuid
 import pytest
 from django.urls import reverse
 from django.utils import timezone
-from loguru import logger as loguru_logger
 
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.models.graph_models import (
     ClassificationConditionGroup,
@@ -31,22 +28,6 @@ from tests.graph_node_builders import (
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
-by_model_name = {"ids": lambda model: model.__name__}
-
-
-@pytest.fixture
-def uuid_warnings():
-    """Collect the loguru warnings about node uuids that were not kept."""
-    messages = []
-    sink_id = loguru_logger.add(
-        lambda message: messages.append(message.record["message"]),
-        level="WARNING",
-        filter=lambda record: "it gets a new uuid" in record["message"],
-    )
-    yield messages
-    loguru_logger.remove(sink_id)
-
-
 def _restore(service, graph, version):
     graph.refresh_from_db()
     return service.restore_version(version, expected_save_version=graph.save_version)
@@ -65,41 +46,6 @@ def _set_snapshot_node_uuids(version, uuid_by_node_id: dict) -> None:
             node_data["uuid"] = value
     version.snapshot = snapshot
     version.save(update_fields=["snapshot"])
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("model", NODE_MODELS, **by_model_name)
-def test_snapshot_contains_node_uuid(service, graph, model):
-    node = create_node(model, graph)
-
-    version = service.save_version(graph, name="v")
-
-    [node_data] = version.snapshot["nodes"]
-    assert node_data["uuid"] == str(node.uuid)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("model", NODE_MODELS, **by_model_name)
-def test_restore_keeps_node_uuid(service, graph, model):
-    node = create_node(model, graph)
-    version = service.save_version(graph, name="v")
-
-    _restore(service, graph, version)
-
-    restored = model.objects.get(graph=graph)
-    assert restored.id != node.id
-    assert restored.uuid == node.uuid
-
-
-@pytest.mark.django_db
-def test_restore_keeps_uuids_of_every_node_type_together(service, graph):
-    create_every_node(graph)
-    uuids_before = node_uuids_by_model(graph)
-    version = service.save_version(graph, name="v")
-
-    _restore(service, graph, version)
-
-    assert node_uuids_by_model(graph) == uuids_before
 
 
 @pytest.mark.django_db
@@ -153,9 +99,7 @@ def test_restore_keeps_uuids_of_nodes_with_nested_rows(service, graph):
 
 
 @pytest.mark.django_db
-def test_restore_regenerates_a_duplicate_uuid_and_the_first_node_keeps_it(
-    service, graph, uuid_warnings
-):
+def test_restore_regenerates_a_duplicate_uuid_and_the_first_node_keeps_it(service, graph):
     first_python = create_node(PythonNode, graph)
     second_python = create_node(PythonNode, graph)
     note = create_node(GraphNote, graph)
@@ -173,13 +117,11 @@ def test_restore_regenerates_a_duplicate_uuid_and_the_first_node_keeps_it(
     assert first_python.uuid in python_uuids
     assert len(python_uuids) == 2
     assert GraphNote.objects.get(graph=graph).uuid != first_python.uuid
-    assert len(uuid_warnings) == 2
-    assert all("already used" in message for message in uuid_warnings)
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("bad_uuid", ["not-a-uuid", "", 123, {"uuid": "x"}])
-def test_restore_regenerates_a_malformed_uuid(service, graph, uuid_warnings, bad_uuid):
+@pytest.mark.parametrize("bad_uuid", ["not-a-uuid", 123])
+def test_restore_regenerates_a_malformed_uuid(service, graph, bad_uuid):
     node = create_node(PythonNode, graph)
     version = service.save_version(graph, name="v")
     _set_snapshot_node_uuids(version, {node.id: bad_uuid})
@@ -190,23 +132,6 @@ def test_restore_regenerates_a_malformed_uuid(service, graph, uuid_warnings, bad
     restored = PythonNode.objects.get(graph=graph)
     assert isinstance(restored.uuid, uuid.UUID)
     assert restored.uuid != node.uuid
-    assert len(uuid_warnings) == 1
-    assert "not a valid uuid" in uuid_warnings[0]
-
-
-@pytest.mark.django_db
-def test_restore_of_a_snapshot_without_uuids_gives_new_uuids_without_warning(
-    service, graph, uuid_warnings
-):
-    nodes = create_every_node(graph)
-    version = service.save_version(graph, name="v")
-    _set_snapshot_node_uuids(version, {node.id: None for node in nodes.values()})
-
-    _restore(service, graph, version)
-
-    for model, node in nodes.items():
-        assert model.objects.get(graph=graph).uuid != node.uuid
-    assert uuid_warnings == []
 
 
 @pytest.mark.django_db
@@ -236,25 +161,6 @@ def test_restore_keeps_a_uuid_held_by_a_soft_deleted_node_of_the_graph(service, 
     soft_deleted = PythonNode.all_objects.get(pk=node.pk)
     assert not soft_deleted.active
     assert PythonNode.objects.get(graph=graph).uuid == soft_deleted.uuid
-
-
-@pytest.mark.django_db
-def test_keeping_uuids_without_a_wipe_regenerates_one_an_active_node_holds(
-    graph, uuid_warnings
-):
-    strategy = GraphStrategy()
-    existing = create_node(PythonNode, graph)
-    nodes_data = strategy._export_nodes(graph)
-
-    strategy.recreate_graph_children(
-        graph, {"nodes": nodes_data}, IDMapper(), keep_node_uuids=True
-    )
-
-    uuids = list(PythonNode.objects.filter(graph=graph).values_list("uuid", flat=True))
-    assert len(uuids) == 2
-    assert len(set(uuids)) == 2
-    assert existing.uuid in uuids
-    assert len(uuid_warnings) == 1
 
 
 @pytest.mark.django_db

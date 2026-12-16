@@ -10,6 +10,7 @@ import { forbiddenInterceptor } from '../../../core/interceptors/forbidden.inter
 import { CurrentUserRefreshService } from '../../../services/auth/current-user-refresh.service';
 import { ConfigService } from '../../../services/config';
 import { ToastComponent } from '../../../services/notifications';
+import { entityRefusalEnvelope } from '../../testing/error-envelope.testing';
 import { WebhookTriggerDialogComponent, WebhookTriggerDialogData } from './webhook-trigger-dialog.component';
 
 const TRIGGER_URL = '/api/webhook-triggers/4/';
@@ -23,11 +24,17 @@ const TRIGGER: WebhookTriggerModel = {
 
 /** The 400 the backend sends when a write would change a secret reference and the caller lacks Secrets "Use". */
 const SECRET_USE_REFUSAL = {
-    status_code: 400,
-    code: 'invalid',
-    message:
-        'auth_secret_id: Changing the secrets referenced here requires the "Use" permission on ' +
-        'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
+    type: 'client_error',
+    errors: [
+        {
+            code: 'invalid',
+            detail:
+                'Changing the secrets referenced here requires the "Use" permission on ' +
+                'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
+            attr: 'auth_secret_id',
+            context: null,
+        },
+    ],
 };
 
 // jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
@@ -65,7 +72,10 @@ function render(data: WebhookTriggerDialogData, interceptors: HttpInterceptorFn[
     const fixture = TestBed.createComponent(WebhookTriggerDialogComponent);
     fixture.detectChanges();
     for (const request of httpMock.match((req) => req.url.includes('/secrets/'))) {
-        request.flush({ detail: 'forbidden' }, { status: 403, statusText: 'Forbidden' });
+        request.flush(
+            { type: 'client_error', errors: [{ code: 'unknown', detail: 'forbidden', attr: null, context: null }] },
+            { status: 403, statusText: 'Forbidden' }
+        );
     }
     fixture.detectChanges();
     return { fixture, host: fixture.nativeElement as HTMLElement, httpMock, close, keydown };
@@ -262,13 +272,14 @@ describe('WebhookTriggerDialogComponent', () => {
         clickButton(setup.host, 'Save');
         setup.fixture.detectChanges();
         setup.httpMock.expectOne(TRIGGER_URL).flush(
-            {
-                status_code: 403,
-                code: 'trigger_nodes_require_use_permission',
-                message: 'Editing this trigger needs the Run permission on every flow that uses it.',
-                denied_entities: [{ entity_type: 'flow', id: 3, name: 'Billing', action: 'use' }],
-                hidden_denied_count: 1,
-            },
+            entityRefusalEnvelope(
+                'Editing this trigger needs the Run permission on every flow that uses it.',
+                {
+                    denied_entities: [{ entity_type: 'flow', id: 3, name: 'Billing', action: 'use' }],
+                    hidden_denied_count: 1,
+                },
+                'trigger_nodes_require_use_permission'
+            ),
             { status: 403, statusText: 'Forbidden' }
         );
         setup.fixture.detectChanges();

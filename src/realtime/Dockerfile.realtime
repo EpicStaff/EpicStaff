@@ -64,11 +64,15 @@ COPY --from=builder /app /app
 # TIKTOKEN_CACHE_DIR points at the pre-baked cache from the builder stage
 # (chat-buffer tokenizer must not fetch from
 # openaipublic.blob.core.windows.net at runtime).
+# LITELLM_LOCAL_MODEL_COST_MAP=True: litellm otherwise does a live GET to
+# raw.githubusercontent.com on every `import litellm` (confirmed by runtime
+# trace, see the litellm finding in docs/backend-runtime-fetch-audit.md).
 ENV PATH="/app/src/.venv/bin:$PATH" \
     PYTHONPATH=/app \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    TIKTOKEN_CACHE_DIR=/app/.cache/tiktoken
+    TIKTOKEN_CACHE_DIR=/app/.cache/tiktoken \
+    LITELLM_LOCAL_MODEL_COST_MAP=True
 
 WORKDIR /app/src/realtime
 

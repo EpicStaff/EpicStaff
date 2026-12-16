@@ -67,7 +67,7 @@ class _CeilingWording:
 class MachineFileAccessDeniedError(EntityPermissionDeniedError):
     """A save would hand a machine a file action the saver does not hold (403).
 
-    The body is every refusal's: `denied_entities` names the files and folders the saver
+    The `context` is every refusal's: `denied_entities` names the files and folders the saver
     can view (a folder also when something inside it lacks the action), and
     `hidden_denied_count` counts the others, the items inside such a folder included.
 
@@ -87,7 +87,7 @@ class MachineFileAccessDeniedError(EntityPermissionDeniedError):
     ):
         # Kept as given, before the named limit, so refusals of several machines can be
         # told as one. The response carries the counts the limit leaves
-        # (`extra_response_data`), which may be larger.
+        # (in its `context`), which may be larger.
         self.denied = list(denied)
         self.denied_inside = list(denied_inside or ())
         self.given_hidden_denied_count = hidden_denied_count

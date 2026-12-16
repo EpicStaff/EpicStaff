@@ -32,16 +32,23 @@ What does a refusal say, how long may it get, and who builds it?
 
 Chosen: **option 2**, built by one owner on the resolver (`EntityPermissionResolver.assert_can_on_every`, `refused_files`) and raised as `EntityPermissionDeniedError`.
 
-Body (403, code `entity_permission_denied`; the project envelope carries the sentence in `message`):
+Body (403, code `entity_permission_denied`; the project error envelope carries the sentence in `detail` and the refusal details in `context`):
 
 ```json
 {
-  "status_code": 403,
-  "code": "entity_permission_denied",
-  "message": "You can't edit the flow \"Refund bot\": your role does not have Edit on it.",
-  "denied_entities": [{"entity_type": "flow", "id": 12, "name": "Refund bot", "action": "update"}],
-  "hidden_denied_count": 0,
-  "more_denied_count": 0
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "entity_permission_denied",
+      "detail": "You can't edit the flow \"Refund bot\": your role does not have Edit on it.",
+      "attr": null,
+      "context": {
+        "denied_entities": [{"entity_type": "flow", "id": 12, "name": "Refund bot", "action": "update"}],
+        "hidden_denied_count": 0,
+        "more_denied_count": 0
+      }
+    }
+  ]
 }
 ```
 

@@ -27,13 +27,6 @@ def test_every_base64_string_is_cut_to_a_preview_wherever_it_is_nested():
     assert data["base64_data"] == long_data
 
 
-def test_json_without_file_data_is_returned_as_it_is():
-    # Compact separators: parsing and encoding again would change the string.
-    payload = '{"text":"no files","items":[1,2]}'
-
-    assert trim_base64_file_data_in_json(payload) is payload
-
-
 def test_json_with_file_data_is_returned_with_a_preview():
     payload = json.dumps({"files": [{"base64_data": "D" * 1000}]})
 

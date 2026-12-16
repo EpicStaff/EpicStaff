@@ -89,19 +89,67 @@ Node completed successfully. `output.message` is what you render.
 
 ### `error`
 ```jsonc
-{ "message_type": "error", "details": "…error message…" }
+{
+  "message_type": "error",
+  "error": {
+    "code": "llm_rate_limit",      // machine-readable: branch on this, not on the text
+    "detail": "…error message…",   // safe to show the user
+    "attr": null,                  // always null on a session error
+    "context": null                // always null on a session error
+  }
+}
 ```
 The run failed (LLM error, timeout, or an output schema that could not be
-satisfied) — the node raised.
+satisfied) — the node raised. `error` is the same item an HTTP error carries in
+`errors[]` (foundation `ErrorDetailSchema`). Codes these two nodes send:
+
+| `code` | meaning |
+|---|---|
+| `llm_auth` | The provider rejected the LLM config's API key. |
+| `llm_rate_limit` | The provider's rate limit (or credit) for the model was reached. |
+| `llm_context_window` | The prompt is too long for the model. |
+| `llm_content_refused` | The provider refused the request because of its content policy. |
+| `llm_model_not_found` | The provider has no such model. |
+| `llm_timeout` | The provider took too long to answer. |
+| `llm_unavailable` | The provider isn't responding. |
+| `llm_failed` | Any other failed LLM request. |
+| `llm_secret_unreadable` | A sealed secret of the LLM config couldn't be opened; `detail` names the config and field, never the value. |
+| `llm_setting_not_accepted` | A setting of the LLM config holds a value that is not accepted; `detail` names the setting and the model, never the value. |
+| `agent_timeout` | The agent didn't finish within its time limit. |
+| `agent_failed` | The agent failed for a reason with no fact of its own; `detail` is "The agent failed." |
+| `agent_task_timeout` | The agent service didn't answer in time. |
+| `node_not_configured` | The node has no agent or no tasks chosen. |
+| `refused_placeholder` | An instruction holds a placeholder that is never allowed. |
+| `invalid_state_path` | The input map or output path names a state path that can't be read or written. |
+| `node_failed` | Anything else, including a failure the agent sent without a `{code, detail}`; `detail` is the fixed `Node "<name>" failed.` and the raw error is only logged. |
+
+The codes from `llm_auth` to `agent_failed` are the agent service's own: crew passes
+them on with their `detail` unchanged. Expect new ones as the agent learns to name more
+failures, and treat a code you don't know like `node_failed`. Cards saved before the
+agent's codes were passed on carry `agent_task_failed` for all of these.
+
+Error cards saved before this shape existed were migrated to an item with code
+`unknown`: their old text is the `detail`, or the fixed text "This error was
+recorded in an older format." when the old value was not a non-empty string.
+
+A session that fails outside any node (no error card streamed) stores the same
+kind of item in its status: `status_data.error`, code `flow_failed`, detail
+`The flow failed.`.
 
 ## `stop_reason` values (in `finish.output`)
 
 | value | meaning |
 |---|---|
 | `completed` | Normal completion — the agent returned a final answer and stopped calling tools. |
-| `schema_satisfied` | The task had an `output_schema`; `message` is a JSON string matching it. |
+| `schema_satisfied` | The task had an `output_schema` and the run ended on its own; `message` is a JSON string matching it. |
 | `max_iter_reached` | Hit the tool-turn cap (`max_iter`). Partial result. |
+| `max_tool_calls_reached` | Hit the tool-call budget (`max_tool_calls`). Agent produced a graceful summary. Partial result. |
 | `max_consecutive_failures` | Hit the consecutive tool-failure cap (`max_consecutive_failures`). Agent produced a graceful summary. Partial result. |
+
+With an `output_schema`, a run cut off by a limit keeps that limit's value, not
+`schema_satisfied`, even though its `message` (and `structured_output`) still
+match the schema. Read `structured_output` to know whether a schema-valid result
+exists; read `stop_reason` to know whether the work was finished.
 
 > ⚠️ `completed` **replaced the legacy value `no_tool_calls`**. Update any FE
 > code keyed on `no_tool_calls`.

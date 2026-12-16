@@ -39,9 +39,8 @@ export class ChatsSidebarItemComponent {
 
     public onSelect(): void {
         this.chatsService.setSelectedChatAgent(this.chatAgent);
-        if (this.consoleService.isConversationConnected()) {
-            this.consoleService.disconnectConversation();
-        }
+        // Also cancels a start that is still connecting, so it cannot open for the previous agent.
+        this.consoleService.disconnectConversation();
     }
 
     public openSettings(event: Event): void {

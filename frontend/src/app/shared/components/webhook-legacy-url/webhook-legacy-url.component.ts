@@ -13,6 +13,7 @@ import {
     signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { MatTooltip } from '@angular/material/tooltip';
 import { isWebhookTriggerOffline, WebhookTriggerModel } from '@shared/models';
 import { EMPTY, filter, finalize, Observable, of, switchMap } from 'rxjs';
 
@@ -60,7 +61,7 @@ const STOP_ALLOWED: WebhookLegacyUrlStopDecision = { allowed: true };
  */
 @Component({
     selector: 'app-webhook-legacy-url',
-    imports: [ButtonComponent, CopyButtonComponent],
+    imports: [ButtonComponent, CopyButtonComponent, MatTooltip],
     templateUrl: './webhook-legacy-url.component.html',
     styleUrls: ['./webhook-legacy-url.component.scss'],
 })
@@ -75,6 +76,7 @@ export class WebhookLegacyUrlComponent {
      * such as a node panel. Off: the address wraps.
      */
     readonly singleLine = input<boolean>(false);
+    readonly variant = input<'block' | 'banner'>('block');
     /**
      * Asked before the confirmation, for a refusal the backend would give that `canStop` cannot know up front (e.g.
      * it depends on the flows using the trigger). Null: every press goes to the confirmation.

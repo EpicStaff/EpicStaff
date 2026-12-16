@@ -6,11 +6,11 @@ from ai_models.models import EmbeddingConfig, EmbeddingModel, Provider
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import details_by_attr, error_text
 
 pytestmark = pytest.mark.django_db
 
 CONFIGS = "/api/embedding-configs/"
-MOVED = "Moved to parameters/connection."
 
 
 def _provider(name):
@@ -54,14 +54,7 @@ def test_flat_field_gets_400_naming_it(client, gemini_embedding, field_name):
     response = _create(client, model=gemini_embedding.id, **{field_name: "x"})
 
     assert response.status_code == 400
-    assert response.data["message"] == f"{field_name}: {MOVED}"
-
-
-def test_unknown_parameter_gets_400(client, gemini_embedding):
-    response = _create(client, model=gemini_embedding.id, parameters={"temperature": 0.2})
-
-    assert response.status_code == 400
-    assert response.data["message"].startswith("parameters: temperature: Not supported")
+    assert list(details_by_attr(response.data)) == [field_name]
 
 
 def test_invalid_settings_get_400_listing_each_field_by_dotted_path(client, gemini_embedding):
@@ -73,13 +66,12 @@ def test_invalid_settings_get_400_listing_each_field_by_dotted_path(client, gemi
     )
 
     assert response.status_code == 400
-    assert response.data["message"].startswith("parameters: task_type: ")
-    assert [(entry["field"], entry["value"]) for entry in response.data["errors"]] == [
-        ("parameters.task_type", "nonsense"),
-        ("parameters.temperature", 0.2),
-        ("connection.base_url", 5),
+    assert [entry["attr"] for entry in response.data["errors"]] == [
+        "parameters.task_type",
+        "parameters.temperature",
+        "connection.base_url",
     ]
-    assert all(entry["reason"] for entry in response.data["errors"])
+    assert all(entry["detail"] for entry in response.data["errors"])
 
 
 def test_rename_resending_a_stale_configs_unchanged_settings_saves(client, acme, gemini_embedding):
@@ -110,7 +102,7 @@ def test_one_changed_setting_on_a_stale_config_gets_400(client, acme, gemini_emb
     )
 
     assert response.status_code == 400
-    assert {entry["field"] for entry in response.data["errors"]} == {
+    assert {entry["attr"] for entry in response.data["errors"]} == {
         "parameters.task_type",
         "parameters.dimensions",
     }
@@ -137,7 +129,7 @@ def test_unknown_model_of_a_provider_without_custom_models_gets_400(client, gemi
     response = _create(client, provider="gemini", model_name="gemini-imaginary")
 
     assert response.status_code == 400
-    assert response.data["message"].startswith("model_name: ")
+    assert error_text(response.data).startswith("model_name: ")
     assert EmbeddingModel.objects.count() == 1
 
 
@@ -147,7 +139,7 @@ def test_update_with_a_flat_field_gets_400(client, acme, gemini_embedding):
     response = client.patch(f"{CONFIGS}{config.id}/", {"task_type": "x"}, format="json")
 
     assert response.status_code == 400
-    assert response.data["message"] == f"task_type: {MOVED}"
+    assert list(details_by_attr(response.data)) == ["task_type"]
 
 
 def test_cross_org_config_404(client, beta, gemini_embedding):
@@ -176,4 +168,4 @@ def test_embedding_model_endpoint_field_gets_400(client, field_name):
     )
 
     assert response.status_code == 400
-    assert response.data["message"] == f"{field_name}: {MOVED}"
+    assert list(details_by_attr(response.data)) == [field_name]

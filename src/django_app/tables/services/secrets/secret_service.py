@@ -43,9 +43,9 @@ class SecretService:
         Everything bound to the secret (by FK, by name, by header marker) uses the new
         value from its next run. The integrations that hold the value between runs get
         it after commit: the post_save signal re-pushes the trigger registry, then
-        `push_changed_value` re-registers Telegram webhooks and drops realtime Twilio
-        caches. Records one UPDATED user action and the last edit; neither carries the
-        value or its tail.
+        `push_changed_value` re-registers Telegram webhooks and runs the registered
+        value-change listeners. Records one UPDATED user action and the last edit;
+        neither carries the value or its tail.
 
         Args:
             secret: Already resolved in the caller's active organization.

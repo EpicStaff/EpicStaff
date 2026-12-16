@@ -83,16 +83,38 @@ describe('TransferExportService', () => {
         [
             'too many unfinished jobs',
             429,
-            { status_code: 429, code: 'too_many_jobs', message: 'You already have 3 unfinished exports.' },
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'too_many_jobs',
+                        detail: 'You already have 3 unfinished exports.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            'You already have 3 unfinished exports.',
         ],
         [
             'items that are gone or in another organization',
             404,
-            { status_code: 404, code: 'export_entities_not_found', message: 'Some entity IDs do not exist' },
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'export_entities_not_found',
+                        detail: 'Some entity IDs do not exist',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            'Some entity IDs do not exist',
         ],
     ])(
         'shows the reason the server refused to start the export (%s), and completes without a value or a download',
-        (_case, status, body) => {
+        (_case, status, body, shown) => {
             let completed = false;
             const finished: TransferJob[] = [];
             service.export(TestBed.inject(TransferJobsService).startExport('mcpTools', { ids: [4] })).subscribe({
@@ -102,7 +124,7 @@ describe('TransferExportService', () => {
 
             httpMock.expectOne('/api/mcp-tools/export-jobs/').flush(body, { status, statusText: 'Refused' });
 
-            expect(toastError.mock.calls.map(([message]) => message)).toEqual([body.message]);
+            expect(toastError.mock.calls.map(([message]) => message)).toEqual([shown]);
             expect(finished).toEqual([]);
             expect(completed).toBe(true);
             expect(clicks).toEqual([]);
@@ -120,7 +142,13 @@ describe('TransferExportService', () => {
         const wider = httpMock.expectOne(EXPORT_JOBS_URL);
         expect(wider.request.body).toEqual({ ids: [4, 5] });
         expect([...service.exportingCollectionIds()]).toEqual([4, 5]);
-        wider.flush({ message: 'Too many exports.' }, { status: 429, statusText: 'Too Many Requests' });
+        wider.flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'throttled', detail: 'Too many exports.', attr: null, context: null }],
+            },
+            { status: 429, statusText: 'Too Many Requests' }
+        );
 
         first.flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
         await finishJob();

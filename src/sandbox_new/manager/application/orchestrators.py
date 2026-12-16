@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from common.failure_codes import SandboxFailureCode
 from foundation.cryptographer import AbstractCryptographer, CryptographerError
 from litestar.datastructures import UploadFile
 from loguru import logger
@@ -29,6 +30,7 @@ from manager.application.ports import (
     AbstractUnitOfWork,
     AbstractUVProvider,
 )
+from manager.application.ports.errors import EnvironmentBuildError
 from manager.application.registry import ExecutionRegistry
 from manager.domain.enums import (
     ExecutionStatus,
@@ -49,7 +51,6 @@ from manager.domain.errors import (
     SystemVenvNotFoundError,
     SystemVenvProtectedError,
     UnsupportedUploadError,
-    UVBuildError,
     VenvNotFoundError,
     WheelInUseError,
     WheelNameMismatchError,
@@ -71,16 +72,9 @@ from manager.domain.models import (
     Wheel,
 )
 from manager.domain.services import offer_wheels, order_by_version
-from manager.domain.types import NotRunReason
 
-_VENV_BUILD_FAILED_MESSAGE = "Execution environment failed to build; the job was not run."
-_DISPATCH_FAILED_MESSAGE = "The job could not be handed to the worker and was not run."
 # Read in pieces so that an upload is never held in memory whole.
 _UPLOAD_CHUNK_SIZE = 1024 * 1024
-
-_HOLD_TIMED_OUT_MESSAGE = (
-    "The execution environment did not finish building in time; the job was not run."
-)
 
 __all__ = [
     "CustomLibraryCRUDOrchestrator",
@@ -88,6 +82,7 @@ __all__ = [
     "JobOrchestrator",
     "VenvBuildOrchestrator",
     "VenvCRUDOrchestrator",
+    "VenvUpdateCheckOrchestrator",
     "WheelBuildOrchestrator",
     "WheelCRUDOrchestrator",
 ]
@@ -218,6 +213,65 @@ def _same_pins(stored: list[Library], pinned: list[Library]) -> bool:
     ]
 
 
+async def offered_wheels(uow: AbstractUnitOfWork, venv: Venv) -> list[Wheel]:
+    """The wheels this venv's custom libraries offer, in two queries for them all.
+
+    One query per entry would be a query per library on a tick that runs every
+    five seconds, so the libraries and their wheels are read in bulk and matched
+    up here.
+
+    Raises:
+        CustomLibraryNameNotFoundError: An entry names no stored library.
+        CustomLibraryNotPublishedError: A library has no built version and none
+            on its way.
+        CustomLibraryStillBuildingError: A version the venv needs is being built.
+    """
+    entries = [library for library in venv.libs if library.is_custom]
+    if not entries:
+        return []
+
+    async with uow:
+        libraries = await uow.custom_library_repo.list_by_names(
+            venv.scope, [entry.name for entry in entries]
+        )
+        wheels = await uow.wheel_repo.list_by_library_ids([library.id for library in libraries])
+
+    stored = {library.name: library for library in libraries}
+    by_library: dict[int, list[Wheel]] = defaultdict(list)
+    for wheel in wheels:
+        by_library[wheel.library_id].append(wheel)
+
+    offered: list[Wheel] = []
+    for entry in entries:
+        library = stored.get(entry.name)
+        if library is None:
+            raise CustomLibraryNameNotFoundError(name=entry.name)
+
+        offer = offer_wheels(by_library[library.id], specification=entry.specification)
+        if offer.outcome is WheelOffer.WAIT:
+            raise CustomLibraryStillBuildingError(name=entry.name)
+        if offer.outcome is WheelOffer.NOTHING_BUILT:
+            raise CustomLibraryNotPublishedError(name=entry.name)
+        offered.extend(offer.wheels)
+    return offered
+
+
+async def fill_wheelhouse(
+    file_storage: AbstractFileStorage, wheels: list[Wheel], directory: Path
+) -> Path | None:
+    """Download the offered wheels into `directory`, or answer None for none.
+
+    None rather than an empty directory: a venv of ordinary packages should not
+    have the resolver pointed at a source that holds nothing.
+    """
+    if not wheels:
+        return None
+    for wheel in wheels:
+        content = await file_storage.get(wheel.wheel_key)
+        (directory / wheel.wheel_filename).write_bytes(content)
+    return directory
+
+
 class VenvBuildOrchestrator:
     def __init__(
         self,
@@ -238,7 +292,7 @@ class VenvBuildOrchestrator:
         # Before anything is started: a venv refused here has had nothing done to it,
         # and one that is only waiting must not look like one that is being built.
         try:
-            custom_wheels = await self._offered_wheels(venv)
+            custom_wheels = await offered_wheels(self.uow, venv)
         except CustomLibraryStillBuildingError as waiting:
             venv.mark_as_waiting()
             await self._update(venv)
@@ -247,7 +301,8 @@ class VenvBuildOrchestrator:
         except BaseError as error:
             venv.mark_as_failed(error)
             await self._update(venv)
-            logger.warning("Venv {} cannot be built: {}", venv.id, error)
+            # The row keeps only the code; the ids and names the error is about stay here.
+            logger.bind(**error.fields).warning("Venv {} cannot be built: {}", venv.id, error)
             return
 
         venv.mark_as_processing()
@@ -264,63 +319,6 @@ class VenvBuildOrchestrator:
             logger.info("Venv {} built, hash {}", venv.id, venv.hash)
 
         await self._update(venv)
-
-    async def _offered_wheels(self, venv: Venv) -> list[Wheel]:
-        """The wheels this venv's custom libraries offer, in two queries for them all.
-
-        One query per entry would be a query per library on a tick that runs every
-        five seconds, so the libraries and their wheels are read in bulk and matched
-        up here.
-
-        Raises:
-            CustomLibraryNameNotFoundError: An entry names no stored library.
-            CustomLibraryNotPublishedError: A library has no built version and none
-                on its way.
-            CustomLibraryStillBuildingError: A version the venv needs is being built.
-        """
-        entries = [library for library in venv.libs if library.is_custom]
-        if not entries:
-            return []
-
-        async with self.uow:
-            libraries = await self.uow.custom_library_repo.list_by_names(
-                venv.scope, [entry.name for entry in entries]
-            )
-            wheels = await self.uow.wheel_repo.list_by_library_ids(
-                [library.id for library in libraries]
-            )
-
-        stored = {library.name: library for library in libraries}
-        by_library: dict[int, list[Wheel]] = defaultdict(list)
-        for wheel in wheels:
-            by_library[wheel.library_id].append(wheel)
-
-        offered: list[Wheel] = []
-        for entry in entries:
-            library = stored.get(entry.name)
-            if library is None:
-                raise CustomLibraryNameNotFoundError(name=entry.name)
-
-            offer = offer_wheels(by_library[library.id], specification=entry.specification)
-            if offer.outcome is WheelOffer.WAIT:
-                raise CustomLibraryStillBuildingError(name=entry.name)
-            if offer.outcome is WheelOffer.NOTHING_BUILT:
-                raise CustomLibraryNotPublishedError(name=entry.name)
-            offered.extend(offer.wheels)
-        return offered
-
-    async def _fill_wheelhouse(self, wheels: list[Wheel], directory: Path) -> Path | None:
-        """Download the offered wheels into `directory`, or answer None for none.
-
-        None rather than an empty directory: a venv of ordinary packages should not
-        have the resolver pointed at a source that holds nothing.
-        """
-        if not wheels:
-            return None
-        for wheel in wheels:
-            content = await self.file_storage.get(wheel.wheel_key)
-            (directory / wheel.wheel_filename).write_bytes(content)
-        return directory
 
     async def prepare(self, venv: Venv) -> Venv:
         """Build the venv unless it is built, and return it as it now stands.
@@ -360,7 +358,9 @@ class VenvBuildOrchestrator:
                     staging_path, *libs, wheelhouse=settings.SYSTEM_WHEELHOUSE_DIR, offline=True
                 )
             else:
-                wheelhouse = await self._fill_wheelhouse(custom_wheels, Path(workspace))
+                wheelhouse = await fill_wheelhouse(
+                    self.file_storage, custom_wheels, Path(workspace)
+                )
                 await self.uv_provider.apply(staging_path, *libs, wheelhouse=wheelhouse)
             # Held, not applied yet: stamping the libraries is what the user sees as the
             # outcome of the build, so it must not survive a step below that fails.
@@ -401,6 +401,86 @@ class VenvBuildOrchestrator:
     @staticmethod
     async def _rmtree(path: Path, /):
         return await asyncio.to_thread(shutil.rmtree, path)
+
+
+class VenvUpdateCheckOrchestrator:
+    """Find, for each venv the daily check covers, the version every library could be
+    updated to within its specification.
+
+    Resolves only: nothing is built or installed, and a venv keeps its status and its
+    installed versions whatever the check runs into.
+    """
+
+    def __init__(
+        self,
+        uow: AbstractUnitOfWork,
+        uv_provider: AbstractUVProvider,
+        file_storage: AbstractFileStorage,
+    ):
+        self.uow = uow
+        self.uv_provider = uv_provider
+        self.file_storage = file_storage
+
+    async def check_all(self) -> None:
+        """Check every venv that is checked for updates, one at a time.
+
+        A venv whose check fails is left as it was and the next one is checked: on an
+        installation without internet every check fails, and none of that is the
+        venv's fault.
+        """
+        async with self.uow:
+            venvs = await self.uow.venv_repo.list_by_status(VenvStatus.COMPLETED)
+
+        for venv in venvs:
+            if not venv.is_checkable:
+                continue
+            try:
+                await self.check(venv)
+            except BaseError as error:
+                logger.bind(**error.fields).warning(
+                    "Update check of venv {} failed, left as it was: {}", venv.id, error
+                )
+            except Exception:
+                logger.exception("Update check of venv {} failed, left as it was", venv.id)
+
+    async def check(self, venv: Venv) -> bool:
+        """Record what an update of every library of `venv` would install.
+
+        Resolves all the libraries together, by their specifications alone, so that
+        what is recorded is what updating all of them would install. The result is
+        written only if the venv is still as it was read.
+
+        Returns:
+            Whether anything was recorded.
+        """
+        if not venv.is_checkable or all(library.is_exactly_pinned for library in venv.libs):
+            return False
+        venv_path = settings.VENVS_DIR / f"venv-{venv.hash}"
+        if not venv_path.exists():
+            logger.warning("Venv {} has no directory at {}; not checked", venv.id, venv_path)
+            return False
+
+        wheels = await offered_wheels(self.uow, venv)
+        # The wheelhouse lives only for this resolution, as it does for a build.
+        with tempfile.TemporaryDirectory() as workspace:
+            wheelhouse = await fill_wheelhouse(self.file_storage, wheels, Path(workspace))
+            versions = await self.uv_provider.resolve(
+                venv_path,
+                *[library.unpinned_requirement for library in venv.libs],
+                wheelhouse=wheelhouse,
+            )
+
+        async with self.uow:
+            current = await self.uow.venv_repo.retrieve_for_update(venv.id)
+            # A save, a rebuild or a delete while the check resolved wins over the check.
+            if current is None or current.libs != venv.libs or not current.is_checkable:
+                logger.info("Venv {} changed during its update check; result dropped", venv.id)
+                return False
+            current.record_available_versions(versions)
+            await self.uow.venv_repo.update(current)
+            await self.uow.commit()
+        logger.info("Checked venv {} for updates", venv.id)
+        return True
 
 
 class JobOrchestrator:
@@ -539,7 +619,7 @@ class JobOrchestrator:
 
         if venv.status is VenvStatus.FAILED:
             logger.warning("Execution {} rejected: venv {} failed to build", execution_id, venv.id)
-            await self._fail(job, _VENV_BUILD_FAILED_MESSAGE, not_run_reason="venv_failed")
+            await self._fail(job, SandboxFailureCode.VENV_FAILED)
         elif venv.status is VenvStatus.COMPLETED:
             await self._dispatch(job)
         else:
@@ -570,7 +650,7 @@ class JobOrchestrator:
         """
         for job in self.holding.release_overdue(self.clock()):
             logger.warning("Execution {} held past its hold deadline; not run", job.execution_id)
-            await self._fail(job, _HOLD_TIMED_OUT_MESSAGE, not_run_reason="hold_timeout")
+            await self._fail(job, SandboxFailureCode.HOLD_TIMEOUT)
 
         for venv_id in self.holding.pending_venv_ids():
             async with self.uow:
@@ -578,7 +658,7 @@ class JobOrchestrator:
 
             if venv is None or venv.status is VenvStatus.FAILED:
                 for job in self.holding.release(venv_id):
-                    await self._fail(job, _VENV_BUILD_FAILED_MESSAGE, not_run_reason="venv_failed")
+                    await self._fail(job, SandboxFailureCode.VENV_FAILED)
                 continue
 
             if venv.status is VenvStatus.COMPLETED:
@@ -604,7 +684,7 @@ class JobOrchestrator:
         except Exception as error:
             # Type only: a validation error's text would quote the job's secrets.
             logger.error("Failed to dispatch job {}: {}", job.execution_id, type(error).__name__)
-            await self._fail(job, _DISPATCH_FAILED_MESSAGE, not_run_reason="dispatch_failed")
+            await self._fail(job, SandboxFailureCode.DISPATCH_FAILED)
 
     def _open_secrets(self, execution_id: str, secrets: dict[str, Any]) -> dict[str, str]:
         opened: dict[str, str] = {}
@@ -622,12 +702,11 @@ class JobOrchestrator:
                 raise SecretNotDecryptableError(name=name) from None
         return opened
 
-    async def _fail(self, job: Job, message: str, *, not_run_reason: NotRunReason) -> None:
+    async def _fail(self, job: Job, failure: SandboxFailureCode) -> None:
         await self.failure_sink.fail(
             job.execution_id,
-            message,
+            failure,
             session_id=job.session_id,
-            not_run_reason=not_run_reason,
             reply_to_crew_channel=job.reply_to_crew_channel,
         )
 
@@ -722,7 +801,7 @@ class CustomLibraryCRUDOrchestrator:
         try:
             name, _, _, _ = parse_wheel_filename(filename)
         except InvalidWheelFilename as error:
-            raise UnsupportedUploadError(str(error)) from error
+            raise UnsupportedUploadError(str(error), filename=filename) from error
         return await self.create(str(name), scope)
 
     async def update(self, id: int, scope: str) -> CustomLibrary:
@@ -917,7 +996,7 @@ class WheelCRUDOrchestrator:
             try:
                 name, version, _, _ = parse_wheel_filename(filename)
             except InvalidWheelFilename as error:
-                raise UnsupportedUploadError(str(error)) from error
+                raise UnsupportedUploadError(str(error), filename=filename) from error
             obj = Wheel(
                 library_id=library.id,
                 wheel_filename=filename,
@@ -1092,12 +1171,12 @@ class WheelBuildOrchestrator:
         can still take it.
 
         Raises:
-            UVBuildError: There is no source archive, or the build produced nothing.
+            EnvironmentBuildError: There is no source archive, or the build produced nothing.
             WheelNameMismatchError: The source builds a different distribution.
             WheelVersionTakenError: This library already holds that version.
         """
         if wheel.source_key is None or wheel.source_filename is None:
-            raise UVBuildError("This wheel has no source archive to build.")
+            raise EnvironmentBuildError("This wheel has no source archive to build.")
 
         archive = await self.file_storage.get(wheel.source_key)
         with tempfile.TemporaryDirectory() as workspace:

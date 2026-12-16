@@ -86,6 +86,7 @@ These steps start the dev stack with Docker Compose directly. If you prefer `mak
     docker volume create media_data
     docker volume create graph_data
     docker volume create opensearch_data
+    docker volume create storage_data
     docker network create mcp-network
     ```
 6.  **Start the stack.** Run from the `src/` directory:
@@ -98,6 +99,16 @@ These steps start the dev stack with Docker Compose directly. If you prefer `mak
 9.  **Commit and push your changes**, then **submit a Pull Request.**
 
 To tail logs, run (from `src/`) `docker compose -f docker-compose.yaml --env-file ./.env logs -f`. To stop the stack, replace `logs -f` with `down`. The repo-root `Makefile` covers local backend tests and Django commands only — see [docs/makefile_commands.md](docs/makefile_commands.md).
+
+### Backend Error Responses
+
+Every backend service answers an error in the same shape. The schema lives in `src/foundation/src/foundation/schemas/error_schemas.py`; use it rather than writing your own.
+
+* **One envelope:** `{"type": "client_error" | "server_error", "errors": [{"code", "detail", "attr", "context"}]}`. A 400, a 404 and a 500 differ only in `type` and in what `errors` holds.
+* **`code` names exactly what went wrong**, in snake_case (`venv_not_found`, not `not_found`). Clients branch on it, so it doesn't change when the wording does.
+* **`detail` is always safe to show the end user as it is.** Raw text never goes into it: tracebacks, exception messages, a provider's or another service's response, server paths, tool output. That text goes to the log.
+* **Ids, hosts and storage keys never go into `detail`.** An id a client needs goes into `context`; everything else goes to the log.
+* `attr` names the request field at fault, or is null when the error belongs to no single field.
 
 ### Pull Request Process
 

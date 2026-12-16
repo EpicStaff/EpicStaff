@@ -109,7 +109,16 @@ describe('PluginPurgeDialogComponent', () => {
                     .mockReturnValueOnce(of(buildGrantPurgePreview()))
                     .mockReturnValue(of(buildGrantPurgePreview({ verification_phrase: 'purge-weather-Acme Corp' }))),
                 purgeGrant: vi.fn(() =>
-                    throwError(() => new HttpErrorResponse({ status, error: { status_code: status, code } }))
+                    throwError(
+                        () =>
+                            new HttpErrorResponse({
+                                status,
+                                error: {
+                                    type: 'client_error',
+                                    errors: [{ code, detail: 'Refused.', attr: null, context: null }],
+                                },
+                            })
+                    )
                 ),
                 getPluginPurgePreview: vi.fn(() => of(buildPluginPurgePreview())),
                 purgePlugin: vi.fn(() => of(DELETING_PLUGIN)),

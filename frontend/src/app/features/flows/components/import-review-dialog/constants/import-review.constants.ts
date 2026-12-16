@@ -9,8 +9,6 @@ export const ENTITY_TYPE_ORDER = [
     'LLMModel',
     'LLMConfig',
     'SourceCollection',
-    'RealtimeModel',
-    'RealtimeConfig',
 ];
 
 export const ENTITY_DISPLAY_FIELDS: Record<string, { field: string; label: string }[]> = {
@@ -43,9 +41,4 @@ export const ENTITY_DISPLAY_FIELDS: Record<string, { field: string; label: strin
     PythonCodeTool: [{ field: 'description', label: 'Description' }],
     MCPTool: [{ field: 'description', label: 'Description' }],
     Tool: [{ field: 'description', label: 'Description' }],
-    RealtimeModel: [
-        { field: 'provider_name', label: 'Provider' },
-        { field: 'is_custom', label: 'Custom' },
-    ],
-    RealtimeConfig: [{ field: 'custom_name', label: 'Model Configuration Name' }],
 };

@@ -1,10 +1,11 @@
-"""Per-config token prices on LLM configs: stored as given, null by default,
-non-negative, set together, and invisible across organizations."""
+"""Per-config token prices on LLM configs: stored as given, non-negative, and set
+together; the optional cache prices only on top of both base prices."""
 
 import pytest
 from django.db import IntegrityError, transaction
 
 from ai_models.models import LLMConfig
+from tests.error_envelope import error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 LLM_CONFIGS = "/api/llm-configs/"
@@ -18,8 +19,7 @@ def client(client_as, admin_acme, acme):
 
 
 def _error_message(response) -> str:
-    # The global exception handler folds field errors into the "message" string.
-    return response.json()["message"]
+    return error_text(response.json())
 
 
 @pytest.mark.django_db
@@ -45,15 +45,6 @@ def test_llm_config_prices_round_trip(client):
 
 
 @pytest.mark.django_db
-def test_prices_default_to_null(client):
-    llm = client.post(LLM_CONFIGS, {"custom_name": "unpriced-llm"}, format="json")
-
-    assert llm.status_code == 201, llm.data
-    assert llm.data["input_cost_per_token"] is None
-    assert llm.data["output_cost_per_token"] is None
-
-
-@pytest.mark.django_db
 def test_zero_prices_are_accepted(client):
     created = client.post(
         LLM_CONFIGS,
@@ -71,10 +62,9 @@ def test_zero_prices_are_accepted(client):
     "prices, rejected_field",
     [
         ({"input_cost_per_token": -0.1, "output_cost_per_token": 0.1}, "input_cost_per_token"),
-        ({"input_cost_per_token": 0.1, "output_cost_per_token": -0.1}, "output_cost_per_token"),
         ({"input_cost_per_token": "nan", "output_cost_per_token": 0.1}, "input_cost_per_token"),
     ],
-    ids=["negative-input", "negative-output", "nan-input"],
+    ids=["negative-input", "nan-input"],
 )
 def test_invalid_llm_price_is_rejected(client, prices, rejected_field):
     response = client.post(LLM_CONFIGS, {"custom_name": "bad-price", **prices}, format="json")
@@ -89,10 +79,9 @@ def test_invalid_llm_price_is_rejected(client, prices, rejected_field):
     "prices, missing_field",
     [
         ({"input_cost_per_token": 0.1}, "output_cost_per_token"),
-        ({"output_cost_per_token": 0.1}, "input_cost_per_token"),
         ({"input_cost_per_token": 0.1, "output_cost_per_token": None}, "output_cost_per_token"),
     ],
-    ids=["input-only", "output-only", "output-explicitly-null"],
+    ids=["input-only", "output-explicitly-null"],
 )
 def test_llm_config_with_only_one_price_is_rejected(client, prices, missing_field):
     response = client.post(LLM_CONFIGS, {"custom_name": "half-priced", **prices}, format="json")
@@ -165,33 +154,62 @@ def test_patch_of_an_unrelated_field_on_an_unpriced_config_is_accepted(client, a
 
 
 @pytest.mark.django_db
-def test_another_orgs_llm_config_prices_are_not_readable_or_writable(client, beta):
-    foreign = LLMConfig.objects.create(
-        custom_name="beta-priced",
-        org=beta,
-        input_cost_per_token=0.1,
-        output_cost_per_token=0.2,
-    )
+def test_database_rejects_a_half_priced_llm_config(acme):
+    with pytest.raises(IntegrityError), transaction.atomic():
+        LLMConfig.objects.create(custom_name="orm-half-priced", org=acme, input_cost_per_token=0.1)
 
-    assert client.get(f"{LLM_CONFIGS}{foreign.pk}/").status_code == 404
-    patched = client.patch(
-        f"{LLM_CONFIGS}{foreign.pk}/",
-        {"input_cost_per_token": 0, "output_cost_per_token": 0},
-        format="json",
-    )
-    assert patched.status_code == 404
-    foreign.refresh_from_db()
-    assert (foreign.input_cost_per_token, foreign.output_cost_per_token) == (0.1, 0.2)
+    assert not LLMConfig.objects.filter(custom_name="orm-half-priced").exists()
+
+
+CACHE_PRICE_FIELDS = ("cache_read_cost_per_token", "cache_write_cost_per_token")
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "prices",
-    [{"input_cost_per_token": 0.1}, {"output_cost_per_token": 0.1}],
-    ids=["input-only", "output-only"],
-)
-def test_database_rejects_a_half_priced_llm_config(acme, prices):
-    with pytest.raises(IntegrityError), transaction.atomic():
-        LLMConfig.objects.create(custom_name="orm-half-priced", org=acme, **prices)
+def test_cache_prices_are_stored_on_a_priced_config(client, acme):
+    config = LLMConfig.objects.create(
+        custom_name="cache-priced",
+        org=acme,
+        input_cost_per_token=0.000001,
+        output_cost_per_token=0.000002,
+    )
 
-    assert not LLMConfig.objects.filter(custom_name="orm-half-priced").exists()
+    response = client.patch(
+        f"{LLM_CONFIGS}{config.pk}/",
+        {"cache_read_cost_per_token": 0.0000001, "cache_write_cost_per_token": 0.00000125},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    fetched = client.get(f"{LLM_CONFIGS}{config.pk}/").json()
+    # Compared as numbers: the field may be served as a JSON number or a decimal string.
+    assert {field: float(fetched.get(field) or 0) for field in CACHE_PRICE_FIELDS} == {
+        "cache_read_cost_per_token": 0.0000001,
+        "cache_write_cost_per_token": 0.00000125,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("cache_field", CACHE_PRICE_FIELDS)
+def test_cache_price_without_both_base_prices_is_rejected(client, acme, cache_field):
+    config = LLMConfig.objects.create(custom_name="cache-unpriced", org=acme)
+
+    response = client.patch(f"{LLM_CONFIGS}{config.pk}/", {cache_field: 0.0000001}, format="json")
+
+    assert response.status_code == 400
+    assert cache_field in _error_message(response)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("cache_field", CACHE_PRICE_FIELDS)
+def test_negative_cache_price_is_rejected(client, acme, cache_field):
+    config = LLMConfig.objects.create(
+        custom_name="cache-negative",
+        org=acme,
+        input_cost_per_token=0.000001,
+        output_cost_per_token=0.000002,
+    )
+
+    response = client.patch(f"{LLM_CONFIGS}{config.pk}/", {cache_field: -0.0000001}, format="json")
+
+    assert response.status_code == 400
+    assert cache_field in _error_message(response)

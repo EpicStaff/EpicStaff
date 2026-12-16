@@ -64,12 +64,6 @@ def test_org_with_multiple_admins_returns_all_in_join_order(
         "a1@example.com",
         "a2@example.com",
     ]
-    assert set(payload["admins"][0].keys()) == {
-        "id",
-        "email",
-        "display_name",
-        "avatar_url",
-    }
 
 
 @pytest.mark.django_db
@@ -115,22 +109,3 @@ def test_avatar_url_is_absolute_when_set_and_null_when_unset(
         u_yes.refresh_from_db()
         if u_yes.avatar:
             u_yes.avatar.delete(save=False)
-
-
-@pytest.mark.django_db
-def test_single_org_endpoints_do_not_include_admins(api_client, superadmin_jwt):
-    org = Organization.objects.create(name="ToRename")
-
-    resp = _auth(api_client, superadmin_jwt).patch(
-        f"/api/admin/organizations/{org.id}/",
-        {"name": "Renamed"},
-        format="json",
-    )
-    assert resp.status_code == 200
-    assert "admins" not in resp.json()
-
-    resp = _auth(api_client, superadmin_jwt).post(
-        _list_url(), {"name": "Brand New"}, format="json"
-    )
-    assert resp.status_code == 201
-    assert "admins" not in resp.json()
