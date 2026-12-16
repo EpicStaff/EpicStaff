@@ -1,340 +1,359 @@
-"""GET /api/graphs/{id}/storage-access-summary/: the files a flow's nodes may act on.
+"""GET /api/graphs/{id}/storage-access-summary/: what the flow editor cannot know itself.
 
-The custom role "Reader" may View flows and files by default; an own rule with no actions
-hides the file "payroll.csv" and the flow "Payroll". A hidden file keeps its path (names
-of referenced items are shown) and loses its id; a hidden flow answers like a missing one.
+Per row of the flow's Flow files: the actions the caller may tick, untick or pick on it
+(`entity_actions_allowed`; a folder: on the folder and everything inside it). Per node with
+file access: whether it is locked for the caller and, for an agent or task node, what its
+surfaces ask and what the flow gives. A file the caller cannot view is named only, and a
+surface the caller may not see adds nothing.
 """
 
 from types import SimpleNamespace
 
 import pytest
+from agents.models import AgentDefinition, Surface, SurfaceStorageItem
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from django.utils import timezone
+from rest_framework import status
 
-from agents.models import (
-    AgentDefinition,
-    AgentInlineSurface,
-    AgentInlineSurfaceStorageItem,
-    InlineSurface,
-    InlineSurfaceStorageItem,
-    Surface,
-    SurfaceStorageItem,
+from rbac.models.enums import Permission
+from tables.models import Graph, PythonCode
+from tables.models.graph_models import AgentNode, PythonNode
+from tests.api_tests.test_flow_files_save import _row as _flow_files_row
+from tests.api_tests.test_flow_files_save import _saver_client, reports  # noqa: F401  -- fixture
+from tests.api_tests.test_machine_file_access_ceiling import (  # noqa: F401  -- fixtures
+    ALLOW,
+    DENY,
+    editor_client,
+    editor_role,
+    finance,
+    flow,
+    viewer,
+    viewer_client,
+    viewer_role,
 )
-from rbac.models import OrganizationUser
-from rbac.models.enums import Permission, ResourceType
-from tables.models import (
-    AgentNode,
-    ClassificationDecisionTableNode,
-    FileExtractorNode,
-    Graph,
-    NodeStorageAccessItem,
-    NodeStorageAccessList,
-    PythonCode,
-    PythonNode,
-    TaskNode,
-)
-from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
+from tests.api_tests.test_node_file_access_lock import _locked_python_node
+from tests.entity_permission_fixtures import give_rule, store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
-pytestmark = pytest.mark.django_db
-
+LIST, READ, CREATE, UPDATE, DELETE = (
+    Permission.LIST,
+    Permission.READ,
+    Permission.CREATE,
+    Permission.UPDATE,
+    Permission.DELETE,
+)
+EVERY_FILE_ACTION = READ | CREATE | UPDATE | DELETE
+EVERY_ROW_ACTION = LIST | READ | UPDATE | DELETE
 MISSING_ID = 999_999
 
 
-def _url(flow_id):
-    return f"/api/graphs/{flow_id}/storage-access-summary/"
-
-
-def _access_list(rows):
-    """A file access list of `{storage_file: flags}` rows."""
-    access_list = NodeStorageAccessList.objects.create()
-    for storage_file, flags in rows.items():
-        NodeStorageAccessItem.objects.create(
-            access_list=access_list, storage_file=storage_file, **flags
-        )
-    return access_list
-
-
-def _python_node(flow, name, rows):
-    return PythonNode.objects.create(
-        graph=flow,
-        node_name=name,
-        python_code=PythonCode.objects.create(code="def main(): pass"),
-        storage_access_list=_access_list(rows),
+def _python_node_picking(flow, row, name):
+    node = PythonNode.objects.create(
+        graph=flow, node_name=name, python_code=PythonCode.objects.create(code="def main(): return 1")
     )
+    node.graph_storage_file_permissions.add(row)
+    return node
+
+
+def _agent_node_listing(flow, surface):
+    node = AgentNode.objects.create(graph=flow, node_name="analyst")
+    node.surface_list.set([surface])
+    return node
 
 
 @pytest.fixture
-def files(acme):
-    report, data, payroll, notes = store(acme, "report.csv", "data/", "payroll.csv", "notes.txt")
-    return SimpleNamespace(report=report, data=data, payroll=payroll, notes=notes)
+def hr(acme, viewer_role):
+    """The folder "hr/" holding "salaries.csv", which the viewer's own rule hides, and the
+    surface HR (no owner agent, so the viewer sees it) asking View on "hr/"."""
+    folder, salaries = store(acme, "hr/", "hr/salaries.csv")
+    give_rule(viewer_role, salaries, 0)
+    surface = Surface.objects.create(org=acme, name="HR")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=folder, can_view=ALLOW)
+    return SimpleNamespace(folder=folder, salaries=salaries, surface=surface)
 
 
-def _reader(django_user_model, acme, files, *, email, resource_types):
-    role = make_role(
-        acme, f"Reader {email}", **{resource_type.value: int(Permission.READ) for resource_type in resource_types}
-    )
-    give_rule(role, files.payroll, 0)
-    user = django_user_model.objects.create_user(email=email, password="StrongPass123!")
-    OrganizationUser.objects.create(user=user, org=acme, role=role)
-    client = client_of(user, acme)
-    client.role = role
-    return client
+def _summary(client, flow):
+    response = client.get(f"/api/graphs/{flow.pk}/storage-access-summary/")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return response
 
 
-@pytest.fixture
-def reader_client(django_user_model, acme, files):
-    return _reader(
-        django_user_model,
-        acme,
-        files,
-        email="reader@example.com",
-        resource_types=(ResourceType.FLOWS, ResourceType.FILES, ResourceType.SURFACES, ResourceType.AGENTS),
-    )
+def _row_of(body, storage_file):
+    (row,) = [row for row in body["storage_file_permissions"] if row["storage_file"] == storage_file.pk]
+    return row
 
 
-def test_summary_lists_every_file_with_its_nodes_and_actions(reader_client, acme, files):
-    flow = Graph.objects.create(name="Reports", org=acme)
-    parse = _python_node(
-        flow,
-        "parse",
-        {
-            files.report: {"can_view": "allow", "can_edit": "allow"},
-            files.data: {"can_list": "allow", "can_delete": "deny"},
-        },
-    )
-    # Each code slot is its own machine: the post slot's deny does not take the pre slot's allow.
-    classify = ClassificationDecisionTableNode.objects.create(
-        graph=flow,
-        node_name="classify",
-        pre_storage_access_list=_access_list({files.report: {"can_delete": "allow"}}),
-        post_storage_access_list=_access_list({files.report: {"can_delete": "deny"}}),
-    )
-    # A listed surface and the node's own surface are one machine: the deny wins.
-    accountant = AgentNode.objects.create(graph=flow, node_name="Accountant")
-    shared = Surface.objects.create(org=acme, name="Shared files")
-    SurfaceStorageItem.objects.create(
-        surface=shared, storage_file=files.report, can_view="allow", can_edit="allow"
-    )
-    accountant.surface_list.set([shared])
-    AgentInlineSurfaceStorageItem.objects.create(
-        agent_inline_surface=AgentInlineSurface.objects.create(agent_node=accountant),
-        storage_file=files.report,
-        can_edit="deny",
-    )
-    writer = TaskNode.objects.create(graph=flow, node_name="Writer")
-    InlineSurfaceStorageItem.objects.create(
-        inline_surface=InlineSurface.objects.create(task_node=writer),
-        storage_file=files.payroll,
-        can_view="allow",
-    )
-    # Nothing allowed, or a binned node: not listed.
-    FileExtractorNode.objects.create(
-        graph=flow,
-        node_name="extract",
-        storage_access_list=_access_list({files.notes: {"can_view": "deny"}}),
-    )
-    binned = _python_node(flow, "binned", {files.report: {"can_delete": "allow"}})
-    PythonNode.objects.filter(pk=binned.pk).update(active=False, soft_deleted_at=timezone.now())
+def _node_of(body, node_type, node):
+    (entry,) = [entry for entry in body["nodes"] if (entry["node_type"], entry["id"]) == (node_type, node.pk)]
+    return entry
 
-    response = reader_client.get(_url(flow.id))
 
-    assert response.status_code == 200, response.content
-    assert response.json() == [
-        {
-            "storage_file": files.data.id,
-            "path": "data/",
-            "item_type": "folder",
-            "nodes": [
-                {"node_type": "PythonNode", "node_id": parse.id, "node_name": "parse", "actions": ["list"]},
-            ],
-        },
-        {
-            # Hidden from the caller: named by its path, without its id.
-            "storage_file": None,
-            "path": "payroll.csv",
-            "item_type": "file",
-            "nodes": [
-                {"node_type": "TaskNode", "node_id": writer.id, "node_name": "Writer", "actions": ["view"]},
-            ],
-        },
-        {
-            "storage_file": files.report.id,
-            "path": "report.csv",
-            "item_type": "file",
-            "nodes": [
-                {"node_type": "AgentNode", "node_id": accountant.id, "node_name": "Accountant", "actions": ["view"]},
-                {
-                    "node_type": "ClassificationDecisionTableNode",
-                    "node_id": classify.id,
-                    "node_name": "classify",
-                    "actions": ["delete"],
-                },
-                {"node_type": "PythonNode", "node_id": parse.id, "node_name": "parse", "actions": ["view", "edit"]},
-            ],
-        },
+def _requests(node_entry):
+    """`{storage file id: (requested actions, given actions)}` of a node's surface file requests."""
+    return {
+        request["storage_file"]: (set(request["requested_actions"]), set(request["given_actions"]))
+        for request in node_entry["surface_file_requests"]
+    }
+
+
+def _integers(value):
+    """Every integer anywhere in a JSON body."""
+    if isinstance(value, dict):
+        return [number for item in value.values() for number in _integers(item)]
+    if isinstance(value, list):
+        return [number for item in value for number in _integers(item)]
+    return [value] if isinstance(value, int) and not isinstance(value, bool) else []
+
+
+# ---- rows: the caller's actions -------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_row_the_caller_holds_partly_lists_exactly_the_held_actions(django_user_model, acme, flow):
+    client, _ = _saver_client(django_user_model, acme, READ | DELETE)
+    (report,) = store(acme, "report.csv")
+    _flow_files_row(flow, report, EVERY_ROW_ACTION)
+
+    row = _row_of(_summary(client, flow).json(), report)
+
+    assert set(row["entity_actions_allowed"]) == {"list", "read", "delete"}
+    assert row["reference_names"] == {"storage_file": "report.csv"}
+
+
+@pytest.mark.django_db
+def test_a_folder_row_with_a_file_inside_the_caller_cannot_edit_has_no_edit(
+    django_user_model, acme, flow, reports
+):
+    client, role = _saver_client(django_user_model, acme, EVERY_FILE_ACTION)
+    (inside,) = store(acme, "reports/salaries-q1.csv")
+    give_rule(role, inside, READ | DELETE)
+    _flow_files_row(flow, reports, EVERY_ROW_ACTION)
+
+    row = _row_of(_summary(client, flow).json(), reports)
+
+    assert set(row["entity_actions_allowed"]) == {"list", "read", "delete"}
+
+
+@pytest.mark.django_db
+def test_a_row_whose_file_the_caller_cannot_view_is_named_only(django_user_model, acme, flow):
+    client, role = _saver_client(django_user_model, acme, EVERY_FILE_ACTION)
+    (hidden,) = store(acme, "salaries.csv")
+    give_rule(role, hidden, 0)
+    _flow_files_row(flow, hidden, LIST | READ)
+
+    response = _summary(client, flow)
+
+    (row,) = response.json()["storage_file_permissions"]
+    (row_in_flow_detail,) = client.get(f"/api/graphs/{flow.pk}/").json()["storage_file_permissions"]
+    assert row["storage_file"] is None
+    assert row["reference_names"] == row_in_flow_detail["reference_names"]
+    assert set(row["actions"]) == {"list", "read"}
+    assert row["entity_actions_allowed"] == []
+    assert response.content.decode().count("salaries.csv") == 1
+    assert hidden.pk not in _integers(response.json())
+
+
+@pytest.mark.django_db
+def test_a_hidden_row_lists_only_the_nodes_that_picked_it(viewer_client, flow, hr):
+    # The agent's surface asks on "hr/", which covers the hidden file's path: listing the
+    # agent under the hidden row would tell the caller where that file sits.
+    code = _python_node_picking(flow, _flow_files_row(flow, hr.salaries, READ), "code")
+    _agent_node_listing(flow, hr.surface)
+
+    (row,) = _summary(viewer_client, flow).json()["storage_file_permissions"]
+
+    assert row["storage_file"] is None
+    assert row["used_by"] == [{"node_type": "python_node", "id": code.pk, "node_name": "code"}]
+
+
+@pytest.mark.django_db
+def test_a_hidden_row_does_not_change_what_an_agent_is_shown_as_given(viewer_client, acme, flow, hr):
+    # The flow's only row under "hr/" is the hidden "hr/salaries.csv"; the control flow has
+    # no row under "hr/". Both must read the same, or the caller learns a hidden file is there.
+    _flow_files_row(flow, hr.salaries, READ)
+    agent = _agent_node_listing(flow, hr.surface)
+    control_flow = Graph.objects.create(name="control", org=acme)
+    control_agent = _agent_node_listing(control_flow, hr.surface)
+
+    shown = _requests(_node_of(_summary(viewer_client, flow).json(), "agent_node", agent))
+    control = _requests(
+        _node_of(_summary(viewer_client, control_flow).json(), "agent_node", control_agent)
+    )
+
+    assert shown[hr.folder.pk] == control[hr.folder.pk] == ({"read"}, set())
+
+
+# ---- nodes: the lock, and what agents ask and get -------------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("caller", "locked"),
+    [
+        pytest.param("viewer_client", True, id="caller-without-edit-on-the-picked-row"),
+        pytest.param("editor_client", False, id="caller-holding-the-picked-row"),
+    ],
+)
+def test_a_node_reads_as_locked_only_for_a_caller_lacking_its_file_access(
+    request, flow, reports, finance, caller, locked
+):
+    node = _locked_python_node(flow, reports, finance).node
+
+    body = _summary(request.getfixturevalue(caller), flow).json()
+
+    assert _node_of(body, "python_node", node)["is_file_access_locked"] is locked
+    assert {"node_type": "python_node", "id": node.pk, "node_name": "code"} in _row_of(body, reports)[
+        "used_by"
     ]
 
 
+@pytest.mark.django_db
+def test_an_agent_asking_more_than_the_flow_gives_reads_the_requested_and_the_given_actions(
+    viewer_client, acme, flow, finance
+):
+    # The surface Finance asks View + Edit on "finance/", which the flow gives View, and
+    # View on "archive/", which the flow has no row for.
+    (archive,) = store(acme, "archive/")
+    SurfaceStorageItem.objects.create(surface=finance.surface, storage_file=archive, can_view=ALLOW)
+    _flow_files_row(flow, finance.folder, READ)
+    node = AgentNode.objects.create(graph=flow, node_name="analyst")
+    node.surface_list.set([finance.surface])
+
+    body = _summary(viewer_client, flow).json()
+
+    node_entry = _node_of(body, "agent_node", node)
+    assert _requests(node_entry) == {
+        finance.folder.pk: ({"read", "update"}, {"read"}),
+        archive.pk: ({"read"}, set()),
+    }
+    assert all(
+        set(request["given_actions"]) <= set(request["requested_actions"])
+        for request in node_entry["surface_file_requests"]
+    )
+    (finance_request,) = [
+        request for request in node_entry["surface_file_requests"] if request["storage_file"] == finance.folder.pk
+    ]
+    assert finance_request["reference_names"] == {"storage_file": "finance/"}
+    assert {"node_type": "agent_node", "id": node.pk, "node_name": "analyst"} in _row_of(
+        body, finance.folder
+    )["used_by"]
+
+
+@pytest.mark.django_db
+def test_a_surface_the_caller_may_not_see_adds_nothing_to_what_an_agent_asks(
+    viewer_client, acme, flow, finance
+):
+    # The caller's role views no agent, so the surface owned by the agent "Clerk" is hidden
+    # from them. Shown, it would add Delete on "finance/salaries.csv", which Finance does not
+    # ask, and View on "clerk/notes.txt", which Finance does not cover and the caller may view.
+    (notes,) = store(acme, "clerk/notes.txt")
+    clerk = AgentDefinition.objects.create(org=acme, name="Clerk")
+    owned = Surface.objects.create(org=acme, name="Clerk files", owner_agent=clerk)
+    SurfaceStorageItem.objects.create(
+        surface=owned, storage_file=finance.salaries, can_view=ALLOW, can_delete=ALLOW
+    )
+    SurfaceStorageItem.objects.create(surface=owned, storage_file=notes, can_view=ALLOW)
+    _flow_files_row(flow, finance.folder, READ)
+    node = AgentNode.objects.create(graph=flow, node_name="analyst")
+    node.surface_list.set([finance.surface, owned])
+
+    response = _summary(viewer_client, flow)
+
+    requests = _node_of(response.json(), "agent_node", node)["surface_file_requests"]
+    assert not [
+        request
+        for request in requests
+        if "delete" in request["requested_actions"] or "delete" in request["given_actions"]
+    ]
+    assert notes.pk not in [request["storage_file"] for request in requests]
+    assert "notes.txt" not in response.content.decode()
+    assert "salaries.csv" not in response.content.decode()
+    assert "Clerk files" not in response.content.decode()
+    assert all(set(request["given_actions"]) <= set(request["requested_actions"]) for request in requests)
+    assert _requests({"surface_file_requests": requests}) == {
+        finance.folder.pk: ({"read", "update"}, {"read"})
+    }
+
+
+@pytest.mark.django_db
+def test_a_surface_row_that_only_denies_adds_no_request_of_its_own(viewer_client, acme, flow, finance):
+    # Design 3.3: Finance allows View + Edit on "finance/" and denies View on "finance/hr/";
+    # the flow gives "finance/2026/" View.
+    hr_folder, year_folder = store(acme, "finance/hr/", "finance/2026/")
+    SurfaceStorageItem.objects.create(surface=finance.surface, storage_file=hr_folder, can_view=DENY)
+    _flow_files_row(flow, year_folder, READ)
+    node = _agent_node_listing(flow, finance.surface)
+
+    body = _summary(viewer_client, flow).json()
+
+    (request,) = _node_of(body, "agent_node", node)["surface_file_requests"]
+    assert request["reference_names"] == {"storage_file": "finance/"}
+    assert set(request["requested_actions"]) == {"read", "update"}
+    assert set(request["given_actions"]) == {"read"}
+
+
+@pytest.mark.django_db
+def test_a_caller_without_surfaces_view_sees_no_surface_requests_and_no_agent_users(
+    django_user_model, acme, flow, reports, finance
+):
+    client, _ = _saver_client(django_user_model, acme, READ)  # flows and file View, no surfaces
+    code = _python_node_picking(flow, _flow_files_row(flow, reports, READ), "code")
+    _flow_files_row(flow, finance.folder, READ)
+    _agent_node_listing(flow, finance.surface)
+
+    body = _summary(client, flow).json()
+
+    assert [entry for entry in body["nodes"] if entry.get("surface_file_requests")] == []
+    assert {user["node_type"] for row in body["storage_file_permissions"] for user in row["used_by"]} == {
+        "python_node"
+    }
+    assert {"node_type": "python_node", "id": code.pk, "node_name": "code"} in _row_of(body, reports)["used_by"]
+
+
+# ---- access and cost ------------------------------------------------------------------
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("flow_of", ["hidden", "other organization"])
-def test_a_hidden_or_foreign_flow_answers_like_a_missing_one(reader_client, acme, beta, files, flow_of):
+def test_a_hidden_or_foreign_flow_answers_like_a_missing_one(
+    viewer_client, viewer_role, acme, beta, flow_of
+):
     if flow_of == "hidden":
-        flow = Graph.objects.create(name="Payroll", org=acme)
-        give_rule(reader_client.role, flow, 0)
+        refused_flow = Graph.objects.create(name="Payroll", org=acme)
+        give_rule(viewer_role, refused_flow, 0)
     else:
-        flow = Graph.objects.create(name="Payroll", org=beta)
-    _python_node(flow, "parse", {files.report: {"can_view": "allow"}})
+        refused_flow = Graph.objects.create(name="Payroll", org=beta)
 
-    refused = reader_client.get(_url(flow.id))
-    missing = reader_client.get(_url(MISSING_ID))
+    refused = viewer_client.get(f"/api/graphs/{refused_flow.pk}/storage-access-summary/")
+    missing = viewer_client.get(f"/api/graphs/{MISSING_ID}/storage-access-summary/")
 
-    assert refused.status_code == missing.status_code == 404
+    assert refused.status_code == missing.status_code == status.HTTP_404_NOT_FOUND
     assert refused.json() == missing.json()
 
 
-def test_the_query_count_does_not_grow_with_the_nodes(reader_client, acme, files):
-    flow = Graph.objects.create(name="Reports", org=acme)
-    _python_node(flow, "first", {files.report: {"can_view": "allow"}})
-    with CaptureQueriesContext(connection) as one_node:
-        reader_client.get(_url(flow.id))
-    for index in range(3):
-        _python_node(flow, f"more-{index}", {files.data: {"can_list": "allow"}, files.notes: {"can_view": "allow"}})
+def _queries_of_the_summary(client, acme, node_count):
+    """Half code nodes, each picking its own folder row; half agent nodes listing a surface."""
+    flow = Graph.objects.create(name=f"summary-{node_count}", org=acme)
+    folders = store(acme, *(f"summary-{node_count}-{index}/" for index in range(node_count)))
+    surface = Surface.objects.create(org=acme, name=f"Summary {node_count}")
+    for index, folder in enumerate(folders):
+        row = _flow_files_row(flow, folder, READ | UPDATE)
+        if index % 2:
+            _python_node_picking(flow, row, f"code-{index}")
+        else:
+            SurfaceStorageItem.objects.create(
+                surface=surface, storage_file=folder, can_view=ALLOW, can_edit=ALLOW
+            )
+            AgentNode.objects.create(graph=flow, node_name=f"agent-{index}").surface_list.set([surface])
+    with CaptureQueriesContext(connection) as queries:
+        response = _summary(client, flow)
+    assert len(response.json()["nodes"]) == node_count
+    assert len(response.json()["storage_file_permissions"]) == node_count
+    return len(queries)
 
-    with CaptureQueriesContext(connection) as four_nodes:
-        response = reader_client.get(_url(flow.id))
 
-    assert len(response.json()) == 3
-    assert len(four_nodes) == len(one_node)
-
-
-def test_a_folder_deny_of_one_surface_takes_the_file_allow_of_another(reader_client, acme):
-    payroll, q1 = store(acme, "payroll/", "payroll/q1.csv")
-    flow = Graph.objects.create(name="Reports", org=acme)
-    accountant = AgentNode.objects.create(graph=flow, node_name="Accountant")
-    shared = Surface.objects.create(org=acme, name="Quarterly files")
-    SurfaceStorageItem.objects.create(surface=shared, storage_file=q1, can_view="allow")
-    accountant.surface_list.set([shared])
-    AgentInlineSurfaceStorageItem.objects.create(
-        agent_inline_surface=AgentInlineSurface.objects.create(agent_node=accountant),
-        storage_file=payroll,
-        can_view="deny",
+@pytest.mark.django_db
+def test_the_query_count_does_not_grow_with_the_nodes_and_rows(editor_client, acme):
+    assert _queries_of_the_summary(editor_client, acme, 20) == _queries_of_the_summary(
+        editor_client, acme, 2
     )
-
-    response = reader_client.get(_url(flow.id))
-
-    assert response.status_code == 200, response.content
-    assert response.json() == []
-
-
-def test_a_file_deny_under_a_folder_allow_leaves_only_the_folder(reader_client, acme):
-    data, secret = store(acme, "data/", "data/secret.csv")
-    flow = Graph.objects.create(name="Reports", org=acme)
-    parse = _python_node(
-        flow,
-        "parse",
-        {data: {"can_view": "allow"}, secret: {"can_view": "deny", "can_edit": "allow"}},
-    )
-
-    response = reader_client.get(_url(flow.id))
-
-    assert response.status_code == 200, response.content
-    node = {"node_type": "PythonNode", "node_id": parse.id, "node_name": "parse"}
-    assert response.json() == [
-        {"storage_file": data.id, "path": "data/", "item_type": "folder", "nodes": [{**node, "actions": ["view"]}]},
-        # Edit is still allowed on the file itself; view is denied under the allowed folder.
-        {
-            "storage_file": secret.id,
-            "path": "data/secret.csv",
-            "item_type": "file",
-            "nodes": [{**node, "actions": ["edit"]}],
-        },
-    ]
-
-
-
-@pytest.mark.parametrize(
-    ("resource_types", "shown"),
-    [
-        pytest.param(
-            (ResourceType.FLOWS, ResourceType.FILES, ResourceType.AGENTS),
-            [("report.csv", "parse", ["view"])],
-            id="without-surfaces-read",
-        ),
-        pytest.param(
-            (ResourceType.FLOWS, ResourceType.FILES, ResourceType.SURFACES),
-            [
-                ("data/", "Accountant", ["list"]),
-                ("report.csv", "Accountant", ["edit"]),
-                ("report.csv", "parse", ["view"]),
-            ],
-            id="not-viewing-the-owner-agent",
-        ),
-    ],
-)
-def test_surface_rows_the_reader_may_not_see_are_left_out(
-    django_user_model, acme, files, resource_types, shown
-):
-    flow = Graph.objects.create(name="Reports", org=acme)
-    _python_node(flow, "parse", {files.report: {"can_view": "allow"}})
-    accountant = AgentNode.objects.create(graph=flow, node_name="Accountant")
-    clerk = AgentDefinition.objects.create(org=acme, name="Clerk")
-    owned = Surface.objects.create(org=acme, name="Clerk files", owner_agent=clerk)
-    SurfaceStorageItem.objects.create(surface=owned, storage_file=files.notes, can_view="allow")
-    shared = Surface.objects.create(org=acme, name="Shared files")
-    SurfaceStorageItem.objects.create(surface=shared, storage_file=files.data, can_list="allow")
-    accountant.surface_list.set([owned, shared])
-    AgentInlineSurfaceStorageItem.objects.create(
-        agent_inline_surface=AgentInlineSurface.objects.create(agent_node=accountant),
-        storage_file=files.report,
-        can_edit="allow",
-    )
-    client = _reader(
-        django_user_model, acme, files, email="limited@example.com", resource_types=resource_types
-    )
-
-    response = client.get(_url(flow.id))
-
-    assert response.status_code == 200, response.content
-    assert [
-        (entry["path"], node["node_name"], node["actions"])
-        for entry in response.json()
-        for node in entry["nodes"]
-    ] == shown
-
-
-def test_a_hidden_surfaces_deny_still_takes_an_action_from_what_is_shown(
-    django_user_model, acme, files
-):
-    # The reader cannot view the agent "Clerk": its surface's row is not shown, yet its deny
-    # still holds, so the summary never shows edit on "data/q1.csv".
-    (q1,) = store(acme, "data/q1.csv")
-    flow = Graph.objects.create(name="Reports", org=acme)
-    accountant = AgentNode.objects.create(graph=flow, node_name="Accountant")
-    shared = Surface.objects.create(org=acme, name="Shared files")
-    SurfaceStorageItem.objects.create(surface=shared, storage_file=files.data, can_edit="allow")
-    clerk = AgentDefinition.objects.create(org=acme, name="Clerk")
-    locked = Surface.objects.create(org=acme, name="Clerk lock", owner_agent=clerk)
-    SurfaceStorageItem.objects.create(surface=locked, storage_file=q1, can_edit="deny")
-    accountant.surface_list.set([shared, locked])
-    AgentInlineSurfaceStorageItem.objects.create(
-        agent_inline_surface=AgentInlineSurface.objects.create(agent_node=accountant),
-        storage_file=q1,
-        can_view="allow",
-    )
-    client = _reader(
-        django_user_model,
-        acme,
-        files,
-        email="no-clerk@example.com",
-        resource_types=(ResourceType.FLOWS, ResourceType.FILES, ResourceType.SURFACES),
-    )
-
-    response = client.get(_url(flow.id))
-
-    assert response.status_code == 200, response.content
-    assert [
-        (entry["path"], node["node_name"], node["actions"])
-        for entry in response.json()
-        for node in entry["nodes"]
-    ] == [("data/", "Accountant", ["edit"]), ("data/q1.csv", "Accountant", ["view"])]

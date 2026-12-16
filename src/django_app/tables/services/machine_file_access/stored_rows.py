@@ -1,4 +1,8 @@
-"""The stored surface rows of the nodes one save checks, the storage tools they allow, and their flow's rows, read together."""
+"""The stored surface rows of task and agent nodes, the storage tools they allow, and their flow's rows, read together.
+
+`_StoredNodeRows` serves the checks of one save; `StoredSurfaceRowsOfNodes` serves the node
+lock and whoever shares its read.
+"""
 
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from functools import partial
@@ -169,6 +173,63 @@ class _StoredNodeRows:
         wanted = set(surface_ids)
         found = {surface_id: values[surface_id] for surface_id in wanted & values.keys()}
         return found | read(wanted - covered)
+
+
+_NodeKey = tuple[type[Model], int]
+
+
+class StoredSurfaceRowsOfNodes:
+    """The stored surface rows of task and agent nodes, read for many nodes at once and kept.
+
+    `read` reads every node it is given and has not read yet: each node model's listed
+    surfaces and own surface rows in one query each, and the rows of every surface not
+    read yet in one more. What is read is kept, so readers sharing one instance (the node
+    lock and a flow's file access summary) read each node once. Unlike `_StoredNodeRows`,
+    which a save asks once per node check, nothing is read afresh.
+    """
+
+    def __init__(self):
+        self._surface_ids: dict[_NodeKey, set[int]] = {}
+        self._inline_rows: dict[_NodeKey, list[FileAccessRow]] = {}
+        self._rows_by_surface: dict[int, list[FileAccessRow]] = {}
+
+    def read(self, nodes: Iterable[Model]) -> None:
+        """Read the surface rows of the task and agent nodes among `nodes` not read yet."""
+        unread: dict[type[Model], set[int]] = {}
+        for node in nodes:
+            model = type(node)
+            if model in _INLINE_SURFACE_ROWS and (model, node.pk) not in self._surface_ids:
+                unread.setdefault(model, set()).add(node.pk)
+        for model, node_ids in unread.items():
+            surface_ids_by_node = _surface_ids_by_node(model, node_ids)
+            inline_rows_by_node = _inline_rows_by_node(model, node_ids)
+            for node_id in node_ids:
+                self._surface_ids[model, node_id] = surface_ids_by_node.get(node_id, set())
+                self._inline_rows[model, node_id] = inline_rows_by_node.get(node_id, [])
+        unread_surface_ids = set().union(*self._surface_ids.values()) - self._rows_by_surface.keys()
+        if unread_surface_ids:
+            rows_by_surface = _surface_rows(unread_surface_ids)
+            for surface_id in unread_surface_ids:
+                self._rows_by_surface[surface_id] = rows_by_surface.get(surface_id, [])
+
+    def surface_ids(self, node: Model) -> set[int]:
+        """The live surfaces a read node lists."""
+        return self._surface_ids[type(node), node.pk]
+
+    def rows_of_surface(self, surface_id: int) -> list[FileAccessRow]:
+        """The rows of a surface a read node lists."""
+        return self._rows_by_surface[surface_id]
+
+    def inline_rows(self, node: Model) -> list[FileAccessRow]:
+        """The rows of a read node's own surface."""
+        return self._inline_rows[type(node), node.pk]
+
+    def row_sets(self, node: Model) -> list[list[FileAccessRow]]:
+        """The rows of each surface a read node combines: each listed surface's, then its own."""
+        return [
+            *(self.rows_of_surface(surface_id) for surface_id in self.surface_ids(node)),
+            self.inline_rows(node),
+        ]
 
 
 def _surface_ids_by_node(model: type[Model], node_ids: set[int]) -> dict[int, set[int]]:

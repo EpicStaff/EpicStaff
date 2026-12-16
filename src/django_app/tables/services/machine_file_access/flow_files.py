@@ -147,23 +147,40 @@ class FlowFilesOfRun:
     @cached_property
     def rows(self) -> list[FileAccessRow]:
         """Every row of the flow: what caps the surfaces of its agent and task nodes."""
-        return [flow_file_access_row(*columns) for columns in self._columns_by_row_id.values()]
+        return [flow_file_access_row(*columns) for _, columns in self._stored_by_row_id.values()]
+
+    @cached_property
+    def columns_by_file_id(self) -> dict[int, tuple[str, str, int]]:
+        """Every row of the flow as (path, item type, permissions), by the storage file it names.
+
+        A file is a row of a flow once, so its id names the row.
+        """
+        return dict(self._stored_by_row_id.values())
 
     def rows_of(self, node: Model, slot: NodeFileAccessSlot) -> list[FileAccessRow]:
         """The rows `node` picks through `slot`, as its machine gets them (`NodeFileAccessSlot.access_row`)."""
         return [
-            slot.access_row(*self._columns_by_row_id[row_id])
+            slot.access_row(*self._stored_by_row_id[row_id][1])
             for row_id in self._picks_of(type(node), slot).get(node.pk, ())
-            if row_id in self._columns_by_row_id
+            if row_id in self._stored_by_row_id
+        ]
+
+    def picked_file_ids(self, node: Model, slot: NodeFileAccessSlot) -> list[int]:
+        """The storage files of the rows `node` picks through `slot`."""
+        return [
+            self._stored_by_row_id[row_id][0]
+            for row_id in self._picks_of(type(node), slot).get(node.pk, ())
+            if row_id in self._stored_by_row_id
         ]
 
     @cached_property
-    def _columns_by_row_id(self) -> dict[int, tuple[str, str, int]]:
+    def _stored_by_row_id(self) -> dict[int, tuple[int, tuple[str, str, int]]]:
+        """Each row's storage file id and (path, item type, permissions), by row id."""
         return {
-            row_id: tuple(columns)
-            for row_id, *columns in GraphStorageFilePermission.objects.filter(
+            row_id: (storage_file_id, tuple(columns))
+            for row_id, storage_file_id, *columns in GraphStorageFilePermission.objects.filter(
                 graph_id=self._graph_id, storage_file__org_id=F("graph__org_id")
-            ).values_list("pk", *FLOW_FILE_ROW_COLUMNS)
+            ).values_list("pk", "storage_file_id", *FLOW_FILE_ROW_COLUMNS)
         }
 
     def _picks_of(self, model: type[Model], slot: NodeFileAccessSlot) -> dict[int, list[int]]:

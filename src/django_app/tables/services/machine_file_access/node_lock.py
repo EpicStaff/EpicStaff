@@ -12,7 +12,6 @@ and after it, children included, without the free fields. A field added to a nod
 is locked without anyone listing it, and a field sent as it is stored is no change.
 """
 
-from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -33,11 +32,8 @@ from tables.services.machine_file_access.errors import (
 )
 from tables.services.machine_file_access.flow_cap import effective_rows
 from tables.services.machine_file_access.flow_files import NODE_FILE_ACCESS_SLOTS, FlowFilesOfRun
-from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS, _surface_rows
-from tables.services.machine_file_access.stored_rows import (
-    _inline_rows_by_node,
-    _surface_ids_by_node,
-)
+from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS
+from tables.services.machine_file_access.stored_rows import StoredSurfaceRowsOfNodes
 
 # Where a save of several nodes (the flow bulk save), or of a node with children written
 # outside its serializer (the classification table service), keeps its `NodeFileAccessLock`:
@@ -84,11 +80,19 @@ class NodeFileAccessLock:
         ceiling: The person's delegation ceiling.
         flow_files: The flow's Flow files, read when first used: in a save, once the save
             has stored the Flow files it carries and before it writes any node.
+        surface_rows: The stored surface rows of the flow's task and agent nodes, when
+            another reader shares them; else the lock reads its own.
     """
 
-    def __init__(self, ceiling: MachineFileAccessCeiling, flow_files: FlowFilesOfRun):
+    def __init__(
+        self,
+        ceiling: MachineFileAccessCeiling,
+        flow_files: FlowFilesOfRun,
+        surface_rows: StoredSurfaceRowsOfNodes | None = None,
+    ):
         self._ceiling = ceiling
         self._flow_files = flow_files
+        self._surface_rows = surface_rows or StoredSurfaceRowsOfNodes()
         self._expected: dict[_NodeKey, Model] = {}
         self._rows_by_node: dict[_NodeKey, list[FileAccessRow]] = {}
         self._locked: set[_NodeKey] = set()
@@ -177,8 +181,9 @@ class NodeFileAccessLock:
 
     def _access_rows(self, nodes: Iterable[Model]) -> dict[_NodeKey, list[FileAccessRow]]:
         """The file access each of these stored nodes has, as rows the ceiling judges, by node."""
+        nodes = list(nodes)
+        self._surface_rows.read(nodes)
         rows_by_node: dict[_NodeKey, list[FileAccessRow]] = {}
-        surface_node_ids: dict[type[Model], set[int]] = defaultdict(set)
         for node in nodes:
             model = type(node)
             rows_by_node[_key(node)] = [
@@ -187,32 +192,8 @@ class NodeFileAccessLock:
                 for row in self._flow_files.rows_of(node, slot)
             ]
             if model in _INLINE_SURFACE_ROWS:
-                surface_node_ids[model].add(node.pk)
-        if not surface_node_ids:
-            return rows_by_node
-        surface_ids_by_node = {
-            model: _surface_ids_by_node(model, node_ids)
-            for model, node_ids in surface_node_ids.items()
-        }
-        inline_rows_by_node = {
-            model: _inline_rows_by_node(model, node_ids)
-            for model, node_ids in surface_node_ids.items()
-        }
-        rows_by_surface = _surface_rows(
-            surface_id
-            for surface_ids_of_model in surface_ids_by_node.values()
-            for surface_ids in surface_ids_of_model.values()
-            for surface_id in surface_ids
-        )
-        for model, node_ids in surface_node_ids.items():
-            for node_id in node_ids:
-                surface_ids = surface_ids_by_node[model].get(node_id, set())
-                rows_by_node[model, node_id] = effective_rows(
-                    [
-                        *(rows_by_surface.get(surface_id, ()) for surface_id in surface_ids),
-                        inline_rows_by_node[model].get(node_id, []),
-                    ],
-                    self._flow_files.rows,
+                rows_by_node[_key(node)] = effective_rows(
+                    self._surface_rows.row_sets(node), self._flow_files.rows
                 )
         return rows_by_node
 

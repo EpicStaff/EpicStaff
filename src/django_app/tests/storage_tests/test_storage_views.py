@@ -24,20 +24,13 @@ from rbac.models.enums import Permission, ResourceType
 from django.utils import timezone
 from tables.models import (
     AgentNode,
-    AudioTranscriptionNode,
-    ClassificationDecisionTableNode,
-    FileExtractorNode,
     Graph,
-    NodeStorageAccessItem,
-    NodeStorageAccessList,
-    PythonCode,
-    PythonNode,
     StorageFile,
     TaskNode,
-    WebhookTriggerNode,
 )
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
+from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.helpers import streamed_body, streamed_chunks
 from tests.error_envelope import details_by_attr, error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -68,34 +61,6 @@ def _exists(store, org, path):
 
 def _body(resp) -> bytes:
     return streamed_body(resp) if resp.streaming else resp.content
-
-
-# Every node machine owning a file access list: its model and its list field.
-NODE_MACHINES = [
-    (PythonNode, "storage_access_list"),
-    (WebhookTriggerNode, "storage_access_list"),
-    (ClassificationDecisionTableNode, "pre_storage_access_list"),
-    (ClassificationDecisionTableNode, "post_storage_access_list"),
-    (FileExtractorNode, "storage_access_list"),
-    (AudioTranscriptionNode, "storage_access_list"),
-]
-NODE_MACHINE_IDS = [f"{model.__name__}-{list_field}" for model, list_field in NODE_MACHINES]
-
-
-def _listing_node(graph, storage_file, model=PythonNode, list_field="storage_access_list", **flags):
-    """A node of `graph` whose file access list `list_field` names `storage_file` (view allowed)."""
-    access_list = NodeStorageAccessList.objects.create()
-    NodeStorageAccessItem.objects.create(
-        access_list=access_list, storage_file=storage_file, **({"can_view": "allow"} | flags)
-    )
-    code_fields = {
-        PythonNode: {"python_code": PythonCode.objects.create(code="def main(): pass")},
-        WebhookTriggerNode: {
-            "python_code": PythonCode.objects.create(code="def main(): pass"),
-            "node_name": f"hook-{access_list.pk}",
-        },
-    }.get(model, {})
-    return model.objects.create(graph=graph, **code_fields, **{list_field: access_list})
 
 
 def test_list_returns_the_folders_files(auth_client, put):
@@ -151,7 +116,7 @@ def test_info_names_the_flows_using_the_file_with_the_id_only_of_a_viewable_one(
 ):
     put("f.txt", b"hello")
     graph = Graph.objects.create(name="secret-flow", org=default_org)
-    _listing_node(graph, StorageFile.objects.get(org=default_org, path="f.txt"))
+    _flow_files_row(graph, StorageFile.objects.get(org=default_org, path="f.txt"), Permission.READ)
 
     resp = make_files_reader_client(other_permissions).get("/api/storage/info/", {"path": "f.txt"})
 
@@ -578,11 +543,11 @@ def test_mkdir_on_an_existing_path_is_409(auth_client, store, default_org):
     assert details_by_attr(resp.json()) == {None: ["Path already exists: taken"]}
 
 
-def test_files_page_usage_lists_flows_through_node_lists_and_surfaces(auth_client, put, default_org):
+def test_files_page_usage_lists_flows_through_flow_files_and_surfaces(auth_client, put, default_org):
     put("f.txt")
     storage_file = StorageFile.objects.get(org=default_org, path="f.txt")
-    through_a_list = Graph.objects.create(name="through-a-list", org=default_org)
-    _listing_node(through_a_list, storage_file)
+    through_flow_files = Graph.objects.create(name="through-flow-files", org=default_org)
+    _flow_files_row(through_flow_files, storage_file, Permission.READ)
     through_a_surface = Graph.objects.create(name="through-a-surface", org=default_org)
     task_node = TaskNode.objects.create(graph=through_a_surface, node_name="task")
     InlineSurfaceStorageItem.objects.create(
@@ -592,23 +557,20 @@ def test_files_page_usage_lists_flows_through_node_lists_and_surfaces(auth_clien
     shared = Surface.objects.create(org=default_org, name="Shared files")
     SurfaceStorageItem.objects.create(surface=shared, storage_file=storage_file, can_view="allow")
     AgentNode.objects.create(graph=through_a_shared_surface, node_name="agent").surface_list.set([shared])
-    # Only live nodes and live surfaces count: a binned node's list or surface is not a use.
+    # Only live surfaces count: a binned surface is not a use.
     binned_surface_flow = Graph.objects.create(name="binned-surface", org=default_org)
     binned_surface = Surface.objects.create(org=default_org, name="Binned files")
     SurfaceStorageItem.objects.create(surface=binned_surface, storage_file=storage_file, can_view="allow")
     AgentNode.objects.create(graph=binned_surface_flow, node_name="agent").surface_list.set([binned_surface])
     Surface.objects.filter(pk=binned_surface.pk).update(active=False, soft_deleted_at=timezone.now())
-    binned_node_flow = Graph.objects.create(name="binned-node", org=default_org)
-    binned = _listing_node(binned_node_flow, storage_file)
-    PythonNode.objects.filter(pk=binned.pk).update(active=False, soft_deleted_at=timezone.now())
 
     resp = auth_client.get("/api/storage/info/", {"path": "f.txt"})
 
     assert resp.status_code == status.HTTP_200_OK
     assert sorted(resp.data["graphs"], key=lambda graph: graph["name"]) == [
-        {"id": through_a_list.id, "name": "through-a-list"},
         {"id": through_a_shared_surface.id, "name": "through-a-shared-surface"},
         {"id": through_a_surface.id, "name": "through-a-surface"},
+        {"id": through_flow_files.id, "name": "through-flow-files"},
     ]
 
 
@@ -715,7 +677,7 @@ class TestUsage:
 
     @staticmethod
     def _link_graph(graph, storage_file):
-        _listing_node(graph, storage_file)
+        _flow_files_row(graph, storage_file, Permission.READ)
 
     def _usage(self, client, *paths):
         resp = client.post(self.URL, {"paths": list(paths)}, format="json")
@@ -732,17 +694,6 @@ class TestUsage:
             "surfaces": self.NOTHING,
             "agents": self.NOTHING,
         }
-
-    @pytest.mark.parametrize(("model", "list_field"), NODE_MACHINES, ids=NODE_MACHINE_IDS)
-    def test_delete_warning_counts_node_list_usage(self, auth_client, put, default_org, model, list_field):
-        put("f.txt")
-        graph = Graph.objects.create(name="my-flow", org=default_org)
-        node = _listing_node(graph, self._file(default_org, "f.txt"), model, list_field)
-        assert self._usage(auth_client, "f.txt")["flows"]["items"] == [{"id": graph.id, "name": "my-flow"}]
-
-        model.objects.filter(pk=node.pk).update(active=False, soft_deleted_at=timezone.now())
-
-        assert self._usage(auth_client, "f.txt")["flows"] == self.NOTHING
 
     def test_a_folder_reports_the_links_of_nested_files(self, auth_client, put, default_org):
         put("docs/deep/a.txt")

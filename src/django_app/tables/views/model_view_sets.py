@@ -254,7 +254,7 @@ from tables.services.import_export_service import (
 )
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.rows import _show_only_viewable_files
+from tables.services.machine_file_access.flow_file_access_summary import FlowFileAccessSummary
 from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
@@ -272,7 +272,6 @@ from tables.services.secrets.secret_use_checks import (
     check_webhook_trigger_node_write,
     check_webhook_trigger_write,
 )
-from tables.services.storage_service.usage import _flow_storage_access_summary
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.tools_usage_service import (
     get_mcp_tool_usage_detail,
@@ -299,6 +298,9 @@ from tables.swagger_schemas.common_schemas import (
 from tables.swagger_schemas.graph_copy_schemas import GRAPH_COPY_POST
 from tables.swagger_schemas.graph_delete_by_uuid_schemas import (
     GRAPH_DELETE_BY_UUID_DELETE,
+)
+from tables.swagger_schemas.graph_storage_access_summary_schemas import (
+    GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER,
 )
 from tables.swagger_schemas.key_value_schemas import KEY_VALUE_TABLE_USAGE_GET
 from tables.swagger_schemas.knowledge_schemas.graph_bulk_save_schemas import (
@@ -1015,31 +1017,20 @@ class GraphViewSet(
             }
         )
 
-    @extend_schema(
-        summary="Files the flow's nodes may act on",
-        description=(
-            "Every file and folder a live node of the flow may act on, by path, with each "
-            "node and its actions: `[{storage_file, path, item_type, nodes: [{node_type, "
-            "node_id, node_name, actions}]}]`. `actions` are the flags a node's file access "
-            "list or surfaces allow (`list`, `view`, `edit`, `delete`), denies applied. "
-            "Paths are always shown; `storage_file` is null for one the caller cannot view. "
-            "Needs View on the flow."
-        ),
-        responses={200: OpenApiResponse(description="The flow's files, ordered by path.")},
-    )
+    @extend_schema(**GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER)
     @action(detail=True, methods=["get"], url_path="storage-access-summary")
     def storage_access_summary(self, request, pk=None):
         resolver = self.get_entity_permission_resolver()
-        summary = _flow_storage_access_summary(
+        summary = FlowFileAccessSummary(
             self.get_object(),
+            resolver,
             shown_surfaces=(
                 Surface.objects.filter(NodeSurfaceService._shown_surfaces(resolver))
                 if _reads_surfaces(request)
                 else None
             ),
         )
-        _show_only_viewable_files(summary, resolver)
-        return Response(summary)
+        return Response(summary.build())
 
     @extend_schema(**GRAPH_DELETE_BY_UUID_DELETE)
     @action(

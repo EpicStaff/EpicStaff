@@ -403,6 +403,30 @@ class MachineFileAccessCeiling:
             not_held = shortfalls[path].flags if path in shortfalls else frozenset()
             judged.update(((path, name), name not in not_held) for name in granted.flags)
 
+    def flags_held_on(self, item_types: Mapping[str, str]) -> dict[str, frozenset[str]]:
+        """Return the flags the saver may give a machine on each file or folder, by path.
+
+        Each flag is judged as giving it is (the class docstring): on a folder, on the folder
+        and everything inside it. In the ceiling's queries once for every path: for a page
+        telling which cells of its rows its reader may tick, untick or pick.
+
+        Args:
+            item_types: The item type of each path, as `StorageFile` stores them.
+
+        Returns:
+            The names (`field_name`) of the flags held, by path.
+        """
+        every_flag = frozenset(flag.field_name for flag in FILE_ACCESS_FLAGS)
+        judged: dict[tuple[str, str], bool] = {}
+        self._judge(
+            {path: _Granted(item_type, every_flag) for path, item_type in item_types.items()},
+            judged,
+        )
+        return {
+            path: frozenset(name for name in every_flag if judged[path, name])
+            for path in item_types
+        }
+
     def keys_refused[Key: Hashable](
         self, rows_by_key: Mapping[Key, Iterable[FileAccessRow]]
     ) -> set[Key]:
