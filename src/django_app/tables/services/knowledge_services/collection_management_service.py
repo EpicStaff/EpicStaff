@@ -580,6 +580,7 @@ class CollectionManagementService:
             "chunks_count": chunks_count,
             "embeddings_count": embeddings_count,
             "indexing_document_config_ids": naive_rag.indexing_document_config_ids,
+            "processed_at": naive_rag.processed_at,
             "created_at": naive_rag.created_at,
             "updated_at": naive_rag.updated_at,
         }
