@@ -11,6 +11,7 @@ import {
 
 import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { BUILDING_STATUSES, Venv, VenvLib, VenvLibUpdate } from '../../models/venv.model';
+import { ActionsMenuComponent, ActionsMenuItem } from '../actions-menu/actions-menu.component';
 import { VenvStatusBadgeComponent } from '../venv-status-badge/venv-status-badge.component';
 
 // The hover hint lists this many updates at most, so a venv with many of them keeps a readable hint.
@@ -34,6 +35,7 @@ interface VenvCardMeta {
         OverflowBadgeDirective,
         TooltipOnOverflowDirective,
         VenvStatusBadgeComponent,
+        ActionsMenuComponent,
     ],
     templateUrl: './venv-card.component.html',
     styleUrls: ['./venv-card.component.scss'],
@@ -42,12 +44,16 @@ export class VenvCardComponent {
     readonly venv = input.required<Venv>();
     readonly canEdit = input<boolean>(false);
     readonly canDelete = input<boolean>(false);
-    /** While the list picks venvs for a bulk action: a click on the card selects it instead of opening it. */
+    readonly canExport = input<boolean>(false);
+    /** Offers Select in the menu: the list has a bulk action for the caller. */
+    readonly canSelect = input<boolean>(false);
+    /** While the list picks items for a bulk action: the checkbox shows, and a click on the card picks it. */
     readonly selectionMode = input<boolean>(false);
     readonly selected = input<boolean>(false);
 
     readonly editRequested = output<void>();
     readonly deleteRequested = output<void>();
+    readonly exportRequested = output<void>();
     /** The state the star was clicked into, not the one it had. */
     readonly favoriteChange = output<boolean>();
     /** The state the card was clicked into, not the one it had. */
@@ -62,6 +68,13 @@ export class VenvCardComponent {
     protected readonly updatesOpen = signal(false);
 
     protected readonly selectLabel = computed(() => `Select ${this.venv().name}`);
+    protected readonly menuItems = computed(() => {
+        const items: ActionsMenuItem<'select' | 'export' | 'delete'>[] = [];
+        if (this.canSelect() && !this.selected()) items.push({ label: 'Select', value: 'select' });
+        if (this.canExport()) items.push({ label: 'Export', value: 'export' });
+        if (this.canDelete()) items.push({ label: 'Delete', value: 'delete' });
+        return items;
+    });
     protected readonly favoriteLabel = computed(() =>
         this.venv().is_favorite ? 'Remove from favorites' : 'Add to favorites'
     );
@@ -146,7 +159,17 @@ export class VenvCardComponent {
         this.favoriteChange.emit(!this.venv().is_favorite);
     }
 
-    onDelete(): void {
-        this.deleteRequested.emit();
+    onMenuAction(action: 'select' | 'export' | 'delete'): void {
+        switch (action) {
+            case 'select':
+                this.selectedChange.emit(true);
+                return;
+            case 'export':
+                this.exportRequested.emit();
+                return;
+            case 'delete':
+                this.deleteRequested.emit();
+                return;
+        }
     }
 }

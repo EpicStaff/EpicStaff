@@ -4,6 +4,8 @@ import { ActionCode, ResourceCode } from '@shared/models';
 import { map, Observable } from 'rxjs';
 
 import { withPermission } from '../../../core/http/permission-context';
+import { ImportResult } from '../../../core/models/import-result.model';
+import { InspectResult } from '../../../core/models/review-item.model';
 import { ConfigService } from '../../../services/config';
 import { CreateVenvRequest, UpdateVenvRequest, Venv, VenvListQuery, VenvListResponse } from '../models/venv.model';
 
@@ -59,5 +61,18 @@ export class VenvsApiService {
 
     deleteVenv(id: number): Observable<void> {
         return this.http.delete<void>(`${this.venvsUrl}${id}/`);
+    }
+
+    /** Imports a `.zip` export of virtual environments, with the custom libraries it carries. */
+    importVenv(file: File): Observable<ImportResult> {
+        const form = new FormData();
+        form.append('file', file);
+        return this.http.post<ImportResult>(`${this.venvsUrl}import/`, form);
+    }
+
+    inspectVenv(file: File): Observable<InspectResult> {
+        const form = new FormData();
+        form.append('file', file);
+        return this.http.post<InspectResult>(`${this.venvsUrl}import/inspect/`, form);
     }
 }
