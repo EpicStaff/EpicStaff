@@ -1,0 +1,37 @@
+// No box at all without a note, so a parent's gap does not leave an empty slot.
+:host {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+:host:empty {
+    display: none;
+}
+
+.no-access {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+}
+
+.no-access__link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent-color);
+    font: inherit;
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        text-decoration: underline;
+    }
+}
+
+.less-given {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    color: var(--color-text-secondary);
+}

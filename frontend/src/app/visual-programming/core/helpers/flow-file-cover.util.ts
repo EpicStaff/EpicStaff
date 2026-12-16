@@ -24,9 +24,14 @@ export function givenByFlowFiles(
     });
 }
 
-/** The narrower of two paths when one covers the other (the same path, or a folder holding the other); else null. */
+/** Whether `outer` covers `inner`: the same path, or a folder holding it. */
+export function coversPath(outer: string, inner: string): boolean {
+    return outer === inner || (outer.endsWith('/') && inner.startsWith(outer));
+}
+
+/** The narrower of two paths when one covers the other; else null. */
 function narrowerPath(left: string, right: string): string | null {
-    if (left === right || (left.endsWith('/') && right.startsWith(left))) return right;
-    if (right.endsWith('/') && left.startsWith(right)) return left;
+    if (coversPath(left, right)) return right;
+    if (coversPath(right, left)) return left;
     return null;
 }

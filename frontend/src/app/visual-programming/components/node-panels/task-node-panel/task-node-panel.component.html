@@ -137,6 +137,11 @@
                                 </button>
                             </div>
                             <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
+                            <app-panel-surface-file-requests-note
+                                [surfaces]="surfaces()"
+                                [selectedSurfaceIds]="selectedSurfaceIds()"
+                                [inlineSurface]="inlineSurface()"
+                            />
                         </div>
 
                         <div class="input-map">
@@ -521,6 +526,11 @@
                             </button>
                         </div>
                         <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
+                        <app-panel-surface-file-requests-note
+                            [surfaces]="surfaces()"
+                            [selectedSurfaceIds]="selectedSurfaceIds()"
+                            [inlineSurface]="inlineSurface()"
+                        />
                     </div>
 
                     <div class="input-map">

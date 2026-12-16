@@ -1,5 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { NO_ERRORS_SCHEMA, Type } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { JsonEditorComponent } from '@shared/components';
@@ -9,6 +9,7 @@ import { MarkdownComponent } from 'ngx-markdown';
 import { FlowModel } from '../../core/models/flow.model';
 import { NodeModel } from '../../core/models/node.model';
 import { BaseSidePanel } from '../../core/models/node-panel.abstract';
+import { FlowService } from '../../services/flow.service';
 import { buildBulkSavePayload, getNodeDiff } from '../../utils/save';
 import { FLOW_ACTIONS_WITHOUT_USE, grantPermissions } from '../../utils/testing/permissions.fixture';
 import { AgentNodePanelComponent } from './agent-node-panel/agent-node-panel.component';
@@ -128,6 +129,104 @@ describe('Agent and Task panels: the Surface field and the surfaces read permiss
             grantPermissions(WITH_SURFACES_READ);
             fixture.detectChanges();
             expect(surfaceField(fixture.nativeElement)).toEqual({ label: true, pickerAndSummary: true });
+        }
+    );
+});
+
+describe('Agent and Task panels: what the flow gives of what the surfaces ask', () => {
+    const NO_ACCESS_SENTENCE = 'This flow gives the agent no access to';
+
+    beforeEach(() =>
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                observe(): void {}
+                unobserve(): void {}
+                disconnect(): void {}
+            }
+        )
+    );
+
+    /**
+     * The node's surface 51, Finance, asks View and Edit on `finance/` and on two folders the reader can't view:
+     * `salaries/` (its row reads as null) and `payroll/` (its id is not in the reader's storage tree); it asks View on
+     * the root file `report.txt`. The unsaved flow lists `reports/` and a row the reader can't view, named `report.txt`:
+     * it gives the agent nothing the reader may be shown.
+     */
+    function answerSurfacesAndFlowFiles(): void {
+        const flowService = TestBed.inject(FlowService);
+        flowService.setFlow({
+            ...flowService.getFlowState(),
+            storageFilePermissions: [
+                { storage_file: 12, actions: ['list', 'read'], reference_names: { storage_file: 'reports/' } },
+                { storage_file: null, actions: ['read'], reference_names: { storage_file: 'report.txt' } },
+            ],
+        });
+        const asksViewAndEdit = { can_list: 'unset', can_view: 'allow', can_edit: 'allow', can_delete: 'unset' };
+        const finance = {
+            id: 51,
+            org: 1,
+            name: 'Finance',
+            instructions: '',
+            owner_agent: null,
+            group: null,
+            python_tools: [],
+            mcp_tools: [],
+            knowledge: [],
+            storage_items: [
+                { storage_file: 14, ...asksViewAndEdit, reference_names: { storage_file: 'finance/' } },
+                { storage_file: null, ...asksViewAndEdit, reference_names: { storage_file: 'salaries/' } },
+                { storage_file: 15, ...asksViewAndEdit, reference_names: { storage_file: 'payroll/' } },
+                {
+                    storage_file: 16,
+                    ...asksViewAndEdit,
+                    can_edit: 'unset',
+                    reference_names: { storage_file: 'report.txt' },
+                },
+            ],
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+        };
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url.endsWith('/surfaces/'))
+            .flush({ count: 1, next: null, previous: null, results: [finance] });
+    }
+
+    /** The reader's storage tree, asked for once the surfaces are in: `finance/` and `report.txt`, not `payroll/`. */
+    function answerStorageTree(): void {
+        const folder = { type: 'folder', size: 0, modified: null, created_at: null, children: [] };
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url.endsWith('/tree/'))
+            .flush({
+                path: '',
+                truncated: false,
+                tree: {
+                    ...folder,
+                    id: null,
+                    name: '',
+                    path: '',
+                    children: [
+                        { ...folder, id: 14, name: 'finance', path: 'finance/' },
+                        { ...folder, type: 'file', children: null, id: 16, name: 'report.txt', path: 'report.txt' },
+                    ],
+                },
+            });
+    }
+
+    it.each(PANELS)(
+        '$panel: names under the Surface field a folder the flow gives nothing of, and never a file the reader cannot see',
+        (panelCase) => {
+            const fixture = openPanel(panelCase, WITH_SURFACES_READ);
+            answerSurfacesAndFlowFiles();
+            fixture.detectChanges();
+            answerStorageTree();
+            fixture.detectChanges();
+
+            const text = ((fixture.nativeElement as HTMLElement).textContent ?? '').replace(/\s+/g, ' ');
+            expect(text).toContain(`${NO_ACCESS_SENTENCE} "finance/".`);
+            expect(text).toContain('The surface Finance asks for View, Edit.');
+            expect(text).toContain(`${NO_ACCESS_SENTENCE} "report.txt". The surface Finance asks for View.`);
+            expect(text.split(NO_ACCESS_SENTENCE).length - 1).toBe(2);
         }
     );
 });

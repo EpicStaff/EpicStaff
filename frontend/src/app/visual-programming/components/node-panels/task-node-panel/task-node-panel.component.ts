@@ -88,6 +88,7 @@ import {
 } from '../shared/instructions-view-toggle/instructions-view-toggle.component';
 import { LocalSurfaceDialogService } from '../shared/local-surface-dialog/local-surface-dialog.service';
 import { NodeSaveErrorsComponent } from '../shared/node-save-errors/node-save-errors.component';
+import { PanelSurfaceFileRequestsNoteComponent } from '../shared/panel-surface-file-requests-note/panel-surface-file-requests-note.component';
 import { VariableHighlightTextareaComponent } from '../shared/variable-highlight-textarea/variable-highlight-textarea.component';
 
 const LOCAL_SURFACE_VALUE = '__local_surface__';
@@ -115,6 +116,7 @@ const LOCAL_SURFACE_VALUE = '__local_surface__';
         InputsYouCanUseComponent,
         IfFlowEditableDirective,
         MissingReferenceNoteComponent,
+        PanelSurfaceFileRequestsNoteComponent,
         DiffFieldMarkComponent,
         CodeDiffViewComponent,
         MatTooltipModule,

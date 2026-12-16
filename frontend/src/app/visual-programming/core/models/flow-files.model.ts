@@ -14,6 +14,9 @@ export interface FlowFilePermission {
     reference_names?: { storage_file?: string | null };
 }
 
+/** Every action, in the order of the action matrix's columns. */
+export const FLOW_FILE_ACTIONS: readonly FlowFileAction[] = ['list', 'read', 'update', 'delete'];
+
 /** The UI's name of each action. */
 export const FLOW_FILE_ACTION_LABEL: Readonly<Record<FlowFileAction, string>> = {
     list: 'List',

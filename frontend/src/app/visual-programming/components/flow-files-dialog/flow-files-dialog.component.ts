@@ -25,6 +25,7 @@ import { givenByFlowFiles } from '../../core/helpers/flow-file-cover.util';
 import { picksStorageFile } from '../../core/helpers/node-storage-access.util';
 import {
     FLOW_FILE_ACTION_LABEL,
+    FLOW_FILE_ACTIONS,
     FlowFileAction,
     FlowFilePermission,
     toFileAccessAction,
@@ -58,8 +59,6 @@ interface NotGivenRequest {
     path: string;
     nodeNames: string[];
 }
-
-const FLOW_FILE_ACTIONS: readonly FlowFileAction[] = ['list', 'read', 'update', 'delete'];
 
 /** The reader's action a cell of the matrix needs: List and View both need View. */
 const READER_ACTION_LABEL: Readonly<Record<FileAccessAction, string>> = {
