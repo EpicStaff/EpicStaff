@@ -19,6 +19,7 @@ pymongo==4.20.1
 pymysql==1.2.4
 pysocks==1.7.1
 qdrant-client==1.20.0
+referencing==0.37.0
 requests==2.34.2
 scrapfly-sdk==1.0.0
 sqlalchemy==2.1.8
