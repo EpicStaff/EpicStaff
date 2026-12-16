@@ -1,0 +1,50 @@
+<div
+    class="labels"
+    role="list"
+    aria-label="Labels"
+>
+    @for (chip of chips(); track chip.row.id) {
+        <span
+            class="labels__chip"
+            role="listitem"
+            [style.color]="chip.row.textColor"
+            [style.background-color]="chip.row.tintColor"
+            [matTooltip]="chip.tooltip"
+            >{{ chip.text }}</span
+        >
+    }
+    @if (canEdit()) {
+        @if (chips().length === 0) {
+            <button
+                #addButton
+                type="button"
+                class="labels__add"
+                aria-haspopup="dialog"
+                [attr.aria-expanded]="pickerAnchor() !== null"
+                (click)="pickerAnchor.set(addButton)"
+            >
+                + Add Label
+            </button>
+        } @else {
+            <button
+                #manageButton
+                type="button"
+                class="labels__manage"
+                aria-haspopup="dialog"
+                [attr.aria-expanded]="pickerAnchor() !== null"
+                (click)="pickerAnchor.set(manageButton)"
+            >
+                Manage Labels
+            </button>
+        }
+    } @else if (chips().length === 0) {
+        <span class="labels__none">No labels</span>
+    }
+</div>
+
+<app-label-picker
+    [scope]="scope()"
+    [keys]="keys()"
+    [anchor]="pickerAnchor()"
+    (closed)="pickerAnchor.set(null)"
+/>

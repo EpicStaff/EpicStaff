@@ -51,6 +51,7 @@
         [navigateCellKey]="'default_value'"
         [navigateCellLabel]="navigateCellLabel"
         [isCellDisabled]="isCellDisabled"
+        [readOnly]="readOnly()"
         [externalDuplicates]="externalDuplicates()"
         [getCellExtraValidators]="cellExtraValidators()"
         [rowDropListId]="!isArrayValuesMode() && rows().length > 0 ? rowDropListId() : null"

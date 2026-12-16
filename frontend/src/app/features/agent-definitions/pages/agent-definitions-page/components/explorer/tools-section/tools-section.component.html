@@ -1,0 +1,34 @@
+@if (tools.failed()) {
+    <app-fetch-error-state
+        mod="small"
+        title="Failed to load tools"
+        message="Check your connection and try again."
+        (retry)="tools.reload()"
+    />
+} @else if (tools.loading()) {
+    <div class="section-state">Loading…</div>
+} @else {
+    @for (node of tools.tree(); track trackByKey($index, node)) {
+        <app-tree-node
+            [node]="node"
+            [depth]="0"
+            [selected]="store.selectedNode()"
+            (selectNode)="selectNode.emit($event)"
+            (menuAction)="menuAction.emit($event)"
+            (menuOpen)="menuOpen.emit($event)"
+        />
+    }
+    @if (tools.tools().length === 0) {
+        <div class="section-state">No tools yet</div>
+    } @else if (tools.visibleToolCount() === 0) {
+        <div class="section-state">No matching tools</div>
+    }
+}
+
+<!-- "Labels…" from a tool row's ⋮ or the section ⋮: the label picker, at the ⋮ it was opened from. -->
+<app-label-picker
+    [scope]="tools.labels"
+    [keys]="tools.labels.picker()?.keys ?? []"
+    [anchor]="tools.labels.picker()?.anchor ?? null"
+    (closed)="tools.labels.closePicker()"
+/>

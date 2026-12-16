@@ -118,30 +118,6 @@
                 z-index: 3;
                 background: var(--color-background-body);
 
-                .expand-sidebar-btn {
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    background: transparent;
-                    border: 1px solid var(--color-text-secondary);
-                    border-radius: 4px;
-                    box-sizing: border-box;
-                    cursor: pointer;
-                    color: var(--color-text-secondary);
-                    padding: 0;
-                    width: 28px;
-                    height: 28px;
-                    flex-shrink: 0;
-
-                    transition: color 0.15s ease;
-
-                    &.active {
-                        color: var(--accent-color);
-                        border-color: var(--accent-color);
-                        background: var(--iris-alpha-8);
-                    }
-                }
-
                 .breadcrumb-path {
                     display: flex;
                     align-items: center;

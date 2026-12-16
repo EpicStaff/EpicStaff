@@ -8,25 +8,54 @@
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    width: 2.5rem;
-    height: 2.5rem;
     padding: 0;
     background: transparent;
-    border: 1px solid var(--graphite-750);
-    border-radius: 8px;
-    color: var(--accent-color);
-    // In the icon's 13-unit viewBox drawn at 16px: 1.3 units render as a 1.6px stroke.
-    --expand-sidebar-stroke-width: 1.3;
-    opacity: 0.8;
     cursor: pointer;
-    transition: opacity 0.15s ease;
 
-    &:hover {
-        opacity: 1;
+    &--sidenav {
+        width: 2.5rem;
+        height: 2.5rem;
+        border: 1px solid var(--graphite-750);
+        border-radius: 8px;
+        color: var(--accent-color);
+        // In the icon's 13-unit viewBox drawn at 16px: 1.3 units render as a 1.6px stroke.
+        --expand-sidebar-stroke-width: 1.3;
+        opacity: 0.8;
+        transition: opacity 0.15s ease;
+
+        &:hover {
+            opacity: 1;
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--accent-color);
+            outline-offset: 2px;
+        }
     }
 
-    &:focus-visible {
-        outline: 2px solid var(--accent-color);
-        outline-offset: 2px;
+    &--pane {
+        width: 28px;
+        height: 28px;
+        border: 1px solid var(--color-text-secondary);
+        border-radius: 4px;
+        color: var(--color-text-secondary);
+
+        &:is(:hover, :focus-visible) {
+            color: var(--color-text-primary);
+            border-color: var(--color-text-primary);
+        }
+
+        // Headers clip what is drawn outside them.
+        &:focus-visible {
+            outline-offset: -2px;
+        }
+    }
+
+    &--pane.sidebar-toggle-button--active {
+        &,
+        &:is(:hover, :focus-visible) {
+            color: var(--accent-color);
+            border-color: var(--accent-color);
+        }
     }
 }

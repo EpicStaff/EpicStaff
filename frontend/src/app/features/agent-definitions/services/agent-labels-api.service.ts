@@ -7,18 +7,17 @@ import { map, Observable } from 'rxjs';
 import { ApiGetRequest } from '../../../core/models/api-request.model';
 import { ConfigService } from '../../../services/config';
 
-/**
- * Groups of agents and shared surfaces. The backend stores them as flat labels on `agent-labels/`
- * (one label set shared by both kinds of item); the UI calls them groups.
- */
-@Injectable({ providedIn: 'root' })
-export class AgentGroupsApiService implements LabelsApi {
+/** One label tree's endpoint: the agent and shared-surface trees differ only in their path. */
+@Injectable()
+abstract class LabelTreeApi implements LabelsApi {
+    protected abstract readonly path: string;
+
     private readonly http = inject(HttpClient);
     private readonly configService = inject(ConfigService);
     private readonly headers = new HttpHeaders({ 'Content-Type': 'application/json' });
 
     private get baseUrl(): string {
-        return this.configService.apiUrl + 'agent-labels/';
+        return this.configService.apiUrl + this.path;
     }
 
     getLabels(): Observable<LabelDto[]> {
@@ -36,4 +35,16 @@ export class AgentGroupsApiService implements LabelsApi {
     deleteLabel(labelId: number): Observable<void> {
         return this.http.delete<void>(`${this.baseUrl}${labelId}/`, { headers: this.headers });
     }
+}
+
+/** Labels of agents. */
+@Injectable({ providedIn: 'root' })
+export class AgentLabelsApiService extends LabelTreeApi {
+    protected readonly path = 'agent-labels/';
+}
+
+/** Labels of shared surfaces: a tree of its own, apart from the agents'. */
+@Injectable({ providedIn: 'root' })
+export class SurfaceLabelsApiService extends LabelTreeApi {
+    protected readonly path = 'surface-labels/';
 }

@@ -1,7 +1,7 @@
 ﻿import { HttpErrorResponse } from '@angular/common/http';
 import { computed, DestroyRef, inject, Injectable, ResourceRef, signal } from '@angular/core';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
+import { ActionCode, ResourceCode } from '@shared/models';
 import { ExportOptionsDialogService } from '@shared/services';
 import {
     computeUniqueCopyName,
@@ -17,9 +17,9 @@ import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/for
 import { TransferExportService } from '../../../core/services/transfer-export.service';
 import { StartedTransferJob, TransferJobsService } from '../../../core/services/transfer-jobs.service';
 import { PermissionsService } from '../../../services/auth/permissions.service';
-import { ProfileService } from '../../../services/auth/profile.service';
 import { ToastService } from '../../../services/notifications';
 import { ImportWithReviewService } from '../../flows/components/import-review-dialog/import-with-review.service';
+import { ToolKind } from '../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
 import {
     AgentDefaultSurface,
     AgentDefinition,
@@ -34,7 +34,7 @@ import {
     EXPLORER_SECTIONS,
     ExplorerSectionId,
     ExplorerSelection,
-    GroupAssignTarget,
+    LOCKED_SECTION_COUNT,
     NO_SELECTION,
 } from '../models/explorer.model';
 import {
@@ -46,9 +46,11 @@ import {
 } from '../models/surface.model';
 import { categoryToPlace, placeToCategory, SurfaceCategoryId } from '../models/surface-category.model';
 import { SurfaceUsage } from '../models/surface-usage.model';
-import { BranchTreeNode, ExplorerGroupBlock, groupBlockKey, GroupedSectionId } from '../models/tree-node.model';
+import { BranchTreeNode } from '../models/tree-node.model';
+import { ExplorerMultiSelection } from '../utils/explorer-multi-selection';
 import { AgentDefinitionsApiService } from './agent-definitions-api.service';
-import { AgentGroupsStorageService } from './agent-groups-storage.service';
+import { AgentLabelsStorageService, SurfaceLabelsStorageService } from './agent-labels-storage.service';
+import { LabelScope } from './label-scope';
 import { SurfaceCatalogsStore } from './surface-catalogs-store.service';
 import { SurfacesApiService } from './surfaces-api.service';
 
@@ -76,32 +78,11 @@ export interface SelectedAgentDoc {
 }
 
 const VISIBLE_SECTIONS_STORAGE_KEY = 'agents-explorer/visibleSections';
+const SECTION_ORDER_STORAGE_KEY = 'agents-explorer/sectionOrder';
 
 const SURFACE_PATCH_DEBOUNCE_MS = 400;
 
 const INSTRUCTION_LIST_FIELD = 'instruction_list';
-
-/** Collapsed group blocks, per user: `<prefix>/<user id>` holds an array of `groupBlockKey`s. */
-const COLLAPSED_GROUPS_STORAGE_PREFIX = 'agents-explorer/collapsedGroups';
-
-/** The inline "new group" input in the Agents section; `assign` is moved into the group once it exists. */
-export interface NewGroupDraft {
-    assign: GroupAssignTarget | null;
-}
-
-function collapsedGroupsStorageKey(userId: number | undefined): string | null {
-    return userId === undefined ? null : `${COLLAPSED_GROUPS_STORAGE_PREFIX}/${userId}`;
-}
-
-function loadCollapsedGroups(storageKey: string | null): ReadonlySet<string> {
-    if (storageKey === null) return new Set();
-    try {
-        const parsed: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
-        return new Set(Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === 'string') : []);
-    } catch {
-        return new Set();
-    }
-}
 
 function isNode(node: BranchTreeNode | null): node is BranchTreeNode {
     return node !== null;
@@ -127,6 +108,29 @@ function loadVisibleSections(): Set<ExplorerSectionId> {
     }
 }
 
+function readStoredSectionOrder(): unknown[] {
+    try {
+        const parsed: unknown = JSON.parse(localStorage.getItem(SECTION_ORDER_STORAGE_KEY) ?? '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+/** Locked sections first, then the movable ones in their stored order; one the stored order misses goes last. */
+function loadSectionOrder(): ExplorerSectionId[] {
+    const stored = readStoredSectionOrder();
+    const position = (id: ExplorerSectionId): number => {
+        const index = stored.indexOf(id);
+        return index < 0 ? stored.length : index;
+    };
+    const locked = EXPLORER_SECTIONS.filter((section) => section.locked).map((section) => section.id);
+    const movable = EXPLORER_SECTIONS.filter((section) => !section.locked)
+        .map((section) => section.id)
+        .sort((first, second) => position(first) - position(second));
+    return [...locked, ...movable];
+}
+
 @Injectable()
 export class AgentsPageStore {
     private readonly agentsApi: AgentDefinitionsApiService = inject(AgentDefinitionsApiService);
@@ -139,8 +143,6 @@ export class AgentsPageStore {
     private readonly transferJobs = inject(TransferJobsService);
     private readonly transferExport = inject(TransferExportService);
     private readonly exportOptionsDialog = inject(ExportOptionsDialogService);
-    private readonly groupsStore = inject(AgentGroupsStorageService);
-    private readonly collapsedGroupsKey = collapsedGroupsStorageKey(inject(ProfileService).currentUserSignal()?.id);
 
     private readonly pendingSurfacePatch = new Map<number, PartialUpdateSurfaceRequest>();
     private readonly surfacePatch$ = new Subject<number>();
@@ -157,6 +159,36 @@ export class AgentsPageStore {
 
     readonly agents = signal<AgentDefinition[]>([]);
     readonly surfaces = signal<Surface[]>([]);
+
+    /** The agent label tree and the agents' labels: filter, picker, and optimistic label edits. Keyed by agent id. */
+    readonly agentLabels = new LabelScope(inject(AgentLabelsStorageService), {
+        items: computed(() => this.agents().map((agent) => ({ key: String(agent.id), labelIds: agent.labels }))),
+        setLocal: (labels) =>
+            this.agents.update((list) =>
+                list.map((agent) => {
+                    const next = labels.get(String(agent.id));
+                    return next ? { ...agent, labels: next } : agent;
+                })
+            ),
+        save: (key, labelIds) => this.agentsApi.partialUpdate(Number(key), { labels: labelIds }),
+        noun: { one: 'agent', many: 'agents' },
+    });
+
+    /** The shared-surface label tree (its own) and the shared surfaces' labels. Keyed by surface id. */
+    readonly surfaceLabels = new LabelScope(inject(SurfaceLabelsStorageService), {
+        items: computed(() =>
+            this.sharedSurfaces().map((surface) => ({ key: String(surface.id), labelIds: surface.labels }))
+        ),
+        setLocal: (labels) =>
+            this.surfaces.update((list) =>
+                list.map((surface) => {
+                    const next = labels.get(String(surface.id));
+                    return next ? { ...surface, labels: next } : surface;
+                })
+            ),
+        save: (key, labelIds) => this.surfacesApi.partialUpdate(Number(key), { labels: labelIds }),
+        noun: { one: 'shared surface', many: 'shared surfaces' },
+    });
     readonly loading = signal<boolean>(false);
     readonly agentsError = signal<string | null>(null);
     readonly surfacesError = signal<string | null>(null);
@@ -177,8 +209,9 @@ export class AgentsPageStore {
     readonly expandedSections = signal<Set<ExplorerSectionId>>(new Set(['agents']));
 
     readonly visibleSections = signal<Set<ExplorerSectionId>>(loadVisibleSections());
+    /** Top to bottom, every section (shown or not); the Sections window reorders it. */
+    readonly sectionOrder = signal<ExplorerSectionId[]>(loadSectionOrder());
 
-    readonly storageActivated = signal<boolean>(false);
     readonly agentExportMode = signal<boolean>(false);
     readonly selectedAgentIds = signal<Set<number>>(new Set());
     readonly selectedAgentCount = computed<number>(() => this.selectedAgentIds().size);
@@ -187,24 +220,6 @@ export class AgentsPageStore {
         const selected = this.selectedAgentIds();
         return agents.length > 0 && agents.every((a) => selected.has(a.id));
     });
-
-    /** The org's groups, sorted by name. */
-    readonly groups = computed<LabelDto[]>(() =>
-        [...this.groupsStore.labels()].sort((a, b) => a.name.localeCompare(b.name))
-    );
-
-    readonly groupsById = computed<ReadonlyMap<number, LabelDto>>(
-        () => new Map(this.groups().map((group) => [group.id, group]))
-    );
-
-    /** `groupBlockKey`s of the collapsed group blocks, kept per user in localStorage. */
-    readonly collapsedGroups = signal<ReadonlySet<string>>(loadCollapsedGroups(this.collapsedGroupsKey));
-
-    /** The group whose header shows the inline rename input. */
-    readonly renamingGroupId = signal<number | null>(null);
-
-    /** Set while the inline "new group" input is shown. */
-    readonly newGroupDraft = signal<NewGroupDraft | null>(null);
 
     private readonly searchQuery = computed<string>(() => this.search().trim().toLowerCase());
 
@@ -225,13 +240,6 @@ export class AgentsPageStore {
             else next.add(id);
             return next;
         });
-        if (id === 'storage' && this.expandedSections().has('storage')) {
-            this.storageActivated.set(true);
-        }
-    }
-
-    activateStorage(): void {
-        this.storageActivated.set(true);
     }
 
     setVisibleSections(ids: Set<ExplorerSectionId>): void {
@@ -239,6 +247,20 @@ export class AgentsPageStore {
         next.add('agents');
         this.visibleSections.set(next);
         this.persistVisibleSections();
+    }
+
+    /** Moves a section to `index`; a locked section stays put and nothing moves above one. Persists per browser. */
+    moveSection(id: ExplorerSectionId, index: number): void {
+        const order = this.sectionOrder();
+        const from = order.indexOf(id);
+        const to = Math.min(Math.max(index, LOCKED_SECTION_COUNT), order.length - 1);
+        if (from < LOCKED_SECTION_COUNT || from === to) return;
+        const next = order.filter((sectionId) => sectionId !== id);
+        next.splice(to, 0, id);
+        this.sectionOrder.set(next);
+        try {
+            localStorage.setItem(SECTION_ORDER_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
     }
 
     private persistVisibleSections(): void {
@@ -295,8 +317,6 @@ export class AgentsPageStore {
     });
 
     readonly isDraftingSurface = computed<boolean>(() => this.selectedNode().kind === 'draft-surface');
-
-    readonly isStorageSelected = computed<boolean>(() => this.selectedNode().kind === 'storage');
 
     /** Null when the selected instruction no longer exists (agent deleted, list shortened). */
     readonly selectedAgentDoc = computed<SelectedAgentDoc | null>(() => {
@@ -456,8 +476,12 @@ export class AgentsPageStore {
         this.selectSurface(id);
     }
 
-    selectStorage(path: string): void {
-        this.selectedNode.set({ kind: 'storage', path });
+    selectDraftTool(toolKind: ToolKind, labelIds: number[]): void {
+        this.selectedNode.set({ kind: 'draft-tool', toolKind, labelIds });
+    }
+
+    selectTool(toolKind: ToolKind, id: number): void {
+        this.selectedNode.set({ kind: 'tool', toolKind, id });
     }
 
     clearSelection(): void {
@@ -548,90 +572,56 @@ export class AgentsPageStore {
         return map;
     });
 
-    /** The flat agent list, used while the org has no groups. */
+    /** Agents picked with Ctrl/Cmd + click or Shift + click, keyed `agent:<id>`, in the section's order. */
+    readonly agentMultiSelection = new ExplorerMultiSelection(() => this.rowKeys(this.agentsTree()));
+
+    /** Shared surfaces picked with Ctrl/Cmd + click or Shift + click, keyed `surface:<id>`, in the section's order. */
+    readonly surfaceMultiSelection = new ExplorerMultiSelection(() => this.rowKeys(this.surfacesTree()));
+
+    /** The agents "Delete selected" acts on: the multi-selection, or else the agent open in the detail pane. */
+    readonly actionAgentIds = computed<number[]>(() => {
+        const keys = [...this.agentMultiSelection.keys()];
+        if (keys.length > 0) return keys.map((key) => Number(key.split(':')[1]));
+        const open = this.selectedNode();
+        return open.kind === 'agent' ? [open.id] : [];
+    });
+
+    /** The shared surfaces "Delete selected" acts on: the multi-selection, or else the shared surface open. */
+    readonly actionSurfaceIds = computed<number[]>(() => {
+        const keys = [...this.surfaceMultiSelection.keys()];
+        if (keys.length > 0) return keys.map((key) => Number(key.split(':')[1]));
+        const open = this.selectedNode();
+        return open.kind === 'surface' && open.ownerAgentId == null ? [open.id] : [];
+    });
+
+    /** A section's agent or shared-surface rows in display order. */
+    private rowKeys(nodes: BranchTreeNode[]): string[] {
+        return nodes.flatMap((node) => {
+            if (node.kind === 'agent') return [`agent:${node.agentId}`];
+            if (node.kind === 'surface' && node.ownerAgentId == null) return [`surface:${node.surfaceId}`];
+            return [];
+        });
+    }
+
+    /** The Agents section: the agents the label filter and the search leave. */
     readonly agentsTree = computed<BranchTreeNode[]>(() => {
         const query = this.searchQuery();
+        const matches = this.agentLabels.matches();
         return this.agents()
+            .filter((agent) => matches(agent.labels))
             .map((agent) => this.agentNode(agent, query))
             .filter(isNode);
     });
 
-    /** The flat shared-surface list, used while the org has no groups. */
+    /** The Shared Surfaces section: the shared surfaces the label filter and the search leave. */
     readonly surfacesTree = computed<BranchTreeNode[]>(() => {
         const query = this.searchQuery();
+        const matches = this.surfaceLabels.matches();
         return this.sharedSurfaces()
+            .filter((surface) => matches(surface.labels))
             .map((surface) => this.sharedSurfaceNode(surface, query))
             .filter(isNode);
     });
-
-    /**
-     * The Agents section as group blocks, or null while the org has no groups (render `agentsTree`).
-     * Every group is listed, empty ones too, so they can be dropped onto.
-     */
-    readonly agentGroupBlocks = computed<ExplorerGroupBlock[] | null>(() =>
-        this.groupBlocks(this.agents(), (agent, query) => this.agentNode(agent, query), true)
-    );
-
-    /**
-     * The Shared Surfaces section as group blocks, or null while the org has no groups (render
-     * `surfacesTree`). Only groups holding a shared surface are listed; owned surfaces are never grouped.
-     */
-    readonly surfaceGroupBlocks = computed<ExplorerGroupBlock[] | null>(() =>
-        this.groupBlocks(this.sharedSurfaces(), (surface, query) => this.sharedSurfaceNode(surface, query), false)
-    );
-
-    /**
-     * Buckets items by group: groups sorted by name, then the ungrouped items, which sit beside the
-     * groups with no header of their own. An item whose group is unknown (deleted meanwhile) counts as
-     * ungrouped, so it shows exactly once. While searching, a group whose name matches shows all its
-     * members; otherwise only matching members are shown and a group with none is left out. The
-     * ungrouped block is always last and is listed even when empty unless searching: the section hides
-     * it while empty except as a drop target.
-     */
-    private groupBlocks<T extends { group: number | null }>(
-        items: T[],
-        toNode: (item: T, query: string) => BranchTreeNode | null,
-        keepEmptyGroups: boolean
-    ): ExplorerGroupBlock[] | null {
-        const groups = this.groups();
-        if (groups.length === 0) return null;
-        const query = this.searchQuery();
-        const known = this.groupsById();
-        const membersByGroup = new Map<number | null, T[]>();
-        for (const item of items) {
-            const groupId = item.group != null && known.has(item.group) ? item.group : null;
-            const members = membersByGroup.get(groupId) ?? [];
-            members.push(item);
-            membersByGroup.set(groupId, members);
-        }
-
-        const blocks: ExplorerGroupBlock[] = [];
-        for (const group of groups) {
-            const members = membersByGroup.get(group.id) ?? [];
-            if (members.length === 0 && !keepEmptyGroups) continue;
-            const groupMatches = query !== '' && group.name.toLowerCase().includes(query);
-            const nodes = members.map((item) => toNode(item, groupMatches ? '' : query)).filter(isNode);
-            if (query !== '' && !groupMatches && nodes.length === 0) continue;
-            blocks.push({
-                groupId: group.id,
-                label: group.name,
-                memberCount: members.length,
-                nodes,
-            });
-        }
-
-        const ungrouped = membersByGroup.get(null) ?? [];
-        const ungroupedNodes = ungrouped.map((item) => toNode(item, query)).filter(isNode);
-        if (query === '' || ungroupedNodes.length > 0) {
-            blocks.push({
-                groupId: null,
-                label: 'Ungrouped',
-                memberCount: ungrouped.length,
-                nodes: ungroupedNodes,
-            });
-        }
-        return blocks;
-    }
 
     /** The agent's tree row, or null when neither it nor any of its documents or surfaces match `query`. */
     private agentNode(agent: AgentDefinition, query: string): BranchTreeNode | null {
@@ -682,146 +672,12 @@ export class AgentsPageStore {
             });
         }
 
-        return { kind: 'agent', agentId: agent.id, label: agent.name, children, groupId: agent.group };
+        return { kind: 'agent', agentId: agent.id, label: agent.name, children };
     }
 
     private sharedSurfaceNode(surface: Surface, query: string): BranchTreeNode | null {
         if (query && !surface.name.toLowerCase().includes(query)) return null;
-        return { kind: 'surface', surfaceId: surface.id, label: surface.name, locked: false, groupId: surface.group };
-    }
-
-    // ---- groups ----
-
-    /** Collapsed state of a group block; a search shows every block expanded. */
-    isGroupCollapsed(section: GroupedSectionId, groupId: number | null): boolean {
-        return this.searchQuery() === '' && this.collapsedGroups().has(groupBlockKey(section, groupId));
-    }
-
-    toggleGroupCollapsed(section: GroupedSectionId, groupId: number | null): void {
-        const key = groupBlockKey(section, groupId);
-        const next = new Set(this.collapsedGroups());
-        if (next.has(key)) next.delete(key);
-        else next.add(key);
-        this.setCollapsedGroups(next);
-    }
-
-    /** Collapses or expands every group of the section; the ungrouped items have no header to collapse. */
-    setAllGroupsCollapsed(section: GroupedSectionId, collapsed: boolean): void {
-        const keys = this.groups().map((group) => groupBlockKey(section, group.id));
-        const next = new Set(this.collapsedGroups());
-        for (const key of keys) {
-            if (collapsed) next.add(key);
-            else next.delete(key);
-        }
-        this.setCollapsedGroups(next);
-    }
-
-    /** Opens the inline "new group" input at the top of the Agents section. */
-    startNewGroup(assign: GroupAssignTarget | null = null): void {
-        this.renamingGroupId.set(null);
-        this.newGroupDraft.set({ assign });
-        if (!this.isSectionExpanded('agents')) this.toggleSection('agents');
-    }
-
-    cancelNewGroup(): void {
-        this.newGroupDraft.set(null);
-    }
-
-    /**
-     * Creates a group (flat) and moves `assign` into it. Errors are left to the
-     * caller, which shows them next to the name it asked for.
-     */
-    createGroup(name: string, assign: GroupAssignTarget | null): Observable<LabelDto> {
-        return this.groupsStore.createLabel(name.trim(), null).pipe(
-            tap((created) => {
-                if (assign) this.moveToGroup(assign, created.id);
-            })
-        );
-    }
-
-    startRenameGroup(groupId: number): void {
-        this.newGroupDraft.set(null);
-        this.renamingGroupId.set(groupId);
-    }
-
-    cancelRenameGroup(): void {
-        this.renamingGroupId.set(null);
-    }
-
-    renameGroup(groupId: number, name: string): void {
-        this.renamingGroupId.set(null);
-        const group = this.groupsById().get(groupId);
-        const trimmed = name.trim();
-        if (!group || !trimmed || trimmed === group.name) return;
-        this.groupsStore.renameLabel(groupId, trimmed).subscribe({
-            error: (err) => this.toast.error(this.extractError(err, 'Failed to rename group')),
-        });
-    }
-
-    /** Deletes the group; the backend ungroups its members, so they are ungrouped here too. */
-    deleteGroup(groupId: number): void {
-        const name = this.groupsById().get(groupId)?.name ?? 'Group';
-        this.groupsStore.deleteLabel(groupId).subscribe({
-            next: () => {
-                this.agents.update((list) => list.map((a) => (a.group === groupId ? { ...a, group: null } : a)));
-                this.surfaces.update((list) => list.map((s) => (s.group === groupId ? { ...s, group: null } : s)));
-                const next = new Set(this.collapsedGroups());
-                next.delete(groupBlockKey('agents', groupId));
-                next.delete(groupBlockKey('surfaces', groupId));
-                this.setCollapsedGroups(next);
-                if (this.renamingGroupId() === groupId) this.renamingGroupId.set(null);
-                // A new agent being drafted into the deleted group would otherwise be created into a missing group.
-                const selected = this.selectedNode();
-                if (selected.kind === 'draft-agent' && selected.groupId === groupId) {
-                    this.selectedNode.set({ ...selected, groupId: null });
-                }
-                this.toast.success(`Group "${name}" ungrouped`);
-            },
-            error: (err) => this.toast.error(this.extractError(err, 'Failed to ungroup')),
-        });
-    }
-
-    moveToGroup(target: GroupAssignTarget, groupId: number | null): void {
-        if (target.kind === 'agent') this.moveAgentToGroup(target.id, groupId);
-        else this.moveSurfaceToGroup(target.id, groupId);
-    }
-
-    /**
-     * The breadcrumb group crumb belongs to whoever owns the group of what is open: the agent itself, the
-     * agent of an instruction or of a surface opened under it (those follow their agent), or a shared surface.
-     */
-    moveSelectionToGroup(groupId: number | null): void {
-        const agent = this.selectedAgent() ?? this.selectedAgentDoc()?.agent ?? this.selectedSurfaceView()?.ownerAgent;
-        if (agent) {
-            this.moveAgentToGroup(agent.id, groupId);
-            return;
-        }
-        const surface = this.selectedSurface();
-        if (surface) this.moveSurfaceToGroup(surface.id, groupId);
-    }
-
-    moveAgentToGroup(agentId: number, groupId: number | null): void {
-        const agent = this.agents().find((a) => a.id === agentId);
-        if (!agent || agent.group === groupId) return;
-        this.agentsApi.partialUpdate(agentId, { group: groupId }).subscribe({
-            next: (updated) => this.replaceAgent(updated),
-            error: (err) => this.toast.error(this.extractError(err, 'Failed to move agent to group')),
-        });
-    }
-
-    /** Only shared surfaces have a group: the backend rejects one on an owned surface. */
-    moveSurfaceToGroup(surfaceId: number, groupId: number | null): void {
-        const surface = this.surfaces().find((s) => s.id === surfaceId);
-        if (!surface || surface.owner_agent != null || surface.group === groupId) return;
-        this.updateSurface(surfaceId, { group: groupId });
-    }
-
-    private setCollapsedGroups(next: ReadonlySet<string>): void {
-        this.collapsedGroups.set(next);
-        if (this.collapsedGroupsKey === null) return;
-        try {
-            localStorage.setItem(this.collapsedGroupsKey, JSON.stringify([...next]));
-        } catch {}
+        return { kind: 'surface', surfaceId: surface.id, label: surface.name, locked: false };
     }
 
     load(): void {
@@ -842,10 +698,11 @@ export class AgentsPageStore {
             })
         );
 
-        // Fetched fresh with the items so the tree is grouped on first paint; a failure leaves it ungrouped.
-        const groups$ = this.groupsStore.loadLabels(true);
+        // Fetched fresh with the items, so the label filter and the label fields are complete on first paint.
+        this.agentLabels.load(true);
+        this.surfaceLabels.load(true);
 
-        forkJoin({ agents: agents$, surfaces: surfaces$, groups: groups$ }).subscribe(({ agents, surfaces }) => {
+        forkJoin({ agents: agents$, surfaces: surfaces$ }).subscribe(({ agents, surfaces }) => {
             this.agents.set(Array.isArray(agents) ? agents : []);
             this.surfaces.set(Array.isArray(surfaces) ? surfaces : []);
             this.loading.set(false);
@@ -883,17 +740,23 @@ export class AgentsPageStore {
         );
     }
 
+    /** Opens the new-surface form; the surface gets the labels ticked in the Shared Surfaces filter. */
     beginCreateSurface(): void {
-        this.selectedNode.set({ kind: 'draft-surface', id: null });
+        this.selectedNode.set({ kind: 'draft-surface', id: null, labelIds: this.surfaceLabels.filterLabelIds() });
     }
 
-    /** Opens the new-agent form; with `groupId` the agent is created in that group, whose block is expanded. */
-    beginCreateAgent(groupId: number | null = null): void {
-        if (groupId !== null && this.isGroupCollapsed('agents', groupId)) this.toggleGroupCollapsed('agents', groupId);
+    /** Opens the new-agent form; the agent gets the labels ticked in the Agents filter. */
+    beginCreateAgent(): void {
         this.agentCreatedFromDraftId.set(null);
         this.agentDraftSequence.update((sequence) => sequence + 1);
-        this.selectedNode.set({ kind: 'draft-agent', id: null, groupId });
+        this.selectedNode.set({ kind: 'draft-agent', id: null, labelIds: this.agentLabels.filterLabelIds() });
     }
+
+    /** The labels the agent or shared surface being drafted will get. */
+    readonly draftLabelIds = computed<number[]>(() => {
+        const selection = this.selectedNode();
+        return selection.kind === 'draft-agent' || selection.kind === 'draft-surface' ? selection.labelIds : [];
+    });
 
     cancelDraft(): void {
         const s = this.selectedNode();
@@ -1057,8 +920,8 @@ export class AgentsPageStore {
                 name: computeUniqueCopyName(src.name, existingNames),
                 instructions: src.instructions,
                 owner_agent: src.owner_agent,
-                // A shared copy stays in the source's group; the backend rejects a group on an owned surface.
-                group: src.owner_agent == null ? src.group : null,
+                // A shared copy keeps the source's labels; the backend rejects labels on an owned surface.
+                labels: src.owner_agent == null ? src.labels : [],
                 python_tools: src.python_tools,
                 mcp_tools: src.mcp_tools,
                 storage_items: src.storage_items,
@@ -1086,7 +949,6 @@ export class AgentsPageStore {
                 name: computeUniqueCopyName(src.name, existingNames),
                 instructions: src.instructions,
                 owner_agent: agentId,
-                group: null,
                 python_tools: src.python_tools,
                 mcp_tools: src.mcp_tools,
                 storage_items: src.storage_items,
@@ -1098,7 +960,9 @@ export class AgentsPageStore {
     }
 
     saveNewSurface(body: CreateSurfaceRequest): void {
-        this.createSurface({ ...body, owner_agent: null }, 'Surface created', (created) =>
+        const draft = this.selectedNode();
+        const labels = draft.kind === 'draft-surface' ? draft.labelIds : [];
+        this.createSurface({ ...body, owner_agent: null, labels }, 'Surface created', (created) =>
             this.selectSurface(created.id)
         );
     }
@@ -1108,7 +972,7 @@ export class AgentsPageStore {
         body: CreateSurfaceRequest,
         category: SurfaceCategoryId = 'every-place'
     ): void {
-        this.createSurface({ ...body, owner_agent: agentId, group: null }, 'Surface created', (created) =>
+        this.createSurface({ ...body, owner_agent: agentId }, 'Surface created', (created) =>
             this.afterAgentSurfaceChange(agentId, () => {
                 if (category !== 'every-place') this.moveSurfacePlace(created.id, agentId, category);
             })
@@ -1178,9 +1042,9 @@ export class AgentsPageStore {
             );
         }
         const draft = this.selectedNode();
-        const group = draft.kind === 'draft-agent' ? (draft.groupId ?? null) : null;
+        const labels = draft.kind === 'draft-agent' ? draft.labelIds : [];
         return this.runAgentSave(
-            this.agentsApi.create({ ...body, name: trimmed, group }),
+            this.agentsApi.create({ ...body, name: trimmed, labels }),
             (created) => {
                 this.agents.update((list) => [...list, created]);
                 this.agentCreatedFromDraftId.set(created.id);
@@ -1305,6 +1169,74 @@ export class AgentsPageStore {
                     this.toast.error(this.extractError(err, 'Failed to duplicate agent'));
                 },
             });
+    }
+
+    /** "Delete selected": the agents go to the recycle bin together, with one toast; the selection clears. */
+    deleteAgents(ids: number[]): void {
+        this.deleteMany(
+            ids,
+            (id) => this.agentsApi.delete(id),
+            'agent',
+            'agents',
+            (deleted) => {
+                const gone = new Set(deleted);
+                this.agents.update((list) => list.filter((a) => !gone.has(a.id)));
+                this.surfaces.update((list) => list.filter((s) => s.owner_agent == null || !gone.has(s.owner_agent)));
+                const sel = this.selectedNode();
+                if ((sel.kind === 'agent' || sel.kind === 'agent-doc') && gone.has(sel.id)) this.clearSelection();
+                this.agentMultiSelection.remove(deleted.map((id) => `agent:${id}`));
+            }
+        );
+    }
+
+    /** "Delete selected": the shared surfaces go to the recycle bin together, with one toast; the selection clears. */
+    deleteSurfaces(ids: number[]): void {
+        this.deleteMany(
+            ids,
+            (id) => this.surfacesApi.delete(id),
+            'surface',
+            'surfaces',
+            (deleted) => {
+                const gone = new Set(deleted);
+                this.surfaces.update((list) => list.filter((s) => !gone.has(s.id)));
+                this.agents.update((list) =>
+                    list.map((a) =>
+                        a.default_surfaces.some((ds) => gone.has(ds.surface))
+                            ? { ...a, default_surfaces: a.default_surfaces.filter((ds) => !gone.has(ds.surface)) }
+                            : a
+                    )
+                );
+                const sel = this.selectedNode();
+                if (sel.kind === 'surface' && gone.has(sel.id)) this.clearSelection();
+                this.surfaceMultiSelection.remove(deleted.map((id) => `surface:${id}`));
+            }
+        );
+    }
+
+    private deleteMany(
+        ids: number[],
+        remove: (id: number) => Observable<unknown>,
+        singular: string,
+        plural: string,
+        applyDeleted: (deleted: number[]) => void
+    ): void {
+        if (ids.length === 0) return;
+        this.saving.set(true);
+        forkJoin(
+            ids.map((id) =>
+                remove(id).pipe(
+                    map(() => id),
+                    catchError(() => of(null))
+                )
+            )
+        ).subscribe((results) => {
+            const deleted = results.filter((id): id is number => id !== null);
+            applyDeleted(deleted);
+            this.saving.set(false);
+            if (deleted.length > 0) this.toast.success(movedToRecycleBinMessage(deleted.length, singular, plural));
+            const failed = ids.length - deleted.length;
+            if (failed > 0) this.toast.error(`Failed to delete ${failed} ${failed === 1 ? singular : plural}.`);
+        });
     }
 
     deleteAgent(id: number): void {

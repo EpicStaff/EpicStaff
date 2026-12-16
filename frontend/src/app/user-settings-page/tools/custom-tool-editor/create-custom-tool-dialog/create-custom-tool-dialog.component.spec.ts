@@ -40,7 +40,6 @@ const STORED_TOOL: GetPythonCodeToolRequest = {
     args_schema: { title: 'ArgsSchema', type: 'object', properties: {} },
     built_in: false,
     variables: [],
-    use_storage: false,
     is_favorite: false,
     labels: [],
     created_at: '2026-09-15T08:00:00Z',

@@ -26,9 +26,9 @@ export const TOOLS_SORT_MENU_ITEMS: readonly ToolsSortMenuItem[] = [
 })
 export class ToolsSortMenuComponent {
     public readonly activeSort = input<ToolSortOrder>('default');
+    /** The options in menu order; a host can add its own (the Agents page puts "Type" first). */
+    public readonly items = input<readonly ToolsSortMenuItem[]>(TOOLS_SORT_MENU_ITEMS);
     public readonly sortSelected = output<ToolSortOrder>();
-
-    public readonly items = TOOLS_SORT_MENU_ITEMS;
 
     public onSelect(value: ToolSortOrder): void {
         this.sortSelected.emit(value);

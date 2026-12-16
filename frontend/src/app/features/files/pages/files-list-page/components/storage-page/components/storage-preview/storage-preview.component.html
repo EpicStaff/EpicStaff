@@ -7,22 +7,13 @@
         (focusin)="onHeaderFocusIn($event)"
     >
         <div class="storage-preview__header-left">
-            <button
-                #toggleSidebarButton
-                type="button"
-                class="storage-preview__toggle-btn"
-                [class.storage-preview__toggle-btn--active]="showSidebar()"
-                [attr.aria-pressed]="showSidebar()"
-                aria-label="Toggle folder branches"
-                (click)="toggleSidebar.emit()"
-                matTooltip="Toggle folder branches"
-                matTooltipPosition="right"
-            >
-                <app-svg-icon
-                    icon="expand-sidebar"
-                    size="0.85rem"
-                ></app-svg-icon>
-            </button>
+            <!-- Open, the sidebar's own header holds the toggle. -->
+            @if (!showSidebar()) {
+                <app-sidebar-toggle-button
+                    [expanded]="false"
+                    (toggled)="toggleSidebar.emit()"
+                />
+            }
             @if (item()) {
                 <div class="storage-preview__breadcrumbs">
                     @for (crumb of breadcrumbs; track crumb; let last = $last; let i = $index) {
@@ -42,7 +33,7 @@
                 </div>
             }
         </div>
-        @if (item() && !readOnly()) {
+        @if (item()) {
             <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Update]">
                 <app-button
                     *appHasPermission="[ResourceCode.Flows, ActionCode.Read]"

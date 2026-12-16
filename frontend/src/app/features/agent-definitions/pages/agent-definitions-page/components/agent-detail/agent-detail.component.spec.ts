@@ -41,7 +41,7 @@ const AGENT: AgentDefinition = {
     id: 3,
     org: 1,
     name: 'CV Processor',
-    group: null,
+    labels: [],
     description: '',
     instructions: '',
     instruction_list: [],

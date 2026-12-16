@@ -1,0 +1,26 @@
+<!-- A click away from the rows clears the selection; Escape clears it first and only then reaches the dialog. -->
+<div
+    class="browser"
+    appExplorerSelectionClearing="host"
+>
+    <div class="browser__search">
+        <app-tree-search
+            [value]="store.search()"
+            (valueChange)="store.setSearch($event)"
+        />
+    </div>
+
+    <header class="browser__header">
+        <app-svg-icon
+            class="browser__icon"
+            icon="tools"
+            size="0.95rem"
+        />
+        <h3 class="browser__title text-body-large">Tools</h3>
+        <app-tools-sort />
+        <app-tools-filter />
+    </header>
+    <div class="browser__body">
+        <app-tools-section />
+    </div>
+</div>

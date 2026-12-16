@@ -27,7 +27,6 @@ import {
     effectiveLlmConfigId,
     fromLlmConfigSelection,
     GetLlmConfigRequest,
-    LabelDto,
     LlmConfigSelection,
     noDefaultConfigHint,
     ResourceCode,
@@ -43,7 +42,6 @@ import { ToastService } from '../../../../../../services/notifications';
 import { CREATE_AGENT_TOUR_KEY } from '../../../../../create-agent-tour/create-agent-tour.definition';
 import { CreateAgentTourActions } from '../../../../../create-agent-tour/create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
-import { StorageDragService } from '../../../../../files/services/storage-drag.service';
 import { AgentDefinition, AgentInstruction, AgentSurfacePlace } from '../../../../models/agent-definition.model';
 import { AgentFocus, AgentSelection } from '../../../../models/explorer.model';
 import { RealtimeAgentDefinition } from '../../../../models/realtime-agent-definition.model';
@@ -134,7 +132,6 @@ export class AgentDetailComponent implements OnInit {
     private readonly fb: FormBuilder = inject(FormBuilder);
     private readonly destroyRef: DestroyRef = inject(DestroyRef);
     private readonly dialog: Dialog = inject(Dialog);
-    private readonly storageDrag = inject(StorageDragService);
     private readonly surfaceDrag = inject(SurfaceDragService);
     private readonly toast: ToastService = inject(ToastService);
     private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
@@ -165,8 +162,6 @@ export class AgentDetailComponent implements OnInit {
     /** Applied on every new reference, so re-selecting the same agent re-opens and scrolls up. */
     focusRequest = input<AgentSelection | null>(null);
     sharedSurfaceIds = input<ReadonlySet<number>>(new Set<number>());
-    /** The groups in explorer order, for grouping the shared surfaces offered to attach. */
-    groups = input<LabelDto[]>([]);
     /** When true, disables the reactive form and blocks save/delete/duplicate emissions. */
     readOnly = input<boolean>(false);
 
@@ -345,10 +340,10 @@ export class AgentDetailComponent implements OnInit {
             untracked(() => this.keepFailedEdits());
         });
 
-        // While a storage item or shared surface is being dragged, an agent shown in the
+        // While a shared surface is being dragged, an agent shown in the
         // preview opens straight on its Surfaces section (Basics collapsed) — it's the drop area.
         effect(() => {
-            if (!this.isDragging()) return;
+            if (!this.surfaceDrag.isDragging()) return;
             if (!this.agent()) return;
             untracked(() => this.sections.set({ basics: false, surfaces: true }));
         });
@@ -357,7 +352,9 @@ export class AgentDetailComponent implements OnInit {
             const request = this.focusRequest();
             if (!request) return;
             untracked(() => {
-                this.sections.set(this.isDragging() ? SECTIONS_BY_FOCUS.surfaces : SECTIONS_BY_FOCUS[request.focus]);
+                this.sections.set(
+                    this.surfaceDrag.isDragging() ? SECTIONS_BY_FOCUS.surfaces : SECTIONS_BY_FOCUS[request.focus]
+                );
                 this.host.nativeElement.scrollTo({ top: 0 });
             });
         });
@@ -399,10 +396,6 @@ export class AgentDetailComponent implements OnInit {
         this.form.valueChanges
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.dirtyChange.emit(this.hasUnsavedEdits()));
-    }
-
-    private isDragging(): boolean {
-        return this.storageDrag.isDragging() || this.surfaceDrag.isDragging();
     }
 
     isOpen(id: AgentSectionId): boolean {

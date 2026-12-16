@@ -68,6 +68,28 @@
         height: 14px;
         transition: box-shadow 0.1s;
     }
+
+    &:hover {
+        background: var(--color-ghost-btn-hover);
+
+        .color-dot {
+            box-shadow:
+                0 0 0 2px var(--color-sidenav-background),
+                0 0 0 3px var(--color-text-secondary);
+        }
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--accent-color);
+        outline-offset: -2px;
+    }
+
+    // The current colour keeps its accent ring, hovered or not.
+    &.selected .color-dot {
+        box-shadow:
+            0 0 0 2px var(--color-sidenav-background),
+            0 0 0 3px var(--accent-color);
+    }
 }
 
 .aa-preview {
@@ -80,4 +102,31 @@
     font-weight: 500;
     line-height: 1.4;
     white-space: nowrap;
+}
+
+// `compact`: just the colour circle, outlined on hover and focus.
+.color-picker-wrapper.compact {
+    width: auto;
+
+    .color-trigger-btn {
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 50%;
+
+        &:is(:hover, :focus-visible) {
+            border-color: var(--accent-color);
+        }
+
+        .chevron {
+            display: none;
+        }
+
+        .color-dot {
+            width: 14px;
+            height: 14px;
+        }
+    }
 }

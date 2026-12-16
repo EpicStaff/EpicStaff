@@ -1,0 +1,93 @@
+@use '../../../../../../user-settings-page/tools/custom-tool-editor/create-custom-tool-dialog/custom-tool-editor';
+@use '../../detail-section';
+
+:host {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+// One scroll of full-width sections, laid out like the agent detail (agent-detail.component.scss).
+.tool-pane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overflow-x: hidden;
+    // Reserve the scrollbar's width up front, so expanding a section does not shift the content sideways.
+    scrollbar-gutter: stable;
+    color: var(--color-text-primary);
+
+    @include custom-tool-editor.fields;
+    @include detail-section.styles;
+    @include detail-section.fields;
+}
+
+.tool-pane__description {
+    display: block;
+    min-height: 72px;
+    line-height: 1.4;
+    resize: vertical;
+}
+
+.save-error {
+    display: block;
+    margin: 1rem 3.125rem 0 1.875rem;
+}
+
+// The code section covers the whole detail area (the explorer stays visible); `.body__detail` is positioned.
+.section--maximized {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    background: var(--color-background-body);
+
+    .section__body {
+        flex: 1;
+        min-height: 0;
+    }
+
+    .code-host.inline-editor-host {
+        flex: 1;
+        min-height: 0;
+    }
+}
+
+// The open Python code section takes the pane's remaining height, so collapsing Settings or Parameters makes the
+// editor taller; below its 320px minimum the pane scrolls instead. Monaco's automaticLayout follows the size.
+.tool-pane .section--code-open {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+
+    > .section__body {
+        flex: 1 0 auto;
+    }
+}
+
+.code-host.inline-editor-host {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 320px;
+    border: 1px solid var(--color-divider-subtle);
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+// Secrets and virtual environment side by side, each half of the pane; stacked when the pane is narrow.
+.form-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+
+    @media (max-width: 900px) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

@@ -6,7 +6,7 @@
     [cdkTrapFocusAutoCapture]="true"
     (click)="$event.stopPropagation()"
 >
-    @for (item of items; track item.value) {
+    @for (item of items(); track item.value) {
         <button
             type="button"
             class="menu-item"

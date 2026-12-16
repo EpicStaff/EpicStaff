@@ -18,19 +18,21 @@
         matTooltipPosition="left"
         (click)="onSelect('duplicate')"
     >
-        <span class="label">Duplicate</span>
+        <span class="label">{{ duplicateLabel() }}</span>
     </button>
-    <button
-        *appHasPermission="[ResourceCode.Tools, ActionCode.Update]"
-        type="button"
-        class="menu-item"
-        role="menuitem"
-        aria-haspopup="menu"
-        data-test="tool-card-menu-manage-labels"
-        (click)="$event.stopPropagation(); ld.openAt(panel, labelsPositions)"
-    >
-        <span class="label">Manage labels</span>
-    </button>
+    @if (showManageLabels()) {
+        <button
+            *appHasPermission="[ResourceCode.Tools, ActionCode.Update]"
+            type="button"
+            class="menu-item"
+            role="menuitem"
+            aria-haspopup="menu"
+            data-test="tool-card-menu-manage-labels"
+            (click)="$event.stopPropagation(); ld.openAt(panel, labelsPositions)"
+        >
+            <span class="label">Manage labels</span>
+        </button>
+    }
     <button
         *appHasPermission="[ResourceCode.Tools, ActionCode.Export]"
         type="button"

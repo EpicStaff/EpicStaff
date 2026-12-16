@@ -313,6 +313,10 @@
         display: flex;
         justify-content: center;
         align-items: center;
+
+        &--empty {
+            color: var(--color-text-secondary);
+        }
     }
 
     &__action-cell {

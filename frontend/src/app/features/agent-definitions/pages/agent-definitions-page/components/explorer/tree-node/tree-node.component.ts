@@ -2,21 +2,28 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, OnInit, ou
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, CheckboxComponent } from '@shared/components';
 import { DragHoverDirective, TooltipOnOverflowDirective } from '@shared/directives';
-import { ActionCode, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
-import { StorageDragService } from '../../../../../../files/services/storage-drag.service';
+import { ToolCardIcon } from '../../../../../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
 import { ExplorerSelection } from '../../../../../models/explorer.model';
-import { BranchTreeNode, nodeKey } from '../../../../../models/tree-node.model';
-import { AgentDragService } from '../../../../../services/agent-drag.service';
+import { BranchGroupNode, BranchToolNode, BranchTreeNode, nodeKey } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
+import { ExplorerToolActionsService } from '../../../../../services/explorer-tool-actions.service';
+import { ExplorerToolsStore } from '../../../../../services/explorer-tools-store.service';
 import { SurfaceDragService } from '../../../../../services/surface-drag.service';
+import { ToolDragService } from '../../../../../services/tool-drag.service';
+import { ExplorerMultiSelection } from '../../../../../utils/explorer-multi-selection';
 import {
     ExplorerMenuItem,
     ExplorerMenuPosition,
     ExplorerMenuSubject,
 } from '../explorer-context-menu/explorer-menu.model';
-import { isTreeNodeMenuItemAllowed, menuPositionFromClick, treeNodeMenuItems } from '../explorer-menu.util';
+import {
+    isTreeNodeMenuItemAllowed,
+    menuPositionFromClick,
+    toolRowMenuItems,
+    treeNodeMenuItems,
+} from '../explorer-menu.util';
 
 export interface ExplorerTreeMenuEvent {
     node: ExplorerMenuSubject;
@@ -40,6 +47,11 @@ export interface ExplorerTreeAttachSurfaceEvent {
     surfaceId: number;
 }
 
+/** The agent's Instructions and Surfaces folders open the agent on that part; other folders only group rows. */
+function hasOwnView(node: BranchGroupNode): boolean {
+    return /^agent:\d+:(instructions|surfaces)$/.test(node.id);
+}
+
 @Component({
     selector: 'app-tree-node',
     imports: [AppSvgIconComponent, CheckboxComponent, DragHoverDirective, MatTooltipModule, TooltipOnOverflowDirective],
@@ -48,11 +60,12 @@ export interface ExplorerTreeAttachSurfaceEvent {
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TreeNodeComponent implements OnInit {
-    private readonly storageDrag = inject(StorageDragService);
     private readonly surfaceDrag = inject(SurfaceDragService);
-    private readonly agentDrag = inject(AgentDragService);
     private readonly permissionService = inject(PermissionsService);
     private readonly store = inject(AgentsPageStore);
+    private readonly toolDrag = inject(ToolDragService);
+    protected readonly toolsStore = inject(ExplorerToolsStore);
+    private readonly toolActions = inject(ExplorerToolActionsService);
 
     node = input.required<BranchTreeNode>();
     depth = input(0);
@@ -73,6 +86,7 @@ export class TreeNodeComponent implements OnInit {
     }
 
     readonly trackByKey = (_: number, n: BranchTreeNode) => nodeKey(n);
+    protected readonly toolIcons = ToolCardIcon;
 
     readonly isSelected = computed(() => {
         const n = this.node();
@@ -90,6 +104,7 @@ export class TreeNodeComponent implements OnInit {
         if (n.kind === 'agent-doc') {
             return sel.kind === 'agent-doc' && sel.id === n.agentId && sel.instructionIndex === n.instructionIndex;
         }
+        if (n.kind === 'tool') return this.nodeMatchesSelection(n, sel);
         if (n.kind === 'group') {
             const match = /^agent:(\d+):(instructions|surfaces)$/.exec(n.id);
             return match != null && sel.kind === 'agent' && sel.id === Number(match[1]) && sel.focus === match[2];
@@ -117,6 +132,17 @@ export class TreeNodeComponent implements OnInit {
     /** Force-open while a descendant is selected so it stays revealed in the tree. */
     readonly isExpanded = computed(() => this.expanded() || this.containsSelection());
 
+    /** A tool row's labels, for its tooltip ("Labels: …"); empty without labels. */
+    protected readonly toolLabelNames = computed<string>(() => {
+        const n = this.node();
+        if (n.kind !== 'tool') return '';
+        const rows = this.toolsStore.labels.rowsById();
+        const paths = (this.toolsStore.findTool(n.toolKind, n.toolId)?.labelIds ?? [])
+            .map((id) => rows.get(id)?.path)
+            .filter((path) => path !== undefined);
+        return paths.length ? `Labels: ${paths.join(', ')}` : '';
+    });
+
     private nodeMatchesSelection(node: BranchTreeNode, sel: ExplorerSelection): boolean {
         switch (node.kind) {
             case 'agent':
@@ -135,6 +161,8 @@ export class TreeNodeComponent implements OnInit {
                     sel.id === node.surfaceId &&
                     (sel.ownerAgentId ?? null) === (node.ownerAgentId ?? null)
                 );
+            case 'tool':
+                return sel.kind === 'tool' && sel.toolKind === node.toolKind && sel.id === node.toolId;
         }
     }
 
@@ -147,6 +175,8 @@ export class TreeNodeComponent implements OnInit {
 
     private readonly hoverMenuItems = computed(() => {
         const node = this.node();
+        if (node.kind === 'tool') return this.toolsStore.readOnly() ? [] : this.toolMenuItems(node);
+
         const surfaces = this.store.surfaces();
         return treeNodeMenuItems(node).filter((item) =>
             isTreeNodeMenuItemAllowed(node, item, surfaces, this.permissionService)
@@ -171,12 +201,37 @@ export class TreeNodeComponent implements OnInit {
         if (n.kind === 'agent') this.store.toggleAgentSelection(n.agentId);
     }
 
-    onRowClick(): void {
+    /**
+     * A folder with no view of its own opens or closes. A row with a view
+     * (an agent, its Instructions or Surfaces, a surface, a tool) opens that view and expands its children; only the
+     * chevron collapses it.
+     */
+    onRowClick(event?: MouseEvent): void {
         if (this.showExportCheckbox()) {
             this.onExportCheckboxChange();
             return;
         }
-        this.selectNode.emit(this.node());
+        const n = this.node();
+        // Agents and shared surfaces multi-select like tools: Ctrl/Cmd + click toggles, Shift + click selects a range,
+        // neither opens a view; a plain click clears the selection.
+        const row = this.multiSelectionRow(n);
+        if (row && event) {
+            if (event.ctrlKey || event.metaKey) {
+                row.selection.toggle(row.key);
+                return;
+            }
+            if (event.shiftKey) {
+                row.selection.selectRangeTo(row.key);
+                return;
+            }
+            row.selection.clear(row.key);
+        }
+        if (n.kind === 'group' && !hasOwnView(n)) {
+            this.toggle();
+            return;
+        }
+        if (this.hasChildren()) this.expanded.set(true);
+        this.selectNode.emit(n);
     }
 
     /** Right/Left arrows on the focused name expand/collapse the row; Enter/Space click the name, which selects the row. */
@@ -190,16 +245,9 @@ export class TreeNodeComponent implements OnInit {
         }
     }
 
-    /** While a storage item or shared surface is dragged over a row: reveal children and show the node in the preview. */
+    /** While a shared surface is dragged over a row: reveal children and show the node in the preview. */
     onRowDragHover(): void {
         const n = this.node();
-        if (this.storageDrag.isDragging()) {
-            if ((n.kind === 'agent' || n.kind === 'group') && !this.expanded()) {
-                this.expanded.set(true);
-            }
-            this.selectNode.emit(n);
-            return;
-        }
         if (!this.surfaceDrag.isDragging()) return;
         if (n.kind !== 'agent' && n.kind !== 'group') return;
         if (!this.expanded()) this.expanded.set(true);
@@ -229,28 +277,6 @@ export class TreeNodeComponent implements OnInit {
 
     onSurfaceDragEnd(): void {
         this.surfaceDrag.end();
-    }
-
-    // ---- agent drag & drop (onto a group block, see ExplorerGroupBlockComponent) ----
-    readonly isDraggableAgent = computed(
-        () =>
-            this.node().kind === 'agent' &&
-            !this.store.agentExportMode() &&
-            this.permissionService.can(ResourceCode.Agents, ActionCode.Update)
-    );
-
-    onAgentDragStart(event: DragEvent): void {
-        const n = this.node();
-        if (n.kind !== 'agent') return;
-        if (event.dataTransfer) {
-            event.dataTransfer.effectAllowed = 'move';
-            event.dataTransfer.setData('text/plain', n.label);
-        }
-        this.agentDrag.start({ id: n.agentId, name: n.label });
-    }
-
-    onAgentDragEnd(): void {
-        this.agentDrag.end();
     }
 
     private dropAgentId(): number | null {
@@ -287,6 +313,81 @@ export class TreeNodeComponent implements OnInit {
         event.stopPropagation();
         this.surfaceDrag.end();
         this.attachSurface.emit({ agentId, surfaceId: dragged.id });
+    }
+
+    /** Takes part in a section's multi-selection: a click on it is not a click "elsewhere" (see the page). */
+    protected readonly isMultiSelectable = computed(() => {
+        const n = this.node();
+        return n.kind === 'tool' || this.multiSelectionRow(n) !== null;
+    });
+
+    /** In its section's multi-selection (Ctrl/Cmd + click, Shift + click), wherever the item is shown. */
+    protected readonly isMultiSelected = computed(() => {
+        const n = this.node();
+        if (n.kind === 'tool') return this.toolsStore.isMultiSelected(n.toolKind, n.toolId);
+        const row = this.multiSelectionRow(n);
+        return row !== null && row.selection.keys().has(row.key);
+    });
+
+    /**
+     * Ctrl/Cmd + click toggles the tool in the multi-selection and Shift + click selects the range from the last
+     * clicked tool, like the storage tree; neither opens a view. A plain click clears the selection and opens the tool.
+     */
+    onToolRowClick(event: MouseEvent): void {
+        const n = this.node();
+        if (n.kind !== 'tool') return;
+        if (event.ctrlKey || event.metaKey) {
+            this.toolsStore.toggleMultiSelected(n.toolKind, n.toolId);
+            return;
+        }
+        if (event.shiftKey) {
+            this.toolsStore.selectRangeTo(n.toolKind, n.toolId);
+            return;
+        }
+        this.toolsStore.clearMultiSelection(n.toolKind, n.toolId);
+        this.onRowClick();
+    }
+
+    // ---- tool drag: a tool row (or the multi-selection) onto a surface card ----
+    onToolDragStart(event: DragEvent): void {
+        const n = this.node();
+        if (n.kind !== 'tool') return;
+        const tools = this.toolsStore.dragSetFor(n.toolKind, n.toolId);
+        if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'copy';
+            event.dataTransfer.setData('text/plain', tools.map((tool) => tool.name).join(', '));
+        }
+        const grabbed = {
+            kind: n.toolKind,
+            id: n.toolId,
+            name: n.label,
+            description: n.description,
+            builtIn: n.builtIn,
+        };
+        this.toolDrag.start(grabbed, tools.length ? tools : [grabbed]);
+    }
+
+    onToolDragEnd(): void {
+        this.toolDrag.end();
+    }
+
+    /** The section multi-selection an agent or shared-surface row belongs to, and its key there. */
+    private multiSelectionRow(n: BranchTreeNode): { selection: ExplorerMultiSelection; key: string } | null {
+        if (n.kind === 'agent') return { selection: this.store.agentMultiSelection, key: `agent:${n.agentId}` };
+        if (n.kind === 'surface' && n.ownerAgentId == null) {
+            return { selection: this.store.surfaceMultiSelection, key: `surface:${n.surfaceId}` };
+        }
+        return null;
+    }
+
+    private toolMenuItems(n: BranchToolNode): ExplorerMenuItem[] {
+        const tool = this.toolsStore.findTool(n.toolKind, n.toolId);
+        if (!tool) return [];
+        const dto = tool.pythonTool ?? tool.mcpTool;
+        const copyBlocked = dto ? this.toolActions.copyBlockedReason(n.toolKind, dto) !== null : false;
+        return toolRowMenuItems({ builtIn: tool.builtIn, copyBlocked }).filter((item) =>
+            this.permissionService.can(item.resource, item.action)
+        );
     }
 
     onChildAttachSurface(event: ExplorerTreeAttachSurfaceEvent): void {

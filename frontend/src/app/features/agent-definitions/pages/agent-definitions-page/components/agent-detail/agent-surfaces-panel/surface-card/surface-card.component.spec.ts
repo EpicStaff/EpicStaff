@@ -10,11 +10,11 @@ import { EMPTY, of } from 'rxjs';
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../../../services/notifications';
 import { StorageApiService } from '../../../../../../../files/services/storage-api.service';
-import { StorageDragService } from '../../../../../../../files/services/storage-drag.service';
 import { CollectionsStorageService } from '../../../../../../../knowledge-sources/services/collections-storage.service';
 import { PartialUpdateSurfaceRequest, Surface, SurfacePythonTool } from '../../../../../../models/surface.model';
 import { SurfaceToolOption } from '../../../../../../models/surface-card.model';
 import { SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
+import { ToolDragService } from '../../../../../../services/tool-drag.service';
 import { SurfaceCardComponent } from './surface-card.component';
 import { SurfaceKnowledgeAdvancedComponent } from './surface-knowledge-advanced/surface-knowledge-advanced.component';
 
@@ -24,7 +24,7 @@ const SURFACE: Surface = {
     name: 'Research',
     instructions: '',
     owner_agent: null,
-    group: null,
+    labels: [],
     python_tools: [{ python_tool: 1, mode: 'deny' }],
     mcp_tools: [
         { mcp_tool: 2, mode: 'deny' },
@@ -76,7 +76,6 @@ function render(template = '', toast: Partial<ToastService> = {}): ComponentFixt
         providers: [
             { provide: SurfaceCatalogsStore, useValue: CATALOGS },
             { provide: StorageApiService, useValue: {} },
-            { provide: StorageDragService, useValue: { isDragging: signal(false) } },
             { provide: ToastService, useValue: toast },
             { provide: CollectionsStorageService, useValue: {} },
             { provide: Dialog, useValue: {} },
@@ -184,7 +183,7 @@ const DETAILS_SURFACE: Surface = {
     name: 'Surface_1',
     instructions: '',
     owner_agent: null,
-    group: null,
+    labels: [],
     python_tools: [],
     mcp_tools: [],
     storage_items: [],
@@ -201,6 +200,7 @@ interface RenderMenuOptions {
     isShared?: boolean;
     showMeta?: boolean;
     readOnly?: boolean;
+    catalogs?: Partial<SurfaceCatalogsStore>;
 }
 
 function renderMenu(options: RenderMenuOptions): {
@@ -222,9 +222,9 @@ function renderMenu(options: RenderMenuOptions): {
                     collections: signal([]),
                     storageTree: signal([]),
                     storageFileMeta: signal(new Map()),
+                    ...options.catalogs,
                 },
             },
-            { provide: StorageDragService, useValue: { isDragging: signal(false) } },
             { provide: StorageApiService, useValue: {} },
             { provide: CollectionsStorageService, useValue: {} },
             { provide: ToastService, useValue: {} },
@@ -406,5 +406,44 @@ describe('SurfaceCardComponent tool connections', () => {
         expect(card.buildCreateRequest('copy').python_tools).toEqual([
             { id: 7, python_tool: 4, mode: 'deny', name: '', description: '', settings: {} },
         ]);
+    });
+});
+
+// A shared surface shown under an agent is read-only, yet takes dropped tools from a user who may update surfaces
+// (`acceptDrops`).
+describe('SurfaceCardComponent tool dropped from the explorer', () => {
+    const DROPPED_TOOL: SurfaceToolOption = { ...DATABASE_TOOL, id: 8, name: 'Web Fetch', settingVariables: [] };
+
+    it.each([
+        { card: 'an editable card', readOnly: false, acceptDrops: false, added: true },
+        { card: 'a read-only card that accepts drops', readOnly: true, acceptDrops: true, added: true },
+        { card: 'a read-only card', readOnly: true, acceptDrops: false, added: false },
+    ])('on $card: added $added', ({ readOnly, acceptDrops, added }) => {
+        const { fixture, host } = renderMenu({
+            canWrite: true,
+            readOnly,
+            catalogs: {
+                pythonTools: signal([DROPPED_TOOL]),
+                loadPythonTools: () => of([DROPPED_TOOL]),
+                loadMcpTools: () => of([]),
+            },
+        });
+        fixture.componentRef.setInput('acceptDrops', acceptDrops);
+        fixture.detectChanges();
+        const sent: PartialUpdateSurfaceRequest[] = [];
+        fixture.componentInstance.surfaceChange.subscribe((change) => sent.push(change));
+        TestBed.inject(ToolDragService).start({
+            kind: 'custom',
+            id: 8,
+            name: 'Web Fetch',
+            description: '',
+            builtIn: true,
+        });
+
+        host.querySelector('.surface-card')!.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+
+        expect(
+            sent.flatMap((change) => change.python_tools ?? []).map((tool) => [tool.python_tool, tool.mode])
+        ).toEqual(added ? [[8, 'allow']] : []);
     });
 });

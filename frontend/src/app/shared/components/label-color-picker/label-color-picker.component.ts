@@ -27,6 +27,8 @@ import { getLabelColorOption, LABEL_COLOR_OPTIONS, LabelColor, LabelColorOption 
 })
 export class LabelColorPickerComponent implements OnChanges {
     @Input() selectedColor: LabelColor = LabelColor.Default;
+    /** Only the colour circle as the trigger (no box or chevron); it opens the same palette. */
+    @Input() compact = false;
     colorChange = output<LabelColor>();
 
     private readonly triggerButton = viewChild.required<ElementRef<HTMLButtonElement>>('triggerButton');

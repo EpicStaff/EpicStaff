@@ -130,12 +130,27 @@
     }
 
     // 2.25rem clears the single 28px .row__hover-btn plus its 0.5rem right offset.
-    &--surface:is(:hover, :focus-within) &__label,
     &--agent:is(:hover, :focus-within) &__label {
         padding-right: 2.25rem;
     }
 
-    &--surface:is(:hover, :focus-within) &__shared {
+    // Surface and tool rows: the name takes the free width and truncates, the badge ("Shared", "Built-in") sits in
+    // one right-aligned column. On hover the badge slides left just enough for the ⋮, and stays visible.
+    &--surface &__label,
+    &--tool &__label {
+        flex: 1 1 auto;
+    }
+
+    &__shared {
+        transition: margin-right 0.12s ease;
+
+        @media (prefers-reduced-motion: reduce) {
+            transition: none;
+        }
+    }
+
+    // 2.25rem clears the 28px ⋮ plus its 0.5rem right offset.
+    &:has(> .row__hover-actions):is(:hover, :focus-within) &__shared {
         margin-right: 2.25rem;
     }
 
@@ -144,6 +159,14 @@
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
         color: color-mix(in srgb, var(--color-text-primary) 16%, transparent);
+    }
+
+    &__count {
+        flex-shrink: 0;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-text-secondary);
     }
 
     &__empty {

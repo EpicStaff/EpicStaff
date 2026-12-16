@@ -1,0 +1,126 @@
+@use './label-popover';
+
+:host {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    padding: 0 20px 8px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-text-secondary) transparent;
+}
+
+.list__row {
+    @include label-popover.row;
+    position: relative;
+
+    &:is(:hover, :focus-within) .list__actions {
+        opacity: 1;
+    }
+}
+
+.list__main {
+    @include label-popover.row-main;
+}
+
+.list__name {
+    @include label-popover.row-name;
+}
+
+.list__chevron {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 24px;
+    margin-left: -6px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    color: var(--color-text-primary);
+    cursor: pointer;
+
+    app-svg-icon {
+        transition: transform 0.15s ease;
+    }
+
+    &--open app-svg-icon {
+        transform: rotate(90deg);
+    }
+}
+
+.list__actions {
+    display: inline-flex;
+    gap: 8px;
+    // Transparent, not hidden: the buttons stay in the tab order and show as they take the focus.
+    opacity: 0;
+}
+
+.list__edit {
+    @include label-popover.outline-button(28px);
+}
+
+.list__add-child {
+    @include label-popover.filled-button(28px);
+}
+
+.list__editor {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+
+    app-label-color-picker ::ng-deep .color-trigger-btn {
+        height: 40px;
+        border-color: var(--accent-color);
+    }
+}
+
+.list__editor-name {
+    @include label-popover.text-input;
+}
+
+.list__editor-delete,
+.list__editor-cancel {
+    @include label-popover.outline-button;
+}
+
+.list__editor-confirm {
+    @include label-popover.filled-button;
+}
+
+.list__empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 0 20px;
+    text-align: center;
+}
+
+.list__empty-icon {
+    color: var(--color-text-secondary);
+}
+
+.list__empty-title {
+    color: var(--color-text-primary);
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
+}
+
+.list__empty-hint {
+    color: var(--color-text-secondary);
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
+}

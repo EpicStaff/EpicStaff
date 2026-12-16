@@ -1,6 +1,6 @@
 import { ActionCode, ResourceCode } from '@shared/models';
 
-import { BranchTreeNode, GroupedSectionId } from '../../../../../models/tree-node.model';
+import { BranchTreeNode } from '../../../../../models/tree-node.model';
 
 export interface ExplorerMenuItem {
     id: string;
@@ -18,18 +18,11 @@ export interface ExplorerMenuPosition {
     y: number;
 }
 
-/** The header of a group block. */
-export interface GroupHeaderMenuSubject {
-    kind: 'group-header';
-    section: GroupedSectionId;
-    groupId: number;
-}
-
-/** The Agents section header's ⋮. */
+/** A section header's ⋮ (Agents, Shared Surfaces, Tools), or the Tools section header's "+". */
 export interface SectionHeaderMenuSubject {
     kind: 'section-header';
-    section: 'agents';
+    section: 'agents' | 'surfaces' | 'tools';
 }
 
 /** What an explorer menu was opened on. */
-export type ExplorerMenuSubject = BranchTreeNode | GroupHeaderMenuSubject | SectionHeaderMenuSubject;
+export type ExplorerMenuSubject = BranchTreeNode | SectionHeaderMenuSubject;

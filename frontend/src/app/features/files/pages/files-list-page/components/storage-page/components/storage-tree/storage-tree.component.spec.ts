@@ -334,3 +334,35 @@ describe('StorageTreeComponent "Add to flow" permission', () => {
         expect(menuLabels(fixture).includes('Add to flow')).toBe(offered);
     });
 });
+
+describe('StorageTreeComponent sidebar toggle', () => {
+    it.each([
+        [true, 'Hide sidebar', 'true'],
+        [false, 'Show sidebar', 'false'],
+    ])(
+        'with the sidebar open: %s, its header toggle is "%s" (aria-expanded %s) and asks to toggle it',
+        (sidebarOpen, name, expanded) => {
+            TestBed.configureTestingModule({
+                imports: [StorageTreeComponent],
+                providers: [{ provide: PermissionsService, useValue: { can: () => true, canAny: () => true } }],
+            });
+            const fixture = TestBed.createComponent(StorageTreeComponent);
+            fixture.componentRef.setInput('items', []);
+            fixture.componentRef.setInput('sidebarOpen', sidebarOpen);
+            fixture.detectChanges();
+            let closed = 0;
+            fixture.componentInstance.closeSidebar.subscribe(() => closed++);
+
+            const toggle = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+                '.storage-tree__header app-sidebar-toggle-button button'
+            )!;
+            toggle.click();
+
+            expect([toggle.getAttribute('aria-label'), toggle.getAttribute('aria-expanded'), closed]).toEqual([
+                name,
+                expanded,
+                1,
+            ]);
+        }
+    );
+});

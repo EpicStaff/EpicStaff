@@ -1,4 +1,8 @@
-﻿<div class="agent-definitions-page">
+﻿<!-- A click away from the explorer's rows, or Escape, clears its multi-selections. -->
+<div
+    class="agent-definitions-page"
+    appExplorerSelectionClearing="document"
+>
     <header class="header">
         <div
             class="header-titles"
@@ -11,47 +15,22 @@
                 </span>
             </h1>
         </div>
-
-        <div class="header-actions">
-            <app-button
-                *appHasPermission="[ResourceCode.Agents, ActionCode.Create]"
-                type="primary"
-                leftIcon="plus-fit"
-                iconSize="10px"
-                data-test="agents-create-button"
-                [attr.data-tour]="tourAnchors.addAgent"
-                (click)="onAddAgent()"
-            >
-                Create agent
-            </app-button>
-        </div>
     </header>
 
     <section class="body">
-        @if (store.showSidebar()) {
+        <!-- Slid shut, not destroyed, while the sidebar is closed: reopening keeps its scroll, folders and loaded data. -->
+        <app-sidebar-slide [open]="store.showSidebar()">
             <app-explorer
                 (selectNode)="onSelectNode($event)"
-                (selectStorageItem)="onSelectStorageItem($event)"
                 (addInSection)="onAddInSection($event)"
                 (treeMenuAction)="onExplorerTreeMenu($event)"
                 (attachSharedSurface)="onExplorerAttachSharedSurface($event)"
                 (close)="store.toggleSidebar()"
             />
-        }
+        </app-sidebar-slide>
 
         <div class="body__detail">
-            @if (store.isStorageSelected()) {
-                <app-storage-preview
-                    *appHasPermission="[ResourceCode.Files, ActionCode.Read]"
-                    [item]="storageFacade.selectedFile()"
-                    [selectedItems]="storageFacade.selectedItems()"
-                    [showSidebar]="store.showSidebar()"
-                    [readOnly]="filesReadOnly()"
-                    (toggleSidebar)="store.toggleSidebar()"
-                    (contextAction)="onPreviewContextAction($event)"
-                    (breadcrumbClick)="onPreviewBreadcrumb($event)"
-                />
-            } @else if (store.selectedAgentDoc(); as doc) {
+            @if (store.selectedAgentDoc(); as doc) {
                 <app-agent-doc-preview
                     [crumbs]="docCrumbs()"
                     [agent]="doc.agent"
@@ -62,7 +41,6 @@
                     (save)="store.updateInstructionContent(doc.agent.id, doc.instructionIndex, $event)"
                     (openAgent)="onOpenAgent($event)"
                     (openAgentInstructions)="onOpenAgent($event, 'instructions')"
-                    (groupChange)="store.moveSelectionToGroup($event)"
                 />
             } @else if (store.selectedSurfaceView()) {
                 <app-detail-header
@@ -70,7 +48,6 @@
                     [crumbs]="surfaceCrumbs()"
                     (toggleSidebar)="store.toggleSidebar()"
                     (navAgent)="onOpenAgent($event)"
-                    (groupChange)="store.moveSelectionToGroup($event)"
                     (navAgentSurfaces)="onOpenAgent($event, 'surfaces')"
                 >
                     <button
@@ -103,7 +80,9 @@
                             <app-surface-detail
                                 [surface]="view.surface"
                                 [readOnly]="view.readOnly"
+                                [acceptDrops]="view.readOnly && canUpdateSurfaces()"
                                 [isShared]="store.isSurfaceShared(view.surface.id)"
+                                [showLabels]="selectedSurfaceLabelKey() !== null"
                                 [showMeta]="!view.ownerAgent && store.isSurfaceShared(view.surface.id)"
                                 [currentPlace]="view.place"
                                 [surfacePlaces]="view.places"
@@ -122,17 +101,39 @@
                                 "
                                 (duplicate)="store.duplicateSurface(view.surface.id)"
                                 (deleteSurface)="onDeleteSurface(view.surface.id)"
-                            />
+                            >
+                                <app-labels-field
+                                    [scope]="store.surfaceLabels"
+                                    [itemKey]="selectedSurfaceLabelKey()"
+                                    [editable]="canUpdateSurfaces()"
+                                />
+                            </app-surface-detail>
                         </div>
                     }
                 </div>
+            } @else if (tools.toolEditor(); as editor) {
+                <!-- Keyed: another tool or a new draft builds a fresh editor; the editor's own saves keep it. -->
+                @for (key of toolEditorKeys(); track key) {
+                    @if (editor.kind === 'mcp') {
+                        <app-mcp-tool-pane
+                            [crumbs]="toolCrumbs()"
+                            [showSidebar]="store.showSidebar()"
+                            (toggleSidebar)="store.toggleSidebar()"
+                        />
+                    } @else {
+                        <app-custom-tool-pane
+                            [crumbs]="toolCrumbs()"
+                            [showSidebar]="store.showSidebar()"
+                            (toggleSidebar)="store.toggleSidebar()"
+                        />
+                    }
+                }
             } @else {
                 <app-detail-header
                     [showSidebar]="store.showSidebar()"
                     [crumbs]="agentCrumbs()"
                     (toggleSidebar)="store.toggleSidebar()"
                     (navAgent)="onOpenAgent($event)"
-                    (groupChange)="store.moveSelectionToGroup($event)"
                 >
                     @if ((store.selectedAgent() || store.selectedSurface()) && canOpenHeaderMenu()) {
                         <button
@@ -224,7 +225,6 @@
                             [surfaceCreateErrorTick]="store.surfaceCreateErrorTick()"
                             [instructionListError]="store.selectedAgentInstructionListError()"
                             [sharedSurfaceIds]="store.sharedSurfaceIdSet()"
-                            [groups]="store.groups()"
                             [readOnly]="!store.isDraftingAgent() && agentsReadOnly()"
                             (save)="onSaveAgent($event)"
                             (delete)="onDeleteAgent($event)"
@@ -245,15 +245,28 @@
                             (renameSurface)="store.updateSurface($event.id, { name: $event.name })"
                             (surfaceChange)="store.updateSurface($event.id, $event.patch)"
                             (viewSummary)="onViewSummary($event)"
-                        />
+                        >
+                            <app-labels-field
+                                [scope]="store.agentLabels"
+                                [itemKey]="selectedAgentLabelKey()"
+                                [pendingLabelIds]="store.draftLabelIds()"
+                                [editable]="canUpdateAgents()"
+                            />
+                        </app-agent-detail>
                     } @else if (store.isDraftingSurface()) {
                         <div class="surface-pane">
                             <app-surface-detail
                                 [surface]="null"
                                 [isCreating]="true"
                                 [showMeta]="true"
+                                [showLabels]="true"
                                 (create)="onCreateSurface($event)"
-                            />
+                            >
+                                <app-labels-field
+                                    [scope]="store.surfaceLabels"
+                                    [pendingLabelIds]="store.draftLabelIds()"
+                                />
+                            </app-surface-detail>
                         </div>
                     } @else {
                         <app-empty-detail />

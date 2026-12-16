@@ -12,48 +12,59 @@ import { ConfigService } from '../../../services/config';
 import { ToastService } from '../../../services/notifications';
 import { storedZip } from '../../../shared/utils/read-export-envelope.testing';
 import { AgentDefinition, CreateAgentDefinitionRequest } from '../models/agent-definition.model';
-import { Surface } from '../models/surface.model';
+import { ExplorerSectionId } from '../models/explorer.model';
+import { CreateSurfaceRequest, Surface } from '../models/surface.model';
 import { SurfaceUsage } from '../models/surface-usage.model';
-import { BranchTreeNode, ExplorerGroupBlock } from '../models/tree-node.model';
+import { BranchTreeNode } from '../models/tree-node.model';
 import { AgentDefinitionsApiService } from './agent-definitions-api.service';
-import { AgentGroupsApiService } from './agent-groups-api.service';
+import { AgentLabelsApiService, SurfaceLabelsApiService } from './agent-labels-api.service';
 import { AgentsPageStore } from './agents-page-store.service';
+import { UNLABELED_FILTER_VALUE } from './label-scope';
 import { SurfaceCatalogsStore } from './surface-catalogs-store.service';
 import { SurfacesApiService } from './surfaces-api.service';
 
 const SALES = 1;
-const SUPPORT = 2;
-const LEGAL = 3;
+const ENTERPRISE = 2;
+const SUPPORT = 3;
+const PLAYBOOKS = 20;
 
-function group(id: number, name: string): LabelDto {
-    return { id, name, parent: null, full_path: name, created_at: '', metadata: { color: LabelColor.Blue } };
+function labelDto(id: number, name: string, parent: number | null = null): LabelDto {
+    return { id, name, parent, full_path: name, created_at: '', metadata: { color: LabelColor.Blue } };
 }
 
-function agent(id: number, name: string, groupId: number | null, ownedSurfaceIds: number[] = []): AgentDefinition {
+function agent(id: number, name: string, labelIds: number[] = [], ownedSurfaceIds: number[] = []): AgentDefinition {
     return {
         id,
         name,
-        group: groupId,
+        labels: labelIds,
         instruction_list: [],
         default_surfaces: ownedSurfaceIds.map((surface) => ({ surface, place: 'all' as const })),
     } as Partial<AgentDefinition> as AgentDefinition;
 }
 
-function surface(id: number, name: string, groupId: number | null, ownerAgentId: number | null = null): Surface {
-    return { id, name, group: groupId, owner_agent: ownerAgentId } as Partial<Surface> as Surface;
+function surface(id: number, name: string, labelIds: number[] = [], ownerAgentId: number | null = null): Surface {
+    return { id, name, labels: labelIds, owner_agent: ownerAgentId } as Partial<Surface> as Surface;
 }
 
 const NO_USAGE: SurfaceUsage = { agents: [], flows: [], hiddenAgentCount: 0, hiddenFlowCount: 0 };
 
+/** The bodies the store sent to create agents and surfaces. */
+interface SentBodies {
+    agents: CreateAgentDefinitionRequest[];
+    surfaces: Array<Partial<Surface>>;
+}
+
 /**
  * The real store over fake HTTP edges, loaded with the given rows. Like the API, PATCH and POST answer
- * with the saved row, and a group DELETE succeeds.
+ * with the saved row.
  */
 function loadStore(rows: {
     agents: AgentDefinition[];
     surfaces?: Surface[];
-    groups?: LabelDto[];
+    agentLabels?: LabelDto[];
+    surfaceLabels?: LabelDto[];
     getUsage?: (id: number) => Observable<SurfaceUsage>;
+    sent?: SentBodies;
 }): AgentsPageStore {
     const surfaces = rows.surfaces ?? [];
     TestBed.configureTestingModule({
@@ -65,7 +76,10 @@ function loadStore(rows: {
                     getAgentDefinitions: () => of(rows.agents),
                     partialUpdate: (id: number, body: Partial<AgentDefinition>) =>
                         of({ ...rows.agents.find((row) => row.id === id)!, ...body }),
-                    create: (body: CreateAgentDefinitionRequest) => of(agent(99, body.name, body.group ?? null)),
+                    create: (body: CreateAgentDefinitionRequest) => {
+                        rows.sent?.agents.push(body);
+                        return of(agent(99, body.name, body.labels ?? []));
+                    },
                 },
             },
             {
@@ -75,12 +89,14 @@ function loadStore(rows: {
                     getUsage: rows.getUsage ?? (() => of(NO_USAGE)),
                     partialUpdate: (id: number, body: Partial<Surface>) =>
                         of({ ...surfaces.find((row) => row.id === id)!, ...body }),
+                    create: (body: Partial<Surface>) => {
+                        rows.sent?.surfaces.push(body);
+                        return of({ ...surface(98, body.name ?? ''), ...body });
+                    },
                 },
             },
-            {
-                provide: AgentGroupsApiService,
-                useValue: { getLabels: () => of(rows.groups ?? []), deleteLabel: () => of(undefined) },
-            },
+            { provide: AgentLabelsApiService, useValue: { getLabels: () => of(rows.agentLabels ?? []) } },
+            { provide: SurfaceLabelsApiService, useValue: { getLabels: () => of(rows.surfaceLabels ?? []) } },
             { provide: PermissionsService, useValue: { can: () => true } },
             { provide: ProfileService, useValue: { currentUserSignal: signal({ id: 7 }) } },
             { provide: ToastService, useValue: { success: () => undefined, error: () => undefined } },
@@ -94,177 +110,79 @@ function loadStore(rows: {
 
 const labels = (nodes: BranchTreeNode[]): string[] => nodes.map((node) => node.label);
 
-/** Each block as `<group>: <row>, <row>` — enough to see order and membership at a glance. */
-const outline = (blocks: ExplorerGroupBlock[] | null): string[] | null =>
-    blocks?.map((block) => `${block.label}: ${labels(block.nodes).join(', ')}`) ?? null;
-
-describe('AgentsPageStore group blocks', () => {
-    beforeEach(() => localStorage.clear());
-    afterEach(() => localStorage.clear());
-
-    it('keeps the flat tree, with no blocks, while the org has no groups', () => {
-        const store = loadStore({
-            agents: [agent(1, 'Zed', null), agent(2, 'Alpha', null)],
-            surfaces: [surface(10, 'Web search', null)],
-        });
-
-        expect(store.agentGroupBlocks()).toBeNull();
-        expect(store.surfaceGroupBlocks()).toBeNull();
-        expect(labels(store.agentsTree())).toEqual(['Zed', 'Alpha']);
-        expect(labels(store.surfacesTree())).toEqual(['Web search']);
-    });
-
-    it('buckets agents and shared surfaces by group, Ungrouped last, owned surfaces under their agent only', () => {
-        const store = loadStore({
-            agents: [
-                agent(1, 'Lead qualifier', SALES, [12]),
-                agent(2, 'Draft bot', null),
-                agent(3, 'Tier-1 bot', SUPPORT),
-                agent(4, 'Orphan', 99),
-            ],
-            surfaces: [surface(10, 'CRM access', SALES), surface(12, 'Qualify in chat', SALES, 1)],
-            groups: [group(SUPPORT, 'Support'), group(SALES, 'Sales'), group(LEGAL, 'Legal')],
-        });
-
-        expect(outline(store.agentGroupBlocks())).toEqual([
-            'Legal: ',
-            'Sales: Lead qualifier',
-            'Support: Tier-1 bot',
-            'Ungrouped: Draft bot, Orphan',
-        ]);
-        expect(outline(store.surfaceGroupBlocks())).toEqual(['Sales: CRM access', 'Ungrouped: ']);
-        const [leadQualifier] = store.agentGroupBlocks()![1].nodes;
-        const ownSurfaces =
-            leadQualifier.kind === 'agent'
-                ? leadQualifier.children.find((child) => child.label === 'Surfaces')
-                : undefined;
-        expect(ownSurfaces?.kind === 'group' ? labels(ownSurfaces.children) : []).toEqual(['Qualify in chat']);
-    });
-
-    it.each<[string, string, string[]]>([
-        ['a group name shows the whole group', 'sup', ['Support: Tier-1 bot, Refund checker']],
-        ['an agent name shows the agent under its group', 'refund', ['Support: Refund checker']],
-        ['an ungrouped agent stays under Ungrouped', 'draft', ['Ungrouped: Draft bot']],
-        ['nothing leaves no blocks', 'nomatch', []],
-    ])('searching for %s', (_description, query, expected) => {
-        const store = loadStore({
-            agents: [
-                agent(1, 'Lead qualifier', SALES),
-                agent(2, 'Tier-1 bot', SUPPORT),
-                agent(3, 'Refund checker', SUPPORT),
-                agent(4, 'Draft bot', null),
-            ],
-            groups: [group(SALES, 'Sales'), group(SUPPORT, 'Support')],
-        });
-
-        store.setSearch(query);
-
-        expect(outline(store.agentGroupBlocks())).toEqual(expected);
-    });
-});
-
-/** Each agent and surface as `<name>: <group id>`. */
-const membership = (store: AgentsPageStore): string[] => [
-    ...store.agents().map((row) => `${row.name}: ${row.group}`),
-    ...store.surfaces().map((row) => `${row.name}: ${row.group}`),
-];
-
-describe('AgentsPageStore moveSelectionToGroup (the breadcrumb group crumb)', () => {
-    afterEach(() => vi.useRealTimers());
-
-    it.each<[string, (store: AgentsPageStore) => void, string[]]>([
-        [
-            'an agent moves the agent',
-            (store) => store.selectAgent(1),
-            ['Lead qualifier: 2', 'CRM access: null', 'Qualify in chat: null'],
-        ],
-        [
-            "an agent's instruction moves the agent",
-            (store) => store.selectAgentDoc(1, 0),
-            ['Lead qualifier: 2', 'CRM access: null', 'Qualify in chat: null'],
-        ],
-        [
-            'an owned surface moves its agent',
-            (store) => store.selectSurface(12, 1),
-            ['Lead qualifier: 2', 'CRM access: null', 'Qualify in chat: null'],
-        ],
-        [
-            'a shared surface opened under an agent moves that agent',
-            (store) => store.selectSurface(10, 1),
-            ['Lead qualifier: 2', 'CRM access: null', 'Qualify in chat: null'],
-        ],
-        [
-            'a shared surface moves the surface',
-            (store) => store.selectSurface(10),
-            ['Lead qualifier: null', 'CRM access: 2', 'Qualify in chat: null'],
-        ],
-    ])('with %s open', (_description, open, expected) => {
-        vi.useFakeTimers();
-        const leadQualifier = agent(1, 'Lead qualifier', null, [12]);
-        leadQualifier.instruction_list = [{ name: 'Qualify', content: 'Qualify leads' }];
-        const store = loadStore({
-            agents: [leadQualifier],
-            surfaces: [surface(10, 'CRM access', null), surface(12, 'Qualify in chat', null, 1)],
-            groups: [group(SALES, 'Sales'), group(SUPPORT, 'Support')],
-        });
-        open(store);
-
-        store.moveSelectionToGroup(SUPPORT);
-        // Surface edits are sent debounced.
-        vi.advanceTimersByTime(1000);
-
-        expect(membership(store)).toEqual(expected);
-    });
-});
-
-describe('AgentsPageStore deleteGroup', () => {
-    beforeEach(() => localStorage.clear());
-    afterEach(() => localStorage.clear());
-
-    function storeWithSalesAndSupport(): AgentsPageStore {
+describe('AgentsPageStore label filter', () => {
+    function storeWithLabels(): AgentsPageStore {
         return loadStore({
-            agents: [agent(1, 'Lead qualifier', SALES), agent(2, 'Tier-1 bot', SUPPORT)],
-            surfaces: [surface(10, 'CRM access', SALES)],
-            groups: [group(SALES, 'Sales'), group(SUPPORT, 'Support')],
+            agents: [
+                agent(1, 'Lead qualifier', [ENTERPRISE], [12]),
+                agent(2, 'Tier-1 bot', [SUPPORT]),
+                agent(3, 'Draft bot'),
+            ],
+            surfaces: [
+                surface(10, 'CRM access', [PLAYBOOKS]),
+                surface(11, 'Web search'),
+                surface(12, 'Qualify in chat', [], 1),
+            ],
+            agentLabels: [
+                labelDto(SALES, 'Sales'),
+                labelDto(ENTERPRISE, 'Enterprise', SALES),
+                labelDto(SUPPORT, 'Support'),
+            ],
+            surfaceLabels: [labelDto(PLAYBOOKS, 'Playbooks')],
         });
     }
 
-    it('ungroups the members of the deleted group only', () => {
-        const store = storeWithSalesAndSupport();
+    it('narrows each section by its own label tree, together with the search', () => {
+        const store = storeWithLabels();
 
-        store.deleteGroup(SALES);
+        store.agentLabels.filter.set([String(SALES)]);
+        store.surfaceLabels.filter.set([String(PLAYBOOKS)]);
 
-        expect(membership(store)).toEqual(['Lead qualifier: null', 'Tier-1 bot: 2', 'CRM access: null']);
-        expect(outline(store.agentGroupBlocks())).toEqual(['Support: Tier-1 bot', 'Ungrouped: Lead qualifier']);
+        expect(labels(store.agentsTree())).toEqual(['Lead qualifier']);
+        expect(labels(store.surfacesTree())).toEqual(['CRM access']);
+
+        store.setSearch('tier');
+        expect(labels(store.agentsTree())).toEqual([]);
     });
 
-    it.each([
-        { draftGroup: SALES, savedGroup: null },
-        { draftGroup: SUPPORT, savedGroup: SUPPORT },
-    ])(
-        'a new agent drafted into group $draftGroup is saved into $savedGroup after Sales is deleted',
-        ({ draftGroup, savedGroup }) => {
-            const store = storeWithSalesAndSupport();
-            store.beginCreateAgent(draftGroup);
+    it('lists only shared surfaces in the Shared Surfaces section', () => {
+        const store = storeWithLabels();
 
-            store.deleteGroup(SALES);
-            store.saveNewAgent({ name: 'Closer' });
+        expect(labels(store.surfacesTree())).toEqual(['CRM access', 'Web search']);
+    });
 
-            expect(store.agents().find((row) => row.name === 'Closer')?.group).toBe(savedGroup);
-        }
-    );
+    it('creates a new agent and a new shared surface with the labels ticked in their filters', () => {
+        const sent: SentBodies = { agents: [], surfaces: [] };
+        const store = loadStore({
+            agents: [],
+            agentLabels: [labelDto(SALES, 'Sales'), labelDto(SUPPORT, 'Support')],
+            surfaceLabels: [labelDto(PLAYBOOKS, 'Playbooks')],
+            sent,
+        });
+        store.agentLabels.filter.set([String(SALES), UNLABELED_FILTER_VALUE]);
+        store.surfaceLabels.filter.set([String(PLAYBOOKS)]);
+
+        store.beginCreateAgent();
+        store.saveNewAgent({ name: 'Closer' }).subscribe();
+        store.beginCreateSurface();
+        store.saveNewSurface({ name: 'Pricing' } as CreateSurfaceRequest);
+
+        expect(sent.agents.map((body) => body.labels)).toEqual([[SALES]]);
+        expect(sent.surfaces.map((body) => body.labels)).toEqual([[PLAYBOOKS]]);
+    });
 });
 
 const AGENTS_URL = '/api/agent-definitions/';
 const SURFACES_URL = '/api/surfaces/';
-const GROUPS_URL = '/api/agent-labels/';
+const AGENT_LABELS_URL = '/api/agent-labels/';
+const SURFACE_LABELS_URL = '/api/surface-labels/';
 
 function agentOf(id: number, name: string): AgentDefinition {
     return {
         id,
         org: 1,
         name,
-        group: null,
+        labels: [],
         description: '',
         instructions: '',
         instruction_list: [],
@@ -314,7 +232,7 @@ const page = <T>(results: T[]) => ({ count: results.length, next: null, previous
 const isGet = (url: string) => (request: { method: string; url: string }) =>
     request.method === 'GET' && request.url === url;
 
-/** Opens the page: the store loads agents, surfaces and groups; the backend answers with these rows. */
+/** Opens the page: the store loads agents, surfaces and both label trees; the backend answers with these rows. */
 function loadPage(
     store: AgentsPageStore,
     backend: HttpTestingController,
@@ -324,7 +242,8 @@ function loadPage(
     store.load();
     backend.expectOne(isGet(AGENTS_URL)).flush(page(agents));
     backend.expectOne(isGet(SURFACES_URL)).flush(page(surfaces));
-    backend.expectOne(isGet(GROUPS_URL)).flush(page([]));
+    backend.expectOne(isGet(AGENT_LABELS_URL)).flush(page([]));
+    backend.expectOne(isGet(SURFACE_LABELS_URL)).flush(page([]));
 }
 
 describe('AgentsPageStore: whether the agent shown is the one the latest draft was saved as', () => {
@@ -400,12 +319,12 @@ describe('AgentsPageStore duplicateAgent', () => {
     afterEach(() => backend.verify());
 
     it('adds the copy the server made, selects it and reloads surfaces so a surface cloned for it shows', () => {
-        loadPage(store, backend, [agentOf(3, 'Invoice Reader')], [surface(20, 'Web search', null)]);
+        loadPage(store, backend, [agentOf(3, 'Invoice Reader')], [surface(20, 'Web search', [])]);
 
         store.duplicateAgent(3);
         backend.expectOne({ method: 'POST', url: COPY_URL }).flush(agentOf(8, 'Invoice Reader #2'));
-        const clone = surface(22, 'Reader inbox', null, 8);
-        backend.expectOne(isGet(SURFACES_URL)).flush(page([surface(20, 'Web search', null), clone]));
+        const clone = surface(22, 'Reader inbox', [], 8);
+        backend.expectOne(isGet(SURFACES_URL)).flush(page([surface(20, 'Web search', []), clone]));
 
         expect(store.agents().map((row) => row.name)).toEqual(['Invoice Reader', 'Invoice Reader #2']);
         expect(store.selectedAgent()?.id).toBe(8);
@@ -671,7 +590,8 @@ describe('AgentsPageStore agent export', () => {
 
         backend.expectOne(isGet(AGENTS_URL)).flush(page([agentOf(1, 'Alpha'), agentOf(3, 'Gamma')]));
         backend.expectOne(isGet(SURFACES_URL)).flush(page([]));
-        backend.expectOne(isGet(GROUPS_URL)).flush(page([]));
+        backend.expectOne(isGet(AGENT_LABELS_URL)).flush(page([]));
+        backend.expectOne(isGet(SURFACE_LABELS_URL)).flush(page([]));
 
         expect(store.agents().map((row) => row.name)).toEqual(['Alpha', 'Gamma']);
     });
@@ -735,11 +655,12 @@ describe('AgentsPageStore agent import', () => {
         };
     }
 
-    /** The store reloads the agents, surfaces and groups. */
+    /** The store reloads the agents, surfaces and both label trees. */
     function expectReload(): void {
         backend.expectOne(isGet(AGENTS_URL)).flush(page([]));
         backend.expectOne(isGet(SURFACES_URL)).flush(page([]));
-        backend.expectOne(isGet(GROUPS_URL)).flush(page([]));
+        backend.expectOne(isGet(AGENT_LABELS_URL)).flush(page([]));
+        backend.expectOne(isGet(SURFACE_LABELS_URL)).flush(page([]));
     }
 
     it('imports an archive as a job, and reports success and reloads only once the job has finished', async () => {
@@ -803,7 +724,7 @@ describe('AgentsPageStore surface usage', () => {
         const getUsage = (id: number): Observable<SurfaceUsage> => (id === 10 ? pending : of(flowUsage('flow of 11')));
         const store = loadStore({
             agents: [],
-            surfaces: [surface(10, 'CRM access', null), surface(11, 'Billing', null)],
+            surfaces: [surface(10, 'CRM access', []), surface(11, 'Billing', [])],
             getUsage,
         });
         store.selectSurface(10);
@@ -819,8 +740,8 @@ describe('AgentsPageStore surface usage', () => {
 
     it('loads again once an agent starts using the selected surface', async () => {
         const getUsage = vi.fn(() => of(NO_USAGE));
-        const holder = agent(1, 'Researcher', null);
-        const store = loadStore({ agents: [holder], surfaces: [surface(10, 'CRM access', null)], getUsage });
+        const holder = agent(1, 'Researcher', []);
+        const store = loadStore({ agents: [holder], surfaces: [surface(10, 'CRM access', [])], getUsage });
         store.selectSurface(10);
         await settle();
         expect(getUsage).toHaveBeenCalledTimes(1);
@@ -839,9 +760,9 @@ describe('AgentsPageStore surface usage', () => {
         ['only the order of the agents changes', (holder, other) => [other, holder]],
     ])('does not load again when %s', async (_description, change) => {
         const getUsage = vi.fn(() => of(NO_USAGE));
-        const holder = agent(1, 'Researcher', null, [10]);
-        const other = agent(2, 'Writer', null, [10]);
-        const store = loadStore({ agents: [holder, other], surfaces: [surface(10, 'CRM access', null)], getUsage });
+        const holder = agent(1, 'Researcher', [], [10]);
+        const other = agent(2, 'Writer', [], [10]);
+        const store = loadStore({ agents: [holder, other], surfaces: [surface(10, 'CRM access', [])], getUsage });
         store.selectSurface(10);
         await settle();
         expect(getUsage).toHaveBeenCalledTimes(1);
@@ -865,5 +786,56 @@ describe('AgentsPageStore surface usage', () => {
 
         expect(result).toBeNull();
         expect(error).toHaveBeenCalledOnce();
+    });
+});
+
+const SECTION_ORDER_KEY = 'agents-explorer/sectionOrder';
+
+describe('AgentsPageStore section order', () => {
+    beforeEach(() => localStorage.clear());
+    afterEach(() => localStorage.clear());
+
+    it.each<[string, string | null, string[]]>([
+        ['nothing stored: the default order', null, ['agents', 'surfaces', 'tools']],
+        [
+            'a stored order, Agents kept first and the removed storage section and broken entries ignored',
+            JSON.stringify(['storage', 'tools', 'agents', 42, 'surfaces']),
+            ['agents', 'tools', 'surfaces'],
+        ],
+        ['a section the stored order misses goes last', JSON.stringify(['tools']), ['agents', 'tools', 'surfaces']],
+        ['unreadable storage: the default order', '{not json', ['agents', 'surfaces', 'tools']],
+    ])('loads %s', (_case, stored, expected) => {
+        if (stored !== null) localStorage.setItem(SECTION_ORDER_KEY, stored);
+
+        expect(loadStore({ agents: [] }).sectionOrder()).toEqual(expected);
+    });
+
+    it("shows and counts no section for a stored 'storage', which no longer exists", () => {
+        localStorage.setItem('agents-explorer/visibleSections', JSON.stringify(['agents', 'storage', 'tools']));
+
+        const store = loadStore({ agents: [] });
+
+        expect([...store.visibleSections()]).toEqual(['agents', 'tools']);
+        expect(store.visibleSectionsCount()).toBe(2);
+    });
+
+    it('moves a section and keeps the order for the next visit', () => {
+        const store = loadStore({ agents: [] });
+
+        store.moveSection('tools', 1);
+
+        expect(store.sectionOrder()).toEqual(['agents', 'tools', 'surfaces']);
+        expect(JSON.parse(localStorage.getItem(SECTION_ORDER_KEY)!)).toEqual(['agents', 'tools', 'surfaces']);
+    });
+
+    it.each<[string, ExplorerSectionId, number, ExplorerSectionId[]]>([
+        ['puts a section dropped above Agents right under it', 'tools', 0, ['agents', 'tools', 'surfaces']],
+        ['never moves Agents', 'agents', 2, ['agents', 'surfaces', 'tools']],
+    ])('%s', (_case, id, index, expected) => {
+        const store = loadStore({ agents: [] });
+
+        store.moveSection(id, index);
+
+        expect(store.sectionOrder()).toEqual(expected);
     });
 });

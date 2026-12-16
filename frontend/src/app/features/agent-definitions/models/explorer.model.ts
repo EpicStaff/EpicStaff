@@ -1,6 +1,8 @@
 ﻿import { ResourceCode } from '@shared/models';
 
-export type ExplorerSectionId = 'agents' | 'storage' | 'surfaces' | 'knowledge';
+import { ToolKind } from '../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
+
+export type ExplorerSectionId = 'agents' | 'surfaces' | 'tools' | 'knowledge';
 
 /** Which agent detail sections a selection opens: both, or one with the other collapsed. */
 export type AgentFocus = 'all' | 'instructions' | 'surfaces';
@@ -11,9 +13,12 @@ export type ExplorerSelection =
     | AgentSelection
     | { kind: 'surface'; id: number; ownerAgentId?: number }
     | { kind: 'agent-doc'; id: number; instructionIndex: number }
-    | { kind: 'draft-agent'; id: null; groupId?: number | null }
-    | { kind: 'draft-surface'; id: null }
-    | { kind: 'storage'; path: string }
+    /** A new agent or shared surface; created with `labelIds` (the labels ticked in its section's filter). */
+    | { kind: 'draft-agent'; id: null; labelIds: number[] }
+    | { kind: 'draft-surface'; id: null; labelIds: number[] }
+    | { kind: 'tool'; toolKind: ToolKind; id: number }
+    /** A new tool being written in the pane; created on its first valid autosave, then given `labelIds`. */
+    | { kind: 'draft-tool'; toolKind: ToolKind; labelIds: number[] }
     | { kind: null; id: null };
 
 export const NO_SELECTION: ExplorerSelection = { kind: null, id: null };
@@ -34,10 +39,8 @@ export const EXPLORER_SECTIONS: ExplorerSectionDef[] = [
         filterLabel: 'Shared Surfaces',
         resourceCode: ResourceCode.Surfaces,
     },
-    { id: 'storage', headerLabel: 'Storage', filterLabel: 'Storage', resourceCode: ResourceCode.Files },
+    { id: 'tools', headerLabel: 'Tools', filterLabel: 'Tools', resourceCode: ResourceCode.Tools },
 ];
 
-export interface GroupAssignTarget {
-    kind: 'agent' | 'surface';
-    id: number;
-}
+/** Locked sections come first in EXPLORER_SECTIONS and stay on top of the explorer; no section moves above them. */
+export const LOCKED_SECTION_COUNT = EXPLORER_SECTIONS.filter((section) => section.locked).length;

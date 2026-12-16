@@ -21,6 +21,10 @@ export class ToolCardMenuComponent {
     public readonly isBuiltIn = input<boolean>(false);
     /** Shown on Duplicate, which then does nothing; Duplicate stays focusable so the reason can be read. */
     public readonly copyBlockedReason = input<string | undefined>();
+    /** The Duplicate item's text; the Agents page tool pane calls it "Create Editable Copy" on a built-in tool. */
+    public readonly duplicateLabel = input<string>('Duplicate');
+    /** "Manage labels"; the Agents page tool pane hides it (labels are edited in its header there). */
+    public readonly showManageLabels = input<boolean>(true);
 
     public readonly actionSelected = output<ToolCardMenuAction>();
     public readonly labelsChanged = output<number[]>();

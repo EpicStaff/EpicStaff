@@ -18,7 +18,7 @@ import {
     viewChildren,
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, SidebarToggleButtonComponent } from '@shared/components';
 import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { isFocusLost } from '@shared/utils';
@@ -35,6 +35,7 @@ import { getFileExtension } from '../../../../../../utils/storage-file.utils';
         NgTemplateOutlet,
         CdkTrapFocus,
         AppSvgIconComponent,
+        SidebarToggleButtonComponent,
         MatTooltipModule,
         HasPermissionDirective,
         TooltipOnOverflowDirective,
@@ -50,7 +51,8 @@ export class StorageTreeComponent {
     private readonly document = inject(DOCUMENT);
 
     items = input<StorageItem[]>([]);
-    showHeader = input<boolean>(true);
+    /** Whether the sidebar holding the tree is open: the header's toggle says so, and takes the focus back on reopening. */
+    sidebarOpen = input<boolean>(true);
     /** Offers "Add to collection…"; only the Files → Storage page turns this on. */
     enableKnowledgeImport = input<boolean>(false);
     /**

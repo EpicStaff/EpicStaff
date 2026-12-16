@@ -71,24 +71,6 @@
     }
 }
 
-.explorer__close {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    background: transparent;
-    border: none;
-    border-radius: 4px;
-    color: var(--color-text-secondary);
-    cursor: pointer;
-    flex-shrink: 0;
-
-    &:is(:hover, :focus-visible) {
-        color: var(--color-text-primary);
-    }
-}
-
 .explorer__filter-overlay {
     position: fixed;
     inset: 0;
@@ -126,14 +108,6 @@
     position: relative;
 }
 
-.explorer__section--bottom {
-    flex-shrink: 0;
-}
-
-.explorer__section--bottom-anchor {
-    margin-top: auto;
-}
-
 .explorer__section--fill {
     flex: 1 1 auto;
     flex-shrink: 1;
@@ -141,10 +115,33 @@
     overflow: hidden;
 }
 
+// An expanded section gives way when one above it is dragged taller: its body scrolls instead of pushing the
+// headers below off the explorer (ExplorerComponent.computeMaxHeight keeps it at three rows or more).
+.explorer__section--expanded {
+    flex-shrink: 1;
+
+    > .explorer__section-body:not(.explorer__section-body--fill) {
+        min-height: 0;
+        overflow-y: auto;
+    }
+}
+
+// A section with a dragged height keeps it.
+.explorer__section--pinned {
+    flex-shrink: 0;
+}
+
+.explorer__section--shrink {
+    flex: 0 1 auto;
+    min-height: 0;
+}
+
 .explorer__section-body {
     display: flex;
     flex-direction: column;
     min-height: 0;
+    // Nothing in a section may widen the explorer: long names ellipsize, and nothing scrolls sideways.
+    overflow-x: hidden;
 
     &[hidden] {
         display: none !important;
@@ -158,6 +155,13 @@
     // .row min-height 28px), which also reserves this same floor during drags. The 84px fallback only
     // covers a render before the host binding applies; it isn't a second source of truth.
     min-height: var(--fill-body-min-height, 84px);
+    overflow-y: auto;
+}
+
+.explorer__section-body--shrink {
+    flex: 0 1 auto;
+    // Not the fill floor: a short list must not leave a gap above the next header.
+    min-height: 0;
     overflow-y: auto;
 }
 

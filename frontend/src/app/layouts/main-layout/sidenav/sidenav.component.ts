@@ -70,6 +70,8 @@ interface NavItem {
     /** Function (not boolean) so signal reads inside happen at template-eval time.
      *  Ensures the sidebar refreshes when active-org permissions reload after an org switch. */
     isPermitted: () => boolean;
+    /** Left out of the sidebar and of the keyboard page switch; its route still works. */
+    hidden?: boolean;
     /** Live counter rendered as a pill on the icon; read at template-eval time like `isPermitted`. */
     badge?: () => number;
     /** Where the badge itself leads, as its own link next to the item's; without it the badge is only a label. */
@@ -330,6 +332,8 @@ export class LeftSidebarComponent {
                 activePaths: ['/tools'],
                 icon: 'tools',
                 label: 'Tools',
+                // Tools are reached from the Agents page explorer; /tools stays for links and the dashboard.
+                hidden: true,
                 isPermitted: () => this.permissionService.can(ResourceCode.Tools, ActionCode.Read),
             },
             {
@@ -542,7 +546,7 @@ export class LeftSidebarComponent {
             this.recycleBinNavItem,
             ...this.bottomNavItems,
             this.profileNavItem,
-        ].filter((item) => item.isPermitted());
+        ].filter((item) => !item.hidden && item.isPermitted());
         const currentIndex = visibleItems.findIndex((item) => this.isCurrentPage(item));
         if (currentIndex === -1) {
             return (step > 0 ? visibleItems[0] : visibleItems[visibleItems.length - 1]) ?? null;

@@ -24,14 +24,14 @@ import { ActivatedRoute, Router } from '@angular/router';
 import {
     AppSvgIconComponent,
     AuthorshipDetailsDialogService,
-    ButtonComponent,
     ConfirmationDialogService,
+    SidebarSlideComponent,
     UNSAVED_CHANGES_RESULT,
     UnsavedChangesDialogService,
 } from '@shared/components';
-import { HasPermissionDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
+import { HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { escapeHtml, takeQueryParams } from '@shared/utils';
+import { escapeHtml, recycleBinNotice, takeQueryParams } from '@shared/utils';
 import { defer, Observable, of, Subject } from 'rxjs';
 import { defaultIfEmpty, finalize, map, switchMap, take, takeUntil, tap } from 'rxjs/operators';
 
@@ -41,11 +41,11 @@ import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../create-agent-tour/create-agent-tour-anchors';
-import { StorageItem } from '../../../files/models/storage.models';
-import { StoragePreviewComponent } from '../../../files/pages/files-list-page/components/storage-page/components/storage-preview/storage-preview.component';
-import { StorageContextActionEvent, StorageTreeFacade } from '../../../files/services/storage-tree-facade.service';
+import { CustomToolsPort } from '../../../tools/pages/tools-list-page/components/tools-list/custom-tools.port';
+import { McpToolsPort } from '../../../tools/pages/tools-list-page/components/tools-list/mcp-tools.port';
+import { LabelsFieldComponent } from '../../components/labels/labels-field.component';
 import { AgentDefinition, AgentInstruction, AgentSurfacePlace } from '../../models/agent-definition.model';
-import { AgentFocus, ExplorerSectionId, GroupAssignTarget } from '../../models/explorer.model';
+import { AgentFocus, ExplorerSectionId } from '../../models/explorer.model';
 import { CreateSurfaceRequest } from '../../models/surface.model';
 import { SURFACE_CATEGORIES, SurfaceCategoryConfig, SurfaceCategoryId } from '../../models/surface-category.model';
 import {
@@ -56,6 +56,8 @@ import {
 } from '../../models/surface-usage.model';
 import { BranchTreeNode } from '../../models/tree-node.model';
 import { AgentSaveResult, AgentsPageStore } from '../../services/agents-page-store.service';
+import { ExplorerToolActionsService } from '../../services/explorer-tool-actions.service';
+import { ExplorerToolsStore, toolKey } from '../../services/explorer-tools-store.service';
 import { SurfaceCatalogsStore } from '../../services/surface-catalogs-store.service';
 import {
     buildDeleteAgentDialog,
@@ -71,8 +73,12 @@ import { ExplorerMenuSubject } from './components/explorer/explorer-context-menu
 import {
     AGENTS_SECTION_MENU_ACTION,
     canDuplicateAgent,
-    GROUP_MENU_ACTION,
+    DELETE_SELECTED_ACTION,
+    LABELS_MENU_ACTION,
+    TOOL_MENU_ACTION,
+    TOOLS_SECTION_MENU_ACTION,
 } from './components/explorer/explorer-menu.util';
+import { ExplorerSelectionClearingDirective } from './components/explorer/explorer-selection-clearing.directive';
 import {
     ExplorerTreeAttachSurfaceEvent,
     ExplorerTreeMenuEvent,
@@ -86,33 +92,46 @@ import {
     SurfaceUsageDialogComponent,
     SurfaceUsageDialogData,
 } from './components/surface-usage-dialog/surface-usage-dialog.component';
+import { CustomToolPaneComponent } from './components/tool-detail/custom-tool-pane.component';
+import { McpToolPaneComponent } from './components/tool-detail/mcp-tool-pane.component';
 
 @Component({
     selector: 'app-agent-definitions-page',
     imports: [
+        ExplorerSelectionClearingDirective,
         HideInlineSubtitleOnOverflowDirective,
-        ButtonComponent,
         ExplorerComponent,
+        SidebarSlideComponent,
         AgentDetailComponent,
         SurfaceDetailComponent,
         EmptyDetailComponent,
-        StoragePreviewComponent,
         AgentDocPreviewComponent,
         DetailHeaderComponent,
+        CustomToolPaneComponent,
+        McpToolPaneComponent,
+        LabelsFieldComponent,
         AppSvgIconComponent,
         OverlayModule,
         CdkTrapFocus,
         MatTooltip,
-        HasPermissionDirective,
     ],
     templateUrl: './agent-definitions-page.component.html',
     styleUrls: ['./agent-definitions-page.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    providers: [AgentsPageStore, StorageTreeFacade, SurfaceCatalogsStore],
+    providers: [
+        AgentsPageStore,
+        SurfaceCatalogsStore,
+        ExplorerToolsStore,
+        // The Tools page's ports, for the tool actions the explorer and the tool pane share.
+        CustomToolsPort,
+        McpToolsPort,
+        ExplorerToolActionsService,
+    ],
 })
 export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeactivate {
     protected readonly store: AgentsPageStore = inject(AgentsPageStore);
-    protected readonly storageFacade: StorageTreeFacade = inject(StorageTreeFacade);
+    protected readonly tools = inject(ExplorerToolsStore);
+    private readonly toolActions = inject(ExplorerToolActionsService);
     private readonly unsavedChangesDialog: UnsavedChangesDialogService = inject(UnsavedChangesDialogService);
     private readonly confirmationDialog: ConfirmationDialogService = inject(ConfirmationDialogService);
     private readonly recycleBinSettings: RecycleBinSettingsService = inject(RecycleBinSettingsService);
@@ -126,20 +145,12 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     private readonly createAgentTourActions = inject(CreateAgentTourActions);
     private readonly destroyRef = inject(DestroyRef);
 
-    protected readonly ResourceCode = ResourceCode;
-    protected readonly ActionCode = ActionCode;
     protected readonly tourAnchors = CREATE_AGENT_TOUR_ANCHORS;
 
     /** Read-only mode when the active org can't mutate agents/surfaces. */
     protected readonly agentsReadOnly = computed<boolean>(() => {
         this.permissions.active();
         return !this.permissions.canAny(ResourceCode.Agents, [ActionCode.Create, ActionCode.Update, ActionCode.Delete]);
-    });
-
-    /** Storage preview is read-only when Files write actions are denied. */
-    protected readonly filesReadOnly = computed<boolean>(() => {
-        this.permissions.active();
-        return !this.permissions.canAny(ResourceCode.Files, [ActionCode.Create, ActionCode.Update, ActionCode.Delete]);
     });
 
     /** Can the selected item (agent or surface) be duplicated in the active org? */
@@ -170,7 +181,6 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         () => this.canDuplicateSelected() || this.canViewSelectedDetails() || this.canDeleteSelected()
     );
 
-    private readonly explorer = viewChild(ExplorerComponent);
     private readonly agentDetail = viewChild(AgentDetailComponent);
     private readonly headerMenuTrigger = viewChild<string, ElementRef<HTMLButtonElement>>('headerMenuTrigger', {
         read: ElementRef,
@@ -209,13 +219,24 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         return SURFACE_CATEGORIES.find((c) => c.id === place) ?? null;
     });
 
-    /** May the user move the selected agent or shared surface to another group? */
-    private readonly canRegroupAgents = computed<boolean>(() => {
+    protected readonly canUpdateAgents = computed<boolean>(() => {
         this.permissions.active();
         return this.permissions.can(ResourceCode.Agents, ActionCode.Update);
     });
 
-    private readonly canRegroupSurfaces = computed<boolean>(() => {
+    /** The agent shown, as a key of the agent labels (`LabelScope`); null while drafting. */
+    protected readonly selectedAgentLabelKey = computed<string | null>(() => {
+        const agent = this.store.selectedAgent();
+        return agent ? String(agent.id) : null;
+    });
+
+    /** The shared surface shown, as a key of the surface labels; null for an owned surface, which has none. */
+    protected readonly selectedSurfaceLabelKey = computed<string | null>(() => {
+        const surface = this.store.selectedSurfaceView()?.surface;
+        return surface && surface.owner_agent == null ? String(surface.id) : null;
+    });
+
+    protected readonly canUpdateSurfaces = computed<boolean>(() => {
         this.permissions.active();
         return this.permissions.can(ResourceCode.Surfaces, ActionCode.Update);
     });
@@ -224,43 +245,48 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         const sv = this.store.selectedSurfaceView();
         if (!sv) return [];
         if (sv.ownerAgent) {
-            // Under its agent the surface is never grouped itself: the crumb is the agent's group, and picking moves the agent.
             return [
                 { label: 'AGENTS' },
-                ...this.groupCrumb(sv.ownerAgent.group, this.canRegroupAgents()),
                 { label: sv.ownerAgent.name, navAgentId: sv.ownerAgent.id },
                 { label: 'Surfaces', navAgentSurfacesId: sv.ownerAgent.id },
                 { label: sv.surface.name },
             ];
         }
-        return [
-            { label: 'SHARED SURFACES' },
-            ...this.groupCrumb(sv.surface.group, sv.surface.owner_agent == null && this.canRegroupSurfaces()),
-            { label: sv.surface.name },
-        ];
+        return [{ label: 'SHARED SURFACES' }, { label: sv.surface.name }];
     });
 
-    /** Like an owned surface, an instruction shows its agent's group; picking one moves the agent. */
     protected readonly docCrumbs = computed<DetailCrumb[]>(() => {
         const doc = this.store.selectedAgentDoc();
         if (!doc) return [];
         return [
             { label: 'AGENTS' },
-            ...this.groupCrumb(doc.agent.group, this.canRegroupAgents()),
             { label: doc.agent.name, navAgentId: doc.agent.id },
             { label: 'Instructions', navAgentInstructionsId: doc.agent.id },
             { label: doc.instruction.name },
         ];
     });
 
+    protected readonly toolCrumbs = computed<DetailCrumb[]>(() => {
+        const selected = this.tools.selectedTool();
+        if (selected) {
+            return [{ label: 'TOOLS' }, { label: selected.tool.name }];
+        }
+        const draft = this.tools.draftTool();
+        if (draft) return [{ label: 'TOOLS' }, { label: draft.kind === 'mcp' ? 'New MCP tool' : 'New Python tool' }];
+        // A tool just created from a draft, until the tree has reloaded it.
+        return [{ label: 'TOOLS' }];
+    });
+
+    /** One key per editor instance: another tool or a new draft rebuilds the pane; its own saves never do. */
+    protected readonly toolEditorKeys = computed<string[]>(() => {
+        const editor = this.tools.toolEditor();
+        return editor ? [editor.key] : [];
+    });
+
     protected readonly agentCrumbs = computed<DetailCrumb[]>(() => {
         const agent = this.store.selectedAgent();
         if (agent) {
-            return [
-                { label: 'AGENTS' },
-                ...this.groupCrumb(agent.group, this.canRegroupAgents()),
-                { label: agent.name },
-            ];
+            return [{ label: 'AGENTS' }, { label: agent.name }];
         }
         const s = this.store.selectedSurface();
         if (s) return [{ label: 'SHARED SURFACES' }, { label: s.name }];
@@ -268,8 +294,6 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     });
 
     constructor() {
-        this.storageFacade.init({ watchRefreshTick: false });
-
         // Register with the Create Agent tour so starting it abandons any draft the user had opened before — the tour's
         // `add-agent` step opens a fresh one, and operating on an existing draft would corrupt state (two Name fields,
         // second Create agent click rejected). A no-op when no draft is open, which is the normal case.
@@ -277,13 +301,6 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
             if (this.store.isDraftingAgent()) this.store.cancelDraft();
         });
         this.destroyRef.onDestroy(unregisterDraftDiscarder);
-
-        effect(() => {
-            const file = this.storageFacade.selectedFile();
-            if (!file && this.store.selectedNode().kind === 'storage') {
-                this.store.clearSelection();
-            }
-        });
 
         // An opened instruction can disappear (deleted, list shortened, agent gone): fall back to its agent.
         effect(() => {
@@ -334,23 +351,20 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     onSelectNode(node: BranchTreeNode): void {
         this.guardUnsaved(() => {
             if (node.kind === 'surface') {
-                this.storageFacade.selectedFile.set(null);
                 this.store.selectSurface(node.surfaceId, node.ownerAgentId);
             } else if (node.kind === 'agent') {
-                this.storageFacade.selectedFile.set(null);
                 this.store.selectAgent(node.agentId);
             } else if (node.kind === 'agent-doc') {
-                this.storageFacade.selectedFile.set(null);
                 this.openDocInEdit = false;
                 this.store.selectAgentDoc(node.agentId, node.instructionIndex);
+            } else if (node.kind === 'tool') {
+                this.store.selectTool(node.toolKind, node.toolId);
             } else if (node.kind === 'group') {
                 const surfacesMatch = /^agent:(\d+):surfaces$/.exec(node.id);
                 const instructionsMatch = /^agent:(\d+):instructions$/.exec(node.id);
                 if (surfacesMatch) {
-                    this.storageFacade.selectedFile.set(null);
                     this.store.selectAgentSurfaces(Number(surfacesMatch[1]));
                 } else if (instructionsMatch) {
-                    this.storageFacade.selectedFile.set(null);
                     this.store.selectAgentInstructions(Number(instructionsMatch[1]));
                 }
             }
@@ -360,19 +374,6 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     /** From a crumb or the instruction preview: like a click in the explorer, it waits for the agent's edits. */
     onOpenAgent(agentId: number, focus: AgentFocus = 'all'): void {
         this.guardUnsaved(() => this.store.selectAgent(agentId, focus));
-    }
-
-    onSelectStorageItem(item: StorageItem): void {
-        const previous = this.storageFacade.selectedFile();
-        this.guardUnsaved(
-            () => {
-                this.storageFacade.selectedFile.set(item);
-                this.store.selectStorage(item.path);
-            },
-            () => {
-                if (previous) this.explorer()?.storageSection()?.restoreSelection(previous);
-            }
-        );
     }
 
     onAddInSection(section: ExplorerSectionId): void {
@@ -388,24 +389,6 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
 
     onAddAgent(): void {
         this.guardUnsaved(() => this.store.beginCreateAgent());
-    }
-
-    onPreviewContextAction(event: StorageContextActionEvent): void {
-        if (event.action === 'rename') {
-            if (!this.store.showSidebar()) {
-                this.store.showSidebar.set(true);
-                setTimeout(() => this.explorer()?.storageSection()?.startRename(event.item));
-            } else {
-                this.explorer()?.storageSection()?.startRename(event.item);
-            }
-        } else {
-            this.storageFacade.onContextAction(event);
-        }
-    }
-
-    onPreviewBreadcrumb(path: string): void {
-        this.store.showSidebar.set(true);
-        this.storageFacade.expandAndSelectPath(path);
     }
 
     onSaveAgent(payload: AgentSavePayload): void {
@@ -620,10 +603,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
             .closed.subscribe((agentId) => {
                 onClosed?.();
                 if (typeof agentId !== 'number') return;
-                this.guardUnsaved(() => {
-                    this.storageFacade.selectedFile.set(null);
-                    this.store.selectAgent(agentId);
-                });
+                this.guardUnsaved(() => this.store.selectAgent(agentId));
             });
     }
 
@@ -633,6 +613,15 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     }
 
     onExplorerTreeMenu(event: ExplorerTreeMenuEvent): void {
+        // Labels change in place, so no unsaved-changes prompt.
+        if (event.action === LABELS_MENU_ACTION) {
+            this.openLabelPicker(event.node, event.trigger);
+            return;
+        }
+        if (event.node.kind === 'tool') {
+            this.applyToolRowMenuAction(event);
+            return;
+        }
         // Read-only: it neither changes the selection nor discards edits, so no unsaved-changes prompt.
         if (event.action === 'view-details') {
             this.openExplorerAgentDetails(event);
@@ -642,97 +631,123 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
             this.store.exportAgent(event.node.agentId);
             return;
         }
-        if (this.applyGroupMenuAction(event)) return;
         this.guardUnsaved(() => this.applyExplorerTreeMenu(event));
     }
 
     /**
-     * Applies a group item of an explorer menu; false when the action is not one. Only "Create agent in
-     * <group>" changes the selection, so only it asks about unsaved changes.
+     * The Tools header's "+" (a new, empty tool in the pane; created on its first valid autosave, with the active
+     * label filters) and the rest of its ⋮. False for other menus.
      */
-    private applyGroupMenuAction({ node, action }: ExplorerTreeMenuEvent): boolean {
-        if (action.startsWith(GROUP_MENU_ACTION.moveToGroupPrefix)) {
-            const target = this.groupAssignTarget(node);
-            const value = action.slice(GROUP_MENU_ACTION.moveToGroupPrefix.length);
-            if (target) this.store.moveToGroup(target, value === GROUP_MENU_ACTION.ungrouped ? null : Number(value));
-            return true;
+    private applyToolsMenuAction(node: ExplorerMenuSubject, action: string): boolean {
+        if (node.kind !== 'section-header' || node.section !== 'tools') return false;
+        if (action === TOOLS_SECTION_MENU_ACTION.newPythonTool) this.tools.beginCreateTool('custom');
+        else if (action === TOOLS_SECTION_MENU_ACTION.newMcpTool) this.tools.beginCreateTool('mcp');
+        else if (action === TOOLS_SECTION_MENU_ACTION.selectAll) {
+            this.tools.selectAllVisible();
+        } else if (action === TOOLS_SECTION_MENU_ACTION.importPython) {
+            this.toolActions.importTools('custom');
+        } else if (action === TOOLS_SECTION_MENU_ACTION.importMcp) {
+            this.toolActions.importTools('mcp');
+        } else if (action === TOOLS_SECTION_MENU_ACTION.deleteUnused) {
+            this.toolActions.deleteUnused(this.tools.visibleTools());
         }
-        if (action === GROUP_MENU_ACTION.newGroup) {
-            this.store.startNewGroup(this.groupAssignTarget(node));
-            return true;
-        }
+        return true;
+    }
+
+    /**
+     * "Labels…": the label popover at the ⋮ it came from. A section's ⋮, or a row in the multi-selection, edits the
+     * multi-selection (or else the item open); any other row edits that row alone.
+     */
+    private openLabelPicker(node: ExplorerMenuSubject, trigger: HTMLElement): void {
+        const agentKeys = () => this.store.actionAgentIds().map(String);
+        const surfaceKeys = () => this.store.actionSurfaceIds().map(String);
         if (node.kind === 'section-header') {
-            if (action !== GROUP_MENU_ACTION.collapseAll && action !== GROUP_MENU_ACTION.expandAll) return false;
-            this.store.setAllGroupsCollapsed(node.section, action === GROUP_MENU_ACTION.collapseAll);
-            return true;
-        }
-        if (node.kind !== 'group-header') return false;
-        const groupId = node.groupId;
-        switch (action) {
-            case GROUP_MENU_ACTION.newAgentInGroup:
-                this.guardUnsaved(() => {
-                    this.storageFacade.selectedFile.set(null);
-                    this.store.beginCreateAgent(groupId);
-                });
-                return true;
-            case GROUP_MENU_ACTION.renameGroup:
-                this.store.startRenameGroup(groupId);
-                return true;
-            case GROUP_MENU_ACTION.deleteGroup:
-                this.confirmDeleteGroup(groupId);
-                return true;
-            default:
-                return false;
+            if (node.section === 'agents') this.store.agentLabels.openPicker(agentKeys(), trigger);
+            else if (node.section === 'surfaces') this.store.surfaceLabels.openPicker(surfaceKeys(), trigger);
+            else if (node.section === 'tools') this.tools.labels.openPicker(this.tools.actionToolKeys(), trigger);
+        } else if (node.kind === 'agent') {
+            const inSelection = this.store.agentMultiSelection.has(`agent:${node.agentId}`);
+            this.store.agentLabels.openPicker(inSelection ? agentKeys() : [String(node.agentId)], trigger);
+        } else if (node.kind === 'surface' && node.ownerAgentId == null) {
+            const inSelection = this.store.surfaceMultiSelection.has(`surface:${node.surfaceId}`);
+            this.store.surfaceLabels.openPicker(inSelection ? surfaceKeys() : [String(node.surfaceId)], trigger);
+        } else if (node.kind === 'tool') {
+            const inSelection = this.tools.isMultiSelected(node.toolKind, node.toolId);
+            this.tools.labels.openPicker(
+                inSelection ? this.tools.actionToolKeys() : [toolKey(node.toolKind, node.toolId)],
+                trigger
+            );
         }
     }
 
-    /** The agent or shared surface a menu was opened on; owned surfaces follow their agent and are never grouped. */
-    private groupAssignTarget(node: ExplorerMenuSubject): GroupAssignTarget | null {
-        if (node.kind === 'agent') return { kind: 'agent', id: node.agentId };
-        if (node.kind === 'surface' && node.ownerAgentId == null) return { kind: 'surface', id: node.surfaceId };
-        return null;
+    /**
+     * A tool row's ⋮: the Tools page's actions through `ExplorerToolActionsService` (shared with the tool pane's ⋮).
+     * Only a copy changes the selection.
+     */
+    private applyToolRowMenuAction({ node, action, trigger }: ExplorerTreeMenuEvent): void {
+        if (node.kind !== 'tool') return;
+        const tool = this.tools.findTool(node.toolKind, node.toolId);
+        const dto = tool?.pythonTool ?? tool?.mcpTool;
+        if (!tool || !dto) return;
+        if (action === TOOL_MENU_ACTION.duplicate) {
+            this.guardUnsaved(() => this.toolActions.run(tool.kind, dto, 'duplicate', trigger));
+        } else if (action === TOOL_MENU_ACTION.viewDetails) {
+            this.toolActions.run(tool.kind, dto, 'view_details', trigger);
+        } else if (action === TOOL_MENU_ACTION.export) {
+            this.toolActions.run(tool.kind, dto, 'export', trigger);
+        } else if (action === TOOL_MENU_ACTION.delete) {
+            this.toolActions.run(tool.kind, dto, 'delete', trigger);
+        }
     }
 
-    private confirmDeleteGroup(groupId: number): void {
-        const group = this.store.groupsById().get(groupId);
-        if (!group) return;
-        const agentCount = this.store.agents().filter((agent) => agent.group === groupId).length;
-        const surfaceCount = this.store.sharedSurfaces().filter((surface) => surface.group === groupId).length;
-        const members = [
-            agentCount > 0 ? `${agentCount} agent${agentCount === 1 ? '' : 's'}` : '',
-            surfaceCount > 0 ? `${surfaceCount} shared surface${surfaceCount === 1 ? '' : 's'}` : '',
-        ]
-            .filter(Boolean)
-            .join(' and ');
-        const verb = agentCount + surfaceCount === 1 ? 'stays' : 'stay';
-        const outcome = members ? `Its ${members} ${verb}, just without a group.` : 'The group is empty.';
+    /**
+     * "Delete selected" in a section's ⋮: the rows picked with Ctrl/Cmd + click or Shift + click, or else the item
+     * open in the detail pane.
+     */
+    private deleteSelected(section: 'agents' | 'surfaces' | 'tools'): void {
+        if (section === 'tools') {
+            this.toolActions.deleteMany(this.tools.actionTools());
+            return;
+        }
+        const selection = section === 'agents' ? this.store.agentMultiSelection : this.store.surfaceMultiSelection;
+        const ids = section === 'agents' ? this.store.actionAgentIds() : this.store.actionSurfaceIds();
+        if (ids.length === 0) return;
+        if (ids.length === 1) {
+            // One item: its own usage-aware confirm.
+            if (section === 'agents') this.onDeleteAgentById(ids[0]);
+            else this.onDeleteSurface(ids[0]);
+            selection.clear();
+            return;
+        }
+        const noun = section === 'agents' ? 'agents' : 'shared surfaces';
+        const extra =
+            section === 'agents'
+                ? ' The surfaces they own go with them.'
+                : ' They will be removed from every agent and flow that uses them.';
         this.confirmationDialog
             .confirm(
                 {
-                    title: 'Ungroup',
-                    message: `Remove the <strong>${escapeHtml(group.name)}</strong> group? ${outcome}`,
-                    confirmText: 'Ungroup',
+                    title: `Delete ${ids.length} ${noun}?`,
+                    message: `You are about to delete <strong>${ids.length} ${noun}</strong>.${extra} ${recycleBinNotice(this.recycleBinSettings.retentionDays(), ids.length)}`,
+                    confirmText: 'Delete',
+                    cancelText: 'Cancel',
                     type: 'danger',
-                    isShownBorder: true,
                 },
                 { width: DELETE_CONFIRM_DIALOG_WIDTH }
             )
             .subscribe((result) => {
-                if (result === true) this.store.deleteGroup(groupId);
+                if (result !== true) return;
+                if (section === 'agents') this.store.deleteAgents(ids);
+                else this.store.deleteSurfaces(ids);
             });
     }
 
-    /**
-     * The group crumb: a picker when `editable`, else read-only text of the group. Nothing while
-     * ungrouped; a group is assigned from the explorer (drag and drop, or Move to group).
-     */
-    private groupCrumb(groupId: number | null, editable: boolean): DetailCrumb[] {
-        const group = groupId === null ? undefined : this.store.groupsById().get(groupId);
-        if (!group) return [];
-        return [{ label: group.name, group: { groupId: group.id, editable } }];
-    }
-
     private applyExplorerTreeMenu({ node, action }: ExplorerTreeMenuEvent): void {
+        if (node.kind === 'section-header' && action === DELETE_SELECTED_ACTION) {
+            this.deleteSelected(node.section);
+            return;
+        }
+        if (this.applyToolsMenuAction(node, action)) return;
         if (node.kind === 'section-header') {
             if (action === AGENTS_SECTION_MENU_ACTION.import) this.store.importAgents();
             else if (action === AGENTS_SECTION_MENU_ACTION.export) this.store.startAgentExport();
@@ -818,17 +833,44 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         );
     }
 
-    private guardUnsaved(action: () => void, onCancel?: () => void): void {
+    private guardUnsaved(action: () => void): void {
+        // An open tool editor saves its pending edits first; only edits it could not save ask before leaving.
+        this.tools
+            .flushEditor()
+            .pipe(
+                switchMap((saved) => (saved ? of(true) : this.confirmLeaveUnsavedTool())),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe((leave) => {
+                if (leave) this.guardUnsavedAgent(action);
+            });
+    }
+
+    private confirmLeaveUnsavedTool(): Observable<boolean> {
+        this.tools.holdEditor(true);
+        return this.confirmationDialog
+            .confirm({
+                title: 'Leave without saving?',
+                message: 'Some changes to this tool could not be saved.',
+                cautionTitle: 'Attention',
+                caution: 'If you leave now, your <strong>changes will be lost</strong>.',
+                confirmText: 'Leave',
+                cancelText: 'Cancel',
+                type: 'warning',
+            })
+            .pipe(
+                map((result) => result === true),
+                finalize(() => this.tools.holdEditor(false))
+            );
+    }
+
+    private guardUnsavedAgent(action: () => void): void {
         if (!this.hasUnsavedChanges()) {
             action();
             return;
         }
         this.leaveAgent().subscribe((leave) => {
-            if (leave) {
-                action();
-            } else {
-                onCancel?.();
-            }
+            if (leave) action();
         });
     }
 

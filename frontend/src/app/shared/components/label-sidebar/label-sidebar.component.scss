@@ -31,21 +31,6 @@
         text-overflow: ellipsis;
         white-space: nowrap;
     }
-
-    .close-btn {
-        background: transparent;
-        border: none;
-        cursor: pointer;
-        color: var(--color-text-secondary);
-        display: flex;
-        align-items: center;
-        padding: 0.2rem;
-        border-radius: 4px;
-
-        &:is(:hover, :focus-visible) {
-            color: var(--color-ks-text);
-        }
-    }
 }
 
 .sidebar-content {

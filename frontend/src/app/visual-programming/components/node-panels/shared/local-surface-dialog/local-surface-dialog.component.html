@@ -37,14 +37,25 @@
     </header>
 
     <div class="local-surface-dialog__body">
-        <app-surface-card
-            [surface]="workingSurface"
-            [readOnly]="false"
-            [hideHeader]="true"
-            [expanded]="true"
-            [isCreating]="isCreateMode"
-            [flat]="true"
-            [llmConfigId]="llmConfigId"
-        />
+        <!-- Enter in the browser's search must not reach the dialog's Enter-to-submit. -->
+        <aside
+            class="local-surface-dialog__browser"
+            aria-label="Tools"
+            (keydown.enter)="$event.stopPropagation()"
+        >
+            <app-explorer-browser />
+        </aside>
+
+        <div class="local-surface-dialog__surface">
+            <app-surface-card
+                [surface]="workingSurface"
+                [readOnly]="false"
+                [hideHeader]="true"
+                [expanded]="true"
+                [isCreating]="isCreateMode"
+                [flat]="true"
+                [llmConfigId]="llmConfigId"
+            />
+        </div>
     </div>
 </div>

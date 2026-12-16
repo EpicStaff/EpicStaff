@@ -72,14 +72,14 @@ export function createCreateAgentTour(): TourDefinition {
             },
             {
                 id: 'add-agent',
-                target: { anchor: CREATE_AGENT_TOUR_ANCHORS.addAgent, side: 'bottom', waitMs: TARGET_WAIT_MS },
+                target: { anchor: CREATE_AGENT_TOUR_ANCHORS.addAgent, side: 'right', waitMs: TARGET_WAIT_MS },
                 content: {
                     title: 'Create an agent',
-                    body: ['Click Create agent, or press Next, to start a new one.'],
+                    body: ['Click the + next to Agents, or press Next, to start a new one.'],
                 },
                 // The click opens the draft; the next step waits for its name field. Pressing Next proxies the same
-                // click on the Create agent button (`clicksTarget`), so tour-side Next and a click on the real button
-                // behave identically.
+                // click on the Agents section's "+" button (`clicksTarget`), so tour-side Next and a click on the real
+                // button behave identically.
                 buttons: { next: { label: 'Next', clicksTarget: true } },
                 advance: { kind: 'target-click', timing: 'after-target' },
                 // From here on every step points inside the Agents page.

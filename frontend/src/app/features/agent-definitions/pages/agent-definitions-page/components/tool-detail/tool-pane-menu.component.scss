@@ -1,0 +1,9 @@
+@use '../../../../../../../styles/row-more-menu';
+
+:host {
+    display: inline-flex;
+}
+
+.tool-pane-menu__trigger {
+    @include row-more-menu.trigger-button;
+}

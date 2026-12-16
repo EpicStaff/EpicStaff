@@ -34,6 +34,7 @@
              keyboard focus, so it stays in the tab order. -->
         <app-sidebar-toggle-button
             class="logo-sidebar-toggle"
+            variant="sidenav"
             [label]="sidebarToggleLabel()"
             (toggled)="expandedToggle.emit()"
         />
@@ -170,7 +171,7 @@
             }
         } @else {
             @for (item of topNavItems; track item.id) {
-                @if (item.isPermitted()) {
+                @if (!item.hidden && item.isPermitted()) {
                     @if (item.separatedAbove) {
                         <li
                             class="sidenav-divider full-width-when-expanded"

@@ -10,6 +10,7 @@ export interface TableColumnDef {
     header: string; // column header label
     type: 'input' | 'select' | 'checkbox';
     width?: string; // optional CSS width (e.g. '160px')
+    fitHeader?: boolean; // as wide as its header (text and cell padding), measured once it renders; overrides width
     placeholder?: string; // for input/select cells
     options?: TableSelectOption[]; // only for type='select'
     defaultValue?: unknown; // value used when a new row is added

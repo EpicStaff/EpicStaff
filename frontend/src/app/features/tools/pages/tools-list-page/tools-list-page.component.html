@@ -101,32 +101,26 @@
         </nav>
     </div>
     <section class="body">
-        @if (showSidebar()) {
+        <!-- Slid shut, not destroyed, while closed: reopening keeps its state and skips reloading the labels. -->
+        <app-sidebar-slide [open]="showSidebar()">
             <app-label-sidebar
+                [open]="showSidebar()"
                 [storageKey]="'tools'"
                 [allItemsLabel]="'All Tools'"
                 [resourceCode]="ResourceCode.Tools"
                 (closeSidebar)="toggleSidebar()"
             ></app-label-sidebar>
-        }
+        </app-sidebar-slide>
         <div class="body-content">
             <div class="breadcrumb-bar">
-                <button
-                    type="button"
-                    class="expand-sidebar-btn"
-                    data-selection-safe
-                    (click)="toggleSidebar()"
-                    [class.active]="showSidebar()"
-                    [attr.aria-label]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
-                    [attr.aria-expanded]="showSidebar()"
-                    [matTooltip]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
-                    matTooltipPosition="right"
-                >
-                    <app-svg-icon
-                        icon="expand-sidebar"
-                        size="0.85rem"
+                <!-- Open, the sidebar's own header holds the toggle. -->
+                @if (!showSidebar()) {
+                    <app-sidebar-toggle-button
+                        data-selection-safe
+                        [expanded]="false"
+                        (toggled)="toggleSidebar()"
                     />
-                </button>
+                }
                 <div class="breadcrumb-path">
                     <button
                         type="button"
