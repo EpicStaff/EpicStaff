@@ -72,7 +72,6 @@ def surfaces(acme):
         ("flow assistant cancel", "post", f"{conversation}cancel/", None),
         ("flow assistant audit", "get", "/api/flow-assistants/audit/conversations/", None),
         ("realtime init", "post", "/api/init-realtime/", {}),
-        ("notify email", "post", "/api/notify/email/", {"to": "someone@example.com", "subject": "s", "body": "b"}),
     ]
 
 

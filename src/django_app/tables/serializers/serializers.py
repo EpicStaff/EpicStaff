@@ -125,14 +125,6 @@ class GetUpdatesSerializer(serializers.Serializer):
     session_id = serializers.IntegerField(required=True)
 
 
-class NotifyEmailSerializer(serializers.Serializer):
-    to = serializers.EmailField(required=True)
-    subject = serializers.CharField(
-        required=False, default="EpicStaff notification", max_length=200
-    )
-    message = serializers.CharField(required=True, max_length=1000)
-
-
 class InitRealtimeSerializer(serializers.Serializer):
     agent_definition_id = serializers.IntegerField(required=True)
     config = serializers.DictField(required=False, default=dict)

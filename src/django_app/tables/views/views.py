@@ -34,7 +34,6 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.enums.knowledge_new import RAGStrategy
@@ -44,7 +43,6 @@ from tables.clients.errors import ClientResourceNotFoundError
 from tables.exceptions import (
     CodeRunTargetNotFoundError,
     InvalidChunkParametersException,
-    NotificationEmailNotSentError,
     QuickstartFailedError,
     QuickstartNotFoundError,
     QuickstartRefusedError,
@@ -76,7 +74,6 @@ from tables.serializers.quickstart_serializers import (
 from tables.serializers.serializers import (
     BulkIdsSerializer,
     InitRealtimeSerializer,
-    NotifyEmailSerializer,
     ProcessRagIndexingEstimateSerializer,
     ProcessRagIndexingSerializer,
     RunPythonCodeSerializer,
@@ -93,7 +90,6 @@ from tables.services.converter_service import ConverterService
 from tables.services.knowledge_services.collection_last_edit import record_rag_change
 from tables.services.knowledge_services.indexing_service import IndexingService
 from tables.services.knowledge_services.naive_rag_service import NaiveRagService
-from tables.services.notification_email_sender import NotificationEmailSender
 from tables.services.quickstart_service import QuickstartService
 from tables.services.realtime_service import RealtimeService
 from tables.services.redis_service import RedisService
@@ -154,7 +150,6 @@ from tables.swagger_schemas.sessions_schema import (
 from tables.swagger_schemas.telegram_schemas import (
     TELEGRAM_TRIGGER_AVAILABLE_FIELDS_GET,
 )
-from tables.throttles import NotifyEmailThrottle
 from tables.utils.telegram_fields import load_telegram_trigger_fields
 from tables.views.mixins import ExportJobActionMixin
 from user_audit.context import mark_request_handled
@@ -173,7 +168,6 @@ session_test_run_service = SessionTestRunService(session_manager_service=session
 run_python_code_service = RunPythonCodeService()
 realtime_service = RealtimeService()
 quickstart_service = QuickstartService()
-notification_email_sender = NotificationEmailSender()
 
 
 @extend_schema_view(
@@ -548,45 +542,6 @@ class StopSession(APIView):
         )
         session_manager_service.stop_running_session(session=session)
         return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-class NotifyEmailView(APIView):
-    """sends a notification email via notification_tool
-    (channel='email'). Reuses NotificationEmailSender (Django's send_mail /
-    EMAIL_BACKEND -- the same transport PasswordResetEmailSender uses), NOT a
-    parallel SMTP client. Requires auth (same DEFAULT_PERMISSION_CLASSES /
-    DEFAULT_AUTHENTICATION_CLASSES as every other endpoint), but auth alone
-    does not prevent abuse: this is driven by notification_tool (LLM output),
-    so a prompt-injected agent or a leaked API key could otherwise send
-    unlimited mail to arbitrary external addresses from our domain.
-    NotifyEmailThrottle caps that per authenticated user.
-
-    Plugin service accounts are refused: no resource type governs mail, so a
-    plugin's declared access could not cap it."""
-
-    permission_classes = [IsAuthenticated, DenyPluginCredential]
-    uses_organization_context = False
-    # Extends the defaults rather than replacing them, so a default throttle
-    # (such as the per-plugin request rate) still applies here.
-    throttle_classes = [*api_settings.DEFAULT_THROTTLE_CLASSES, NotifyEmailThrottle]
-
-    @extend_schema(
-        summary="Send a notification email",
-        request=NotifyEmailSerializer,
-    )
-    @not_a_user_change
-    def post(self, request, *args, **kwargs):
-        serializer = NotifyEmailSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        to_email = serializer.validated_data["to"]
-        subject = serializer.validated_data["subject"]
-        message = serializer.validated_data["message"]
-
-        if not notification_email_sender.send(to=to_email, subject=subject, message=message):
-            raise NotificationEmailNotSentError()
-
-        return Response({"sent": True}, status=status.HTTP_200_OK)
 
 
 class RunPythonCodeAPIView(APIView):

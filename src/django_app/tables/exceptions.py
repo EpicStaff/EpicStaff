@@ -921,14 +921,6 @@ class QuickstartNotFoundError(CustomAPIExeption):
     default_code = "quickstart_not_found"
 
 
-class NotificationEmailNotSentError(CustomAPIExeption):
-    """The mail transport failed to send a notification email; the cause is in the log."""
-
-    status_code = 502
-    default_detail = "The notification email could not be sent."
-    default_code = "notification_email_not_sent"
-
-
 class LLMConfigMissingError(CustomAPIExeption):
     """Raised when the Flow Assistant has no LLM config and its org has no Flow Assistant default."""
 

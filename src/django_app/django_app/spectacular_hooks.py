@@ -115,7 +115,6 @@ TAG_MAP = [
     ("api/plugin-runtime", "Plugins"),
     ("api/admin/plugins", "Plugins"),
     ("api/admin/plugin-role-permissions", "Plugins"),
-    ("api/notify", "Notifications"),
     ("api/transfer-jobs", "Transfer Jobs"),
     # System
     ("api/system-info", "System"),
@@ -141,7 +140,6 @@ TAGS_ORDER = [
     "Quickstart",
     "Key Value Tables",
     "Plugins",
-    "Notifications",
     "Transfer Jobs",
     "System",
     "Other",

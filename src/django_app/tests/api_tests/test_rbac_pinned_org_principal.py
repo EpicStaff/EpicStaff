@@ -55,7 +55,7 @@ from tables.services.session_manager_service import SessionManagerService
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.trigger_spec import TriggerSpec
 from tables.signals import rows_bulk_created
-from tables.throttles import NotifyEmailThrottle
+from tables.throttles import TransferJobCreateThrottle
 from tables.views.storage_bin_purge_access import StorageBinPurgeAccess
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -324,7 +324,6 @@ def test_deny_personal_and_system_api_keys_passes_a_plugin_credential(
         ("post", "/api/flow-assistants/1/conversations/1/cancel/"),
         ("get", "/api/flow-assistants/audit/conversations/"),
         ("post", "/api/init-realtime/"),
-        ("post", "/api/notify/email/"),
     ],
 )
 def test_person_only_surfaces_refuse_a_plugin_credential(plugin_client, principal, method, path):
@@ -620,12 +619,12 @@ def test_graph_saved_by_a_pinned_principal_broadcasts_its_name(plugin_client, pr
     }
 
 
-def test_notify_email_throttle_keys_on_the_rate_limit_key(principal):
+def test_transfer_job_create_throttle_keys_on_the_rate_limit_key(principal):
     request = SimpleNamespace(user=principal, META={})
 
-    cache_key = NotifyEmailThrottle().get_cache_key(request, view=None)
+    cache_key = TransferJobCreateThrottle().get_cache_key(request, view=None)
 
-    assert cache_key == f"throttle_notify_email_{principal.rate_limit_key}"
+    assert cache_key == f"throttle_transfer_job_create_{principal.rate_limit_key}"
 
 
 def test_plugin_credential_never_purges_the_storage_bin(principal, acme):
