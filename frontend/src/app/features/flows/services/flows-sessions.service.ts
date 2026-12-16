@@ -88,6 +88,12 @@ export class GraphSessionService {
         return this.http.get<GraphSession>(`${this.apiUrl}${sessionId}/`);
     }
 
+    getSessionLightById(sessionId: string): Observable<GraphSessionLight> {
+        return this.http.get<GraphSessionLight>(`${this.apiUrl}${sessionId}/`, {
+            params: new HttpParams().set('detailed', 'false'),
+        });
+    }
+
     getSessionUpdates(sessionId: string): Observable<SessionUpdates> {
         return this.http.get<SessionUpdates>(`${this.apiUrl}${sessionId}/get-updates/`);
     }

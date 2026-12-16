@@ -52,8 +52,7 @@ export class SessionIdSwitcherComponent {
     }
 
     public get selectedSessionLabel(): string {
-        const session = this.sessions.find((s) => s.id.toString() === this.selectedSessionId);
-        return session ? `ID ${session.id}` : `ID -`;
+        return this.selectedSessionId ? `ID ${this.selectedSessionId}` : `ID -`;
     }
 
     // `sessions` is sorted newest-first, so the previous (older) session is the next index down the list.
