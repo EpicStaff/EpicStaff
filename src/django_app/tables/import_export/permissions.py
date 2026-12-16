@@ -66,6 +66,11 @@ EXPORT_RESOURCE_MAP: dict[EntityType, ResourceType] = {
 # two collections; test_export_permission_entity_coverage enforces it.
 EXPORT_EXEMPT_TYPES: frozenset[EntityType] = frozenset(
     {
+        # The code of a flow or tool cannot run without its venv, so they travel with it
+        # whatever the caller's export right on venvs; a custom library a venv installs
+        # is refused for a caller who may not read it (`assert_custom_libraries_readable`).
+        EntityType.VENV,
+        EntityType.CUSTOM_LIBRARY,
         EntityType.AGENT,
         EntityType.AGENT_TAG,
         EntityType.SURFACE,
