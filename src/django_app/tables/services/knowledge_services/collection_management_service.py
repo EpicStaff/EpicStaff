@@ -620,7 +620,7 @@ class CollectionManagementService:
             "documents_count": documents_count,
             "processing_document_ids": list(graph_rag.indexing_document_config_ids),
             "message": graph_rag.error_message,
-            "indexed_at": graph_rag.indexed_at,
+            "processed_at": graph_rag.processed_at,
             "created_at": graph_rag.created_at,
             "updated_at": graph_rag.updated_at,
         }

@@ -64,8 +64,8 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
                 # A full run replaces every table of the slot it builds in. While the RAG
                 # has an index, whatever its status, the run builds in the other slot and
                 # switches to it only once it finishes, so a failed or cancelled run leaves
-                # the index and `indexed_at` as they were.
-                if rag.indexed_at is not None:
+                # the index as it was.
+                if rag.processed_at is not None:
                     target_slot = SlotEnum.A if rag.slot == SlotEnum.B else SlotEnum.B
                     self.state["target_slot"] = target_slot
                 logger.debug("Full index run of RAG(id={}) into slot {}.", rag.id, target_slot)
@@ -369,8 +369,12 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
                 # with, so `on_error` and `on_cancel` must not clear it: not when the old
                 # slot fails to clear below, nor when the run is cancelled before the commit.
                 del self.state["target_slot"]
-            # build_index succeeded, so the RAG's slot now holds an index it can show.
-            rag.indexed_at = utcnow()
+            # Stamp only on full success: `processed_at IS NOT NULL` marks a RAG whose
+            # last indexing run finished successfully, so lookup can rely on it. A
+            # FAILED, OUTDATED or NEW outcome (from documents that failed before or were
+            # removed) leaves the stamp as it was.
+            if rag.status == IndexStatusEnum.COMPLETED:
+                rag.processed_at = utcnow()
 
             await self.uow.graph_rag_repo.update_rag(rag=rag)
             await self.uow.commit()

@@ -24,7 +24,7 @@ def naive_rag_orm_to_rag(orm_rag: NaiveRag) -> Rag:
         indexing_document_ids=set(orm_rag.indexing_document_config_ids),
         error_message=orm_rag.error_message,
         outdated_reasons=orm_rag.outdated_reasons or {},
-        indexed_at=orm_rag.indexed_at,
+        processed_at=orm_rag.processed_at,
     )
 
 
@@ -44,7 +44,6 @@ def naive_rag_doc_config_to_document(config: NaiveRagDocumentConfig) -> Document
         ),
         status=config.status,
         processed_at=config.processed_at,
-        failed_at=config.failed_at,
         preview_chunks=[
             PreviewChunk(
                 text=pc.text,
@@ -92,7 +91,7 @@ def naive_rag_update_values(rag: Rag) -> dict:
         "indexing_document_config_ids": list(rag.indexing_document_ids),
         "error_message": stored_error_message(rag),
         "outdated_reasons": rag.outdated_reasons or {},
-        "indexed_at": rag.indexed_at,
+        "processed_at": rag.processed_at,
     }
 
 
@@ -107,7 +106,6 @@ def document_update_values(document: Document) -> dict:
         "indexed_content_hash": document.indexed_content_hash,
         "error_message": stored_error_message(document),
         "processed_at": document.processed_at,
-        "failed_at": document.failed_at,
     }
 
 

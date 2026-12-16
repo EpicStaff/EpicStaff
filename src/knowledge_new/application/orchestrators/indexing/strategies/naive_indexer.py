@@ -266,6 +266,9 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             if not has_outdated:
                 rag.outdated_reasons.clear()
 
+            if rag.status == IndexStatusEnum.COMPLETED:
+                rag.processed_at = utcnow()
+
             await self.uow.naive_rag_repo.update_rag(rag=rag)
             await self.uow.commit()
             # The run is finished: a cancel or error from here on (closing the unit of

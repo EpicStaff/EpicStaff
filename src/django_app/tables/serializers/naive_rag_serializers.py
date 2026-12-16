@@ -46,7 +46,7 @@ class NaiveRagSerializer(serializers.ModelSerializer):
             "error_message",
             "created_at",
             "updated_at",
-            "indexed_at",
+            "processed_at",
         ]
         read_only_fields = fields
 
@@ -86,7 +86,6 @@ class DocumentConfigSerializer(serializers.ModelSerializer):
             "status",
             "outdated_reasons",
             "error_message",
-            "failed_at",
             "total_chunks",
             "total_embeddings",
             "created_at",
@@ -118,7 +117,6 @@ class DocumentConfigWithErrorsSerializer(serializers.ModelSerializer):
             "status",
             "outdated_reasons",
             "error_message",
-            "failed_at",
             "total_chunks",
             "total_embeddings",
             "created_at",
@@ -136,7 +134,6 @@ class DocumentConfigWithErrorsSerializer(serializers.ModelSerializer):
             "status",
             "outdated_reasons",
             "error_message",
-            "failed_at",
             "total_chunks",
             "total_embeddings",
             "created_at",
@@ -220,7 +217,7 @@ class NaiveRagDetailSerializer(serializers.ModelSerializer):
             "error_message",
             "created_at",
             "updated_at",
-            "indexed_at",
+            "processed_at",
         ]
         read_only_fields = fields
 
@@ -393,7 +390,7 @@ class NaiveRagLightSerializer(serializers.ModelSerializer):
             "rag_status",
             "collection_id",
             "created_at",
-            "indexed_at",
+            "processed_at",
         ]
         read_only_fields = fields
 

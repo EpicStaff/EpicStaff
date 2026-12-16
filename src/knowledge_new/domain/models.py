@@ -83,10 +83,10 @@ class Rag(Entity):
     """A RAG's indexing state.
 
     `failure` is the failure recorded in this run. `error_message` is the text already
-    stored for an earlier one, loaded as is: the domain only clears it. `indexed_at` is
-    when a run last finished building an index the RAG can show; a failed or cancelled
-    run keeps the earlier one, as a graph RAG that has an index rebuilds it in its other
-    slot.
+    stored for an earlier one, loaded as is: the domain only clears it. `processed_at`
+    is when the last successful indexing run finished; `None` if the RAG was never
+    successfully indexed. A failed or cancelled run leaves the earlier index, and its
+    stamp, in place: a graph RAG that has an index rebuilds it in its other slot.
     """
 
     status: IndexStatusEnum
@@ -95,7 +95,7 @@ class Rag(Entity):
     error_message: str | None = None
     outdated_reasons: dict[str, str] = Field(default_factory=dict)
     slot: SlotEnum | None = None
-    indexed_at: datetime | None = None
+    processed_at: datetime | None = None
 
     def finish_document(self, *ids: int):
         self.indexing_document_ids.difference_update(ids)
@@ -112,7 +112,6 @@ class Rag(Entity):
 
     def mark_as_completed(self):
         self.status = IndexStatusEnum.COMPLETED
-        self.indexed_at = utcnow()
 
     def mark_as_failed(self, failure: IndexingFailure):
         self.status = IndexStatusEnum.FAILED
@@ -125,7 +124,6 @@ class Rag(Entity):
 
     def mark_as_partial(self):
         self.status = IndexStatusEnum.PARTIAL
-        self.indexed_at = utcnow()
 
     def mark_as_cancelled(self):
         self.status = IndexStatusEnum.CANCELLED
@@ -163,7 +161,6 @@ class Document(Entity):
     failure: IndexingFailure | None = None
     error_message: str | None = None
     processed_at: datetime | None = None
-    failed_at: datetime | None = None
 
     @computed_field
     def extension(self) -> str:
@@ -184,15 +181,11 @@ class Document(Entity):
         self.last_indexing_config = self.config.model_copy(deep=True)
         self.indexed_content_hash = self.content_hash
         self.processed_at = utcnow()
-        # Current-state marker, not history: a successful re-index clears the last
-        # failure stamp so (status=COMPLETED, failed_at=...) can never coexist.
-        self.failed_at = None
 
     def mark_as_failed(self, failure: IndexingFailure):
         self.status = DocumentStatusEnum.FAILED
         self.failure = failure
         self.error_message = None
-        self.failed_at = utcnow()
 
 
 class GraphDocument(Entity):
