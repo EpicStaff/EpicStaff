@@ -19,7 +19,7 @@ from rest_framework import status
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.error_envelope import error_codes, error_text
+from tests.error_envelope import details_by_attr, error_codes, error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -44,6 +44,14 @@ def test_a_role_without_llm_configs_read_is_refused(custom_role_member, org_clie
     user = custom_role_member(acme, {ResourceType.FLOWS: Permission.READ}, "flows-reader")
 
     assert org_client_as(user, acme).get(url, query).status_code == status.HTTP_403_FORBIDDEN
+
+
+@pytest.mark.parametrize(("url", "query"), ENDPOINT_QUERIES)
+def test_decision_models_are_not_offered(viewer_client, url, query):
+    response = viewer_client.get(url, {**query, "kind": "decision"})
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert list(details_by_attr(response.json())) == ["kind"]
 
 
 def test_providers_list_shape_and_recommended_first(viewer_client):
