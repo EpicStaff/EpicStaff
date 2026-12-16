@@ -2600,7 +2600,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             const isFileAccessDropped = (warning: { type: string }) => warning.type === 'file_access_dropped';
             const hasFileAccessDropped = response.warnings.some(isFileAccessDropped);
             const hasOther = !response.warnings.every(isFileAccessDropped);
-            const fileAccessText = 'some file access of its nodes was dropped';
+            const fileAccessText = 'some file access in its flow files was dropped';
             const otherText = 'some dependencies have since been deleted';
             const details =
                 hasFileAccessDropped && hasOther

@@ -17,6 +17,7 @@ import { GetDecisionTableNodeRequest } from '../../../visual-programming/core/mo
 import { Edge } from '../../../visual-programming/core/models/edge.model';
 import { EndNode } from '../../../visual-programming/core/models/end-node.model';
 import { GetFileExtractorNodeRequest } from '../../../visual-programming/core/models/file-extractor.model';
+import { FlowFilePermission } from '../../../visual-programming/core/models/flow-files.model';
 import { GraphNote } from '../../../visual-programming/core/models/graph-note.model';
 import { GetKeyValueNodeRequest } from '../../../visual-programming/core/models/key-value-node.model';
 import { StartNode } from '../../../visual-programming/core/models/start-node.model';
@@ -130,6 +131,8 @@ export interface SnapshotPythonNode extends SnapshotNodeBase<'PythonNode'> {
     output_variable_path: string | null;
     test_input: Record<string, string | number | boolean>;
     python_code: SnapshotPythonCode;
+    /** Ids of the picked Flow files; `null` for a file the reader can't see. Absent in an older version. */
+    graph_storage_file_permissions?: (number | null)[];
 }
 
 export interface SnapshotWebhookTriggerNode extends SnapshotNodeBase<'WebhookTriggerNode'> {
@@ -140,6 +143,8 @@ export interface SnapshotWebhookTriggerNode extends SnapshotNodeBase<'WebhookTri
     python_code: SnapshotPythonCode;
     /** Absent in versions saved before test payloads existed. */
     test_payload?: Record<string, unknown>;
+    /** Ids of the picked Flow files; `null` for a file the reader can't see. Absent in an older version. */
+    graph_storage_file_permissions?: (number | null)[];
 }
 
 export interface SnapshotTelegramTriggerNode extends SnapshotNodeBase<'TelegramTriggerNode'> {
@@ -254,6 +259,8 @@ export interface GraphVersionSnapshot {
     edge_list?: SnapshotEdge[];
     metadata?: Record<string, unknown>;
     secret_declarations?: SnapshotSecretDeclarations;
+    /** The flow's Flow files when the version was saved, as the live flow has them; absent in an older version. */
+    storage_file_permissions?: FlowFilePermission[];
 }
 
 /**

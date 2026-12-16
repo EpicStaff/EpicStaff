@@ -1,6 +1,7 @@
 import {
     effectiveExecutionTimeoutSeconds,
     ExecutionTimeoutLimits,
+    HIDDEN_FILE_NAME,
     NodeType,
     SystemOneQuestion,
     toLlmConfigSelection,
@@ -15,6 +16,7 @@ import {
 import { findCdtSection } from '../../core/models/cdt-section.model';
 import { ComputationConfig, PromptConfig } from '../../core/models/classification-decision-table.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
+import { FlowFilePicksWireKey } from '../../core/models/flow-files.model';
 import {
     AgentNodeModel,
     BaseNodeModel,
@@ -86,6 +88,11 @@ export interface ProjectionContext {
      * its own (a new node on the canvas, a version saved before code had one), and the maximum it caps a timeout at.
      */
     executionTimeoutLimits: ExecutionTimeoutLimits;
+    /**
+     * The path of the Flow files row of this storage file on the same side, else on the other side; `null` when
+     * neither side has a row for it.
+     */
+    flowFilePath(storageFileId: number): string | null;
 }
 
 export interface NodeProjection<TNode extends NodeModel> {
@@ -158,7 +165,12 @@ export const SEMANTIC_PROJECTIONS = {
             node_name: nodeName(node),
             // Only here: the webhook and table load mappers drop the venv, so their models never hold one.
             python_code: { ...pythonCode(node.data, context), venv_id: node.data.venv_id ?? null },
-            graph_storage_file_permissions: storageFilePicks(node.graphStorageFilePermissions),
+            graph_storage_file_permissions: storageFilePicks(
+                node,
+                'graph_storage_file_permissions',
+                node.graphStorageFilePermissions,
+                context
+            ),
             ...inputOutput(node),
         }),
         ignored: { test_input: TEST_AID, ...prefixKeys('data.', PYTHON_CODE_IGNORED) },
@@ -167,7 +179,12 @@ export const SEMANTIC_PROJECTIONS = {
         project: (node, context) => ({
             node_name: nodeName(node),
             python_code: pythonCode(node.data.python_code, context),
-            graph_storage_file_permissions: storageFilePicks(node.graphStorageFilePermissions),
+            graph_storage_file_permissions: storageFilePicks(
+                node,
+                'graph_storage_file_permissions',
+                node.graphStorageFilePermissions,
+                context
+            ),
             webhook_trigger: node.data.webhook_trigger,
         }),
         ignored: {
@@ -228,18 +245,28 @@ export const SEMANTIC_PROJECTIONS = {
         ignored: INLINE_SURFACE_IGNORED,
     },
     [NodeType.FILE_EXTRACTOR]: {
-        project: (node) => ({
+        project: (node, context) => ({
             node_name: nodeName(node),
             ...inputOutput(node),
-            graph_storage_file_permissions: storageFilePicks(node.graphStorageFilePermissions),
+            graph_storage_file_permissions: storageFilePicks(
+                node,
+                'graph_storage_file_permissions',
+                node.graphStorageFilePermissions,
+                context
+            ),
         }),
         ignored: {},
     },
     [NodeType.AUDIO_TO_TEXT]: {
-        project: (node) => ({
+        project: (node, context) => ({
             node_name: nodeName(node),
             ...inputOutput(node),
-            graph_storage_file_permissions: storageFilePicks(node.graphStorageFilePermissions),
+            graph_storage_file_permissions: storageFilePicks(
+                node,
+                'graph_storage_file_permissions',
+                node.graphStorageFilePermissions,
+                context
+            ),
         }),
         ignored: {},
     },
@@ -321,7 +348,12 @@ export const SEMANTIC_PROJECTIONS = {
                     },
                     context
                 ),
-                pre_graph_storage_file_permissions: storageFilePicks(node.preGraphStorageFilePermissions),
+                pre_graph_storage_file_permissions: storageFilePicks(
+                    node,
+                    'pre_graph_storage_file_permissions',
+                    node.preGraphStorageFilePermissions,
+                    context
+                ),
                 post_computation: computation(
                     table.post_computation,
                     {
@@ -331,7 +363,12 @@ export const SEMANTIC_PROJECTIONS = {
                     },
                     context
                 ),
-                post_graph_storage_file_permissions: storageFilePicks(node.postGraphStorageFilePermissions),
+                post_graph_storage_file_permissions: storageFilePicks(
+                    node,
+                    'post_graph_storage_file_permissions',
+                    node.postGraphStorageFilePermissions,
+                    context
+                ),
                 condition_groups: keyedBy(
                     comparedConditionGroups(NodeType.CLASSIFICATION_TABLE, table.condition_groups ?? []),
                     ({ key }) => key,
@@ -397,17 +434,22 @@ function nodeName(node: BaseNodeModel): string {
 }
 
 /**
- * A node's picks as a list of files, `#12`, sorted: picks come in no set order. A pick of a file the reader can't see
- * has no id, so such picks are numbered `Hidden file 1`, `Hidden file 2`. A node without picks (an older version) reads
- * as none, as a restore leaves it.
+ * A node's picks (one of its pick fields) as the paths of the picked files, sorted: picks come in no set order. A pick
+ * is named by its Flow files row, else by the node's own name for it, else `Hidden file`. A pick of a file the reader
+ * can't see (`null`) is left out: a restore never changes it. A node without picks (an older version) reads as none,
+ * as a restore leaves it.
  */
-function storageFilePicks(picks: readonly (number | null)[] | undefined): string[] {
-    const visible = (picks ?? []).filter((pick): pick is number => pick !== null).sort((left, right) => left - right);
-    const hiddenCount = (picks ?? []).length - visible.length;
-    return [
-        ...visible.map((pick) => `#${pick}`),
-        ...Array.from({ length: hiddenCount }, (_, index) => `Hidden file ${index + 1}`),
-    ];
+function storageFilePicks(
+    node: BaseNodeModel,
+    field: FlowFilePicksWireKey,
+    picks: readonly (number | null)[] | undefined,
+    context: ProjectionContext
+): string[] {
+    const pickNames = node.storageFilePickNames?.[field];
+    return (picks ?? [])
+        .filter((pick): pick is number => pick !== null)
+        .map((pick) => context.flowFilePath(pick) ?? pickNames?.[String(pick)] ?? HIDDEN_FILE_NAME)
+        .sort();
 }
 
 function inputOutput(node: BaseNodeModel): Projection {

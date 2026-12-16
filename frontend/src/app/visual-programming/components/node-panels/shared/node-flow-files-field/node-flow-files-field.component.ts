@@ -3,6 +3,7 @@ import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, HiddenItemLockComponent, MultiSelectComponent, SelectItem } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
+import { HIDDEN_FILE_NAME } from '@shared/models';
 
 import { missingPickAction } from '../../../../core/helpers/node-storage-access.util';
 import { FLOW_FILE_ACTION_LABEL, FlowFilePermission } from '../../../../core/models/flow-files.model';
@@ -12,9 +13,6 @@ import { FlowFilesDialogService } from '../../../../services/flow-files-dialog.s
 
 type NodeFlowFilePicks = (number | null)[];
 type VisibleFlowFilePermission = FlowFilePermission & { storage_file: number };
-
-/** The name of a hidden pick or row with no name; the action matrix names such a row the same way. */
-const HIDDEN_FILE_NAME = 'Hidden file';
 
 /** The list value of a hidden row, followed by its index among the hidden rows: it has no storage file id. */
 const HIDDEN_ROW_VALUE_PREFIX = 'hidden-row-';

@@ -101,6 +101,7 @@ function expectedSavedPath(type: NodeType): string {
 const stubContext: ProjectionContext = {
     nodeKey: (canvasId) => (canvasId ? `key:${canvasId}` : null),
     executionTimeoutLimits: TEST_EXECUTION_TIMEOUT_LIMITS,
+    flowFilePath: () => null,
 };
 
 function recordReads<T extends object>(target: T, reads: Set<string>, path = ''): T {

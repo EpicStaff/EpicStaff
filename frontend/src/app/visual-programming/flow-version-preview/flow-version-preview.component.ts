@@ -43,7 +43,7 @@ import {
     buildVersionWarningReferences,
     FlowDiff,
     FlowDiffCanvasState,
-    FlowDiffSummary,
+    FlowFileDiffEntry,
 } from '../utils/diff';
 import { buildPreviewFlowModel, mapNodeAuthorshipToCanvas } from '../utils/load';
 import { buildFrontendFoundWarnings } from './frontend-found-warnings';
@@ -64,6 +64,23 @@ interface PreviewCanvas {
 interface DiffCanvas extends PreviewCanvas {
     diff: FlowDiff;
 }
+
+/** A Flow files row a restore changes, as the Changes tab lists it. */
+interface FlowFileChangeRow {
+    name: string;
+    status: FlowFileDiffEntry['status'];
+    /** For screen readers, before the name: what a restore does to the row. */
+    statusText: string;
+    /** The actions before and after a restore, `List, View`; `null` on the side without the row. */
+    currentActions: string | null;
+    versionActions: string | null;
+}
+
+const FLOW_FILE_CHANGE_STATUS_TEXT: Readonly<Record<FlowFileDiffEntry['status'], string>> = {
+    added: 'Restore adds: ',
+    deleted: 'Restore removes: ',
+    changed: 'Restore changes the actions of: ',
+};
 
 /**
  * Read-only canvas for one stored version. It owns a separate set of flow-editor services, so
@@ -159,11 +176,12 @@ export class FlowVersionPreviewComponent {
         if (!versionSide) return { canvas: null, failed: false };
         const { model } = versionSide;
         try {
+            // Read, not tracked: a host update while previewing (e.g. backend ids patched in after a save)
+            // must not rebuild the canvas with new ids under an open panel or selection.
+            const liveFlow = untracked(() => this.liveFlow());
             const diff = buildFlowDiff({
-                versionFlow: model.flow,
-                // Read, not tracked: a host update while previewing (e.g. backend ids patched in after a save)
-                // must not rebuild the canvas with new ids under an open panel or selection.
-                liveFlow: untracked(() => this.liveFlow()),
+                versionFlow: { ...model.flow, storageFilePermissions: model.storedFlowFiles },
+                liveFlow,
                 versionWarningReferences: versionSide.warningReferences,
                 versionKeyValueTableNames: versionSide.keyValueTableNames,
                 executionTimeoutLimits: this.executionTimeoutLimits.limits(),
@@ -181,7 +199,12 @@ export class FlowVersionPreviewComponent {
             );
             return {
                 canvas: {
-                    flow: union.flow,
+                    // Its panels name a node's picks by the Flow files a restore leaves: the version's, or the live
+                    // ones for a version that stored none.
+                    flow: {
+                        ...union.flow,
+                        storageFilePermissions: model.storedFlowFiles ?? liveFlow.storageFilePermissions,
+                    },
                     diffState: union.diffState,
                     missingReferenceNodeIds,
                     snapshotIdToCanvasId,
@@ -211,11 +234,23 @@ export class FlowVersionPreviewComponent {
     protected readonly hasFailed = computed(
         () => !!this.preview.error() || this.previewBuild().failed || this.hasDiffFailed()
     );
-    /** What a restore of the version does, in words (nodes only); `null` on the Preview tab. */
+    /** What a restore of the version does, in words (nodes, connections, flow files); `null` on the Preview tab. */
     protected readonly changesSummary = computed<string | null>(() => {
         const diff = this.shownDiff();
-        return diff ? describeRestore(diff.summary) : null;
+        return diff ? describeRestore(diff) : null;
     });
+    /** The Flow files rows a restore adds, removes or gives other actions, by name; empty on the Preview tab. */
+    protected readonly flowFileChanges = computed<FlowFileChangeRow[]>(() =>
+        [...(this.shownDiff()?.flowFiles ?? [])]
+            .sort((left, right) => left.name.localeCompare(right.name))
+            .map((change) => ({
+                name: change.name,
+                status: change.status,
+                statusText: FLOW_FILE_CHANGE_STATUS_TEXT[change.status],
+                currentActions: change.current?.join(', ') ?? null,
+                versionActions: change.version?.join(', ') ?? null,
+            }))
+    );
     /**
      * A version saved before nodes had a stable id matches no current node, so all its nodes show as added
      * and all current ones as removed. Only when both sides have nodes besides Start: Start nodes are paired
@@ -357,10 +392,13 @@ export class FlowVersionPreviewComponent {
 }
 
 /**
- * e.g. "Restoring this version will add 2 nodes, remove 1 node and change 3 nodes." Only the non-zero node
- * counts are named; connections are not counted, only mentioned when they are all that differs.
+ * e.g. "Restoring this version will add 2 nodes, remove 1 node, change 3 nodes and change the flow files." Only the
+ * non-zero node counts are named; connections are not counted, only mentioned when no node changes; the flow files are
+ * not counted, only mentioned when a row changes.
  */
-function describeRestore(summary: FlowDiffSummary): string {
+function describeRestore(diff: FlowDiff): string {
+    const { summary } = diff;
+    const changesFlowFiles = diff.flowFiles.length > 0;
     const nodeChanges = [
         { verb: 'add', count: summary.added },
         { verb: 'remove', count: summary.deleted },
@@ -368,10 +406,16 @@ function describeRestore(summary: FlowDiffSummary): string {
     ]
         .filter(({ count }) => count > 0)
         .map(({ verb, count }) => `${verb} ${count} ${count === 1 ? 'node' : 'nodes'}`);
-    if (nodeChanges.length > 0) return `Restoring this version will ${joinAsList(nodeChanges)}.`;
-    if (summary.edgesAdded + summary.edgesDeleted > 0)
-        return 'Restoring this version will only change connections, no nodes.';
-    return 'Restoring this version will not change any nodes or connections.';
+    if (nodeChanges.length > 0) {
+        const changes = changesFlowFiles ? [...nodeChanges, 'change the flow files'] : nodeChanges;
+        return `Restoring this version will ${joinAsList(changes)}.`;
+    }
+    const changesConnections = summary.edgesAdded + summary.edgesDeleted > 0;
+    if (changesConnections && changesFlowFiles)
+        return 'Restoring this version will only change connections and the flow files, no nodes.';
+    if (changesConnections) return 'Restoring this version will only change connections, no nodes.';
+    if (changesFlowFiles) return 'Restoring this version will only change the flow files, no nodes or connections.';
+    return 'Restoring this version will not change any nodes, connections or flow files.';
 }
 
 /** "a", "a and b", "a, b and c". */

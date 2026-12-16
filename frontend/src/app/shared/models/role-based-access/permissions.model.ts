@@ -112,6 +112,9 @@ export interface DeniedEntitiesErrorContext {
 /** An action a machine (a surface, a flow node) may take on a file or folder, as the file access lists name it. */
 export type FileAccessAction = 'list' | 'view' | 'edit' | 'delete';
 
+/** How a file the reader can't see is named where no name of it is known (a file access row, a node's pick). */
+export const HIDDEN_FILE_NAME = 'Hidden file';
+
 /** A warning on a copy: the copy lost access to a file the source could reach. `path` is "" for a purged file. */
 export interface FileAccessDroppedWarning {
     type: 'file_access_dropped';

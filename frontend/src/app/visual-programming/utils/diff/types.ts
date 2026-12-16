@@ -1,6 +1,7 @@
 import { ExecutionTimeoutLimits, NodeType } from '@shared/models';
 
 import { FlowModel } from '../../core/models/flow.model';
+import { FlowFilePermission } from '../../core/models/flow-files.model';
 import { NodeModel } from '../../core/models/node.model';
 
 /**
@@ -117,10 +118,27 @@ export interface FlowDiffSummary {
     edgesDeleted: number;
 }
 
+/**
+ * A Flow files row a restore adds, removes or gives other actions, matched by its storage file. A row of a file the
+ * reader can't view is never one: a restore leaves such rows exactly as they are now.
+ */
+export interface FlowFileDiffEntry {
+    /** The row's path (a folder's ends with `/`). */
+    name: string;
+    /** `added` = in the version only, `deleted` = on the current canvas only, `changed` = other actions. */
+    status: FieldChangeStatus;
+    /** The row's actions on the current canvas, as the UI names them, in column order; `null` when it has none. */
+    current: string[] | null;
+    /** The row's actions in the version, as the UI names them, in column order; `null` when it has none. */
+    version: string[] | null;
+}
+
 export interface FlowDiff {
     /** Version nodes first (in version order), then nodes only on the current canvas. */
     nodes: readonly NodeDiffEntry[];
     edges: readonly EdgeDiffEntry[];
+    /** The Flow files rows a restore changes, in no set order; unchanged rows give none. */
+    flowFiles: readonly FlowFileDiffEntry[];
     summary: FlowDiffSummary;
     /**
      * Share of the version's non-Start nodes matched by uuid (0..1); 1 when the version has none.
@@ -137,13 +155,25 @@ export type VersionWarningReferences = ReadonlyMap<string, readonly MissingRefer
 export type VersionKeyValueTableNames = ReadonlyMap<string, string>;
 
 /**
+ * The version as the diff reads it. Its Flow files are `null` when the version stored none (a snapshot the backend could
+ * not convert): a restore then leaves the flow's rows and the nodes' picks as they are, so neither is compared. An
+ * empty list is a version without rows.
+ */
+export type VersionDiffFlowModel = Omit<FlowModel, 'storageFilePermissions'> & {
+    storageFilePermissions: FlowFilePermission[] | null;
+};
+
+/**
  * The version-side inputs only feed `NodeDiffEntry.missingReferences`; they never change a status or a
  * field value. They are required on purpose: a forgotten one would silently drop missing references.
  * A flow-to-flow comparison passes empty maps.
  */
 export interface FlowDiffInput {
-    /** The previewed version (`buildPreviewFlowModel(...).flow`): what a restore writes. */
-    versionFlow: FlowModel;
+    /**
+     * The previewed version (`buildPreviewFlowModel(...).flow`, with its `storedFlowFiles` as the Flow files): what a
+     * restore writes.
+     */
+    versionFlow: VersionDiffFlowModel;
     /** The current canvas, unsaved edits included. */
     liveFlow: FlowModel;
     /**

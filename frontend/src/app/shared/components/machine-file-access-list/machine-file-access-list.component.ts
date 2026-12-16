@@ -13,7 +13,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
-import { ActionCode, FileAccessAction } from '@shared/models';
+import { ActionCode, FileAccessAction, HIDDEN_FILE_NAME } from '@shared/models';
 import { catchError, EMPTY, map } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
@@ -449,7 +449,7 @@ function neededActions(action: FileAccessAction, type: 'file' | 'folder'): Actio
 function listRow(row: MachineFileAccessRow, index: number, known: ReadonlyMap<number, KnownItem>): ListedRow {
     const referenceName = row.reference_names?.storage_file ?? null;
     if (row.storage_file === null) {
-        return { index, row, name: referenceName ?? 'Hidden file', path: '', type: 'file', hidden: true };
+        return { index, row, name: referenceName ?? HIDDEN_FILE_NAME, path: '', type: 'file', hidden: true };
     }
     const item = known.get(row.storage_file);
     return {

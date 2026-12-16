@@ -1,3 +1,5 @@
+@use '../../../styles/diff-value-mark' as diff-value-mark;
+
 :host {
     position: relative;
     display: flex;
@@ -109,6 +111,75 @@ app-flow-graph {
         margin: 0;
         text-align: center;
         color: var(--color-text-secondary);
+    }
+}
+
+// The Flow files rows a restore changes, marked like the rows of a node panel's tables on the Changes tab.
+.preview-flow-files {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2xs);
+    width: 100%;
+
+    &__title {
+        margin: 0;
+        font: inherit;
+        color: var(--color-text-secondary);
+    }
+
+    &__rows {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2xs);
+        max-height: 10rem;
+        margin: 0;
+        padding: 0;
+        overflow-y: auto;
+        list-style: none;
+    }
+
+    &__row {
+        position: relative;
+        display: flex;
+        justify-content: space-between;
+        gap: var(--space-sm);
+        padding: var(--space-2xs) var(--space-sm);
+        border-radius: var(--radius-sm);
+        color: var(--color-text-primary);
+
+        &--added {
+            @include diff-value-mark.row-frame(var(--color-diff-added));
+        }
+
+        &--changed {
+            @include diff-value-mark.row-frame(var(--color-diff-changed));
+        }
+
+        &--deleted {
+            color: var(--color-diff-deleted);
+            text-decoration: line-through;
+            opacity: var(--diff-deleted-opacity);
+        }
+    }
+
+    &__name {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    &__actions {
+        flex-shrink: 0;
+        color: var(--color-text-secondary);
+
+        del {
+            color: var(--color-diff-deleted);
+            opacity: var(--diff-deleted-opacity);
+        }
+
+        ins {
+            text-decoration: none;
+            color: var(--color-text-primary);
+        }
     }
 }
 

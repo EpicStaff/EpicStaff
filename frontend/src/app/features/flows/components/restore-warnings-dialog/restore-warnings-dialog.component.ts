@@ -14,9 +14,9 @@ export interface RestoreWarningsDialogData {
 
 const RESTORE_MESSAGE =
     'Flow restored successfully, but it relies on dependencies that have since been deleted. Affected nodes require adaptation.';
-const FILE_ACCESS_ONLY_MESSAGE = 'Flow restored successfully, but some file access of its nodes was dropped.';
+const FILE_ACCESS_ONLY_MESSAGE = 'Flow restored successfully, but some file access in its flow files was dropped.';
 const MIXED_MESSAGE =
-    'Flow restored successfully, but it relies on dependencies that have since been deleted, and some file access of its nodes was dropped. Affected nodes require adaptation.';
+    'Flow restored successfully, but it relies on dependencies that have since been deleted, and some file access in its flow files was dropped. Affected nodes require adaptation.';
 const PREVIEW_MESSAGE =
     'This version relies on dependencies that have since been deleted. Affected nodes are shown without them.';
 
@@ -44,7 +44,7 @@ export class RestoreWarningsDialogComponent {
         return this.hasFileAccessDropped ? MIXED_MESSAGE : RESTORE_MESSAGE;
     }
 
-    /** A file action a node's list lost: its `message` says it all, and it names no node to open. */
+    /** A file action the flow's Flow files lost: its `message` says it all, and it names no node to open. */
     protected isFileAccessDropped(warning: RestoreWarning): boolean {
         return warning.type === 'file_access_dropped';
     }

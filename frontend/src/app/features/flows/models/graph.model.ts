@@ -186,8 +186,9 @@ export interface GraphVersionUpdateRequest {
  * - `system_one_config_ref_cleared`: `prompt_key` (the System One entry of the Classification Decision Table) and
  *   `missing_id` (the config); the config is not available in this organization, so a restore leaves that entry
  *   without one.
- * - `file_access_dropped`: a file action a node's file access list lost (`path`, `actions`, `source`, `message`;
- *   `path` is empty for a file deleted since). It names no node and carries no `reason`: `message` tells it all.
+ * - `file_access_dropped`: a file action the flow's Flow files lost, a whole row when its file is deleted since
+ *   (`path`, `actions`, `source`, `message`; `path` is empty for a file deleted for good). It names no node and
+ *   carries no `reason`: `message` tells it all.
  *
  * The version preview adds `key_value_table_unbound` entries itself (`field`, `missing_name`): a Key-Value
  * table the version named that no usable table has now. The backend re-binds tables without a warning.
@@ -224,11 +225,11 @@ export interface RestoreWarning {
     missing_node_id?: number;
     /** Name of the missing secret (`secret_declaration_dropped`) or table (`key_value_table_unbound`). */
     missing_name?: string;
-    /** The file or folder that lost an action (`file_access_dropped`); empty for a file deleted since. */
+    /** The file or folder that lost an action (`file_access_dropped`); empty for a file deleted for good. */
     path?: FileAccessDroppedWarning['path'];
     /** The actions it lost (`file_access_dropped`). */
     actions?: FileAccessDroppedWarning['actions'];
-    /** The node or surface whose list lost them (`file_access_dropped`). */
+    /** What lost them, by name (`file_access_dropped`). */
     source?: FileAccessDroppedWarning['source'];
     /** The whole warning as one sentence (`file_access_dropped`). */
     message?: FileAccessDroppedWarning['message'];

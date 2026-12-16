@@ -185,7 +185,7 @@ export function buildUnionFlowModel(diff: FlowDiff, createId: () => string = gen
         flow: {
             nodes: placedNodes,
             connections: [...sidesByConnectionId.values()].map(({ connection }) => connection),
-            // The union canvas draws nodes and lines only.
+            // Nodes and lines only: the caller gives the canvas the Flow files it shows (`FlowVersionPreviewComponent`).
             storageFilePermissions: [],
         },
         diffState: {

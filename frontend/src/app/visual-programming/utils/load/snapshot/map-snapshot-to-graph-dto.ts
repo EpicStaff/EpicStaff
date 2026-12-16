@@ -10,6 +10,7 @@ import {
 } from '../../../../features/flows/models/graph-version-preview.model';
 import { usableNodeNumberOrNull } from '../../../core/helpers/node-number.util';
 import { FlowModel } from '../../../core/models/flow.model';
+import { FlowFilePermission } from '../../../core/models/flow-files.model';
 import { NodeIdentityDto } from '../../../core/models/node-identity.model';
 import { buildFlowModelFromGraphDto } from '../build-flow-model-from-graph-dto';
 import {
@@ -216,8 +217,7 @@ export function mapSnapshotToGraphDto(
         metadata: (snapshot.metadata ?? {}) as unknown as FlowModel,
         ...nodeLists,
         edge_list: (snapshot.edge_list ?? []).map((edge) => ({ ...edge, graph: 0 })),
-        // A preview is never saved, so its canvas holds no Flow files.
-        storage_file_permissions: [],
+        storage_file_permissions: snapshot.storage_file_permissions ?? [],
     };
 }
 
@@ -225,13 +225,15 @@ export function mapSnapshotToGraphDto(
  * The canvas model for a version preview: snapshot → GraphDto → the live post-load pipeline, then
  * every node is detached from the backend (`backendId: null`) so no panel fetches or polls live
  * data. `snapshotIdToCanvasId` maps snapshot node ids to canvas node ids (for warnings that point
- * at a node).
+ * at a node). `storedFlowFiles` are the version's Flow files as stored: `null` for a version that
+ * stored none, which a restore leaves the flow's rows and picks untouched for (the canvas then has
+ * no rows); an empty list for a version without rows.
  */
 export function buildPreviewFlowModel(
     snapshot: GraphVersionSnapshot,
     secretsByName: ReadonlyMap<string, number>,
     availableFlows: readonly Pick<GetGraphLightRequest, 'id'>[]
-): { flow: FlowModel; snapshotIdToCanvasId: Map<number, string> } {
+): { flow: FlowModel; snapshotIdToCanvasId: Map<number, string>; storedFlowFiles: FlowFilePermission[] | null } {
     const loadedFlow = buildFlowModelFromGraphDto(mapSnapshotToGraphDto(snapshot, secretsByName), availableFlows);
 
     const snapshotIdToCanvasId = new Map<number, string>();
@@ -242,6 +244,7 @@ export function buildPreviewFlowModel(
     return {
         flow: { ...loadedFlow, nodes: loadedFlow.nodes.map((node) => ({ ...node, backendId: null })) },
         snapshotIdToCanvasId,
+        storedFlowFiles: snapshot.storage_file_permissions ?? null,
     };
 }
 

@@ -362,6 +362,27 @@ describe('FlowVersionPreviewComponent', () => {
             expect(summaryText()).not.toBeNull();
             expect(summaryText()).not.toMatch(/\d/);
         });
+
+        it('says a restore changes the flow files when only they change', async () => {
+            const reportRow = { storage_file: 12, reference_names: { storage_file: 'reports/q3.xlsx' } };
+            liveFlow = {
+                ...liveCanvasWith('Python'),
+                storageFilePermissions: [{ ...reportRow, actions: ['list'] }],
+            };
+            fixture = TestBed.createComponent(FlowVersionPreviewComponent);
+            await render(1);
+            await respondWith(1, {
+                ...snapshotFor('Python'),
+                storage_file_permissions: [{ ...reportRow, actions: ['list', 'read'] }],
+            });
+
+            openTab('Changes');
+
+            expect(statusOf(NodeType.PYTHON)).toBe('unchanged');
+            expect(summaryText()).toBe(
+                'Restoring this version will only change the flow files, no nodes or connections.'
+            );
+        });
     });
 
     describe('missing-reference markers', () => {
