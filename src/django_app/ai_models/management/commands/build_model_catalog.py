@@ -18,6 +18,7 @@ from ai_models.domain.checks import (
     UnusedRegistryEntryRule,
 )
 from ai_models.domain.discovery import (
+    DecisionParameterDiscoveryStrategy,
     EmbeddingParameterDiscoveryStrategy,
     LLMParameterDiscoveryStrategy,
     TranscriptionParameterDiscoveryStrategy,
@@ -81,6 +82,7 @@ class Command(BaseCommand):
             LLMParameterDiscoveryStrategy(adapter, registry),
             EmbeddingParameterDiscoveryStrategy(adapter, registry),
             TranscriptionParameterDiscoveryStrategy(adapter, registry),
+            DecisionParameterDiscoveryStrategy(adapter, registry),
         ]
         try:
             catalog = CatalogBuilder(adapter, registry, strategies, ValueTypeRegistry()).build()

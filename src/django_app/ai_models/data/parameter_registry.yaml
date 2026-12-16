@@ -311,6 +311,7 @@ hidden:
   - modalities  # output types (text, audio) of one call
   - prediction  # expected output text of one edit request
   - speculation  # Fireworks: draft text or tokens for speculative decoding
+  - suffix  # Codestral: text after the gap in one fill-in-the-middle completion
   - web_search_options  # web search for one request
   - instruction_override  # Gradient AI: system instruction for one request
   - kb_filters  # Gradient AI: knowledge base filters for one request
@@ -966,6 +967,9 @@ default_thinking:
   claude-fable-5-1: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: null}
   claude-mythos-5: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: null}
   claude-mythos-5-1: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: null}
+  # LiteLLM's map says this one always thinks, and LiteLLM refuses "none" for it. Anthropic's
+  # documentation gives no default effort: high is the later Mythos models'.
+  claude-mythos-preview: {thinks_by_default: true, default_effort: high, thinking_type_to_turn_off: null}
   # Thinks only when asked: "none" already means no thinking.
   claude-opus-4-8: {thinks_by_default: false}
   claude-opus-4-7: {thinks_by_default: false}
@@ -973,6 +977,3 @@ default_thinking:
   claude-opus-4-6: {thinks_by_default: false}
   claude-opus-4-6-20260205: {thinks_by_default: false}
   claude-sonnet-4-6: {thinks_by_default: false}
-  # Anthropic's documentation does not say how this preview model thinks by default:
-  # classified so that it behaves as it did before this section existed.
-  claude-mythos-preview: {thinks_by_default: false}
