@@ -14,9 +14,11 @@ from dashboard.models import (
 from dashboard.services.schedule import next_build_at
 from dashboard.services.stats import (
     FLOW_ORDERINGS,
+    MAX_PERIODS,
     PERIOD_GROUPS,
     RUN_TYPE_FILTERS,
     SOURCE_ORDERINGS,
+    period_count,
 )
 
 ACTIVE_TRIGGERS_PREVIEW = 7
@@ -143,6 +145,17 @@ class DashboardPeriodQuerySerializer(serializers.Serializer):
 
 class DashboardStatsQuerySerializer(DashboardPeriodQuerySerializer):
     group = serializers.ChoiceField(choices=list(PERIOD_GROUPS))
+
+    def validate(self, data):
+        data = super().validate(data)
+        if period_count(data["from"], data["to"], data["group"]) > MAX_PERIODS:
+            raise serializers.ValidationError(
+                {
+                    "from": f"The range has more than {MAX_PERIODS} periods. "
+                    "Choose a shorter range or, if possible, a larger group."
+                }
+            )
+        return data
 
 
 class DashboardFlowsQuerySerializer(DashboardPeriodQuerySerializer):
