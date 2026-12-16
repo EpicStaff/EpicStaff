@@ -9,11 +9,11 @@ import {
     ResourceCode,
     UpdateMembershipRequest,
 } from '@shared/models';
-import { forkJoin, Observable, of } from 'rxjs';
-import { map } from 'rxjs/operators';
+import { EMPTY, forkJoin, Observable, of } from 'rxjs';
+import { expand, map, reduce } from 'rxjs/operators';
 
 import { withCrossOrgPermission } from '../../../../core/http/permission-context';
-import { ApiGetRequest } from '../../../../core/models/api-request.model';
+import { ApiGetRequest, LIST_ALL_PAGE_SIZE } from '../../../../core/models/api-request.model';
 import { ConfigService } from '../../../../services/config';
 import { MembershipChanges } from '../../models/membership-changes.model';
 
@@ -51,6 +51,16 @@ export class MembershipsService {
                 }
             ),
         });
+    }
+
+    /** Every membership row the caller can read with `params`: all pages of `list`, one after another. */
+    listAll(params: ListMembershipsParams = {}): Observable<AdminMembershipRow[]> {
+        const fetchPage = (page: number) =>
+            this.list({ ...params, page, page_size: LIST_ALL_PAGE_SIZE }).pipe(map((response) => ({ page, response })));
+        return fetchPage(1).pipe(
+            expand(({ page, response }) => (response.next ? fetchPage(page + 1) : EMPTY)),
+            reduce((rows, { response }) => [...rows, ...response.results], [] as AdminMembershipRow[])
+        );
     }
 
     getAssignableUsers(params: ListMembershipsParams = {}): Observable<AssignableUsersResponse[]> {
