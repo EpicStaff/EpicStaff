@@ -17,8 +17,7 @@ from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import (
     Graph,
-    NodeStorageAccessItem,
-    NodeStorageAccessList,
+    GraphStorageFilePermission,
     PythonCode,
     PythonCodeResult,
     PythonNode,
@@ -66,15 +65,23 @@ def beta_graph(beta):
 
 
 @pytest.fixture
-def access_list(acme):
-    """A file access list letting its node view one file."""
-    access_list = NodeStorageAccessList.objects.create()
-    NodeStorageAccessItem.objects.create(
-        access_list=access_list,
+def input_row(acme, acme_graph):
+    """A row of the flow's Flow files giving View of one file."""
+    return GraphStorageFilePermission.objects.create(
+        graph=acme_graph,
         storage_file=StorageFile.objects.create(org=acme, name="input.csv", path="docs/input.csv"),
-        can_view="allow",
+        permissions=int(Permission.READ),
     )
-    return access_list
+
+
+@pytest.fixture
+def unpicked_row(acme, acme_graph):
+    """A row of the same flow that the node does not pick."""
+    return GraphStorageFilePermission.objects.create(
+        graph=acme_graph,
+        storage_file=StorageFile.objects.create(org=acme, name="other.csv", path="docs/other.csv"),
+        permissions=int(Permission.READ | Permission.UPDATE),
+    )
 
 
 VIEW_INPUT = CompiledFileAccess(
@@ -86,11 +93,9 @@ VIEW_INPUT = CompiledFileAccess(
 )
 
 
-def _python_node(graph, code="def main(): return 1", access_list=None):
+def _python_node(graph, code="def main(): return 1"):
     python_code = PythonCode.objects.create(code=code, entrypoint="main")
-    return PythonNode.objects.create(
-        graph=graph, python_code=python_code, storage_access_list=access_list
-    )
+    return PythonNode.objects.create(graph=graph, python_code=python_code)
 
 
 def _run_target(client, target_type, target_id, variables=None):
@@ -101,13 +106,10 @@ def _run_target(client, target_type, target_id, variables=None):
     )
 
 
-def _webhook_trigger_node(graph, access_list=None):
+def _webhook_trigger_node(graph):
     python_code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main")
     return WebhookTriggerNode.objects.create(
-        graph=graph,
-        node_name="webhook_entry",
-        python_code=python_code,
-        storage_access_list=access_list,
+        graph=graph, node_name="webhook_entry", python_code=python_code
     )
 
 
@@ -117,19 +119,21 @@ NODE_KINDS = [("python_node", _python_node), ("webhook_trigger_node", _webhook_t
 @pytest.mark.django_db
 class TestNodeTarget:
     @pytest.mark.parametrize(("target_type", "make_node"), NODE_KINDS, ids=[kind for kind, _ in NODE_KINDS])
-    def test_storage_node_gets_its_saved_list_and_its_test_run_folder(
+    def test_storage_node_gets_its_picked_rows_and_its_test_run_folder(
         self,
         acme_client,
         acme,
         acme_graph,
-        access_list,
+        input_row,
+        unpicked_row,
         member_only,
         sandbox_intake,
         minted_credentials,
         target_type,
         make_node,
     ):
-        node = make_node(acme_graph, access_list=access_list)
+        node = make_node(acme_graph)
+        node.graph_storage_file_permissions.add(input_row)
 
         response = _run_target(acme_client, target_type, node.id, {"x": 1})
 

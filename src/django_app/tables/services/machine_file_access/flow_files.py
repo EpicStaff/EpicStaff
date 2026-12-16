@@ -5,9 +5,10 @@ A row holds a bitmask of four actions (List, View, Edit, Delete as the `Permissi
 """
 
 from dataclasses import dataclass
+from functools import cached_property
 
 from agents.models.surface_models import StorageAccess
-from django.db.models import Model
+from django.db.models import F, Model
 from rbac.access.bitmask import actions_to_bitmask, bitmask_to_actions
 from tables.models import GraphStorageFilePermission
 from tables.models.graph_models import (
@@ -118,7 +119,65 @@ NODE_FILE_ACCESS_SLOTS: dict[type[Model], tuple[NodeFileAccessSlot, ...]] = {
 }
 
 
+def slot_running(model: type[Model], code_field: str) -> NodeFileAccessSlot:
+    """The slot of `model` whose machine runs the code of its `code_field`."""
+    (slot,) = (slot for slot in NODE_FILE_ACCESS_SLOTS[model] if code_field in slot.code_fields)
+    return slot
+
+
 def picked_rows(node: Model, slot: NodeFileAccessSlot) -> list[FileAccessRow]:
     """The rows of its flow's Flow files `node` picks through `slot`, as its machine gets them, in one query."""
     picks = getattr(node, slot.pick_field)
     return [slot.access_row(*columns) for columns in picks.values_list(*FLOW_FILE_ROW_COLUMNS)]
+
+
+class FlowFilesOfRun:
+    """A flow's Flow files as one run of the flow reads them.
+
+    The rows are read once, and the picks of each slot once for all the flow's nodes,
+    each on first use: a flow of many nodes costs one query for its rows and one per
+    slot. Only rows of files of the flow's own organization are held: a row naming
+    another organization's file gives nothing.
+    """
+
+    def __init__(self, graph_id: int):
+        self._graph_id = graph_id
+        self._picked_row_ids: dict[tuple[type[Model], str], dict[int, list[int]]] = {}
+
+    @cached_property
+    def rows(self) -> list[FileAccessRow]:
+        """Every row of the flow: what caps the surfaces of its agent and task nodes."""
+        return [flow_file_access_row(*columns) for columns in self._columns_by_row_id.values()]
+
+    def rows_of(self, node: Model, slot: NodeFileAccessSlot) -> list[FileAccessRow]:
+        """The rows `node` picks through `slot`, as its machine gets them (`NodeFileAccessSlot.access_row`)."""
+        return [
+            slot.access_row(*self._columns_by_row_id[row_id])
+            for row_id in self._picks_of(type(node), slot).get(node.pk, ())
+            if row_id in self._columns_by_row_id
+        ]
+
+    @cached_property
+    def _columns_by_row_id(self) -> dict[int, tuple[str, str, int]]:
+        return {
+            row_id: tuple(columns)
+            for row_id, *columns in GraphStorageFilePermission.objects.filter(
+                graph_id=self._graph_id, storage_file__org_id=F("graph__org_id")
+            ).values_list("pk", *FLOW_FILE_ROW_COLUMNS)
+        }
+
+    def _picks_of(self, model: type[Model], slot: NodeFileAccessSlot) -> dict[int, list[int]]:
+        """The ids of the rows each node of `model` in the flow picks through `slot`, by node id."""
+        key = (model, slot.pick_field)
+        if key not in self._picked_row_ids:
+            pick_field = model._meta.get_field(slot.pick_field)
+            links = pick_field.remote_field.through
+            node_link = links._meta.get_field(pick_field.m2m_field_name())
+            row_link = links._meta.get_field(pick_field.m2m_reverse_field_name())
+            row_ids_by_node: dict[int, list[int]] = {}
+            for node_id, row_id in links.objects.filter(
+                **{f"{node_link.name}__graph_id": self._graph_id}
+            ).values_list(node_link.attname, row_link.attname):
+                row_ids_by_node.setdefault(node_id, []).append(row_id)
+            self._picked_row_ids[key] = row_ids_by_node
+        return self._picked_row_ids[key]

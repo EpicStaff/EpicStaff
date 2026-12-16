@@ -1,15 +1,20 @@
 """Machine file access: what code-running machines may do to an organization's files.
 
-Every machine (an agent surface, a code node slot, a File Extractor or Audio node) owns
-one file access list. Its storage credential is compiled from those lists and nothing
-else:
+A flow holds its Flow files: rows of storage files and folders, each with the actions the
+flow may use. A code node slot, a File Extractor or an Audio node picks rows of its flow
+and gets their actions (a File Extractor or Audio node View alone). An agent or task node
+gets what its surfaces give it, capped by its flow's Flow files; an agent outside a flow
+gets what its surfaces give. A machine's storage credential is compiled from those rows
+and nothing else:
 
-- `compiler`: lists into the entries a credential grants (`MachineFileAccessCompiler`).
-- `size`: the check that a list still fits in one credential.
+- `compiler`: rows into the entries a credential grants (`MachineFileAccessCompiler`).
+- `size`: the check that a machine's rows still fit in one credential.
 - `ceiling`: the delegation ceiling, a machine gets only the file actions its configurer
   holds (`MachineFileAccessCeiling`).
-- `flow_files`: a flow's Flow files rows, their action bitmask, and the node fields
-  picking them (`NODE_FILE_ACCESS_SLOTS`).
+- `flow_files`: a flow's Flow files rows, their action bitmask, the node fields
+  picking them (`NODE_FILE_ACCESS_SLOTS`), and a run's read of them (`FlowFilesOfRun`).
+- `flow_cap`: the cap of an agent's surfaces by its flow's Flow files
+  (`capped_by_flow_files`).
 - `flow_file_save`: saving a flow's whole list of Flow files with the flow
   (`FlowFileSave`).
 - `flow_file_pick_save`: saving the picks of a flow's nodes with each node

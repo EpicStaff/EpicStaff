@@ -56,7 +56,6 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.node_storage_access_models import NodeStorageAccessItem
 from tables.models.session_models import (
     SessionPrincipal,
     SessionTrigger,
@@ -64,6 +63,7 @@ from tables.models.session_models import (
 )
 from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService, secret_names_prefetch
+from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.outdated_knowledge_warning_service import (
     KnowledgeRagWarning,
     OutdatedKnowledgeWarningService,
@@ -102,14 +102,6 @@ from utils.graph_utils import (
 )
 from utils.logger import logger
 from utils.singleton_meta import SingletonMeta
-
-
-def _storage_access_items_prefetch(access_list_field: str) -> Prefetch:
-    """Prefetch the rows of a node's file access list, with their files, for the converter."""
-    return Prefetch(
-        f"{access_list_field}__storage_items",
-        queryset=NodeStorageAccessItem.objects.select_related("storage_file"),
-    )
 
 
 class SessionManagerService(metaclass=SingletonMeta):
@@ -636,11 +628,8 @@ class SessionManagerService(metaclass=SingletonMeta):
         python_node_list = (
             PythonNode.objects.filter(graph=graph.pk)
             .defer("test_input")
-            .select_related("python_code__venv", "storage_access_list")
-            .prefetch_related(
-                secret_names_prefetch("python_code__secrets"),
-                _storage_access_items_prefetch("storage_access_list"),
-            )
+            .select_related("python_code__venv")
+            .prefetch_related(secret_names_prefetch("python_code__secrets"))
         )
         knowledge_node_list = KnowledgeNode.objects.filter(graph=graph.pk).select_related(
             "source_collection",
@@ -650,17 +639,9 @@ class SessionManagerService(metaclass=SingletonMeta):
             "graph_global_search_config",
             "graph_drift_search_config",
         )
-        file_extractor_node_list = (
-            FileExtractorNode.objects.filter(graph=graph.pk)
-            .select_related("storage_access_list")
-            .prefetch_related(_storage_access_items_prefetch("storage_access_list"))
-        )
+        file_extractor_node_list = FileExtractorNode.objects.filter(graph=graph.pk)
         key_value_node_list = KeyValueNode.objects.filter(graph=graph.pk)
-        audio_transcription_node_list = (
-            AudioTranscriptionNode.objects.filter(graph=graph.pk)
-            .select_related("storage_access_list")
-            .prefetch_related(_storage_access_items_prefetch("storage_access_list"))
-        )
+        audio_transcription_node_list = AudioTranscriptionNode.objects.filter(graph=graph.pk)
         edge_list = Edge.objects.filter(graph=graph.pk)
         decision_table_node_list = DecisionTableNode.objects.filter(
             graph=graph.pk
@@ -673,11 +654,8 @@ class SessionManagerService(metaclass=SingletonMeta):
         webhook_trigger_node_list = (
             WebhookTriggerNode.objects.filter(graph=graph.pk)
             .defer("test_payload")
-            .select_related("python_code__venv", "storage_access_list")
-            .prefetch_related(
-                secret_names_prefetch("python_code__secrets"),
-                _storage_access_items_prefetch("storage_access_list"),
-            )
+            .select_related("python_code__venv")
+            .prefetch_related(secret_names_prefetch("python_code__secrets"))
         )
         telegram_trigger_node_list = TelegramTriggerNode.objects.filter(graph=graph.pk).defer(
             "test_payload"
@@ -688,8 +666,6 @@ class SessionManagerService(metaclass=SingletonMeta):
             .select_related(
                 "pre_python_code__venv",
                 "post_python_code__venv",
-                "pre_storage_access_list",
-                "post_storage_access_list",
                 "default_llm_config__model__llm_provider",
                 "fallback_llm_config__model__llm_provider",
             )
@@ -704,8 +680,6 @@ class SessionManagerService(metaclass=SingletonMeta):
                 ),
                 secret_names_prefetch("pre_python_code__secrets"),
                 secret_names_prefetch("post_python_code__secrets"),
-                _storage_access_items_prefetch("pre_storage_access_list"),
-                _storage_access_items_prefetch("post_storage_access_list"),
             )
         )
         task_node_list = (
@@ -845,6 +819,8 @@ class SessionManagerService(metaclass=SingletonMeta):
         # Read once per graph from the Graph row, never from node or tool config:
         # it becomes the X-Organization-Id header of sandbox callback tools.
         org_id = graph.org_id
+        # Each flow of a run, a subflow too, uses its own Flow files.
+        flow_files = FlowFilesOfRun(graph.pk)
 
         python_node_data_list = [
             cv.convert_python_node_to_pydantic(
@@ -854,6 +830,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 session_id=session.pk if session else None,
                 org_id=org_id,
                 storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
             )
             for item in python_node_list
         ]
@@ -869,6 +846,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 session_id=session.pk if session else None,
                 org_id=org_id,
                 storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
             )
             for item in webhook_trigger_node_list
         ]
@@ -892,6 +870,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 session_id=session.pk if session else None,
                 org_id=org_id,
                 storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
             )
             for item in file_extractor_node_list
         ]
@@ -907,6 +886,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 session_id=session.pk if session else None,
                 org_id=org_id,
                 storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
             )
             for item in audio_transcription_node_list
         ]
@@ -920,6 +900,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 session_id=session.pk if session else None,
                 org_id=org_id,
                 storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
                 default_model_resolver=default_model_resolver,
             )
             for item in task_node_list
@@ -934,6 +915,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 session_id=session.pk if session else None,
                 org_id=org_id,
                 storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
                 default_model_resolver=default_model_resolver,
             )
             for item in agent_node_list
@@ -1012,6 +994,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                     session_id=session.pk if session else None,
                     org_id=org_id,
                     storage_access_by_key=storage_access_by_key,
+                    flow_files=flow_files,
                     default_model_resolver=default_model_resolver,
                 )
             )

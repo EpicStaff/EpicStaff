@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import NamedTuple
 
 from agents.models import AgentDefinition
 from agents.models.surface_models import StorageAccess
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from loguru import logger
+from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from src.shared.models import (
     AgentDefinitionData,
     BaseToolData,
@@ -22,7 +24,7 @@ from src.shared.models import (
     S3FileSpec,
     SearchConfigEntry,
 )
-from src.shared.models.storage_scope import StorageAccessEntry
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.knowledge_models.graphrag_models import GraphRag
@@ -33,10 +35,20 @@ from tables.services.converter_service import ConverterService, secret_names_pre
 from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
     MachineFileAccessCompiler,
+    _entry_path,
     register_storage_access,
 )
+from tables.services.machine_file_access.flow_cap import capped_by_flow_files
+from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.machine_file_access.rows import _rows_naming_files
 from tables.services.rag_lookup_service import RagLookupService
+
+
+def _flag_value(entry: StorageAccessEntry, action: StorageAction) -> str:
+    """The flag of a file access row that gives `entry` this action: allow, deny or unset."""
+    if action in entry.denied_actions:
+        return StorageAccess.DENY.value
+    return (StorageAccess.ALLOW if action in entry.allowed_actions else StorageAccess.UNSET).value
 
 
 class _SurfaceResources(NamedTuple):
@@ -114,12 +126,20 @@ class BaseNodePayloadService:
         session_id: int | None,
         org_id: int | None,
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None,
+        flow_files: FlowFilesOfRun | None = None,
     ) -> _SurfaceResources:
         """Build the node's tools and file pool, all from its combined surface.
 
-        The node's python tools that use storage run with exactly the surface's file rows
-        (deny rows included), as one account; the node gets the key of that account,
-        recorded in `storage_access_by_key`, only when one of its tools uses storage.
+        In a flow (`graph_id`) the surface's file rows are capped by the flow's Flow
+        files (`capped_by_flow_files`); outside one they are not. The node's python tools
+        that use storage run with exactly that file access (denies included), as one
+        account; the node gets the key of that account, recorded in
+        `storage_access_by_key`, only when one of its tools uses storage. The file pool
+        names what that access holds.
+
+        Args:
+            flow_files: The run's read of the flow's Flow files, shared by its nodes;
+                read for this node alone when omitted.
         """
         # Only the node's own org's files: a row naming another org's file grants nothing.
         storage_files_by_id = StorageFile.objects.filter(
@@ -131,6 +151,10 @@ class BaseNodePayloadService:
                 storage_files_by_id,
             )
         )
+        if flow_files is None and graph_id is not None:
+            flow_files = FlowFilesOfRun(graph_id)
+        if flow_files is not None:
+            storage_access = capped_by_flow_files(storage_access, flow_files.rows)
         tools = self._build_tool_pool(
             combined_surface, graph_id, session_id, storage_access, org_id=org_id
         )
@@ -141,7 +165,7 @@ class BaseNodePayloadService:
         )
         return _SurfaceResources(
             tools=tools,
-            s3_files=self._build_s3_pool(combined_surface, storage_files_by_id),
+            s3_files=self._build_s3_pool(storage_access, storage_files_by_id.values(), org_id),
             storage_access_key=(
                 register_storage_access(storage_access, storage_access_by_key)
                 if tools_use_storage
@@ -204,37 +228,47 @@ class BaseNodePayloadService:
 
     @staticmethod
     def _build_s3_pool(
-        combined_surface: CombinedSurfaceData, storage_files_by_id: dict[int, StorageFile]
+        storage_access: CompiledFileAccess,
+        surface_files: Iterable[StorageFile],
+        org_id: int | None,
     ) -> list[S3FileSpec]:
-        """Describe to the agent each file its surface sets a flag on, deny-only rows included.
+        """Describe to the agent each file and folder its file access names, deny-only ones included.
 
-        A deny-only row (a folder denied inside an allowed one) is what lets the agent's
-        manifest state the refusal its credentials enforce there.
+        The list is the access the node's storage account enforces, so the agent is never
+        told of an action its credential refuses. A deny-only entry (a folder denied
+        inside an allowed one) is what lets the agent's manifest state the refusal there.
+        A surface folder its flow narrowed to a row inside it is listed as that row's
+        file or folder, read here in one query.
         """
-        s3_files: list[S3FileSpec] = []
-        for entry in combined_surface.storage_items:
-            storage_file = storage_files_by_id.get(entry.storage_file)
-            flags = (entry.can_list, entry.can_view, entry.can_edit, entry.can_delete)
-            if storage_file is None or all(flag == StorageAccess.UNSET for flag in flags):
-                continue
-            s3_files.append(
-                S3FileSpec(
-                    id=storage_file.pk,
-                    path=storage_file.path,
-                    metadata={
-                        "name": storage_file.name,
-                        "item_type": storage_file.item_type,
-                        "size": storage_file.size,
-                        "flags": {
-                            "can_list": entry.can_list,
-                            "can_view": entry.can_view,
-                            "can_edit": entry.can_edit,
-                            "can_delete": entry.can_delete,
-                        },
-                    },
-                )
+        files_by_path = {
+            _entry_path(storage_file.path, storage_file.item_type): storage_file
+            for storage_file in surface_files
+        }
+        row_paths = [
+            entry.path for entry in storage_access.entries if entry.path not in files_by_path
+        ]
+        if row_paths:
+            files_by_path.update(
+                (storage_file.path, storage_file)
+                for storage_file in StorageFile.objects.filter(org_id=org_id, path__in=row_paths)
             )
-        return s3_files
+        return [
+            S3FileSpec(
+                id=storage_file.pk,
+                path=storage_file.path,
+                metadata={
+                    "name": storage_file.name,
+                    "item_type": storage_file.item_type,
+                    "size": storage_file.size,
+                    "flags": {
+                        flag.field_name: _flag_value(entry, flag.storage_action)
+                        for flag in FILE_ACCESS_FLAGS
+                    },
+                },
+            )
+            for entry in storage_access.entries
+            if (storage_file := files_by_path.get(entry.path)) is not None
+        ]
 
     def _build_collection_pool(self, combined_surface: CombinedSurfaceData) -> list[CollectionSpec]:
         collections: list[CollectionSpec] = []

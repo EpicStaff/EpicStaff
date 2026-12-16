@@ -169,6 +169,11 @@ class _RunsWithFileAccessDeniedError(MachineFileAccessDeniedError):
         return self._message
 
 
+# The flow's whole list of Flow files in the payload of its save; left out, the rows stay
+# as they are.
+FLOW_FILES_KEY = "storage_file_permissions"
+
+
 class FlowFileCellChange(Enum):
     """What a save does to one action of a row of Flow files: how its refusal opens."""
 
@@ -233,7 +238,9 @@ class FlowFilesChangeDeniedError(MachineFileAccessDeniedError):
     """A save refused because it changes actions of the flow's Flow files the saver does not hold (403).
 
     The body names the files as every ceiling refusal does; the message says which
-    actions of which rows may not be changed.
+    actions of which rows may not be changed. The error's `attr` is the key of the save
+    that carries the Flow files (`FLOW_FILES_KEY`), so a client can show the refusal
+    where they are edited.
 
     Args:
         refusal: The ceiling's refusal of every changed action.
@@ -250,6 +257,8 @@ class FlowFilesChangeDeniedError(MachineFileAccessDeniedError):
             hidden_denied_count=refusal.given_hidden_denied_count,
             more_denied_count=refusal.given_more_denied_count,
         )
+        # The exception handler reads a detail keyed by a field as that field's error.
+        self.detail = {FLOW_FILES_KEY: self.detail}
 
     def _wording(
         self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int

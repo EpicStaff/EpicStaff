@@ -212,6 +212,7 @@ def test_folder_with_a_file_inside_the_saver_cannot_edit_is_refused_naming_the_f
 
     assert _refused_entities(response) == {("file", reports.pk, "reports")}
     assert "salaries-q1" not in response.content.decode()
+    assert response.json()["errors"][0]["attr"] == "storage_file_permissions"
     assert response.json()["errors"][0]["detail"].startswith(
         'You can\'t give this flow Edit on the folder "reports/": '
         "your role lacks Edit on something inside it."

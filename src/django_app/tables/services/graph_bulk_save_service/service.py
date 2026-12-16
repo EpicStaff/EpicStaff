@@ -34,6 +34,7 @@ from tables.services.graph_bulk_save_service.saveables import (
     _NodeSaveable,
 )
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.errors import FLOW_FILES_KEY
 from tables.services.machine_file_access.flow_file_pick_save import (
     FLOW_FILE_PICK_SAVE_CONTEXT_KEY,
     FlowFilePickSave,
@@ -49,9 +50,6 @@ from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_service import secret_use_service
 from tables.validators.run_refusal_validator import node_run_refusals
-
-# The flow's whole list of Flow files in the payload; left out, the rows stay as they are.
-FLOW_FILES_KEY = "storage_file_permissions"
 
 
 def _stored_secret_prefetches(model) -> list[Prefetch]:

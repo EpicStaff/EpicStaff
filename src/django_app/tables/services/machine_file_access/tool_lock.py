@@ -6,8 +6,9 @@ in: an agent or task node, through the catalog surfaces it lists and its own sur
 an agent's realtime chat, through its default and owned surfaces. Changing what the tool
 executes therefore needs every file action those rows allow. Code in a virtual
 environment runs with its libraries, so they are locked by the rows of every code that
-runs there: code node slots and python tools. A venv still to be built installs whatever
-versions of a custom library it allows, so those versions are locked by the same rows.
+runs there: code node slots, with the rows of Flow files they pick, and python tools. A
+venv still to be built installs whatever versions of a custom library it allows, so those
+versions are locked by the same rows.
 """
 
 from collections.abc import Callable, Hashable, Iterable
@@ -16,7 +17,6 @@ from agents.models.agent_models import AgentDefaultSurface, AgentDefinition
 from agents.models.surface_models import Surface, SurfacePythonTool, ToolMode
 from django.db.models import Model, Q, QuerySet
 from tables.models import PythonCodeTool
-from tables.models.node_storage_access_models import NodeStorageAccessItem
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.default_surfaces import _reaching
@@ -24,7 +24,8 @@ from tables.services.machine_file_access.errors import (
     MachineFileAccessDeniedError,
     _RunsWithFileAccessDeniedError,
 )
-from tables.services.machine_file_access.node_lists import _MACHINE_SLOTS, _python_code_changed
+from tables.services.machine_file_access.flow_files import FLOW_FILE_ROW_COLUMNS, slot_running
+from tables.services.machine_file_access.node_lists import _python_code_changed
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _INLINE_TOOL_CONNECTIONS,
@@ -136,31 +137,27 @@ class PythonToolCodeLock:
     ) -> dict[int, list[FileAccessRow]]:
         """Return the rows of every code that runs in each virtual environment, by binding id.
 
-        The code node slots set to it (`GRAPH_PYTHON_CODE_SITES`) bring their file access
-        lists; the python tools whose code runs in it and that use storage bring the rows
-        they reach (`rows_reached_by_tool`). A fixed number of queries, whatever the
-        number of venvs; a venv reaching no row has no entry.
+        The code node slots set to it (`GRAPH_PYTHON_CODE_SITES`) bring the rows of their
+        flow's Flow files they pick, as the slot gets them; the python tools whose code
+        runs in it and that use storage bring the rows they reach
+        (`rows_reached_by_tool`). A fixed number of queries, whatever the number of venvs;
+        a venv reaching no row has no entry.
         """
         binding_ids = set(binding_ids)
         if not binding_ids:
             return {}
-        list_ids_by_venv: dict[int, set[int]] = {}
+        picked_rows_by_venv: dict[int, list[FileAccessRow]] = {}
         for site in GRAPH_PYTHON_CODE_SITES:
-            (slot,) = (
-                slot for slot in _MACHINE_SLOTS[site.model] if site.code_field in slot.code_fields
-            )
+            slot = slot_running(site.model, site.code_field)
             venv_column = f"{site.code_field}__venv"
-            pairs = site.model.all_objects.filter(
+            picks = site.model.all_objects.filter(
                 graph__org_id=org_id,
-                **{f"{venv_column}__in": binding_ids, f"{slot.list_field}__isnull": False},
-            ).values_list(venv_column, slot.list_field)
-            for venv_id, list_id in pairs:
-                list_ids_by_venv.setdefault(venv_id, set()).add(list_id)
-        rows_by_list = _rows_by_key(
-            NodeStorageAccessItem.objects.filter(
-                access_list_id__in=set().union(*list_ids_by_venv.values())
-            ).values_list("access_list_id", *_ROW_COLUMNS)
-        )
+                **{f"{venv_column}__in": binding_ids, f"{slot.pick_field}__isnull": False},
+            ).values_list(
+                venv_column, *(f"{slot.pick_field}__{column}" for column in FLOW_FILE_ROW_COLUMNS)
+            )
+            for venv_id, *columns in picks:
+                picked_rows_by_venv.setdefault(venv_id, []).append(slot.access_row(*columns))
         tools_by_venv = _grouped(
             PythonCodeTool.all_objects.filter(
                 python_code__venv__in=binding_ids, use_storage=True
@@ -170,7 +167,7 @@ class PythonToolCodeLock:
         reached = {}
         for binding_id in binding_ids:
             rows = [
-                *_rows_in(rows_by_list, list_ids_by_venv.get(binding_id, ())),
+                *picked_rows_by_venv.get(binding_id, ()),
                 *_rows_in(rows_by_tool, tools_by_venv.get(binding_id, ())),
             ]
             if rows:

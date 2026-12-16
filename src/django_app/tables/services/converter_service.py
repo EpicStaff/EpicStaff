@@ -1,6 +1,5 @@
 from typing import Any, NamedTuple
 
-from agents.models.surface_models import StorageAccess
 from agents.validators.surface_validator import agent_tool_name
 from ai_models.models import EmbeddingConfig, LLMConfig
 from ai_models.services.config_parameters import (
@@ -15,7 +14,7 @@ from ai_models.services.connection_arguments import (
     provider_main_secret_argument,
 )
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
-from django.db.models import Prefetch
+from django.db.models import Model, Prefetch
 from loguru import logger
 from src.shared.models import (
     ArgsSchema,
@@ -61,7 +60,7 @@ from tables.exceptions import (
     ConfigProviderMissingError,
     ModelNotAllowedError,
 )
-from tables.models import NodeStorageAccessList, PythonCode, PythonCodeTool, Secret
+from tables.models import PythonCode, PythonCodeTool, Secret
 from tables.models.graph_models import (
     AudioTranscriptionNode,
     ClassificationDecisionTableNode,
@@ -89,11 +88,15 @@ from tables.models.webhook_models import (
 )
 from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
-    FileAccessRow,
     MachineFileAccessCompiler,
     register_storage_access,
 )
-from tables.services.machine_file_access.rows import _rows_of_items
+from tables.services.machine_file_access.flow_files import (
+    NODE_FILE_ACCESS_SLOTS,
+    FlowFilesOfRun,
+    NodeFileAccessSlot,
+    slot_running,
+)
 from tables.services.rag_assignment_service import SearchConfigService
 from tables.services.rag_registry import resolve_rag_in_collection
 from tables.services.secrets import (
@@ -675,18 +678,20 @@ class ConverterService(metaclass=SingletonMeta):
 
     def _convert_code_slot(
         self,
-        python_code: PythonCode,
+        node: PythonNode | WebhookTriggerNode | ClassificationDecisionTableNode,
+        code_field: str,
         graph_id: int | None,
         session_id: int | None,
         extra_storage_paths: list[str] | None,
         org_id: int | None,
-        access_list: NodeStorageAccessList | None,
+        flow_files: FlowFilesOfRun | None,
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None,
     ) -> PythonCodeData:
+        """Convert the code of `node`'s `code_field`; it runs with the rows of Flow files its slot picks."""
         org_id = self._org_id_for_graph(graph_id, org_id)
-        access = _compiler.compile(_list_rows(access_list))
+        access = _picked_access(node, slot_running(type(node), code_field), flow_files)
         return self.convert_python_code_to_pydantic(
-            python_code=python_code,
+            python_code=getattr(node, code_field),
             use_storage=True,
             storage_allowed_paths=_allowed_paths(
                 access, _own_paths(session_id, extra_storage_paths)
@@ -706,6 +711,7 @@ class ConverterService(metaclass=SingletonMeta):
         extra_storage_paths: list[str] | None = None,
         org_id: int | None = None,
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
+        flow_files: FlowFilesOfRun | None = None,
     ) -> PythonNodeData:
         """Convert a python node into the data a run sends to the sandbox.
 
@@ -719,14 +725,17 @@ class ConverterService(metaclass=SingletonMeta):
             storage_access_by_key: Collects the node's compiled file access under its
                 `storage_access_key`, for the session payload; omitted when the caller
                 does not need the entries.
+            flow_files: The run's read of the flow's Flow files, shared by its nodes;
+                read for this node alone when omitted.
         """
         python_code_data = self._convert_code_slot(
-            python_code=python_node.python_code,
+            node=python_node,
+            code_field="python_code",
             graph_id=graph_id,
             session_id=session_id,
             extra_storage_paths=extra_storage_paths,
             org_id=org_id,
-            access_list=python_node.storage_access_list,
+            flow_files=flow_files,
             storage_access_by_key=storage_access_by_key,
         )
         return PythonNodeData(
@@ -766,6 +775,7 @@ class ConverterService(metaclass=SingletonMeta):
         session_id: int | None = None,
         org_id: int | None = None,
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
+        flow_files: FlowFilesOfRun | None = None,
         default_model_resolver: OrgDefaultModelResolver,
     ):
         """Convert a Classification Decision Table node into its crew payload.
@@ -774,6 +784,8 @@ class ConverterService(metaclass=SingletonMeta):
         node's own config, or, while the node uses the organization default, the current
         Classification Decision Table default of the flow's organization (`org_id`), from
         `default_model_resolver`. A prompt left without an LLM fails in crew as before.
+        The pre and post code each run with the rows of Flow files their own slot picks;
+        `flow_files` is the run's read of them, read for this node alone when omitted.
         """
         condition_groups = [
             ClassificationConditionGroupData(
@@ -830,24 +842,26 @@ class ConverterService(metaclass=SingletonMeta):
         pre_python_code_data = None
         if node.pre_python_code is not None:
             pre_python_code_data = self._convert_code_slot(
-                python_code=node.pre_python_code,
+                node=node,
+                code_field="pre_python_code",
                 graph_id=graph_id,
                 session_id=session_id,
                 extra_storage_paths=None,
                 org_id=org_id,
-                access_list=node.pre_storage_access_list,
+                flow_files=flow_files,
                 storage_access_by_key=storage_access_by_key,
             )
 
         post_python_code_data = None
         if node.post_python_code is not None:
             post_python_code_data = self._convert_code_slot(
-                python_code=node.post_python_code,
+                node=node,
+                code_field="post_python_code",
                 graph_id=graph_id,
                 session_id=session_id,
                 extra_storage_paths=None,
                 org_id=org_id,
-                access_list=node.post_storage_access_list,
+                flow_files=flow_files,
                 storage_access_by_key=storage_access_by_key,
             )
 
@@ -926,6 +940,7 @@ class ConverterService(metaclass=SingletonMeta):
         extra_storage_paths: list[str] | None = None,
         org_id: int | None = None,
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
+        flow_files: FlowFilesOfRun | None = None,
     ) -> WebhookTriggerNodeData:
         """Convert a webhook trigger node into the data a run sends to the sandbox.
 
@@ -939,14 +954,17 @@ class ConverterService(metaclass=SingletonMeta):
             storage_access_by_key: Collects the node's compiled file access under its
                 `storage_access_key`, for the session payload; omitted when the caller
                 does not need the entries.
+            flow_files: The run's read of the flow's Flow files, shared by its nodes;
+                read for this node alone when omitted.
         """
         python_code_data = self._convert_code_slot(
-            python_code=webhook_trigger_node.python_code,
+            node=webhook_trigger_node,
+            code_field="python_code",
             graph_id=graph_id,
             session_id=session_id,
             extra_storage_paths=extra_storage_paths,
             org_id=org_id,
-            access_list=webhook_trigger_node.storage_access_list,
+            flow_files=flow_files,
             storage_access_by_key=storage_access_by_key,
         )
         return WebhookTriggerNodeData(
@@ -1011,10 +1029,12 @@ class ConverterService(metaclass=SingletonMeta):
         session_id: int | None = None,
         org_id: int | None = None,
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
+        flow_files: FlowFilesOfRun | None = None,
     ) -> FileExtractorNodeData:
-        """Convert the node into its run payload; it may only view the files of its list."""
+        """Convert the node into its run payload; it gets View alone of the rows of Flow files it picks."""
         org_id = self._org_id_for_graph(graph_id, org_id)
-        access = _compiler.compile(_view_rows(_list_rows(file_extractor_node.storage_access_list)))
+        (slot,) = NODE_FILE_ACCESS_SLOTS[FileExtractorNode]
+        access = _picked_access(file_extractor_node, slot, flow_files)
 
         return FileExtractorNodeData(
             node_name=resolver(file_extractor_node.id),
@@ -1049,12 +1069,12 @@ class ConverterService(metaclass=SingletonMeta):
         session_id: int | None = None,
         org_id: int | None = None,
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
+        flow_files: FlowFilesOfRun | None = None,
     ) -> AudioTranscriptionNodeData:
-        """Convert the node into its run payload; it may only view the files of its list."""
+        """Convert the node into its run payload; it gets View alone of the rows of Flow files it picks."""
         org_id = self._org_id_for_graph(graph_id, org_id)
-        access = _compiler.compile(
-            _view_rows(_list_rows(audio_transcription_node.storage_access_list))
-        )
+        (slot,) = NODE_FILE_ACCESS_SLOTS[AudioTranscriptionNode]
+        access = _picked_access(audio_transcription_node, slot, flow_files)
 
         return AudioTranscriptionNodeData(
             node_name=resolver(audio_transcription_node.id),
@@ -1108,17 +1128,18 @@ class ConverterService(metaclass=SingletonMeta):
 _compiler = MachineFileAccessCompiler()
 
 
-def _list_rows(access_list: NodeStorageAccessList | None) -> list[FileAccessRow]:
-    """The rows of a node's file access list, read through `.all()` so a prefetch answers; none without a list."""
-    return [] if access_list is None else _rows_of_items(access_list.storage_items.all())
+def _picked_access(
+    node: Model, slot: NodeFileAccessSlot, flow_files: FlowFilesOfRun | None
+) -> CompiledFileAccess:
+    """The file access `node` gets from the rows of its flow's Flow files it picks through `slot`.
 
-
-def _view_rows(rows: list[FileAccessRow]) -> list[FileAccessRow]:
-    """Keep only the View flag of each row: what a File Extractor or Audio node may do."""
-    return [
-        (path, item_type, StorageAccess.UNSET, can_view, StorageAccess.UNSET, StorageAccess.UNSET)
-        for path, item_type, _, can_view, _, _ in rows
-    ]
+    Args:
+        flow_files: The run's read of the flow's rows and picks; read for this node alone
+            when omitted (a test run of one node).
+    """
+    if flow_files is None:
+        flow_files = FlowFilesOfRun(node.graph_id)
+    return _compiler.compile(flow_files.rows_of(node, slot))
 
 
 def _own_paths(session_id: int | None, extra_paths: list[str] | None) -> list[str]:
