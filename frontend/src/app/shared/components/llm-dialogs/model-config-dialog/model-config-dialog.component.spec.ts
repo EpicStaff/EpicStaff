@@ -993,6 +993,60 @@ describe('ModelConfigDialogComponent', () => {
                 })
             );
         });
+
+        it('stays open with its edits and says why when the server refuses it while its collections index', () => {
+            const reason =
+                'These collections are indexing with this embedding model now: docs, wiki. ' +
+                'Stop indexing, or wait for it to finish, before you change the model or its dimensions.';
+            const rendered = render({ kind: 'embedding', configId: 5 }, [PROD_KEY]);
+            answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });
+            answer(rendered, '/api/embedding-configs/5/', STORED_EMBEDDING);
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'openai' });
+            answer(rendered, '/api/ai-models/schemas/', EMBEDDING_SCHEMAS, { model: 'embed-large' });
+            // Only a change of the vectors (here, one more dimension) is refused while indexing.
+            element(rendered.fixture)
+                .querySelector<HTMLButtonElement>('[data-field="dimensions"] button[aria-label="Increase"]')!
+                .click();
+            rendered.fixture.detectChanges();
+
+            saveButton(rendered.fixture).click();
+            const refused = rendered.http.expectOne('/api/embedding-configs/5/');
+            expect(refused.request.body).toEqual(expect.objectContaining({ parameters: { dimensions: 257 } }));
+            refused.flush(
+                {
+                    type: 'client_error',
+                    errors: [
+                        {
+                            code: 'embedding_indexing_in_progress',
+                            detail: reason,
+                            attr: null,
+                            context: { collections: ['docs', 'wiki'] },
+                        },
+                    ],
+                },
+                { status: 409, statusText: 'Conflict' }
+            );
+            rendered.fixture.detectChanges();
+
+            expect(banner(rendered.fixture)).toContain(reason);
+            expect(element(rendered.fixture).querySelector('[data-field="dimensions"]')!.textContent).not.toContain(
+                reason
+            );
+            expect(TestBed.inject(ToastService).error).not.toHaveBeenCalled();
+            expect(TestBed.inject(ToastService).success).not.toHaveBeenCalled();
+            expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+
+            // Once indexing is stopped, the same edits can be saved again without retyping them.
+            const retried = save(rendered, '/api/embedding-configs/5/', 'PUT');
+            expect(retried).toEqual(
+                expect.objectContaining({
+                    id: 5,
+                    model: 21,
+                    custom_name: 'search index',
+                    parameters: { dimensions: 257 },
+                })
+            );
+        });
     });
 
     describe('cache prices', () => {
