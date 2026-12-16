@@ -4,7 +4,7 @@ import { BehaviorSubject } from 'rxjs';
 
 import { DashboardFiltersService } from './dashboard-filters.service';
 
-// Fixed clock: today is 2026-12-16 in UTC, so the default range is 2026-12-03 .. 2026-12-16.
+// Fixed clock: so the default range is 2026-12-03 .. 2026-12-16.
 const NOW = new Date('2026-12-16T12:00:00Z');
 
 function isoRange(service: DashboardFiltersService): { from: string; to: string } {
@@ -41,14 +41,15 @@ describe('DashboardFiltersService range from the URL', () => {
     it.each([
         ['from before 2000', { from: '0226-01-01', to: '2026-12-10' }],
         ['from the day before 2000', { from: '1999-12-31', to: '2026-12-10' }],
-        ['to after today', { from: '2026-12-01', to: '2026-12-17' }],
+        ['to after 2099', { from: '2026-12-01', to: '2100-01-01' }],
         ['to far in the future', { from: '2026-12-01', to: '9999-01-01' }],
     ])('falls back to the last 14 days for %s', (_name, params) => {
         expect(isoRange(createService(params))).toEqual({ from: '2026-12-03', to: '2026-12-16' });
     });
 
     it.each([
-        ['the permitted bounds', { from: '2000-01-01', to: '2026-12-16' }],
+        ['the permitted bounds', { from: '2000-01-01', to: '2099-12-31' }],
+        ['a range ending in the future', { from: '2026-12-01', to: '2027-06-30' }],
         ['a range inside them', { from: '2026-11-01', to: '2026-12-10' }],
     ])('keeps %s', (_name, params) => {
         expect(isoRange(createService(params))).toEqual(params);

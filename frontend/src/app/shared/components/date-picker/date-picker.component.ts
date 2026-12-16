@@ -134,7 +134,7 @@ export class DatePickerComponent implements ControlValueAccessor {
         return '';
     });
 
-    /** Text shown below the field when a typed date is outside the limits; the generic input errors stay unrendered. */
+    /** Text shown below a field with limits; the generic input errors only colour the border. */
     protected readonly limitError = computed(() => {
         const message = this.limitMessage();
         return message && this.inputError() === message ? message : '';
@@ -235,7 +235,15 @@ export class DatePickerComponent implements ControlValueAccessor {
         }
     }
 
+    /** With limits set, a half-typed or empty date is an error once the user is done typing, not on every key. */
+    protected showLimitErrorIfIncomplete(): void {
+        const message = this.limitMessage();
+        if (!message || this.readonly() || parseDate(this.inputValue())) return;
+        this.inputError.set(message);
+    }
+
     onEnterKey(): void {
+        this.showLimitErrorIfIncomplete();
         if (this.isOpen()) {
             this.close();
         }
@@ -260,7 +268,7 @@ export class DatePickerComponent implements ControlValueAccessor {
 
         const parsed = parseDate(val);
         if (!parsed) {
-            this.inputError.set('Invalid date');
+            this.inputError.set(this.limitMessage() || 'Invalid date');
             this.selectedDate.set(null);
             this.onChange(val);
             return;

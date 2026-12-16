@@ -31,6 +31,7 @@
             [ngModelOptions]="{ standalone: true }"
             (ngModelChange)="onDateInput($event)"
             (click)="$event.stopPropagation()"
+            (blur)="showLimitErrorIfIncomplete()"
             (keydown.enter)="onEnterKey()"
         />
         @if (!readonly()) {

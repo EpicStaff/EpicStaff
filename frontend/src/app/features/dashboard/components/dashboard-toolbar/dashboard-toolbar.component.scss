@@ -51,6 +51,11 @@
         background-color: var(--color-input-background);
     }
 
+    // Both fields have the same limits and the message is wider than a field, so two messages would overlap.
+    .dashboard-toolbar__date:has(.date-picker__error) ~ .dashboard-toolbar__date .date-picker__error {
+        display: none;
+    }
+
     .date-picker .date-picker__input {
         flex: 1 1 auto;
         width: auto;

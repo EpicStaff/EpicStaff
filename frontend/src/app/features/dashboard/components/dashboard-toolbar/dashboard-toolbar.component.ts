@@ -6,7 +6,7 @@ import { DashboardExportService } from '../../services/dashboard-export.service'
 import { DashboardFiltersService } from '../../services/dashboard-filters.service';
 import {
     isPermittedDate,
-    maxPermittedDate,
+    MAX_PERMITTED_DATE,
     MIN_PERMITTED_DATE,
     parsePickerDate,
     toPickerDate,
@@ -29,10 +29,7 @@ export class DashboardToolbarComponent {
     protected readonly calendarMinWidth = CALENDAR_MIN_WIDTH;
     protected readonly toPickerDate = toPickerDate;
     protected readonly minDate = toPickerDate(MIN_PERMITTED_DATE);
-
-    protected maxDate(): string {
-        return toPickerDate(maxPermittedDate());
-    }
+    protected readonly maxDate = toPickerDate(MAX_PERMITTED_DATE);
 
     protected onFromChange(value: string): void {
         const from = parsePickerDate(value);
