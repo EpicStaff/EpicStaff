@@ -77,6 +77,58 @@ class TransferActionsMixin(InspectActionMixin, ExportJobActionMixin):
         return Response(summary, status=status.HTTP_200_OK)
 
 
+class FavoriteActionMixin:
+    """Adds `favorite/` (POST marks, DELETE unmarks) and the caller's `is_favorite` on each binding.
+
+    A favorite is personal: it belongs to the user who set it, not to the organization
+    the binding belongs to. Set `favorites_related_name` to the user's reverse name of
+    the binding's `favorited_by`.
+    """
+
+    favorites_related_name: str
+
+    def get_queryset(self):
+        """The organization's bindings, each carrying whether the caller favorited it.
+
+        One `EXISTS` subquery for the whole page rather than a lookup per row. A caller
+        that is not a person -- an API key, a plugin service account -- favorites
+        nothing, so the annotation is a constant for them.
+        """
+        author = resolve_author(self.request.user)
+        is_favorite = (
+            Exists(getattr(author, self.favorites_related_name).filter(pk=OuterRef("pk")))
+            if author is not None
+            else Value(False)
+        )
+        return super().get_queryset().annotate(is_favorite=is_favorite)
+
+    def get_permissions(self):
+        permissions = super().get_permissions()
+        # A favorite belongs to a person.
+        if self.action == "favorite":
+            return [*permissions, DenyPluginCredential()]
+        return permissions
+
+    @action(detail=True, methods=["post", "delete"], url_path="favorite")
+    def favorite(self, request: Request, pk: str) -> Response:
+        """Mark this item as the caller's favorite, or take the mark off again.
+
+        Idempotent both ways: marking what is already marked, and unmarking what is
+        not, both answer 200.
+
+        Raises:
+            Http404: No item with this id in the active org.
+        """
+        binding = self._get_binding_or_404(pk)
+        if request.method == "POST":
+            binding.favorited_by.add(request.user)
+        else:
+            binding.favorited_by.remove(request.user)
+        return Response(status=status.HTTP_200_OK)
+
+
+FAVORITE_ACTION_MAP = {"favorite": Permission.READ}
+
 TRANSFER_ACTION_MAP = {
     "export_jobs": Permission.EXPORT,
     "import_entity": Permission.CREATE,
@@ -88,7 +140,9 @@ TRANSFER_ACTION_MAP = {
     import_entity=extend_schema(**VENV_IMPORT_POST),
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
-class SandboxVenvBindingViewSet(TransferActionsMixin, OrgScopedViewSetMixin, GenericViewSet):
+class SandboxVenvBindingViewSet(
+    FavoriteActionMixin, TransferActionsMixin, OrgScopedViewSetMixin, GenericViewSet
+):
     """Venvs as this API exposes them: addressed by their binding, never by the
     sandbox's own id. The upstream id stays inside this package.
 
@@ -102,32 +156,11 @@ class SandboxVenvBindingViewSet(TransferActionsMixin, OrgScopedViewSetMixin, Gen
     service_class = VenvService
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.VENVS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, **TRANSFER_ACTION_MAP, "favorite": Permission.READ}
+    rbac_action_map = {**DEFAULT_ACTION_MAP, **TRANSFER_ACTION_MAP, **FAVORITE_ACTION_MAP}
     export_job_definition = export_definition(TransferJob.MainEntity.VENV)
     import_export_service = ViewSetImportExportService(EntityType.VENV)
+    favorites_related_name = "favorited_venvs"
     lookup_value_regex = "[0-9]+"
-
-    def get_queryset(self):
-        """The organization's bindings, each carrying whether the caller favorited it.
-
-        One `EXISTS` subquery for the whole page rather than a lookup per row. A caller
-        that is not a person -- an API key, a plugin service account -- favorites
-        nothing, so the annotation is a constant for them.
-        """
-        author = resolve_author(self.request.user)
-        is_favorite = (
-            Exists(author.favorited_venvs.filter(pk=OuterRef("pk")))
-            if author is not None
-            else Value(False)
-        )
-        return super().get_queryset().annotate(is_favorite=is_favorite)
-
-    def get_permissions(self):
-        permissions = super().get_permissions()
-        # A favorite belongs to a person.
-        if self.action == "favorite":
-            return [*permissions, DenyPluginCredential()]
-        return permissions
 
     def list(self, request: Request) -> Response:
         bindings = self.get_queryset().select_related("created_by")
@@ -222,23 +255,6 @@ class SandboxVenvBindingViewSet(TransferActionsMixin, OrgScopedViewSetMixin, Gen
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    @action(detail=True, methods=["post", "delete"], url_path="favorite")
-    def favorite(self, request: Request, pk: str) -> Response:
-        """Mark this venv as the caller's favorite, or take the mark off again.
-
-        Idempotent both ways: marking what is already marked, and unmarking what is
-        not, both answer 200.
-
-        Raises:
-            Http404: No venv with this id in the active org.
-        """
-        binding = self._get_binding_or_404(pk)
-        if request.method == "POST":
-            binding.favorited_by.add(request.user)
-        else:
-            binding.favorited_by.remove(request.user)
-        return Response(status=status.HTTP_200_OK)
-
     def _get_binding_or_404(self, pk: str) -> SandboxVenvBinding:
         return get_object_or_404(self.get_queryset().select_related("created_by"), pk=pk)
 
@@ -278,7 +294,7 @@ class SandboxVenvBindingViewSet(TransferActionsMixin, OrgScopedViewSetMixin, Gen
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
 class SandboxCustomLibraryBindingViewSet(
-    TransferActionsMixin, OrgScopedViewSetMixin, GenericViewSet
+    FavoriteActionMixin, TransferActionsMixin, OrgScopedViewSetMixin, GenericViewSet
 ):
     """Custom libraries as this API exposes them: addressed by their binding, never
     by the sandbox's own id. The upstream id stays inside this package.
@@ -291,9 +307,10 @@ class SandboxCustomLibraryBindingViewSet(
     service_class = CustomLibraryService
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.CUSTOM_LIBRARIES
-    rbac_action_map = {**DEFAULT_ACTION_MAP, **TRANSFER_ACTION_MAP}
+    rbac_action_map = {**DEFAULT_ACTION_MAP, **TRANSFER_ACTION_MAP, **FAVORITE_ACTION_MAP}
     export_job_definition = export_definition(TransferJob.MainEntity.CUSTOM_LIBRARY)
     import_export_service = ViewSetImportExportService(EntityType.CUSTOM_LIBRARY)
+    favorites_related_name = "favorited_custom_libraries"
     lookup_value_regex = "[0-9]+"
 
     def list(self, request: Request) -> Response:
@@ -352,9 +369,10 @@ class SandboxCustomLibraryBindingViewSet(
         return get_object_or_404(self.get_queryset().select_related("created_by"), pk=pk)
 
     def _as_response(self, item: dict, binding: SandboxCustomLibraryBinding) -> dict:
-        """Replace the upstream id with the binding's own, and add its owner."""
+        """Replace the upstream id with the binding's own, and add its owner and the caller's favorite mark."""
         item["id"] = binding.pk
         item["owner"] = serialize_owner(binding)
+        item["is_favorite"] = bool(getattr(binding, "is_favorite", False))
         return item
 
 
