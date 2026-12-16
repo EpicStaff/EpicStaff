@@ -3,7 +3,14 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
 
 import { DashboardFilters, DEFAULT_DASHBOARD_DAYS } from '../models/dashboard-filters.model';
-import { DashboardRange, lastDays, parseIsoDate, toIsoDate, toPeriodUnit } from '../utils/dashboard-range.util';
+import {
+    DashboardRange,
+    isPermittedDate,
+    lastDays,
+    parseIsoDate,
+    toIsoDate,
+    toPeriodUnit,
+} from '../utils/dashboard-range.util';
 
 @Injectable()
 export class DashboardFiltersService {
@@ -29,6 +36,9 @@ export class DashboardFiltersService {
 function parseFilters(params: ParamMap): DashboardFilters {
     const from = parseIsoDate(params.get('from'));
     const to = parseIsoDate(params.get('to'));
-    const range = from && to && from <= to ? { from, to } : lastDays(DEFAULT_DASHBOARD_DAYS);
+    const range =
+        from && to && from <= to && isPermittedDate(from) && isPermittedDate(to)
+            ? { from, to }
+            : lastDays(DEFAULT_DASHBOARD_DAYS);
     return { ...range, unit: toPeriodUnit(range) };
 }
