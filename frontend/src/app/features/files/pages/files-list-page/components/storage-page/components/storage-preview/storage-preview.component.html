@@ -8,12 +8,11 @@
     >
         <div class="storage-preview__header-left">
             <!-- Open, the sidebar's own header holds the toggle. -->
-            @if (!showSidebar()) {
-                <app-sidebar-toggle-button
-                    [expanded]="false"
-                    (toggled)="toggleSidebar.emit()"
-                />
-            }
+            <app-sidebar-toggle-button
+                [shown]="!showSidebar()"
+                [expanded]="false"
+                (toggled)="toggleSidebar.emit()"
+            />
             @if (item()) {
                 <div class="storage-preview__breadcrumbs">
                     @for (crumb of breadcrumbs; track crumb; let last = $last; let i = $index) {

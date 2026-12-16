@@ -7,8 +7,8 @@
     <input
         type="text"
         class="search__input"
-        placeholder="Search surfaces, agents, tools..."
-        aria-label="Search surfaces, agents, tools"
+        [placeholder]="label() + '...'"
+        [attr.aria-label]="label()"
         [ngModel]="value()"
         (ngModelChange)="onInput($event)"
         [ngModelOptions]="{ standalone: true }"

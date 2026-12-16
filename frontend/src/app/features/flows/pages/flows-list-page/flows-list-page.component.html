@@ -194,12 +194,11 @@
         <div class="body-content">
             <div class="breadcrumb-bar">
                 <!-- Open, the sidebar's own header holds the toggle. -->
-                @if (!showSidebar()) {
-                    <app-sidebar-toggle-button
-                        [expanded]="false"
-                        (toggled)="toggleSidebar()"
-                    />
-                }
+                <app-sidebar-toggle-button
+                    [shown]="!showSidebar()"
+                    [expanded]="false"
+                    (toggled)="toggleSidebar()"
+                />
                 <div class="breadcrumb-path">
                     <button
                         type="button"

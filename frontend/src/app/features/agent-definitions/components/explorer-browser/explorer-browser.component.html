@@ -5,6 +5,7 @@
 >
     <div class="browser__search">
         <app-tree-search
+            label="Search tools"
             [value]="store.search()"
             (valueChange)="store.setSearch($event)"
         />

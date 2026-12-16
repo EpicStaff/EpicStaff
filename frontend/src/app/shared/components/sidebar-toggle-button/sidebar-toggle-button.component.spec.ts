@@ -29,7 +29,8 @@ class PageWithSidebarComponent {
     readonly open = signal(true);
 }
 
-/** As the pages render it now: the sidebar, toggle included, stays mounted and slides out inert while closed. */
+/** As the pages render it now: the sidebar, toggle included, stays mounted and slides out inert while closed;
+ * the main pane's toggle stays too, with `shown` off while the sidebar is open. */
 @Component({
     imports: [SidebarSlideComponent, SidebarToggleButtonComponent],
     template: `
@@ -42,12 +43,11 @@ class PageWithSidebarComponent {
             </aside>
         </app-sidebar-slide>
         <main>
-            @if (!open()) {
-                <app-sidebar-toggle-button
-                    [expanded]="false"
-                    (toggled)="open.set(true)"
-                />
-            }
+            <app-sidebar-toggle-button
+                [expanded]="false"
+                [shown]="!open()"
+                (toggled)="open.set(true)"
+            />
         </main>
     `,
 })
@@ -82,6 +82,20 @@ describe('SidebarToggleButtonComponent', () => {
             'Collapse navigation',
             false,
         ]);
+    });
+
+    it('renders no button while not shown, and leaves the focus where it is when asked to take it', () => {
+        const fixture = TestBed.createComponent(SidebarToggleButtonComponent);
+        fixture.componentRef.setInput('shown', false);
+        fixture.detectChanges();
+        const elsewhere = document.body.appendChild(document.createElement('input'));
+        elsewhere.focus();
+
+        fixture.componentInstance.focus();
+
+        expect((fixture.nativeElement as HTMLElement).querySelector('button')).toBeNull();
+        expect(document.activeElement).toBe(elsewhere);
+        elsewhere.remove();
     });
 
     describe('focus handoff', () => {

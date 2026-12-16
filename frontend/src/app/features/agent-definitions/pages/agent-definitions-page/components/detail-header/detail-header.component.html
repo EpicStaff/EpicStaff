@@ -1,11 +1,10 @@
 <div class="detail-header">
     <!-- Open, the sidebar's own header holds the toggle. -->
-    @if (!showSidebar()) {
-        <app-sidebar-toggle-button
-            [expanded]="false"
-            (toggled)="toggleSidebar.emit()"
-        />
-    }
+    <app-sidebar-toggle-button
+        [shown]="!showSidebar()"
+        [expanded]="false"
+        (toggled)="toggleSidebar.emit()"
+    />
 
     <nav class="crumbs">
         @for (crumb of crumbs(); track $index; let last = $last) {

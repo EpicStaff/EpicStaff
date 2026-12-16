@@ -1,6 +1,37 @@
+@use '../../../../styles/sidebar-slide' as *;
+
+$pane-toggle-size: 28px;
+
 :host {
     display: inline-flex;
     flex-shrink: 0;
+}
+
+// The button's place in a header. It keeps its size while the button travels out of the flow, and grows or shrinks
+// along with the sidebar's slide when the button comes or goes.
+:host(.sidebar-toggle-place) {
+    width: $pane-toggle-size;
+    height: $pane-toggle-size;
+    transition:
+        width $sidebar-slide-timing,
+        margin-right $sidebar-slide-timing;
+}
+
+// No button, no room: the negative margin takes back the header's flex gap too.
+:host(.sidebar-toggle-place--empty) {
+    width: 0;
+    margin-right: calc(-1 * var(--sidebar-toggle-gap, 0px));
+}
+
+// The sidebar sliding out is still painted, but the main pane's toggle has already taken over from this one.
+:host-context(app-sidebar-slide[inert]) {
+    visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :host(.sidebar-toggle-place) {
+        transition: none;
+    }
 }
 
 .sidebar-toggle-button {
@@ -34,8 +65,8 @@
     }
 
     &--pane {
-        width: 28px;
-        height: 28px;
+        width: $pane-toggle-size;
+        height: $pane-toggle-size;
         border: 1px solid var(--color-text-secondary);
         border-radius: 4px;
         color: var(--color-text-secondary);
@@ -49,6 +80,13 @@
         &:focus-visible {
             outline-offset: -2px;
         }
+    }
+
+    // Fixed with no offsets: it stays where the header puts it, but neither the sidebar's nor the pane's edge clips it.
+    // Above the list pages' sticky breadcrumb bar (3), which it starts over when the sidebar opens.
+    &--travelling {
+        position: fixed;
+        z-index: 4;
     }
 
     &--pane.sidebar-toggle-button--active {

@@ -33,7 +33,8 @@
     &__header-left {
         display: flex;
         align-items: center;
-        gap: 0.625rem;
+        --sidebar-toggle-gap: 0.625rem;
+        gap: var(--sidebar-toggle-gap);
         flex: 1 1 auto;
         min-width: 0;
         overflow: hidden;
