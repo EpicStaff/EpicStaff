@@ -6,8 +6,11 @@ from unittest.mock import patch
 import pytest
 
 from agents.models import Surface, SurfaceStorageItem
+from rbac.models.enums import Permission
 from tables.models import (
+    FileExtractorNode,
     Graph,
+    GraphStorageFilePermission,
     NodeStorageAccessItem,
     NodeStorageAccessList,
     Session,
@@ -19,6 +22,7 @@ from tables.services.storage_service.base import SourceCleanupError
 from tables.services.storage_service.db_sync import StorageFileSync, storage_file_link_models
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.quota import org_used_bytes
+from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from tests.entity_permission_fixtures import unrestricted_storage_access
 
@@ -98,6 +102,32 @@ class TestSoftDelete:
         with pytest.raises(FileNotFoundError):
             manager.download(org.id, "a.txt")
         assert manager.search(org.id, "a", access=unrestricted_storage_access(org.id))[1] == 0
+
+    def test_binning_a_file_removes_its_flow_files_rows_and_picks_and_restore_brings_none_back(
+        self, manager, org
+    ):
+        seed_file(manager._backend, org.id, "a.txt", b"a")
+        row = StorageFile.objects.get(org=org, path="a.txt")
+        flows = [Graph.objects.create(org=org, name=name) for name in ("First", "Second")]
+        flow_rows = [
+            GraphStorageFilePermission.objects.create(
+                graph=flow, storage_file=row, permissions=Permission.LIST | Permission.READ
+            )
+            for flow in flows
+        ]
+        node = FileExtractorNode.objects.create(graph=flows[0], node_name="extract")
+        node.graph_storage_file_permissions.add(flow_rows[0])
+
+        manager.delete(org.id, "a.txt", user=None)
+
+        assert not GraphStorageFilePermission.all_objects.filter(storage_file=row).exists()
+        assert not FileExtractorNode.graph_storage_file_permissions.through.objects.exists()
+
+        StorageRecycleBinService(manager).restore(org.id, row.pk)
+
+        assert StorageFile.objects.filter(pk=row.pk).exists()
+        assert not GraphStorageFilePermission.all_objects.filter(storage_file=row).exists()
+        assert not FileExtractorNode.graph_storage_file_permissions.through.objects.exists()
 
 
 class TestOnSoftDelete:

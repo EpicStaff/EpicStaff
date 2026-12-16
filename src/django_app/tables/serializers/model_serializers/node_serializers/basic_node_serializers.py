@@ -146,7 +146,7 @@ class PythonNodeSerializer(
 
     class Meta:
         model = PythonNode
-        fields = "__all__"
+        exclude = ["graph_storage_file_permissions"]
 
 
 class FileExtractorNodeSerializer(
@@ -162,7 +162,7 @@ class FileExtractorNodeSerializer(
 
     class Meta:
         model = FileExtractorNode
-        fields = "__all__"
+        exclude = ["graph_storage_file_permissions"]
 
 
 class KeyValueTableReferenceField(OrgScopedPrimaryKeyRelatedField):
@@ -319,7 +319,7 @@ class AudioTranscriptionNodeSerializer(
 
     class Meta:
         model = AudioTranscriptionNode
-        fields = "__all__"
+        exclude = ["graph_storage_file_permissions"]
 
 
 class EdgeSerializer(

@@ -8,6 +8,7 @@ from django.db import models
 from django.db.models import F
 from django.db.models.functions import Length
 from loguru import logger
+from rbac.models.enums import Permission
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
 from src.shared.models.system_one import LLM_PROMPT_KIND, SYSTEM_ONE_PROMPT_KIND
@@ -42,6 +43,15 @@ def _storage_access_list_field(machine: str) -> models.OneToOneField:
         blank=True,
         related_name="+",
         help_text=f"The files and folders {machine} may reach. None: no files.",
+    )
+
+
+def _graph_storage_file_permissions_field(machine: str) -> models.ManyToManyField:
+    return models.ManyToManyField(
+        "GraphStorageFilePermission",
+        blank=True,
+        related_name="+",
+        help_text=f"The rows of its flow's Flow files {machine} picks.",
     )
 
 
@@ -211,6 +221,7 @@ class PythonNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFields
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE)
     test_input = models.JSONField(default=dict, blank=True)
     storage_access_list = _storage_access_list_field("this node's code")
+    graph_storage_file_permissions = _graph_storage_file_permissions_field("this node's code")
 
     class Meta:
         default_manager_name = "objects"
@@ -296,6 +307,7 @@ class FileExtractorNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDelet
         "Graph", on_delete=models.CASCADE, related_name="file_extractor_node_list"
     )
     storage_access_list = _storage_access_list_field("this node")
+    graph_storage_file_permissions = _graph_storage_file_permissions_field("this node")
 
     class Meta:
         default_manager_name = "objects"
@@ -339,6 +351,7 @@ class AudioTranscriptionNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, Soft
         "Graph", on_delete=models.CASCADE, related_name="audio_transcription_node_list"
     )
     storage_access_list = _storage_access_list_field("this node")
+    graph_storage_file_permissions = _graph_storage_file_permissions_field("this node")
 
     class Meta:
         default_manager_name = "objects"
@@ -702,6 +715,7 @@ class WebhookTriggerNode(
     )
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE)
     storage_access_list = _storage_access_list_field("this node's code")
+    graph_storage_file_permissions = _graph_storage_file_permissions_field("this node's code")
 
     class Meta:
         default_manager_name = "objects"
@@ -940,6 +954,12 @@ class ClassificationDecisionTableNode(
     )
     pre_storage_access_list = _storage_access_list_field("this node's pre code")
     post_storage_access_list = _storage_access_list_field("this node's post code")
+    pre_graph_storage_file_permissions = _graph_storage_file_permissions_field(
+        "this node's pre code"
+    )
+    post_graph_storage_file_permissions = _graph_storage_file_permissions_field(
+        "this node's post code"
+    )
     prompts = models.JSONField(default=dict, blank=True)
     default_llm_config = models.ForeignKey(
         "ai_models.LLMConfig",
@@ -1242,6 +1262,52 @@ class StorageFile(OrgScopedModel, LastEditTrackedModel, SoftDeleteFields):
                 opclasses=["int8_ops", "varchar_pattern_ops"],
                 condition=models.Q(active=True),
                 name="storage_file_live_path_prefix",
+            ),
+        ]
+
+
+class GraphStorageFilePermission(SoftDeleteFields):
+    """One row of a flow's Flow files: a storage file or folder and what the flow may do on it.
+
+    A file appears once per flow; a folder row covers everything inside it. Nodes of the
+    flow pick rows. Binning the file deletes its rows and the picks with them
+    (`storage_file_link_models`); a binned flow keeps its rows.
+    """
+
+    soft_delete_reference_fields = ("storage_file",)
+    graph = models.ForeignKey(
+        "Graph", on_delete=models.CASCADE, related_name="storage_file_permissions"
+    )
+    storage_file = models.ForeignKey(
+        "StorageFile", on_delete=models.CASCADE, related_name="graph_permissions"
+    )
+    permissions = models.IntegerField(
+        default=0,
+        help_text="Bitmask of rbac Permission bits; only LIST, READ, UPDATE and DELETE.",
+    )
+    added_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_manager_name = "objects"
+        base_manager_name = "all_objects"
+        constraints = [
+            soft_delete_consistency_constraint(),
+            models.UniqueConstraint(
+                fields=["graph", "storage_file"], name="unique_graph_storage_file"
+            ),
+            # The bits of `FLOW_FILE_PERMISSIONS` (machine_file_access.flow_files), no other.
+            models.CheckConstraint(
+                condition=models.Q(
+                    permissions=F("permissions").bitand(
+                        int(
+                            Permission.LIST
+                            | Permission.READ
+                            | Permission.UPDATE
+                            | Permission.DELETE
+                        )
+                    )
+                ),
+                name="graph_storage_file_permission_known_bits",
             ),
         ]
 

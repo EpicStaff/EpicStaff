@@ -18,4 +18,10 @@ class PythonNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serializers.Model
     class Meta:
         model = PythonNode
         # File access lists are never exported or imported: an imported node reaches no files.
-        exclude = ["created_at", "updated_at", "created_by", "storage_access_list"]
+        exclude = [
+            "created_at",
+            "updated_at",
+            "created_by",
+            "storage_access_list",
+            "graph_storage_file_permissions",
+        ]
