@@ -26,6 +26,7 @@ from proxies.sandbox.services import CustomLibraryService
 from rbac.authorship import resolve_author
 from rbac.models.enums import Permission, ResourceType
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from user_audit.targets import TargetDescription, target_type
 from utils.exception_handler import client_error_as_api_exception
 
 from tables.import_export.archive import ExportArchiveWriter, ImportArchive, invalid_archive
@@ -52,6 +53,9 @@ class CustomLibraryChangedError(ValidationError):
 class CustomLibraryStrategy(EntityImportExportStrategy):
     entity_type = EntityType.CUSTOM_LIBRARY
     serializer_class = CustomLibraryImportSerializer
+    # A name is unique in an organization, so an imported library is the
+    # organization's own when it is the same one, main entity or not.
+    reuse_when_main = True
 
     def get_instance(self, entity_id: int) -> SandboxCustomLibraryBinding | None:
         return SandboxCustomLibraryBinding.objects.filter(id=entity_id).first()
@@ -59,6 +63,14 @@ class CustomLibraryStrategy(EntityImportExportStrategy):
     def get_preview_data(self, instance: SandboxCustomLibraryBinding) -> dict:
         """Name the library rather than its binding id, which means nothing to a reader."""
         return {"id": instance.pk, "name": CustomLibraryService().name(instance)}
+
+    def describe_target(self, instance: SandboxCustomLibraryBinding) -> TargetDescription:
+        """Name the binding after the library the sandbox stores: the binding has no name."""
+        return TargetDescription(
+            type=target_type(SandboxCustomLibraryBinding),
+            id=str(instance.pk),
+            name=self.get_preview_data(instance)["name"],
+        )
 
     def get_org_scope_q(self, org_id: int) -> Q:
         if org_id is None:
@@ -69,20 +81,23 @@ class CustomLibraryStrategy(EntityImportExportStrategy):
         return {}
 
     def export_entity(self, instance: SandboxCustomLibraryBinding) -> dict:
-        """The library with every built version.
+        """The library with every built version, its wheels under a folder named after it.
 
         Which of them travel depends on the venvs of the export, which one entry
         cannot see; `trim_custom_library_versions` narrows them once all are collected.
         """
         service = CustomLibraryService()
         library = service.retrieve(instance)
+        # The sandbox stores the name canonicalized (lowercase, digits, `-`, `_`, `.`) and
+        # unique in the organization, so it is a safe folder name of its own.
+        name = library.get("name")
         return {
             "id": instance.pk,
-            "name": library.get("name"),
+            "name": name,
             "versions": [
                 {
                     "version": wheel["version"],
-                    "file": f"{ARCHIVE_DIRECTORY}/{instance.pk}/{wheel['wheel_filename']}",
+                    "file": f"{ARCHIVE_DIRECTORY}/{name}/{wheel['wheel_filename']}",
                 }
                 for wheel in _built_wheels(service.list_wheels(instance))
             ],
@@ -292,16 +307,29 @@ def trim_custom_library_versions(data: dict) -> None:
 
     A version travels when it satisfies the specification of at least one venv in
     `data` that installs the library; the rest would only make the archive larger.
+    A library no exported venv installs is exported for its own sake and keeps
+    every built version.
 
     Raises:
         ValidationError: `custom_library_missing` when a venv installs a custom library
             the export has no entry for, so the import could not check what it binds
             to; `custom_library_unbuilt` when a venv's specification matches no built
-            version, so the imported venv could never build. Rendered as 400.
+            version, so the imported venv could never build, or when a library
+            exported for its own sake has no built version at all. Rendered as 400.
     """
-    entries_by_name = {
-        canonicalize_name(entry["name"]): entry for entry in data.get(EntityType.CUSTOM_LIBRARY, [])
-    }
+    entries = data.get(EntityType.CUSTOM_LIBRARY, [])
+    # The sandbox names a library after its first built version, so a library with
+    # no name yet has none; only exporting it on its own can reach it, as no venv
+    # can name it.
+    if any(entry["name"] is None for entry in entries):
+        raise ValidationError(
+            (
+                "This custom library has no built version yet. Wait for its build "
+                "to finish or upload a version, then export again."
+            ),
+            code="custom_library_unbuilt",
+        )
+    entries_by_name = {canonicalize_name(entry["name"]): entry for entry in entries}
     specifications_by_name: dict[str, list[str]] = {}
     for venv in data.get(EntityType.VENV, []):
         for library in venv.get("libs") or []:
@@ -333,7 +361,18 @@ def trim_custom_library_versions(data: dict) -> None:
             specifications_by_name.setdefault(name, []).append(specification)
 
     for name, entry in entries_by_name.items():
-        specifications = specifications_by_name.get(name, [])
+        specifications = specifications_by_name.get(name)
+        if specifications is None:
+            if not entry["versions"]:
+                raise ValidationError(
+                    (
+                        f"The custom library '{entry['name']}' has no built version. "
+                        "Wait for its build to finish or upload a version, then "
+                        "export again."
+                    ),
+                    code="custom_library_unbuilt",
+                )
+            continue
         entry["versions"] = [
             version
             for version in entry["versions"]

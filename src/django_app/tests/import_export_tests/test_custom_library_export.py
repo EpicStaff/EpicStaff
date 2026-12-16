@@ -83,11 +83,11 @@ class TestCustomLibraryExport:
                 "versions": [
                     {
                         "version": "1.0",
-                        "file": f"custom_libraries/{library.pk}/acme_core-1.0-py3-none-any.whl",
+                        "file": "custom_libraries/acme-core/acme_core-1.0-py3-none-any.whl",
                     },
                     {
                         "version": "1.1",
-                        "file": f"custom_libraries/{library.pk}/acme_core-1.1-py3-none-any.whl",
+                        "file": "custom_libraries/acme-core/acme_core-1.1-py3-none-any.whl",
                     },
                 ],
             }

@@ -26,6 +26,7 @@ from enum import StrEnum
 
 from agents.models import AgentDefinition
 from django.db.models import Model, Q, QuerySet
+from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
 from rbac.models.enums import Permission, ResourceType
 from tables.import_export.archive import ExportArchiveWriter
 from tables.import_export.enums import EntityType
@@ -211,7 +212,10 @@ class EnvelopeExportDefinition(ExportJobDefinition):
 
     def item_name(self, instance) -> str:
         strategy = entity_registry.get_strategy(self.entity_type)
-        return str(strategy.get_preview_data(instance)["name"])
+        name = strategy.get_preview_data(instance)["name"]
+        # A custom library no build has named yet has no name; the job list then
+        # names the job by what it exports.
+        return "" if name is None else str(name)
 
     def write_archive(
         self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
@@ -501,6 +505,21 @@ EXPORT_JOB_DEFINITIONS: dict[str, ExportJobDefinition] = {
             scope=_in_org,
             lane=TransferLane.HEAVY,
             carries_knowledge_flag=True,
+        ),
+        # A venv's archive carries the custom libraries it installs.
+        EnvelopeExportDefinition(
+            entity_type=EntityType.VENV,
+            model=SandboxVenvBinding,
+            file_prefix="venv",
+            plural_label="venvs",
+            scope=_in_org,
+        ),
+        EnvelopeExportDefinition(
+            entity_type=EntityType.CUSTOM_LIBRARY,
+            model=SandboxCustomLibraryBinding,
+            file_prefix="custom_library",
+            plural_label="custom libraries",
+            scope=_in_org,
         ),
         AuditFilterPresetExportDefinition(),
         SessionExportDefinition(),

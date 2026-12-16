@@ -342,8 +342,8 @@ def venv_with_library(acme, sandbox, library_sandbox):
     return venv, library
 
 
-def _carries_only_version_1_0(exported, library) -> None:
-    member = f"custom_libraries/{library.pk}/acme_core-1.0-py3-none-any.whl"
+def _carries_only_version_1_0(exported) -> None:
+    member = "custom_libraries/acme-core/acme_core-1.0-py3-none-any.whl"
     [entry] = exported.envelope[EntityType.CUSTOM_LIBRARY]
     assert [version["file"] for version in entry["versions"]] == [member]
     assert exported.members[member] == b"wheel 77 1.0"
@@ -352,7 +352,7 @@ def _carries_only_version_1_0(exported, library) -> None:
 def test_a_nodes_export_carries_custom_library_wheels(
     library_exporter, acme, flow, venv_with_library
 ):
-    venv, library = venv_with_library
+    venv, _library = venv_with_library
     node = PythonNode.objects.create(
         graph=flow, python_code=PythonCode.objects.create(code="# x", venv=venv), node_name="py"
     )
@@ -367,13 +367,13 @@ def test_a_nodes_export_carries_custom_library_wheels(
     exported = run_job(job.id)
 
     assert exported.job.status == TransferJob.Status.COMPLETED, exported.job.error
-    _carries_only_version_1_0(exported, library)
+    _carries_only_version_1_0(exported)
 
 
 def test_a_json_decision_table_export_carries_custom_library_wheels(
     library_exporter, acme, flow, venv_with_library
 ):
-    venv, library = venv_with_library
+    venv, _library = venv_with_library
     node = ClassificationDecisionTableNode.objects.create(
         graph=flow,
         node_name="Router",
@@ -390,7 +390,7 @@ def test_a_json_decision_table_export_carries_custom_library_wheels(
     exported = run_job(job.id)
 
     assert exported.job.status == TransferJob.Status.COMPLETED, exported.job.error
-    _carries_only_version_1_0(exported, library)
+    _carries_only_version_1_0(exported)
 
 
 def test_a_nodes_export_with_a_lost_wheel_file_fails_with_a_message_naming_it(

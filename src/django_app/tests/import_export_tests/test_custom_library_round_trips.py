@@ -59,8 +59,9 @@ def beta_client(beta, django_user_model):
             ResourceType.AGENTS.value: FULL_CRUD | EXPORT,
             ResourceType.SURFACES.value: FULL_CRUD,
             ResourceType.LLM_CONFIGS.value: FULL_CRUD,
+            ResourceType.VENVS.value: int(Permission.READ) | EXPORT,
             # An export carries custom library packages only for a reader of them.
-            ResourceType.CUSTOM_LIBRARIES.value: int(Permission.READ),
+            ResourceType.CUSTOM_LIBRARIES.value: int(Permission.READ) | EXPORT,
         },
     )
 
@@ -245,3 +246,27 @@ def test_decision_table_node_round_trip(
     _import_sync(acme_client, f"/api/graphs/{acme_flow.id}/partial-import/", exported)
 
     _assert_acme_installs_the_carried_library(acme, sandbox, library_sandbox)
+
+
+def test_venv_round_trip(beta_client, acme_client, acme, beta_venv, sandbox, library_sandbox):
+    exported = _export(beta_client, "/api/venvs/export-jobs/", {"ids": [beta_venv.id]})
+
+    _import_sync(acme_client, "/api/venvs/import/", exported)
+
+    _assert_acme_installs_the_carried_library(acme, sandbox, library_sandbox)
+
+
+def test_custom_library_round_trip_carries_every_built_version(
+    beta_client, acme_client, acme, beta, library_sandbox
+):
+    library = upstream_library(library_sandbox, beta, library_id=77)
+    upstream_wheel(library_sandbox, 77, "1.0", wheel_id=501)
+    upstream_wheel(library_sandbox, 77, "2.0", wheel_id=502)
+    upstream_wheel(library_sandbox, 77, "3.0", status="failed", wheel_id=503)
+    exported = _export(beta_client, "/api/custom-libraries/export-jobs/", {"ids": [library.id]})
+
+    _import_sync(acme_client, "/api/custom-libraries/import/", exported)
+
+    [acme_library] = SandboxCustomLibraryBinding.objects.filter(org_id=acme.id)
+    wheels = library_sandbox.wheels[int(acme_library.resource_id)]
+    assert sorted(wheel["content"] for wheel in wheels) == [b"wheel 77 1.0", b"wheel 77 2.0"]

@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db.models import Exists, OuterRef, Value
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import DenyPluginCredential, HasOrgPermission
 from rbac.authorship.policy import resolve_author
@@ -17,6 +18,11 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 from src.shared.models import UserAction
+from tables.import_export.enums import EntityType
+from tables.models import TransferJob
+from tables.serializers.serializers import ImportRequestSerializer
+from tables.serializers.transfer_job_serializers import ExportJobCreateSerializer
+from tables.services.import_export_service import ViewSetImportExportService
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import check_venv_write
 from tables.services.storage_grants.actor import GrantActor
@@ -27,6 +33,9 @@ from tables.services.storage_grants.tool_lock import (
     grant_locks_for_venvs,
     libs_lock_message,
 )
+from tables.services.transfer_jobs.export_definitions import export_definition
+from tables.swagger_schemas.tools_schemas import CUSTOM_LIBRARY_IMPORT_POST, VENV_IMPORT_POST
+from tables.views.mixins import ExportJobActionMixin, InspectActionMixin
 from user_audit.recorder import record_user_action
 from user_audit.targets import TargetDescription, target_type
 
@@ -47,7 +56,39 @@ def serialize_owner(binding: AbstractBinding) -> dict | None:
     }
 
 
-class SandboxVenvBindingViewSet(OrgScopedViewSetMixin, GenericViewSet):
+class TransferActionsMixin(InspectActionMixin, ExportJobActionMixin):
+    """Adds `import/`, `import/inspect/` and `export-jobs/` for `import_export_service`'s entity.
+
+    The import runs within the request, and the export file is the `.zip` an export
+    job writes: a venv's carries the custom libraries it installs, each with its wheels.
+    """
+
+    import_export_service: ViewSetImportExportService
+
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_entity(self, request: Request) -> Response:
+        file_serializer = ImportRequestSerializer(data=request.data)
+        file_serializer.is_valid(raise_exception=True)
+        summary = self.import_export_service.import_entity(
+            file_serializer.validated_data["file"],
+            user=request.user,
+            org_id=self.get_active_org_id(),
+        )
+        return Response(summary, status=status.HTTP_200_OK)
+
+
+TRANSFER_ACTION_MAP = {
+    "export_jobs": Permission.EXPORT,
+    "import_entity": Permission.CREATE,
+    "inspect_import": Permission.CREATE,
+}
+
+
+@extend_schema_view(
+    import_entity=extend_schema(**VENV_IMPORT_POST),
+    export_jobs=extend_schema(request=ExportJobCreateSerializer),
+)
+class SandboxVenvBindingViewSet(TransferActionsMixin, OrgScopedViewSetMixin, GenericViewSet):
     """Venvs as this API exposes them: addressed by their binding, never by the
     sandbox's own id. The upstream id stays inside this package.
 
@@ -61,7 +102,9 @@ class SandboxVenvBindingViewSet(OrgScopedViewSetMixin, GenericViewSet):
     service_class = VenvService
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.VENVS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "favorite": Permission.READ}
+    rbac_action_map = {**DEFAULT_ACTION_MAP, **TRANSFER_ACTION_MAP, "favorite": Permission.READ}
+    export_job_definition = export_definition(TransferJob.MainEntity.VENV)
+    import_export_service = ViewSetImportExportService(EntityType.VENV)
     lookup_value_regex = "[0-9]+"
 
     def get_queryset(self):
@@ -230,7 +273,13 @@ class SandboxVenvBindingViewSet(OrgScopedViewSetMixin, GenericViewSet):
         return item
 
 
-class SandboxCustomLibraryBindingViewSet(OrgScopedViewSetMixin, GenericViewSet):
+@extend_schema_view(
+    import_entity=extend_schema(**CUSTOM_LIBRARY_IMPORT_POST),
+    export_jobs=extend_schema(request=ExportJobCreateSerializer),
+)
+class SandboxCustomLibraryBindingViewSet(
+    TransferActionsMixin, OrgScopedViewSetMixin, GenericViewSet
+):
     """Custom libraries as this API exposes them: addressed by their binding, never
     by the sandbox's own id. The upstream id stays inside this package.
 
@@ -242,6 +291,9 @@ class SandboxCustomLibraryBindingViewSet(OrgScopedViewSetMixin, GenericViewSet):
     service_class = CustomLibraryService
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.CUSTOM_LIBRARIES
+    rbac_action_map = {**DEFAULT_ACTION_MAP, **TRANSFER_ACTION_MAP}
+    export_job_definition = export_definition(TransferJob.MainEntity.CUSTOM_LIBRARY)
+    import_export_service = ViewSetImportExportService(EntityType.CUSTOM_LIBRARY)
     lookup_value_regex = "[0-9]+"
 
     def list(self, request: Request) -> Response:

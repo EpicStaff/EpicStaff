@@ -15,6 +15,7 @@ from packaging.utils import canonicalize_name
 from proxies.sandbox.models import SandboxVenvBinding
 from proxies.sandbox.services import CustomLibraryService, VenvService
 from rbac.authorship import resolve_author
+from user_audit.targets import TargetDescription, target_type
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
@@ -39,6 +40,14 @@ class VenvStrategy(EntityImportExportStrategy):
         """Name the environment rather than its binding id, which means nothing to a reader."""
         venv = VenvService().retrieve(instance)
         return {"id": instance.pk, "name": venv.get("name")}
+
+    def describe_target(self, instance: SandboxVenvBinding) -> TargetDescription:
+        """Name the binding after the environment the sandbox stores: the binding has no name."""
+        return TargetDescription(
+            type=target_type(SandboxVenvBinding),
+            id=str(instance.pk),
+            name=self.get_preview_data(instance)["name"],
+        )
 
     def extract_dependencies_from_instance(self, instance: SandboxVenvBinding) -> dict:
         """The custom libraries the environment installs, so the archive carries them.

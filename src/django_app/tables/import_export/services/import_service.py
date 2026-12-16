@@ -220,6 +220,7 @@ class ImportService:
                 ),
                 org_id=org_id,
                 target=instance,
+                target_description=strategy.describe_target(instance),
                 actor=actor,
             )
         return denied
