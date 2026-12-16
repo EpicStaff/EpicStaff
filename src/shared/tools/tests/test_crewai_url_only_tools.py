@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import FakeResponse, load_tool, make_fake_requests_get
+from conftest import load_tool
 
 IMAGE_URL = "https://example.com/picture.png"
 SECRET = "SECRET-LOCAL-CONTENT"
@@ -47,8 +47,6 @@ def vision_api_image_urls(monkeypatch) -> list[str]:
 
 
 TOOL_CALLS = {
-    "crewai_txt_search_tool_tool": lambda tool, source: tool.main(txt=source, search_query="needle"),
-    "crewai_xml_search_tool": lambda tool, source: tool.main(search_query="needle", xml=source),
     "crewai_ocr_tool": lambda tool, source: tool.main(image_path_url=source),
     "crewai_vision_tool": lambda tool, source: tool.main(image_path_url=source),
     "crewai_github_search_tool": lambda tool, source: tool.main(search_query="needle", repo_path_or_url=source),
@@ -80,9 +78,9 @@ LOCAL_SOURCE_FORMS = {
 def test_local_source_is_refused_without_opening_it(
     tool_dir, source_form, tmp_path, opened_paths, vision_api_image_urls
 ):
-    # A .png holding XML, so every tool's former local branch would accept and read it.
+    # A .png, so the image tools' former local branch would accept and read it.
     local_file = tmp_path / "secret.png"
-    local_file.write_text(f"<root><item>needle {SECRET}</item></root>\n")
+    local_file.write_text(f"needle {SECRET}\n")
     local_source = tmp_path if tool_dir == "crewai_github_search_tool" else local_file
     source = LOCAL_SOURCE_FORMS[source_form](local_source)
     tool = load_configured_tool(tool_dir)
@@ -93,20 +91,6 @@ def test_local_source_is_refused_without_opening_it(
     assert SECRET not in str(result)
     assert not [path for path in opened_paths if path.startswith(str(tmp_path))]
     assert vision_api_image_urls == []
-
-
-def _serve_txt(monkeypatch, url):
-    monkeypatch.setattr(
-        "requests.get",
-        make_fake_requests_get({url: FakeResponse(text="first line\nneedle in a line\n")}),
-    )
-
-
-def _serve_xml(monkeypatch, url):
-    monkeypatch.setattr(
-        "requests.get",
-        make_fake_requests_get({url: FakeResponse(text="<root><item>needle in xml</item></root>")}),
-    )
 
 
 def _serve_git_repo(monkeypatch, url):
@@ -121,8 +105,6 @@ def _serve_git_repo(monkeypatch, url):
 @pytest.mark.parametrize(
     "tool_dir, url, serve, expected",
     [
-        ("crewai_txt_search_tool_tool", "https://example.com/notes.txt", _serve_txt, "needle in a line"),
-        ("crewai_xml_search_tool", "http://example.com/data.xml", _serve_xml, "<item>needle in xml</item>"),
         ("crewai_ocr_tool", IMAGE_URL, None, "text from the image"),
         ("crewai_vision_tool", IMAGE_URL, None, "text from the image"),
         ("crewai_github_search_tool", "https://github.com/org/repo", _serve_git_repo, "needle in the repo"),

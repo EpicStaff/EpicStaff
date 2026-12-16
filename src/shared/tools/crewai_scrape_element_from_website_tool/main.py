@@ -99,7 +99,7 @@ def _public_only_resolution():
 MAX_REDIRECTS = 3
 
 
-# Copied verbatim across the 4 scraping tools that guard requests.get (see
+# Guards requests.get (see
 # `_ssrf_guard` above for why this can't live in a shared module either).
 # `requests.get` follows redirects BY DEFAULT, which would bypass
 # `_ssrf_guard` entirely (the guard checks the URL given to it, not

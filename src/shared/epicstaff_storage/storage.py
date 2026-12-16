@@ -73,7 +73,7 @@ def split_lines(content: str) -> list[str]:
     This is the single source of truth for line counting/addressing:
     ``count_lines``, ``read_lines``, and ``insert_lines`` below, plus the
     ``s3_file_count_lines_tool`` / ``s3_file_insert_tool`` /
-    ``s3_file_line_read_tool`` / ``s3_bash_tool`` (head/tail) callers, all
+    ``s3_file_line_read_tool`` callers, all
     rely on this so identical content yields identical line numbers
     everywhere.
     """

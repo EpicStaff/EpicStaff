@@ -5,8 +5,8 @@ def main(file_path: str, content: str = "", fail_if_exists: bool = True) -> str:
     try:
         if fail_if_exists and storage.exists(file_path):
             return (
-                f"File already exists: {file_path}. Use s3_file_write_tool to overwrite it, "
-                "or pass fail_if_exists=false to overwrite here."
+                f"File already exists: {file_path}. Pass fail_if_exists=false to overwrite it, "
+                "or use s3_file_edit_tool to change part of it."
             )
         storage.write(file_path, content)
     except FileNotFoundError:

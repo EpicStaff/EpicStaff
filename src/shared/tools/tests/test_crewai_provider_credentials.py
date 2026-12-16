@@ -13,16 +13,14 @@ before the tool is loaded.
 """
 
 import json
-import socket
 import sys
 from dataclasses import dataclass
 from types import ModuleType, SimpleNamespace
 from typing import Callable
 
 import pytest
-import requests
 
-from conftest import TOOLS_ROOT, FakeResponse, load_tool_main
+from conftest import TOOLS_ROOT, load_tool_main
 
 SRC_DIR = TOOLS_ROOT.parent.parent
 if str(SRC_DIR) not in sys.path:
@@ -65,27 +63,14 @@ def _fake_openai(monkeypatch, calls: ProviderCalls):
     def client(api_key):
         calls.record("openai", api_key)
         content = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="described"))])
-        image = SimpleNamespace(data=[SimpleNamespace(url="https://img/1.png", revised_prompt="a cube")])
         embedding = SimpleNamespace(data=[SimpleNamespace(embedding=[0.1, 0.2])])
         return SimpleNamespace(
             chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs: calls.operation(content))),
-            images=SimpleNamespace(generate=lambda **kwargs: calls.operation(image)),
             embeddings=SimpleNamespace(create=lambda **kwargs: calls.operation(embedding)),
         )
 
     monkeypatch.setattr(openai, "OpenAI", client)
     monkeypatch.setattr(openai, "Client", client)
-
-
-def _fake_jina(monkeypatch, calls: ProviderCalls):
-    # Every host resolves to a public address, so the SSRF guard passes offline.
-    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port: [(None, None, None, None, ("93.184.216.34", 0))])
-
-    def get(url, headers=None, timeout=None, allow_redirects=True):
-        calls.record("jina", headers["Authorization"])
-        return calls.operation(FakeResponse(text="markdown content"))
-
-    monkeypatch.setattr(requests, "get", get)
 
 
 def _fake_scrapfly(monkeypatch, calls: ProviderCalls):
@@ -121,28 +106,6 @@ def _fake_qdrant(monkeypatch, calls: ProviderCalls):
     )
 
 
-def _fake_couchbase(monkeypatch, calls: ProviderCalls):
-    class Cluster:
-        def __init__(self, connection_string, authenticator):
-            calls.record("couchbase", connection_string, *authenticator)
-
-        def bucket(self, name):
-            # The tool's embed() is a stub that raises before scope.search runs, so the scope is never used.
-            return SimpleNamespace(scope=lambda name: None)
-
-    _module(monkeypatch, "couchbase")
-    _module(monkeypatch, "couchbase.search", SearchRequest=SimpleNamespace(create=lambda request: request))
-    _module(monkeypatch, "couchbase.cluster", Cluster=Cluster)
-    _module(monkeypatch, "couchbase.options", SearchOptions=SimpleNamespace)
-    _module(monkeypatch, "couchbase.auth", PasswordAuthenticator=lambda username, password: (username, password))
-    _module(
-        monkeypatch,
-        "couchbase.vector_search",
-        VectorQuery=lambda *args: args,
-        VectorSearch=SimpleNamespace(from_vector_query=lambda query: query),
-    )
-
-
 def _fake_mongodb(monkeypatch, calls: ProviderCalls):
     _fake_openai(monkeypatch, calls)
 
@@ -169,27 +132,9 @@ class CredentialCase:
     call: Callable
     # Exactly what the providers must receive when `config` is set.
     expected_credentials: list[tuple]
-    provider_errors_are_scrubbed: bool = True
 
 
 CASES = [
-    CredentialCase(
-        "crewai_jina_scraper_website_tool",
-        {"api_key": SECRET},
-        _fake_jina,
-        lambda tool: tool.main(website_url="https://example.com/page", api_key=AGENT_VALUE),
-        [("jina", f"Bearer {SECRET}")],
-        # Jina gets the key in a header; requests' errors carry the URL, never
-        # headers, so the tool hands them to the agent as they are.
-        provider_errors_are_scrubbed=False,
-    ),
-    CredentialCase(
-        "crewai_dalle_tool",
-        {"api_key": SECRET},
-        _fake_openai,
-        lambda tool: tool.main(image_description="a cube", api_key=AGENT_VALUE),
-        [("openai", SECRET)],
-    ),
     CredentialCase(
         "crewai_scrapfly_scrape_website_tool",
         {"api_key": SECRET},
@@ -219,20 +164,6 @@ CASES = [
             query="vectors", collection_name="docs", qdrant_url=AGENT_VALUE, openai_api_key=AGENT_VALUE
         ),
         [("qdrant", "https://qdrant.internal", SECRET), ("openai", SECRET)],
-    ),
-    CredentialCase(
-        "crewai_couchbase_tool",
-        {"connection_string": "couchbase://db.internal", "username": "reader", "password": SECRET},
-        _fake_couchbase,
-        lambda tool: tool.main(
-            query="vectors",
-            bucket_name="bucket",
-            scope_name="scope",
-            collection_name="docs",
-            index_name="index",
-            password=AGENT_VALUE,
-        ),
-        [("couchbase", "couchbase://db.internal", "reader", SECRET)],
     ),
     CredentialCase(
         "crewai_mongodb_vector_search_tool",
@@ -284,11 +215,7 @@ def test_missing_credentials_are_reported_without_calling_the_provider(case, mon
     assert calls.credentials == []
 
 
-@pytest.mark.parametrize(
-    "case",
-    [case for case in CASES if case.provider_errors_are_scrubbed],
-    ids=[case.tool_dir for case in CASES if case.provider_errors_are_scrubbed],
-)
+@EACH_CASE
 def test_provider_errors_do_not_echo_the_credentials(case, monkeypatch):
     tool, calls = _load(case, monkeypatch, case.config)
     calls.fail = True

@@ -73,7 +73,7 @@
  make shared-tests-<suite> ARGS=<pytest-args>
    One suite: tools, models, audit, dotdict, epicstaff_storage,
    communication.
-   Example: make shared-tests-tools ARGS="-k s3_bash"
+   Example: make shared-tests-tools ARGS="-k s3_grep"
 
  ENV FILE
 ----------------------------------------------------------------
