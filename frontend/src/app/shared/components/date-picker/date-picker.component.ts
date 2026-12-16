@@ -45,6 +45,7 @@ export interface DayCell {
     isToday: boolean;
     isSelected: boolean;
     isPast: boolean;
+    isOutOfRange: boolean;
 }
 
 /** Parse dd.mm.yyyy string into a Date, or null if invalid. */
@@ -66,6 +67,8 @@ function formatDate(date: Date): string {
     const y = String(date.getFullYear());
     return `${d}.${m}.${y}`;
 }
+
+let nextLimitErrorId = 0;
 
 @Component({
     selector: 'app-date-picker',
@@ -91,6 +94,10 @@ export class DatePickerComponent implements ControlValueAccessor {
     allowPastDates = input<boolean>(false);
     /** Lets the calendar grow wider than a narrow trigger; by default it matches the trigger width. */
     dropdownMinWidth = input<number | null>(null);
+    /** Earliest selectable date, dd.mm.yyyy (like the field itself). */
+    minDate = input<string>('');
+    /** Latest selectable date, dd.mm.yyyy. */
+    maxDate = input<string>('');
     /** Readonly mode: renders the current date as plain text (no calendar, no editing). */
     readonly = input<boolean>(false);
 
@@ -113,6 +120,26 @@ export class DatePickerComponent implements ControlValueAccessor {
     /** The input's accessible name and tooltip: the label shown above it isn't tied to it. */
     protected readonly fieldName = computed(() => this.label() || 'Date');
 
+    protected readonly limitErrorId = `date-picker-limit-error-${nextLimitErrorId++}`;
+
+    private readonly minLimit = computed(() => parseDate(this.minDate()));
+    private readonly maxLimit = computed(() => parseDate(this.maxDate()));
+
+    private readonly limitMessage = computed(() => {
+        const min = this.minLimit() ? this.minDate() : '';
+        const max = this.maxLimit() ? this.maxDate() : '';
+        if (min && max) return `Enter a date from ${min} to ${max}`;
+        if (min) return `Enter a date on or after ${min}`;
+        if (max) return `Enter a date on or before ${max}`;
+        return '';
+    });
+
+    /** Text shown below a field with limits; the generic input errors only colour the border. */
+    protected readonly limitError = computed(() => {
+        const message = this.limitMessage();
+        return message && this.inputError() === message ? message : '';
+    });
+
     dayCells = computed<DayCell[]>(() => {
         const view = this.viewDate();
         const selected = this.selectedDate();
@@ -130,7 +157,14 @@ export class DatePickerComponent implements ControlValueAccessor {
         const cells: DayCell[] = [];
 
         for (let i = 0; i < leadingEmpties; i++) {
-            cells.push({ day: null, date: null, isToday: false, isSelected: false, isPast: false });
+            cells.push({
+                day: null,
+                date: null,
+                isToday: false,
+                isSelected: false,
+                isPast: false,
+                isOutOfRange: false,
+            });
         }
 
         for (let d = 1; d <= daysInMonth; d++) {
@@ -140,7 +174,7 @@ export class DatePickerComponent implements ControlValueAccessor {
             const isSelected = selected
                 ? selected.getFullYear() === year && selected.getMonth() === month && selected.getDate() === d
                 : false;
-            cells.push({ day: d, date, isToday, isSelected, isPast });
+            cells.push({ day: d, date, isToday, isSelected, isPast, isOutOfRange: this.isOutOfRange(date) });
         }
 
         return cells;
@@ -201,7 +235,15 @@ export class DatePickerComponent implements ControlValueAccessor {
         }
     }
 
+    /** With limits set, a half-typed or empty date is an error once the user is done typing, not on every key. */
+    protected showLimitErrorIfIncomplete(): void {
+        const message = this.limitMessage();
+        if (!message || this.readonly() || parseDate(this.inputValue())) return;
+        this.inputError.set(message);
+    }
+
     onEnterKey(): void {
+        this.showLimitErrorIfIncomplete();
         if (this.isOpen()) {
             this.close();
         }
@@ -226,7 +268,7 @@ export class DatePickerComponent implements ControlValueAccessor {
 
         const parsed = parseDate(val);
         if (!parsed) {
-            this.inputError.set('Invalid date');
+            this.inputError.set(this.limitMessage() || 'Invalid date');
             this.selectedDate.set(null);
             this.onChange(val);
             return;
@@ -243,6 +285,13 @@ export class DatePickerComponent implements ControlValueAccessor {
             }
         }
 
+        if (this.isOutOfRange(parsed)) {
+            this.inputError.set(this.limitMessage());
+            this.selectedDate.set(null);
+            this.onChange(val);
+            return;
+        }
+
         this.inputError.set('');
         this.selectedDate.set(parsed);
         this.viewDate.set(new Date(parsed.getFullYear(), parsed.getMonth(), 1));
@@ -251,7 +300,7 @@ export class DatePickerComponent implements ControlValueAccessor {
 
     selectDay(cell: DayCell): void {
         if (this.readonly()) return;
-        if (!cell.date || (!this.allowPastDates() && cell.isPast)) return;
+        if (!cell.date || cell.isOutOfRange || (!this.allowPastDates() && cell.isPast)) return;
         this.selectedDate.set(cell.date);
         this.inputError.set('');
         const formatted = formatDate(cell.date);
@@ -350,6 +399,12 @@ export class DatePickerComponent implements ControlValueAccessor {
         }
         this.onTouched();
         this.isOpen.set(false);
+    }
+
+    private isOutOfRange(date: Date): boolean {
+        const min = this.minLimit();
+        const max = this.maxLimit();
+        return (!!min && date < min) || (!!max && date > max);
     }
 
     // ControlValueAccessor

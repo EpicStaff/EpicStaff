@@ -16,21 +16,27 @@
     aria-label="Period"
 >
     <span class="dashboard-toolbar__label">Date</span>
-    <app-date-picker
-        class="dashboard-toolbar__date"
-        [allowPastDates]="true"
-        [dropdownMinWidth]="calendarMinWidth"
-        [ngModel]="toPickerDate(filters().from)"
-        (ngModelChange)="onFromChange($event)"
-    />
-    <span class="dashboard-toolbar__label">—</span>
-    <app-date-picker
-        class="dashboard-toolbar__date"
-        [allowPastDates]="true"
-        [dropdownMinWidth]="calendarMinWidth"
-        [ngModel]="toPickerDate(filters().to)"
-        (ngModelChange)="onToChange($event)"
-    />
+    <div class="dashboard-toolbar__dates">
+        <app-date-picker
+            class="dashboard-toolbar__date"
+            [allowPastDates]="true"
+            [minDate]="minDate"
+            [maxDate]="maxDate"
+            [dropdownMinWidth]="calendarMinWidth"
+            [ngModel]="toPickerDate(filters().from)"
+            (ngModelChange)="onFromChange($event)"
+        />
+        <span class="dashboard-toolbar__label">—</span>
+        <app-date-picker
+            class="dashboard-toolbar__date"
+            [allowPastDates]="true"
+            [minDate]="minDate"
+            [maxDate]="maxDate"
+            [dropdownMinWidth]="calendarMinWidth"
+            [ngModel]="toPickerDate(filters().to)"
+            (ngModelChange)="onToChange($event)"
+        />
+    </div>
 </div>
 
 <span
