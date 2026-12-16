@@ -200,7 +200,6 @@ class PythonCodeToolSerializer(
             "python_code",
             "is_favorite",
             "built_in",
-            "use_storage",
             "labels",
             "created_by",
             "created_at",

@@ -29,7 +29,7 @@ from tables.serializers.utils.description_sanitizer import sanitize_description
 # created_at/updated_at (and the source org), which a re-created tool never
 # matches. built_in is left out because create_entity always stores False: a
 # built-in whose code changed would otherwise be copied again on every import.
-COMPARED_FIELDS = ("description", "variables", "use_storage")
+COMPARED_FIELDS = ("description", "variables")
 
 
 def python_code_key(code: str, venv_id: int | None, entrypoint: str) -> tuple:

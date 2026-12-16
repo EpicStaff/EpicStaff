@@ -29,7 +29,6 @@ def _project_python_code_tools(entities: list, data: dict) -> list:
                 "description": entry.get("description"),
                 "python_code": entry.get("python_code"),
                 "variables": entry.get("variables"),
-                "use_storage": entry.get("use_storage"),
             }
         )
     return items

@@ -466,28 +466,16 @@ class ConverterService(metaclass=SingletonMeta):
             rt_provider=rt_provider,
         )
 
-        # Check if any tools require storage and mint credentials if needed
+        # A tool has storage only when the surface grants it files (see
+        # `_tool_storage_allowed_paths`), so the union of its paths decides the account.
         try:
             union_allowed_paths = set()
-            needs_storage = False
-
             for tool in surface_resolution.tools:
                 tool_data = tool.data
                 if isinstance(tool_data, PythonCodeToolData) and tool_data.python_code.use_storage:
-                    needs_storage = True
-                    if tool_data.python_code.storage_allowed_paths:
-                        union_allowed_paths.update(tool_data.python_code.storage_allowed_paths)
+                    union_allowed_paths.update(tool_data.python_code.storage_allowed_paths)
 
-            if needs_storage and not union_allowed_paths:
-                # A realtime chat has no folder of its own, so nothing can be
-                # granted: start the chat without an account. The realtime
-                # service answers a storage tool call with a clear error.
-                logger.warning(
-                    "Realtime chat {} has storage tools but no attached files; "
-                    "starting without storage credentials",
-                    rt_agent_chat.id,
-                )
-            elif needs_storage:
+            if union_allowed_paths:
                 rt_agent_chat_data.storage_credentials = (
                     session_credential_service.issue_for_realtime_chat(
                         realtime_agent_chat=rt_agent_chat,
@@ -551,6 +539,30 @@ class ConverterService(metaclass=SingletonMeta):
             and var.get("default_value") is not None
         }
 
+    def _tool_storage_allowed_paths(
+        self,
+        graph_id: int | None,
+        session_id: int | None,
+        granted_paths_override: list[str] | None,
+    ) -> list[str] | None:
+        """Return the storage paths a python tool's run may reach, or None for no storage.
+
+        A tool has storage exactly when what hands it to the agent grants at least one
+        file or folder: the surface's granted paths (`granted_paths_override`), else the
+        flow's attached files. The session folder `sessions/<id>/` is added only to a run
+        that already has a grant, so on its own it never gives a tool storage.
+        """
+        granted_paths = granted_paths_override
+        if granted_paths is None and graph_id is not None:
+            granted_paths = self._resolve_allowed_paths_for_graph(graph_id)
+        if not granted_paths:
+            return None
+        if session_id is None:
+            return granted_paths
+        # Rebuild rather than `.append()`: the override may be one list shared across
+        # several tool conversions (see `base_node_payload_service._build_tool_pool`).
+        return [*granted_paths, f"sessions/{session_id}/"]
+
     def convert_python_code_tool_to_pydantic(
         self,
         python_code_tool: PythonCodeTool,
@@ -569,19 +581,11 @@ class ConverterService(metaclass=SingletonMeta):
         secrets travel and the tool reads it through `resolve_setting`. An empty name
         or description falls back to the tool's own.
         """
-        storage_allowed_paths = None
+        storage_allowed_paths = self._tool_storage_allowed_paths(
+            graph_id, session_id, storage_allowed_paths_override
+        )
         storage_org_prefix = None
-        if python_code_tool.use_storage:
-            if storage_allowed_paths_override is not None:
-                storage_allowed_paths = storage_allowed_paths_override
-            elif graph_id is not None:
-                storage_allowed_paths = self._resolve_allowed_paths_for_graph(graph_id)
-            if session_id is not None and storage_allowed_paths is not None:
-                # `storage_allowed_paths_override` may be a list shared across
-                # several tool conversions in the same caller loop (see
-                # `base_node_payload_service._build_tool_pool`) -- rebuild rather
-                # than `.append()` so we never mutate a caller-owned list.
-                storage_allowed_paths = [*storage_allowed_paths, f"sessions/{session_id}/"]
+        if storage_allowed_paths:
             if storage_org_prefix_override is not None:
                 storage_org_prefix = storage_org_prefix_override
             elif graph_id is not None:
@@ -595,7 +599,7 @@ class ConverterService(metaclass=SingletonMeta):
         user_defaults = self._get_user_input_defaults(variables)
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
-            use_storage=python_code_tool.use_storage,
+            use_storage=bool(storage_allowed_paths),
             storage_allowed_paths=storage_allowed_paths,
             storage_org_prefix=storage_org_prefix,
             session_id=session_id,
@@ -645,19 +649,12 @@ class ConverterService(metaclass=SingletonMeta):
             "Error reading python tool configuration. How did you even pass validation?"
         )
 
-        storage_allowed_paths = None
+        storage_allowed_paths = self._tool_storage_allowed_paths(
+            graph_id, session_id, storage_allowed_paths_override
+        )
         storage_org_prefix = None
-        if python_code_tool.use_storage:
-            if storage_allowed_paths_override is not None:
-                storage_allowed_paths = storage_allowed_paths_override
-            elif graph_id is not None:
-                storage_allowed_paths = self._resolve_allowed_paths_for_graph(graph_id)
-            if session_id is not None and storage_allowed_paths is not None:
-                # See `convert_python_code_tool_to_pydantic` -- rebuild instead of
-                # `.append()` to avoid mutating a caller-owned override list.
-                storage_allowed_paths = [*storage_allowed_paths, f"sessions/{session_id}/"]
-            if graph_id is not None:
-                storage_org_prefix = self._resolve_org_prefix_for_graph(graph_id)
+        if storage_allowed_paths and graph_id is not None:
+            storage_org_prefix = self._resolve_org_prefix_for_graph(graph_id)
 
         org_id = None
         if graph_id is not None:
@@ -671,7 +668,7 @@ class ConverterService(metaclass=SingletonMeta):
         python_code.global_kwargs = global_kwargs
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
-            use_storage=python_code_tool.use_storage,
+            use_storage=bool(storage_allowed_paths),
             storage_allowed_paths=storage_allowed_paths,
             storage_org_prefix=storage_org_prefix,
             session_id=session_id,

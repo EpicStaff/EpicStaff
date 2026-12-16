@@ -95,28 +95,24 @@ class RunPythonCodeService(metaclass=SingletonMeta):
 
         execution_id = self.gen_execution_id()
 
-        # A bare "Test run" has no graph/session context to resolve
-        # storage_allowed_paths from (unlike converter_service's node/tool
-        # conversions). use_storage is derived from whether this PythonCode
-        # is used by at least one storage-enabled PythonCodeTool belonging
-        # to *this* organization -- an org-scoped filter, since a different
-        # tenant's tool marked use_storage=True must never be able to flip
-        # storage on for this org's Test run.
-        #
-        # CredentialScopeValidator fails closed on an empty/missing
-        # storage_allowed_paths (no more "whole org prefix" default), so an
-        # explicit, narrow path scoped to this one execution is passed here
-        # rather than relying on any default.
-        use_storage = PythonCodeTool.objects.filter(
-            python_code=python_code, use_storage=True, org_id=organization_id
-        ).exists()
-        storage_org_prefix = org_storage_prefix(organization_id) if use_storage else None
-        storage_allowed_paths = [f"test-runs/{execution_id}/"] if use_storage else None
         # Built-in tool code runs in the sandbox's own venv, the way the real run sends it.
         built_in_tool = PythonCodeTool.objects.filter(
             python_code=python_code, built_in=True
         ).first()
         system_venv = built_in_tool.system_venv if built_in_tool is not None else None
+
+        # A bare Test run has no surface or flow to grant files, so the code of any
+        # python tool visible to this org gets storage on its own scratch folder only.
+        # Org-scoped: another tenant's tool on this code must not turn storage on here.
+        # CredentialScopeValidator fails closed on empty paths, so the folder is explicit.
+        use_storage = (
+            built_in_tool is not None
+            or PythonCodeTool.objects.filter(
+                python_code=python_code, org_id=organization_id
+            ).exists()
+        )
+        storage_org_prefix = org_storage_prefix(organization_id) if use_storage else None
+        storage_allowed_paths = [f"test-runs/{execution_id}/"] if use_storage else None
 
         python_code_result = self._create_pending_result(
             execution_id=execution_id,

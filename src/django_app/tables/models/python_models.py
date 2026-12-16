@@ -99,7 +99,6 @@ class PythonCodeTool(
     variables = models.JSONField(default=list, blank=True)
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE, null=False)
     built_in = models.BooleanField(default=False)
-    use_storage = models.BooleanField(default=False)
     libraries = models.JSONField(
         default=list,
         blank=True,
