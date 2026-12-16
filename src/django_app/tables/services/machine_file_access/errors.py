@@ -1,12 +1,15 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import Enum
 
-from rbac.access.entity_permissions._wording import _action_label
+from rbac.access.entity_permissions._wording import _action_label, _action_labels
 from rbac.access.entity_permissions.errors import (
     DeniedEntity,
     EntityPermissionDeniedError,
     _DenialWording,
 )
 from storage_credentials.exceptions import TemporaryPolicyTooLargeError
+from tables.services.machine_file_access.compiler import _entry_path
 
 
 class MachineFileAccessTooLargeError(TemporaryPolicyTooLargeError):
@@ -153,6 +156,94 @@ class _RunsWithFileAccessDeniedError(MachineFileAccessDeniedError):
 
     def __init__(self, *, refusal: MachineFileAccessDeniedError, message: str):
         self._message = message
+        super().__init__(
+            denied=refusal.denied,
+            denied_inside=refusal.denied_inside,
+            hidden_denied_count=refusal.given_hidden_denied_count,
+            more_denied_count=refusal.given_more_denied_count,
+        )
+
+    def _wording(
+        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+    ) -> str:
+        return self._message
+
+
+class FlowFileCellChange(Enum):
+    """What a save does to one action of a row of Flow files: how its refusal opens."""
+
+    TICKED = 'You can\'t give this flow {action} on the {item_type} "{path}"'
+    UNTICKED = 'You can\'t take {action} on the {item_type} "{path}" away from this flow'
+    ROW_REMOVED = 'You can\'t remove the {item_type} "{path}" from this flow'
+
+
+@dataclass(frozen=True)
+class RefusedFlowFileCell:
+    """One action of a row of Flow files a save may not change, on a file the saver can view.
+
+    Attributes:
+        path: The row's file or folder, as `StorageFile.path` holds it.
+        action_name: The action of the row, as people read it (`_FileAccessFlag.action_name`).
+        missing: The actions the saver lacks for it, as a bit mask.
+        missing_inside: They are lacking on something inside the folder, not on the folder itself.
+    """
+
+    path: str
+    item_type: str
+    action_name: str
+    change: FlowFileCellChange
+    missing: int
+    missing_inside: bool
+
+
+class _FlowFilesWording:
+    """Says which actions of a flow's Flow files a save may not change, and what the saver lacks.
+
+    One sentence per refused action, naming the action that is missing; a removed row is
+    told once for each place something is lacking. Nothing inside a folder is named.
+    """
+
+    def __init__(self, cells: Sequence[RefusedFlowFileCell]):
+        self._cells = cells
+
+    def text(self) -> str:
+        missing_by_sentence: dict[tuple[str, str], int] = {}
+        for cell in self._cells:
+            opening = cell.change.value.format(
+                action=cell.action_name.capitalize(),
+                item_type=cell.item_type,
+                path=_entry_path(cell.path, cell.item_type),
+            )
+            place = "something inside it" if cell.missing_inside else "it"
+            missing_by_sentence[opening, place] = (
+                missing_by_sentence.get((opening, place), 0) | cell.missing
+            )
+        return " ".join(
+            f"{opening}: your role lacks {_listed(_action_labels(missing))} on {place}."
+            for (opening, place), missing in missing_by_sentence.items()
+        )
+
+
+def _listed(words: Sequence[str]) -> str:
+    """The words as a sentence lists them: "Create, Edit and Delete"."""
+    return " and ".join(filter(None, [", ".join(words[:-1]), words[-1]]))
+
+
+class FlowFilesChangeDeniedError(MachineFileAccessDeniedError):
+    """A save refused because it changes actions of the flow's Flow files the saver does not hold (403).
+
+    The body names the files as every ceiling refusal does; the message says which
+    actions of which rows may not be changed.
+
+    Args:
+        refusal: The ceiling's refusal of every changed action.
+        cells: The refused actions of rows the saver can view.
+    """
+
+    def __init__(
+        self, *, refusal: MachineFileAccessDeniedError, cells: Sequence[RefusedFlowFileCell]
+    ):
+        self._message = _FlowFilesWording(cells).text()
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,

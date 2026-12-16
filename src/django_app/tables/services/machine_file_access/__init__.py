@@ -10,6 +10,8 @@ else:
   holds (`MachineFileAccessCeiling`).
 - `flow_files`: a flow's Flow files rows, their action bitmask, and the node fields
   picking them (`NODE_FILE_ACCESS_SLOTS`).
+- `flow_file_save`: saving a flow's whole list of Flow files with the flow
+  (`FlowFileSave`).
 - `node_lists`: a node's own lists, taken out of its save, checked and written.
 - `surface_rows`: the rows surfaces give agents: a surface's own rows and the surfaces
   a node attaches (a save, a copy or an import attaching one).

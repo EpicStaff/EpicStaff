@@ -1,5 +1,6 @@
 from functools import cached_property
 
+from agents.serializers.surface_serializers import _HiddenStorageFileReadsAsNullMixin
 from django.db import transaction
 from django.db.models import Prefetch
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
@@ -24,6 +25,7 @@ from tables.models.graph_models import (
     GraphOrganization,
     GraphOrganizationUser,
     GraphSessionMessage,
+    GraphStorageFilePermission,
 )
 from tables.models.label_models import Label
 from tables.serializers.base_serializer import BaseGraphEntityMixin
@@ -50,7 +52,9 @@ from tables.serializers.model_serializers.node_serializers.trigger_serializers i
     WebhookTriggerNodeSerializer,
 )
 from tables.serializers.model_serializers.tag_serializers import GraphTagSerializer
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
+from tables.services.machine_file_access.flow_files import flow_file_actions
 from tables.validators.note_metadata import validate_note_metadata
 
 
@@ -245,6 +249,30 @@ class _SubflowsShownToTheCaller:
         ]
 
 
+class GraphStorageFilePermissionSerializer(
+    _HiddenStorageFileReadsAsNullMixin, ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
+    """One row of a flow's Flow files: a storage file or folder and the actions the flow may take on it.
+
+    `storage_file` is null when the caller cannot view the file; its name is in
+    `reference_names` all the same. Written with the flow's bulk save, never here.
+    """
+
+    reference_name_fields = {"storage_file": "file"}
+
+    actions = serializers.SerializerMethodField()
+
+    class Meta:
+        model = GraphStorageFilePermission
+        fields = ["storage_file", "actions"]
+        read_only_fields = fields
+        # For the schema: the id reads as null for a file the caller cannot view.
+        extra_kwargs = {"storage_file": {"allow_null": True}}
+
+    def get_actions(self, row: GraphStorageFilePermission) -> list[str]:
+        return flow_file_actions(row.permissions)
+
+
 class GraphLastEditStateSerializer(serializers.ModelSerializer):
     """The Graph's own persisted fields, compared to detect an edit of the Graph itself.
 
@@ -303,6 +331,7 @@ class GraphSerializer(
         required=False,
     )
     graph_note_list = GraphNoteSerializer(many=True, read_only=True)
+    storage_file_permissions = GraphStorageFilePermissionSerializer(many=True, read_only=True)
     save_version = serializers.IntegerField(required=True)
     name = serializers.CharField(
         validators=[
@@ -342,6 +371,7 @@ class GraphSerializer(
             "schedule_trigger_node_list",
             "label_ids",
             "graph_note_list",
+            "storage_file_permissions",
             "save_version",
             "node_number_seq",
             "created_by",

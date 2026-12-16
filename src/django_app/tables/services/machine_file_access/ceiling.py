@@ -14,7 +14,12 @@ from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models.enums import Permission
 from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
-from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
+from tables.services.machine_file_access.errors import (
+    FlowFileCellChange,
+    FlowFilesChangeDeniedError,
+    MachineFileAccessDeniedError,
+    RefusedFlowFileCell,
+)
 
 _FOLDER = "folder"
 
@@ -166,6 +171,63 @@ class MachineFileAccessCeiling:
         )
         if refusal is not None:
             raise refusal
+
+    def assert_may_change_flow_files(
+        self, before: list[FileAccessRow], after: list[FileAccessRow]
+    ) -> None:
+        """Require the saver to hold every action of a flow's Flow files that `after` changes.
+
+        Who ticked an action does not matter: ticking it and unticking it both need what
+        giving it to a machine needs (the class docstring), and a row that is gone needs
+        it for each action it had ticked. An action left as it was needs nothing.
+
+        Args:
+            before: The flow's rows now, a file or folder once.
+            after: Its rows after the save, a file or folder once.
+
+        Raises:
+            FlowFilesChangeDeniedError: The saver lacks what a changed action needs. The
+                body is every ceiling refusal's; the message names only rows the saver
+                can view.
+        """
+        changes = _flow_file_changes(before, after)
+        shortfalls = self._shortfalls(
+            {
+                path: _Granted(item_type, frozenset(changed))
+                for path, (item_type, changed) in changes.items()
+            }
+        )
+        if not shortfalls:
+            return
+        masks = self._resolver.file_masks_for_paths(shortfalls)
+        raise FlowFilesChangeDeniedError(
+            refusal=self._denial(shortfalls),
+            cells=[
+                cell
+                for path, shortfall in shortfalls.items()
+                # A row of a file the saver cannot view is refused without being named.
+                if masks[path] & Permission.READ
+                for cell in _refused_flow_file_cells(path, *changes[path], shortfall)
+            ],
+        )
+
+    def viewable_files(self, file_ids: Iterable[int]) -> dict[int, tuple[str, str]]:
+        """Return the (path, item type) of each of these stored files and folders the saver can view, by id.
+
+        A file of another organization or in the recycle bin is left out like one that
+        does not exist. One query; no ids, no query.
+        """
+        file_ids = set(file_ids)
+        if not file_ids:
+            return {}
+        kind = kind_for(_FILE_KIND_CODE)
+        viewable = self._resolver.accessible(
+            kind, Permission.READ, kind.model._default_manager.filter(pk__in=file_ids)
+        )
+        return {
+            file_id: (path, item_type)
+            for file_id, path, item_type in viewable.values_list("pk", "path", "item_type")
+        }
 
     def held_subset(
         self, rows: Iterable[FileAccessRow], *, source: str = ""
@@ -390,6 +452,60 @@ class MachineFileAccessCeiling:
 def _needed_on_a_folder(flag: _FileAccessFlag) -> int:
     """The actions a flag needs on a folder, as a bit mask: its action, and its folder action."""
     return int(flag.permission) | int(flag.permission_on_folder)
+
+
+def _flow_file_changes(
+    before: Sequence[FileAccessRow], after: Sequence[FileAccessRow]
+) -> dict[str, tuple[str, dict[str, FlowFileCellChange]]]:
+    """The actions that differ between two states of a flow's Flow files.
+
+    Returns:
+        By path, in path order: the item type, and the change of each differing flag by
+        flag name. A row that is gone changes each flag it allowed; one without an
+        allowed flag changes nothing by coming or going.
+    """
+    allowed_before = _granted_by_path(before)
+    allowed_after = _granted_by_path(after)
+    paths_after = {path for path, *_ in after}
+    changes = {}
+    for path in sorted(allowed_before.keys() | allowed_after.keys()):
+        was, now = allowed_before.get(path), allowed_after.get(path)
+        flags_before = was.flags if was else frozenset()
+        flags_after = now.flags if now else frozenset()
+        taken = (
+            FlowFileCellChange.UNTICKED if path in paths_after else FlowFileCellChange.ROW_REMOVED
+        )
+        changed = {
+            **dict.fromkeys(flags_after - flags_before, FlowFileCellChange.TICKED),
+            **dict.fromkeys(flags_before - flags_after, taken),
+        }
+        if changed:
+            changes[path] = ((was or now).item_type, changed)
+    return changes
+
+
+def _refused_flow_file_cells(
+    path: str, item_type: str, changed: Mapping[str, FlowFileCellChange], shortfall: _Shortfall
+) -> list[RefusedFlowFileCell]:
+    """The changed actions of one row the saver may not change, each with what they lack for it."""
+    cells = []
+    for flag in FILE_ACCESS_FLAGS:
+        if flag.field_name not in shortfall.flags:
+            continue
+        needed = _needed_on_a_folder(flag) if item_type == _FOLDER else int(flag.permission)
+        # A flag lacking on the folder itself is not asked about inside it (`_shortfalls`).
+        missing = needed & shortfall.missing
+        cells.append(
+            RefusedFlowFileCell(
+                path=path,
+                item_type=item_type,
+                action_name=flag.action_name,
+                change=changed[flag.field_name],
+                missing=missing or _needed_on_a_folder(flag) & shortfall.missing_inside,
+                missing_inside=not missing,
+            )
+        )
+    return cells
 
 
 def _judged_change(

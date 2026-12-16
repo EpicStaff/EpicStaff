@@ -138,6 +138,7 @@ from tables.models.graph_models import (
     GraphNote,
     GraphOrganization,
     GraphOrganizationUser,
+    GraphStorageFilePermission,
     KnowledgeNode,
     ScheduleTriggerNode,
     TelegramTriggerNode,
@@ -807,6 +808,10 @@ class GraphViewSet(
                 ),
                 "start_node_list",
                 Prefetch("graph_note_list", queryset=GraphNote.objects.all()),
+                Prefetch(
+                    "storage_file_permissions",
+                    queryset=GraphStorageFilePermission.objects.order_by("pk"),
+                ),
                 Prefetch(
                     "knowledge_node_list",
                     queryset=KnowledgeNode.objects.select_related(

@@ -24,6 +24,8 @@ from tables.import_export.registry import EntityRegistry
 from tables.import_export.services.import_service import _entity_permissions_of
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
+from tables.models.base_models import BaseGlobalNode
+from tables.models.graph_models import Edge
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
 from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
@@ -180,6 +182,10 @@ class PartialImportService:
         content = {}
         for list_key, field in graph_fields.items():
             if not isinstance(field, serializers.ListSerializer):
+                continue
+            # The flow's other lists (its Flow files) are not content: their ids are not
+            # node ids.
+            if not issubclass(field.child.Meta.model, (BaseGlobalNode, Edge)):
                 continue
             related_rows = getattr(graph, field.source).all()
             if list_key == "edge_list":

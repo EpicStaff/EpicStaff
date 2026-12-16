@@ -1,4 +1,5 @@
-from functools import lru_cache
+from collections.abc import Callable
+from functools import lru_cache, partial
 from uuid import UUID
 
 from django.apps import apps
@@ -32,6 +33,8 @@ from tables.services.graph_bulk_save_service.saveables import (
     _EdgeSaveable,
     _NodeSaveable,
 )
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.flow_file_save import FlowFileChanges, FlowFileSave
 from tables.services.machine_file_access.stored_rows import (
     _STORED_NODE_ROWS_CONTEXT_KEY,
     _StoredNodeRows,
@@ -42,6 +45,9 @@ from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_service import secret_use_service
 from tables.validators.run_refusal_validator import node_run_refusals
+
+# The flow's whole list of Flow files in the payload; left out, the rows stay as they are.
+FLOW_FILES_KEY = "storage_file_permissions"
 
 
 def _stored_secret_prefetches(model) -> list[Prefetch]:
@@ -70,6 +76,10 @@ class GraphBulkSaveService:
         Pass 2  execute deletions then saves atomically; nodes before edges
               so the temp_id -> real_id map is ready when edges are written.
 
+    The flow's Flow files (`FLOW_FILES_KEY`) are validated in Pass 1 and written in
+    Pass 2 after the deletions and before the nodes, under the delegation ceiling: a
+    refusal there (403) rolls the whole save back.
+
     Raises BulkSaveValidationError with every problem keyed by its list and item
     position (see `BulkSaveErrors`) if any entity fails validation. No DB writes
     happen in that case. An item error that can
@@ -78,7 +88,7 @@ class GraphBulkSaveService:
     violation at write time is raised the same way, so it is never a 500.
 
     A node gets a last edit only when its own state changed (a move is not a node
-    edit); the graph gets one when anything in it changed, moves included.
+    edit); the graph gets one when anything in it changed, moves and Flow files included.
     """
 
     # The active request, set per-invocation in save(). Threaded into every
@@ -123,6 +133,8 @@ class GraphBulkSaveService:
             self._serializer_context[LAST_EDIT_TRACKER_CONTEXT_KEY] = self._last_edit_tracker
 
         payload_temp_ids: set[str] = self._collect_payload_temp_ids(validated_input)
+        flow_files_data = validated_input.get(FLOW_FILES_KEY)
+        write_flow_files = None
 
         # Pass 1: validate saving version
         if graph.save_version != expected_save_version:
@@ -228,6 +240,13 @@ class GraphBulkSaveService:
             if existing_node_ref_errors:
                 all_errors.add_section("edge_list", existing_node_ref_errors)
 
+            # Pass 1: validate the flow's Flow files
+            if flow_files_data is not None:
+                flow_file_save = FlowFileSave(graph, _ceiling_for_request(request))
+                for index, problems in flow_file_save.validate(flow_files_data):
+                    all_errors.add_item(FLOW_FILES_KEY, index, problems)
+                write_flow_files = partial(flow_file_save.write, flow_files_data)
+
             all_errors.raise_if_any()
 
         # Pass 2: atomic write
@@ -238,6 +257,7 @@ class GraphBulkSaveService:
                 node_saveables,
                 edge_saveables,
                 expected_save_version,
+                write_flow_files,
             )
         except IntegrityError as error:
             # Safety net: the save_version check already serialises writers, so
@@ -537,8 +557,14 @@ class GraphBulkSaveService:
         node_saveables: list[_NodeSaveable],
         edge_saveables: list,
         expected_save_version: int,
+        write_flow_files: Callable[[], FlowFileChanges] | None,
     ):
-        """Atomically delete, then save nodes, then save edges."""
+        """Atomically delete, then save the Flow files, then nodes, then edges.
+
+        Args:
+            write_flow_files: Checks the Flow files the save carries under the delegation
+                ceiling and stores them; None when it carries none.
+        """
 
         # check if graph was changed meanwhile editing
         Graph.increment_version_if_current(pk=graph.pk, expected=expected_save_version)
@@ -548,6 +574,9 @@ class GraphBulkSaveService:
 
         deleted_count = self._execute_deletions(graph, deleted_data)
 
+        # Before the nodes, so a node can pick a row this save adds.
+        flow_files_changed = bool(write_flow_files and write_flow_files())
+
         # Nodes first — populates temp_id_map for new nodes.
         for ns in node_saveables:
             ns.save(temp_id_map)
@@ -556,7 +585,7 @@ class GraphBulkSaveService:
         for es in edge_saveables:
             es.resolve_and_save(temp_id_map)
 
-        self._record_last_edits(graph, deleted_count)
+        self._record_last_edits(graph, edited=bool(deleted_count) or flow_files_changed)
 
     @staticmethod
     def _assign_node_numbers(graph: Graph, node_saveables: list[_NodeSaveable]) -> None:
@@ -594,11 +623,17 @@ class GraphBulkSaveService:
                 deleted_count += deleted
         return deleted_count
 
-    def _record_last_edits(self, graph: Graph, deleted_count: int) -> None:
+    def _record_last_edits(self, graph: Graph, *, edited: bool) -> None:
+        """Record the last edits of the save.
+
+        Args:
+            edited: The save changed the graph by a write no serializer watched: a
+                deletion, or its Flow files.
+        """
         # Runs after every node, edge and deferred routing write, so nested child
         # rows and routing refs are part of each node's comparison.
         if self._last_edit_tracker is None:
             return
-        if deleted_count:
+        if edited:
             self._last_edit_tracker.mark_edited(graph)
         self._last_edit_tracker.finish()

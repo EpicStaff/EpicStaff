@@ -1,5 +1,6 @@
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse, inline_serializer
 from rest_framework import serializers as drf_serializers
+from tables.services.machine_file_access.flow_files import FLOW_FILE_ACTIONS
 from tables.swagger_schemas.common_schemas import (
     TRIGGER_NODES_REQUIRE_USE_403_RESPONSE,
     UNAUTHORIZED_401_RESPONSE,
@@ -20,7 +21,16 @@ SAVE_FLOW_SWAGGER = {
         "Requires UPDATE on flows. A non-empty `webhook_trigger_node_list`, "
         "`telegram_trigger_node_list` or `schedule_trigger_node_list` (any create or "
         "update of a trigger node, including a position-only change) also requires USE "
-        "on flows; deleting trigger nodes does not."
+        "on flows; deleting trigger nodes does not.\n\n"
+        "`storage_file_permissions` is the flow's whole list of Flow files: the storage "
+        "files and folders its nodes may use, each with the actions the flow may take on "
+        "it. Left out, the stored list is unchanged; sent, it replaces the stored list. "
+        "Ticking or unticking an action needs that action on the file, or on the folder "
+        "and everything inside it (List and View need View; Edit on a folder needs Edit "
+        "and Create); removing a row needs every action it has ticked. Otherwise the "
+        "save is refused with 403 `entity_permission_denied`. A row whose file the "
+        "caller cannot view reads with a null `storage_file` and is never changed by the "
+        "save: an entry with a null `storage_file` is skipped."
     ),
     "request": inline_serializer(
         name="SaveFlowRequest",
@@ -66,6 +76,20 @@ SAVE_FLOW_SWAGGER = {
             ),
             "edge_list": drf_serializers.ListField(
                 child=drf_serializers.DictField(), required=False
+            ),
+            "storage_file_permissions": inline_serializer(
+                name="SaveFlowStorageFilePermission",
+                fields={
+                    "storage_file": drf_serializers.IntegerField(
+                        allow_null=True, help_text="Id of the storage file or folder."
+                    ),
+                    "actions": drf_serializers.ListField(
+                        child=drf_serializers.CharField(),
+                        help_text=f"Any of: {', '.join(FLOW_FILE_ACTIONS)}.",
+                    ),
+                },
+                many=True,
+                required=False,
             ),
             "deleted": inline_serializer(
                 name="DeletedIds",
@@ -177,6 +201,10 @@ SAVE_FLOW_SWAGGER = {
                         "end_node_id": 101,
                         "metadata": {},
                     },
+                ],
+                "storage_file_permissions": [
+                    {"storage_file": 12, "actions": ["list", "read"]},
+                    {"storage_file": 15, "actions": ["list", "read", "update", "delete"]},
                 ],
                 "deleted": {
                     "python_node_ids": [8],
