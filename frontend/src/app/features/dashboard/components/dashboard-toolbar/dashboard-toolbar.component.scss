@@ -33,6 +33,24 @@
         padding: 0 6px;
     }
 
+    // The limits error floats under the fixed-width field so it neither widens nor wraps the toolbar row.
+    .dashboard-toolbar__date {
+        position: relative;
+    }
+
+    .date-picker__error {
+        position: absolute;
+        top: 100%;
+        left: 0;
+        z-index: 10;
+        width: max-content;
+        max-width: 280px;
+        padding: 4px 8px;
+        border-radius: 4px;
+        border: 1px solid var(--crimson-500);
+        background-color: var(--color-input-background);
+    }
+
     .date-picker .date-picker__input {
         flex: 1 1 auto;
         width: auto;

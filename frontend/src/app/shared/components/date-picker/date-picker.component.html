@@ -22,6 +22,8 @@
             class="date-picker__input"
             [placeholder]="placeholder()"
             [attr.aria-label]="fieldName()"
+            [attr.aria-invalid]="limitError() ? true : null"
+            [attr.aria-describedby]="limitError() && !errorMessage() ? limitErrorId : null"
             [matTooltip]="fieldName()"
             [disabled]="isDisabled()"
             [readonly]="readonly()"
@@ -63,6 +65,13 @@
 
 @if (errorMessage() && !readonly()) {
     <div class="date-picker__error">{{ errorMessage() }}</div>
+} @else if (limitError() && !readonly()) {
+    <div
+        class="date-picker__error"
+        [id]="limitErrorId"
+    >
+        {{ limitError() }}
+    </div>
 }
 
 <ng-template #dropdownTemplate>
@@ -140,13 +149,13 @@
                             class="date-picker__day"
                             [class.date-picker__day--today]="cell.isToday"
                             [class.date-picker__day--selected]="cell.isSelected"
-                            [class.date-picker__day--past]="cell.isPast"
+                            [class.date-picker__day--past]="cell.isPast || cell.isOutOfRange"
                             [style.background-color]="cell.isSelected ? resolvedActiveColor() : null"
                             [style.color]="cell.isSelected ? '#fff' : null"
                             [attr.aria-pressed]="cell.isSelected"
                             [attr.aria-label]="cell.date | date: 'd MMMM y'"
                             [matTooltip]="cell.date | date: 'd MMMM y'"
-                            [disabled]="!allowPastDates() && cell.isPast"
+                            [disabled]="(!allowPastDates() && cell.isPast) || cell.isOutOfRange"
                             (click)="selectDay(cell)"
                         >
                             {{ cell.day }}

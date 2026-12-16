@@ -9,6 +9,23 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAYS_BY_DAY = 62;
 const MAX_MONTHS_BY_MONTH = 36;
 
+export const MIN_PERMITTED_DATE = new Date(Date.UTC(2000, 0, 1));
+
+/**
+ * Latest permitted date, as a UTC midnight. It is the later of today in UTC and the user's local calendar day,
+ * so neither the default range (UTC today) nor the calendar's highlighted "today" (local) is ever refused.
+ * Computed on every call: the page stays open over midnight.
+ */
+export function maxPermittedDate(): Date {
+    const now = new Date();
+    const localDay = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    return new Date(Math.max(todayUtc().getTime(), localDay));
+}
+
+export function isPermittedDate(date: Date): boolean {
+    return date >= MIN_PERMITTED_DATE && date <= maxPermittedDate();
+}
+
 export function rangeDays({ from, to }: DashboardRange): number {
     return Math.round((to.getTime() - from.getTime()) / DAY_MS) + 1;
 }

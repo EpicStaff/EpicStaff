@@ -19,6 +19,8 @@
     <app-date-picker
         class="dashboard-toolbar__date"
         [allowPastDates]="true"
+        [minDate]="minDate"
+        [maxDate]="maxDate()"
         [dropdownMinWidth]="calendarMinWidth"
         [ngModel]="toPickerDate(filters().from)"
         (ngModelChange)="onFromChange($event)"
@@ -27,6 +29,8 @@
     <app-date-picker
         class="dashboard-toolbar__date"
         [allowPastDates]="true"
+        [minDate]="minDate"
+        [maxDate]="maxDate()"
         [dropdownMinWidth]="calendarMinWidth"
         [ngModel]="toPickerDate(filters().to)"
         (ngModelChange)="onToChange($event)"

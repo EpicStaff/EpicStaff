@@ -4,7 +4,13 @@ import { ButtonComponent, DatePickerComponent, IconButtonComponent } from '@shar
 
 import { DashboardExportService } from '../../services/dashboard-export.service';
 import { DashboardFiltersService } from '../../services/dashboard-filters.service';
-import { parsePickerDate, toPickerDate } from '../../utils/dashboard-range.util';
+import {
+    isPermittedDate,
+    maxPermittedDate,
+    MIN_PERMITTED_DATE,
+    parsePickerDate,
+    toPickerDate,
+} from '../../utils/dashboard-range.util';
 
 const CALENDAR_MIN_WIDTH = 260;
 
@@ -22,17 +28,22 @@ export class DashboardToolbarComponent {
     protected readonly filters = this.filtersService.filters;
     protected readonly calendarMinWidth = CALENDAR_MIN_WIDTH;
     protected readonly toPickerDate = toPickerDate;
+    protected readonly minDate = toPickerDate(MIN_PERMITTED_DATE);
+
+    protected maxDate(): string {
+        return toPickerDate(maxPermittedDate());
+    }
 
     protected onFromChange(value: string): void {
         const from = parsePickerDate(value);
-        if (!from) return;
+        if (!from || !isPermittedDate(from)) return;
         const { to } = this.filters();
         this.filtersService.setRange({ from, to: from > to ? from : to });
     }
 
     protected onToChange(value: string): void {
         const to = parsePickerDate(value);
-        if (!to) return;
+        if (!to || !isPermittedDate(to)) return;
         const { from } = this.filters();
         this.filtersService.setRange({ from: to < from ? to : from, to });
     }
