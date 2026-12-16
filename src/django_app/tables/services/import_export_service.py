@@ -38,7 +38,7 @@ def ensure_job_import_version(envelope: dict) -> None:
     `archive_required`, because only an archive holds the collection's files.
 
     Raises:
-        ValidationError: {"code": "use_sync_import"} for a version before archives;
+        ValidationError: `use_sync_import` for a version before archives;
             the synchronous import's message for a version that is not a whole number.
     """
     try:
@@ -47,10 +47,7 @@ def ensure_job_import_version(envelope: dict) -> None:
         raise ValidationError(str(error)) from error
     if version < ARCHIVE_IMPORT_VERSION:
         raise ValidationError(
-            {
-                "code": "use_sync_import",
-                "detail": "This export is older than archives; import it directly.",
-            }
+            "This export is older than archives; import it directly.", code="use_sync_import"
         )
 
 

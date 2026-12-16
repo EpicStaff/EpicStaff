@@ -143,8 +143,8 @@ class TestCustomLibraryImport:
         with pytest.raises(ValidationError) as refusal:
             import_archive(exported, target_org, user=regular_user)
 
-        assert refusal.value.detail["code"] == "custom_library_conflict"
-        message = str(refusal.value.detail["detail"])
+        assert refusal.value.get_codes() == ["custom_library_conflict"]
+        message = str(refusal.value.detail[0])
         assert "acme-core" in message
         assert "1.1" in message
         assert "1.0" not in message
@@ -159,8 +159,8 @@ class TestCustomLibraryImport:
         with pytest.raises(ValidationError) as refusal:
             import_archive(exported, target_org, user=regular_user)
 
-        assert refusal.value.detail["code"] == "custom_library_conflict"
-        assert "1.1" in str(refusal.value.detail["detail"])
+        assert refusal.value.get_codes() == ["custom_library_conflict"]
+        assert "1.1" in str(refusal.value.detail[0])
         assert library_sandbox.uploads == []
 
     def test_no_create_permission_is_refused(
@@ -203,7 +203,7 @@ class TestCustomLibraryImport:
                 user=regular_user,
             )
 
-        assert refusal.value.detail["code"] == "archive_required"
+        assert refusal.value.get_codes() == ["archive_required"]
 
     @pytest.mark.parametrize(
         "member",
@@ -218,7 +218,7 @@ class TestCustomLibraryImport:
         with pytest.raises(ValidationError) as refusal:
             import_archive(exported, target_org, user=regular_user, edit=point_elsewhere)
 
-        assert refusal.value.detail["code"] == "invalid_archive"
+        assert refusal.value.get_codes() == ["invalid_archive"]
         assert library_sandbox.uploads == []
 
     def test_failed_import_removes_created_library_after_venvs(

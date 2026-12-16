@@ -394,7 +394,7 @@ def test_vectors_of_different_lengths_in_one_rag_are_refused(
     with pytest.raises(ValidationError) as raised:
         _import(archive_of(collection), target_org)
 
-    assert raised.value.detail["code"] == "invalid_archive"
+    assert raised.value.get_codes() == ["invalid_archive"]
     _assert_nothing_written(target_org)
     # The documents' files were written before the chunks failed; the rollback removed them.
     assert not [key for key in knowledge_bucket.files if key.startswith(f"documents/org_{target_org.pk}/")]
@@ -423,7 +423,7 @@ def test_a_collection_without_an_archive_is_refused(collection, target_org, arch
             export_data, main_entity=EntityType.SOURCE_COLLECTION, org_id=target_org.id
         )
 
-    assert raised.value.detail["code"] == "archive_required"
+    assert raised.value.get_codes() == ["archive_required"]
     _assert_nothing_written(target_org)
 
 

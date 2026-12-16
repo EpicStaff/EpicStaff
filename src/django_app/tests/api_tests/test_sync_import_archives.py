@@ -33,7 +33,7 @@ from tables.models import (
 from tables.services.transfer_jobs import job_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.transfer_job_helpers import export_via_job
-from tests.error_envelope import attr_details, error_codes
+from tests.error_envelope import error_codes
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.import_export_tests.test_custom_library_export import custom_venv, tool_on
 from tests.import_export_tests.venv_fakes import (
@@ -377,5 +377,6 @@ def test_a_tool_json_naming_a_custom_library_needs_the_archive(client, beta, bet
     )
 
     assert response.status_code == 400
-    # A refusal raised as {"code", "detail"} renders as two items, the code under "code".
-    assert {"attr": "code", "detail": "archive_required"} in attr_details(response.json())
+    [error] = response.json()["errors"]
+    assert error["code"] == "archive_required"
+    assert error["attr"] is None

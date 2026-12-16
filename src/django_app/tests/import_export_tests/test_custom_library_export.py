@@ -143,9 +143,9 @@ class TestCustomLibraryExport:
         with pytest.raises(ValidationError) as refusal:
             export_tools(default_org, tool)
 
-        assert refusal.value.detail["code"] == "custom_library_unbuilt"
-        assert "acme-core" in str(refusal.value.detail["detail"])
-        assert ">=1.0" in str(refusal.value.detail["detail"])
+        assert refusal.value.get_codes() == ["custom_library_unbuilt"]
+        assert "acme-core" in str(refusal.value.detail[0])
+        assert ">=1.0" in str(refusal.value.detail[0])
 
     def test_a_version_removed_mid_export_fails_the_archive(
         self, default_org, sandbox, library_sandbox
@@ -159,7 +159,7 @@ class TestCustomLibraryExport:
         with pytest.raises(ValidationError) as refusal:
             ArchiveExportFormatStrategy().render_to_file(result)
 
-        assert refusal.value.detail["code"] == "custom_library_changed"
+        assert refusal.value.get_codes() == ["custom_library_changed"]
 
     def test_a_version_whose_file_is_gone_fails_the_export_naming_it(
         self, default_org, sandbox, library_sandbox
@@ -175,8 +175,8 @@ class TestCustomLibraryExport:
         with pytest.raises(ValidationError) as refusal:
             ArchiveExportFormatStrategy().render_to_file(result)
 
-        assert refusal.value.detail["code"] == "custom_library_file_missing"
-        assert str(refusal.value.detail["detail"]) == (
+        assert refusal.value.get_codes() == ["custom_library_file_missing"]
+        assert str(refusal.value.detail[0]) == (
             "Version 1.0 of the custom library 'acme-core' has no file in storage, so it "
             "cannot be exported."
         )
@@ -196,8 +196,8 @@ class TestCustomLibraryExport:
         with pytest.raises(ValidationError) as refusal:
             export_tools(default_org, tool)
 
-        assert refusal.value.detail["code"] == "custom_library_missing"
-        assert "acme-core" in str(refusal.value.detail["detail"])
+        assert refusal.value.get_codes() == ["custom_library_missing"]
+        assert "acme-core" in str(refusal.value.detail[0])
 
     def test_export_without_read_on_custom_libraries_is_refused(
         self, default_org, sandbox, library_sandbox

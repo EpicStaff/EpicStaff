@@ -142,9 +142,7 @@ class ImportService:
             remove_restored_graph_indexes(created_graph_rag_ids)
             DocumentContentStorage.delete(created_object_keys)
             if isinstance(error, ArchiveLimitExceeded):
-                raise InvalidArchiveError(
-                    {"code": "invalid_archive", "detail": str(error)}
-                ) from error
+                raise InvalidArchiveError(str(error), code="invalid_archive") from error
             raise
 
         return id_mapper, self.registry

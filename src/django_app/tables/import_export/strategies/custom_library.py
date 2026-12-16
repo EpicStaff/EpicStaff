@@ -118,13 +118,11 @@ class CustomLibraryStrategy(EntityImportExportStrategy):
                 if client_error_as_api_exception(error).default_code != WHEEL_FILE_MISSING_CODE:
                     raise
                 raise ValidationError(
-                    {
-                        "code": "custom_library_file_missing",
-                        "detail": (
-                            f"Version {version['version']} of the custom library "
-                            f"'{entry['name']}' has no file in storage, so it cannot be exported."
-                        ),
-                    }
+                    (
+                        f"Version {version['version']} of the custom library "
+                        f"'{entry['name']}' has no file in storage, so it cannot be exported."
+                    ),
+                    code="custom_library_file_missing",
                 ) from error
             writer.add_bytes(version["file"], content)
 
@@ -165,10 +163,7 @@ class CustomLibraryStrategy(EntityImportExportStrategy):
         archive = kwargs.get("archive")
         if archive is None:
             raise ValidationError(
-                {
-                    "code": "archive_required",
-                    "detail": "A custom library can only be imported from an archive.",
-                }
+                "A custom library can only be imported from an archive.", code="archive_required"
             )
         serializer = self.serializer_class(data=data)
         serializer.is_valid(raise_exception=True)
@@ -261,16 +256,14 @@ class CustomLibraryStrategy(EntityImportExportStrategy):
         if missing:
             reasons.append(f"version {', '.join(missing)} is missing")
         raise ValidationError(
-            {
-                "code": "custom_library_conflict",
-                "detail": (
-                    f"This organization already has a custom library named '{data['name']}' "
-                    f"that is not the one in the file: {' and '.join(reasons)}. A custom "
-                    "library cannot be renamed, so this file cannot be imported here. "
-                    "The import was stopped, and what it had already created is removed "
-                    "again."
-                ),
-            }
+            (
+                f"This organization already has a custom library named '{data['name']}' "
+                f"that is not the one in the file: {' and '.join(reasons)}. A custom "
+                "library cannot be renamed, so this file cannot be imported here. "
+                "The import was stopped, and what it had already created is removed "
+                "again."
+            ),
+            code="custom_library_conflict",
         )
 
 
@@ -319,27 +312,23 @@ def trim_custom_library_versions(data: dict) -> None:
             entry = entries_by_name.get(name)
             if entry is None:
                 raise ValidationError(
-                    {
-                        "code": "custom_library_missing",
-                        "detail": (
-                            f"The venv '{venv.get('name')}' installs the custom library "
-                            f"'{library['name']}', which this organization does not have. "
-                            "Upload it or remove it from the venv, then export again."
-                        ),
-                    }
+                    (
+                        f"The venv '{venv.get('name')}' installs the custom library "
+                        f"'{library['name']}', which this organization does not have. "
+                        "Upload it or remove it from the venv, then export again."
+                    ),
+                    code="custom_library_missing",
                 )
             if not any(
                 _satisfies(version["version"], specification) for version in entry["versions"]
             ):
                 raise ValidationError(
-                    {
-                        "code": "custom_library_unbuilt",
-                        "detail": (
-                            f"The custom library '{entry['name']}' has no built version that "
-                            f"matches '{specification or 'any version'}'. Wait for its build to "
-                            "finish or upload a matching version, then export again."
-                        ),
-                    }
+                    (
+                        f"The custom library '{entry['name']}' has no built version that "
+                        f"matches '{specification or 'any version'}'. Wait for its build to "
+                        "finish or upload a matching version, then export again."
+                    ),
+                    code="custom_library_unbuilt",
                 )
             specifications_by_name.setdefault(name, []).append(specification)
 
@@ -418,4 +407,4 @@ def _member_sha256(archive: ImportArchive, member: str) -> bytes:
 
 
 def _library_changed(reason: str) -> CustomLibraryChangedError:
-    return CustomLibraryChangedError({"code": "custom_library_changed", "detail": reason})
+    return CustomLibraryChangedError(reason, code="custom_library_changed")
