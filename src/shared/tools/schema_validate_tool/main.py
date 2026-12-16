@@ -14,6 +14,8 @@ import json
 
 import jsonschema
 from jsonschema.exceptions import SchemaError
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
 MAX_ERRORS = 25
 MAX_MESSAGE_LEN = 300
@@ -103,8 +105,16 @@ def main(output=_MISSING, schema=_MISSING, max_attempts: int | None = None) -> s
         except Exception as e:
             return f"Error: 'schema' is not a valid JSON Schema. {e}"
 
-        validator = validator_cls(schema)
-        errors = list(validator.iter_errors(parsed_output))
+        # An empty registry resolves only references inside the schema; jsonschema's
+        # default would fetch any remote $ref URL from inside the sandbox.
+        validator = validator_cls(schema, registry=Registry())
+        try:
+            errors = list(validator.iter_errors(parsed_output))
+        except Unresolvable as e:
+            return (
+                f"Error: 'schema' $ref {e.ref!r} cannot be resolved; only local $ref "
+                "(#/...) is supported. Inline the referenced schema or move it under $defs."
+            )
 
         if not errors:
             confirmation = "PASS: output is valid against the provided schema."

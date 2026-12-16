@@ -19,9 +19,10 @@ if TYPE_CHECKING:
 class AgentServiceError(Exception):
     """Base domain error for the agent service.
 
-    The message is only logged, never sent to crew. Crew gets the fact
-    ``app.emitters.failure_details`` words: why the loop failed for a
-    ``LoopFailedError``, "The agent failed." for any other error.
+    The message is only logged, never sent to crew, except for
+    ``InvalidOutputSchemaError``. Crew gets the fact ``app.emitters.failure_details``
+    words: why the loop failed for a ``LoopFailedError``, the message of an
+    ``InvalidOutputSchemaError``, "The agent failed." for any other error.
     """
 
 
@@ -65,12 +66,19 @@ class SchemaValidationError(AgentServiceError):
 
 
 class InvalidOutputSchemaError(AgentServiceError):
-    """Raised when a task's output_schema is not a recognizable JSON Schema.
+    """Raised when a task's output_schema cannot be used to check the output.
 
     Covers non-dict values, dicts missing a top-level "type" key (e.g. a bare
-    field map saved instead of a full schema), and schemas that fail
-    jsonschema meta-validation. Not retried — the schema itself is broken, so
-    no amount of LLM retries will fix it.
+    field map saved instead of a full schema), schemas that fail jsonschema
+    meta-validation, a ``$ref`` that is not local, a schema or output nested too
+    deeply to check (a looping ``$ref`` hits the same limit), and a validation
+    that overran its time limit.
+    Not retried: the schema is broken, or (nesting too deep) the schema allows
+    output too deep to check, so another LLM attempt is not expected to fix it.
+
+    The message is shown to the user as it is, so the user can fix the schema:
+    word it only from the task's own output_schema, never from the model's
+    output, a provider's message or anything internal.
     """
 
 

@@ -19,7 +19,8 @@ from app.loop.context import AgentContext
 from app.loop.result import LoopResult
 from app.loop.stop_policy import MaxIterAndNoToolCalls
 from app.output.enforcer import EnforcementResult, StructuredOutputEnforcer
-from app.output.schema import add_usage, as_object_schema, validate_output
+from app.output.schema import add_usage, as_object_schema
+from app.output.validation_worker import validate_output
 from app.runners.deps import RunnerDependencies
 from app.tools.registry import ToolRegistry
 from shared.models.agent_service import AgentSpec, StopReason, TokenUsage
@@ -37,13 +38,21 @@ def _schema_max_retries() -> int:
     return settings.AGENT_SCHEMA_MAX_RETRIES
 
 
-def _schema_valid_final_text(final_text: str | None, output_schema: dict) -> object | None:
+def _schema_validation_timeout_s() -> float:
+    import settings
+
+    return settings.AGENT_SCHEMA_VALIDATION_TIMEOUT
+
+
+async def _schema_valid_final_text(
+    final_text: str | None, output_schema: dict, validation_timeout_s: float
+) -> object | None:
     try:
         candidate = json.loads(final_text or "")
     except json.JSONDecodeError:
         return None
 
-    outcome = validate_output(candidate, output_schema)
+    outcome = await validate_output(candidate, output_schema, timeout_s=validation_timeout_s)
     return outcome.parsed if outcome.ok else None
 
 
@@ -120,6 +129,7 @@ async def run_task_through_loop(
     max_iter = agent.max_iter or max_iter_fn()
     has_tools = bool(tools.tool_specs())
     schema_retries: int | None = None
+    validation_timeout_s: float | None = None
 
     if output_schema:
         # Fail fast on an unrecognizable schema before any LLM call — the
@@ -131,9 +141,12 @@ async def run_task_through_loop(
             if agent.schema_max_retries is not None
             else schema_max_retries_fn()
         )
+        validation_timeout_s = _schema_validation_timeout_s()
 
     if output_schema and not has_tools:
-        enforcer = StructuredOutputEnforcer(deps.loop, schema_retries)
+        enforcer = StructuredOutputEnforcer(
+            deps.loop, schema_retries, validation_timeout_s=validation_timeout_s
+        )
         enforcement = await enforcer.enforce(context, output_schema, emitter)
         nothing_run = LoopResult(
             final_text=None,
@@ -153,14 +166,18 @@ async def run_task_through_loop(
         # A loop cut off by max_iter keeps text written before its last tool results.
         parsed = None
         if result.stop_reason != StopReason.MAX_ITER_REACHED.value:
-            parsed = _schema_valid_final_text(result.final_text, output_schema)
+            parsed = await _schema_valid_final_text(
+                result.final_text, output_schema, validation_timeout_s
+            )
 
         if parsed is not None:
             enforcement = EnforcementResult(
                 parsed=parsed, token_usage=TokenUsage(), iterations=0, tool_invocations=0
             )
         else:
-            enforcer = StructuredOutputEnforcer(deps.loop, schema_retries)
+            enforcer = StructuredOutputEnforcer(
+                deps.loop, schema_retries, validation_timeout_s=validation_timeout_s
+            )
             enforcement = await enforcer.enforce(context, output_schema, emitter)
         result = _with_enforcement(result, enforcement)
 

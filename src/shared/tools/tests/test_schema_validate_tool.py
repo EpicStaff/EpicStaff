@@ -1,5 +1,7 @@
 import json
+import urllib.request
 
+import pytest
 from conftest import load_tool_main
 
 schema_validate_main = load_tool_main("schema_validate_tool").main
@@ -137,6 +139,42 @@ class TestSchemaValidateToolSchemaValidation:
 
         assert result.startswith("Error:")
         assert "must be a JSON Schema object" in result
+
+
+class TestSchemaValidateToolRefs:
+    def test_remote_ref_returns_error_without_fetching_it(self, monkeypatch):
+        fetched_urls = []
+
+        def recording_urlopen(request, *args, **kwargs):
+            fetched_urls.append(getattr(request, "full_url", request))
+            raise OSError("network access is not allowed in this test")
+
+        monkeypatch.setattr(urllib.request, "urlopen", recording_urlopen)
+        schema = {
+            "type": "object",
+            "properties": {"name": {"$ref": "http://example.invalid/name.json"}},
+        }
+
+        result = schema_validate_main(output={"name": "Ada"}, schema=schema)
+
+        assert result.startswith("Error:")
+        assert fetched_urls == []
+
+    @pytest.mark.parametrize(
+        ("output", "verdict"),
+        [({"name": "Ada"}, "PASS:"), ({"name": 1}, "FAIL:")],
+        ids=["matches", "mismatch"],
+    )
+    def test_local_defs_ref_is_resolved(self, output, verdict):
+        schema = {
+            "type": "object",
+            "$defs": {"name": {"type": "string"}},
+            "properties": {"name": {"$ref": "#/$defs/name"}},
+        }
+
+        result = schema_validate_main(output=output, schema=schema)
+
+        assert result.startswith(verdict)
 
 
 class TestSchemaValidateToolEdgeCases:

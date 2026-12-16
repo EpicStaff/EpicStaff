@@ -13,7 +13,7 @@ import pytest
 import settings
 
 from app.emitters.base import Emitter
-from app.exceptions import AgentServiceError, SchemaValidationError
+from app.exceptions import AgentServiceError, InvalidOutputSchemaError, SchemaValidationError
 from app.llm.client import LLMChunk
 from app.loop.agent_loop import AgentLoop
 from app.loop.context import AgentContext
@@ -652,6 +652,77 @@ async def test_final_text_left_over_from_an_unfinished_tool_loop_is_enforced():
     assert emitter.errors == []
     assert loop.call_count == 2
     assert emitter.finals[0].structured_output == {"y": 7}
+
+
+# ``^(a+)+$`` backtracks exponentially on a run of "a" that does not match: validating
+# this answer never finishes within any timeout, so it must time out.
+CATASTROPHIC_PATTERN_SCHEMA = {
+    "type": "object",
+    "properties": {"code": {"type": "string", "pattern": "^(a+)+$"}},
+    "required": ["code"],
+}
+CATASTROPHIC_ANSWER = {"code": "a" * 40 + "!"}
+
+# A $ref that points back at itself: validating any answer never bottoms out.
+LOOPING_REF_SCHEMA = {
+    "type": "object",
+    "$defs": {"loop": {"$ref": "#/$defs/loop"}},
+    "properties": {"code": {"$ref": "#/$defs/loop"}},
+    "required": ["code"],
+}
+
+
+class SameAnswerEveryTurnLoop(AgentLoop):
+    """Answers ``answer_args`` on every run(): as final text, and through ANSWER_TOOL when offered."""
+
+    def __init__(self, answer_args: dict) -> None:
+        self._answer_args = answer_args
+        self.call_count = 0
+
+    async def run(self, context, tools, emitter, stop) -> LoopResult:
+        self.call_count += 1
+        if ANSWER_TOOL in {spec.name for spec in tools.tool_specs()}:
+            await tools.execute(ANSWER_TOOL, self._answer_args)
+        return LoopResult(
+            final_text=json.dumps(self._answer_args),
+            tool_invocations=1,
+            iterations=1,
+            stop_reason="completed",
+            token_usage=TokenUsage(),
+        )
+
+
+@pytest.mark.parametrize(
+    "resolver",
+    [FakeResolverWithTools(), FakeResolver()],
+    ids=["final-text-check", "enforcer"],
+)
+@pytest.mark.parametrize(
+    ("schema", "answer", "validation_timeout_s"),
+    [
+        (CATASTROPHIC_PATTERN_SCHEMA, CATASTROPHIC_ANSWER, 0.5),
+        # A generous timeout: the loop must end the run on its own, not by timing out.
+        (LOOPING_REF_SCHEMA, {"code": "x"}, 30),
+    ],
+    ids=["backtracking-pattern-times-out", "looping-ref"],
+)
+async def test_an_unusable_schema_ends_the_run_without_retrying_the_llm(
+    monkeypatch, resolver, schema, answer, validation_timeout_s
+):
+    """A schema that validation cannot finish on (a pattern that backtracks forever, a
+    $ref that loops) is the schema's fault, not the model's: the run fails once on the
+    broken schema, and no LLM retry follows."""
+    monkeypatch.setattr(settings, "AGENT_SCHEMA_VALIDATION_TIMEOUT", validation_timeout_s)
+    emitter = FakeEmitter()
+    loop = SameAnswerEveryTurnLoop(answer)
+    runner = _runner(resolver=resolver, loop=loop)
+    request = _request({"task_instructions": "Write code", "output_schema": schema})
+
+    await runner.execute(request, emitter, is_cancelled=never_cancelled)
+
+    assert [type(error) for error in emitter.errors] == [InvalidOutputSchemaError]
+    assert emitter.finals == []
+    assert loop.call_count == 1
 
 
 @pytest.mark.parametrize(
