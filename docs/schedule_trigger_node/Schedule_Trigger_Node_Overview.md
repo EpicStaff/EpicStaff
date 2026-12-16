@@ -429,7 +429,9 @@ APScheduler reports the skip as `EVENT_JOB_MISSED`, handled by
 1. The event carries only the job id and the job is already gone, so Manager
    keeps its own `_once_jobs` (`job_id → node_id`) map, filled by
    `add_schedule` and drained by `remove_schedule`. Missed ticks of repeat
-   schedules are not in the map and are ignored.
+   schedules are not in the map: Manager finds their node in `schedule_nodes`
+   and logs a WARNING with the node id and the scheduled time (UTC). No signal
+   is sent and the schedule keeps running at its next run time.
 2. For a once-mode job Manager logs a WARNING and publishes
    `{"action": "missed", "node_id": N, "scheduled_at": "<ISO 8601 UTC>"}`.
 3. Django's `ScheduleTriggerService.mark_missed` locks the row
