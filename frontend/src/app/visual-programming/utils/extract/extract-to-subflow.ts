@@ -6,6 +6,7 @@ import { generatePortsForNode, parsePortId } from '../../core/helpers/helpers';
 import { getDefaultNodeSize } from '../../core/helpers/node-size.util';
 import { ConnectionModel } from '../../core/models/connection.model';
 import { FlowModel } from '../../core/models/flow.model';
+import { FlowFilePermission } from '../../core/models/flow-files.model';
 import { NodeModel, SubGraphNodeModel } from '../../core/models/node.model';
 import { CustomPortId } from '../../core/models/port.model';
 import { createFlowConnection } from '../connection.factory';
@@ -22,13 +23,15 @@ const START_NODE_HORIZONTAL_OFFSET = 200;
 /**
  * Moves the selection into a new subflow behind a subgraph node numbered `subGraphNodeNumber`. The moved
  * nodes send their old numbers as ordering hints; the new subflow numbers them 1..K in that order.
+ * The subflow's Flow files are `subflowStorageFilePermissions`, what `flowFilesAfterMove` carries.
  */
 export function extractToSubflow(
     parentFlow: FlowModel,
     selectedNodeIds: Set<string>,
     subGraphNodeId: string,
     subflowGraphId: number,
-    subGraphNodeNumber: number
+    subGraphNodeNumber: number,
+    subflowStorageFilePermissions: FlowFilePermission[]
 ): ExtractionResult {
     const effectiveSelection = new Set(selectedNodeIds);
     for (const node of parentFlow.nodes) {
@@ -61,7 +64,7 @@ export function extractToSubflow(
     const subflowModel: FlowModel = {
         nodes: [startNodeWithPorts, ...subflowNodes],
         connections: [...subflowInternalConnections, ...startToEntryConnections],
-        storageFilePermissions: [],
+        storageFilePermissions: subflowStorageFilePermissions,
     };
 
     const subGraphNodeInputMap = buildSubGraphNodeInputMap(selectedNodes, unselectedNodes, parentFlow.nodes);
@@ -143,6 +146,8 @@ function cloneNodesWithFreshIds(nodes: NodeModel[], oldIdToNewId: Map<string, st
             ...node,
             id: newId,
             backendId: null,
+            // The names of the source node's picks, as its own flow's server gave them; the new node gets its own on save.
+            storageFilePickNames: undefined,
             nodeUuid: generateUuid(),
             data: clonedData,
             input_map: clonedInputMap,

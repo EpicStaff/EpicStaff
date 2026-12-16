@@ -18,7 +18,7 @@ import {
     viewChild,
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, AuthorshipDetailsDialogService } from '@shared/components';
+import { AppSvgIconComponent, AuthorshipDetailsDialogService, HintMessageComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
 
@@ -31,6 +31,7 @@ import { showsNodeNumber } from '../../../core/helpers/node-number.util';
 import { NodeModel } from '../../../core/models/node.model';
 import { NodePanel } from '../../../core/models/node-panel.interface';
 import { NODE_PANEL_DIFF, NodePanelDiff } from '../../../core/providers/node-panel-diff.token';
+import { NODE_PANEL_READ_ONLY } from '../../../core/providers/node-panel-read-only.token';
 import { FlowDiffStateService } from '../../../services/flow-diff-state.service';
 import { FlowReadOnlyService } from '../../../services/flow-readonly.service';
 import { KeymapService } from '../../../services/keymap.service';
@@ -41,6 +42,9 @@ import { SaveFieldError } from '../../../utils/save/bulk-save-errors';
 import { NodeSaveErrorsComponent } from '../shared/node-save-errors/node-save-errors.component';
 
 const INVALID_FIELDS_NOT_SAVED_MESSAGE = "Changes weren't saved — this node has invalid fields.";
+
+/** Over the panel of a node locked by its files (`FlowReadOnlyService.isNodeFileAccessLocked`). */
+const FILE_ACCESS_LOCK_BANNER = "You can't edit this node: it uses files your role doesn't have full access to.";
 
 /** `input_map` → `Input map`. */
 function humanizeKey(key: string): string {
@@ -79,6 +83,7 @@ interface PanelInstanceView {
         MatTooltipModule,
         TooltipOnOverflowDirective,
         NodeSaveErrorsComponent,
+        HintMessageComponent,
     ],
     template: `
         @if (node() && panelComponent()) {
@@ -222,6 +227,15 @@ interface PanelInstanceView {
                     </div>
                 }
 
+                @if (isFileAccessLocked()) {
+                    <app-hint-message
+                        class="file-access-lock-banner"
+                        tone="warning"
+                        role="status"
+                        >{{ fileAccessLockBanner }}</app-hint-message
+                    >
+                }
+
                 <!-- What the last save refused in this node, but in no field its panel marks itself. -->
                 <app-node-save-errors
                     class="node-level-save-errors"
@@ -338,9 +352,15 @@ export class NodePanelShellComponent {
         const node = this.node();
         return node ? this.nodeSaveErrors.nodeLevelErrors(node).flatMap(describeSaveError) : [];
     });
-    /** Gives the panel, and the notes inside it, the open node's diff without a new input on every panel. */
+    /**
+     * Gives the panel, and the notes and editing controls inside it, the open node's diff and whether the node may be
+     * changed (`isNodeReadOnly`, read lazily: it is declared below), without a new input on every panel.
+     */
     protected readonly outletInjector = Injector.create({
-        providers: [{ provide: NODE_PANEL_DIFF, useValue: this.panelDiff }],
+        providers: [
+            { provide: NODE_PANEL_DIFF, useValue: this.panelDiff },
+            { provide: NODE_PANEL_READ_ONLY, useValue: computed(() => this.isNodeReadOnly()) },
+        ],
         parent: inject(Injector),
     });
 
@@ -355,17 +375,24 @@ export class NodePanelShellComponent {
         | null = null;
     protected readonly panelInstanceSig = signal<PanelInstanceView | null>(null);
     /**
-     * The type of the node the open panel edits. Not always `node()`: on a switch to another node, `node()`
-     * is already the next one while the panel (autosaved then) still holds the previous one.
+     * The node the open panel edits. Not always `node()`: on a switch to another node, `node()` is already the
+     * next one while the panel (autosaved then) still holds the previous one.
      */
-    private readonly panelNodeType = computed<NodeType | null>(
-        () => this.panelInstanceSig()?.node?.().type ?? this.node()?.type ?? null
-    );
-    /** The open panel's node may not be changed: a read-only editor, or a trigger node without Flows:Use. */
+    private readonly panelNode = computed<NodeModel | null>(() => this.panelInstanceSig()?.node?.() ?? this.node());
+    /**
+     * The open panel's node may not be changed: a read-only editor, a trigger node without Flows:Use, or a node locked
+     * by its files.
+     */
     public readonly isNodeReadOnly = computed(() => {
-        const nodeType = this.panelNodeType();
-        return nodeType ? this.flowReadOnly.isNodeTypeReadOnly(nodeType) : this.flowReadOnly.isReadOnly();
+        const node = this.panelNode();
+        return node ? this.flowReadOnly.isNodeReadOnly(node) : this.flowReadOnly.isReadOnly();
     });
+    /** The open node uses files the user does not hold in full: its panel is read-only, and the banner says why. */
+    protected readonly isFileAccessLocked = computed(() => {
+        const node = this.panelNode();
+        return !!node && this.flowReadOnly.isNodeFileAccessLocked(node);
+    });
+    protected readonly fileAccessLockBanner = FILE_ACCESS_LOCK_BANNER;
     protected readonly showSaveButton = computed(() => {
         if (this.isNodeReadOnly()) return false;
         const panel = this.panelInstanceSig();
@@ -500,7 +527,7 @@ export class NodePanelShellComponent {
     }
 
     protected onShortcutSave(): void {
-        const nodeType = this.panelNodeType();
+        const nodeType = this.panelNode()?.type;
         if (this.isNodeReadOnly()) {
             if (nodeType) {
                 this.flowReadOnly.notifyNodeTypeBlocked(nodeType);

@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, inject, input, signal } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    DestroyRef,
+    effect,
+    inject,
+    input,
+    signal,
+    untracked,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ValidatorFn, Validators } from '@angular/forms';
 import { notWhitespaceValidator } from '@shared/form-validators';
@@ -19,11 +29,18 @@ export abstract class BaseSidePanel<T extends NodeModel> {
     protected fb = inject(FormBuilder);
     protected destroyRef = inject(DestroyRef);
     protected readonly flowReadOnly = inject(FlowReadOnlyService);
-    /** Nothing can be saved: a read-only editor, or a trigger node for a user without Run on the flow. */
-    public readonly isEditingBlocked = computed(() => this.flowReadOnly.isNodeTypeReadOnly(this.node().type));
+    /**
+     * Nothing can be saved: a read-only editor, a trigger node for a user without Run on the flow, or a node locked by
+     * files the user does not hold in full (`FlowReadOnlyService.isNodeReadOnly`).
+     */
+    public readonly isEditingBlocked = computed(() => this.flowReadOnly.isNodeReadOnly(this.node()));
     /** The same as `isEditingBlocked`; what the panel templates read. */
     public readonly isReadOnly = this.isEditingBlocked;
     private lastInitializedNodeId: string | null = null;
+    /** The node is locked by its files (`FlowReadOnlyService.isNodeFileAccessLocked`); it changes when the summary loads. */
+    private readonly isFileAccessLocked = computed(() => this.flowReadOnly.isNodeFileAccessLocked(this.node()));
+    /** The file lock the form follows now: set when the form is built, then on each change of the lock. */
+    private appliedFileAccessLock = false;
 
     node = input.required<T>();
     isExpanded = input<boolean>(false);
@@ -67,9 +84,26 @@ export abstract class BaseSidePanel<T extends NodeModel> {
             if (this.isReadOnly()) {
                 this.form.disable({ emitEvent: false });
             }
+            this.appliedFileAccessLock = untracked(this.isFileAccessLocked);
 
             this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
                 this.dirtyCheckTick.update((v) => v + 1);
+            });
+        });
+
+        // The file lock is known only once the flow's summary is loaded, and may change after each save: the open form
+        // follows it. A locked form holds no edit, so enabling it again loses nothing.
+        effect(() => {
+            const locked = this.isFileAccessLocked();
+            untracked(() => {
+                if (!this.form || locked === this.appliedFileAccessLock) return;
+                this.appliedFileAccessLock = locked;
+                if (locked) {
+                    this.form.disable({ emitEvent: false });
+                } else if (!this.isEditingBlocked()) {
+                    this.form.enable({ emitEvent: false });
+                }
+                this.notifyExternalChange();
             });
         });
     }

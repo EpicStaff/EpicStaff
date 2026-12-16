@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { inject, Injectable } from '@angular/core';
 import { ICurrentSelection } from '@foblex/flow';
 import { NodeType } from '@shared/models';
 import { generateUuid } from '@shared/utils';
@@ -6,7 +6,7 @@ import { generateUuid } from '@shared/utils';
 import { resetAgentTaskIds } from '../core/helpers/agent-task-ids.util';
 import { generatePortsForNode, parsePortId } from '../core/helpers/helpers';
 import { isNumberedNodeType } from '../core/helpers/node-number.util';
-import { withoutHiddenStorageAccessRows } from '../core/helpers/node-storage-access.util';
+import { withFlowFilePicksHonoured, withoutHiddenInlineSurfaceFiles } from '../core/helpers/node-storage-access.util';
 import { CdtSection } from '../core/models/cdt-section.model';
 import { ConnectionModel } from '../core/models/connection.model';
 import {
@@ -17,6 +17,7 @@ import {
 } from '../core/models/node.model';
 import { CustomPortId, ViewPort } from '../core/models/port.model';
 import { FlowService } from './flow.service';
+import { FlowFileAccessStore } from './flow-file-access.store';
 
 export interface ClipboardData {
     nodes: NodeModel[];
@@ -28,8 +29,20 @@ export interface PasteResult {
     newNodes: NodeModel[];
     newConnections: ConnectionModel[];
     skippedNodeCount: number;
-    /** Picks and inline surface rows of files the user can't see, left out of the pasted nodes. */
-    droppedFileAccessRowCount: number;
+    /** Some pasted node lost picks this flow can't honour (`withFlowFilePicksHonoured`). */
+    droppedFilePicks: boolean;
+    /** Some pasted agent or task node lost inline surface rows of files the user has no access to. */
+    droppedInlineSurfaceFiles: boolean;
+}
+
+function nothingPasted(skippedNodeCount: number): PasteResult {
+    return {
+        newNodes: [],
+        newConnections: [],
+        skippedNodeCount,
+        droppedFilePicks: false,
+        droppedInlineSurfaceFiles: false,
+    };
 }
 
 @Injectable({
@@ -38,7 +51,8 @@ export interface PasteResult {
 export class ClipboardService {
     private clipboard: ClipboardData | null = null;
 
-    constructor(private flowService: FlowService) {}
+    private readonly flowService = inject(FlowService);
+    private readonly flowFileAccess = inject(FlowFileAccessStore);
 
     public setClipboardData(data: ClipboardData): void {
         this.clipboard = data;
@@ -102,7 +116,7 @@ export class ClipboardService {
         canPaste: (node: NodeModel) => boolean = () => true
     ): PasteResult {
         if (!this.clipboard) {
-            return { newNodes: [], newConnections: [], skippedNodeCount: 0, droppedFileAccessRowCount: 0 };
+            return nothingPasted(0);
         }
         return this.pasteData(this.clipboard, mousePosition, canPaste);
     }
@@ -121,7 +135,7 @@ export class ClipboardService {
         const skippedNodeCount = data.nodes.length - clipboardNodes.length;
 
         if (clipboardNodes.length === 0) {
-            return { newNodes: [], newConnections: [], skippedNodeCount, droppedFileAccessRowCount: 0 };
+            return nothingPasted(skippedNodeCount);
         }
 
         const offsetX = position.x - boundingBox.minX;
@@ -136,7 +150,9 @@ export class ClipboardService {
 
         const newNumberByOldId = this.assignNewNodeNumbers(clipboardNodes);
 
-        let droppedFileAccessRowCount = 0;
+        const flowFileRows = this.flowService.storageFilePermissions();
+        let droppedFilePicks = false;
+        let droppedInlineSurfaceFiles = false;
         // Create new nodes with backendId: null for diff-save support
         const newNodes: NodeModel[] = clipboardNodes.map((oldNode, index) => {
             const newNodeId = newNodeIds[index];
@@ -156,13 +172,15 @@ export class ClipboardService {
             const newPorts: ViewPort[] = generatePortsForNode(newNodeId, oldNode.type, newData);
 
             // The copy keeps its name (names may repeat); the number, which tells the two apart, is new.
-            // A pick of a file the user can't see is not the user's to hand on: the copy goes without it. Whether the
-            // user may give the copy the other picks is the backend's call on save (the delegation ceiling).
-            // That covers the rows of an agent or task node's inline surface too.
-            const visible = withoutHiddenStorageAccessRows({
+            // A pick is kept only where this flow has the file's row and the user may pick it, whatever flow the copy
+            // came from. A row of an agent or task node's inline surface whose file the user can't see is not theirs
+            // to hand on. Whether the user may give the copy the rest is the backend's call on save.
+            const withInlineSurface = withoutHiddenInlineSurfaceFiles({
                 ...oldNode,
                 id: newNodeId,
                 backendId: null,
+                // The names of the source node's picks, as its own flow's server gave them; the new node gets its own on save.
+                storageFilePickNames: undefined,
                 nodeUuid: generateUuid(),
                 nodeNumber: newNumberByOldId.get(oldNode.id),
                 position: {
@@ -172,8 +190,10 @@ export class ClipboardService {
                 ports: newPorts,
                 data: newData,
             } as NodeModel);
-            droppedFileAccessRowCount += visible.droppedCount;
-            return visible.node;
+            const withPicks = withFlowFilePicksHonoured(withInlineSurface.node, flowFileRows, this.flowFileAccess);
+            droppedInlineSurfaceFiles ||= withInlineSurface.droppedFiles;
+            droppedFilePicks ||= withPicks.droppedPicks;
+            return withPicks.node;
         });
 
         const newConnections = clipboardConnections
@@ -225,7 +245,13 @@ export class ClipboardService {
         const finalNodeById = new Map(this.flowService.nodes().map((n) => [n.id, n]));
         const returnedNodes = newNodes.map((n) => finalNodeById.get(n.id) ?? n);
 
-        return { newNodes: returnedNodes, newConnections, skippedNodeCount, droppedFileAccessRowCount };
+        return {
+            newNodes: returnedNodes,
+            newConnections,
+            skippedNodeCount,
+            droppedFilePicks,
+            droppedInlineSurfaceFiles,
+        };
     }
 
     /**

@@ -4,16 +4,14 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, HiddenItemLockComponent, MultiSelectComponent, SelectItem } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 
-import { FLOW_FILE_ACTION_LABEL, FlowFileAction, FlowFilePermission } from '../../../../core/models/flow-files.model';
+import { missingPickAction } from '../../../../core/helpers/node-storage-access.util';
+import { FLOW_FILE_ACTION_LABEL, FlowFilePermission } from '../../../../core/models/flow-files.model';
 import { FlowService } from '../../../../services/flow.service';
 import { FlowFileAccessStore } from '../../../../services/flow-file-access.store';
 import { FlowFilesDialogService } from '../../../../services/flow-files-dialog.service';
 
 type NodeFlowFilePicks = (number | null)[];
 type VisibleFlowFilePermission = FlowFilePermission & { storage_file: number };
-
-/** The reader's actions a pick can need, in the order a refusal names the first one missing. */
-const PICK_ACTIONS: readonly FlowFileAction[] = ['read', 'update', 'delete'];
 
 /** The name of a hidden pick or row with no name; the action matrix names such a row the same way. */
 const HIDDEN_FILE_NAME = 'Hidden file';
@@ -195,19 +193,9 @@ export class NodeFlowFilesFieldComponent implements ControlValueAccessor {
         this.onTouched();
     }
 
-    /**
-     * Why the reader may not pick `row`, or null when they may: they must hold every action the node gets from it (a
-     * code node: every action of the row, List judged as View; a View-only node: View). Without the summary of the
-     * reader's actions nothing is known, so nothing may be picked. A row the summary lacks was added in this session:
-     * the Flow files dialog let the reader tick only what they hold.
-     */
+    /** Why the reader may not pick `row` (`missingPickAction`), or null when they may. */
     private pickRefusal(row: VisibleFlowFilePermission, path: string): string | null {
-        const held = this.fileAccess.isLoaded() ? this.fileAccess.heldActions(row.storage_file) : [];
-        if (held === null) return null;
-        const needed: readonly FlowFileAction[] = this.viewOnly()
-            ? ['read']
-            : row.actions.map((action) => (action === 'list' ? 'read' : action));
-        const missing = PICK_ACTIONS.find((action) => needed.includes(action) && !held.includes(action));
+        const missing = missingPickAction(row, this.viewOnly(), this.fileAccess);
         if (!missing) return null;
         const action = FLOW_FILE_ACTION_LABEL[missing];
         return path.endsWith('/')

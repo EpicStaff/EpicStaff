@@ -1,7 +1,16 @@
 import { NodeType } from '@shared/models';
 
-import { FlowFilePicksWireKey } from '../models/flow-files.model';
+import { FlowFileAction, FlowFilePermission, FlowFilePicksWireKey } from '../models/flow-files.model';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../models/node.model';
+import { FlowFileAccess } from './flow-file-access.util';
+
+/** The paste toast when a pasted node lost picks the flow it lands in can't honour (`withFlowFilePicksHonoured`). */
+export const FILE_PICKS_NOT_PASTED_MESSAGE =
+    "Some file picks were not pasted: this flow doesn't have those files or you can't use them.";
+
+/** The paste toast when a pasted agent or task node lost inline surface rows (`withoutHiddenInlineSurfaceFiles`). */
+export const INLINE_SURFACE_FILES_NOT_PASTED_MESSAGE =
+    "Some files of the agent's surface were not pasted: you don't have access to them.";
 
 type NodeStorageFilePicks = Pick<
     ClassificationDecisionTableNodeModel,
@@ -21,6 +30,12 @@ const ONE_SLOT_NODE_TYPES: ReadonlySet<NodeType> = new Set([
     NodeType.FILE_EXTRACTOR,
     NodeType.AUDIO_TO_TEXT,
 ]);
+
+/** The node types that get View of a picked row and nothing else. */
+const VIEW_ONLY_NODE_TYPES: ReadonlySet<NodeType> = new Set([NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT]);
+
+/** The reader's actions a pick can need, in the order a refusal names the first one missing. */
+const PICK_ACTIONS: readonly FlowFileAction[] = ['read', 'update', 'delete'];
 
 /** The empty picks a node created in the editor starts with; nothing for a type without picks. */
 export function newNodeStorageFilePicks(type: NodeType): NodeStorageFilePicks {
@@ -63,33 +78,79 @@ export function withSortedStorageFilePicks<T extends NodeModel>(node: T): T {
     return { ...node, ...Object.fromEntries(fields.map((field) => [field, sortedStorageFilePicks(picks[field])])) };
 }
 
+/** Whether nodes of this type only ever View a picked row (File Extractor, Audio): their pick needs View only. */
+export function picksForViewOnly(type: NodeType): boolean {
+    return VIEW_ONLY_NODE_TYPES.has(type);
+}
+
+/** Every file the node picks, in any slot; a hidden pick (`null`) included. */
+export function storageFilePicksOf(node: NodeModel): (number | null)[] {
+    const picks = node as NodeStorageFilePicks;
+    return PICK_FIELDS.flatMap((field) => picks[field] ?? []);
+}
+
 /**
- * The node with its picks and the file rows of an agent or task node's inline surface cut to the files the user can
- * see, and how many were cut. A pick or a row of a file the user can't see (`null`) belongs to the source node only: a
- * new node can't be given it (the backend refuses it).
+ * The first action the reader lacks to let a node pick `row`, or null when they may: picking is a grant, so they must
+ * hold every action the node gets from the row (`viewOnly`: View; else every action of the row, List judged as View).
+ * Without the summary (`isLoaded` false) nothing is known, so nothing may be picked. A row the summary lacks was added
+ * in this session: the Flow files dialog let the reader tick only what they hold.
  */
-export function withoutHiddenStorageAccessRows<T extends NodeModel>(node: T): { node: T; droppedCount: number } {
-    let droppedCount = 0;
-    const visible = <R>(items: R[], isHidden: (item: R) => boolean): R[] => {
-        const kept = items.filter((item) => !isHidden(item));
-        droppedCount += items.length - kept.length;
-        return kept;
+export function missingPickAction(
+    row: FlowFilePermission & { storage_file: number },
+    viewOnly: boolean,
+    access: Pick<FlowFileAccess, 'isLoaded' | 'heldActions'>
+): FlowFileAction | null {
+    const held = access.isLoaded() ? access.heldActions(row.storage_file) : [];
+    if (held === null) return null;
+    const needed: readonly FlowFileAction[] = viewOnly
+        ? ['read']
+        : row.actions.map((action) => (action === 'list' ? 'read' : action));
+    return PICK_ACTIONS.find((action) => needed.includes(action) && !held.includes(action)) ?? null;
+}
+
+/**
+ * The node with only the picks a flow with `rows` can honour (a row of the same file the reader may pick,
+ * `missingPickAction`), and whether any was dropped. A hidden pick (`null`) is never kept: it is the source node's only.
+ */
+export function withFlowFilePicksHonoured<T extends NodeModel>(
+    node: T,
+    rows: readonly FlowFilePermission[],
+    access: Pick<FlowFileAccess, 'isLoaded' | 'heldActions'>
+): { node: T; droppedPicks: boolean } {
+    const rowByStorageFileId = new Map(
+        rows.flatMap((row): [number, FlowFilePermission & { storage_file: number }][] =>
+            row.storage_file === null ? [] : [[row.storage_file, { ...row, storage_file: row.storage_file }]]
+        )
+    );
+    const viewOnly = picksForViewOnly(node.type);
+    const isHonoured = (pick: number | null): boolean => {
+        const row = pick === null ? undefined : rowByStorageFileId.get(pick);
+        return !!row && missingPickAction(row, viewOnly, access) === null;
     };
     const picks = node as NodeStorageFilePicks;
     const fields = PICK_FIELDS.filter((field) => picks[field] !== undefined);
-    const cut: NodeModel = {
-        ...node,
-        ...Object.fromEntries(fields.map((field) => [field, visible(picks[field]!, (pick) => pick === null)])),
-    };
-    if (cut.type !== NodeType.AGENT && cut.type !== NodeType.TASK) return { node: cut as T, droppedCount };
-    const surface = cut.data.inline_surface;
-    if (!surface) return { node: cut as T, droppedCount };
-    const storageItems = visible(surface.storage_items, (row) => row.storage_file === null);
-    const data = { ...cut.data, inline_surface: { ...surface, storage_items: storageItems } };
-    return { node: { ...cut, data } as T, droppedCount };
+    const kept = Object.fromEntries(fields.map((field) => [field, picks[field]!.filter(isHonoured)]));
+    const droppedPicks = fields.some((field) => kept[field].length < picks[field]!.length);
+    return { node: { ...node, ...kept }, droppedPicks };
+}
+
+/**
+ * The node with the file rows of an agent or task node's inline surface cut to the files the user has access to, and
+ * whether any was cut. A row of a file the user can't see (`null`) belongs to the source node only: a new node can't be
+ * given it (the backend refuses it).
+ */
+export function withoutHiddenInlineSurfaceFiles<T extends NodeModel>(node: T): { node: T; droppedFiles: boolean } {
+    const typed: NodeModel = node;
+    if (typed.type !== NodeType.AGENT && typed.type !== NodeType.TASK) return { node, droppedFiles: false };
+    const surface = typed.data.inline_surface;
+    if (!surface) return { node, droppedFiles: false };
+    const storageItems = surface.storage_items.filter((row) => row.storage_file !== null);
+    if (storageItems.length === surface.storage_items.length) return { node, droppedFiles: false };
+    const data = { ...typed.data, inline_surface: { ...surface, storage_items: storageItems } };
+    return { node: { ...typed, data } as T, droppedFiles: true };
 }
 
 /** Whether the node holds a pick or an inline surface row of a file the user can't see. */
-export function hasHiddenStorageAccessRows(node: NodeModel): boolean {
-    return withoutHiddenStorageAccessRows(node).droppedCount > 0;
+export function holdsHiddenFileAccess(node: NodeModel): boolean {
+    return storageFilePicksOf(node).includes(null) || withoutHiddenInlineSurfaceFiles(node).droppedFiles;
 }

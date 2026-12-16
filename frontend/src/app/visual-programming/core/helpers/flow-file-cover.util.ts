@@ -7,8 +7,10 @@ export interface FlowFilePathActions {
 }
 
 /**
- * What the flow's rows give of `requested`, for display only (the server decides): for each row where one path covers
- * the other, the narrower path with the requested actions the row also has. Empty when the flow gives nothing of it.
+ * What the flow's rows give of `requested`, by the same path-cover rule the server applies: for each row where one path
+ * covers the other, the narrower path with the requested actions the row also has. Empty when the flow gives nothing of
+ * it. Used for display and to decide which rows a move between flows carries (`flowFilesAfterMove`); the server still
+ * decides at save.
  */
 export function givenByFlowFiles(
     requested: FlowFilePathActions,

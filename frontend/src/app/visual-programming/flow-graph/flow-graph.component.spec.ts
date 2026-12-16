@@ -33,12 +33,14 @@ import { ProfileService } from '../../services/auth/profile.service';
 import { ToastService } from '../../services/notifications';
 import { NodePanelShellComponent } from '../components/node-panels/node-panel-shell/node-panel-shell.component';
 import { ScheduleTriggerNodePanelComponent } from '../components/node-panels/schedule-trigger-node-panel/schedule-trigger-node-panel.component';
+import { provideFlowFiles } from '../components/node-panels/shared/node-flow-files-field/node-flow-files-field.testing';
 import { MouseTrackerDirective } from '../core/directives/mouse-tracker.directive';
 import { WaypointTooltipDirective } from '../core/directives/waypoint-tooltip.directive';
 import { generatePortsForClassificationDecisionTableNode, generatePortsForNode } from '../core/helpers/helpers';
 import { AgentNodeTaskWrite } from '../core/models/agent-node.model';
 import { ConditionGroup } from '../core/models/decision-table.model';
 import { FlowModel } from '../core/models/flow.model';
+import { FlowFilePermission } from '../core/models/flow-files.model';
 import {
     AgentNodeModel,
     ClassificationDecisionTableNodeModel,
@@ -51,7 +53,8 @@ import { PythonNode } from '../core/models/python-node.model';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import { ClipboardService } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
-import { HIDDEN_FILE_ROWS_MOVE_MESSAGE, HIDDEN_REFERENCES_MESSAGE } from '../services/flow-readonly.service';
+import { FlowFileAccessStore } from '../services/flow-file-access.store';
+import { HIDDEN_REFERENCES_MESSAGE } from '../services/flow-readonly.service';
 import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { SavedFlowStateService } from '../services/saved-flow-state.service';
 import { SidePanelService } from '../services/side-panel.service';
@@ -124,6 +127,13 @@ function scheduleTriggerNode(): ScheduleTriggerNodeModel {
         output_variable_path: null,
     };
 }
+
+/** The paste toast for picks the target flow can't honour (provisional text). */
+const DROPPED_FILE_PICKS_PASTE_TEXT =
+    "Some file picks were not pasted: this flow doesn't have those files or you can't use them.";
+
+/** The refusal of a move between flows that would cut file access or grant access the reader lacks (provisional text). */
+const MOVE_REFUSAL_TEXT = "Can't move: the nodes would lose file access, or you don't hold the file access they need.";
 
 let usableSecretIds = new Set<number>();
 
@@ -1063,17 +1073,15 @@ describe('FlowGraphComponent', () => {
                 return flowService.nodes().filter((node) => !nodeIds.includes(node.id));
             }
 
-            it('pastes an agent node without the inline surface rows of files the user cannot see, saying so', async () => {
+            it('pastes an agent node without the inline surface rows of files the user has no access to, saying so', async () => {
                 mountCanvas(FLOW_ACTIONS_WITH_USE, [agentNode('agent-visible', 2, { x: 0, y: 0 }, [HIDDEN_FILE_ROW])]);
 
                 const pasted = await copyAndPaste(['agent-visible']);
 
                 expect(pasted.map((node) => (node as AgentNodeModel).data.inline_surface?.storage_items)).toEqual([[]]);
-                expect(warning).toHaveBeenCalledWith(
-                    "1 file access row of files you can't see was not pasted.",
-                    6000,
-                    'bottom-right'
-                );
+                expect(warning.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+                    "Some files of the agent's surface were not pasted: you don't have access to them.",
+                ]);
             });
 
             it('leaves out a node whose agent the user cannot see, saying so', async () => {
@@ -1150,20 +1158,18 @@ describe('FlowGraphComponent', () => {
                 );
             });
 
-            it('leaves a node holding a row of a file the user cannot see in the flow: a move would cut it', () => {
+            it('refuses the whole extract when one selected node picks a file the user has no access to: a move would cut it', () => {
                 mountCanvas(FLOW_ACTIONS_WITH_USE, [
                     pythonNode('python-plain', { x: 400, y: 0 }),
                     { ...pythonNode('python-files', { x: 0, y: 0 }), graphStorageFilePermissions: [null] },
                 ]);
+                const flowBefore = flowService.getFlowState();
 
                 const extracted = extractSelection(['python-plain', 'python-files']);
 
-                expect(extracted).toEqual([new Set(['python-plain'])]);
-                expect(warning).toHaveBeenCalledWith(
-                    `1 node was not moved to the subflow. ${HIDDEN_FILE_ROWS_MOVE_MESSAGE}`,
-                    6000,
-                    'bottom-right'
-                );
+                expect(extracted).toEqual([]);
+                expect(flowService.getFlowState()).toBe(flowBefore);
+                expect(warning.mock.calls.map((call: unknown[]) => call[0])).toEqual([MOVE_REFUSAL_TEXT]);
             });
 
             it('extracts nothing when every selected node is locked, and only says so', () => {
@@ -1180,6 +1186,123 @@ describe('FlowGraphComponent', () => {
                     6000,
                     'bottom-right'
                 );
+            });
+        });
+
+        describe('nodes with Flow files', () => {
+            /** `reports/` with View and Edit; the reader holds only List and View on it. */
+            const REPORTS_ROW: FlowFilePermission = {
+                storage_file: 12,
+                actions: ['read', 'update'],
+                reference_names: { storage_file: 'reports/' },
+            };
+
+            /** The saved Python node 7 that picks `reports/`: locked for the reader, who lacks Edit on it. */
+            function lockedPythonNode(): NodeModel {
+                return {
+                    ...pythonNode('python-locked', { x: 0, y: 0 }),
+                    backendId: 7,
+                    graphStorageFilePermissions: [12],
+                } as NodeModel;
+            }
+
+            /** Gives the open flow `reports/` and loads the server's summary of it, as the editor does on opening flow 3. */
+            function loadSummaryLockingThePythonNode(): void {
+                flowService.setFlow({ ...flowService.getFlowState(), storageFilePermissions: [REPORTS_ROW] });
+                TestBed.inject(FlowFileAccessStore).load(3);
+                TestBed.inject(HttpTestingController)
+                    .expectOne((request) => request.url.endsWith('graphs/3/storage-access-summary/'))
+                    .flush({
+                        storage_file_permissions: [
+                            {
+                                ...REPORTS_ROW,
+                                entity_actions_allowed: ['list', 'read'],
+                                used_by: [{ node_type: 'python_node', id: 7, node_name: 'python-locked' }],
+                            },
+                        ],
+                        nodes: [
+                            {
+                                node_type: 'python_node',
+                                id: 7,
+                                node_name: 'python-locked',
+                                is_file_access_locked: true,
+                                surface_file_requests: [],
+                            },
+                        ],
+                    });
+                fixture.detectChanges();
+            }
+
+            function canvasNodeElement(id: string): DebugElement {
+                return fixture.debugElement
+                    .queryAll(By.directive(FNodeDirective))
+                    .find((element) => element.injector.get(FNodeDirective).fId() === id)!;
+            }
+
+            function warningMessages(): unknown[] {
+                return warning.mock.calls.map((call: unknown[]) => call[0]);
+            }
+
+            it('still moves and deletes a node locked for the reader', () => {
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [lockedPythonNode()]);
+                loadSummaryLockingThePythonNode();
+                expect(TestBed.inject(FlowFileAccessStore).isNodeLocked(NodeType.PYTHON, 7)).toBe(true);
+
+                canvasNodeElement('python-locked').triggerEventHandler('fNodePositionChange', { x: 600, y: 600 });
+                fixture.detectChanges();
+                expect(flowNode('python-locked')!.position).toEqual({ x: 600, y: 600 });
+
+                canvasNodeElement('python-locked').triggerEventHandler('deleteClicked', flowNode('python-locked'));
+                expect(flowNode('python-locked')).toBeUndefined();
+            });
+
+            it.each([
+                { row: 'a row whose actions the reader all holds', pick: 12, pastedPicks: [12], warnings: [] },
+                {
+                    row: 'a row with an action the reader lacks',
+                    pick: 22,
+                    pastedPicks: [],
+                    warnings: [DROPPED_FILE_PICKS_PASTE_TEXT],
+                },
+                { row: 'no row for the file', pick: 30, pastedPicks: [], warnings: [DROPPED_FILE_PICKS_PASTE_TEXT] },
+            ])(
+                'pastes a Python node copied in another flow keeping its pick only when this flow has $row',
+                async ({ pick, pastedPicks, warnings }) => {
+                    mountCanvas(FLOW_ACTIONS_WITH_USE, [noteNode()]);
+                    // This flow's rows: `reports/` (12) the reader may pick, `budget.xlsx` (22) without their Edit.
+                    provideFlowFiles();
+                    // The clipboard outlives the flow it was filled in.
+                    TestBed.inject(ClipboardService).setClipboardData({
+                        nodes: [{ ...pythonNode('python-copied'), graphStorageFilePermissions: [pick] } as NodeModel],
+                        connections: [],
+                        boundingBox: { minX: 400, minY: 0 },
+                    });
+
+                    pressShortcut('v');
+                    await new Promise((resolve) => setTimeout(resolve, 0));
+
+                    const pasted = flowService.nodes().filter((node) => node.type === NodeType.PYTHON);
+                    expect(pasted.map((node) => node.graphStorageFilePermissions)).toEqual([pastedPicks]);
+                    expect(warningMessages()).toEqual(warnings);
+                }
+            );
+
+            it('refuses to extract a node locked for the reader into a subflow, and changes nothing', () => {
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [lockedPythonNode()]);
+                loadSummaryLockingThePythonNode();
+                const flowBefore = flowService.getFlowState();
+                const extracted: Set<string>[] = [];
+                fixture.componentInstance.extractToSubflow.subscribe((ids) => extracted.push(ids));
+
+                flowElement().triggerEventHandler('fSelectionChange', { nodeIds: ['python-locked'] });
+                fixture.detectChanges();
+                (
+                    fixture.nativeElement.querySelector('button[aria-label="Extract to Subflow"]') as HTMLButtonElement
+                ).click();
+
+                expect(extracted).toEqual([]);
+                expect(flowService.getFlowState()).toBe(flowBefore);
+                expect(warningMessages()).toEqual([MOVE_REFUSAL_TEXT]);
             });
         });
 

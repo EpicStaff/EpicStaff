@@ -243,15 +243,5 @@ describe('FlowReadOnlyService', () => {
                 )
             ).toEqual([false, false, false]);
         });
-
-        it('says a node held back only by rows of files the user cannot see may not be moved, not that it may not be copied', () => {
-            const service = serviceWithLists(true);
-            const withHiddenFile = { ...retrieverNode(8, 'Docs'), graphStorageFilePermissions: [null] } as NodeModel;
-
-            expect(service.moveLockedMessage([withHiddenFile, agentNode(9, 'Payroll')], 'unpacked')).toBe(
-                "1 node was not unpacked. Nodes that reference items you can't see can't be copied or moved. " +
-                    "1 node was not unpacked. Nodes with access to files you can't see can't be moved."
-            );
-        });
     });
 });

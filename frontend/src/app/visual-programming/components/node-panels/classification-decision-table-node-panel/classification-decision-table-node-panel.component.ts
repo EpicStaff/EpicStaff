@@ -101,6 +101,7 @@ import { NODE_PANEL_DIFF } from '../../../core/providers/node-panel-diff.token';
 import { CdtExplanationStoreService } from '../../../services/cdt-explanation-store.service';
 import { FlowService } from '../../../services/flow.service';
 import { FlowDiffStateService } from '../../../services/flow-diff-state.service';
+import { NodePanelWriteGate } from '../../../services/node-panel-write-gate.service';
 import { NodeSaveErrorsStore } from '../../../services/node-save-errors.store';
 import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
 import { SidePanelService } from '../../../services/side-panel.service';
@@ -289,6 +290,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     private readonly nodeSaveErrors = inject(NodeSaveErrorsStore);
     private readonly isMac = inject(PLATFORM_IS_MAC);
     private flowService = inject(FlowService);
+    private readonly nodePanelWriteGate = inject(NodePanelWriteGate);
     private undoRedoService = inject(UndoRedoService);
 
     // Extract graph ID once at construction — URL is /flows/:id and doesn't change while panel is open
@@ -1028,6 +1030,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     }
 
     public deletePrompt(id: string): void {
+        if (!this.nodePanelWriteGate.mayWrite(this.node())) return;
         this.confirmationDialogService
             .confirm({
                 title: 'Delete Prompt',
@@ -1045,7 +1048,9 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             });
     }
 
+    /** Deletes the prompt and writes the node into the flow at once, through the panel write gate. */
     private performDeletePrompt(id: string): void {
+        if (!this.nodePanelWriteGate.mayWrite(this.node())) return;
         const current = { ...this.prompts() };
         delete current[id];
         this.prompts.set(current);
@@ -1065,7 +1070,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         if (this.sideEditorPromptId() === id) {
             this.sideEditorPromptId.set(null);
         }
-        this.flowService.updateNode(this.createUpdatedNode());
+        this.nodePanelWriteGate.updateNode(this.createUpdatedNode());
     }
 
     public toggleEditPrompt(id: string): void {

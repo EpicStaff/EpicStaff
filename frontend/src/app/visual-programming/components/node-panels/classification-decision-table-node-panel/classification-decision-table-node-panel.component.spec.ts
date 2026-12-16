@@ -35,6 +35,7 @@ import { ClassificationDecisionTableNodeModel, NodeModel } from '../../../core/m
 import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview.token';
 import { CdtExplainApiService } from '../../../services/cdt-explain-api.service';
 import { FlowService } from '../../../services/flow.service';
+import { FlowFileAccessStore } from '../../../services/flow-file-access.store';
 import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
 import { UndoRedoService } from '../../../services/undo-redo.service';
 import { createFlowConnection } from '../../../utils/connection.factory';
@@ -419,6 +420,56 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
         const { message } = confirm.mock.calls[0][0];
         expect(message).toContain('&lt;img src=https://example.com/x.gif&gt;');
         expect(message).not.toContain('<img');
+    });
+
+    it('leaves the prompts of a table locked for the reader as they are in the flow: Delete prompt does nothing', () => {
+        const prompts = {
+            Summarize: {
+                prompt_text: 'Summarize the ticket',
+                llm_config: null,
+                output_schema: null,
+                result_variable: 'summary',
+                variable_mappings: {},
+            },
+        };
+        // Asked to confirm, the user agrees: only the lock may keep the prompt.
+        configurePanelTestBed({
+            providers: [{ provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } }],
+        });
+        const flowService = TestBed.inject(FlowService);
+        const locked = tableNode();
+        flowService.setFlow({
+            nodes: [{ ...locked, data: { ...locked.data, table: { ...locked.data.table, prompts } } }],
+            connections: [],
+            storageFilePermissions: [],
+        });
+        // The server's summary of the saved flow: the table (21) uses files the reader does not hold in full.
+        TestBed.inject(FlowFileAccessStore).load(1);
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url.endsWith('graphs/1/storage-access-summary/'))
+            .flush({
+                storage_file_permissions: [],
+                nodes: [
+                    {
+                        node_type: 'classification_decision_table_node',
+                        id: 21,
+                        node_name: 'Triage',
+                        is_file_access_locked: true,
+                        surface_file_requests: [],
+                    },
+                ],
+            });
+        const fixture = renderPanel(flowService.nodes()[0]);
+        fixture.componentInstance.activeTab.set('prompts');
+        fixture.detectChanges();
+        const root = fixture.nativeElement as HTMLElement;
+        expect([...root.querySelectorAll('.prompt-id')].map((card) => card.textContent?.trim())).toEqual(['Summarize']);
+
+        // A locked panel may hide the control; where it shows it, a click must change nothing.
+        root.querySelector<HTMLButtonElement>('button[aria-label="Delete prompt"]')?.click();
+        fixture.detectChanges();
+
+        expect((flowService.nodes()[0] as ClassificationDecisionTableNodeModel).data.table.prompts).toEqual(prompts);
     });
 });
 

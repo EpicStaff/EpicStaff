@@ -121,6 +121,7 @@ import { EasterEggTriggerService } from '../../../../services/easter-egg-trigger
 import { ToastService } from '../../../../services/notifications';
 import { getNodeTitle } from '../../../../visual-programming/core/enums/node-title.util';
 import { hasMissingCdtLlmConfig } from '../../../../visual-programming/core/helpers/cdt-default-llm.util';
+import { FlowFileAccess } from '../../../../visual-programming/core/helpers/flow-file-access.util';
 import { invalidKeyValueNodeMessages } from '../../../../visual-programming/core/helpers/key-value-node.helpers';
 import { renumberUnsavedNodesHolding } from '../../../../visual-programming/core/helpers/node-number.util';
 import { loadedOrgDefaultConfigId } from '../../../../visual-programming/core/helpers/org-default-models.util';
@@ -131,6 +132,7 @@ import {
     PromptConfig,
 } from '../../../../visual-programming/core/models/classification-decision-table.model';
 import { FlowModel } from '../../../../visual-programming/core/models/flow.model';
+import { FlowFilePermission } from '../../../../visual-programming/core/models/flow-files.model';
 import { FlowViewport } from '../../../../visual-programming/core/models/flow-viewport.model';
 import {
     AgentNodeModel,
@@ -148,6 +150,7 @@ import { FlowService } from '../../../../visual-programming/services/flow.servic
 import { FlowFileAccessStore } from '../../../../visual-programming/services/flow-file-access.store';
 import { FlowReadOnlyService } from '../../../../visual-programming/services/flow-readonly.service';
 import { FlowSettingsService } from '../../../../visual-programming/services/flow-settings.service';
+import { FlowStorageAccessSummaryApiService } from '../../../../visual-programming/services/flow-storage-access-summary-api.service';
 import { FlowTestRunRequest, FlowTestRunService } from '../../../../visual-programming/services/flow-test-run.service';
 import { FlowViewOverrideService } from '../../../../visual-programming/services/flow-view-override.service';
 import { FlowViewportMemoryService } from '../../../../visual-programming/services/flow-viewport-memory.service';
@@ -162,6 +165,13 @@ import { UndoRedoService } from '../../../../visual-programming/services/undo-re
 import { VisibleReferencesStore } from '../../../../visual-programming/services/visible-references.store';
 import { toStoredCdtExplanations } from '../../../../visual-programming/utils/cdt-explanations';
 import { extractToSubflow } from '../../../../visual-programming/utils/extract/extract-to-subflow';
+import {
+    FLOW_FILES_MOVE_REFUSED_MESSAGE,
+    flowFilesAfterMove,
+    FlowFilesOfFlow,
+    moveNeedsFlowFileAccess,
+    NEW_FLOW_FILES,
+} from '../../../../visual-programming/utils/flow-files-move';
 import {
     buildFlowModelFromGraphDto,
     mapGraphDtoToFlowModel,
@@ -332,6 +342,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     private readonly flowTestRunService = inject(FlowTestRunService);
     private readonly nodeSaveErrors = inject(NodeSaveErrorsStore);
     private readonly flowFileAccess = inject(FlowFileAccessStore);
+    private readonly flowStorageAccessSummaryApi = inject(FlowStorageAccessSummaryApiService);
     private readonly executionTimeoutLimits = inject(ExecutionTimeoutLimitsStorageService);
     /** The root instance, as for the live canvas and its panels; the version preview has its own. */
     private readonly scheduleTriggerRuntime = inject(ScheduleTriggerRuntimeService);
@@ -664,6 +675,18 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
         const graphId = this.graph.id;
 
+        // The Flow files the moved nodes take along, judged once, before anything is saved or created: a refused move
+        // leaves no flow behind. The canvas judged the same selection on the same state before it asked for this.
+        const subflowFlowFiles = flowFilesAfterMove(
+            this.flowService.nodes().filter((node) => selectedNodeIds.has(node.id)),
+            { rows: this.flowService.storageFilePermissions(), access: this.flowFileAccess.access() },
+            NEW_FLOW_FILES
+        );
+        if (subflowFlowFiles === null) {
+            this.toastService.warning(FLOW_FILES_MOVE_REFUSED_MESSAGE, 6000, 'bottom-right');
+            return;
+        }
+
         // Step 1: Save current parent graph to establish a clean baseline.
         this.saveFlowState(false)
             .pipe(
@@ -680,7 +703,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 filter((newGraphDto): newGraphDto is GraphDto => newGraphDto != null),
                 // Steps 3-6 run as one queued save, so no other save lands between them.
                 switchMap((newGraphDto) =>
-                    this.queueFullSave(() => this.extractAndSave(graphId, selectedNodeIds, newGraphDto))
+                    this.queueFullSave(() =>
+                        this.extractAndSave(graphId, selectedNodeIds, newGraphDto, subflowFlowFiles)
+                    )
                 ),
                 catchError((err: HttpErrorResponse) => {
                     this.toastService.error(`Couldn't extract the selection into a subflow. ${httpFailureReason(err)}`);
@@ -725,8 +750,17 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 map((graphDto) => normalizeFlowPorts(mapGraphDtoToFlowModel(graphDto))),
                 filter((subflowFlowModel) => !this.refuseUnpackOfTriggerNodes(subflowFlowModel)),
                 filter((subflowFlowModel) => !this.refuseUnpackOfLockedNodes(subflowFlowModel)),
-                // Step 3: Check how many other flows reference this subflow.
                 switchMap((subflowFlowModel) =>
+                    this.subflowFlowFiles(subgraphId, subflowFlowModel).pipe(
+                        map((subflowFiles) => ({ subflowFlowModel, subflowFiles }))
+                    )
+                ),
+                filter(
+                    ({ subflowFlowModel, subflowFiles }) =>
+                        !this.refuseUnpackOfFlowFiles(subflowFlowModel, subflowFiles)
+                ),
+                // Step 3: Check how many other flows reference this subflow.
+                switchMap(({ subflowFlowModel, subflowFiles }) =>
                     this.flowApiService.getSubflowUsage(subgraphId).pipe(
                         catchError((err: HttpErrorResponse) => {
                             this.toastService.error(
@@ -770,14 +804,14 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                                     map((dialogResult) => dialogResult.checked)
                                 );
                         }),
-                        map((deleteSubflow) => ({ subflowFlowModel, deleteSubflow }))
+                        map((deleteSubflow) => ({ subflowFlowModel, subflowFiles, deleteSubflow }))
                     )
                 ),
                 // Steps 5-7 run as one queued save, so no other save lands between the canvas change and its save.
-                switchMap(({ subflowFlowModel, deleteSubflow }) =>
-                    this.queueFullSave(() => this.unpackAndSave(graphId, subGraphNodeId, subflowFlowModel)).pipe(
-                        map(() => deleteSubflow)
-                    )
+                switchMap(({ subflowFlowModel, subflowFiles, deleteSubflow }) =>
+                    this.queueFullSave(() =>
+                        this.unpackAndSave(graphId, subGraphNodeId, subflowFlowModel, subflowFiles)
+                    ).pipe(map(() => deleteSubflow))
                 ),
                 // Step 8: Optionally delete the subflow.
                 switchMap((deleteSubflow) => {
@@ -852,23 +886,63 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     }
 
     /**
+     * The subflow's Flow files and the user's access in it. Its summary is fetched only when its nodes use files
+     * (`moveNeedsFlowFileAccess`); a failed fetch leaves the access unknown, so a move that needs it is refused.
+     */
+    private subflowFlowFiles(subgraphId: number, subflowFlowModel: FlowModel): Observable<FlowFilesOfFlow> {
+        const rows = subflowFlowModel.storageFilePermissions;
+        if (!moveNeedsFlowFileAccess(subflowFlowModel.nodes)) return of({ rows, access: FlowFileAccess.empty() });
+        return this.flowStorageAccessSummaryApi.getSummary(subgraphId).pipe(
+            map((summary) => ({ rows, access: new FlowFileAccess(summary) })),
+            catchError(() => of({ rows, access: new FlowFileAccess(null) }))
+        );
+    }
+
+    /**
+     * This flow's Flow files after the subflow's nodes move into it (`flowFilesAfterMove`); null, after telling the
+     * user why, when the move is refused as a whole.
+     */
+    private flowFilesAfterUnpack(
+        subflowFlowModel: FlowModel,
+        subflowFiles: FlowFilesOfFlow
+    ): FlowFilePermission[] | null {
+        const rows = flowFilesAfterMove(subflowFlowModel.nodes, subflowFiles, {
+            rows: this.flowService.storageFilePermissions(),
+            access: this.flowFileAccess.access(),
+        });
+        if (rows === null) this.toastService.warning(FLOW_FILES_MOVE_REFUSED_MESSAGE, 6000, 'bottom-right');
+        return rows;
+    }
+
+    /** Refuses the unpack, before any question, when its nodes could not take their file access along. */
+    private refuseUnpackOfFlowFiles(subflowFlowModel: FlowModel, subflowFiles: FlowFilesOfFlow): boolean {
+        return this.flowFilesAfterUnpack(subflowFlowModel, subflowFiles) === null;
+    }
+
+    /**
      * Steps 3-6 of an extraction: moves the selection into the new subflow, saves the subflow, then
      * the parent. Runs inside `saveQueue` as one task: the canvas is read when its turn comes, and an
      * explanation save waiting behind it runs only once the selection has left the parent, so it
      * finds those nodes gone and sends nothing for them. Emits the subflow's name once both saved.
      * Nothing happens to a parent the page no longer shows (see `isCurrentGraph`).
      */
-    private extractAndSave(graphId: number, selectedNodeIds: Set<string>, newGraphDto: GraphDto): Observable<string> {
+    private extractAndSave(
+        graphId: number,
+        selectedNodeIds: Set<string>,
+        newGraphDto: GraphDto,
+        subflowFlowFiles: FlowFilePermission[]
+    ): Observable<string> {
         if (!this.isCurrentGraph(graphId)) return EMPTY;
 
-        // Step 3: Run the extraction utility.
+        // Step 3: Run the extraction utility; the subflow gets the Flow files judged before the parent was saved.
         const flowBeforeExtraction = this.currentFlowState();
         const { subflowModel, parentModel } = extractToSubflow(
             flowBeforeExtraction,
             selectedNodeIds,
             generateUuid(),
             newGraphDto.id,
-            this.flowService.getNextNodeNumber()
+            this.flowService.getNextNodeNumber(),
+            subflowFlowFiles
         );
 
         // Step 4: Build the subflow save payload (empty previous = all creates).
@@ -959,16 +1033,25 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
      * Steps 5-7 of an unpack: puts the subflow's nodes in place of its subgraph node and saves the
      * parent. Runs inside `saveQueue` as one task, for the reasons given at `extractAndSave`.
      */
-    private unpackAndSave(graphId: number, subGraphNodeId: string, subflowFlowModel: FlowModel): Observable<void> {
+    private unpackAndSave(
+        graphId: number,
+        subGraphNodeId: string,
+        subflowFlowModel: FlowModel,
+        subflowFiles: FlowFilesOfFlow
+    ): Observable<void> {
         if (!this.isCurrentGraph(graphId)) return EMPTY;
+
+        // Judged again: this flow's rows may have changed while the user answered.
+        const storageFilePermissions = this.flowFilesAfterUnpack(subflowFlowModel, subflowFiles);
+        if (storageFilePermissions === null) return EMPTY;
 
         // Step 6: Run the unpack utility.
         const unpackedModel = unpackSubflow(this.currentFlowState(), subGraphNodeId, subflowFlowModel, () =>
             this.flowService.getNextNodeNumber()
         );
 
-        // Step 7: Update the parent flow and save.
-        this.flowService.setFlow(normalizeFlowPorts(unpackedModel));
+        // Step 7: Update the parent flow, with the Flow files its new nodes use, and save.
+        this.flowService.setFlow(normalizeFlowPorts({ ...unpackedModel, storageFilePermissions }));
         return this.sendFlowState(graphId, false);
     }
 

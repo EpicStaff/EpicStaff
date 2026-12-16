@@ -563,5 +563,6 @@ export function withSavedStorageFilePermissions(
     responseGraph: GraphDto
 ): FlowModel {
     if (storageFilePermissionsKey(flow.storageFilePermissions) !== storageFilePermissionsKey(sentRows)) return flow;
-    return { ...flow, storageFilePermissions: responseGraph.storage_file_permissions };
+    // A response without the rows says nothing of them: the sent ones stay, never none (the next save would remove them).
+    return { ...flow, storageFilePermissions: responseGraph.storage_file_permissions ?? [...sentRows] };
 }

@@ -89,7 +89,12 @@ describe('SubGraphNodePanelComponent', () => {
                 { provide: PermissionsService, useValue: { can: () => true } },
                 {
                     provide: FlowReadOnlyService,
-                    useValue: { isNodeTypeReadOnly: () => false, notifyNodeTypeBlocked: () => undefined },
+                    useValue: {
+                        isNodeTypeReadOnly: () => false,
+                        isNodeReadOnly: () => false,
+                        isNodeFileAccessLocked: () => false,
+                        notifyNodeTypeBlocked: () => undefined,
+                    },
                 },
             ],
         });

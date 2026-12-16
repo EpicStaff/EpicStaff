@@ -82,7 +82,15 @@ function createCollapsedPanel(
                     selectedNode: signal(null),
                 },
             },
-            { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(false), isNodeTypeReadOnly: () => false } },
+            {
+                provide: FlowReadOnlyService,
+                useValue: {
+                    isReadOnly: signal(false),
+                    isNodeTypeReadOnly: () => false,
+                    isNodeReadOnly: () => false,
+                    isNodeFileAccessLocked: () => false,
+                },
+            },
             { provide: ToastService, useValue: { warning: vi.fn(), error: vi.fn(), success: vi.fn() } },
             { provide: LocalSurfaceDialogService, useValue: { open: vi.fn() } },
             { provide: NodeSurfaceCombineApiService, useValue: {} },

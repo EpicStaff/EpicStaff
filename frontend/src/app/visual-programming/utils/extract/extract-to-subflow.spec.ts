@@ -1,10 +1,16 @@
 import { NodeType } from '@shared/models';
 
+import { FlowFileAccess } from '../../core/helpers/flow-file-access.util';
 import { ConnectionModel } from '../../core/models/connection.model';
 import { FlowModel } from '../../core/models/flow.model';
+import { FlowFilePermission } from '../../core/models/flow-files.model';
 import { AgentNodeModel, NodeModel, StartNodeModel, SubGraphNodeModel } from '../../core/models/node.model';
 import { CustomPortId } from '../../core/models/port.model';
+import { flowFilesAfterMove, NEW_FLOW_FILES } from '../flow-files-move';
 import { extractToSubflow } from './extract-to-subflow';
+
+/** The subflow's Flow files when the moved nodes use none. */
+const NO_ROWS: FlowFilePermission[] = [];
 
 function makeNode(id: string, type: NodeType, overrides: Partial<NodeModel> = {}): NodeModel {
     return {
@@ -129,7 +135,7 @@ describe('extractToSubflow', () => {
             storageFilePermissions: [],
         };
 
-        const { subflowModel } = extractToSubflow(parentFlow, new Set(['a', 'b', 'orphan']), 'sg-1', 42, 1);
+        const { subflowModel } = extractToSubflow(parentFlow, new Set(['a', 'b', 'orphan']), 'sg-1', 42, 1, NO_ROWS);
 
         const subflowStart = subflowModel.nodes.find((node) => node.type === NodeType.START)!;
         const [copyA, copyB, copyOrphan] = ['a', 'b', 'orphan'].map((name) => nodeNamed(subflowModel, name));
@@ -171,7 +177,7 @@ describe('extractToSubflow', () => {
         });
         const parentFlow: FlowModel = { nodes: [makeStartNode(), agent], connections: [], storageFilePermissions: [] };
 
-        const { subflowModel } = extractToSubflow(parentFlow, new Set(['agent']), 'sg-1', 42, 1);
+        const { subflowModel } = extractToSubflow(parentFlow, new Set(['agent']), 'sg-1', 42, 1, NO_ROWS);
 
         // The backend refuses task ids of another node for a node it is creating.
         const [draft, review] = (nodeNamed(subflowModel, 'agent') as AgentNodeModel).data.tasks;
@@ -189,6 +195,50 @@ describe('extractToSubflow', () => {
         ]);
     });
 
+    it('gives the subflow the Flow files rows the moved nodes use, with their actions, and the parent keeps its rows', () => {
+        const parentRows: FlowFilePermission[] = [
+            { storage_file: 12, actions: ['read', 'update'], reference_names: { storage_file: 'reports/' } },
+            { storage_file: 21, actions: ['list', 'read'], reference_names: { storage_file: 'notes.txt' } },
+        ];
+        const reportBuilder = makeNode('report-builder', NodeType.PYTHON, { graphStorageFilePermissions: [12] });
+        const parentFlow: FlowModel = {
+            nodes: [makeStartNode(), reportBuilder],
+            connections: [],
+            storageFilePermissions: parentRows,
+        };
+        // As the flows page does: the reader holds every action of `reports/` in the parent flow.
+        const parentAccess = new FlowFileAccess({
+            storage_file_permissions: parentRows.map((row) => ({
+                storage_file: row.storage_file,
+                reference_names: { storage_file: row.reference_names!.storage_file! },
+                actions: row.actions,
+                entity_actions_allowed: ['list', 'read', 'update', 'delete'],
+                used_by: [],
+            })),
+            nodes: [],
+        });
+        const subflowRows = flowFilesAfterMove(
+            [reportBuilder],
+            { rows: parentRows, access: parentAccess },
+            NEW_FLOW_FILES
+        )!;
+
+        const { subflowModel, parentModel } = extractToSubflow(
+            parentFlow,
+            new Set(['report-builder']),
+            'sg-1',
+            42,
+            1,
+            subflowRows
+        );
+
+        expect(
+            subflowModel.storageFilePermissions.map(({ storage_file, actions }) => ({ storage_file, actions }))
+        ).toEqual([{ storage_file: 12, actions: ['read', 'update'] }]);
+        expect(nodeNamed(subflowModel, 'report-builder').graphStorageFilePermissions).toEqual([12]);
+        expect(parentModel.storageFilePermissions).toEqual(parentRows);
+    });
+
     it('makes the subflow node that replaces the selection run inside the parent session', () => {
         const parentFlow: FlowModel = {
             nodes: [makeStartNode(), makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } })],
@@ -196,7 +246,7 @@ describe('extractToSubflow', () => {
             storageFilePermissions: [],
         };
 
-        const { parentModel } = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
+        const { parentModel } = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1, NO_ROWS);
 
         expect(subGraphNodeOf(parentModel).separate_session).toBe(false);
     });
@@ -220,7 +270,7 @@ describe('extractToSubflow', () => {
 
         // The parent's Start is never moved, even when selected.
         const selection = new Set(['start-1', 'picked']);
-        const { parentModel, subflowModel } = extractToSubflow(parentFlow, selection, 'sg-1', 42, 1);
+        const { parentModel, subflowModel } = extractToSubflow(parentFlow, selection, 'sg-1', 42, 1, NO_ROWS);
 
         expect(parentModel.nodes.map((node) => node.id)).toEqual(['start-1', 'before', 'after', 'sg-1']);
         expect(edgesOf(parentModel)).toEqual([
@@ -262,7 +312,8 @@ describe('extractToSubflow', () => {
             new Set(['moved-table', 'target']),
             'sg-1',
             42,
-            1
+            1,
+            NO_ROWS
         );
 
         const copyOfTarget = nodeNamed(subflowModel, 'target').id;
@@ -287,7 +338,7 @@ describe('extractToSubflow', () => {
             storageFilePermissions: [],
         };
 
-        const { parentModel, subflowModel } = extractToSubflow(parentFlow, new Set(['a', 'b']), 'sg-1', 42, 8);
+        const { parentModel, subflowModel } = extractToSubflow(parentFlow, new Set(['a', 'b']), 'sg-1', 42, 8, NO_ROWS);
 
         expect(subGraphNodeOf(parentModel).nodeNumber).toBe(8);
         expect(['a', 'b'].map((name) => nodeNamed(subflowModel, name).nodeNumber)).toEqual([3, 7]);
@@ -457,7 +508,14 @@ describe('extractToSubflow', () => {
             storageFilePermissions: [],
         };
 
-        const { parentModel } = extractToSubflow(parentFlow, new Set(selected.map((node) => node.id)), 'sg-1', 42, 1);
+        const { parentModel } = extractToSubflow(
+            parentFlow,
+            new Set(selected.map((node) => node.id)),
+            'sg-1',
+            42,
+            1,
+            NO_ROWS
+        );
 
         expect(subGraphNodeOf(parentModel).input_map).toEqual(inputMap);
     });

@@ -123,7 +123,16 @@ const UNEDITED_NODE = {
 };
 
 function graphDto(overrides: Partial<GraphDto> = {}): GraphDto {
-    return { id: 1, uuid: 'graph-uuid', name: 'Flow', description: '', save_version: 1, ...overrides } as GraphDto;
+    return {
+        id: 1,
+        uuid: 'graph-uuid',
+        name: 'Flow',
+        description: '',
+        save_version: 1,
+        // The server always sends the flow's rows, empty or not.
+        storage_file_permissions: [],
+        ...overrides,
+    } as GraphDto;
 }
 
 const RESTORED_GRAPH = graphDto({
