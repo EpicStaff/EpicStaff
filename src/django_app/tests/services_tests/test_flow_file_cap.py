@@ -104,6 +104,21 @@ EVERY_ACTION = {LIST, VIEW, EDIT, DELETE}
             {"reports/": ({VIEW, EDIT}, set()), "reports/final/": (set(), {EDIT})},
             id="surface-deny-inside-a-flow-row-survives",
         ),
+        # A file row whose name starts a folder's path covers nothing in that folder, and
+        # each row under a broader surface folder narrows it to that row alone.
+        pytest.param(
+            [
+                _surface_row("finance/", view=ALLOW, edit=ALLOW),
+                _surface_row("finance2/", view=ALLOW, edit=ALLOW),
+            ],
+            [
+                ("finance/a.txt", {VIEW, EDIT}),
+                ("finance2/", {VIEW}),
+                ("finance", EVERY_ACTION),
+            ],
+            {"finance/a.txt": ({VIEW, EDIT}, set()), "finance2/": ({VIEW}, set())},
+            id="a-file-row-never-covers-a-folder-its-name-starts",
+        ),
     ],
 )
 def test_the_agent_gets_its_surfaces_capped_by_the_flow_files(surface_rows, flow_rows, expected):

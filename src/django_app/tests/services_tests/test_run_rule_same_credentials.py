@@ -263,10 +263,17 @@ def test_file_extractor_gets_view_only_of_a_picked_row_with_every_action(acme, f
     node.graph_storage_file_permissions.add(_flow_row(flow, "docs/a.pdf", EVERY_FLOW_ACTION))
     _chain(flow, node)
 
-    _run(flow)
+    session = _run(flow)
 
     policy = _only_policy(gateway)
     assert _actions(policy, "Allow", "docs/a.pdf", acme) == {GET}
+    # View of a single file is read by its key: the row's List gives no listing anywhere.
+    assert [
+        prefix
+        for statement in policy["Statement"]
+        if statement["Effect"] == "Allow" and statement["Action"] == [LIST]
+        for prefix in statement["Condition"]["StringLike"]["s3:prefix"]
+    ] == [f"org_{acme.pk}/sessions/{session.pk}/*"]
 
 
 @pytest.mark.django_db
