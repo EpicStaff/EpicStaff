@@ -19,6 +19,7 @@ from tables.services.machine_file_access.errors import (
     FlowFilePickDeniedError,
     FlowFilesChangeDeniedError,
     MachineFileAccessDeniedError,
+    NodeSurfacesDeniedError,
     RefusedFlowFileCell,
     RefusedFlowFilePick,
 )
@@ -243,6 +244,39 @@ class MachineFileAccessCeiling:
                 )
                 for path, shortfall in shortfalls.items()
                 if path in viewable
+            ],
+        )
+
+    def assert_may_give_through_surfaces(self, rows: list[FileAccessRow]) -> None:
+        """Require the saver to hold every action an agent or task node gets in its flow.
+
+        The rows are the node's whole access after the save (`effective_rows`), judged as
+        one whole: an action the node already had needs the saver as much as a new one.
+        Each allowed action needs what giving it to any machine needs (the class
+        docstring); a denied one needs nothing.
+
+        Raises:
+            NodeSurfacesDeniedError: The saver lacks what an allowed action needs. The
+                body is every ceiling refusal's; the message names only files the saver
+                can view.
+        """
+        granted = _granted_by_path(rows)
+        shortfalls = self._shortfalls(granted)
+        if not shortfalls:
+            return
+        viewable = self._viewable_paths(shortfalls)
+        raise NodeSurfacesDeniedError(
+            refusal=self._denial(shortfalls),
+            cells=[
+                cell
+                for path, shortfall in shortfalls.items()
+                if path in viewable
+                for cell in _refused_flow_file_cells(
+                    path,
+                    granted[path].item_type,
+                    dict.fromkeys(granted[path].flags, FlowFileCellChange.GIVEN_THROUGH_SURFACES),
+                    shortfall,
+                )
             ],
         )
 

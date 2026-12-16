@@ -4,7 +4,6 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from agents.models import AgentDefinition
-from agents.models.surface_models import StorageAccess
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from loguru import logger
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
@@ -24,7 +23,7 @@ from src.shared.models import (
     S3FileSpec,
     SearchConfigEntry,
 )
-from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
+from src.shared.models.storage_scope import StorageAccessEntry
 from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.knowledge_models.graphrag_models import GraphRag
@@ -36,19 +35,13 @@ from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
     MachineFileAccessCompiler,
     _entry_path,
+    _flag_value,
     register_storage_access,
 )
 from tables.services.machine_file_access.flow_cap import capped_by_flow_files
 from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.machine_file_access.rows import _rows_naming_files
 from tables.services.rag_lookup_service import RagLookupService
-
-
-def _flag_value(entry: StorageAccessEntry, action: StorageAction) -> str:
-    """The flag of a file access row that gives `entry` this action: allow, deny or unset."""
-    if action in entry.denied_actions:
-        return StorageAccess.DENY.value
-    return (StorageAccess.ALLOW if action in entry.allowed_actions else StorageAccess.UNSET).value
 
 
 class _SurfaceResources(NamedTuple):

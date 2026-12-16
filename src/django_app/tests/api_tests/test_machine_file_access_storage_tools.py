@@ -2,9 +2,11 @@
 
 A python tool that uses storage runs with the file rows of every machine it is allowed
 in, so allowing it anew counts as handing its code all of them, as a code change does.
-The task node "HR assistant" reads "hr/" through its own surface. The custom role
-"Flow builder" edits flows, surfaces and tools; its own rule hides "hr/". "HR keeper" is
-the same role without that rule. Exercised over HTTP with the real services.
+On an agent or task node those rows are what the node gets in its flow: its surfaces
+capped by the flow's Flow files. The task node "HR assistant" reads "hr/" through its own
+surface. The custom role "Flow builder" edits flows, surfaces and tools; its own rule
+hides "hr/". "HR keeper" is the same role without that rule. Exercised over HTTP with
+the real services.
 """
 
 import pytest
@@ -31,6 +33,8 @@ from tables.models.graph_models import StartNode, TaskNode
 from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
+from tests.api_tests.test_flow_files_save import _refused_entities
+from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.entity_permission_fixtures import client_of, give_rule, make_python_tool, make_role, store
 from tests.error_envelope import error_context
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
@@ -42,7 +46,8 @@ EVERY_ACTION = int(
 ALLOW = "allow"
 
 
-def _member(django_user_model, acme, *, sees_hr, hr_folder, email):
+def _member(django_user_model, acme, *, hidden, email):
+    """A flow builder who may view every file except `hidden` (None: every file)."""
     role = make_role(
         acme,
         f"Flow builder {email}",
@@ -54,8 +59,8 @@ def _member(django_user_model, acme, *, sees_hr, hr_folder, email):
             ResourceType.FILES.value: int(Permission.READ),
         },
     )
-    if not sees_hr:
-        give_rule(role, hr_folder, 0)
+    if hidden is not None:
+        give_rule(role, hidden, 0)
     user = django_user_model.objects.create_user(email=email, password="StrongPass123!")
     OrganizationUser.objects.create(user=user, org=acme, role=role)
     return user
@@ -68,16 +73,12 @@ def hr_folder(acme):
 
 @pytest.fixture
 def builder(django_user_model, acme, hr_folder):
-    return _member(
-        django_user_model, acme, sees_hr=False, hr_folder=hr_folder, email="builder@example.com"
-    )
+    return _member(django_user_model, acme, hidden=hr_folder, email="builder@example.com")
 
 
 @pytest.fixture
-def keeper(django_user_model, acme, hr_folder):
-    return _member(
-        django_user_model, acme, sees_hr=True, hr_folder=hr_folder, email="keeper@example.com"
-    )
+def keeper(django_user_model, acme):
+    return _member(django_user_model, acme, hidden=None, email="keeper@example.com")
 
 
 @pytest.fixture
@@ -108,55 +109,49 @@ def csv_parser(acme):
     return make_python_tool("CSV parser", org=acme, use_storage=True)
 
 
-def _add_tool_to_own_surface(client, node, tool, hr_row):
-    return client.patch(
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("lacks_view", "allowed"),
+    [
+        pytest.param(True, False, id="saver-without-view"),
+        pytest.param(False, True, id="saver-with-view-without-edit"),
+    ],
+)
+def test_allowing_a_storage_tool_on_a_node_needs_what_the_node_gets_in_its_flow(
+    django_user_model, acme, csv_parser, lacks_view, allowed
+):
+    # The surface Finance asks View + Edit on "finance/"; the flow gives View only, so the
+    # tool would run with View. A file inside "finance/" the saver cannot view means they
+    # lack View on the folder, which they still see and the refusal names.
+    finance, salaries = store(acme, "finance/", "finance/salaries.csv")
+    surface = Surface.objects.create(org=acme, name="Finance")
+    SurfaceStorageItem.objects.create(
+        surface=surface, storage_file=finance, can_view=ALLOW, can_edit=ALLOW
+    )
+    flow = Graph.objects.create(name="Finance flow", org=acme)
+    _flow_files_row(flow, finance, Permission.READ)
+    node = TaskNode.objects.create(graph=flow, node_name="Finance assistant")
+    node.surface_list.set([surface])
+    saver = _member(
+        django_user_model,
+        acme,
+        hidden=salaries if lacks_view else None,
+        email="finance-saver@example.com",
+    )
+
+    response = client_of(saver, acme).patch(
         f"/api/tasknodes/{node.pk}/",
-        {
-            "inline_surface": {
-                "python_tools": [{"python_tool": tool.pk, "mode": ALLOW}],
-                "storage_items": [{**hr_row, "can_view": ALLOW}],
-            }
-        },
+        {"inline_surface": {"python_tools": [{"python_tool": csv_parser.pk, "mode": ALLOW}]}},
         format="json",
     )
 
-
-@pytest.mark.django_db
-def test_adding_a_storage_tool_to_a_nodes_own_surface_needs_its_file_actions(
-    builder_client, hr_assistant, csv_parser
-):
-    # The builder cannot view "hr/": the read showed its row as null, sent back as null.
-    response = _add_tool_to_own_surface(
-        builder_client, hr_assistant, csv_parser, {"storage_file": None}
-    )
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert error_context(response.json())["hidden_denied_count"] == 1
-    assert not InlineSurfacePythonTool.objects.filter(python_tool=csv_parser).exists()
-
-
-@pytest.mark.django_db
-def test_a_holder_of_the_file_actions_adds_the_storage_tool(
-    keeper_client, hr_assistant, hr_folder, csv_parser
-):
-    response = _add_tool_to_own_surface(
-        keeper_client, hr_assistant, csv_parser, {"storage_file": hr_folder.pk}
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert InlineSurfacePythonTool.objects.filter(python_tool=csv_parser).exists()
-
-
-@pytest.mark.django_db
-def test_adding_a_tool_that_uses_no_storage_needs_nothing(builder_client, acme, hr_assistant):
-    formatter = make_python_tool("Formatter", org=acme, use_storage=False)
-
-    response = _add_tool_to_own_surface(
-        builder_client, hr_assistant, formatter, {"storage_file": None}
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert InlineSurfacePythonTool.objects.filter(python_tool=formatter).exists()
+    allowed_tool = InlineSurfacePythonTool.objects.filter(python_tool=csv_parser)
+    if allowed:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert allowed_tool.exists()
+    else:
+        assert _refused_entities(response) == {("file", finance.pk, "finance")}
+        assert not allowed_tool.exists()
 
 
 @pytest.mark.django_db

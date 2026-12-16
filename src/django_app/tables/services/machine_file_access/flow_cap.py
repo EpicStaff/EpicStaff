@@ -1,18 +1,51 @@
 """The cap of an agent's file access by its flow's Flow files.
 
 An agent or task node gets, per file and action, what its surfaces give it (deny wins)
-and its flow's Flow files give too. A flow only narrows what surfaces give.
+and its flow's Flow files give too. A flow only narrows what surfaces give. Run start
+builds the node's credential from the cap (`capped_by_flow_files`); a save judges what
+the node gets as rows (`effective_rows`).
 """
 
 from collections.abc import Iterable
+from itertools import chain
 
 from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
     FileAccessRow,
     MachineFileAccessCompiler,
+    _entry_path,
+    _row_of_entry,
     _without_covered_files,
 )
+
+
+def effective_rows(
+    surface_rows: Iterable[Iterable[FileAccessRow]], flow_rows: Iterable[FileAccessRow]
+) -> list[FileAccessRow]:
+    """Return what an agent or task node gets in its flow, as rows the ceiling judges.
+
+    The node's surfaces are compiled as one (deny wins) and capped by the flow's rows
+    (`capped_by_flow_files`), as its run's credential is. Each entry of the result
+    becomes one row on the file or folder it names, as that path is stored: its allowed
+    actions are what the node may do there, its denied ones what it may not.
+
+    Args:
+        surface_rows: The rows of each surface the node combines: the general surfaces it
+            lists and its local surface, as stored or as a save will store them.
+        flow_rows: The rows of the node's flow (`FlowFilesOfRun.rows`).
+    """
+    surface_rows = [list(rows) for rows in surface_rows]
+    flow_rows = list(flow_rows)
+    access = capped_by_flow_files(
+        MachineFileAccessCompiler().compile_combined(surface_rows), flow_rows
+    )
+    # Each entry's path is a surface row's or a flow row's: the narrower one where they met.
+    stored_by_entry_path = {
+        _entry_path(path, item_type): (path, item_type)
+        for path, item_type, *_ in chain(*surface_rows, flow_rows)
+    }
+    return [_row_of_entry(entry, *stored_by_entry_path[entry.path]) for entry in access.entries]
 
 
 def capped_by_flow_files(

@@ -1,19 +1,17 @@
 """The delegation ceiling: nobody can hand a machine a file action they do not hold.
 
 The custom role "Files viewer" may view every file; "Files editor" may view, create,
-edit and delete them. A machine is a code node, a File Extractor node, a surface, or the
-surfaces a task or agent node gives its agent. Exercised over HTTP with the real services.
+edit and delete them. A machine is a row of a flow's Flow files, a surface, or what a
+task or agent node gets in its flow: its surfaces capped by the flow's rows. Exercised
+over HTTP with the real services.
 """
+
+from types import SimpleNamespace
 
 import pytest
 from agents.models import AgentDefinition
 from agents.models.agent_models import AgentDefaultSurface
-from agents.models.surface_models import (
-    InlineSurface,
-    InlineSurfaceStorageItem,
-    Surface,
-    SurfaceStorageItem,
-)
+from agents.models.surface_models import Surface, SurfaceStorageItem
 from django.urls import reverse
 from rest_framework import status
 
@@ -22,11 +20,12 @@ from rbac.models.enums import Permission, ResourceType
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
-from tables.models import Graph, PythonCode, StorageFile
-from tables.models.graph_models import FileExtractorNode, PythonNode, TaskNode
-from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
+from tables.models import Graph, GraphStorageFilePermission, PythonCode, StorageFile
+from tables.models.graph_models import AgentNode, PythonNode, TaskNode
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
+from tests.api_tests.test_flow_files_save import _refused_entities, _stored
+from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
 from tests.error_envelope import error_context, error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
@@ -42,9 +41,7 @@ READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
 )
 EVERY_ACTION = READ | CREATE | UPDATE | DELETE | EXPORT | USE
 CODE = {"code": "def main(): return 1", "entrypoint": "main"}
-OTHER_CODE = {"code": "def main(): return 2", "entrypoint": "main"}
 ALLOW, DENY, UNSET = "allow", "deny", "unset"
-PYTHON_NODES = "/api/pythonnodes/"
 
 
 def _role(org, name, files):
@@ -123,36 +120,6 @@ def _code():
     return PythonCode.objects.create(**CODE)
 
 
-def _python_node(flow, *rows):
-    """A python node whose list holds `rows`: (file, {flag: value})."""
-    access_list = NodeStorageAccessList.objects.create()
-    for storage_file, flags in rows:
-        NodeStorageAccessItem.objects.create(
-            access_list=access_list, storage_file=storage_file, **flags
-        )
-    return PythonNode.objects.create(
-        graph=flow, node_name="code", python_code=_code(), storage_access_list=access_list
-    )
-
-
-def _stored_rows(access_list):
-    if access_list is None:
-        return []
-    return sorted(
-        access_list.storage_items.values_list(
-            "storage_file__path", "can_list", "can_view", "can_edit", "can_delete"
-        )
-    )
-
-
-def _create_python_node(client, flow, *rows):
-    return client.post(
-        PYTHON_NODES,
-        {"graph": flow.pk, "python_code": CODE, "storage_access_list": list(rows)},
-        format="json",
-    )
-
-
 def _bulk_save(client, flow, **lists):
     flow.refresh_from_db()
     return client.post(
@@ -162,124 +129,16 @@ def _bulk_save(client, flow, **lists):
     )
 
 
-# ---- rows added or widened ----------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_cannot_give_a_node_edit_on_a_file_the_saver_can_only_view(viewer_client, flow, report):
-    response = _create_python_node(viewer_client, flow, _row(report, can_edit=ALLOW))
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert error_context(response.json())["denied_entities"] == [
-        {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "update"}
-    ]
-    assert not PythonNode.objects.filter(graph=flow).exists()
-
-
-@pytest.mark.django_db
-def test_can_give_what_the_saver_holds(editor_client, flow, report):
-    response = _create_python_node(
-        editor_client, flow, _row(report, can_view=ALLOW, can_edit=ALLOW, can_delete=ALLOW)
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    node = PythonNode.objects.get(pk=response.data["id"])
-    assert _stored_rows(node.storage_access_list) == [
-        ("report.csv", UNSET, ALLOW, ALLOW, ALLOW)
-    ]
-    assert response.data["storage_access_list"] == [
-        {
-            "storage_file": report.pk,
-            "can_list": UNSET,
-            "can_view": ALLOW,
-            "can_edit": ALLOW,
-            "can_delete": ALLOW,
-            "reference_names": {"storage_file": "report.csv"},
-        }
-    ]
-
-
-@pytest.mark.django_db
-def test_deny_and_unset_rows_are_always_allowed(viewer_client, flow, report):
-    response = _create_python_node(
-        viewer_client, flow, _row(report, can_list=UNSET, can_edit=DENY, can_delete=DENY)
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    node = PythonNode.objects.get(pk=response.data["id"])
-    assert _stored_rows(node.storage_access_list) == [("report.csv", UNSET, UNSET, DENY, DENY)]
-
-
-@pytest.mark.django_db
-def test_folder_edit_row_needs_edit_on_everything_inside(
-    editor_client, flow, folder_with_a_hidden_file
-):
-    response = _create_python_node(
-        editor_client, flow, _row(folder_with_a_hidden_file, can_edit=ALLOW)
-    )
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    body = response.json()
-    assert error_context(body)["denied_entities"] == [
-        {
-            "entity_type": "file",
-            "id": folder_with_a_hidden_file.pk,
-            "name": "finance",
-            "action": "update",
-        }
-    ]
-    assert error_context(body)["hidden_denied_count"] == 1
-
-
-@pytest.mark.django_db
-def test_a_folder_refusal_names_what_inside_the_saver_sees_and_counts_the_rest(
-    editor_client, editor_role, acme, flow
-):
-    folder, hidden, viewable = store(acme, "payroll/", "payroll/a.csv", "payroll/b.csv")
-    give_rule(editor_role, hidden, 0)
-    give_rule(editor_role, viewable, READ)
-
-    response = _create_python_node(editor_client, flow, _row(folder, can_edit=ALLOW))
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    body = response.json()
-    assert error_context(body)["denied_entities"] == [
-        {"entity_type": "file", "id": viewable.pk, "name": "b.csv", "action": "update"},
-        {"entity_type": "file", "id": folder.pk, "name": "payroll", "action": "update"},
-    ]
-    assert error_context(body)["hidden_denied_count"] == 1
-
-
-@pytest.mark.django_db
-def test_a_folder_refused_itself_and_for_its_contents_is_counted_once(
-    django_user_model, acme, flow
-):
-    # The saver may edit and create files by default. Inside "docs/" 20 files are view-only
-    # to them; "zz/" is view-only and holds a file hidden from them. So "zz" is refused
-    # edit itself and view for what it holds, past the 20 files that are named.
-    role = _role(acme, "Docs editor", READ | CREATE | UPDATE)
-    docs, *inside_docs = store(acme, "docs/", *[f"docs/a{number:02}.csv" for number in range(20)])
-    for storage_file in inside_docs:
-        give_rule(role, storage_file, READ)
-    archive, sealed = store(acme, "zz/", "zz/sealed.csv")
-    give_rule(role, archive, READ)
-    give_rule(role, sealed, 0)
-    client = client_of(_member(django_user_model, acme, role, "docs@example.com"), acme)
-
-    response = _create_python_node(
-        client,
-        flow,
-        _row(docs, can_edit=ALLOW),
-        _row(archive, can_view=ALLOW, can_edit=ALLOW),
-    )
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    body = response.json()
-    assert {entity["id"] for entity in error_context(body)["denied_entities"]} == {
-        storage_file.pk for storage_file in inside_docs
+def _flow_files(*rows):
+    """The flow's Flow files as the bulk save takes them: `(file, [actions])` per row."""
+    return {
+        "storage_file_permissions": [
+            {"storage_file": storage_file.pk, "actions": actions} for storage_file, actions in rows
+        ]
     }
-    # "docs" and "zz" are the two more items; the hidden "sealed.csv" is counted apart.
-    assert (error_context(body)["more_denied_count"], error_context(body)["hidden_denied_count"]) == (2, 1)
+
+
+# ---- Flow files rows: what a folder row needs --------------------------------------
 
 
 @pytest.mark.django_db
@@ -291,9 +150,7 @@ def test_a_folder_row_of_two_actions_is_refused_when_an_item_inside_lacks_only_o
     folder, _, view_only = store(acme, "ledger/", "ledger/a.csv", "ledger/b.csv")
     give_rule(editor_role, view_only, READ)
 
-    response = _create_python_node(
-        editor_client, flow, _row(folder, can_view=ALLOW, can_edit=ALLOW)
-    )
+    response = _bulk_save(editor_client, flow, **_flow_files((folder, ["read", "update"])))
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
@@ -302,14 +159,14 @@ def test_a_folder_row_of_two_actions_is_refused_when_an_item_inside_lacks_only_o
         {"entity_type": "file", "id": folder.pk, "name": "ledger", "action": "update"},
     ]
     assert error_context(body)["hidden_denied_count"] == 0
-    assert not PythonNode.objects.filter(graph=flow).exists()
+    assert _stored(flow) == {}
 
 
 @pytest.mark.django_db
 def test_giving_edit_on_a_folder_needs_create_on_the_folders_inside_it(
     django_user_model, acme, flow
 ):
-    # Edit on a folder lets the node put new files anywhere under it, "contracts/archive/"
+    # Edit on a folder lets the flow put new files anywhere under it, "contracts/archive/"
     # included, where the saver may edit but not create.
     folder, archive = store(acme, "contracts/", "contracts/archive/")
     role = _role(acme, "Contracts editor", READ)
@@ -317,14 +174,14 @@ def test_giving_edit_on_a_folder_needs_create_on_the_folders_inside_it(
     give_rule(role, archive, READ | UPDATE)
     client = client_of(_member(django_user_model, acme, role, "contracts@example.com"), acme)
 
-    response = _create_python_node(client, flow, _row(folder, can_edit=ALLOW))
+    response = _bulk_save(client, flow, **_flow_files((folder, ["update"])))
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     assert error_context(response.json())["denied_entities"] == [
         {"entity_type": "file", "id": archive.pk, "name": "archive", "action": "create"},
         {"entity_type": "file", "id": folder.pk, "name": "contracts", "action": "create"},
     ]
-    assert not PythonNode.objects.filter(graph=flow).exists()
+    assert _stored(flow) == {}
 
 
 @pytest.mark.django_db
@@ -341,7 +198,7 @@ def test_files_of_another_org_under_the_same_folder_path_are_never_counted_or_na
     store(beta, "payroll/", "payroll/a.csv", "payroll/c.csv")
     keeper = client_of(_member(django_user_model, acme, role, "payroll-keeper@example.com"), acme)
 
-    response = _create_python_node(keeper, flow, _row(folder, can_edit=ALLOW))
+    response = _bulk_save(keeper, flow, **_flow_files((folder, ["update"])))
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
@@ -361,184 +218,153 @@ def hr_folder(acme, viewer_role):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("flag", ["can_view", "can_list"])
-def test_giving_view_or_list_on_a_folder_needs_view_on_everything_inside(
-    flag, viewer_client, flow, hr_folder
-):
-    response = _create_python_node(viewer_client, flow, _row(hr_folder, **{flag: ALLOW}))
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    body = response.json()
-    assert error_context(body)["denied_entities"] == [
-        {"entity_type": "file", "id": hr_folder.pk, "name": "hr", "action": "read"}
-    ]
-    assert error_context(body)["hidden_denied_count"] == 1
-    assert "salaries" not in response.content.decode()
-    assert not PythonNode.objects.filter(graph=flow).exists()
-
-
-@pytest.mark.django_db
-def test_a_saver_who_sees_everything_inside_may_give_view_on_the_folder(
-    editor_client, flow, hr_folder
-):
-    response = _create_python_node(editor_client, flow, _row(hr_folder, can_view=ALLOW))
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-
-
-@pytest.mark.django_db
 def test_an_unchanged_folder_view_row_is_not_checked_again(viewer_client, flow, hr_folder):
-    node = _python_node(flow, (hr_folder, {"can_view": ALLOW}))
+    _flow_files_row(flow, hr_folder, READ)
 
-    response = viewer_client.patch(
-        f"{PYTHON_NODES}{node.pk}/",
-        {"node_name": "renamed", "storage_access_list": [_row(hr_folder, can_view=ALLOW)]},
-        format="json",
-    )
+    response = _bulk_save(viewer_client, flow, **_flow_files((hr_folder, ["read"])))
 
     assert response.status_code == status.HTTP_200_OK, response.content
 
 
+# ---- agent and task nodes: judged on what they get in their flow ----------------------
+
+
+@pytest.fixture
+def finance(acme):
+    """The folder "finance/" holding "salaries.csv", and the surface Finance: View + Edit on it."""
+    folder, salaries = store(acme, "finance/", "finance/salaries.csv")
+    surface = Surface.objects.create(org=acme, name="Finance")
+    SurfaceStorageItem.objects.create(
+        surface=surface, storage_file=folder, can_view=ALLOW, can_edit=ALLOW
+    )
+    return SimpleNamespace(folder=folder, salaries=salaries, surface=surface)
+
+
 @pytest.mark.django_db
-def test_superadmin_passes(superadmin, acme, flow, folder_with_a_hidden_file):
-    response = _create_python_node(
-        client_of(superadmin, acme),
-        flow,
-        _row(folder_with_a_hidden_file, can_view=ALLOW, can_edit=ALLOW, can_delete=ALLOW),
+def test_attaching_a_surface_that_gives_nothing_in_the_flow_needs_nothing(
+    viewer_client, viewer_role, acme, flow, finance
+):
+    give_rule(viewer_role, finance.folder, 0)
+    _flow_files_row(flow, store(acme, "bob_data/")[0], READ)
+    node = AgentNode.objects.create(graph=flow, node_name="analyst")
+
+    response = viewer_client.patch(
+        f"/api/agentnodes/{node.pk}/", {"surface_list": [finance.surface.pk]}, format="json"
     )
 
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-
-
-# ---- code under granted rows ------------------------------------------------------
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert list(node.surface_list.all()) == [finance.surface]
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("entry", ["viewset", "bulk_save"])
-def test_changing_code_under_a_granted_row_needs_every_granted_action(
-    entry, viewer_client, flow, report
+@pytest.mark.parametrize(
+    ("node_model", "route"),
+    [
+        pytest.param(AgentNode, "/api/agentnodes/", id="agent-node"),
+        pytest.param(TaskNode, "/api/tasknodes/", id="task-node"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("lacks_view", "allowed"),
+    [
+        pytest.param(True, False, id="saver-without-view"),
+        pytest.param(False, True, id="saver-with-view-without-edit"),
+    ],
+)
+def test_attaching_a_surface_needs_what_it_gives_the_node_in_the_flow(
+    viewer_client, viewer_role, flow, finance, node_model, route, lacks_view, allowed
 ):
-    node = _python_node(flow, (report, {"can_view": ALLOW, "can_delete": ALLOW}))
+    # The flow gives "finance/" View only, so the node gets View of the surface's
+    # View + Edit. A file inside "finance/" the saver cannot view means they lack View on
+    # the folder, which they still see and the refusal names.
+    if lacks_view:
+        give_rule(viewer_role, finance.salaries, 0)
+    _flow_files_row(flow, finance.folder, READ)
+    node = node_model.objects.create(graph=flow, node_name="analyst")
 
-    if entry == "viewset":
-        response = viewer_client.patch(
-            f"{PYTHON_NODES}{node.pk}/", {"python_code": OTHER_CODE}, format="json"
-        )
+    response = viewer_client.patch(
+        f"{route}{node.pk}/", {"surface_list": [finance.surface.pk]}, format="json"
+    )
+
+    if allowed:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert list(node.surface_list.all()) == [finance.surface]
     else:
-        response = _bulk_save(
-            viewer_client,
-            flow,
-            python_node_list=[{"id": node.pk, "graph": flow.pk, "python_code": OTHER_CODE}],
-        )
+        assert _refused_entities(response) == {("file", finance.folder.pk, "finance")}
+        assert not node.surface_list.exists()
+
+
+@pytest.mark.django_db
+def test_attaching_a_surface_judges_everything_the_node_gets_after_the_save(
+    viewer_client, viewer_role, acme, flow
+):
+    # Finance alone is held, so judging only what is new would pass; the node also keeps
+    # View on "archive/" from Archive, which the saver does not hold as a whole.
+    archive, sealed, finance = store(acme, "archive/", "archive/sealed.csv", "finance/")
+    give_rule(viewer_role, sealed, 0)
+    _flow_files_row(flow, archive, READ)
+    _flow_files_row(flow, finance, READ)
+    archive_surface = Surface.objects.create(org=acme, name="Archive")
+    SurfaceStorageItem.objects.create(surface=archive_surface, storage_file=archive, can_view=ALLOW)
+    finance_surface = Surface.objects.create(org=acme, name="Finance")
+    SurfaceStorageItem.objects.create(surface=finance_surface, storage_file=finance, can_view=ALLOW)
+    node = AgentNode.objects.create(graph=flow, node_name="analyst")
+    node.surface_list.set([archive_surface])
+
+    response = viewer_client.patch(
+        f"/api/agentnodes/{node.pk}/",
+        {"surface_list": [archive_surface.pk, finance_surface.pk]},
+        format="json",
+    )
+
+    assert _refused_entities(response) == {("file", archive.pk, "archive")}
+    assert list(node.surface_list.all()) == [archive_surface]
+
+
+@pytest.mark.django_db
+def test_inline_surface_rows_are_checked_in_bulk_save(viewer_client, flow, report):
+    _flow_files_row(flow, report, READ | UPDATE)
+
+    response = _bulk_save(
+        viewer_client,
+        flow,
+        task_node_list=[
+            {
+                "graph": flow.pk,
+                "node_name": "summarize",
+                "inline_surface": {"storage_items": [_row(report, can_edit=ALLOW)]},
+            }
+        ],
+    )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert error_context(response.json())["denied_entities"] == [
-        {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "delete"}
-    ]
-    node.python_code.refresh_from_db()
-    assert node.python_code.code == CODE["code"]
+    assert error_context(response.json())["denied_entities"][0]["id"] == report.pk
+    assert not TaskNode.objects.filter(graph=flow).exists()
 
 
 @pytest.mark.django_db
-def test_changing_a_node_name_needs_nothing_extra(viewer_client, flow, report):
-    node = _python_node(flow, (report, {"can_view": ALLOW, "can_delete": ALLOW}))
-
-    response = viewer_client.patch(
-        f"{PYTHON_NODES}{node.pk}/", {"node_name": "renamed", "python_code": CODE}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    node.refresh_from_db()
-    assert node.node_name == "renamed"
-    assert _stored_rows(node.storage_access_list) == [("report.csv", UNSET, ALLOW, UNSET, ALLOW)]
-
-
-@pytest.mark.django_db
-def test_a_hidden_file_row_keeps_saving_and_shows_its_name(
-    viewer_client, viewer_role, flow, report
+def test_resaving_a_node_with_an_unchanged_surface_passes(
+    editor_client, flow, folder_with_a_hidden_file, folder_surface
 ):
-    node = _python_node(flow, (report, {"can_edit": DENY}))
-    give_rule(viewer_role, report, 0)
+    _flow_files_row(flow, folder_with_a_hidden_file, READ | UPDATE)
+    node = TaskNode.objects.create(graph=flow, node_name="summarize")
+    node.surface_list.set([folder_surface])
 
-    response = viewer_client.patch(
-        f"{PYTHON_NODES}{node.pk}/",
-        {"storage_access_list": [_row(report, can_edit=DENY)]},
-        format="json",
+    response = _bulk_save(
+        editor_client,
+        flow,
+        task_node_list=[
+            {
+                "id": node.pk,
+                "graph": flow.pk,
+                "node_name": "summarize",
+                "surface_list": [folder_surface.pk],
+                "inline_surface": None,
+            }
+        ],
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    # A file the caller cannot view reads as null, its path named.
-    assert response.data["storage_access_list"][0]["storage_file"] is None
-    assert response.data["storage_access_list"][0]["reference_names"] == {
-        "storage_file": "report.csv"
-    }
-    node.refresh_from_db()
-    assert _stored_rows(node.storage_access_list) == [("report.csv", UNSET, UNSET, DENY, UNSET)]
-
-
-@pytest.mark.django_db
-def test_a_patch_of_list_rows_answers_with_the_new_rows_and_content_hash(
-    editor_client, flow, report
-):
-    node = _python_node(flow, (report, {"can_view": ALLOW}))
-    hash_before = node.content_hash
-
-    response = editor_client.patch(
-        f"{PYTHON_NODES}{node.pk}/",
-        {"storage_access_list": [_row(report, can_view=ALLOW, can_edit=ALLOW)]},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert [row["can_edit"] for row in response.data["storage_access_list"]] == [ALLOW]
-    stored_hash = PythonNode.objects.get(pk=node.pk).content_hash
-    assert response.data["content_hash"] == stored_hash
-    assert stored_hash != hash_before
-
-
-@pytest.mark.django_db
-def test_a_file_of_another_org_never_lands_in_a_list(editor_client, flow, beta):
-    foreign = store(beta, "foreign.csv")[0]
-
-    response = _create_python_node(editor_client, flow, _row(foreign, can_view=ALLOW))
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    node = PythonNode.objects.get(pk=response.data["id"])
-    assert _stored_rows(node.storage_access_list) == []
-
-
-# ---- File Extractor, size ---------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_file_extractor_list_rejects_edit_and_delete(admin_client, flow, report):
-    response = admin_client.post(
-        "/api/file-extractor-nodes/",
-        {
-            "graph": flow.pk,
-            "storage_access_list": [_row(report, can_view=ALLOW, can_edit=ALLOW, can_delete=DENY)],
-        },
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    message = error_text(response.json())
-    assert "This node can only view files." in message
-    assert "can_edit" in message and "can_delete" in message and "can_view" not in message
-    assert not FileExtractorNode.objects.filter(graph=flow).exists()
-
-
-@pytest.mark.django_db
-def test_list_over_the_size_limit_is_refused_at_save(admin_client, acme, flow):
-    files = store(acme, *(f"single-file-number-{index:03}.csv" for index in range(80)))
-
-    response = _create_python_node(
-        admin_client, flow, *(_row(storage_file, can_view=ALLOW) for storage_file in files)
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "Too many single files" in response.content.decode()
-    assert not PythonNode.objects.filter(graph=flow).exists()
 
 
 # ---- surfaces -----------------------------------------------------------------------
@@ -563,80 +389,7 @@ def test_surface_row_widened_from_view_to_delete_is_checked(viewer_client, acme,
 
 
 @pytest.mark.django_db
-def test_inline_surface_rows_are_checked_in_bulk_save(viewer_client, flow, report):
-    response = _bulk_save(
-        viewer_client,
-        flow,
-        task_node_list=[
-            {
-                "graph": flow.pk,
-                "node_name": "summarize",
-                "inline_surface": {"storage_items": [_row(report, can_edit=ALLOW)]},
-            }
-        ],
-    )
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert error_context(response.json())["denied_entities"][0]["id"] == report.pk
-    assert not TaskNode.objects.filter(graph=flow).exists()
-
-
-@pytest.mark.django_db
-def test_removing_a_deny_row_under_a_shared_allow_needs_the_action_it_frees(
-    acme, viewer_client, flow
-):
-    reports, final = store(acme, "reports/", "reports/final/")
-    surface = Surface.objects.create(org=acme, name="Reports editing")
-    SurfaceStorageItem.objects.create(surface=surface, storage_file=reports, can_edit=ALLOW)
-    node = TaskNode.objects.create(graph=flow, node_name="summarize")
-    node.surface_list.set([surface])
-    InlineSurfaceStorageItem.objects.create(
-        inline_surface=InlineSurface.objects.create(task_node=node),
-        storage_file=final,
-        can_edit=DENY,
-    )
-
-    response = viewer_client.patch(
-        f"/api/tasknodes/{node.pk}/", {"inline_surface": {"storage_items": []}}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert InlineSurfaceStorageItem.objects.filter(storage_file=final, can_edit=DENY).exists()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("given_through", ["own surface", "attached surface"])
-def test_a_row_another_surface_of_the_node_already_covers_still_needs_its_action(
-    acme, viewer_client, flow, given_through
-):
-    # Judged with the node's other rows only, it would pass under "Reports editing" and
-    # keep giving edit on "reports/final.csv" once that surface's allow is taken away.
-    reports, final = store(acme, "reports/", "reports/final.csv")
-    shared = Surface.objects.create(org=acme, name="Reports editing")
-    SurfaceStorageItem.objects.create(surface=shared, storage_file=reports, can_edit=ALLOW)
-    node = TaskNode.objects.create(graph=flow, node_name="summarize")
-    node.surface_list.set([shared])
-    if given_through == "own surface":
-        change = {"inline_surface": {"storage_items": [_row(final, can_edit=ALLOW)]}}
-    else:
-        final_editing = Surface.objects.create(org=acme, name="Final editing")
-        SurfaceStorageItem.objects.create(
-            surface=final_editing, storage_file=final, can_edit=ALLOW
-        )
-        change = {"surface_list": [shared.pk, final_editing.pk]}
-
-    response = viewer_client.patch(f"/api/tasknodes/{node.pk}/", change, format="json")
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert error_context(response.json())["denied_entities"] == [
-        {"entity_type": "file", "id": final.pk, "name": "final.csv", "action": "update"}
-    ]
-    assert list(node.surface_list.all()) == [shared]
-    assert not InlineSurfaceStorageItem.objects.filter(storage_file=final).exists()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("list_of", ["surface", "python node"])
+@pytest.mark.parametrize("list_of", ["surface", "flow files"])
 def test_a_row_on_a_path_that_normalizes_to_another_one_is_refused_at_save(
     admin_client, acme, flow, list_of
 ):
@@ -656,9 +409,9 @@ def test_a_row_on_a_path_that_normalizes_to_another_one_is_refused_at_save(
         list_field = "storage_items"
         stored = SurfaceStorageItem.objects.filter(storage_file=odd)
     else:
-        response = _create_python_node(admin_client, flow, _row(odd, can_view=ALLOW))
-        list_field = "storage_access_list"
-        stored = NodeStorageAccessItem.objects.filter(storage_file=odd)
+        response = _bulk_save(admin_client, flow, **_flow_files((odd, ["read"])))
+        list_field = "storage_file_permissions"
+        stored = GraphStorageFilePermission.objects.filter(storage_file=odd)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     assert error_text(response.json()) == (
@@ -853,100 +606,7 @@ def folder_surface(acme, folder_with_a_hidden_file):
     return surface
 
 
-@pytest.mark.django_db
-def test_attaching_a_surface_granting_edit_on_a_folder_the_caller_cannot_edit_is_refused(
-    editor_client, flow, folder_surface
-):
-    node = TaskNode.objects.create(graph=flow, node_name="summarize")
-
-    response = editor_client.patch(
-        f"/api/tasknodes/{node.pk}/", {"surface_list": [folder_surface.pk]}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert error_context(response.json())["hidden_denied_count"] == 1
-    assert not node.surface_list.exists()
-
-
-@pytest.mark.django_db
-def test_resaving_a_node_with_an_unchanged_surface_passes(editor_client, flow, folder_surface):
-    node = TaskNode.objects.create(graph=flow, node_name="summarize")
-    node.surface_list.set([folder_surface])
-
-    response = _bulk_save(
-        editor_client,
-        flow,
-        task_node_list=[
-            {
-                "id": node.pk,
-                "graph": flow.pk,
-                "node_name": "renamed",
-                "surface_list": [folder_surface.pk],
-                "inline_surface": None,
-            }
-        ],
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-
-
-@pytest.mark.django_db
-def test_attaching_the_surface_passes_for_a_caller_holding_edit(
-    django_user_model, acme, flow, folder_surface
-):
-    holder = make_role(
-        acme,
-        "Files keeper",
-        **{
-            ResourceType.FLOWS.value: int(EVERY_ACTION),
-            ResourceType.SURFACES.value: int(READ | UPDATE),
-            ResourceType.FILES.value: int(READ | CREATE | UPDATE),
-        },
-    )
-    node = TaskNode.objects.create(graph=flow, node_name="summarize")
-    client = client_of(
-        _member(django_user_model, acme, holder, "files-keeper@example.com"), acme
-    )
-
-    response = client.patch(
-        f"/api/tasknodes/{node.pk}/", {"surface_list": [folder_surface.pk]}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert list(node.surface_list.all()) == [folder_surface]
-
-
 # ---- copy, import -------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_copy_drops_rows_the_copier_does_not_hold_and_reports_them(viewer_client, flow, report):
-    _python_node(flow, (report, {"can_view": ALLOW, "can_edit": DENY, "can_delete": ALLOW}))
-
-    response = viewer_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    copied = PythonNode.objects.get(graph_id=response.data["id"])
-    assert _stored_rows(copied.storage_access_list) == [("report.csv", UNSET, ALLOW, DENY, UNSET)]
-    assert response.json()["warnings"] == [
-        {
-            "type": "file_access_dropped",
-            "path": "report.csv",
-            "source": "code",
-            "actions": ["delete"],
-            "message": "Dropped delete on 'report.csv' in 'code' \N{EM DASH} you do not hold it",
-        }
-    ]
-
-
-@pytest.mark.django_db
-def test_a_copy_by_a_full_holder_has_no_warnings(admin_client, flow, report):
-    _python_node(flow, (report, {"can_view": ALLOW, "can_delete": ALLOW}))
-
-    response = admin_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert response.json()["warnings"] == []
 
 
 @pytest.mark.django_db
@@ -1255,7 +915,8 @@ def test_an_imported_flow_does_not_reuse_an_agent_whose_owned_surface_the_import
 
 @pytest.mark.django_db
 def test_an_exported_and_imported_flow_carries_no_file_access_rows(admin_client, acme, flow, report):
-    _python_node(flow, (report, {"can_view": ALLOW}))
+    node = PythonNode.objects.create(graph=flow, node_name="code", python_code=_code())
+    node.graph_storage_file_permissions.add(_flow_files_row(flow, report, READ))
     exported = (
         ExportService(entity_registry)
         .export_entities(
@@ -1272,25 +933,5 @@ def test_an_exported_and_imported_flow_carries_no_file_access_rows(admin_client,
 
     assert response.status_code == status.HTTP_200_OK, response.content
     imported = PythonNode.objects.exclude(graph=flow).get()
-    assert imported.storage_access_list is None
-
-
-# ---- content hash -------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_the_content_hash_follows_the_rows_of_the_list_not_its_id(flow, report):
-    node = _python_node(flow, (report, {"can_view": ALLOW}))
-    original_hash = node.content_hash
-
-    node.storage_access_list = NodeStorageAccessList.objects.create()
-    NodeStorageAccessItem.objects.create(
-        access_list=node.storage_access_list, storage_file=report, can_view=ALLOW
-    )
-    node.save()
-    same_rows_hash = PythonNode.objects.get(pk=node.pk).content_hash
-    node.storage_access_list.storage_items.update(can_view=DENY)
-    edited_rows_hash = PythonNode.objects.get(pk=node.pk).content_hash
-
-    assert same_rows_hash == original_hash
-    assert edited_rows_hash != original_hash
+    assert not imported.graph_storage_file_permissions.exists()
+    assert not GraphStorageFilePermission.objects.exclude(graph=flow).exists()

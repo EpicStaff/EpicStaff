@@ -175,11 +175,18 @@ FLOW_FILES_KEY = "storage_file_permissions"
 
 
 class FlowFileCellChange(Enum):
-    """What a save does to one action of a row of Flow files: how its refusal opens."""
+    """What a save does to one action of a row of Flow files: how its refusal opens.
+
+    `GIVEN_THROUGH_SURFACES` is an action an agent or task node gets in its flow, its
+    surfaces capped by the rows (`effective_rows`).
+    """
 
     TICKED = 'You can\'t give this flow {action} on the {item_type} "{path}"'
     UNTICKED = 'You can\'t take {action} on the {item_type} "{path}" away from this flow'
     ROW_REMOVED = 'You can\'t remove the {item_type} "{path}" from this flow'
+    GIVEN_THROUGH_SURFACES = (
+        'You can\'t give this node {action} on the {item_type} "{path}" through its surfaces'
+    )
 
 
 @dataclass(frozen=True)
@@ -264,6 +271,35 @@ class FlowFilesChangeDeniedError(MachineFileAccessDeniedError):
         self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
     ) -> str:
         return self._message
+
+
+class NodeSurfacesDeniedError(MachineFileAccessDeniedError):
+    """A save refused because an agent or task node would get file actions in its flow the saver does not hold (403).
+
+    The body names the files as every ceiling refusal does; the message says which
+    actions on which files the node may not be given, one sentence per action.
+
+    Args:
+        refusal: The ceiling's refusal of every action the node gets in its flow.
+        cells: The refused actions on files the saver can view.
+    """
+
+    def __init__(
+        self, *, refusal: MachineFileAccessDeniedError, cells: Sequence[RefusedFlowFileCell]
+    ):
+        self._message = _FlowFilesWording(cells).text()
+        super().__init__(
+            denied=refusal.denied,
+            denied_inside=refusal.denied_inside,
+            hidden_denied_count=refusal.given_hidden_denied_count,
+            more_denied_count=refusal.given_more_denied_count,
+        )
+
+    def _wording(
+        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+    ) -> str:
+        # No refused action on a file the saver can view: told as every ceiling refusal tells it.
+        return self._message or super()._wording(denied, hidden_denied_count, more_denied_count)
 
 
 @dataclass(frozen=True)

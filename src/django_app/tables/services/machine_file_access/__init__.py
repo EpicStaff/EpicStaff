@@ -14,15 +14,16 @@ and nothing else:
 - `flow_files`: a flow's Flow files rows, their action bitmask, the node fields
   picking them (`NODE_FILE_ACCESS_SLOTS`), and a run's read of them (`FlowFilesOfRun`).
 - `flow_cap`: the cap of an agent's surfaces by its flow's Flow files
-  (`capped_by_flow_files`).
+  (`capped_by_flow_files`), and what an agent or task node gets in its flow as rows
+  (`effective_rows`).
 - `flow_file_save`: saving a flow's whole list of Flow files with the flow
   (`FlowFileSave`).
 - `flow_file_pick_save`: saving the picks of a flow's nodes with each node
   (`FlowFilePickSave`).
 - `node_lists`: the node models owning a file access list, and what changes the code a
   nested PythonCode runs.
-- `surface_rows`: the rows surfaces give agents: a surface's own rows and the surfaces
-  a node attaches (a save, a copy or an import attaching one).
+- `surface_rows`: the rows surfaces give agents: a surface's own rows, the surfaces a
+  copy or an import attaches, and a node save judged on what the node gets in its flow.
 - `default_surfaces`: the rows an agent's realtime chat gets from its default and
   owned surfaces.
 - `copying`: what a copy carries over, and what it drops for the response to warn about.

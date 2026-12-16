@@ -1,4 +1,4 @@
-"""The stored surface rows of the nodes one save checks, and the storage tools they allow, read together."""
+"""The stored surface rows of the nodes one save checks, the storage tools they allow, and their flow's rows, read together."""
 
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from functools import partial
@@ -6,11 +6,11 @@ from functools import partial
 from agents.models.surface_models import Surface
 from django.db.models import Model
 from tables.services.machine_file_access.compiler import FileAccessRow
+from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _ROW_COLUMNS,
     _storage_tools_by_node,
-    _storage_tools_by_surface,
     _surface_rows,
 )
 
@@ -60,11 +60,11 @@ class _StoredNodeRows:
     A save checking several nodes (the flow bulk save) names each one first (`expect`);
     the first check then reads the stored rows of all of them: each task or agent node
     model's attached surfaces, own surface rows and own surface storage tools in one
-    query each, and the rows and the storage tools of every surface those nodes list or
-    are saved with in one more each. A save writes only the rows of the node it saves,
-    and never a surface's own rows or tools, so each node's check reads what it would
-    have read alone. A node checked twice in one save reads its rows afresh the second
-    time: its first save may have changed them.
+    query each, and the rows of every surface those nodes list or are saved with in one
+    more, and their flow's rows in one more. A save writes only the rows of the node it
+    saves, never a surface's own rows, and its flow's rows before any node, so each
+    node's check reads what it would have read alone. A node checked twice in one save
+    reads its rows afresh the second time: its first save may have changed them.
     """
 
     def __init__(self):
@@ -95,6 +95,7 @@ class _StoredNodeRows:
             for model in _INLINE_SURFACE_ROWS
         }
         self._by_surface: dict[Callable, tuple[set[int], dict]] = {}
+        self._flow_files: dict[int, FlowFilesOfRun] = {}
 
     @classmethod
     def for_save(
@@ -137,9 +138,15 @@ class _StoredNodeRows:
         """Return the rows of each of the surfaces, by surface id, as `_surface_rows` does."""
         return self._of_surfaces(_surface_rows, surface_ids)
 
-    def storage_tools_by_surface(self, surface_ids: Iterable[int]) -> dict[int, set[int]]:
-        """Return the tools using storage each of the surfaces allows, as `_storage_tools_by_surface` does."""
-        return self._of_surfaces(_storage_tools_by_surface, surface_ids)
+    def flow_rows(self, graph_id: int) -> list[FileAccessRow]:
+        """Return the rows of the flow's Flow files, as its run reads them (`FlowFilesOfRun.rows`).
+
+        Read on first use, once per flow: call it only once the save has stored the Flow
+        files it carries.
+        """
+        if graph_id not in self._flow_files:
+            self._flow_files[graph_id] = FlowFilesOfRun(graph_id)
+        return self._flow_files[graph_id].rows
 
     def _of_surfaces[Value](
         self, read: Callable[[set[int]], dict[int, Value]], surface_ids: Iterable[int]

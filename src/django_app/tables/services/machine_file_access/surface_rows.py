@@ -1,7 +1,8 @@
 """The file access rows surfaces give agents: a surface's own rows and the surfaces of a node.
 
-Attaching a surface counts as adding its rows (spec 8.2), so every place that attaches
-one, a node save, a copy or an import, is judged here.
+Outside a flow, attaching a surface counts as adding its rows (spec 8.2), so a copy or an
+import attaching one is judged here. In a flow, a node save is judged on what the node
+gets there: its surfaces capped by the flow's Flow files (`effective_rows`).
 """
 
 from collections.abc import Iterable
@@ -15,17 +16,16 @@ from tables.services.machine_file_access.default_surfaces import (
     _assert_old_owner_may_lose,
 )
 from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
+from tables.services.machine_file_access.flow_cap import effective_rows
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _assert_fits,
-    _attached_anew,
     _rows_in,
     _rows_of,
     _rows_of_data,
     _storage_tools_by_surface,
     _storage_tools_of_data,
     _surface_rows,
-    _tools_in,
 )
 from tables.services.machine_file_access.stored_rows import _StoredNodeRows
 from tables.services.machine_file_access.tool_lock import _rows_of_machines_using_surface
@@ -38,25 +38,24 @@ def _assert_node_surfaces_may_be_set(
     validated_data: dict,
     stored_rows: _StoredNodeRows,
 ) -> None:
-    """Check a task or agent node's save against the rows its surfaces give its agent.
+    """Check a task or agent node's save against what the node gets in its flow after it.
 
-    The rows of every surface in the node's `surface_list` and of its own surface are
-    compared as one set before and after the save: only what becomes reachable needs the
-    saver's actions (`_newly_granted`: a new allow, or a deny taken away from under an
-    allow), so attaching a surface with rows the saver does not hold is refused and an
-    unchanged node always saves. The own surface's rows as saved, and the rows of a
-    surface the save attaches, are also judged on their own: a row there needs the
-    saver's actions even when another surface of the node already allows them, as it
-    outlives that surface. A tool using storage that the save newly allows on the
-    node, through its own surface or a surface it attaches, runs with every row the node
-    has: that needs every action they allow (`assert_holds_all`), as changing code under
-    the rows does. The node's own surface, when the save carries it, must fit one
-    credential. Runs before anything is written; the stored rows and tools come from
-    `stored_rows`.
+    When the save changes the surfaces the node lists, the rows of its local surface or
+    the tools using storage its local surface allows, the saver must hold every action
+    the node gets in its flow once saved (`effective_rows`: its surfaces capped by the
+    flow's Flow files), judged as one whole: what the node already had needs the saver
+    as much as what the save adds. A surface that gives nothing in this flow needs
+    nothing. A storage tool runs with exactly that access, so allowing one is judged the
+    same way. A save that changes none of the three is not judged here. The node's local
+    surface, when the save carries it, must fit one credential.
+
+    Call it before anything of the node is written, under the flow's save lock and after
+    the save has stored the Flow files it carries: the flow's rows are read from
+    `stored_rows` as they will be. The flow is the one the node is in once saved.
 
     Raises:
-        MachineFileAccessTooLargeError: The node's own surface does not fit one credential.
-        MachineFileAccessDeniedError: The saver lacks an action the save makes reachable.
+        MachineFileAccessTooLargeError: The node's local surface does not fit one credential.
+        NodeSurfacesDeniedError: The saver lacks an action the node gets in its flow.
     """
     if "surface_list" not in validated_data and "inline_surface" not in validated_data:
         return
@@ -74,18 +73,19 @@ def _assert_node_surfaces_may_be_set(
         inline_rows = _rows_of_data(inline_data.get("storage_items", []))
         inline_tools = _storage_tools_of_data(inline_data.get("python_tools", []))
         _assert_fits(inline_rows)
-    surface_rows = stored_rows.rows_by_surface(stored_surface_ids | surface_ids)
-    surface_tools = stored_rows.storage_tools_by_surface(stored_surface_ids | surface_ids)
-    tools_before = stored_inline_tools | _tools_in(surface_tools, stored_surface_ids)
-    tools_after = inline_tools | _tools_in(surface_tools, surface_ids)
-    ceiling._assert_may_change(
-        before=[*_rows_in(surface_rows, stored_surface_ids), *stored_inline_rows],
-        after=[*_rows_in(surface_rows, surface_ids), *inline_rows],
-        code_runs_anew=bool(tools_after - tools_before),
-        lists=[
-            (stored_inline_rows, inline_rows),
-            *_attached_anew(surface_rows, stored_surface_ids, surface_ids),
-        ],
+    if (surface_ids, set(inline_rows), inline_tools) == (
+        stored_surface_ids,
+        set(stored_inline_rows),
+        stored_inline_tools,
+    ):
+        return
+    graph_id = validated_data["graph"].pk if "graph" in validated_data else node.graph_id
+    rows_by_surface = stored_rows.rows_by_surface(surface_ids)
+    ceiling.assert_may_give_through_surfaces(
+        effective_rows(
+            [*(rows_by_surface.get(surface_id, ()) for surface_id in surface_ids), inline_rows],
+            stored_rows.flow_rows(graph_id),
+        )
     )
 
 

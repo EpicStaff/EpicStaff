@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from agents.models.surface_models import StorageAccess
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
-from src.shared.models.storage_scope import StorageAccessEntry
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 
 # One row of a file access list: (path, item_type, can_list, can_view, can_edit,
 # can_delete), the flags holding `StorageAccess` values.
@@ -107,6 +107,22 @@ def _entry(path: str, flag_values: Sequence[str]) -> StorageAccessEntry:
         path=path,
         allowed_actions=actions_set_to(StorageAccess.ALLOW),
         denied_actions=actions_set_to(StorageAccess.DENY),
+    )
+
+
+def _flag_value(entry: StorageAccessEntry, action: StorageAction) -> str:
+    """The flag of a file access row that gives `entry` this action: allow, deny or unset."""
+    if action in entry.denied_actions:
+        return StorageAccess.DENY.value
+    return (StorageAccess.ALLOW if action in entry.allowed_actions else StorageAccess.UNSET).value
+
+
+def _row_of_entry(entry: StorageAccessEntry, path: str, item_type: str) -> FileAccessRow:
+    """The row of the file or folder stored at `path` that compiles to `entry`: the inverse of `_entry`."""
+    return (
+        path,
+        item_type,
+        *(_flag_value(entry, flag.storage_action) for flag in FILE_ACCESS_FLAGS),
     )
 
 

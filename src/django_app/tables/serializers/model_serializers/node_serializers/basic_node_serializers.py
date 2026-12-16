@@ -54,7 +54,11 @@ from tables.serializers.utils.mixins import (
 )
 from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
-from tables.services.checked_save_locks import lock_flow_for_node_save
+from tables.services.checked_save_locks import (
+    FLOW_LOCKED_CONTEXT_KEY,
+    lock_flow,
+    lock_flow_for_node_save,
+)
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.stored_rows import _StoredNodeRows
@@ -391,10 +395,17 @@ class SurfaceReadGateMixin:
             ) from None
 
     def _assert_surface_file_access_may_be_set(self, instance, validated_data) -> None:
-        """Refuse a save that gives the node's agent file access the saver does not hold.
+        """Refuse a save that gives the node's agent file access in its flow the saver does not hold.
 
-        Runs before anything is written (`_assert_node_surfaces_may_be_set`).
+        Call it inside the save's transaction, before anything of the node is written and,
+        for a stored node, after `lock_flow_for_node_save`. A node the save creates has
+        its flow locked here when the save carries surfaces, so the flow's Flow files are
+        judged as the last save of the flow left them (`_assert_node_surfaces_may_be_set`).
         """
+        carries_surfaces = "surface_list" in validated_data or "inline_surface" in validated_data
+        if instance is None and carries_surfaces and not self.context.get(FLOW_LOCKED_CONTEXT_KEY):
+            flow = validated_data["graph"]
+            lock_flow(flow.pk, flow.org_id)
         _assert_node_surfaces_may_be_set(
             _ceiling_for_request(self.context.get("request")),
             self.Meta.model,
@@ -469,12 +480,12 @@ class TaskNodeSerializer(
         return attrs
 
     def create(self, validated_data):
-        self._assert_surface_file_access_may_be_set(None, validated_data)
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
-        inline_data = validated_data.pop("inline_surface", None)
 
         with transaction.atomic():
+            self._assert_surface_file_access_may_be_set(None, validated_data)
+            inline_data = validated_data.pop("inline_surface", None)
             node = super().create(validated_data)
             if has_inline:
                 # Prime select_related cache so to_representation avoids a query.
@@ -663,13 +674,13 @@ class AgentNodeSerializer(
                     )
 
     def create(self, validated_data):
-        self._assert_surface_file_access_may_be_set(None, validated_data)
         tasks_data = validated_data.pop("tasks", [])
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
-        inline_data = validated_data.pop("inline_surface", None)
 
         with transaction.atomic():
+            self._assert_surface_file_access_may_be_set(None, validated_data)
+            inline_data = validated_data.pop("inline_surface", None)
             node = super().create(validated_data)
             self._save_tasks(node, tasks_data)
             if has_inline:
