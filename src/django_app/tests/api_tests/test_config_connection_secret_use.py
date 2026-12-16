@@ -79,6 +79,20 @@ def _stored_config(acme, model, connection):
     return LLMConfig.objects.create(custom_name="stored", model=model, connection=connection, org=acme)
 
 
+def _usage_item_names(usage):
+    return [item["name"] for category in usage["categories"] for item in category["items"]]
+
+
+def _without_item_names(usage):
+    return {
+        **usage,
+        "categories": [
+            {**category, "items": [{**item, "name": None} for item in category["items"]]}
+            for category in usage["categories"]
+        ],
+    }
+
+
 def test_creating_with_a_connection_marker_without_use_is_refused(no_use_client, bedrock_model, aws_key):
     response = _create(no_use_client, bedrock_model, {"aws_access_key_id": _marker("AWS_KEY"), **REGION})
 
@@ -181,8 +195,10 @@ def test_a_marker_in_an_endpoint_field_is_refused_even_with_use(use_client, gpt_
 def test_a_connection_marker_shows_in_usage_and_delete_as_a_header_marker_does(
     org_client_as, admin_acme, acme, bedrock_model, gpt_4o
 ):
-    # Usage and the bin treat both kinds of marker alike; a difference means one of the
-    # two marker fields was left out where the other is followed.
+    # Usage and delete treat both kinds of marker alike: each secret's usage lists the
+    # config whose marker names it, and the answers differ only by that name. A
+    # difference means one of the two marker fields was left out where the other is
+    # followed. A marker is not a foreign key, so deleting a used secret still bins it.
     header_secret = secret_service.create(text="header-value", org=acme, name="HEADER_KEY")
     connection_secret = secret_service.create(text="connection-value", org=acme, name="CONNECTION_KEY")
     LLMConfig.objects.create(
@@ -203,5 +219,9 @@ def test_a_connection_marker_shows_in_usage_and_delete_as_a_header_marker_does(
     deleted = [client.delete(f"/api/secrets/{secret.pk}/") for secret in (header_secret, connection_secret)]
 
     assert [response.status_code for response in usage] == [200, 200]
-    assert usage[0].data == usage[1].data
+    assert [_usage_item_names(response.data) for response in usage] == [
+        ["header-user"],
+        ["connection-user"],
+    ]
+    assert _without_item_names(usage[0].data) == _without_item_names(usage[1].data)
     assert deleted[0].status_code == deleted[1].status_code

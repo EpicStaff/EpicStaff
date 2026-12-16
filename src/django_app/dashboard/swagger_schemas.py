@@ -9,6 +9,7 @@ from dashboard.serializers import (
     DashboardSourcesQuerySerializer,
     DashboardStatsQuerySerializer,
 )
+from dashboard.services.stats import MAX_PERIODS
 
 DASHBOARD_REPORT_GET = {
     "summary": "Get the dashboard summary",
@@ -59,7 +60,8 @@ FLOW_EXAMPLE = {
 DASHBOARD_STATS_GET = {
     "summary": "Get dashboard statistics for a period",
     "description": (
-        "Finished sessions of the active organization from 'from' to 'to' (UTC). "
+        "Finished sessions of the active organization from 'from' to 'to' (UTC). The range "
+        f"may have at most {MAX_PERIODS} periods of the chosen 'group'. "
         "'run_type' keeps all sessions, only live ones, or only test runs started from a "
         "trigger node. 'periods': sessions by status and tokens for each day, month or year; "
         "periods without sessions have zeros. 'flows': the 8 flows with the most runs, with "
@@ -103,7 +105,10 @@ DASHBOARD_STATS_GET = {
         ),
         400: OpenApiResponse(
             response=OpenApiTypes.OBJECT,
-            description="'from', 'to', 'group' or 'run_type' is invalid.",
+            description=(
+                "'from', 'to', 'group' or 'run_type' is invalid, or the range has more than "
+                f"{MAX_PERIODS} periods of the chosen group."
+            ),
         ),
         401: UNAUTHORIZED_401_RESPONSE,
         403: DASHBOARD_REPORT_GET["responses"][403],

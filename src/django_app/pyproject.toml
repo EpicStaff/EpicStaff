@@ -39,7 +39,7 @@ dependencies = [
     "httpcore==1.0.9",
     "httpx==0.28.1",
     "jsonschema==4.25.1",
-    "litellm==1.108.12",
+    "litellm==1.108.31",
     "loguru==0.7.3",
     "miniopy-async==1.23.6",
     "pgvector==0.3.6",

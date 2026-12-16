@@ -1,5 +1,5 @@
 import io
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -8,11 +8,13 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 
+from dashboard.models import DURATION_BUCKET_COUNT, DashboardSessionDailyStat
 from rbac.authorship import record_last_edit
 from rbac.models import Organization, ResourceLastEdit
 from tables.graph_versioning.services import GraphVersioningService
-from tables.models import Graph, GraphVersion
+from tables.models import Graph, GraphVersion, Session
 from tables.models.graph_models import AgentNode
+from tables.models.session_models import SessionPrincipal
 
 PASSWORD = "StrongPass123!"
 
@@ -76,3 +78,42 @@ def test_a_version_saved_before_the_reset_restores_without_author_or_editor():
         content_type=ContentType.objects.get_for_model(AgentNode), object_id=restored_node.pk
     )
     assert (last_edit.edited_by_id, last_edit.edited_at) == (None, edited_at)
+
+
+@pytest.mark.django_db
+def test_the_reset_clears_the_wiped_users_email_from_their_sessions_and_session_stats():
+    old_user = get_user_model().objects.create_user(email="old@example.com", password=PASSWORD)
+    # An existing default organization lets the new superadmin join it without
+    # provisioning a new one.
+    org = Organization.objects.filter(is_default=True).first() or Organization.objects.create(
+        name="Reset Sessions Org", is_default=True
+    )
+    session = Session.objects.create(
+        graph=Graph.objects.create(name="pre-reset-sessions", org=org),
+        status=Session.SessionStatus.END,
+    )
+    principal = SessionPrincipal.objects.create(
+        session=session, kind=SessionPrincipal.ActionKind.USER, user=old_user, email=old_user.email
+    )
+    stat = DashboardSessionDailyStat.objects.create(
+        org=org,
+        day=date(2026, 11, 19),
+        graph_id=session.graph_id,
+        graph_name="pre-reset-sessions",
+        status="end",
+        trigger_type="manual",
+        source_kind="user",
+        source_ref=str(old_user.pk),
+        source_name=old_user.email,
+        session_count=2,
+        duration_histogram=[0] * DURATION_BUCKET_COUNT,
+    )
+
+    call_command(
+        "reset_user", "--email", "ops@example.com", "--password", PASSWORD, stdout=io.StringIO()
+    )
+
+    principal.refresh_from_db()
+    stat.refresh_from_db()
+    assert (principal.user_id, principal.email) == (None, None)
+    assert (stat.source_name, stat.session_count) == ("", 2)

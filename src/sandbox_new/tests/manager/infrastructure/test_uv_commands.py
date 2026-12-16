@@ -1,8 +1,9 @@
 """The uv command lines the provider builds, with uv itself never run.
 
-Asserted here rather than left to an end-to-end run because the flag that matters has
-to reach two commands, not one, and dropping it from the second is invisible until a
-venv declaring a custom library fails to install something it had already resolved.
+Only what the real-uv tests cannot see is pinned here: the offline build of the system
+venvs, the install of the predefined packages, and the shape of the other commands.
+Where an organization's wheels are looked up is covered with the real uv in
+test_uv_custom_library_resolution.py.
 """
 
 from pathlib import Path
@@ -31,25 +32,15 @@ def venv_path(tmp_path) -> Path:
     return path
 
 
-async def test_both_commands_are_told_about_the_wheelhouse(commands, venv_path, tmp_path):
-    """The lock pins a version no package index has, so the sync that installs from
-    that lock has to be able to find it too."""
-    wheelhouse = tmp_path / "wheels"
-
-    await UVProvider.apply(venv_path, "acme-core>=1", wheelhouse=wheelhouse)
-
-    assert [command[:2] for command in commands] == [("pip", "compile"), ("pip", "sync")]
-    for command in commands:
-        assert "--find-links" in command
-        assert command[command.index("--find-links") + 1] == str(wheelhouse)
-
-
 async def test_neither_command_mentions_a_wheelhouse_when_there_is_none(commands, venv_path):
     """A venv of ordinary packages resolves exactly as it did before this existed."""
     await UVProvider.apply(venv_path, "requests>=2")
 
     assert commands
     assert all("--find-links" not in command for command in commands)
+    assert all(
+        "--index" not in command and "--index-strategy" not in command for command in commands
+    )
     assert all("--offline" not in command and "--no-index" not in command for command in commands)
 
 
@@ -66,7 +57,17 @@ async def test_an_offline_build_keeps_both_commands_off_the_index(commands, venv
         assert command[command.index("--find-links") + 1] == str(wheelhouse)
 
 
-async def test_the_requirements_still_reach_the_resolver_unchanged(monkeypatch, venv_path, tmp_path):
+async def test_an_offline_build_without_a_wheelhouse_still_stays_off_the_index(commands, venv_path):
+    await UVProvider.apply(venv_path, "pdfplumber==0.11.10", offline=True)
+
+    assert [command[:2] for command in commands] == [("pip", "compile"), ("pip", "sync")]
+    for command in commands:
+        assert {"--offline", "--no-index"} <= set(command)
+
+
+async def test_the_requirements_still_reach_the_resolver_unchanged(
+    monkeypatch, venv_path, tmp_path
+):
     """The wheelhouse says where to look, not what to install: the requirements go in
     on stdin as before, one per line."""
     sent: list[str | None] = []
@@ -104,7 +105,9 @@ async def test_every_predefined_package_is_reinstalled(commands, venv_path, tmp_
 
     [command] = commands
     reinstalled = {
-        command[index + 1] for index, option in enumerate(command) if option == "--reinstall-package"
+        command[index + 1]
+        for index, option in enumerate(command)
+        if option == "--reinstall-package"
     }
     assert reinstalled == {"dotdict", "epicstaff-storage"}
 
@@ -134,7 +137,6 @@ async def test_resolve_compiles_without_installing_or_touching_the_venv_lock(
     output = command[command.index("--output-file") + 1]
     assert Path(output) != UVProvider.get_lock_file(venv_path)
     assert command[command.index("--python") + 1] == str(UVProvider.get_python_binary(venv_path))
-    assert command[command.index("--find-links") + 1] == str(tmp_path)
 
 
 async def test_resolve_sends_the_requirements_on_stdin(monkeypatch, venv_path):

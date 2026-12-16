@@ -464,3 +464,61 @@ def test_a_provider_specific_realtime_config_is_never_reported_as_unused(
     )
 
     assert (counts.readable, counts.hidden) == expected
+
+
+@pytest.mark.django_db
+class TestMarkerTotalsOfBinnedSecrets:
+    """The Recycle Bin's "Used by" counts the configs a restore would reconnect.
+
+    A marker names its secret, so it reconnects only while the binned secret can get its
+    name back: no live secret holds the name. A live namesake owns the markers instead,
+    and two binned namesakes both claim them, as either could be restored first.
+    """
+
+    @pytest.fixture
+    def marker_configs(self, org):
+        """Two configs naming USAGE_KEY by marker, in each kind of config and field."""
+        LLMConfig.objects.create(
+            custom_name="header cfg",
+            model=LLMModel.objects.create(name="gpt-4o-marker", llm_provider=None, org=org),
+            org=org,
+            extra_headers={"X-Auth": "Bearer epicstaff_secret(USAGE_KEY)"},
+        )
+        EmbeddingConfig.objects.create(
+            custom_name="connection cfg",
+            model=EmbeddingModel.objects.create(name="embed-marker", org=org),
+            org=org,
+            connection={"api_base": "https://x.example.com/epicstaff_secret(USAGE_KEY)"},
+        )
+
+    def test_a_binned_secret_without_a_live_namesake_counts_its_markers(
+        self, org, secret, marker_configs
+    ):
+        secret.delete()
+
+        assert secret_usage_service.totals(org_id=org.id, secret_ids={secret.pk}) == {
+            secret.pk: 2
+        }
+
+    def test_a_live_namesake_takes_the_markers_from_a_binned_secret(
+        self, org, secret, marker_configs
+    ):
+        secret.delete()
+        live = secret_service.create(text="sk-live", org=org, name="USAGE_KEY")
+
+        assert secret_usage_service.totals(
+            org_id=org.id, secret_ids={secret.pk, live.pk}
+        ) == {secret.pk: 0, live.pk: 2}
+        # Asked about alone, the binned one still yields to the live namesake.
+        assert secret_usage_service.totals(org_id=org.id, secret_ids={secret.pk}) == {
+            secret.pk: 0
+        }
+
+    def test_two_binned_namesakes_both_count_the_markers(self, org, secret, marker_configs):
+        secret.delete()
+        second = secret_service.create(text="sk-second", org=org, name="USAGE_KEY")
+        second.delete()
+
+        assert secret_usage_service.totals(
+            org_id=org.id, secret_ids={secret.pk, second.pk}
+        ) == {secret.pk: 2, second.pk: 2}

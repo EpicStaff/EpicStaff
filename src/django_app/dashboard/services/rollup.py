@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import (
     BooleanField,
     Case,
@@ -53,6 +53,10 @@ API_KEY_KINDS = (
     SessionPrincipal.ActionKind.API_KEY_SYSTEM,
 )
 
+# Arbitrary but stable ("dashname" in ASCII): far above the organization ids that
+# other single-key advisory locks use as their key. See `roll_up_days`.
+USER_NAME_LOCK = 0x64617368_6E616D65
+
 JSON_NUMBER = DecimalField(max_digits=30, decimal_places=12)
 COST_STEP = Decimal("0.000001")
 
@@ -73,6 +77,15 @@ def roll_up_since_last_build(org_id: int, rolled_up_through: date | None, today:
 
 
 def roll_up_days(org_id: int, first_day: date, last_day: date) -> None:
+    """Replace the organization's daily session statistics for the given days.
+
+    The sessions are read and the rows written in one transaction that holds
+    `USER_NAME_LOCK` in shared mode; a user deletion holds it exclusively (see
+    `dashboard.signals`). A deletion therefore either commits before the read,
+    which then sees the cleared email, or waits until the new rows are committed
+    and blanks their names itself. Rollups share the lock, so they never wait
+    for each other on it.
+    """
     start = datetime.combine(first_day, time.min, tzinfo=UTC)
     end = datetime.combine(last_day + timedelta(days=1), time.min, tzinfo=UTC)
     dimensions = _dimensions()
@@ -85,13 +98,14 @@ def roll_up_days(org_id: int, first_day: date, last_day: date) -> None:
         .annotate(**_totals())
         .order_by()
     )
-    stats = [_to_stat(org_id, row) for row in rows]
 
     with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock_shared(%s)", [USER_NAME_LOCK])
         DashboardSessionDailyStat.objects.filter(
             org_id=org_id, day__range=(first_day, last_day)
         ).delete()
-        DashboardSessionDailyStat.objects.bulk_create(stats)
+        DashboardSessionDailyStat.objects.bulk_create([_to_stat(org_id, row) for row in rows])
 
 
 def _finished_root_sessions(org_id: int) -> QuerySet:
