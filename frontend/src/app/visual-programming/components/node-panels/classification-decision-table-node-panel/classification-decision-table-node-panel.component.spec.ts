@@ -41,6 +41,7 @@ import { createFlowConnection } from '../../../utils/connection.factory';
 import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from '../../../utils/save/diff';
 import { buildBulkSavePayload } from '../../../utils/save/payload';
 import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
+import { provideFlowFiles, toggleFlowFile } from '../shared/node-flow-files-field/node-flow-files-field.testing';
 import { CdtDecisionTreeBlockComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-block/cdt-decision-tree-block.component';
 import { CdtDecisionTreeDialogComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-dialog.component';
 import { CdtSystemOneEntryComponent } from './cdt-system-one-entry/cdt-system-one-entry.component';
@@ -1076,5 +1077,32 @@ describe('ClassificationDecisionTableNodePanelComponent — the fallback LLM', (
         });
 
         expect(field.classList).toContain('diff-field-mark--shown');
+    });
+});
+
+describe('ClassificationDecisionTableNodePanelComponent — files of the pre and post code', () => {
+    it.each([
+        { tab: 'Pre-computation', pre: [null, 21], post: [12] },
+        { tab: 'Post-computation', pre: [null], post: [12, 21] },
+    ])('saves the picks of the Files field on the $tab tab into its own code only', ({ tab, pre, post }) => {
+        configurePanelTestBed();
+        provideFlowFiles();
+        const fixture = renderPanel({
+            ...tableNode(),
+            preGraphStorageFilePermissions: [null],
+            postGraphStorageFilePermissions: [12],
+        });
+        Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button.tab-link'))
+            .find((button) => button.textContent?.trim().startsWith(tab))!
+            .click();
+        fixture.detectChanges();
+
+        toggleFlowFile(fixture, 'notes.txt');
+        const saved = fixture.componentInstance.onSaveSilently() as ClassificationDecisionTableNodeModel;
+
+        expect(saved.preGraphStorageFilePermissions).toHaveLength(pre.length);
+        expect(saved.preGraphStorageFilePermissions).toEqual(expect.arrayContaining(pre));
+        expect(saved.postGraphStorageFilePermissions).toHaveLength(post.length);
+        expect(saved.postGraphStorageFilePermissions).toEqual(expect.arrayContaining(post));
     });
 });

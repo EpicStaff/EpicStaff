@@ -21,5 +21,6 @@ export function mapAudioToTextNodeToModel(n: GetAudioToTextNodeRequest): AudioTo
         output_variable_path: n.output_variable_path,
         size: ui.size,
         graphStorageFilePermissions: n.graph_storage_file_permissions,
+        storageFilePickNames: n.reference_names,
     };
 }

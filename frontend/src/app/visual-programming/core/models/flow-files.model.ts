@@ -14,6 +14,26 @@ export interface FlowFilePermission {
     reference_names?: { storage_file?: string | null };
 }
 
+/** The UI's name of each action. */
+export const FLOW_FILE_ACTION_LABEL: Readonly<Record<FlowFileAction, string>> = {
+    list: 'List',
+    read: 'View',
+    update: 'Edit',
+    delete: 'Delete',
+};
+
+/** The API's field of a node's picks; a classification decision table has one for its pre code and one for its post code. */
+export type FlowFilePicksWireKey =
+    | 'graph_storage_file_permissions'
+    | 'pre_graph_storage_file_permissions'
+    | 'post_graph_storage_file_permissions';
+
+/**
+ * A node's `reference_names` of its picks: per pick field, the name of each picked file by its id, also of a file the
+ * reader can't see (its pick reads as `null`).
+ */
+export type FlowFilePickNames = Readonly<Partial<Record<FlowFilePicksWireKey, Readonly<Record<string, string>>>>>;
+
 const FILE_ACCESS_ACTION_BY_FLOW_FILE_ACTION: Readonly<Record<FlowFileAction, FileAccessAction>> = {
     list: 'list',
     read: 'view',

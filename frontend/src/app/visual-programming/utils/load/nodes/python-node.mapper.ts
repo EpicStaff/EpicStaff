@@ -32,5 +32,6 @@ export function mapPythonNodeToModel(pn: PythonNode): PythonNodeModel {
         output_variable_path: pn.output_variable_path,
         size: ui.size,
         graphStorageFilePermissions: pn.graph_storage_file_permissions,
+        storageFilePickNames: pn.reference_names,
     };
 }

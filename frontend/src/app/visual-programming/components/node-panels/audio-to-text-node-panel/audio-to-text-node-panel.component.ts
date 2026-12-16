@@ -9,6 +9,7 @@ import { mapFieldRowChanges } from '../../../utils/diff';
 import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { inputMapFromRows } from '../../input-map/input-map-rows';
+import { NodeFlowFilesFieldComponent } from '../shared/node-flow-files-field/node-flow-files-field.component';
 @Component({
     selector: 'app-audio-to-text-node-panel',
     imports: [
@@ -17,6 +18,7 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
         InputMapComponent,
         ValidationErrorsComponent,
         DiffFieldMarkComponent,
+        NodeFlowFilesFieldComponent,
     ],
     template: `
         <div class="panel-container">
@@ -59,6 +61,14 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
                             [activeColor]="activeColor"
                             [readonly]="isReadOnly()"
                         ></app-custom-input>
+                    </app-diff-field-mark>
+
+                    <app-diff-field-mark [diffField]="'graph_storage_file_permissions'">
+                        <app-node-flow-files-field
+                            formControlName="graph_storage_file_permissions"
+                            [viewOnly]="true"
+                            [pickNames]="node().storageFilePickNames?.graph_storage_file_permissions"
+                        />
                     </app-diff-field-mark>
                 </form>
             </div>
@@ -132,6 +142,7 @@ export class AudioToTextNodePanelComponent extends BaseSidePanel<AudioToTextNode
             node_name: [this.node().node_name, this.createNodeNameValidators()],
             input_map: this.fb.array([]),
             output_variable_path: [this.node().output_variable_path || ''],
+            graph_storage_file_permissions: [this.node().graphStorageFilePermissions],
         });
 
         this.initializeInputMap(form);
@@ -147,6 +158,7 @@ export class AudioToTextNodePanelComponent extends BaseSidePanel<AudioToTextNode
             node_name: this.form.value.node_name,
             input_map: inputMapValue,
             output_variable_path: this.form.value.output_variable_path || null,
+            graphStorageFilePermissions: this.form.get('graph_storage_file_permissions')!.value ?? undefined,
         };
     }
 

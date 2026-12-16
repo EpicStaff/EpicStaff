@@ -1,16 +1,12 @@
 import { NodeType } from '@shared/models';
 
+import { FlowFilePicksWireKey } from '../models/flow-files.model';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../models/node.model';
 
 type NodeStorageFilePicks = Pick<
     ClassificationDecisionTableNodeModel,
     'graphStorageFilePermissions' | 'preGraphStorageFilePermissions' | 'postGraphStorageFilePermissions'
 >;
-
-type NodeStorageFilePicksWireKey =
-    | 'graph_storage_file_permissions'
-    | 'pre_graph_storage_file_permissions'
-    | 'post_graph_storage_file_permissions';
 
 const PICK_FIELDS = [
     'graphStorageFilePermissions',
@@ -43,8 +39,8 @@ export function picksStorageFile(node: NodeModel, storageFileId: number): boolea
 /** `wireKey` with the picks for a save, a hidden pick (`null`) as it is; nothing when the node holds none (the server keeps its own). */
 export function storageFilePicksPayload(
     picks: (number | null)[] | undefined,
-    wireKey: NodeStorageFilePicksWireKey = 'graph_storage_file_permissions'
-): Partial<Record<NodeStorageFilePicksWireKey, (number | null)[]>> {
+    wireKey: FlowFilePicksWireKey = 'graph_storage_file_permissions'
+): Partial<Record<FlowFilePicksWireKey, (number | null)[]>> {
     return picks ? { [wireKey]: picks } : {};
 }
 

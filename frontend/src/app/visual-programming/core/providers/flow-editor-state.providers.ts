@@ -5,6 +5,7 @@ import { ClipboardService } from '../../services/clipboard.service';
 import { FlowService } from '../../services/flow.service';
 import { FlowDiffStateService } from '../../services/flow-diff-state.service';
 import { FlowFileAccessStore } from '../../services/flow-file-access.store';
+import { FlowFilesDialogService } from '../../services/flow-files-dialog.service';
 import { FlowReadOnlyService } from '../../services/flow-readonly.service';
 import { FlowTestRunService } from '../../services/flow-test-run.service';
 import { NodeAuthorshipStore } from '../../services/node-authorship.store';
@@ -51,4 +52,5 @@ export const FLOW_EDITOR_STATE_PROVIDERS: Provider[] = [
     FlowDiffStateService,
     NodeSaveErrorsStore,
     FlowFileAccessStore,
+    FlowFilesDialogService,
 ];

@@ -60,7 +60,6 @@ import { FlowActionPanelComponent } from '../components/flow-action-panel/flow-a
 import { FlowBaseNodeComponent } from '../components/flow-base-node/flow-base-node.component';
 import { FlowNodeVariablesOverlayComponent } from '../components/flow-base-node/flow-node-variables-overlay.component';
 import { FlowExportImportButtonComponent } from '../components/flow-export-import-button/flow-export-import-button.component';
-import { FlowFilesDialogComponent } from '../components/flow-files-dialog/flow-files-dialog.component';
 import { FlowGraphContextMenuComponent } from '../components/flow-graph-context-menu/flow-graph-context-menu.component';
 import { FlowSettingsPanelComponent } from '../components/flow-settings-panel/flow-settings-panel.component';
 import { FlowShortcutsButtonComponent } from '../components/flow-shortcuts-button/flow-shortcuts-button.component';
@@ -105,6 +104,7 @@ import { OrthogonalPathBuilder } from '../core/routing/orthogonal.path-builder';
 import { ClipboardData, ClipboardService, PasteResult } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
 import { FlowDiffStateService } from '../services/flow-diff-state.service';
+import { FlowFilesDialogService } from '../services/flow-files-dialog.service';
 import {
     FlowReadOnlyService,
     HIDDEN_REFERENCES_MESSAGE,
@@ -427,6 +427,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     private readonly nodeFactory = inject(NodeFactoryService);
     private readonly cd = inject(ChangeDetectorRef);
     private readonly dialog = inject(Dialog);
+    private readonly flowFilesDialog = inject(FlowFilesDialogService);
     private readonly toastService = inject(ToastService);
     private readonly importExportHandler = inject(FlowImportExportService);
     /** The flow page's store in the live editor, the preview's own (empty) one in a version preview. */
@@ -2006,8 +2007,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
 
     /** The flow's Flow files; read-only in a read-only flow. Its edits change the unsaved flow. */
     protected openFlowFiles(): void {
-        // This editor's injector: the dialog then sees this editor's flow and read-only state.
-        this.dialog.open(FlowFilesDialogComponent, { injector: this.injector, maxWidth: '90vw' });
+        this.flowFilesDialog.open();
     }
 
     public openNodePanel(nodeId: string): void {

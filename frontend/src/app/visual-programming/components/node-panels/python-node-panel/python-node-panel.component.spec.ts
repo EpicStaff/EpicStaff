@@ -32,6 +32,7 @@ import { SidePanelService } from '../../../services/side-panel.service';
 import { mapPythonNodeToModel } from '../../../utils/load/nodes/python-node.mapper';
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
+import { provideFlowFiles, toggleFlowFile } from '../shared/node-flow-files-field/node-flow-files-field.testing';
 import {
     NODE_SAVING_MESSAGE,
     SAVE_GRAPH_BEFORE_CODE_RUN_MESSAGE,
@@ -985,5 +986,57 @@ describe('PythonNodePanelComponent secrets the user cannot see', () => {
         expect(saved.data.secret_ids).toEqual([8, null]);
         expect(saved.data.secret_names).toEqual(['DB_PASS', 'PAYROLL_KEY']);
         expect(lockedSecretRows().map((row) => row.name)).toEqual(['PAYROLL_KEY']);
+    });
+});
+
+/** jsdom has no ResizeObserver, which the selects and the files picker rendered here observe. */
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
+describe('PythonNodePanelComponent files', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('saves the node with the picks of its Files field', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideLoadedExecutionTimeoutLimits(),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: FLOW_EDITOR_PREVIEW, useValue: false },
+                { provide: PermissionsService, useValue: { can: () => true, canEditSecrets: () => true } },
+                { provide: VenvsApiService, useValue: { getVenvs: () => of([]) } },
+                {
+                    provide: SecretsStorageService,
+                    useValue: {
+                        getSecrets: () => of([]),
+                        selectItems: () => [],
+                        namesForIds: () => [],
+                        canUseSecret: () => true,
+                        isBinned: () => false,
+                    },
+                },
+                { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
+                { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
+            ],
+        });
+        // The panel's real template and fields; only the Monaco editor is left empty.
+        TestBed.overrideComponent(CodeEditorComponent, { set: { template: '', imports: [] } });
+        provideFlowFiles();
+        const fixture = TestBed.createComponent(PythonNodePanelComponent);
+        fixture.componentRef.setInput('node', {
+            ...mapPythonNodeToModel(STORED_NODE),
+            graphStorageFilePermissions: [null],
+        });
+        fixture.detectChanges();
+
+        toggleFlowFile(fixture, 'notes.txt');
+        const picks = fixture.componentInstance.onSaveSilently()?.graphStorageFilePermissions;
+
+        expect(picks).toHaveLength(2);
+        expect(picks).toEqual(expect.arrayContaining([null, 21]));
     });
 });

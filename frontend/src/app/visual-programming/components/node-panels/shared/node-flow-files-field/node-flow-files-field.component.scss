@@ -1,0 +1,82 @@
+@use '../../../../../../styles/diff-value-mark' as diff-value-mark;
+
+.flow-files-field__label {
+    display: block;
+    margin: 0 0 8px;
+    color: var(--color-text-secondary);
+}
+
+.flow-files-field__empty {
+    margin: 0;
+    color: var(--color-text-secondary);
+}
+
+.flow-files-field__link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent-color);
+    font: inherit;
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        text-decoration: underline;
+    }
+}
+
+.flow-files-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 8px 12px;
+    background-color: var(--color-input-background);
+    border: 1px solid var(--white-alpha-10);
+    border-radius: 4px;
+    color: var(--color-text-primary);
+    cursor: pointer;
+    transition: border-color 0.2s ease;
+
+    &:hover,
+    &:focus {
+        outline: none;
+        border-color: var(--accent-color);
+    }
+
+    &__text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        &--placeholder {
+            color: var(--color-input-text-placeholder);
+        }
+    }
+
+    &__chevron {
+        flex-shrink: 0;
+        color: var(--color-input-text-placeholder);
+        transition: transform 0.2s ease;
+
+        &--open {
+            transform: rotate(180deg);
+        }
+    }
+}
+
+// Version diff: the value of a changed field.
+@include diff-value-mark.marked('.flow-files-trigger');
+
+.hidden-pick {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    color: var(--color-text-secondary);
+
+    &__name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}

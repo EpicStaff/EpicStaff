@@ -138,6 +138,13 @@
                         />
                     </app-diff-field-mark>
 
+                    <app-diff-field-mark [diffField]="'graph_storage_file_permissions'">
+                        <app-node-flow-files-field
+                            formControlName="graph_storage_file_permissions"
+                            [pickNames]="node().storageFilePickNames?.graph_storage_file_permissions"
+                        />
+                    </app-diff-field-mark>
+
                     <!-- Expanded: the editor not shown in the big pane sits at the bottom of this column. -->
                     @if (isExpanded()) {
                         @if (expandedPane() === 'payload') {

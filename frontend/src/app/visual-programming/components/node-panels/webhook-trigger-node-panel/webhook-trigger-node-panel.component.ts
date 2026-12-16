@@ -48,6 +48,7 @@ import { CodeDiffViewComponent } from '../../code-diff-view/code-diff-view.compo
 import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { PythonTerminalComponent } from '../python-node-panel/python-terminal/python-terminal.component';
+import { NodeFlowFilesFieldComponent } from '../shared/node-flow-files-field/node-flow-files-field.component';
 import { PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
     PYTHON_CODE_RUNNING_MESSAGE,
@@ -88,6 +89,7 @@ export const RUN_PYTHON_CODE_LABEL = 'Run python code';
         HintMessageComponent,
         WebhookLegacyUrlComponent,
         WebhookTriggerCardComponent,
+        NodeFlowFilesFieldComponent,
     ],
     templateUrl: 'webhook-trigger-node-panel.component.html',
     styleUrls: ['webhook-trigger-node-panel.component.scss'],
@@ -318,6 +320,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
             node_name: [this.node().node_name, this.createNodeNameValidators()],
             webhook_trigger: [this.node().data.webhook_trigger ?? null],
             execution_timeout: this.executionTimeout.control,
+            graph_storage_file_permissions: [this.node().graphStorageFilePermissions],
         });
         this.pythonCode = this.node().data.python_code.code || '';
         this.initialPythonCode = this.pythonCode;
@@ -351,6 +354,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
                 },
                 test_payload: this.testPayload.payloadToSave(this.node().data.test_payload),
             },
+            graphStorageFilePermissions: this.form.get('graph_storage_file_permissions')!.value ?? undefined,
         };
     }
 

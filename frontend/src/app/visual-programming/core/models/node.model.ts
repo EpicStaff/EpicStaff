@@ -5,6 +5,7 @@ import { ToolConfig } from '../../../features/tools/models/tool-config.model';
 import { AgentNodeData } from './agent-node.model';
 import { CdtExplanations, ClassificationDecisionTableData } from './classification-decision-table.model';
 import { DecisionTableNode } from './decision-table.model';
+import { FlowFilePickNames } from './flow-files.model';
 import { KeyValueNodeData } from './key-value-node.model';
 import { GetKnowledgeRetrieverNodeRequest } from './knowledge-retriever-node.model';
 import { ViewPort } from './port.model';
@@ -41,6 +42,11 @@ export interface BaseNodeModel {
      * it is. `undefined` for a version without picks (a save then leaves them out) and for a type without them.
      */
     graphStorageFilePermissions?: (number | null)[];
+    /**
+     * The names of the node's picked files, from the backend's `reference_names` of its pick fields; a hidden pick is
+     * shown by its name from here. Read only, never sent. `undefined` for a node not loaded from the backend.
+     */
+    storageFilePickNames?: FlowFilePickNames;
     /**
      * The backend's `reference_names` of the node: the name of each item a single reference field points at, by
      * field (`agent_definition`, `subgraph`, `source_collection`, `telegram_bot_api_key_secret_id`), also for an item

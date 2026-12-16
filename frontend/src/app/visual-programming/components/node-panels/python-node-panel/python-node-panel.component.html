@@ -118,6 +118,13 @@
                             [readonly]="isReadOnly()"
                         />
                     </app-diff-field-mark>
+
+                    <app-diff-field-mark [diffField]="'graph_storage_file_permissions'">
+                        <app-node-flow-files-field
+                            formControlName="graph_storage_file_permissions"
+                            [pickNames]="node().storageFilePickNames?.graph_storage_file_permissions"
+                        />
+                    </app-diff-field-mark>
                 </div>
 
                 @if (isExpanded()) {

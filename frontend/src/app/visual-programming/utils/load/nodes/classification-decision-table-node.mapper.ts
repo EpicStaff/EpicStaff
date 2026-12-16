@@ -134,5 +134,6 @@ export function mapClassificationDecisionTableNodeToModel(
         explanations: readCdtExplanations(n.metadata as Record<string, unknown> | undefined),
         preGraphStorageFilePermissions: n.pre_graph_storage_file_permissions,
         postGraphStorageFilePermissions: n.post_graph_storage_file_permissions,
+        storageFilePickNames: n.reference_names,
     };
 }

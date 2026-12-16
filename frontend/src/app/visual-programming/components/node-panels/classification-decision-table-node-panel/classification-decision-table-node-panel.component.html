@@ -281,6 +281,12 @@
                                     label="Pre-computation code timeout"
                                 />
                             </app-diff-field-mark>
+                            <app-diff-field-mark [diffField]="'pre_graph_storage_file_permissions'">
+                                <app-node-flow-files-field
+                                    formControlName="pre_graph_storage_file_permissions"
+                                    [pickNames]="node().storageFilePickNames?.pre_graph_storage_file_permissions"
+                                />
+                            </app-diff-field-mark>
                         </div>
                         <app-column-resize-divider
                             ariaLabel="Resize inputs and code columns"
@@ -372,6 +378,12 @@
                                     [field]="postExecutionTimeout"
                                     [readonly]="isReadOnly()"
                                     label="Post-computation code timeout"
+                                />
+                            </app-diff-field-mark>
+                            <app-diff-field-mark [diffField]="'post_graph_storage_file_permissions'">
+                                <app-node-flow-files-field
+                                    formControlName="post_graph_storage_file_permissions"
+                                    [pickNames]="node().storageFilePickNames?.post_graph_storage_file_permissions"
                                 />
                             </app-diff-field-mark>
                         </div>

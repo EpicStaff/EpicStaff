@@ -1,5 +1,6 @@
 import { AuthorshipFields, DeclaredSecretRef, SystemOnePromptKind, SystemOneQuestion } from '@shared/models';
 
+import { FlowFilePickNames } from './flow-files.model';
 import { NodeIdentityDto } from './node-identity.model';
 import { NumberedNodeDto } from './numbered-node-dto.model';
 
@@ -111,6 +112,8 @@ export interface GetClassificationDecisionTableNodeRequest extends AuthorshipFie
     /** Ids of the Flow files the pre code and the post code picked; `null` for a file the reader can't see. Absent in an older version snapshot. */
     pre_graph_storage_file_permissions?: (number | null)[];
     post_graph_storage_file_permissions?: (number | null)[];
+    /** The names of the picked files by id, a file the reader can't see included. Absent in a version snapshot. */
+    reference_names?: FlowFilePickNames;
 }
 
 export interface CreateClassificationDecisionTableNodeRequest {

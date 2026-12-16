@@ -25,6 +25,7 @@ import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
+import { HiddenItemLockComponent } from '../hidden-item-lock/hidden-item-lock.component';
 import { SelectItem } from '../select/select.component';
 
 interface GroupedItems {
@@ -41,6 +42,7 @@ export type MultiSelectOrigin = HTMLElement | { x: number; y: number; width?: nu
         CheckboxComponent,
         ButtonComponent,
         CdkTrapFocus,
+        HiddenItemLockComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
     ],
@@ -286,8 +288,24 @@ export class MultiSelectComponent implements OnInit {
         return icon.startsWith('ti ') || icon.startsWith('ti-');
     }
 
+    /**
+     * Whether the user may not change the item now. A disabled item can't be ticked, but a ticked one may be unticked
+     * (removing a reference needs nothing); an item the user can't see (`hiddenKind`) can be neither.
+     */
+    isLocked(item: SelectItem): boolean {
+        return !!item.hiddenKind || (!!item.disabled && !this.isChecked(item.value));
+    }
+
+    /** The name a screen reader reads for an item: a locked one's reason follows its name. */
+    itemLabel(item: SelectItem): string {
+        return this.isLocked(item) && item.disabledReason ? `${item.name}. ${item.disabledReason}` : item.name;
+    }
+
+    /** Ticks or unticks the item of `value`, unless it is locked (`isLocked`). */
     toggleValue(value: unknown) {
         if (this.readonlyView()) return;
+        const item = this.items().find((candidate) => candidate.value === value);
+        if (item && this.isLocked(item)) return;
         const arr = [...this.tempSelected()];
         const i = arr.indexOf(value);
         if (i >= 0) arr.splice(i, 1);

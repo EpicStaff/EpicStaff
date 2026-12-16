@@ -66,6 +66,13 @@ interface SelectItemFields<T> {
     icon?: string;
     /** Shown, but not selectable: an option the user may not pick, such as a venv whose build failed. */
     disabled?: boolean;
+    /** Why a disabled option can't be picked: its hover, and read after its name. app-multi-select only. */
+    disabledReason?: string;
+    /**
+     * An option the user can't see, shown by its name with the hidden-item lock; the kind names it in the lock's hover
+     * ("file"). It can be neither ticked nor unticked. app-multi-select only.
+     */
+    hiddenKind?: string;
     /** Secondary text between the name and `tip`, muted and truncated: what the option carries,
      *  such as the libraries a venv installs. */
     meta?: string;

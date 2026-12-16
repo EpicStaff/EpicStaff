@@ -1,5 +1,6 @@
 import { AuthorshipFields, CreatePythonCodeRequest, GetPythonCodeRequest } from '@shared/models';
 
+import { FlowFilePickNames } from './flow-files.model';
 import { NodeIdentityDto } from './node-identity.model';
 import { NumberedNodeDto } from './numbered-node-dto.model';
 
@@ -19,6 +20,8 @@ export interface GetWebhookTriggerNodeRequest extends AuthorshipFields, NodeIden
     test_payload: Record<string, unknown>;
     /** Ids of the picked Flow files; `null` for a file the reader can't see. Absent in an older version snapshot. */
     graph_storage_file_permissions?: (number | null)[];
+    /** The names of the picked files by id, a file the reader can't see included. Absent in a version snapshot. */
+    reference_names?: FlowFilePickNames;
 }
 
 export interface CreateWebhookTriggerNodeRequest {

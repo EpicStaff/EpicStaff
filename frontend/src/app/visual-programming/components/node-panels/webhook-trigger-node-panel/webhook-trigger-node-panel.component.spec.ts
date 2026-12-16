@@ -6,10 +6,15 @@ import { NO_ERRORS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ReactiveFormsModule } from '@angular/forms';
 import { By } from '@angular/platform-browser';
-import { CustomInputComponent, ExecutionTimeoutFormField, WebhookLegacyUrlComponent } from '@shared/components';
+import {
+    CustomInputComponent,
+    ExecutionTimeoutFormField,
+    JsonEditorComponent,
+    WebhookLegacyUrlComponent,
+} from '@shared/components';
 import { ActionCode, ResourceCode, WebhookTriggerModel } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { Subject } from 'rxjs';
+import { of, Subject } from 'rxjs';
 
 import { GraphDto } from '../../../../features/flows/models/graph.model';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -37,6 +42,8 @@ import {
     FLOW_ACTIONS_WITHOUT_USE,
     grantPermissions,
 } from '../../../utils/testing/permissions.fixture';
+import { NodeFlowFilesFieldComponent } from '../shared/node-flow-files-field/node-flow-files-field.component';
+import { provideFlowFiles, toggleFlowFile } from '../shared/node-flow-files-field/node-flow-files-field.testing';
 import {
     PYTHON_CODE_RUNNING_MESSAGE,
     SAVE_GRAPH_BEFORE_CODE_RUN_MESSAGE,
@@ -862,6 +869,7 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
                     CodeEditorComponent,
                     WebhookLegacyUrlComponent,
                     WebhookTriggerCardComponent,
+                    NodeFlowFilesFieldComponent,
                 ],
                 schemas: [NO_ERRORS_SCHEMA],
             },
@@ -1022,6 +1030,7 @@ describe('WebhookTriggerNodePanelComponent trigger card', () => {
                     CodeEditorComponent,
                     WebhookTriggerCardComponent,
                     WebhookLegacyUrlComponent,
+                    NodeFlowFilesFieldComponent,
                 ],
                 schemas: [NO_ERRORS_SCHEMA],
             },
@@ -1061,5 +1070,52 @@ describe('WebhookTriggerNodePanelComponent trigger card', () => {
         expect(onlineSwitch().checked).toBe(true);
         expect(fixture.componentInstance.isDirty()).toBe(false);
         expect(fixture.componentInstance.form.value.webhook_trigger).toBe(7);
+    });
+});
+
+describe('WebhookTriggerNodePanelComponent files', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('saves the node with the picks of its Files field', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideLoadedExecutionTimeoutLimits(),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+                {
+                    provide: ToastService,
+                    useValue: { info: vi.fn(), warning: vi.fn(), success: vi.fn(), error: vi.fn() },
+                },
+                {
+                    provide: SecretsStorageService,
+                    useValue: { ...SECRETS_STORAGE.useValue, getSecrets: () => of([]), canUseSecret: () => true },
+                },
+                { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
+                { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
+            ],
+        });
+        // The panel's real template and fields; only the Monaco editors (code, test payload) are left empty.
+        TestBed.overrideComponent(CodeEditorComponent, { set: { template: '', imports: [] } });
+        TestBed.overrideComponent(JsonEditorComponent, { set: { template: '', imports: [] } });
+        grantPermissions({
+            [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE,
+            [ResourceCode.Webhooks]: [ActionCode.Read, ActionCode.Update],
+            [ResourceCode.Secrets]: [ActionCode.Use],
+        });
+        provideFlowFiles();
+        const fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
+        fixture.componentRef.setInput('node', {
+            ...mapWebhookTriggerNodeToModel(DTO),
+            graphStorageFilePermissions: [null],
+        });
+        fixture.detectChanges();
+
+        toggleFlowFile(fixture, 'notes.txt');
+        const picks = fixture.componentInstance.onSaveSilently()?.graphStorageFilePermissions;
+
+        expect(picks).toHaveLength(2);
+        expect(picks).toEqual(expect.arrayContaining([null, 21]));
     });
 });

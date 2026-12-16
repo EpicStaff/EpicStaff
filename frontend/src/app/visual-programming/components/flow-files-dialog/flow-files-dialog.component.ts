@@ -24,6 +24,7 @@ import { StorageApiService } from '../../../features/files/services/storage-api.
 import { givenByFlowFiles } from '../../core/helpers/flow-file-cover.util';
 import { picksStorageFile } from '../../core/helpers/node-storage-access.util';
 import {
+    FLOW_FILE_ACTION_LABEL,
     FlowFileAction,
     FlowFilePermission,
     toFileAccessAction,
@@ -59,13 +60,6 @@ interface NotGivenRequest {
 }
 
 const FLOW_FILE_ACTIONS: readonly FlowFileAction[] = ['list', 'read', 'update', 'delete'];
-
-const ACTION_LABEL: Readonly<Record<FlowFileAction, string>> = {
-    list: 'List',
-    read: 'View',
-    update: 'Edit',
-    delete: 'Delete',
-};
 
 /** The reader's action a cell of the matrix needs: List and View both need View. */
 const READER_ACTION_LABEL: Readonly<Record<FileAccessAction, string>> = {
@@ -356,7 +350,7 @@ export class FlowFilesDialogComponent {
             if (gained.length === 0) continue;
             asks.push({
                 title: `Give more access to ${users.length} ${users.length === 1 ? 'node' : 'nodes'}?`,
-                message: `These nodes use "${path}" and will get ${gained.map((action) => ACTION_LABEL[action]).join(', ')} on it: ${names}.`,
+                message: `These nodes use "${path}" and will get ${gained.map((action) => FLOW_FILE_ACTION_LABEL[action]).join(', ')} on it: ${names}.`,
                 confirmText: 'Give access',
                 cancelText: 'Cancel',
                 type: 'warning',

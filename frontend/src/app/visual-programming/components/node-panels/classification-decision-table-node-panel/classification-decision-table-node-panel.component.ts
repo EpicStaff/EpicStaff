@@ -128,6 +128,7 @@ import {
 } from '../../missing-reference-note/missing-reference-note.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { routeTargetFormat } from '../shared/diff/route-target-format';
+import { NodeFlowFilesFieldComponent } from '../shared/node-flow-files-field/node-flow-files-field.component';
 import { NodeSaveErrorsComponent } from '../shared/node-save-errors/node-save-errors.component';
 import {
     CDT_HEADER_COLLAPSE_AT,
@@ -181,6 +182,7 @@ type TabType = 'table' | 'precomputation' | 'postcomputation' | 'prompts';
         HintMessageComponent,
         NodeSaveErrorsComponent,
         TooltipComponent,
+        NodeFlowFilesFieldComponent,
     ],
     templateUrl: './classification-decision-table-node-panel.component.html',
     styleUrls: [
@@ -674,6 +676,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             fallback_llm_config: [tableData.fallback_llm_config ?? null],
             pre_execution_timeout: this.preExecutionTimeout.control,
             post_execution_timeout: this.postExecutionTimeout.control,
+            pre_graph_storage_file_permissions: [node.preGraphStorageFilePermissions],
+            post_graph_storage_file_permissions: [node.postGraphStorageFilePermissions],
         });
 
         this.initializeInputMapArray(form, 'pre_input_map', preComp.input_map || {});
@@ -806,6 +810,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             node_name: this.form.value.node_name,
             size: updatedSize,
             ports: updatedPorts,
+            preGraphStorageFilePermissions: this.form.get('pre_graph_storage_file_permissions')!.value ?? undefined,
+            postGraphStorageFilePermissions: this.form.get('post_graph_storage_file_permissions')!.value ?? undefined,
             data: {
                 name: this.form.value.node_name || 'Classification Decision Table',
                 table: tableData,

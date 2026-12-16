@@ -58,6 +58,7 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { getValidInputPairs, initializeInputMap } from '../node-panel-form.utils';
+import { NodeFlowFilesFieldComponent } from '../shared/node-flow-files-field/node-flow-files-field.component';
 import { parseTestInputValues, PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
     NODE_SAVING_MESSAGE,
@@ -88,6 +89,7 @@ import { PythonTerminalComponent } from './python-terminal/python-terminal.compo
         MissingReferenceNoteComponent,
         CodeDiffViewComponent,
         HintMessageComponent,
+        NodeFlowFilesFieldComponent,
     ],
     templateUrl: './python-node-panel.component.html',
     styleUrls: ['./python-node-panel.component.scss'],
@@ -395,6 +397,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
             venv: [this.node().data.venv_id ?? null],
             execution_timeout: this.executionTimeout.control,
             test_input: this.fb.array([]),
+            graph_storage_file_permissions: [this.node().graphStorageFilePermissions],
         });
 
         this.initializeInputMap(form);
@@ -457,6 +460,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
                 execution_timeout: this.executionTimeout.value,
             },
             test_input: opts?.manualSave ? this.getTestInputValue() : this.getTestInputValuePreservingSaved(),
+            graphStorageFilePermissions: this.form.get('graph_storage_file_permissions')!.value ?? undefined,
         };
     }
 
