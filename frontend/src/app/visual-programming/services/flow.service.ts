@@ -68,6 +68,8 @@ export class FlowService {
 
     public readonly nodes = computed(() => this.flowSignal().nodes);
     public readonly connections = computed(() => this.flowSignal().connections);
+    /** The flow's Flow files as the editor holds them (unsaved edits included). */
+    public readonly storageFilePermissions = computed(() => this.flowSignal().storageFilePermissions);
 
     public readonly noteNodes = computed(() => this.nodes().filter((node) => node.type === NodeType.NOTE));
 

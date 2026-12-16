@@ -47,10 +47,12 @@ import {
     extractServerMessage,
     formatDeniedEntitiesMessage,
     formatNodeLabel,
+    formatRefusal,
     generateUuid,
     httpFailureReason,
     isSpendLimitRefusal,
     joinErrorMessages,
+    readRefusal,
 } from '@shared/utils';
 import {
     catchError,
@@ -143,6 +145,7 @@ import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/fl
 import { FlowVersionPreviewComponent } from '../../../../visual-programming/flow-version-preview/flow-version-preview.component';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
 import { FlowService } from '../../../../visual-programming/services/flow.service';
+import { FlowFileAccessStore } from '../../../../visual-programming/services/flow-file-access.store';
 import { FlowReadOnlyService } from '../../../../visual-programming/services/flow-readonly.service';
 import { FlowSettingsService } from '../../../../visual-programming/services/flow-settings.service';
 import { FlowTestRunRequest, FlowTestRunService } from '../../../../visual-programming/services/flow-test-run.service';
@@ -181,6 +184,7 @@ import {
     patchCdtPromptBackendIds,
     patchFlowStateWithBackendIds,
     patchLiveFlowWithBackendIds,
+    withSavedStorageFilePermissions,
 } from '../../../../visual-programming/utils/save';
 import { withGraphScheduleTriggerRuntimeState } from '../../../../visual-programming/utils/save/schedule-trigger-runtime-state';
 import { unpackSubflow } from '../../../../visual-programming/utils/unpack/unpack-subflow';
@@ -222,10 +226,17 @@ interface ButtonShortcut {
 const CDT_EXPLANATIONS_SAVE_DEBOUNCE_MS = 1500;
 
 /**
- * A flow save toasts a refusal of an item it names itself: the interceptor skips that 403. Any other 403 keeps the
- * interceptor's toast and permission refresh (the role may have changed).
+ * A flow save shows a refusal of an item itself (a toast, and the Flow files dialog for its Flow files): the
+ * interceptor skips that 403. Any other 403 keeps the interceptor's toast and permission refresh (the role may have
+ * changed).
  */
-const FILE_ACCESS_SAVE_CONTEXT = new HttpContext().set(INLINE_FORBIDDEN_CODES, new Set(['entity_permission_denied']));
+const SAVE_ITEM_REFUSAL_SHOWN_BY_PAGE_CONTEXT = new HttpContext().set(
+    INLINE_FORBIDDEN_CODES,
+    new Set(['entity_permission_denied'])
+);
+
+/** The `attr` of the error a save gets when it may not change the flow's Flow files. */
+const FLOW_FILES_ERROR_ATTR = 'storage_file_permissions';
 
 /** The toast text of a refused save: a 403 about items names them, as the interceptor would have. */
 function forbiddenOrHttpErrorMessage(error: HttpErrorResponse): string {
@@ -320,6 +331,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
     private readonly flowTestRunService = inject(FlowTestRunService);
     private readonly nodeSaveErrors = inject(NodeSaveErrorsStore);
+    private readonly flowFileAccess = inject(FlowFileAccessStore);
     private readonly executionTimeoutLimits = inject(ExecutionTimeoutLimitsStorageService);
     /** The root instance, as for the live canvas and its panels; the version preview has its own. */
     private readonly scheduleTriggerRuntime = inject(ScheduleTriggerRuntimeService);
@@ -486,6 +498,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         this.destroyRef.onDestroy(() => {
             this.flowService.bindSavedGraph(null);
             this.flowReadOnly.bindOpenFlow(null);
+            this.flowFileAccess.clear();
         });
         this.keymap.register('editing.save', () => this.saveFromShortcut(), {
             allowInEditable: true,
@@ -1325,7 +1338,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             previous
         );
 
-        return this.flowApiService.bulkSaveGraph(graphId, payload, FILE_ACCESS_SAVE_CONTEXT).pipe(
+        return this.flowApiService.bulkSaveGraph(graphId, payload, SAVE_ITEM_REFUSAL_SHOWN_BY_PAGE_CONTEXT).pipe(
             switchMap((graph) =>
                 this.flowApiService.getGraphsLight().pipe(
                     map((flows) => ({ graph, flows })),
@@ -1340,6 +1353,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 return of(void 0);
             }),
             catchError((err: HttpErrorResponse) => {
+                if (this.isCurrentGraph(graphId)) this.settleFlowFilesRefusal(err);
                 if (isOrgSaveInProgress(err)) {
                     // Shown by saveInProgressInterceptor; the canvas stays dirty for the next save.
                 } else if (err.status === 409) {
@@ -1352,7 +1366,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     const refused = mapBulkSaveErrors(payload, extractApiErrors(err), this.flowService.nodes());
                     this.nodeSaveErrors.setAll(refused.byNodeId);
                     this.toastService.error(this.saveRefusedMessage("Couldn't save the flow", refused, err));
-                } else if (!wasHandledByForbiddenInterceptor(err, FILE_ACCESS_SAVE_CONTEXT)) {
+                } else if (!wasHandledByForbiddenInterceptor(err, SAVE_ITEM_REFUSAL_SHOWN_BY_PAGE_CONTEXT)) {
                     this.toastService.error(`Couldn't save the flow. ${forbiddenOrHttpErrorMessage(err)}`);
                 }
                 return EMPTY;
@@ -1382,6 +1396,15 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             : fieldsRefused;
     }
 
+    /**
+     * A refused save settles the Flow files dialog's refusal: shown when the refusal is about the Flow files (the error
+     * names `storage_file_permissions`), cleared otherwise. A save that goes through clears it too.
+     */
+    private settleFlowFilesRefusal(error: HttpErrorResponse): void {
+        const aboutFlowFiles = extractApiErrors(error)[0]?.attr === FLOW_FILES_ERROR_ATTR;
+        this.nodeSaveErrors.setFlowRefusal(aboutFlowFiles ? formatRefusal(readRefusal(error)) : null);
+    }
+
     private onFlowSaved(
         graph: GraphDto,
         flows: GetGraphLightRequest[],
@@ -1394,24 +1417,30 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         this.availableFlowLights.set(flows);
         this.flowService.setNodeNumberFloor(graph.node_number_seq);
         this.nodeSaveErrors.clear();
+        this.flowFileAccess.load(graph.id);
 
         // What was sent becomes the saved baseline; the canvas keeps what it holds now.
         // Patching the snapshot onto the canvas would revert anything that changed
         // while the request was in flight — an explanation that arrived, an edit —
         // and those are still unsaved, so they must stay and read as such. The canvas
         // takes the ids the sent snapshot was given by `tempId`, never by position.
-        const patchedFlow = patchCdtPromptBackendIds(
-            patchFlowStateWithBackendIds(flowState, previous, nodeDiff, graph),
+        const patchedFlow = withSavedStorageFilePermissions(
+            patchCdtPromptBackendIds(patchFlowStateWithBackendIds(flowState, previous, nodeDiff, graph), graph),
+            flowState.storageFilePermissions,
             graph
         );
-        const liveFlow = patchCdtPromptBackendIds(
-            patchLiveFlowWithBackendIds(
-                clearStaleIds(previous, this.currentFlowState()),
-                patchedFlow,
-                previous,
-                nodeDiff,
+        const liveFlow = withSavedStorageFilePermissions(
+            patchCdtPromptBackendIds(
+                patchLiveFlowWithBackendIds(
+                    clearStaleIds(previous, this.currentFlowState()),
+                    patchedFlow,
+                    previous,
+                    nodeDiff,
+                    graph
+                ),
                 graph
             ),
+            flowState.storageFilePermissions,
             graph
         );
 
@@ -1526,7 +1555,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             previous
         );
 
-        return this.flowApiService.bulkSaveGraph(graphId, payload, FILE_ACCESS_SAVE_CONTEXT).pipe(
+        return this.flowApiService.bulkSaveGraph(graphId, payload, SAVE_ITEM_REFUSAL_SHOWN_BY_PAGE_CONTEXT).pipe(
             tap((responseGraph) => {
                 if (!this.isCurrentGraph(graphId)) return;
                 this.setGraphState(responseGraph);
@@ -1538,12 +1567,20 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 // patching only `backendId` would drop the agent task ids and the
                 // schedule-trigger fields, leaving those nodes dirty forever after a
                 // successful save.
-                const sentFlow = patchFlowStateWithBackendIds(singleNodeFlow, previous, nodeDiff, responseGraph);
-                const liveFlow = patchLiveFlowWithBackendIds(
-                    clearStaleIds(previous, this.currentFlowState()),
-                    sentFlow,
-                    previous,
-                    nodeDiff,
+                const sentFlow = withSavedStorageFilePermissions(
+                    patchFlowStateWithBackendIds(singleNodeFlow, previous, nodeDiff, responseGraph),
+                    singleNodeFlow.storageFilePermissions,
+                    responseGraph
+                );
+                const liveFlow = withSavedStorageFilePermissions(
+                    patchLiveFlowWithBackendIds(
+                        clearStaleIds(previous, this.currentFlowState()),
+                        sentFlow,
+                        previous,
+                        nodeDiff,
+                        responseGraph
+                    ),
+                    singleNodeFlow.storageFilePermissions,
                     responseGraph
                 );
                 const movedNumbers = this.showSavedFlow(graphId, liveFlow);
@@ -1570,10 +1607,13 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 }
 
                 this.nodeSaveErrors.setForNode(nodeId, []);
+                this.nodeSaveErrors.setFlowRefusal(null);
+                this.flowFileAccess.load(graphId);
                 this.toastService.success('Node saved');
             }),
             map(() => void 0),
             catchError((err: HttpErrorResponse) => {
+                if (this.isCurrentGraph(graphId)) this.settleFlowFilesRefusal(err);
                 if (isOrgSaveInProgress(err)) {
                     // Shown by saveInProgressInterceptor; the canvas stays dirty for the next save.
                 } else if (err.status === 409) {
@@ -1586,7 +1626,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     const refused = mapBulkSaveErrors(payload, extractApiErrors(err), this.flowService.nodes());
                     this.nodeSaveErrors.setForNode(nodeId, refused.byNodeId.get(nodeId) ?? []);
                     this.toastService.error(this.saveRefusedMessage("Couldn't save the node", refused, err));
-                } else if (!wasHandledByForbiddenInterceptor(err, FILE_ACCESS_SAVE_CONTEXT)) {
+                } else if (!wasHandledByForbiddenInterceptor(err, SAVE_ITEM_REFUSAL_SHOWN_BY_PAGE_CONTEXT)) {
                     this.toastService.error(`Couldn't save the node. ${forbiddenOrHttpErrorMessage(err)}`);
                 }
                 return EMPTY;
@@ -2017,6 +2057,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         // The graph names the items its nodes reference; the lists of those the user can see must be as fresh, or an
         // item made since the last load (a subflow, an agent) reads as hidden. Every load of the flow comes here.
         this.visibleReferences.load();
+        this.flowFileAccess.load(graph.id);
         const normalizedFlow = this.loadedFlowState();
         this.flowService.setFlow(normalizedFlow);
         // The saved baseline captures the as-persisted snapshot used for dirty-tracking.

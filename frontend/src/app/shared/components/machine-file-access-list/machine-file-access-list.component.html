@@ -180,11 +180,12 @@
 
             @for (column of columns(); track column.action) {
                 @let cellFrozenReason = row.entry ? frozenReason(row.entry, column) : null;
-                <!-- A frozen cell's reason sits on the cell: its disabled button gets no mouse events. -->
+                @let cellTooltip = row.entry ? cellWrapperTooltip(row.entry, column) : null;
+                <!-- A frozen cell's reason, or the host's hint, sits on the cell: a disabled button gets no mouse events. -->
                 <span
                     class="file-row__perm"
                     [class.file-row__perm--frozen]="!!cellFrozenReason"
-                    [matTooltip]="cellFrozenReason"
+                    [matTooltip]="cellTooltip"
                 >
                     @if (row.entry; as entry) {
                         <button
@@ -195,6 +196,7 @@
                             [class.perm-cell--greyed]="isGreyed(entry, column)"
                             [attr.aria-label]="cellLabel(entry, column)"
                             [matTooltip]="cellLabel(entry, column)"
+                            [matTooltipDisabled]="!!cellTooltip"
                             [disabled]="readonly() || entry.hidden || !!cellFrozenReason"
                             (click)="toggleCell(entry, column)"
                         >
@@ -236,6 +238,6 @@
             }
         </div>
     } @empty {
-        <p class="file-table__empty">No files selected.</p>
+        <p class="file-table__empty">{{ emptyText() }}</p>
     }
 </div>

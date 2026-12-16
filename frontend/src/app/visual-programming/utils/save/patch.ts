@@ -8,7 +8,9 @@ import { PromptConfig } from '../../core/models/classification-decision-table.mo
 import { GetClassificationDecisionTableNodeRequest } from '../../core/models/classification-decision-table-node.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
 import { FlowModel } from '../../core/models/flow.model';
+import { FlowFilePermission } from '../../core/models/flow-files.model';
 import { AgentNodeModel, ClassificationDecisionTableNodeModel, TaskNodeModel } from '../../core/models/node.model';
+import { storageFilePermissionsKey } from './payload';
 import { NodeDiffByType } from './types';
 
 /** The backend id an id-less task at `index` was given, if any. */
@@ -549,4 +551,17 @@ export function buildCdtSavedBaseline(flow: FlowModel, responseGraph: GraphDto):
     });
 
     return { ...flow, nodes: patchedNodes };
+}
+
+/**
+ * `flow` with the Flow files the server holds after a save (`responseGraph`), which keeps the rows the saver could not
+ * change or remove whatever was sent. Rows edited since `sentRows` were sent stay as `flow` holds them: still unsaved.
+ */
+export function withSavedStorageFilePermissions(
+    flow: FlowModel,
+    sentRows: readonly FlowFilePermission[],
+    responseGraph: GraphDto
+): FlowModel {
+    if (storageFilePermissionsKey(flow.storageFilePermissions) !== storageFilePermissionsKey(sentRows)) return flow;
+    return { ...flow, storageFilePermissions: responseGraph.storage_file_permissions };
 }

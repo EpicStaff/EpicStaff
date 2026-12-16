@@ -34,6 +34,12 @@ export function newNodeStorageFilePicks(type: NodeType): NodeStorageFilePicks {
     return ONE_SLOT_NODE_TYPES.has(type) ? { graphStorageFilePermissions: [] } : {};
 }
 
+/** Whether some slot of the node picks the row of `storageFileId`. */
+export function picksStorageFile(node: NodeModel, storageFileId: number): boolean {
+    const picks = node as NodeStorageFilePicks;
+    return PICK_FIELDS.some((field) => picks[field]?.includes(storageFileId) ?? false);
+}
+
 /** `wireKey` with the picks for a save, a hidden pick (`null`) as it is; nothing when the node holds none (the server keeps its own). */
 export function storageFilePicksPayload(
     picks: (number | null)[] | undefined,

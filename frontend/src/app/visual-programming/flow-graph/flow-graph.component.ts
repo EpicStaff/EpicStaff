@@ -48,7 +48,7 @@ import { AppSvgIconComponent, AuthorshipDetailsSource } from '@shared/components
 import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
-import { fromEvent, Subject, take } from 'rxjs';
+import { fromEvent, Subject } from 'rxjs';
 
 import { CreateFlowTourActions } from '../../features/create-flow-tour/create-flow-tour-actions.service';
 import { CREATE_FLOW_TOUR_ANCHORS } from '../../features/create-flow-tour/create-flow-tour-anchors';
@@ -60,14 +60,10 @@ import { FlowActionPanelComponent } from '../components/flow-action-panel/flow-a
 import { FlowBaseNodeComponent } from '../components/flow-base-node/flow-base-node.component';
 import { FlowNodeVariablesOverlayComponent } from '../components/flow-base-node/flow-node-variables-overlay.component';
 import { FlowExportImportButtonComponent } from '../components/flow-export-import-button/flow-export-import-button.component';
+import { FlowFilesDialogComponent } from '../components/flow-files-dialog/flow-files-dialog.component';
 import { FlowGraphContextMenuComponent } from '../components/flow-graph-context-menu/flow-graph-context-menu.component';
 import { FlowSettingsPanelComponent } from '../components/flow-settings-panel/flow-settings-panel.component';
 import { FlowShortcutsButtonComponent } from '../components/flow-shortcuts-button/flow-shortcuts-button.component';
-import {
-    FlowStorageAccessSummaryDialogComponent,
-    FlowStorageAccessSummaryDialogData,
-    FlowStorageAccessSummaryNodeRef,
-} from '../components/flow-storage-access-summary-dialog/flow-storage-access-summary-dialog.component';
 import { CDT_ROUTE_CONTINUE_COPY } from '../components/node-panels/classification-decision-table-node-panel/cdt.constants';
 import { NodePanelShellComponent } from '../components/node-panels/node-panel-shell/node-panel-shell.component';
 import { NodesSearchComponent } from '../components/nodes-search/nodes-search.component';
@@ -2008,23 +2004,10 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         return jsonChangeFor(this.flowDiffState.nodeDiff(startNodeId), 'variables');
     }
 
-    /** The read-only list of the files the flow's nodes use; a node picked there opens its panel. */
-    protected openFilesSummary(): void {
-        const flowId = this.currentFlowId;
-        if (flowId === null) return;
-        this.dialog
-            .open<FlowStorageAccessSummaryNodeRef, FlowStorageAccessSummaryDialogData>(
-                FlowStorageAccessSummaryDialogComponent,
-                { data: { flowId } }
-            )
-            .closed.pipe(take(1), takeUntilDestroyed(this.destroyRef))
-            .subscribe((ref) => {
-                if (!ref || flowId !== this.currentFlowId) return;
-                const node = this.flowService
-                    .nodes()
-                    .find((candidate) => candidate.type === ref.type && candidate.backendId === ref.backendId);
-                if (node) this.openNodePanel(node.id);
-            });
+    /** The flow's Flow files; read-only in a read-only flow. Its edits change the unsaved flow. */
+    protected openFlowFiles(): void {
+        // This editor's injector: the dialog then sees this editor's flow and read-only state.
+        this.dialog.open(FlowFilesDialogComponent, { injector: this.injector, maxWidth: '90vw' });
     }
 
     public openNodePanel(nodeId: string): void {

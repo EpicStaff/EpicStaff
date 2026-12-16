@@ -1,0 +1,89 @@
+<div class="flow-files-dialog">
+    <div class="flow-files-dialog__header">
+        <div class="flow-files-dialog__heading">
+            <h2 class="flow-files-dialog__title text-h4">Flow files</h2>
+            <p class="flow-files-dialog__intro text-body-small">
+                Nodes of this flow can use only the files and folders listed here.
+            </p>
+        </div>
+        <button
+            type="button"
+            class="flow-files-dialog__close"
+            aria-label="Close"
+            matTooltip="Close"
+            (click)="dialogRef.close()"
+        >
+            <app-svg-icon
+                icon="x"
+                size="20px"
+            />
+        </button>
+    </div>
+
+    <div class="flow-files-dialog__body">
+        <app-machine-file-access-list
+            states="allow-only"
+            emptyText="No files yet. Nodes of this flow can't use any files."
+            [rows]="matrixRows()"
+            [fileTree]="fileTree()"
+            [readonly]="readonly()"
+            [frozenCellReason]="frozenCellReason"
+            [cellHint]="cellHint"
+            [rowDetail]="usage"
+            [refusal]="refusal()"
+            (rowsChange)="onRowsChange($event)"
+            (addFiles)="openAddFiles()"
+            (removeAll)="onRemoveAll()"
+        />
+
+        @if (notGivenRequests().length > 0) {
+            <details class="not-given">
+                <summary class="not-given__summary text-body-small">
+                    Asked by agents, not given by this flow ({{ notGivenRequests().length }})
+                </summary>
+                <ul class="not-given__list">
+                    @for (request of notGivenRequests(); track request.storageFileId) {
+                        <li class="not-given__item text-body-small">
+                            <span class="not-given__path">{{ request.path }}</span>
+                            <span class="not-given__nodes">{{ request.nodeNames.join(', ') }}</span>
+                        </li>
+                    }
+                </ul>
+            </details>
+        }
+    </div>
+</div>
+
+<ng-template
+    #usage
+    let-row
+>
+    @let users = usersOfRow(row);
+    @if (users.length > 0) {
+        <button
+            type="button"
+            class="usage"
+            cdkOverlayOrigin
+            #usageOrigin="cdkOverlayOrigin"
+            [attr.aria-expanded]="isUsageOpen(row)"
+            (click)="toggleUsage(row, $event)"
+        >
+            {{ usageLabel(users.length) }}
+        </button>
+        <ng-template
+            cdkConnectedOverlay
+            [cdkConnectedOverlayOrigin]="usageOrigin"
+            [cdkConnectedOverlayOpen]="isUsageOpen(row)"
+            [cdkConnectedOverlayPositions]="usagePositions"
+            (overlayOutsideClick)="closeUsage()"
+            (overlayKeydown)="$event.key === 'Escape' && closeUsage()"
+            (detach)="closeUsage()"
+        >
+            <ul class="usage__nodes text-body-small">
+                @for (name of users; track $index) {
+                    <li>{{ name }}</li>
+                }
+            </ul>
+        </ng-template>
+    }
+</ng-template>

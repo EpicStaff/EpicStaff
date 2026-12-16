@@ -328,7 +328,7 @@ function toStorageFilePermissionsWrite(rows: FlowFilePermission[]): FlowFilePerm
 }
 
 /** The rows compared whatever their order and the order of their actions: the server keeps neither. */
-function storageFilePermissionsKey(rows: FlowFilePermission[]): string {
+export function storageFilePermissionsKey(rows: readonly FlowFilePermission[]): string {
     return JSON.stringify(rows.map((row) => JSON.stringify([row.storage_file, [...row.actions].sort()])).sort());
 }
 

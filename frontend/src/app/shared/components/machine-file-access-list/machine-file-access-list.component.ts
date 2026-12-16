@@ -145,8 +145,12 @@ export class MachineFileAccessListComponent {
     readonly frozenCellReason = input<((row: MachineFileAccessRow, action: FileAccessAction) => string | null) | null>(
         null
     );
+    /** A hover text for a cell that is not frozen; `null` shows none. A frozen cell shows its reason instead. */
+    readonly cellHint = input<((row: MachineFileAccessRow, action: FileAccessAction) => string | null) | null>(null);
     /** Shown once per row, after its name. */
     readonly rowDetail = input<TemplateRef<{ $implicit: MachineFileAccessRow }> | null>(null);
+    /** Shown in place of the rows when there are none. */
+    readonly emptyText = input<string>('No files selected.');
     /** The backend's refusal of the last save, shown above the list. */
     readonly refusal = input<string | null>(null);
     readonly rowsChange = output<MachineFileAccessRow[]>();
@@ -333,6 +337,12 @@ export class MachineFileAccessListComponent {
         return this.frozenCellReason()?.(entry.row, column.action) ?? null;
     }
 
+    /** The hover text of the cell's wrapper: why it is frozen, else the host's hint; null for none. */
+    protected cellWrapperTooltip(entry: ListedRow, column: FileAccessColumn): string | null {
+        if (entry.hidden) return null;
+        return this.frozenReason(entry, column) ?? this.cellHint()?.(entry.row, column.action) ?? null;
+    }
+
     /** A row is removable unless its file is hidden or removing it would clear a frozen cell. */
     protected isRemovable(entry: ListedRow): boolean {
         if (entry.hidden) return false;
@@ -355,7 +365,7 @@ export class MachineFileAccessListComponent {
     }
 
     private missingActions(entry: ListedRow, column: FileAccessColumn): ActionCode[] {
-        return missingActions(column.action, entry.type, entry.actions);
+        return missingReaderActions(column.action, entry.type, entry.actions);
     }
 
     private newRow(id: number, item: KnownItem | undefined): MachineFileAccessRow {
@@ -398,14 +408,17 @@ export function newMachineFileAccessRow(
     };
     for (const column of COLUMNS) {
         const readable = column.action === 'list' || column.action === 'view';
-        const missing = missingActions(column.action, item?.type ?? 'file', item?.entity_actions_allowed);
+        const missing = missingReaderActions(column.action, item?.type ?? 'file', item?.entity_actions_allowed);
         if (readable && !missing.length) row[column.field] = 'allow';
     }
     return row;
 }
 
-/** The reader's actions an allow of this action needs and the item lacks; none when unknown. */
-function missingActions(
+/**
+ * The reader's actions an allow of `action` needs on an item of `type` and `held` lacks (list / view → View; edit →
+ * Edit, and Create on a folder; delete → Delete); none when `held` is unknown.
+ */
+export function missingReaderActions(
     action: FileAccessAction,
     type: 'file' | 'folder',
     held: readonly ActionCode[] | undefined
