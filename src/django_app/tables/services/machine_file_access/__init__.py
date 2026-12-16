@@ -12,7 +12,10 @@ else:
   picking them (`NODE_FILE_ACCESS_SLOTS`).
 - `flow_file_save`: saving a flow's whole list of Flow files with the flow
   (`FlowFileSave`).
-- `node_lists`: a node's own lists, taken out of its save, checked and written.
+- `flow_file_pick_save`: saving the picks of a flow's nodes with each node
+  (`FlowFilePickSave`).
+- `node_lists`: the node models owning a file access list, and what changes the code a
+  nested PythonCode runs.
 - `surface_rows`: the rows surfaces give agents: a surface's own rows and the surfaces
   a node attaches (a save, a copy or an import attaching one).
 - `default_surfaces`: the rows an agent's realtime chat gets from its default and

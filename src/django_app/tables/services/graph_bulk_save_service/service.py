@@ -8,7 +8,7 @@ from django.db.models import Prefetch
 from rbac.authorship import LAST_EDIT_TRACKER_CONTEXT_KEY, LastEditTracker
 from tables.exceptions import BulkSaveValidationError, GraphSaveVersionConflictError
 from tables.models import Graph, Secret
-from tables.models.base_models import BaseGlobalNode, _storage_access_list_prefetches
+from tables.models.base_models import BaseGlobalNode, _flow_file_pick_fields
 from tables.models.graph_models import Edge
 from tables.serializers.graph_bulk_save_serializers import EdgeBulkSerializer
 from tables.services.checked_save_locks import FLOW_LOCKED_CONTEXT_KEY, lock_flow
@@ -34,6 +34,10 @@ from tables.services.graph_bulk_save_service.saveables import (
     _NodeSaveable,
 )
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.flow_file_pick_save import (
+    FLOW_FILE_PICK_SAVE_CONTEXT_KEY,
+    FlowFilePickSave,
+)
 from tables.services.machine_file_access.flow_file_save import FlowFileChanges, FlowFileSave
 from tables.services.machine_file_access.stored_rows import (
     _STORED_NODE_ROWS_CONTEXT_KEY,
@@ -78,7 +82,8 @@ class GraphBulkSaveService:
 
     The flow's Flow files (`FLOW_FILES_KEY`) are validated in Pass 1 and written in
     Pass 2 after the deletions and before the nodes, under the delegation ceiling: a
-    refusal there (403) rolls the whole save back.
+    refusal there (403) rolls the whole save back. A node's picks are validated in
+    Pass 1 against the rows the save leaves, so a node can pick a row the same save adds.
 
     Raises BulkSaveValidationError with every problem keyed by its list and item
     position (see `BulkSaveErrors`) if any entity fails validation. No DB writes
@@ -121,11 +126,19 @@ class GraphBulkSaveService:
         all_errors = BulkSaveErrors()
         node_saveables: list[_NodeSaveable] = []
         edge_saveables: list = []
+        flow_files_data = validated_input.get(FLOW_FILES_KEY)
+        ceiling = _ceiling_for_request(request)
+        flow_file_save = FlowFileSave(graph, ceiling)
         # The file access checks of every node read their stored rows together.
         self._stored_node_rows = _StoredNodeRows()
         self._serializer_context = {
             "request": self._request,
             _STORED_NODE_ROWS_CONTEXT_KEY: self._stored_node_rows,
+            FLOW_FILE_PICK_SAVE_CONTEXT_KEY: FlowFilePickSave(
+                graph.pk,
+                ceiling,
+                pickable_file_ids=partial(flow_file_save.pickable_file_ids, flow_files_data),
+            ),
             FLOW_LOCKED_CONTEXT_KEY: True,
         }
         self._last_edit_tracker = LastEditTracker(request.user) if request is not None else None
@@ -133,7 +146,6 @@ class GraphBulkSaveService:
             self._serializer_context[LAST_EDIT_TRACKER_CONTEXT_KEY] = self._last_edit_tracker
 
         payload_temp_ids: set[str] = self._collect_payload_temp_ids(validated_input)
-        flow_files_data = validated_input.get(FLOW_FILES_KEY)
         write_flow_files = None
 
         # Pass 1: validate saving version
@@ -160,15 +172,15 @@ class GraphBulkSaveService:
                 if not incoming:
                     continue
                 # The content hash of each stored node, read by the last-edit tracker before
-                # its write, names its graph and the rows of its file access lists: loaded
-                # here for every node at once.
+                # its write, names its graph and the rows it picks: loaded here for every
+                # node at once.
                 db_map = {
                     obj.id: obj
                     for obj in config.model_class.objects.filter(graph=graph)
                     .select_related("graph")
                     .prefetch_related(
                         *_stored_secret_prefetches(config.model_class),
-                        *_storage_access_list_prefetches(config.model_class),
+                        *_flow_file_pick_fields(config.model_class),
                     )
                 }
                 result = self._validate_node_list(graph, incoming, config, db_map, payload_temp_ids)
@@ -242,7 +254,6 @@ class GraphBulkSaveService:
 
             # Pass 1: validate the flow's Flow files
             if flow_files_data is not None:
-                flow_file_save = FlowFileSave(graph, _ceiling_for_request(request))
                 for index, problems in flow_file_save.validate(flow_files_data):
                     all_errors.add_item(FLOW_FILES_KEY, index, problems)
                 write_flow_files = partial(flow_file_save.write, flow_files_data)

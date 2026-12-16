@@ -22,9 +22,8 @@ from tables.serializers.base_serializer import (
     ContentHashWritableMixin,
 )
 from tables.serializers.base_serializers import WebhookTriggerNestedSerializer
-from tables.serializers.model_serializers.node_serializers.storage_access_list_serializers import (
-    _storage_access_rows_field,
-    _StorageAccessListsSerializerMixin,
+from tables.serializers.model_serializers.node_serializers.flow_file_pick_serializers import (
+    FlowFilePicksSerializerMixin,
 )
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.mixins import NestedPythonCodeMixin
@@ -82,7 +81,7 @@ def _reject_cross_type_trigger_conflict(wt: WebhookTrigger | None, expected_kind
 
 
 class WebhookTriggerNodeSerializer(
-    _StorageAccessListsSerializerMixin,
+    FlowFilePicksSerializerMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     BaseGraphEntityMixin,
@@ -94,7 +93,6 @@ class WebhookTriggerNodeSerializer(
         queryset=WebhookTrigger.all_objects.all(), required=False, allow_null=True
     )
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
-    storage_access_list = _storage_access_rows_field("storage_access_list")
 
     class Meta(BaseGraphEntityMixin.Meta):
         model = WebhookTriggerNode
@@ -106,7 +104,6 @@ class WebhookTriggerNodeSerializer(
             "graph",
             "python_code",
             "webhook_trigger",
-            "storage_access_list",
             "created_by",
             "test_payload",
             *BaseGraphEntityMixin.Meta.common_fields,

@@ -162,6 +162,19 @@ class FlowFileSave:
         )
         return changes
 
+    def pickable_file_ids(self, rows_data: Sequence[Mapping] | None) -> set[int]:
+        """Return the files a node of the flow may pick once the save is stored: its rows the saver can view.
+
+        Args:
+            rows_data: The list the save stores; None when it carries none and the stored
+                rows stay.
+        """
+        if rows_data is None:
+            return self._stored.keys() & self._viewable(self._stored).keys()
+        entries = self._entries(rows_data)
+        viewable = self._viewable([*self._stored, *(entry.file_id for entry in entries)])
+        return {entry.file_id for entry in entries if entry.file_id in viewable}
+
     @cached_property
     def _stored(self) -> dict[int, tuple[int, int]]:
         """The flow's rows: (row id, permissions) by storage file id."""

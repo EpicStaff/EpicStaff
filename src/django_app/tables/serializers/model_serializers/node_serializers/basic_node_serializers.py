@@ -44,9 +44,8 @@ from tables.serializers.base_serializer import (
     ContentHashWritableMixin,
 )
 from tables.serializers.knowledge_serializers import NestedSearchConfigSerializer
-from tables.serializers.model_serializers.node_serializers.storage_access_list_serializers import (
-    _storage_access_rows_field,
-    _StorageAccessListsSerializerMixin,
+from tables.serializers.model_serializers.node_serializers.flow_file_pick_serializers import (
+    FlowFilePicksSerializerMixin,
 )
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.mixins import (
@@ -132,7 +131,7 @@ def validate_output_schema(value):
 
 
 class PythonNodeSerializer(
-    _StorageAccessListsSerializerMixin,
+    FlowFilePicksSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -142,15 +141,14 @@ class PythonNodeSerializer(
 ):
     python_code = PythonCodeSerializer()
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
-    storage_access_list = _storage_access_rows_field("storage_access_list")
 
     class Meta:
         model = PythonNode
-        exclude = ["graph_storage_file_permissions"]
+        exclude = ["storage_access_list"]
 
 
 class FileExtractorNodeSerializer(
-    _StorageAccessListsSerializerMixin,
+    FlowFilePicksSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -158,11 +156,10 @@ class FileExtractorNodeSerializer(
     serializers.ModelSerializer,
 ):
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
-    storage_access_list = _storage_access_rows_field("storage_access_list", view_only=True)
 
     class Meta:
         model = FileExtractorNode
-        exclude = ["graph_storage_file_permissions"]
+        exclude = ["storage_access_list"]
 
 
 class KeyValueTableReferenceField(OrgScopedPrimaryKeyRelatedField):
@@ -307,7 +304,7 @@ class KnowledgeNodeWriteSerializer(KnowledgeNodeSerializer):
 
 
 class AudioTranscriptionNodeSerializer(
-    _StorageAccessListsSerializerMixin,
+    FlowFilePicksSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -315,11 +312,10 @@ class AudioTranscriptionNodeSerializer(
     serializers.ModelSerializer,
 ):
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
-    storage_access_list = _storage_access_rows_field("storage_access_list", view_only=True)
 
     class Meta:
         model = AudioTranscriptionNode
-        exclude = ["graph_storage_file_permissions"]
+        exclude = ["storage_access_list"]
 
 
 class EdgeSerializer(

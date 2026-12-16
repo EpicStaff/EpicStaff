@@ -1,13 +1,11 @@
-"""The stored file access rows of the nodes one save checks, and the storage tools they allow, read together."""
+"""The stored surface rows of the nodes one save checks, and the storage tools they allow, read together."""
 
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from functools import partial
 
 from agents.models.surface_models import Surface
 from django.db.models import Model
-from tables.models.node_storage_access_models import NodeStorageAccessItem
 from tables.services.machine_file_access.compiler import FileAccessRow
-from tables.services.machine_file_access.node_lists import _MACHINE_SLOTS
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _ROW_COLUMNS,
@@ -57,24 +55,21 @@ class _ReadOnce[Key: Hashable, Value]:
 
 
 class _StoredNodeRows:
-    """The stored file access rows of the nodes one save checks, one query per kind of row.
+    """The stored surface rows of the task and agent nodes one save checks, one query per kind of row.
 
     A save checking several nodes (the flow bulk save) names each one first (`expect`);
-    the first check then reads the stored rows of all of them: every node list in one
-    query, each task or agent node model's attached surfaces, own surface rows and own
-    surface storage tools in one query each, and the rows and the storage tools of every
-    surface those nodes list or are saved with in one more each. A save writes only the
-    rows of the node it saves, and never a surface's own rows or tools, so each node's
-    check reads what it would have read alone. A node checked
-    twice in one save reads its rows afresh the second time: its first save may have
-    changed them.
+    the first check then reads the stored rows of all of them: each task or agent node
+    model's attached surfaces, own surface rows and own surface storage tools in one
+    query each, and the rows and the storage tools of every surface those nodes list or
+    are saved with in one more each. A save writes only the rows of the node it saves,
+    and never a surface's own rows or tools, so each node's check reads what it would
+    have read alone. A node checked twice in one save reads its rows afresh the second
+    time: its first save may have changed them.
     """
 
     def __init__(self):
-        self._nodes: dict[type[Model], dict[int, Model]] = {}
         self._surface_nodes: dict[type[Model], set[int]] = {}
         self._incoming_surface_ids: set[int] = set()
-        self._list_rows = _ReadOnce(self._expected_list_ids, _rows_by_list, list)
         self._surface_ids = {
             model: _ReadOnce(
                 partial(self._surface_nodes.get, model, set()),
@@ -115,8 +110,6 @@ class _StoredNodeRows:
 
     def expect(self, model: type[Model], node: Model | None, validated_data: Mapping) -> None:
         """Name a node the save checks, before any check reads; None for a node it creates."""
-        if node is not None and model in _MACHINE_SLOTS:
-            self._nodes.setdefault(model, {})[node.pk] = node
         if model not in _INLINE_SURFACE_ROWS:
             return
         # Its surfaces are checked only when the save carries them.
@@ -127,11 +120,6 @@ class _StoredNodeRows:
         self._incoming_surface_ids |= {
             surface.pk for surface in validated_data.get("surface_list", ())
         }
-
-    def node_list_rows(self, node: Model, list_field: str) -> list[FileAccessRow]:
-        """Return the stored rows of one of the node's lists; none for a node without it."""
-        list_id = getattr(node, f"{list_field}_id")
-        return [] if list_id is None else self._list_rows.take(list_id)
 
     def surface_ids(self, model: type[Model], node: Model) -> set[int]:
         """Return the live surfaces a task or agent node lists."""
@@ -170,22 +158,6 @@ class _StoredNodeRows:
         wanted = set(surface_ids)
         found = {surface_id: values[surface_id] for surface_id in wanted & values.keys()}
         return found | read(wanted - covered)
-
-    def _expected_list_ids(self) -> set[int]:
-        return {
-            getattr(node, f"{slot.list_field}_id")
-            for model, nodes in self._nodes.items()
-            for slot in _MACHINE_SLOTS[model]
-            for node in nodes.values()
-        } - {None}
-
-
-def _rows_by_list(list_ids: set[int]) -> dict[int, list[FileAccessRow]]:
-    rows: dict[int, list[FileAccessRow]] = {}
-    items = NodeStorageAccessItem.objects.filter(access_list_id__in=list_ids)
-    for list_id, *row in items.values_list("access_list_id", *_ROW_COLUMNS):
-        rows.setdefault(list_id, []).append(tuple(row))
-    return rows
 
 
 def _surface_ids_by_node(model: type[Model], node_ids: set[int]) -> dict[int, set[int]]:

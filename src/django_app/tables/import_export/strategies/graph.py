@@ -50,7 +50,6 @@ from tables.models import (
 )
 from tables.models.graph_models import ClassificationDecisionTablePrompt
 from tables.models.label_models import Label
-from tables.services.machine_file_access.node_lists import _file_ids_in_node_lists
 from tables.services.node_number_service import NodeNumberService, source_order_key
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 from tables.services.secrets.secret_code_inspector import SecretCodeInspector
@@ -179,8 +178,8 @@ class GraphStrategy(EntityImportExportStrategy):
         """Return the items with own rules the flow's nodes reference, by kind code.
 
         What a copy of the flow references anew: its subflows, agents, tools, knowledge
-        sources, the files of its nodes' tool sets and file access lists, and the secrets
-        its code declares and its Telegram triggers hold.
+        sources, the files of its nodes' own surfaces, and the secrets its code declares
+        and its Telegram triggers hold.
         """
         dependencies = self.extract_dependencies_from_instance(instance)
         references = {
@@ -192,18 +191,14 @@ class GraphStrategy(EntityImportExportStrategy):
                 telegram_bot_api_key_secret=None
             ).values_list("telegram_bot_api_key_secret_id", flat=True)
         )
-        references["file"] = (
-            set(
-                InlineSurfaceStorageItem.objects.filter(
-                    inline_surface__task_node__graph=instance
-                ).values_list("storage_file_id", flat=True)
-            )
-            | set(
-                AgentInlineSurfaceStorageItem.objects.filter(
-                    agent_inline_surface__agent_node__graph=instance
-                ).values_list("storage_file_id", flat=True)
-            )
-            | _file_ids_in_node_lists(instance)
+        references["file"] = set(
+            InlineSurfaceStorageItem.objects.filter(
+                inline_surface__task_node__graph=instance
+            ).values_list("storage_file_id", flat=True)
+        ) | set(
+            AgentInlineSurfaceStorageItem.objects.filter(
+                agent_inline_surface__agent_node__graph=instance
+            ).values_list("storage_file_id", flat=True)
         )
         return references
 
@@ -618,7 +613,7 @@ class GraphStrategy(EntityImportExportStrategy):
             node_uuid = node_data.pop("uuid", None)
 
             strategy = entity_registry.get_strategy(entity_type)
-            # File access is never imported (the node serializers leave the lists out, the
+            # File access is never imported (the node serializers leave the picks out, the
             # inline surfaces leave their rows out): an imported node reaches no files. A
             # version restore writes its file access itself (`machine_file_access.versions`).
 

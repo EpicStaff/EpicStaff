@@ -16,9 +16,11 @@ from rbac.models.enums import Permission
 from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
 from tables.services.machine_file_access.errors import (
     FlowFileCellChange,
+    FlowFilePickDeniedError,
     FlowFilesChangeDeniedError,
     MachineFileAccessDeniedError,
     RefusedFlowFileCell,
+    RefusedFlowFilePick,
 )
 
 _FOLDER = "folder"
@@ -199,17 +201,55 @@ class MachineFileAccessCeiling:
         )
         if not shortfalls:
             return
-        masks = self._resolver.file_masks_for_paths(shortfalls)
+        viewable = self._viewable_paths(shortfalls)
         raise FlowFilesChangeDeniedError(
             refusal=self._denial(shortfalls),
             cells=[
                 cell
                 for path, shortfall in shortfalls.items()
-                # A row of a file the saver cannot view is refused without being named.
-                if masks[path] & Permission.READ
+                if path in viewable
                 for cell in _refused_flow_file_cells(path, *changes[path], shortfall)
             ],
         )
+
+    def assert_may_pick(self, rows: list[FileAccessRow]) -> None:
+        """Require the saver to hold every action the rows allow: a node newly picks them.
+
+        Picking is a grant: each allowed action needs what ticking it in the flow's Flow
+        files needs (the class docstring). The rows are as the node gets them
+        (`NodeFileAccessSlot.access_row`): of a File Extractor or Audio node, View alone.
+
+        Raises:
+            FlowFilePickDeniedError: The saver lacks what an allowed action needs. The
+                body is every ceiling refusal's; the message names only rows the saver
+                can view.
+        """
+        granted = _granted_by_path(rows)
+        shortfalls = self._shortfalls(granted)
+        if not shortfalls:
+            return
+        viewable = self._viewable_paths(shortfalls)
+        raise FlowFilePickDeniedError(
+            refusal=self._denial(shortfalls),
+            picks=[
+                RefusedFlowFilePick(
+                    path=path,
+                    item_type=granted[path].item_type,
+                    action_names=tuple(
+                        flag.action_name
+                        for flag in FILE_ACCESS_FLAGS
+                        if flag.field_name in shortfall.flags
+                    ),
+                )
+                for path, shortfall in shortfalls.items()
+                if path in viewable
+            ],
+        )
+
+    def _viewable_paths(self, paths: Iterable[str]) -> set[str]:
+        """The paths among these the saver can view: the message of a refusal names no other."""
+        masks = self._resolver.file_masks_for_paths(paths)
+        return {path for path, mask in masks.items() if mask & Permission.READ}
 
     def viewable_files(self, file_ids: Iterable[int]) -> dict[int, tuple[str, str]]:
         """Return the (path, item type) of each of these stored files and folders the saver can view, by id.

@@ -9,7 +9,7 @@ from rbac.access.entity_permissions.errors import (
     _DenialWording,
 )
 from storage_credentials.exceptions import TemporaryPolicyTooLargeError
-from tables.services.machine_file_access.compiler import _entry_path
+from tables.services.machine_file_access.compiler import _FOLDER, _entry_path
 
 
 class MachineFileAccessTooLargeError(TemporaryPolicyTooLargeError):
@@ -255,3 +255,57 @@ class FlowFilesChangeDeniedError(MachineFileAccessDeniedError):
         self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
     ) -> str:
         return self._message
+
+
+@dataclass(frozen=True)
+class RefusedFlowFilePick:
+    """One row of Flow files a node may not newly pick, on a file the saver can view.
+
+    Attributes:
+        path: The row's file or folder, as `StorageFile.path` holds it.
+        action_names: The actions of the row the saver does not hold, as people read
+            them (`_FileAccessFlag.action_name`), in row order.
+    """
+
+    path: str
+    item_type: str
+    action_names: tuple[str, ...]
+
+
+def _refused_pick_sentence(pick: RefusedFlowFilePick) -> str:
+    actions = _listed([name.capitalize() for name in pick.action_names])
+    # A folder row reaches everything inside it, and nothing inside is named.
+    place = "it or on something inside it" if pick.item_type == _FOLDER else "it"
+    return (
+        f'You can\'t use "{_entry_path(pick.path, pick.item_type)}" in this node: '
+        f"your role lacks {actions} on {place}."
+    )
+
+
+class FlowFilePickDeniedError(MachineFileAccessDeniedError):
+    """A save refused because a node newly picks rows of Flow files whose actions the saver does not hold (403).
+
+    The body names the files as every ceiling refusal does; the message says which rows
+    the node may not use and which of their actions the saver lacks.
+
+    Args:
+        refusal: The ceiling's refusal of every action the new picks give the node.
+        picks: The refused rows of files the saver can view.
+    """
+
+    def __init__(
+        self, *, refusal: MachineFileAccessDeniedError, picks: Sequence[RefusedFlowFilePick]
+    ):
+        self._message = " ".join(_refused_pick_sentence(pick) for pick in picks)
+        super().__init__(
+            denied=refusal.denied,
+            denied_inside=refusal.denied_inside,
+            hidden_denied_count=refusal.given_hidden_denied_count,
+            more_denied_count=refusal.given_more_denied_count,
+        )
+
+    def _wording(
+        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+    ) -> str:
+        # No refused row the saver can view: told as every ceiling refusal tells it.
+        return self._message or super()._wording(denied, hidden_denied_count, more_denied_count)

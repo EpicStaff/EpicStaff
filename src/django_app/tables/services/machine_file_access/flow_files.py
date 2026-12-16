@@ -27,6 +27,8 @@ FLOW_FILE_PERMISSIONS: int = actions_to_bitmask(list(FLOW_FILE_ACTIONS))
 
 _FLAG_BITS: tuple[int, ...] = tuple(actions_to_bitmask([action]) for action in FLOW_FILE_ACTIONS)
 
+_VIEW_PERMISSION: int = actions_to_bitmask(["read"])
+
 # The columns `flow_file_access_row` takes, for a query over `GraphStorageFilePermission`.
 FLOW_FILE_ROW_COLUMNS: tuple[str, ...] = (
     "storage_file__path",
@@ -85,6 +87,12 @@ class NodeFileAccessSlot:
     code_fields: tuple[str, ...]
     view_only: bool
 
+    def access_row(self, path: str, item_type: str, permissions: int) -> FileAccessRow:
+        """A row of Flow files as this machine gets it by picking it: View alone when it only reads."""
+        if self.view_only:
+            permissions &= _VIEW_PERMISSION
+        return flow_file_access_row(path, item_type, permissions)
+
 
 # Every node model that picks flow files. Adding one: give the model its pick field
 # (`_graph_storage_file_permissions_field`) and add its slots here.
@@ -108,3 +116,9 @@ NODE_FILE_ACCESS_SLOTS: dict[type[Model], tuple[NodeFileAccessSlot, ...]] = {
         NodeFileAccessSlot("graph_storage_file_permissions", (), view_only=True),
     ),
 }
+
+
+def picked_rows(node: Model, slot: NodeFileAccessSlot) -> list[FileAccessRow]:
+    """The rows of its flow's Flow files `node` picks through `slot`, as its machine gets them, in one query."""
+    picks = getattr(node, slot.pick_field)
+    return [slot.access_row(*columns) for columns in picks.values_list(*FLOW_FILE_ROW_COLUMNS)]

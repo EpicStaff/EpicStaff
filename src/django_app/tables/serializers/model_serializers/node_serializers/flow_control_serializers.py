@@ -23,9 +23,8 @@ from tables.serializers.base_serializer import (
     BaseGraphEntityMixin,
     ContentHashWritableMixin,
 )
-from tables.serializers.model_serializers.node_serializers.storage_access_list_serializers import (
-    _storage_access_rows_field,
-    _StorageAccessListsSerializerMixin,
+from tables.serializers.model_serializers.node_serializers.flow_file_pick_serializers import (
+    FlowFilePicksSerializerMixin,
 )
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
@@ -258,7 +257,7 @@ class ClassificationDecisionTablePromptSerializer(serializers.ModelSerializer):
 
 
 class ClassificationDecisionTableNodeSerializer(
-    _StorageAccessListsSerializerMixin,
+    FlowFilePicksSerializerMixin,
     UsesDefaultModelConfigSerializerMixin,
     CdtExplanationsSanitizingMixin,
     AuthorStampingSerializerMixin,
@@ -288,8 +287,6 @@ class ClassificationDecisionTableNodeSerializer(
     fallback_llm_config = OrgScopedPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
-    pre_storage_access_list = _storage_access_rows_field("pre_storage_access_list")
-    post_storage_access_list = _storage_access_rows_field("post_storage_access_list")
 
     class Meta:
         model = ClassificationDecisionTableNode
@@ -305,8 +302,6 @@ class ClassificationDecisionTableNodeSerializer(
             "post_python_code",
             "post_input_map",
             "post_output_variable_path",
-            "pre_storage_access_list",
-            "post_storage_access_list",
             "default_llm_config",
             "use_default_llm_config",
             "fallback_llm_config",
@@ -336,7 +331,7 @@ class ClassificationDecisionTableNodeSerializer(
 
     @transaction.atomic
     def create(self, validated_data):
-        storage_access_lists = self._take_storage_access_lists(None, validated_data)
+        flow_file_pick_changes = self._take_flow_file_picks(None, validated_data)
         condition_groups_data = validated_data.pop("condition_groups", None)
         sections_data = validated_data.pop("sections", None)
         prompt_configs_data = validated_data.pop("prompt_configs", None)
@@ -356,7 +351,7 @@ class ClassificationDecisionTableNodeSerializer(
             post_python_code=post_python_code,
             **validated_data,
         )
-        self._write_storage_access_lists(node, storage_access_lists)
+        self._write_flow_file_picks(node, flow_file_pick_changes)
 
         sync_classification_decision_table_children(
             node,
@@ -369,7 +364,7 @@ class ClassificationDecisionTableNodeSerializer(
 
     @transaction.atomic
     def update(self, instance, validated_data):
-        storage_access_lists = self._take_storage_access_lists(instance, validated_data)
+        flow_file_pick_changes = self._take_flow_file_picks(instance, validated_data)
         condition_groups_data = validated_data.pop("condition_groups", None)
         sections_data = validated_data.pop("sections", None)
         prompt_configs_data = validated_data.pop("prompt_configs", None)
@@ -416,7 +411,7 @@ class ClassificationDecisionTableNodeSerializer(
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-        self._write_storage_access_lists(instance, storage_access_lists)
+        self._write_flow_file_picks(instance, flow_file_pick_changes)
 
         PythonCodeCleanupService.delete_orphaned(detached_python_code_ids)
 

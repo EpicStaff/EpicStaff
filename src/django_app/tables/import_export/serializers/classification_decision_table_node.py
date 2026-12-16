@@ -81,7 +81,7 @@ class ClassificationDecisionTableNodeImportSerializer(
 
     class Meta:
         model = ClassificationDecisionTableNode
-        # File access lists are never exported or imported: an imported node reaches no files.
+        # File access is never exported or imported: an imported node reaches no files.
         exclude = [
             "created_at",
             "updated_at",

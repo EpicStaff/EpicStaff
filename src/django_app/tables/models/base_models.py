@@ -13,7 +13,6 @@ from django.db import connection, models, router, transaction
 from django.db.models import Func, Value
 from django.db.models.deletion import Collector
 from django.utils import timezone
-from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from rbac.models.author import AuthorModel
 from rbac.models.last_edit import LastEditTrackedModel
 
@@ -523,54 +522,26 @@ class TestPayloadMixin(models.Model):
         abstract = True
 
 
-def _storage_access_list_fields(model: type[models.Model]) -> list[str]:
-    """The model's fields holding a file access list (`NodeStorageAccessList`)."""
+def _flow_file_pick_fields(model: type[models.Model]) -> list[str]:
+    """The model's fields picking rows of its flow's Flow files (`GraphStorageFilePermission`)."""
     return [
         field.name
-        for field in model._meta.fields
-        if field.related_model is not None
-        and field.related_model._meta.label == "tables.NodeStorageAccessList"
+        for field in model._meta.many_to_many
+        if field.related_model._meta.label == "tables.GraphStorageFilePermission"
     ]
 
 
-def _storage_access_list_prefetches(model: type[models.Model]) -> list[str]:
-    """The prefetches that load every row of the model's file access lists with its file."""
-    return [
-        f"{field_name}__storage_items__storage_file"
-        for field_name in _storage_access_list_fields(model)
-    ]
+def _picked_file_ids_for_hash(instance: models.Model) -> dict[str, list[int]]:
+    """The storage files `instance` picks from its flow's Flow files, by pick field, as its content hash reads them.
 
-
-def _storage_access_rows_for_hash(instance: models.Model) -> dict[str, list]:
-    """The rows of each file access list `instance` owns, by field, as its content hash reads them.
-
-    A list is hashed by its rows (path and flags), not by its id: replacing a list with
-    an equal one keeps the hash, editing a row changes it. A prefetch of
-    `_storage_access_list_prefetches` answers it; otherwise each list costs one query,
-    never one per row.
+    Sorted ids: which rows are picked is content, their order is not. A prefetch of the
+    pick fields (`_flow_file_pick_fields`) answers it; otherwise each field costs one
+    query.
     """
-    item_model = apps.get_model("tables", "NodeStorageAccessItem")
-    rows_by_field = {}
-    for field_name in _storage_access_list_fields(type(instance)):
-        list_id = getattr(instance, f"{field_name}_id")
-        field = instance._meta.get_field(field_name)
-        access_list = getattr(instance, field_name) if field.is_cached(instance) else None
-        if list_id is None:
-            items = []
-        elif "storage_items" in getattr(access_list, "_prefetched_objects_cache", {}):
-            items = access_list.storage_items.all()
-        else:
-            items = item_model._default_manager.filter(access_list_id=list_id).select_related(
-                "storage_file"
-            )
-        rows_by_field[field_name] = sorted(
-            [
-                item.storage_file.path,
-                *(getattr(item, flag.field_name) for flag in FILE_ACCESS_FLAGS),
-            ]
-            for item in items
-        )
-    return rows_by_field
+    return {
+        field_name: sorted(row.storage_file_id for row in getattr(instance, field_name).all())
+        for field_name in _flow_file_pick_fields(type(instance))
+    }
 
 
 class ContentHashMixin(models.Model):
@@ -613,7 +584,7 @@ class ContentHashMixin(models.Model):
             for f in self._meta.fields
             if f.name not in excluded_fields
         }
-        data.update(_storage_access_rows_for_hash(self))
+        data.update(_picked_file_ids_for_hash(self))
 
         data_string = json.dumps(data, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(data_string).hexdigest()
@@ -622,11 +593,7 @@ class ContentHashMixin(models.Model):
         if not self._state.adding:
             expected_hash = getattr(self, "_expected_hash", None)
             if expected_hash is not None:
-                # The stored hash reads the rows of the node's file access lists: loaded
-                # together, not one query per row.
-                current = self.__class__.objects.prefetch_related(
-                    *_storage_access_list_prefetches(self.__class__)
-                ).get(pk=self.pk)
+                current = self.__class__.objects.get(pk=self.pk)
                 if current.content_hash != expected_hash:
                     from tables.exceptions import ContentHashConflictError
 
