@@ -29,6 +29,8 @@ PERIOD_GROUPS = {"day": F("day"), "month": TruncMonth("day"), "year": TruncYear(
 
 RUN_TYPE_FILTERS = {"all": {}, "live": {"is_test": False}, "test": {"is_test": True}}
 
+MAX_PERIODS = 1000
+
 FLOWS_PREVIEW = 8
 FLOW_ORDERINGS = ("runs", "success_rate", "avg_seconds", "total", "cost_usd")
 SOURCE_ORDERINGS = ("sessions", "total", "cost_usd")
@@ -212,16 +214,23 @@ def _percentile_seconds(histogram: list[int], share: float) -> int:
     return upper_bounds[-1]
 
 
-def _period_starts(first: date, last: date, group: str) -> Iterator[date]:
+def period_count(first: date, last: date, group: str) -> int:
+    """Number of calendar periods of `group` that the range first..last touches."""
+    if group == "day":
+        return (last - first).days + 1
     if group == "month":
-        first = first.replace(day=1)
-    if group == "year":
-        first = first.replace(month=1, day=1)
-    while first <= last:
-        yield first
+        return (last.year - first.year) * 12 + last.month - first.month + 1
+    return last.year - first.year + 1
+
+
+def _period_starts(first: date, last: date, group: str) -> Iterator[date]:
+    # Each start is derived from its index: stepping from one start to the next would
+    # compute a date after the last period, which overflows past date.max.
+    for index in range(period_count(first, last, group)):
         if group == "day":
-            first += timedelta(days=1)
+            yield first + timedelta(days=index)
         elif group == "month":
-            first = (first + timedelta(days=32)).replace(day=1)
+            year, month_index = divmod(first.year * 12 + first.month - 1 + index, 12)
+            yield date(year, month_index + 1, 1)
         else:
-            first = first.replace(year=first.year + 1)
+            yield date(first.year + index, 1, 1)
