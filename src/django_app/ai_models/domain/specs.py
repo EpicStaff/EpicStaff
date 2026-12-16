@@ -114,11 +114,12 @@ class DefaultThinkingSpec:
     """How a model that thinks when no `thinking` setting is sent behaves.
 
     `default_effort` is the effort it then thinks at. `thinking_type_to_turn_off` is the
-    `thinking.type` that turns thinking off, because LiteLLM sends nothing for a stored
-    `reasoning_effort` "none" and the model would think anyway; None means thinking
-    cannot be turned off, so "none" is not offered. `provider_accepts_thinking` is False
-    where LiteLLM does not list `thinking` for the model's provider: "none" is then sent
-    as stored, since LiteLLM would drop `thinking` or refuse the call.
+    `thinking.type` a run sends for a stored `reasoning_effort` "none": the model thinks
+    unless told not to, and LiteLLM releases differ in what they send for "none". None
+    means thinking cannot be turned off, so "none" is not offered.
+    `provider_accepts_thinking` is False where LiteLLM does not list `thinking` for the
+    model's provider: "none" is then sent as stored, since LiteLLM would drop `thinking`
+    or refuse the call.
     """
 
     default_effort: str

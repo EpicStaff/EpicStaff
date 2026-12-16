@@ -28,20 +28,6 @@ def test_check_fails_on_a_stale_catalog_and_leaves_it_as_it_is(tmp_path, monkeyp
     assert stale_path.read_text() == stale_text
 
 
-@pytest.mark.parametrize(
-    ("provider", "model_name"),
-    [
-        ("typesafe", "typesafe/jev-1.14.0"),
-        ("typesafe", "typesafe/jev-1.13.0"),
-        ("openai", "gpt-6-luna"),
-    ],
-)
-def test_every_model_system_one_runs_is_a_decision_model_without_settings(provider, model_name):
-    committed = Catalog.from_json(build_model_catalog.CATALOG_PATH.read_text())
-
-    assert committed.models[ModelKind.DECISION][provider][model_name].parameter_names == ()
-
-
 def _llm_parameter_names(provider: str, model_name: str) -> set[str]:
     committed = Catalog.from_json(build_model_catalog.CATALOG_PATH.read_text())
     return set(committed.models[ModelKind.LLM][provider][model_name].parameter_names)

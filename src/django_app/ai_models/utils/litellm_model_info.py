@@ -213,7 +213,7 @@ def resolve_context_window(
     )
 
 
-# Providers for which litellm 1.100.x answers capability questions over HTTP:
+# Providers for which litellm answers capability questions over HTTP:
 # Ollama/Ollama Chat ask the Ollama server (`/api/show`) for models missing from the
 # map, Lemonade asks its server for every model, and Hugging Face fetches the model's
 # config from the Hub for every model. Their answers come from the static map only.
@@ -229,8 +229,7 @@ NONE_EFFORT_FLAG_REQUIRED_PROVIDERS = frozenset({DEFAULT_LOOKUP_PROVIDER, "azure
 
 # Providers serving OpenAI's models under their OpenAI names next to models of their
 # own (Azure AI Foundry also hosts Claude, DeepSeek, Grok). litellm often puts the
-# effort flags on the bare OpenAI entry only, and get_model_info raises for azure_ai
-# OpenAI models, so a flag missing here is read from that bare entry.
+# effort flags on the bare OpenAI entry only, so a flag missing here is read from it.
 OPENAI_MODEL_HOSTING_PROVIDERS = frozenset({"azure", "azure_ai"})
 
 # litellm's map lists a model's levels outright when no set of flags can express them
@@ -248,7 +247,9 @@ LOW_EFFORT_FLAG = "supports_low_reasoning_effort"
 # opt-out (allowed unless flagged false), yet OpenAI rejects them on unflagged models
 # such as the o-series. Its resolve_supported_reasoning_efforts is not reused because
 # its rules differ (also: an unflagged model is "unknown", not a set of levels), so
-# re-check these rules against litellm on every litellm upgrade.
+# re-check these rules against litellm on every litellm upgrade. litellm also refuses
+# "none" for a Claude model that always thinks; the catalog leaves that level out through
+# `default_thinking` in parameter_registry.yaml, not through these flags.
 OPT_IN_EFFORT_FLAGS = {
     "minimal": "supports_minimal_reasoning_effort",
     "xhigh": "supports_xhigh_reasoning_effort",
@@ -438,8 +439,8 @@ def _model_info(lookup: str) -> dict:
     try:
         return litellm.get_model_info(lookup)
     except Exception as exc:
-        # litellm 1.100.x resolves azure_ai/<OpenAI model> as an Azure model and
-        # raises even when the azure_ai entry exists; that entry still carries flags.
+        # litellm raises for a name it cannot resolve; an entry the map has under that
+        # very name still carries the flags.
         logger.debug("litellm.get_model_info({!r}) failed: {!r}", lookup, exc)
         return _model_cost_entry(lookup) or {}
 

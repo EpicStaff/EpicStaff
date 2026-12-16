@@ -3448,6 +3448,11 @@
           "recommended": false
         },
         "claude-mythos-preview": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": "2026-06-09",
           "limits": {
             "max_input_tokens": 1000000,
@@ -3455,7 +3460,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -12616,6 +12620,11 @@
           "recommended": false
         },
         "anthropic.claude-mythos-preview": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12623,7 +12632,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
@@ -13175,6 +13183,11 @@
           "recommended": false
         },
         "apac.anthropic.claude-mythos-preview": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -13182,7 +13195,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
@@ -13492,6 +13504,11 @@
           "recommended": false
         },
         "au.anthropic.claude-mythos-preview": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -13499,7 +13516,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
@@ -20894,6 +20910,11 @@
           "recommended": false
         },
         "us.anthropic.claude-mythos-preview": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20901,7 +20922,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
