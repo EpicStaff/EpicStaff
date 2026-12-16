@@ -3,22 +3,30 @@ import { DestroyRef, inject, Injectable, OnDestroy, signal } from '@angular/core
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { extractServerMessage, isSpendLimitRefusal } from '@shared/utils';
 import { EMPTY, from, fromEvent, Observable, of, Subject } from 'rxjs';
-import { catchError, delay, map, switchMap, tap } from 'rxjs/operators';
+import { catchError, delay, map, switchMap, takeUntil, tap } from 'rxjs/operators';
 
 import { AuthService } from '../../../services/auth/auth.service';
 import { ConfigService } from '../../../services/config';
 import { ToastService } from '../../../services/notifications';
-import type { ItemType } from '../libs/openai/client';
+import type { InputTextContentType, ItemType } from '../libs/openai/client';
 // @ts-ignore
 import { RealtimeClient } from '../libs/openai/client';
 import { chatAgentRealtimeConfigId, InitRealtimePayload, toInitRealtimePayload } from '../models/chat-agent.model';
+import { ChatModeUpdatedEvent, ConnectConversationOptions } from '../models/chat-mode.model';
 import { ChatsService } from './chats.service';
 import { WavStreamPlayerService } from './wav-player.service';
-import { WavRecorderService } from './wav-recorder.service';
+import { RecordedAudioChunk, WavRecorderService } from './wav-recorder.service';
 
 export interface ConnectionResult {
     success: boolean;
     error?: Error;
+}
+
+/** A start that a disconnect or a newer start overtook while it connected; its connection is already closed again. */
+class ConnectionAbandonedError extends Error {
+    constructor() {
+        super('The conversation was ended or restarted while it connected');
+    }
 }
 
 @Injectable({
@@ -35,16 +43,21 @@ export class ConsoleService implements OnDestroy {
     private client!: RealtimeClient | null;
     private destroyRef = inject(DestroyRef);
     private isDisconnecting = false;
+    /** Counts starts and disconnects, so a start can tell that one came after it while it was connecting. */
+    private connectionAttempt = 0;
 
     // Signals
     public items = signal<ItemType[]>([]);
     public isConnected = signal<boolean>(false);
-    public currentVoice = signal<string>('verse');
     public isClientConnected = signal<boolean>(false);
     public isConversationConnected = signal<boolean>(false);
+    /** The latest `chat_mode.updated` from the realtime service; null while not connected or before the first one. */
+    public chatMode = signal<ChatModeUpdatedEvent | null>(null);
 
     // Subjects
     private connectionError$ = new Subject<Error>();
+    /** Fires when the current client's connection ends; it ends that client's event subscriptions. */
+    private connectionEnd$ = new Subject<void>();
 
     constructor(
         private http: HttpClient,
@@ -64,33 +77,40 @@ export class ConsoleService implements OnDestroy {
     ngOnDestroy(): void {
         this.disconnectConversation();
         this.connectionError$.complete();
+        this.connectionEnd$.next();
+        this.connectionEnd$.complete();
     }
 
-    private connectToRealtime(connectionKey: string): void {
-        this.client = new RealtimeClient({
+    private connectToRealtime(connectionKey: string): RealtimeClient {
+        // A client replaced without a disconnect must not keep its subscriptions.
+        this.connectionEnd$.next();
+        const client = new RealtimeClient({
             url: this.configService.realtimeApiUrl,
             dangerouslyAllowAPIKeyInBrowser: false,
             connectionKey,
             token: this.authService.getAccessToken() ?? undefined,
         });
+        this.client = client;
         this.setupClient();
+        return client;
     }
 
     /**
      * Connects to a conversation
+     * @param options - `audio: false` connects without opening the microphone; it opens on the first unmute
      * @returns Observable<ConnectionResult> - Observable that emits the connection result
      */
-    connectConversation(): Observable<ConnectionResult> {
+    connectConversation(options: ConnectConversationOptions = { audio: true }): Observable<ConnectionResult> {
         if (this.isClientConnected() || this.isConversationConnected()) {
             // First disconnect if already connected
             this.disconnectConversation();
             // Add slight delay to ensure clean state before reconnecting
             return of(null).pipe(
                 delay(300),
-                switchMap((): Observable<ConnectionResult> => this.initiateConnection())
+                switchMap((): Observable<ConnectionResult> => this.initiateConnection(options))
             );
         } else {
-            return this.initiateConnection();
+            return this.initiateConnection(options);
         }
     }
 
@@ -98,7 +118,7 @@ export class ConsoleService implements OnDestroy {
      * Internal method to handle the connection process
      * @returns Observable<ConnectionResult>
      */
-    private initiateConnection(): Observable<ConnectionResult> {
+    private initiateConnection(options: ConnectConversationOptions): Observable<ConnectionResult> {
         const selected = this.chatsService.selectedChatAgent$();
 
         if (!selected) {
@@ -117,6 +137,7 @@ export class ConsoleService implements OnDestroy {
             });
         }
 
+        const attempt = ++this.connectionAttempt;
         const payload: InitRealtimePayload = toInitRealtimePayload(selected);
         return this.http
             .post<{ connection_key: string }>(this.apiUrl, payload, {
@@ -130,19 +151,19 @@ export class ConsoleService implements OnDestroy {
                     if (!response.connection_key) {
                         throw new Error('connection_key is missing in the response');
                     }
-
-                    this.connectToRealtime(response.connection_key);
-                    this.updateItems();
-
-                    // Begin a sequence of initialization steps
-                    return this.initializeServices();
+                    return from(this.openConversation(response.connection_key, attempt, options));
                 }),
                 // Return success result
                 map((): ConnectionResult => ({ success: true })),
                 // Handle errors and return failure result
                 catchError((error: Error) => {
+                    // Already closed (or never opened: the HTTP call failed after it was overtaken), and the
+                    // disconnect or the newer start owns the state now: nothing to report or clean up.
+                    if (error instanceof ConnectionAbandonedError || this.connectionAttempt !== attempt) {
+                        return of<ConnectionResult>({ success: false, error });
+                    }
                     this.connectionError$.next(error);
-                    this.cleanupAfterFailedConnection();
+                    void this.cleanupAfterFailedConnection();
                     // What the server said, e.g. a run refused because it uses a suspended plugin.
                     const backendMessage = extractServerMessage(error);
                     const message = backendMessage?.includes('conflicting RAG configs')
@@ -154,13 +175,19 @@ export class ConsoleService implements OnDestroy {
             );
     }
 
+    /**
+     * The last queued microphone change (a switch, a mute, an unmute); the next one waits for it, so the changes reach
+     * the microphone in the order the user made them and the last one wins.
+     */
+    private microphoneChange: Promise<unknown> = Promise.resolve();
+
     // Add this property to your class
-    private savedAudioCallback: ((data: { mono: Int16Array; raw: Int16Array }) => void) | null = null;
+    private savedAudioCallback: ((data: RecordedAudioChunk) => void) | null = null;
 
     // Add this helper method
-    private getAudioCallback(): (data: { mono: Int16Array; raw: Int16Array }) => void {
+    private getAudioCallback(): (data: RecordedAudioChunk) => void {
         if (!this.savedAudioCallback) {
-            this.savedAudioCallback = (data: { mono: Int16Array; raw: Int16Array }) => {
+            this.savedAudioCallback = (data: RecordedAudioChunk) => {
                 if (this.client) {
                     this.client.appendInputAudio(data.mono);
                 }
@@ -170,43 +197,163 @@ export class ConsoleService implements OnDestroy {
     }
 
     /**
-     * Initialize all services needed for the conversation
-     * @returns Observable that completes when all services are initialized
+     * Moves the conversation to another microphone. A recording one is closed and opened again on `deviceId`, then
+     * hands its audio on as before; a paused one is closed, so the next unmute opens the one picked (it reads the saved
+     * choice); a closed one stays closed. Queued with the mutes and unmutes (queueMicrophoneChange).
+     * Resolves false when the new microphone cannot be opened (the old one is released by then) or the conversation
+     * ended or was replaced first.
      */
-    private initializeServices(): Observable<void> {
-        return from(this.wavRecorderService.beginRecording()).pipe(
-            // Connect player
-            switchMap(() => from(this.wavStreamPlayerService.connect())),
-            // Connect client
-            switchMap(() => {
-                if (!this.client) {
-                    throw new Error('Client is not initialized');
-                }
-                return from(this.client.connect());
-            }),
-            // Update status
-            tap(() => {
-                this.isClientConnected.set(true);
-            }),
-            // Start recording with saved callback
-            switchMap(() => {
-                return from(this.wavRecorderService.startRecording(this.getAudioCallback(), 8192));
-            }),
-            // Update status
-            tap(() => {
-                this.isConversationConnected.set(true);
-                this.isConnected.set(true);
-            }),
-            // Return void for simple typing
-            map(() => void 0)
-        );
+    public switchMicrophone(deviceId: string): Promise<boolean> {
+        return this.queueMicrophoneChange((attempt) => this.moveRecordingTo(deviceId, attempt));
     }
 
+    /** Mutes the microphone after the changes queued before it; resolves false when it was not recording. */
+    public pauseRecording(): Promise<boolean> {
+        return this.queueMicrophoneChange(() => this.wavRecorderService.pauseRecording());
+    }
+
+    /**
+     * Resumes the microphone after the changes queued before it; after a text-only start it opens it first, which is
+     * when the browser asks for it.
+     */
     public resumeRecording(): Promise<boolean> {
-        return this.wavRecorderService.startRecording(this.getAudioCallback(), 8192);
+        return this.queueMicrophoneChange((attempt) => this.record(attempt));
     }
 
-    private cleanupAfterFailedConnection(): void {
+    /**
+     * Runs `change` once the changes queued before it have finished. It gets the conversation of the moment it was
+     * asked for (its connection attempt): a disconnect or a newer start before or while it runs makes it give up.
+     */
+    private queueMicrophoneChange(change: (attempt: number) => Promise<boolean>): Promise<boolean> {
+        const attempt = this.connectionAttempt;
+        const changed = this.microphoneChange.then(() => change(attempt));
+        this.microphoneChange = changed.catch(() => false);
+        return changed;
+    }
+
+    /**
+     * Records from the microphone, opening it first when it is closed.
+     * @param attempt - the conversation this recording is for; once it is over, whatever was opened is closed again
+     * @param deviceId - the microphone to open when it is closed; the saved choice when omitted
+     */
+    private async record(attempt: number, deviceId?: string): Promise<boolean> {
+        const client = this.client;
+        if (!client || this.isRecordingOvertaken(client, attempt)) {
+            return false;
+        }
+        if (this.wavRecorderService.getStatus() === 'ended') {
+            const begun = await this.wavRecorderService.beginRecording(deviceId);
+            if (!begun) {
+                return false;
+            }
+            // The permission prompt can stay open while the conversation ends or another one starts: the
+            // microphone opened for that conversation is closed again instead of feeding the next one.
+            if (this.isRecordingOvertaken(client, attempt)) {
+                await this.wavRecorderService.stopRecording();
+                return false;
+            }
+        }
+        const started = await this.wavRecorderService.startRecording(this.getAudioCallback(), 8192);
+        // A disconnect that came while it started has already stopped the microphone, or is stopping it: a recording
+        // started after that would keep it on with no conversation.
+        if (!started || this.isRecordingOvertaken(client, attempt)) {
+            // Open but not recording would keep the browser's microphone indicator on for nothing.
+            await this.wavRecorderService.stopRecording();
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * A disconnect or a newer start came after `attempt`, or `client` is no longer the conversation's. The connection
+     * attempt changes first, as the disconnect begins; the client and the status only once it has finished.
+     */
+    private isRecordingOvertaken(client: RealtimeClient, attempt: number): boolean {
+        return this.connectionAttempt !== attempt || this.client !== client || !this.isConversationConnected();
+    }
+
+    private async moveRecordingTo(deviceId: string, attempt: number): Promise<boolean> {
+        // The disconnect releases the microphone itself.
+        if (this.connectionAttempt !== attempt) {
+            return false;
+        }
+        const status = this.wavRecorderService.getStatus();
+        if (status === 'ended') {
+            return true;
+        }
+        await this.wavRecorderService.stopRecording();
+        if (status === 'paused') {
+            return true;
+        }
+        return this.record(attempt, deviceId);
+    }
+
+    /**
+     * Opens the conversation once the server has handed out its connection key: creates the client, opens the
+     * microphone (only with audio), connects the player and the client, and starts recording. A disconnect or a newer
+     * start can come during any of these steps; the start then stops at its next check and closes what it opened
+     * (abandonIfOvertaken), as record() does for the microphone. One promise, not stream steps, so it reaches
+     * its checks even when the caller unsubscribes mid-start (the chat closes and disconnects).
+     */
+    private async openConversation(
+        connectionKey: string,
+        attempt: number,
+        options: ConnectConversationOptions
+    ): Promise<void> {
+        // Overtaken during the HTTP call: no client is created and the microphone is never asked for.
+        if (this.connectionAttempt !== attempt) {
+            throw new ConnectionAbandonedError();
+        }
+        const client = this.connectToRealtime(connectionKey);
+        this.updateItems();
+
+        try {
+            if (options.audio) {
+                // The permission prompt can stay open for as long as the user takes to answer it.
+                await this.wavRecorderService.beginRecording();
+                await this.abandonIfOvertaken(client, attempt);
+            }
+            await this.wavStreamPlayerService.connect();
+            await this.abandonIfOvertaken(client, attempt);
+            await client.connect();
+            await this.abandonIfOvertaken(client, attempt);
+            this.isClientConnected.set(true);
+
+            if (options.audio) {
+                await this.wavRecorderService.startRecording(this.getAudioCallback(), 8192);
+                await this.abandonIfOvertaken(client, attempt);
+            }
+        } catch (error) {
+            // A failed step of an overtaken start is not reported: the failure cleanup would hit the newer state.
+            if (!(error instanceof ConnectionAbandonedError)) {
+                await this.abandonIfOvertaken(client, attempt);
+            }
+            throw error;
+        }
+        this.isConversationConnected.set(true);
+        this.isConnected.set(true);
+    }
+
+    /**
+     * Throws ConnectionAbandonedError when a disconnect or a newer start came after `attempt`, after closing `client`.
+     * While `client` is still the current one, nothing newer has opened anything yet, so the start is cleaned up like a
+     * failed one: the status and the chat mode are reset and the microphone is released. A newer start that already
+     * replaced the client owns the status and the microphone, so they are left to it.
+     */
+    private async abandonIfOvertaken(client: RealtimeClient, attempt: number): Promise<void> {
+        if (this.client === client && this.connectionAttempt === attempt) {
+            return;
+        }
+        if (this.client === client) {
+            await this.cleanupAfterFailedConnection();
+        } else {
+            client.disconnect();
+        }
+        throw new ConnectionAbandonedError();
+    }
+
+    /** Closes the current client, resets the status and releases the microphone; resolves once it is released. */
+    private async cleanupAfterFailedConnection(): Promise<void> {
         // Clean up any resources that might have been initialized
         if (this.client) {
             try {
@@ -216,21 +363,32 @@ export class ConsoleService implements OnDestroy {
                 console.error('Error cleaning up client:', error);
             }
         }
+        this.connectionEnd$.next();
 
+        this.items.set([]);
         this.isClientConnected.set(false);
         this.isConversationConnected.set(false);
         this.isConnected.set(false);
+        this.chatMode.set(null);
 
-        // Attempt to stop recording if it was started
-        this.wavRecorderService.stopRecording().catch((error) => {
+        // Stops the microphone if it was opened; a no-op when it never was (a chat started by typing).
+        try {
+            await this.wavRecorderService.stopRecording();
+        } catch (error) {
             console.error('Error stopping recorder during cleanup:', error);
-        });
+        }
     }
 
     async disconnectConversation(): Promise<boolean> {
+        // A start still in progress is overtaken: it stops at its next check and closes what it opened
+        // (openConversation). So is a queued or running microphone change (record()). It is not waited for: it can be
+        // waiting on a permission prompt, which would hold the end for as long as the prompt stays open.
+        this.connectionAttempt++;
         if (!this.isConversationConnected() || this.isDisconnecting) return true;
 
         this.isDisconnecting = true;
+        // The client this disconnect ends; a start that comes during the awaits below replaces this.client.
+        const client = this.client;
 
         try {
             // Stop recording first
@@ -241,36 +399,45 @@ export class ConsoleService implements OnDestroy {
                 const interruptResult = await this.wavStreamPlayerService.interrupt();
 
                 // Check if we need to cancel the response based on the interrupt result
-                if (interruptResult?.trackId && this.client) {
+                if (interruptResult?.trackId && client) {
                     const { trackId, offset } = interruptResult;
-                    this.client.cancelResponse(trackId, offset);
+                    client.cancelResponse(trackId, offset);
                 }
             }
 
             // Disconnect client
-            if (this.client) {
-                this.client.disconnect();
-                this.items.set([]);
-                this.client.reset();
-                this.client = null;
+            if (client) {
+                client.disconnect();
+                client.reset();
+                if (this.client === client) {
+                    this.items.set([]);
+                    this.client = null;
+                }
             }
 
-            // Update connection states
-            this.isClientConnected.set(false);
-            this.isConversationConnected.set(false);
-            this.isConnected.set(false);
-
+            this.resetConnectionStateUnlessReplaced(client);
             return true;
         } catch (error) {
             console.error('Error disconnecting conversation:', error);
             // Even on error, we should reset our state
-            this.isClientConnected.set(false);
-            this.isConversationConnected.set(false);
-            this.isConnected.set(false);
+            this.resetConnectionStateUnlessReplaced(client);
             return false;
         } finally {
+            // A newer client keeps its event subscriptions.
+            if (this.client === client || this.client === null) {
+                this.connectionEnd$.next();
+            }
             this.isDisconnecting = false;
         }
+    }
+
+    /** A newer start that replaced the client during a disconnect owns the status, so it is left as it is. */
+    private resetConnectionStateUnlessReplaced(client: RealtimeClient | null): void {
+        if (this.client !== client && this.client !== null) return;
+        this.isClientConnected.set(false);
+        this.isConversationConnected.set(false);
+        this.isConnected.set(false);
+        this.chatMode.set(null);
     }
 
     deleteConversationItem(id: string): void {
@@ -346,13 +513,12 @@ export class ConsoleService implements OnDestroy {
 
         // Error handling
         fromEvent(this.client, 'error')
-            .pipe(takeUntilDestroyed(this.destroyRef))
+            .pipe(takeUntil(this.connectionEnd$))
             .subscribe((event: unknown) => console.error('Client error:', event));
 
         // Interruption handling
         fromEvent(this.client, 'conversation.interrupted')
             .pipe(
-                takeUntilDestroyed(this.destroyRef),
                 switchMap(async () => {
                     try {
                         const interruptResult = await this.wavStreamPlayerService.interrupt();
@@ -369,14 +535,19 @@ export class ConsoleService implements OnDestroy {
                 catchError((error) => {
                     console.error('Error in interruption handler:', error);
                     return EMPTY;
-                })
+                }),
+                takeUntil(this.connectionEnd$)
             )
             .subscribe();
+
+        // Whether the agent waits for its wake word; the chat shows a hint while it does.
+        fromEvent<ChatModeUpdatedEvent>(this.client.realtime, 'server.chat_mode.updated')
+            .pipe(takeUntil(this.connectionEnd$))
+            .subscribe(({ type, mode, wake_word }) => this.chatMode.set({ type, mode, wake_word }));
 
         // Conversation updates
         fromEvent<{ item: { id: string }; delta: { audio?: Int16Array } | null }>(this.client, 'conversation.updated')
             .pipe(
-                takeUntilDestroyed(this.destroyRef),
                 tap(({ item, delta }) => {
                     if (delta?.audio) {
                         this.wavStreamPlayerService.add16BitPCM(delta.audio, item.id);
@@ -386,7 +557,8 @@ export class ConsoleService implements OnDestroy {
                 catchError((error) => {
                     console.error('Error updating conversation:', error);
                     return EMPTY;
-                })
+                }),
+                takeUntil(this.connectionEnd$)
             )
             .subscribe();
 
@@ -405,7 +577,12 @@ export class ConsoleService implements OnDestroy {
         }
 
         try {
-            this.client.sendUserMessageContent([{ type: 'input_text', text: message }]);
+            const content: InputTextContentType[] = [{ type: 'input_text', text: message }];
+            // The realtime server requests the response for typed text itself; a response.create from here
+            // would fail as "active response".
+            this.client.realtime.send('conversation.item.create', {
+                item: { type: 'message', role: 'user', content },
+            });
             await this.wavStreamPlayerService.interrupt();
 
             return true;
@@ -413,15 +590,6 @@ export class ConsoleService implements OnDestroy {
             console.error('Error sending message:', error);
             return false;
         }
-    }
-    resumeAudioStream(): void {
-        if (!this.client) return;
-
-        this.wavRecorderService.startRecording((data: { mono: Int16Array; raw: Int16Array }) => {
-            if (this.client) {
-                this.client.appendInputAudio(data.mono);
-            }
-        }, 8192);
     }
     /**
      * Gets stream frequency data for visualizations

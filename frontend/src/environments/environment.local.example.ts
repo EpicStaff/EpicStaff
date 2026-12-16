@@ -34,6 +34,7 @@ export const environment = {
     // Leave PROXY_TARGET unset to use the local docker backend at http://localhost.
 
     isChatEnabled: true,
+    isRealtimeEnabled: true,
     isSessionAuditEnabled: true,
     isUserAuditEnabled: true,
     isPluginsEnabled: false,

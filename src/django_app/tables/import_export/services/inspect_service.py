@@ -1,9 +1,11 @@
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from functools import partial
 
 from tables.import_export.constants import MAIN_ENTITY_KEY
 from tables.import_export.default_model_choices import unused_carried_llm_config_ids
 from tables.import_export.enums import EntityType
+from tables.import_export.preparation import leave_out_disabled_entities
+from tables.import_export.registry import entity_registry
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 
 _CODE_KEYS = ("python_code", "pre_python_code", "post_python_code")
@@ -187,29 +189,13 @@ def _project_model_configs(
     return items
 
 
-# The config imports with no API key, but a key attached later goes to this base_url
-# with no destination check, so the host must be visible at import.
-def _project_openai_realtime_configs(configs: list, data: dict) -> list:
-    items = []
-    for file_index, config in enumerate(configs):
-        if not isinstance(config, dict):
-            continue
-        base_url = config.get("base_url")
-        if not _has_code(base_url):
-            continue
-        items.append(
-            {
-                "kind": "openai_realtime_config",
-                "file_index": file_index,
-                "name": _optional_text(config.get("custom_name")),
-                "model_name": _optional_text(config.get("model_name")),
-                "base_url": str(base_url),
-            }
-        )
-    return items
+ReviewProjector = Callable[[list, dict], list]
+"""Turns a file's entries of one entity type into review items: `(entities, data) -> items`.
 
+`entities` is untrusted: a projector skips a malformed entry, never raises on it.
+"""
 
-_PROJECTORS = {
+_PROJECTORS: dict[str, ReviewProjector] = {
     EntityType.PYTHON_CODE_TOOL: _project_python_code_tools,
     EntityType.MCP_TOOL: _project_mcp_tools,
     EntityType.GRAPH: _project_flow_nodes,
@@ -217,8 +203,15 @@ _PROJECTORS = {
     EntityType.EMBEDDING_CONFIG: partial(
         _project_model_configs, "embedding_config", EntityType.EMBEDDING_MODEL
     ),
-    EntityType.OPENAI_REALTIME_CONFIG: _project_openai_realtime_configs,
 }
+
+
+def register_review_projector(entity_type: str, projector: ReviewProjector) -> None:
+    """Make the import review list what `projector` finds in the file's `entity_type` entries.
+
+    For an app whose entities are imported by a strategy registered from its own `ready()`.
+    """
+    _PROJECTORS[entity_type] = projector
 
 
 def _without_dropped_llm_configs(data: dict, org_id: int | None) -> dict:
@@ -245,9 +238,12 @@ class InspectService:
         """List what the importer must review before importing `data` into `org_id`.
 
         Reviews the file as the import into `org_id` would read it: a carried default
-        config the import drops is not listed (see `resolve_default_model_choices`).
+        config the import drops is not listed (see `resolve_default_model_choices`),
+        nor is an entry of a type whose feature is switched off (see
+        `leave_out_disabled_entities`).
         """
         data = _without_dropped_llm_configs(data, org_id)
+        data, _ = leave_out_disabled_entities(data, entity_registry)
         review_items = []
         for key, entities in data.items():
             if key in _META_KEYS or not isinstance(entities, list):

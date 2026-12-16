@@ -154,7 +154,6 @@ async def get_channel_config(channel_token: str) -> dict:
                 _channel_cache[channel_token] = (data, now)
                 logger.info(
                     f"[channel_config] loaded: agent_definition_id={data.get('realtime_agent_definition')} "
-                    f"legacy_realtime_agent={data.get('realtime_agent')} "
                     f"twilio_configured={bool(data.get('twilio'))}"
                 )
                 return data
@@ -424,31 +423,13 @@ async def healthcheck_endpoint(websocket: WebSocket):
 async def _resolve_channel_agent(
     channel_token: str,
 ) -> tuple[int | None, dict]:
-    """Fetch channel config and return (agent_definition_id, channel_data).
-
-    `realtime_agent` (the legacy staff agent) is intentionally not read here:
-    Django removed the legacy staff-agent path, so `realtime_agent_definition`
-    is the only destination init-realtime can still accept.
-    """
+    """Fetch channel config and return (agent_definition_id, channel_data)."""
     channel = await get_channel_config(channel_token)
     agent_definition_id = channel.get("realtime_agent_definition")
     return agent_definition_id, channel
 
 
-def _describe_missing_agent(channel: dict) -> str:
-    """Explain why a channel has no usable agent destination, for logs and
-    error responses. A channel still bound only to the removed legacy staff
-    agent needs different remediation (re-point it at an agent definition)
-    than one that was never assigned an agent at all — callers should not
-    collapse the two into one generic message."""
-    legacy_agent_id = channel.get("realtime_agent")
-    if legacy_agent_id:
-        return (
-            f"channel is still bound to removed legacy staff agent "
-            f"(realtime_agent={legacy_agent_id}) — re-point it at an agent "
-            "definition (realtime_agent_definition)"
-        )
-    return "channel has no agent assigned (realtime_agent_definition is not set)"
+_MISSING_AGENT_REASON = "channel has no agent assigned (realtime_agent_definition is not set)"
 
 
 def _append_stream_token(voice_stream_url: str, stream_token: str) -> str:
@@ -552,8 +533,7 @@ async def _voice_stream_handler(
 
     agent_definition_id is resolved by the caller from the channel-token
     config before this handler is invoked; callers are expected to have
-    already rejected channels with no usable destination (see
-    `_describe_missing_agent`) before calling this.
+    already rejected channels with no agent definition before calling this.
 
     Twilio's Media Stream WS leg carries no verifiable Twilio header (no
     `X-Twilio-Signature`), so authentication here is a short-lived, single-use
@@ -722,11 +702,10 @@ async def twilio_voice_webhook_channel(channel_token: str, request: Request):
     )
 
     if not agent_definition_id:
-        reason = _describe_missing_agent(channel)
-        logger.error(f"[voice] {reason} — returning 404")
+        logger.error(f"[voice] {_MISSING_AGENT_REASON} — returning 404")
         raise HTTPException(
             status_code=404,
-            detail=f"Channel not found or no agent assigned: {reason}",
+            detail=f"Channel not found or no agent assigned: {_MISSING_AGENT_REASON}",
         )
 
     twilio_cfg = channel.get("twilio") or {}
@@ -765,9 +744,9 @@ async def voice_stream_channel(
     channel_token: str, twilio_ws: WebSocket, stream_token: str | None = None
 ):
     """Twilio MediaStream WebSocket (channel-token routing)."""
-    agent_definition_id, channel = await _resolve_channel_agent(channel_token)
+    agent_definition_id, _ = await _resolve_channel_agent(channel_token)
     if not agent_definition_id:
-        logger.error(f"No agent for channel: {_describe_missing_agent(channel)}")
+        logger.error(f"No agent for channel: {_MISSING_AGENT_REASON}")
         await twilio_ws.close(code=1008)
         return
     await _voice_stream_handler(

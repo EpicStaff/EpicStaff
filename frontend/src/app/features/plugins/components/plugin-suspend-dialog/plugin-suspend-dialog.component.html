@@ -4,7 +4,7 @@
             class="dialog__title text-h3"
             [id]="titleId"
         >
-            Suspend {{ data.pluginName }} in {{ organizationName }}
+            {{ title }}
         </h2>
         <button
             class="dialog__close"
@@ -25,7 +25,7 @@
         <p class="suspend__summary text-body">
             <strong>{{ data.pluginName }} will stop working in {{ organizationName }}.</strong>
             Its keys stop working at once, members no longer see it, and every run that uses something it owns is
-            refused, the organization's own flows included. Resume brings it all back.
+            refused, the organization's own flows included. {{ wording.undo }}
         </p>
 
         @if (isLoading()) {
@@ -56,35 +56,41 @@
                 [list]="preview.organizationFlows"
                 [emptyText]="organizationFlowsEmptyText"
                 [emphasised]="true"
+                [hiddenText]="hiddenTexts.flows"
             />
-            @if (preview.pluginFlows.items.length > 0) {
+            @if (hasAny(preview.pluginFlows)) {
                 <app-plugin-preview-section
                     [heading]="pluginFlowsHeading"
                     [list]="preview.pluginFlows"
+                    [hiddenText]="hiddenTexts.flows"
                 />
             }
-            @if (preview.sessions.items.length > 0) {
+            @if (hasAny(preview.sessions)) {
                 <app-plugin-preview-section
                     heading="Running sessions that will be stopped"
                     [list]="preview.sessions"
+                    [hiddenText]="hiddenTexts.flows"
                 />
             }
-            @if (preview.triggers.items.length > 0) {
+            @if (hasAny(preview.triggers)) {
                 <app-plugin-preview-section
                     heading="Triggers that will be refused"
                     [list]="preview.triggers"
+                    [hiddenText]="hiddenTexts.flows"
                 />
             }
-            @if (preview.realtimeAgents.items.length > 0) {
+            @if (hasAny(preview.realtimeAgents)) {
                 <app-plugin-preview-section
                     heading="Realtime agents that will be refused"
                     [list]="preview.realtimeAgents"
+                    [hiddenText]="hiddenTexts.agents"
                 />
             }
-            @if (preview.voiceChannels.items.length > 0) {
+            @if (hasAny(preview.voiceChannels)) {
                 <app-plugin-preview-section
                     heading="Voice channels that will be refused"
                     [list]="preview.voiceChannels"
+                    [hiddenText]="hiddenTexts.voice"
                 />
             }
             @if (preview.defaultModels.items.length > 0) {
@@ -96,7 +102,7 @@
             }
             <p class="suspend__kept text-body">
                 Data kept until <strong>{{ preview.dataKeptUntil | userDate: 'mediumDate' }}</strong
-                >. Resuming before then restores everything.
+                >. {{ wording.keptUndo }}
             </p>
         }
 
@@ -123,7 +129,7 @@
             [disabled]="!canSuspend()"
             (click)="suspend()"
         >
-            Suspend
+            {{ wording.confirmLabel }}
         </app-button>
     </div>
 </div>

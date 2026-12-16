@@ -5,8 +5,8 @@ import { fetchAllPages } from '@shared/utils';
 import { map, Observable } from 'rxjs';
 
 import { SKIP_FORBIDDEN_RELOAD } from '../../../core/interceptors/skip-forbidden-reload.context';
+import { ApiGetRequest } from '../../../core/models/api-request.model';
 import { ConfigService } from '../../../services/config';
-import { ApiGetResponse } from '../transcription-llms/transcription-models.service';
 
 @Injectable({
     providedIn: 'root',
@@ -28,9 +28,7 @@ export class SecretsApiService {
         // role — a member/viewer legitimately has no access to this endpoint, and that's a
         // permanent per-role restriction, not a sign of stale permissions worth reloading over.
         const context = new HttpContext().set(SKIP_FORBIDDEN_RELOAD, true);
-        return this.http
-            .get<ApiGetResponse<Secret>>(this.apiUrl, { context })
-            .pipe(map((response) => response.results));
+        return this.http.get<ApiGetRequest<Secret>>(this.apiUrl, { context }).pipe(map((response) => response.results));
     }
 
     /**
@@ -40,7 +38,7 @@ export class SecretsApiService {
     getBinnedSecrets(): Observable<BinnedSecret[]> {
         const context = new HttpContext().set(SKIP_FORBIDDEN_RELOAD, true);
         return fetchAllPages((limit, offset) =>
-            this.http.get<ApiGetResponse<BinnedSecret>>(this.apiUrl + 'recycle-bin/', {
+            this.http.get<ApiGetRequest<BinnedSecret>>(this.apiUrl + 'recycle-bin/', {
                 context,
                 params: new HttpParams().set('limit', limit).set('offset', offset),
             })

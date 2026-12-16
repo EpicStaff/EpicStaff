@@ -31,11 +31,19 @@ def test_chat_model_comes_with_its_limits(entries):
     [
         (ModelKind.EMBEDDING, "openai", "text-embedding-3-small"),
         (ModelKind.TRANSCRIPTION, "openai", "whisper-1"),
+        (ModelKind.DECISION, "typesafe", "typesafe/jev-1.14.0"),
     ],
 )
 def test_each_kind_reads_its_own_litellm_mode(entries, kind, provider, name):
     assert (provider, name) in entries[kind]
     assert all((provider, name) not in entries[other] for other in ModelKind if other != kind)
+
+
+def test_a_chat_model_that_also_answers_decisions_is_of_both_kinds(entries):
+    assert ("openai", "gpt-6-luna") in entries[ModelKind.LLM]
+    assert ("openai", "gpt-6-luna") in entries[ModelKind.DECISION]
+    # A chat model without the decisions endpoint is not.
+    assert ("openai", "gpt-4o") not in entries[ModelKind.DECISION]
 
 
 @pytest.mark.parametrize(

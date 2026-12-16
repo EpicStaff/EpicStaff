@@ -1,0 +1,49 @@
+<!-- The market's name and the keys come from the market: interpolated, never markup. -->
+<section
+    class="proposal text-body"
+    [attr.aria-labelledby]="titleId()"
+>
+    <p
+        class="proposal__title text-body-medium"
+        [id]="titleId()"
+    >
+        New key for {{ source().name }}
+    </p>
+    <p class="proposal__line">
+        The market announced a new signing key on {{ key().proposed_at | date: 'mediumDate' }}.
+        @if (endorsement(); as endorsing) {
+            It is endorsed by key <code>{{ endorsing.keyId }}</code
+            >{{ endorsing.fingerprint ? ', which this source trusts now.' : ', which this source no longer trusts.' }}
+        }
+    </p>
+    @if (endorsement()?.fingerprint; as fingerprint) {
+        <p class="proposal__line proposal__endorsing">
+            Endorsing key fingerprint <code>{{ fingerprint }}</code>
+        </p>
+    }
+    <dl class="proposal__key">
+        <dt class="proposal__term">Key id</dt>
+        <dd class="proposal__value">
+            <code>{{ key().key_id }}</code>
+        </dd>
+        <dt class="proposal__term">Fingerprint</dt>
+        <dd class="proposal__value">
+            <code class="proposal__fingerprint">{{ key().fingerprint }}</code>
+        </dd>
+    </dl>
+    <p class="proposal__line proposal__warning">
+        Confirm only if the market's operator gave you this fingerprint through another channel than the market. Until
+        then EpicStaff trusts only the keys it has; once the market signs with the new key, syncs fail and the last good
+        listing is kept. If you don't trust it, leave it unconfirmed.
+    </p>
+    <div class="proposal__actions">
+        <app-button
+            type="primary"
+            mod="small"
+            [ariaLabel]="reviewLabel()"
+            (click)="review.emit()"
+        >
+            Confirm new key…
+        </app-button>
+    </div>
+</section>

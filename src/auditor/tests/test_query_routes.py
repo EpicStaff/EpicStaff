@@ -44,7 +44,8 @@ def _client(repository) -> AsyncClient:
     app.include_router(build_search_router(SESSIONS))
     register_exception_handlers(app)
     app.state.repositories = {SESSIONS.name: repository}
-    transport = ASGITransport(app=app)
+    # Starlette re-raises an unhandled error after answering 500; the answer is what is tested.
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
     return AsyncClient(transport=transport, base_url="http://test", headers=auth())
 
 
@@ -181,6 +182,29 @@ async def test_invalid_filter_is_a_400_invalid_filter(body, expected_detail):
 
     assert response.status_code == 400
     assert response.json() == _error_body("client_error", "invalid_filter", expected_detail)
+
+
+def _filters_nested(depth: int) -> dict:
+    node = {"field": "status", "op": "equals", "value": "failed"}
+    for _ in range(depth - 1):
+        node = {"op": "not", "child": node}
+    return node
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"query": "(" * 300 + "status = failed" + ")" * 300},
+        {"filters": _filters_nested(40)},
+    ],
+    ids=["query-300-parentheses-deep", "filters-40-levels-deep"],
+)
+async def test_too_deeply_nested_filter_is_a_400_invalid_filter(body):
+    async with _client(InMemoryFakeRepository(_tree_events())) as client:
+        response = await client.post(SEARCH_PATH, json=body)
+
+    assert response.status_code == 400
+    assert [error["code"] for error in response.json()["errors"]] == ["invalid_filter"]
 
 
 def _tree_events() -> list[SessionAuditEvent]:

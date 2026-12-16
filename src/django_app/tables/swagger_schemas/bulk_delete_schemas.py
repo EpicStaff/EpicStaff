@@ -90,7 +90,7 @@ def _partial_example(bucket_types: tuple[ResourceType, ...]) -> OpenApiExample:
     )
 
 
-def _bulk_delete_post_schema(
+def bulk_delete_post_schema(
     *,
     model_name: str,
     gate: ResourceType,
@@ -169,19 +169,19 @@ def _bulk_delete_post_schema(
     }
 
 
-GRAPH_BULK_DELETE_POST = _bulk_delete_post_schema(
+GRAPH_BULK_DELETE_POST = bulk_delete_post_schema(
     model_name="Graph",
     gate=ResourceType.FLOWS,
     bucket_types=(ResourceType.FLOWS,),
     extra_responses={409: CROSS_ORG_CASCADE_409_RESPONSE},
 )
-GRAPH_VERSION_BULK_DELETE_POST = _bulk_delete_post_schema(
+GRAPH_VERSION_BULK_DELETE_POST = bulk_delete_post_schema(
     model_name="GraphVersion",
     gate=ResourceType.FLOWS,
     bucket_types=(),
     extra_responses={409: CROSS_ORG_CASCADE_409_RESPONSE},
 )
-LLM_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
+LLM_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
     model_name="LLMConfig",
     gate=ResourceType.LLM_CONFIGS,
     bucket_types=(
@@ -190,22 +190,12 @@ LLM_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
         ResourceType.KNOWLEDGE_SOURCES,
     ),
 )
-EMBEDDING_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
+EMBEDDING_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
     model_name="EmbeddingConfig",
     gate=ResourceType.LLM_CONFIGS,
     bucket_types=(ResourceType.KNOWLEDGE_SOURCES,),
 )
-_REALTIME_CONFIG = {"gate": ResourceType.LLM_CONFIGS, "bucket_types": (ResourceType.AGENTS,)}
-OPENAI_REALTIME_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
-    model_name="OpenAIRealtimeConfig", **_REALTIME_CONFIG
-)
-ELEVENLABS_REALTIME_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
-    model_name="ElevenLabsRealtimeConfig", **_REALTIME_CONFIG
-)
-GEMINI_REALTIME_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
-    model_name="GeminiRealtimeConfig", **_REALTIME_CONFIG
-)
-SYSTEM_ONE_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
+SYSTEM_ONE_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
     model_name="SystemOneConfig",
     gate=ResourceType.LLM_CONFIGS,
     bucket_types=(),

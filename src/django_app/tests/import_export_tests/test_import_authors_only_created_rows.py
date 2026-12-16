@@ -36,10 +36,6 @@ from tables.import_export.services.import_service import ImportService
 from tables.import_export.strategies.nodes.node_maps import NODE_TYPE_TO_ENTITY_TYPE
 from tables.models import (
     Graph,
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
     StartNode,
     SystemOneConfig,
     WebhookTrigger,
@@ -54,7 +50,7 @@ from tables.models.audit_filter_preset_models import AuditFilterPreset
 from tables.models.label_models import Label
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool, PythonCodeToolConfig
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
@@ -89,22 +85,6 @@ def _embedding_model(org, author, provider):
     )
 
 
-def _realtime_model(org, author, provider):
-    return RealtimeModel.objects.create(
-        name="imported-realtime", provider=provider, is_custom=True, org=org, created_by=author
-    )
-
-
-def _realtime_transcription_model(org, author, provider):
-    return RealtimeTranscriptionModel.objects.create(
-        name="imported-transcription",
-        provider=provider,
-        is_custom=True,
-        org=org,
-        created_by=author,
-    )
-
-
 def _llm_config(org, author, provider):
     return LLMConfig.objects.create(
         custom_name="imported-llm-config",
@@ -118,24 +98,6 @@ def _embedding_config(org, author, provider):
     return EmbeddingConfig.objects.create(
         custom_name="imported-embedding-config",
         model=_embedding_model(org, author, provider),
-        org=org,
-        created_by=author,
-    )
-
-
-def _realtime_config(org, author, provider):
-    return RealtimeConfig.objects.create(
-        custom_name="imported-realtime-config",
-        realtime_model=_realtime_model(org, author, provider),
-        org=org,
-        created_by=author,
-    )
-
-
-def _realtime_transcription_config(org, author, provider):
-    return RealtimeTranscriptionConfig.objects.create(
-        custom_name="imported-transcription-config",
-        realtime_transcription_model=_realtime_transcription_model(org, author, provider),
         org=org,
         created_by=author,
     )
@@ -240,12 +202,8 @@ def _surface(org, author, provider):
 SOURCE_FACTORIES: dict[EntityType, SourceFactory] = {
     EntityType.LLM_MODEL: _llm_model,
     EntityType.EMBEDDING_MODEL: _embedding_model,
-    EntityType.REALTIME_MODEL: _realtime_model,
-    EntityType.REALTIME_TRANSCRIPTION_MODEL: _realtime_transcription_model,
     EntityType.LLM_CONFIG: _llm_config,
     EntityType.EMBEDDING_CONFIG: _embedding_config,
-    EntityType.REALTIME_CONFIG: _realtime_config,
-    EntityType.REALTIME_TRANSCRIPTION_CONFIG: _realtime_transcription_config,
     EntityType.OPENAI_REALTIME_CONFIG: _openai_realtime_config,
     EntityType.ELEVENLABS_REALTIME_CONFIG: _elevenlabs_realtime_config,
     EntityType.GEMINI_REALTIME_CONFIG: _gemini_realtime_config,
@@ -319,7 +277,6 @@ def test_fresh_import_authors_the_created_rows_with_the_importing_user(
     admin_acme,
     beta_author,
     openai_provider,
-    openai_realtime_builtin_model,
 ):
     model = _strategy_model(entity_type)
     assert model is not None, f"{entity_type}: strategy has no serializer_class.Meta.model"

@@ -360,3 +360,24 @@ def test_cdt_explain_surfaces_model_not_allowed(acme_client, cdt_node, config_wi
         "organization. Choose another model in Settings → AI Models and try again."
     )
     completion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_an_environment_reference_in_the_config_is_refused_without_calling_the_provider(
+    acme_client, cdt_node, acme, openai_model
+):
+    # litellm would send the server's environment variable to the endpoint in its place.
+    config = LLMConfig.objects.create(
+        custom_name="environment-reference",
+        model=openai_model,
+        org=acme,
+        connection={"base_url": "os.environ/DATABASE_PASSWORD"},
+    )
+
+    with mock.patch("litellm.acompletion") as completion:
+        response = acme_client.post(_url(cdt_node.id), _body(config.id), format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_invalid"]
+    assert "DATABASE_PASSWORD" not in error_text(response.json())
+    completion.assert_not_called()

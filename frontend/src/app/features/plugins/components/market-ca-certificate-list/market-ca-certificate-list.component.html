@@ -1,0 +1,42 @@
+<ul class="certificates">
+    @for (certificate of views(); track certificate.fingerprint) {
+        <li class="certificates__item">
+            <span
+                class="certificates__subject text-body-small"
+                appTooltipOnOverflow
+                [matTooltip]="certificate.subject"
+                >{{ certificate.subject }}</span
+            >
+            <span class="certificates__fingerprint text-body-small">
+                SHA-256
+                <code
+                    class="certificates__fingerprint-value"
+                    tabindex="0"
+                    [matTooltip]="certificate.fingerprint"
+                    >{{ certificate.shortFingerprint }}</code
+                >
+                <app-copy-button
+                    [text]="certificate.fingerprint"
+                    [ariaLabel]="certificate.copyLabel"
+                />
+            </span>
+            @switch (certificate.expiry) {
+                @case ('expired') {
+                    <span class="certificates__expiry certificates__expiry--expired text-body-small">
+                        Expired on {{ certificate.expiresAt | date: 'mediumDate' }}
+                    </span>
+                }
+                @case ('expiring') {
+                    <span class="certificates__expiry certificates__expiry--expiring text-body-small">
+                        Expires {{ certificate.daysLeftLabel }}, on {{ certificate.expiresAt | date: 'mediumDate' }}
+                    </span>
+                }
+                @default {
+                    <span class="certificates__expiry text-body-small">
+                        Expires on {{ certificate.expiresAt | date: 'mediumDate' }}
+                    </span>
+                }
+            }
+        </li>
+    }
+</ul>

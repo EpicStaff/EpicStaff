@@ -1,3 +1,5 @@
+import re
+
 import httpx
 import pytest
 import redis.exceptions
@@ -639,3 +641,36 @@ async def test_health_check_fails_once_the_config_listener_is_unsynced_too_long(
     response = await client.get("/")
 
     assert response.status_code == 503
+
+
+# uvicorn percent-decodes the path before the handler logs it: %0d is a carriage return
+# and %1b%5B31m an ANSI colour escape. (A %0a never reaches the handler: the path
+# converter does not match a newline.)
+FORGED_URL = "/webhooks/forged%0d%1b%5B31mline"
+RAW_CONTROL_CHARACTER = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def _assert_forged_path_logged_escaped(logged: list[str]) -> None:
+    lines = [line.removesuffix("\n") for line in logged]
+    assert any("forged\\r\\x1b[31mline" in line for line in lines)
+    assert not any(RAW_CONTROL_CHARACTER.search(line) for line in lines)
+
+
+# The path is logged before any auth check, so a raw carriage return would let anyone forge
+# a log line and an escape sequence would reach the operator's terminal.
+async def test_control_characters_in_a_path_logged_while_unsynced_are_escaped(
+    logging_as_run_configures_it, unsynced_client
+):
+    response = await unsynced_client.post(FORGED_URL, json={"a": 1})
+
+    assert response.status_code == 503
+    _assert_forged_path_logged_escaped(logging_as_run_configures_it)
+
+
+async def test_control_characters_in_an_unregistered_path_are_logged_escaped(
+    logging_as_run_configures_it, client
+):
+    response = await client.post(FORGED_URL, json={"a": 1})
+
+    assert response.status_code == 404
+    _assert_forged_path_logged_escaped(logging_as_run_configures_it)

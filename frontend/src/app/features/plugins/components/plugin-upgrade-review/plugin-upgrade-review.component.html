@@ -4,6 +4,14 @@
     @if (trustChangeText(); as trustChange) {
         <p class="upgrade__warning text-body">{{ trustChange }}</p>
     }
+    @if (buildChangeNote(); as buildChange) {
+        <p
+            class="upgrade__build-change text-body"
+            [class.upgrade__warning]="buildChange.warning"
+        >
+            {{ buildChange.text }}
+        </p>
+    }
 
     @if (hasGrowth()) {
         <div class="upgrade__growth">

@@ -30,6 +30,7 @@ import { TooltipOnOverflowDirective } from '@shared/directives';
 import { escapeHtml, extractApiErrors } from '@shared/utils';
 import { filter, finalize, Observable, switchMap, tap } from 'rxjs';
 
+import { importEntityResult } from '../../../../core/models/import-result.model';
 import { TransferExportService } from '../../../../core/services/transfer-export.service';
 import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../services/notifications';
@@ -445,11 +446,10 @@ export class AuditPresetsComponent implements OnInit {
             )
             .subscribe({
                 next: (summary) => {
-                    const created = summary[PRESET_IMPORT_ENTITY]?.created.count ?? 0;
+                    const presets = importEntityResult(summary, PRESET_IMPORT_ENTITY);
+                    const created = presets?.created.count ?? 0;
                     // Two presets in the file can match the same existing one; name it once.
-                    const reusedNames = [
-                        ...new Set(summary[PRESET_IMPORT_ENTITY]?.reused.items.map((item) => item.name) ?? []),
-                    ];
+                    const reusedNames = [...new Set(presets?.reused.items.map((item) => item.name) ?? [])];
                     this.toastService.success(importSummaryMessage(created, reusedNames));
                 },
                 error: (error: HttpErrorResponse) => this.toastError(error, 'Could not import presets.'),

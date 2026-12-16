@@ -12,13 +12,13 @@ type Grants = Partial<Record<ResourceCode, ActionCode[]>>;
 describe('SettingsPageComponent tabs', () => {
     let fixture: ComponentFixture<SettingsPageComponent>;
 
-    function render(grants: Grants, isPluginsEnabled: boolean): void {
+    function render(grants: Grants, isPluginsEnabled: boolean, isRealtimeEnabled = true): void {
         TestBed.configureTestingModule({
             imports: [SettingsPageComponent],
             providers: [
                 provideRouter([]),
                 provideHttpClient(),
-                { provide: ConfigService, useValue: { isPluginsEnabled } },
+                { provide: ConfigService, useValue: { isPluginsEnabled, isRealtimeEnabled } },
             ],
         });
         TestBed.inject(PermissionsService).setActivePermissions({
@@ -31,8 +31,9 @@ describe('SettingsPageComponent tabs', () => {
         fixture.detectChanges();
     }
 
+    /** The tabs are links: their names, in page order. */
     function tabLabels(): string[] {
-        return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.route-tab')).map(
+        return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('a[href]')).map(
             (tab) => tab.textContent?.trim() ?? ''
         );
     }
@@ -46,4 +47,16 @@ describe('SettingsPageComponent tabs', () => {
 
         expect(tabLabels()).toEqual(expected);
     });
+
+    it.each([
+        ['on', true, ['Voice / Twilio']],
+        ['off', false, []],
+    ])(
+        'shows Voice / Twilio to a role that may read voice only while voice is %s',
+        (_case, isRealtimeEnabled, expected) => {
+            render({ [ResourceCode.Voice]: [ActionCode.Read] }, false, isRealtimeEnabled);
+
+            expect(tabLabels()).toEqual(expected);
+        }
+    );
 });

@@ -1,13 +1,16 @@
 """RealtimeAgentClientFactory picks the provider adapter and configures it.
 
-The real adapters are built (constructing one does not connect); only Gemini's
-SDK client, an external API, is patched.
+The real adapters are built (constructing one does not connect); only external APIs
+are replaced: Gemini's SDK client, the provider websockets, and the ElevenLabs REST API
+(`FakeElevenLabs`) where a test provisions a real agent.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import websockets
 
+from infrastructure.providers.elevenlabs import elevenlabs_realtime_agent_client as elevenlabs_client_module
 from infrastructure.providers.elevenlabs.elevenlabs_agent_provisioner import (
     ElevenLabsAgentProvisioner,
 )
@@ -19,6 +22,7 @@ from infrastructure.providers.gemini.gemini_realtime_agent_client import GeminiR
 from infrastructure.providers.openai.openai_realtime_agent_client import OpenaiRealtimeAgentClient
 from src.shared.models import RealtimeAgentChatData
 from tests.conftest import OTHER_TRANSPORT_KEY, TRANSPORT_CRYPTOGRAPHER, seal
+from tests.infrastructure.providers.elevenlabs_fakes import FakeConvaiSocket
 from utils.transport_secrets import SecretDecryptionError
 
 PLAINTEXT_API_KEY = "sk-provider-plaintext"
@@ -57,9 +61,9 @@ def gemini_sdk():
         yield
 
 
-def _create(config: RealtimeAgentChatData, is_twilio: bool = False):
+def _create(config: RealtimeAgentChatData, is_twilio: bool = False, provisioner=None):
     factory = RealtimeAgentClientFactory(
-        elevenlabs_agent_provisioner=MagicMock(spec=ElevenLabsAgentProvisioner),
+        elevenlabs_agent_provisioner=provisioner or MagicMock(spec=ElevenLabsAgentProvisioner),
         transport_cryptographer=TRANSPORT_CRYPTOGRAPHER,
     )
     return factory.create(
@@ -114,6 +118,53 @@ def test_elevenlabs_gets_its_agent_definition_and_default_llm():
 
     assert client.rt_agent_definition_id == 17
     assert client.llm_model == "gemini-2.5-flash"
+
+
+# Twilio voice calls build their client through the same factory call; is_twilio changes
+# only the audio format, so one browser session covers the model for both.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("transcript_model_name", "expected_model"),
+    [("gpt-4o-transcribe", "gpt-4o-transcribe"), (None, "gpt-4o-mini-transcribe")],
+    ids=["configured", "unset"],
+)
+async def test_openai_session_transcribes_with_the_configurations_transcription_model(
+    transcript_model_name, expected_model
+):
+    client = _create(_make_config(transcript_model_name=transcript_model_name))
+    client.send_server = AsyncMock()
+
+    await client.update_session(config={})
+
+    (session_update,) = [call.args[0] for call in client.send_server.await_args_list]
+    assert session_update["session"]["audio"]["input"]["transcription"] == {"model": expected_model}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stale_agent", [False, True], ids=["fresh", "stale-agent-reprovisioned"])
+async def test_elevenlabs_agent_is_provisioned_with_the_configurations_model(
+    provisioner, fake_api, monkeypatch, stale_agent
+):
+    handshakes: list[str] = []
+
+    async def connect(url, extra_headers):
+        handshakes.append(url)
+        if stale_agent and len(handshakes) == 1:
+            # The agent was deleted on ElevenLabs' side; the client re-provisions it.
+            fake_api.agents.clear()
+            raise websockets.exceptions.InvalidHandshake("HTTP 404")
+        return FakeConvaiSocket()
+
+    monkeypatch.setattr(elevenlabs_client_module.websockets, "connect", connect)
+    config = _make_config(
+        rt_provider="elevenlabs", rt_model_name="eleven_multilingual_v2", language="en", rt_agent_definition_id=17
+    )
+    client = _create(config, provisioner=provisioner)
+
+    await client.connect()
+
+    assert len(handshakes) == (2 if stale_agent else 1)
+    assert fake_api.tts_model_of(client.agent_id) == "eleven_multilingual_v2"
 
 
 def test_gemini_gets_the_configured_model():

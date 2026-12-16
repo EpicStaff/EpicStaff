@@ -16,7 +16,11 @@ from tables.import_export.default_model_choices import resolve_default_model_cho
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
-from tables.import_export.preparation import convert_to_current_version, prepare_import_data
+from tables.import_export.preparation import (
+    convert_to_current_version,
+    leave_out_disabled_entities,
+    prepare_import_data,
+)
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
@@ -99,6 +103,8 @@ class PartialImportService:
         # Nodes are collected from the prepared bundle: preparation may repoint
         # their surface lists, and the default model choices may set their own config.
         export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
+        # Only an import job reports what is left out; this response lists the nodes.
+        export_data, _ = leave_out_disabled_entities(export_data, self.registry)
         nodes_data = self._collect_nodes(export_data)
         if not nodes_data:
             raise ValidationError({"detail": "No nodes found in the import file."})

@@ -150,8 +150,20 @@
         }
 
         .data-retention,
+        .data-retention__timezone,
         .data-retention-status {
             grid-column: field;
+        }
+
+        .data-retention__timezone {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        // below the days columns in edit mode; alone in its row when creating
+        .data-retention + .data-retention__timezone {
+            margin-top: 16px;
         }
 
         .data-retention {

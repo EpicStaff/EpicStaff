@@ -23,6 +23,8 @@ export class CheckboxComponent implements ControlValueAccessor {
     disabled = input<boolean>(false);
     /** The box's accessible name, where no visible label sits next to it (a table's row checkbox); also its tooltip. */
     ariaLabel = input<string | null>(null);
+    /** Ids of the elements that describe the box (a hint, a problem), space-separated; none by default. */
+    ariaDescribedBy = input<string | null>(null);
 
     changed = output<boolean>();
 

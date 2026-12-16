@@ -5,9 +5,13 @@ from tables.services.storage_service.dataclasses import (
     FileInfo,
     FileListItem,
     FolderInfo,
+    ObjectStream,
     TreeNode,
 )
 from utils.logger import logger
+
+# Bytes read from storage per step; bounds the memory of a zip or single-file download.
+READ_CHUNK_SIZE = 1024 * 1024
 
 
 class StorageUnreachable(Exception):  # noqa: N818
@@ -85,8 +89,19 @@ class AbstractStorageBackend(ABC):
         """Return file content as bytes."""
 
     @abstractmethod
-    def download_range(self, path: str, first: int, last: int | None) -> tuple[bytes, str]:
-        """Return bytes first..last (inclusive; None = to the end) and their Content-Range."""
+    def open_object(
+        self, path: str, first: int | None = None, last: int | None = None
+    ) -> ObjectStream:
+        """Open the object at `path`, or bytes first..last of it (inclusive; None = to the end).
+
+        Opens eagerly: the errors below are raised by this call, not while iterating the
+        chunks. The chunks are at most READ_CHUNK_SIZE bytes each, so the object is never
+        held whole in memory.
+
+        Raises:
+            FileNotFoundError: No object exists at `path`.
+            RangeNotSatisfiable: `first` is past the end of the object.
+        """
 
     @abstractmethod
     def unique_key(self, key: str, is_folder: bool = False) -> str:

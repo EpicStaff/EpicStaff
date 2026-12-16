@@ -86,10 +86,11 @@ jobs:
 
           filter cla '^(CLA\.md$|\.github/scripts/check_cla_version\.py$|\.github/scripts/cla_version\.py$|\.github/scripts/test_check_cla_version\.py$|\.github/workflows/pr\.yml$)'
 
-          # The plugin author tooling: the JS SDK, the sample plugins, and the Python
-          # package whose CLI validates the samples. Also the login callback pages
-          # nginx serves on every plugin host: the JS SDK's tests run their script.
-          filter plugins_js '^(plugin-sdk/|plugin-samples/|src/plugin_sdk/|src/nginx/plugin-platform/|\.github/workflows/pr\.yml$)'
+          # The plugin author tooling: the JS SDK, the sample plugins, the Python
+          # library and the `epicstaff-store` command that validates and packs the
+          # samples. Also the login callback pages nginx serves on every plugin
+          # host: the JS SDK's tests run their script.
+          filter plugins_js '^(plugin-sdk/|plugin-samples/|src/plugin_sdk/|src/store_cli/|src/nginx/plugin-platform/|\.github/workflows/pr\.yml$)'
 
           # nginx's templates, the start-up scripts that fill them in and the login
           # callback pages a plugin host serves, checked by rendering them in the
@@ -103,10 +104,11 @@ jobs:
           filter nginx_plugin_labs '^(src/nginx/(templates|docker-entrypoint\.d|plugin-platform|tests)/|src/docker-compose\.yaml$|\.github/scripts/describe_docker_host\.sh$|\.github/workflows/pr\.yml$)'
 
           # The plugin node lab: es_plugins as src/docker-compose.yaml defines it, built
-          # with the SDK and the shared modules it imports, backing up and restoring on the
+          # with the SDK and the shared modules it imports, its probe plugins packed with
+          # the `epicstaff-store` command, backing up and restoring on the
           # lab's plugins_db (its init script and pg_hba.conf), with an env file from
           # scripts/envtool.py and src/env.yaml.
-          filter plugin_node_lab '^(src/es_plugins/|src/plugin_sdk/|src/plugins_db/|src/shared/models/plugin_nodes\.py$|src/shared/envtools\.py$|src/docker-compose\.yaml$|src/env\.yaml$|scripts/envtool\.py$|\.github/scripts/describe_docker_host\.sh$|\.github/workflows/pr\.yml$)'
+          filter plugin_node_lab '^(src/es_plugins/|src/plugin_sdk/|src/store_cli/|src/plugins_db/|src/shared/models/plugin_nodes\.py$|src/shared/envtools\.py$|src/docker-compose\.yaml$|src/env\.yaml$|scripts/envtool\.py$|\.github/scripts/describe_docker_host\.sh$|\.github/workflows/pr\.yml$)'
 
           # Backend suites are gated per service, so a pull request touching one
           # service does not pay for the other three. Four inputs force every
@@ -120,7 +122,7 @@ jobs:
           #   this file        -- same self-testing rule as the filters above
           backend_wide='src/shared/|src/foundation/|Makefile$|\.github/workflows/pr\.yml$'
 
-          # crew, agent, plugin_sdk, es_plugins, plugins_egress, realtime,
+          # crew, agent, plugin_sdk, store_cli, es_plugins, plugins_egress, realtime,
           # webhook, knowledge_new and shared need no database and nothing from
           # the filesystem beyond an interpreter, so one matrix job covers them
           # all and this picks its legs. A new
@@ -132,15 +134,21 @@ jobs:
           # shared's own leg runs the suites under src/shared/ (file tools,
           # storage path containment, SSRF guards); its directory is already in
           # $backend_wide, so any change there runs it.
-          for svc in crew agent plugin_sdk es_plugins plugins_egress realtime webhook knowledge_new shared; do
+          for svc in crew agent plugin_sdk store_cli es_plugins plugins_egress realtime webhook knowledge_new shared; do
             # es_plugins installs src/plugin_sdk (package rules, signatures and
             # the runtime file contract), so a change there runs its suite too,
             # and its policy contract test runs the egress proxy's host helper
             # on the policy it writes. knowledge_new's tests check that its ORM maps
             # exactly the columns django_app grants its database role, and that it
             # can embed with every provider django_app's model catalog offers.
+            # store_cli installs src/plugin_sdk and its tests import that suite's
+            # helpers. Both SDK suites check the plugin docs and the weather sample.
             also=''
-            if [ "$svc" = es_plugins ]; then
+            if [ "$svc" = store_cli ]; then
+              also='src/plugin_sdk/|docs/plugins/|plugin-samples/weather/|'
+            elif [ "$svc" = plugin_sdk ]; then
+              also='docs/plugins/|plugin-samples/weather/|'
+            elif [ "$svc" = es_plugins ]; then
               also='src/plugin_sdk/|src/plugins_egress/plugin_host_acl\.py$|src/plugins_egress/private_ranges\.txt$|'
             elif [ "$svc" = knowledge_new ]; then
               also='src/django_app/tables/service_db_grants\.py$|src/django_app/ai_models/data/catalog\.json$|'
@@ -169,7 +177,7 @@ jobs:
           # The plugin databases: the plugin node's provisioning and the SDK's
           # database helpers with the Weather sample, against plugins_db as
           # src/docker-compose.yaml defines it (image, init script, pg_hba.conf).
-          filter plugins_db "^(src/es_plugins/|src/plugins_db/|src/plugin_sdk/|plugin-samples/weather/database/|plugin-samples/weather/backend/|src/docker-compose\.yaml$|$backend_wide)"
+          filter plugins_db "^(src/es_plugins/|src/plugins_db/|src/plugin_sdk/|src/store_cli/|plugin-samples/weather/database/|plugin-samples/weather/backend/|src/docker-compose\.yaml$|$backend_wide)"
 
           # The manager suite and the contract between its session purge and the
           # Django schema it deletes from: any app's models (a new foreign key to
@@ -275,6 +283,28 @@ jobs:
             echo "ERROR: Jira ticket IDs found. Explain the why in words; keep the ticket in the branch, commit and PR."
             exit 1
           fi
+
+  # Every third-party image in a Dockerfile, compose file or workflow is pinned as
+  # <image>:<version>@sha256:<digest>; the rules and their exceptions are in the script's
+  # docstring. Standard library only, and cheap, so it runs on every pull request.
+  check-image-pins:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.10'
+
+      - name: Test the checker
+        run: python3 .github/scripts/test_check_image_pins.py
+
+      - name: Third-party images pinned by version and digest
+        run: python3 .github/scripts/check_image_pins.py
 
   # The hooks in .pre-commit-config.yaml (check-yaml, ruff, ruff-format, gitleaks)
   # only run on a machine whose developer installed them, so this job runs the
@@ -560,8 +590,8 @@ jobs:
         if: needs.changes.outputs.fe_deps == 'true'
         run: npm audit --audit-level=high
 
-  # crew, agent, plugin_sdk, es_plugins, plugins_egress, realtime, webhook,
-  # knowledge_new and shared: no database, no service containers, a minute or two
+  # crew, agent, plugin_sdk, store_cli, es_plugins, plugins_egress, realtime,
+  # webhook, knowledge_new and shared: no database, no service containers, a minute or two
   # each. One matrix job whose legs are decided at runtime,
   # so a pull request touching only src/agent/ runs one leg and a pull request
   # touching none of them skips the job outright. sandbox was a leg until it
@@ -927,7 +957,7 @@ jobs:
       - name: Check the model catalog
         run: make django-model-catalog-check
 
-  # The tests marked `postgres` of es_plugins and plugin_sdk, which skip in
+  # The tests marked `postgres` of es_plugins, plugin_sdk and store_cli, which skip in
   # backend-tests, against a throwaway plugins_db that src/plugins_db/lab/run.sh
   # starts as src/docker-compose.yaml defines it, with the real init script and
   # pg_hba.conf, then that lab's checks of the server's own roles and grants.
@@ -959,7 +989,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/uv
-          key: uv-${{ runner.os }}-plugins-db-${{ hashFiles('src/es_plugins/uv.lock', 'src/plugin_sdk/uv.lock') }}
+          key: uv-${{ runner.os }}-plugins-db-${{ hashFiles('src/es_plugins/uv.lock', 'src/plugin_sdk/uv.lock', 'src/store_cli/uv.lock') }}
           restore-keys: uv-${{ runner.os }}-plugins-db-
 
       # Same reason as the matrix job: settings read src/.env at import time.
@@ -971,19 +1001,20 @@ jobs:
 
       # --frozen, so a uv.lock that has drifted from pyproject.toml fails here
       # rather than silently resolving to something the Docker build never saw.
-      - name: Install es_plugins and plugin_sdk dependencies
+      - name: Install es_plugins, plugin_sdk and store_cli dependencies
         run: |
           make uv-sync svc=es_plugins
           make uv-sync svc=plugin_sdk
+          make uv-sync svc=store_cli
 
       - name: Plugin database lab
         run: bash src/plugins_db/lab/run.sh
 
   # The plugin author tooling end to end: the JS SDK's tests, the sample
-  # plugin's SPA build, the Python CLI validating the sample by the rules
-  # Django applies on upload, and packing it with its backend's wheels as an
-  # author would. The Python package's own unit tests run as a backend-tests
-  # leg.
+  # plugin's SPA build, the `epicstaff-store` command validating the sample by
+  # the rules Django applies on upload, and packing it with its backend's wheels
+  # as an author would. The unit tests of the library (plugin_sdk) and of the
+  # command (store_cli) run as backend-tests legs.
   plugin-sdk-checks:
     needs: changes
     if: needs.changes.outputs.plugins_js == 'true'
@@ -1040,21 +1071,22 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/uv
-          key: uv-${{ runner.os }}-plugin_sdk-${{ hashFiles('src/plugin_sdk/uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-plugin_sdk-
+          key: uv-${{ runner.os }}-store_cli-${{ hashFiles('src/store_cli/uv.lock') }}
+          restore-keys: uv-${{ runner.os }}-store_cli-
 
       # --frozen, so a uv.lock that has drifted from pyproject.toml fails here.
-      - name: Install plugin_sdk dependencies
-        run: make uv-sync svc=plugin_sdk
+      # store_cli's environment holds the library too (an editable path dependency).
+      - name: Install store_cli dependencies
+        run: make uv-sync svc=store_cli
 
-      # `uv run`, not .venv/bin/epicstaff-plugin: make uv-sync installs only the
+      # `uv run`, not .venv/bin/epicstaff-store: make uv-sync installs only the
       # dependencies (--no-install-project), and the CLI's script appears once
       # uv run has installed the package itself. The working directory stays
       # the repository root.
       - name: Validate the sample plugin
         run: >-
-          uv run --frozen --project src/plugin_sdk
-          epicstaff-plugin validate plugin-samples/weather
+          uv run --frozen --project src/store_cli
+          epicstaff-store validate plugin-samples/weather
           --spa-dir plugin-samples/weather/spa/dist
 
       # epicstaff-plugin is on no index yet: the packed lock pins this build of it.
@@ -1062,11 +1094,11 @@ jobs:
         run: uv build --project src/plugin_sdk --wheel -o "$RUNNER_TEMP/epicstaff-plugin-dist"
 
       # --download-wheels fetches every lock entry as a binary wheel for both
-      # Linux architectures (network; pip comes from the SDK's dev group).
+      # Linux architectures (network; pip comes from store_cli's dev group).
       - name: Pack the sample plugin with its backend's wheels
         run: >-
-          uv run --frozen --project src/plugin_sdk
-          epicstaff-plugin pack plugin-samples/weather
+          uv run --frozen --project src/store_cli
+          epicstaff-store pack plugin-samples/weather
           --spa-dir plugin-samples/weather/spa/dist
           --download-wheels
           --local-wheel "$(ls "$RUNNER_TEMP"/epicstaff-plugin-dist/epicstaff_plugin-*.whl)"
@@ -1074,8 +1106,8 @@ jobs:
 
       - name: Validate the packed sample plugin
         run: >-
-          uv run --frozen --project src/plugin_sdk
-          epicstaff-plugin validate "$RUNNER_TEMP/weather.esplugin"
+          uv run --frozen --project src/store_cli
+          epicstaff-store validate "$RUNNER_TEMP/weather.esplugin"
 
   # nginx's configuration as the epicstaff-nginx container renders it, in the
   # image pinned in src/docker-compose.yaml: `nginx -t` on every combination of
@@ -1189,6 +1221,7 @@ jobs:
       - check-cla
       - check-external-urls
       - check-ticket-references
+      - check-image-pins
       - pre-commit
       - secret-scan
       - check-env-conventions

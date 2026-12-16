@@ -10,6 +10,7 @@ from enum import StrEnum
 import litellm
 
 from app.exceptions import FallbackLLMFailedError, SecretDecryptionError
+from shared.litellm_environment_references import EnvironmentReferenceError
 
 
 class LlmFailureKind(StrEnum):
@@ -24,6 +25,9 @@ class LlmFailureKind(StrEnum):
     REQUEST_FAILED = "request_failed"
     # A sealed secret of the LLM config didn't open, so no call was made.
     SECRET_UNREADABLE = "secret_unreadable"
+    # A setting of the LLM config is a litellm environment reference (`os.environ/`,
+    # `oidc/`), so no call was made.
+    ENVIRONMENT_REFERENCE = "environment_reference"
     # Not an LLM error at all (a bug, a parse failure, a timeout of our own).
     UNKNOWN = "unknown"
 
@@ -58,12 +62,20 @@ def _is_llm_error(error: BaseException) -> bool:
     )
 
 
+def failure_cause(error: BaseException) -> BaseException:
+    """Return the error that ended the call: a fallback LLM's failure is its cause."""
+    if isinstance(error, FallbackLLMFailedError) and error.__cause__ is not None:
+        return error.__cause__
+    return error
+
+
 def classify_llm_failure(error: BaseException) -> LlmFailureKind:
     """Return the kind of failure `error` is; a fallback LLM's failure is read from its cause."""
     if isinstance(error, SecretDecryptionError):
         return LlmFailureKind.SECRET_UNREADABLE
-    if isinstance(error, FallbackLLMFailedError) and error.__cause__ is not None:
-        error = error.__cause__
+    error = failure_cause(error)
+    if isinstance(error, EnvironmentReferenceError):
+        return LlmFailureKind.ENVIRONMENT_REFERENCE
     if not _is_llm_error(error):
         return LlmFailureKind.UNKNOWN
     for classes, kind in _RESOLVED_RULES:

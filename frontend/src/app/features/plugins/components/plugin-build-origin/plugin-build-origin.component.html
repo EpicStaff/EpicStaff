@@ -1,0 +1,31 @@
+@if (badge(); as shownBadge) {
+    <div class="build-origin">
+        <app-plugin-badge
+            [label]="shownBadge.label"
+            [tone]="shownBadge.tone"
+        />
+        @if (isDeveloperBuild()) {
+            <p class="build-origin__note text-body-small">
+                The market checked and reviewed the package the developer uploaded; it did not build it from source.
+            </p>
+            @if (declaredSource(); as source) {
+                <p class="build-origin__declared text-body-small">
+                    Declared source:
+                    @if (declaredRepositoryUrl(); as repositoryUrl) {
+                        <a
+                            class="build-origin__link"
+                            [href]="repositoryUrl"
+                            [attr.target]="linkTarget"
+                            [attr.rel]="linkRel"
+                            >{{ source.repository }}</a
+                        >
+                    } @else {
+                        {{ source.repository }}
+                    }
+                    · commit <code class="build-origin__commit">{{ source.commit }}</code> — declared by the developer,
+                    not verified.
+                </p>
+            }
+        }
+    </div>
+}

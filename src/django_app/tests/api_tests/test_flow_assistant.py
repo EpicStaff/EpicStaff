@@ -522,8 +522,11 @@ async def test_stream_reply_resolves_real_secret_for_real_litellm_client(
         # Rows saved before the API validated these fields can still hold them.
         ({"extra_headers": {"X-Retry": 3}}, "extra_headers"),
         ({"parameters": {"temperature": 5}}, "temperature"),
+        # litellm would send the server's environment variable in its place; the stored
+        # `base_url` is named as the `api_base` argument the call sends.
+        ({"connection": {"base_url": "os.environ/DATABASE_PASSWORD"}}, "api_base"),
     ],
-    ids=["malformed-extra-headers", "setting-the-model-does-not-accept"],
+    ids=["malformed-extra-headers", "setting-the-model-does-not-accept", "environment-reference"],
 )
 async def test_stream_reply_refuses_an_invalid_stored_llm_config(
     graph, gpt4_model, user_a, org_a, default_role, db, stored_fields, invalid_field

@@ -6,7 +6,8 @@ stored; the run is then refused rather than sent something other than what the u
 A model the organization's model policy does not allow refuses the run too. Otherwise
 only settings block: a deprecated model or a connection problem shows "needs review" and
 still runs. A model that thinks by default is sent `thinking` for a stored
-`reasoning_effort` "none" (see `DefaultThinkingSpec`).
+`reasoning_effort` "none" (see `DefaultThinkingSpec`). A stored `cache_control` true is
+sent as `{"type": "ephemeral"}` (automatic prompt caching); false is not sent.
 """
 
 from typing import Any
@@ -23,6 +24,8 @@ from ai_models.models import EmbeddingConfig, LLMConfig
 from ai_models.repository import CatalogRepository
 from ai_models.services.config_validation import ConfigValidationService, parameters_to_send
 from ai_models.services.model_access import ModelAccessService
+
+_PROMPT_CACHING_PARAMETER = "cache_control"
 
 
 def embedding_config_parameters(config: EmbeddingConfig) -> dict[str, Any]:
@@ -55,7 +58,8 @@ def llm_config_parameters(config: LLMConfig) -> dict[str, Any]:
     if provider is None:
         return {}
     parameters = _run_parameters(ModelKind.LLM, "LLM", provider.name, config)
-    return _with_thinking_turned_off(provider.name, config.model.name, parameters)
+    parameters = _with_thinking_turned_off(provider.name, config.model.name, parameters)
+    return _with_prompt_caching(parameters)
 
 
 def _refuse_if_not_allowed(
@@ -96,3 +100,16 @@ def _with_thinking_turned_off(provider: str, model_name: str, parameters: dict) 
         **{name: value for name, value in parameters.items() if name != REASONING_EFFORT_PARAMETER},
         THINKING_PARAMETER: {"type": thinking.thinking_type_to_turn_off},
     }
+
+
+def _with_prompt_caching(parameters: dict) -> dict:
+    if _PROMPT_CACHING_PARAMETER not in parameters:
+        return parameters
+    others = {
+        name: value for name, value in parameters.items() if name != _PROMPT_CACHING_PARAMETER
+    }
+    if parameters[_PROMPT_CACHING_PARAMETER]:
+        # Anthropic's automatic caching with its default 5-minute lifetime; a new dict per
+        # payload, so a caller that edits one cannot change another.
+        return {**others, _PROMPT_CACHING_PARAMETER: {"type": "ephemeral"}}
+    return others

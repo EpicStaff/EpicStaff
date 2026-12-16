@@ -8,8 +8,9 @@ gated as FLOWS), and AUDIT_FILTER_PRESET (a personal saved search over audit dat
 an entry with the same search as the importer's own preset or any shared preset in
 their org is reused, otherwise a private preset is created for the importer with copy
 numbering; no role holds CREATE on AUDIT or USER_AUDIT, and its own import endpoint is
-gated on the read right of the preset's audit domain). Tags map to their parent resource; models and provider realtime
-configs map to LLM_CONFIGS.
+gated on the read right of the preset's audit domain). Tags map to their parent resource; models and provider voice
+configs map to LLM_CONFIGS. The voice config types are listed here although their strategies are
+registered by the `realtime` app: a type missing from this map would import unchecked.
 """
 
 from rbac.access.effective import EffectivePermissions
@@ -31,16 +32,12 @@ ENTITY_RESOURCE_MAP: dict[EntityType, ResourceType] = {
     EntityType.LABEL: ResourceType.FLOWS,
     EntityType.LLM_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.EMBEDDING_CONFIG: ResourceType.LLM_CONFIGS,
-    EntityType.REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
-    EntityType.REALTIME_TRANSCRIPTION_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.OPENAI_REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.ELEVENLABS_REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.GEMINI_REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.SYSTEM_ONE_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.LLM_MODEL: ResourceType.LLM_CONFIGS,
     EntityType.EMBEDDING_MODEL: ResourceType.LLM_CONFIGS,
-    EntityType.REALTIME_MODEL: ResourceType.LLM_CONFIGS,
-    EntityType.REALTIME_TRANSCRIPTION_MODEL: ResourceType.LLM_CONFIGS,
     EntityType.LLM_CONFIG_TAG: ResourceType.LLM_CONFIGS,
     EntityType.LLM_MODEL_TAG: ResourceType.LLM_CONFIGS,
     EntityType.EMBEDDING_MODEL_TAG: ResourceType.LLM_CONFIGS,
@@ -79,16 +76,12 @@ EXPORT_EXEMPT_TYPES: frozenset[EntityType] = frozenset(
         EntityType.LABEL,
         EntityType.LLM_CONFIG,
         EntityType.EMBEDDING_CONFIG,
-        EntityType.REALTIME_CONFIG,
-        EntityType.REALTIME_TRANSCRIPTION_CONFIG,
         EntityType.OPENAI_REALTIME_CONFIG,
         EntityType.ELEVENLABS_REALTIME_CONFIG,
         EntityType.GEMINI_REALTIME_CONFIG,
         EntityType.SYSTEM_ONE_CONFIG,
         EntityType.LLM_MODEL,
         EntityType.EMBEDDING_MODEL,
-        EntityType.REALTIME_MODEL,
-        EntityType.REALTIME_TRANSCRIPTION_MODEL,
         EntityType.LLM_CONFIG_TAG,
         EntityType.LLM_MODEL_TAG,
         EntityType.EMBEDDING_MODEL_TAG,

@@ -317,6 +317,12 @@ favorites, and flow-assistant conversations. Their avatar file is deleted.
 Any refresh token they hold is blacklisted, so existing sessions cannot be
 renewed.
 
+The flow sessions the account started are kept, and the copy of its email is
+removed from them and from the dashboard's session statistics, also when
+every account is wiped by `reset_user`. Statistics rows for past days may
+still show the account's numeric id, and exports downloaded earlier are not
+changed.
+
 - `400 cannot_delete_self` — a superadmin cannot delete their own account.
 - `400 last_superadmin` — cannot delete the last active superadmin.
 - `400 invalid_verification_phrase` — real delete only: `verification_phrase`

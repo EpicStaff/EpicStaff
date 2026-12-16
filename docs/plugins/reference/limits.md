@@ -3,7 +3,8 @@
 A plugin backend asks for its resource limits in the manifest. The deployment caps what any
 plugin may ask for, and a SuperAdmin can lower the limits of one plugin further. This page lists
 the limits, how the one that applies is worked out, and which of them this version of EpicStaff
-actually enforces.
+actually enforces. The limits EpicStaff sets on reading a plugin market are at the end ([Market
+sources](#market-sources)).
 
 ## The limits
 
@@ -152,3 +153,23 @@ All plugin backends of a deployment share one node container. The operator caps 
 with `ES_PLUGINS_CPUS` and `ES_PLUGINS_MEMORY`. Keep `ES_PLUGINS_MEMORY` above the sum of the
 plugins' memory caps: otherwise the kernel, not the node, picks which process to kill, and plugin
 processes are marked as its first choice.
+
+## Market sources
+
+What EpicStaff spends on a [market source](../operator/add-a-market-source.md). These are fixed,
+the same for every source, except the sync interval.
+
+| Limit | Value | Over it |
+|---|---|---|
+| Sync interval | `PLUGINS_MARKET_SYNC_INTERVAL_MINUTES`: 60 minutes by default, 5 to 1440. The schedule is checked every 5 minutes | With plugins on, EpicStaff refuses to start with a value outside 5–1440 |
+| Checking the signed JSON files, in a separate process: CPU time | 30 seconds | The process is stopped; `market_over_limit` |
+| The same check: memory | 1 GiB | The process is stopped; `market_over_limit` |
+| The same check: time in all | 60 seconds | The process is stopped; `market_over_limit` |
+| A sync that does not finish | 15 minutes | Recorded as failing with `market_sync_error`; the next scheduled sync runs |
+| Images downloaded by one sync | 120 seconds, 500 files and 128 MiB, each image 20 seconds | The rest is downloaded by the next sync |
+| Images stored for one source | 256 MiB | Images over it are not downloaded |
+
+The check runs on every sync and when a source is added; a sync over a limit keeps the source's
+last good listing, and adding a source over one saves nothing. Each file's size cap and the time
+limits for downloading the files and packages are in [the market
+protocol](market-protocol.md#layout) ([Fetching](market-protocol.md#fetching)).

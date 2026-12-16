@@ -41,6 +41,7 @@ import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest, ResourceCode }
 import { map, switchMap, take } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../../../../../services/config';
 import { ToastService } from '../../../../../../../../services/notifications';
 import { CreateCustomToolDialogComponent } from '../../../../../../../../user-settings-page/tools/custom-tool-editor/create-custom-tool-dialog/create-custom-tool-dialog.component';
 import {
@@ -127,6 +128,8 @@ export class SurfaceCardComponent {
     private readonly confirm: ConfirmationDialogService = inject(ConfirmationDialogService);
     private readonly permissionService = inject(PermissionsService);
     private readonly authorshipDetailsDialog = inject(AuthorshipDetailsDialogService);
+    /** Without voice the Realtime place is not offered; a stored one stays in the places this card sends. */
+    protected readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
 
     surface = input<Surface | null>(null);
     readOnly = input<boolean>(false);
@@ -369,7 +372,7 @@ export class SurfaceCardComponent {
             next = current.includes(place) ? current : [...current, place];
         } else {
             next = current.filter((p) => p !== place);
-            if (next.length === 0) return; // keep at least one place; use Detach to remove entirely
+            if (!this.hasVisiblePlace(next)) return; // keep at least one place; use Detach to remove entirely
         }
         this.applyPlaces(next);
     }
@@ -379,7 +382,15 @@ export class SurfaceCardComponent {
         this.placesChange.emit(next);
     }
 
-    // The X on a card detaches the surface from THIS place only; if it was the last place,
+    /**
+     * Whether the places keep the surface in a category on screen. Without voice the Realtime category is hidden, so a
+     * stored Realtime place alone would leave the surface nowhere the user can see or edit it.
+     */
+    private hasVisiblePlace(places: AgentSurfacePlace[]): boolean {
+        return places.some((place) => this.isRealtimeEnabled || place !== 'realtime');
+    }
+
+    // The X on a card detaches the surface from THIS place only; if it was the last place on screen,
     // the surface is removed from the agent entirely.
     onDetachPlace(event: MouseEvent): void {
         event.stopPropagation();
@@ -388,7 +399,7 @@ export class SurfaceCardComponent {
         const cat = this.currentPlace();
         const thisPlace = cat ? categoryToPlace(cat) : null;
         const next = thisPlace ? this.localPlaces().filter((p) => p !== thisPlace) : [];
-        if (next.length === 0) {
+        if (!this.hasVisiblePlace(next)) {
             this.detach.emit();
         } else {
             this.applyPlaces(next);

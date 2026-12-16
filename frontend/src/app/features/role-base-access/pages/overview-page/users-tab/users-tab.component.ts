@@ -362,28 +362,42 @@ export class UsersTabComponent {
     /** Delegated admin: confirm + DELETE every membership in orgs where I hold `users:delete`. */
     onRemoveFromMyOrgs(row: TableRow): void {
         const userId = row['id'] as number;
-        const memberships = this.membershipsIManage(userId, ActionCode.Delete);
-        if (memberships.length === 0) return;
-
         const label = (row['name'] as string) || (row['email'] as string) || 'this user';
-        const orgNames = memberships.map((m) => m.organization.name).join(', ');
-        this.confirmation
-            .confirm({
-                title: 'Remove from your organizations?',
-                message: `<strong>${escapeHtml(label)}</strong> will lose access to: ${escapeHtml(orgNames)}.`,
-                confirmText: 'Remove',
-                cancelText: 'Cancel',
-                type: 'danger',
-            })
+        this.membershipsService
+            .listAll({ search: row['email'] as string })
             .pipe(
-                filter((result) => result === true),
-                switchMap(() => {
+                catchError((err: HttpErrorResponse) => {
+                    this.toast.error(rbacErrorMessage(err, 'Failed to remove user.'));
+                    return EMPTY;
+                }),
+                map((rows) =>
+                    rows.filter(
+                        (m) =>
+                            m.user.id === userId &&
+                            this.permissionsService.canInOrg(m.org.id, ResourceCode.Memberships, ActionCode.Delete)
+                    )
+                ),
+                filter((memberships) => memberships.length > 0),
+                switchMap((memberships) => {
+                    const orgNames = memberships.map((m) => m.org.name).join(', ');
+                    return this.confirmation
+                        .confirm({
+                            title: 'Remove from your organizations?',
+                            message: `<strong>${escapeHtml(label)}</strong> will lose access to: ${escapeHtml(orgNames)}.`,
+                            confirmText: 'Remove',
+                            cancelText: 'Cancel',
+                            type: 'danger',
+                        })
+                        .pipe(
+                            filter((result) => result === true),
+                            map(() => memberships)
+                        );
+                }),
+                switchMap((memberships) => {
                     const ops = memberships.map((m) =>
                         this.membershipsService.remove(m.id).pipe(
-                            map(() => ({ ok: true as const, org: m.organization.name })),
-                            catchError((err: HttpErrorResponse) =>
-                                of({ ok: false as const, org: m.organization.name, err })
-                            )
+                            map(() => ({ ok: true as const, org: m.org.name })),
+                            catchError((err: HttpErrorResponse) => of({ ok: false as const, org: m.org.name, err }))
                         )
                     );
                     return concat(...ops).pipe(toArray());
@@ -455,7 +469,7 @@ export class UsersTabComponent {
         if (orgIds.length) params.orgIds = orgIds;
         const search = searchTerm.trim();
         if (search) params.search = search;
-        return this.adminUserService.getUsers(params).pipe(map((page) => adminUsersToAggregated(page.results)));
+        return this.adminUserService.getAllUsers(params).pipe(map(adminUsersToAggregated));
     }
 
     private loadFromMemberships(orgIds: number[], searchTerm: string): Observable<AggregatedUser[]> {
@@ -463,7 +477,7 @@ export class UsersTabComponent {
         if (orgIds.length) params.org_ids = orgIds;
         const search = searchTerm.trim();
         if (search) params.search = search;
-        return this.membershipsService.list(params).pipe(map((page) => aggregateMembershipsByUser(page.results)));
+        return this.membershipsService.listAll(params).pipe(map(aggregateMembershipsByUser));
     }
 
     private extractRoleFilterItems(users: AggregatedUser[]): SelectItem[] {

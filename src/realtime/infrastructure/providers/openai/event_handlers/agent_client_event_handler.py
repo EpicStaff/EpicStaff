@@ -70,16 +70,19 @@ class ClientEventHandler:
     async def handle_session_update(self, data: dict):
         """Forward the client-safe subset of a browser `session.update`.
 
-        Instructions and tools are server-owned: they are built from the agent's
-        configuration, and the browser library sends `instructions: ''` on every
-        connect, which would otherwise erase the agent's role, goal and backstory.
+        Instructions, tools, the voice and the input transcription model are server-owned:
+        they are built from the agent's and the voice configuration's settings. The
+        browser library sends `instructions: ''` and `voice: "verse"` on every connect,
+        which would otherwise erase the agent's role, goal and backstory and replace its
+        configured voice, and the browser asks for its own transcription model, which
+        would otherwise replace the configured one.
         """
         incoming = data.get("session") or {}
 
         safe_config: dict[str, Any] = {}
 
         if "voice" in incoming:
-            safe_config["voice"] = incoming["voice"]
+            logger.debug("Dropping client-supplied voice from session.update")
         if "instructions" in incoming:
             logger.debug("Dropping client-supplied instructions from session.update")
         if "tool_choice" in incoming:
@@ -98,7 +101,7 @@ class ClientEventHandler:
         if "output_audio_format" in incoming:
             safe_config["output_audio_format"] = incoming["output_audio_format"]
         if "input_audio_transcription" in incoming:
-            safe_config["input_audio_transcription"] = incoming["input_audio_transcription"]
+            logger.debug("Dropping client-supplied input_audio_transcription from session.update")
 
         await self.client.update_session(config=safe_config)
 

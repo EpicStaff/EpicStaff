@@ -30,6 +30,21 @@ FilterNode = dict[str, Any]
 # AST leaf field produced for a free-text term (bare word or `text:` prefix).
 FREE_TEXT_FIELD = "__text__"
 
+# Bounds recursion over the tree, so deeply nested input is a 400, not a RecursionError.
+# A leaf alone is depth 1.
+MAX_FILTER_DEPTH = 32
+# Keeps an oversized `query` from ever reaching the parser.
+MAX_QUERY_LENGTH = 20_000
+# A long value inside a leading-wildcard pattern is what costs OpenSearch; `equals` is a
+# cheap term query, so it is not capped.
+MAX_PATTERN_VALUE_LENGTH = 512
+# 1000 fits the UI's multi-selects and stays under OpenSearch's default limit of 1024
+# clauses in one bool query.
+MAX_LIST_VALUES = 1000
+MAX_FILTER_LEAVES = 1000
+
+_PATTERN_OPS = frozenset({"contains", "not_contains", "starts_with", "ends_with"})
+
 
 class FieldSpec(NamedTuple):
     allowed_ops: frozenset[str]
@@ -62,68 +77,96 @@ def _resolve_field_spec(catalog: FieldCatalog, field: str, *, path: str) -> Fiel
     return specs
 
 
-def validate_filter_node(
-    catalog: FieldCatalog,
-    node: FilterNode,
-    *,
-    _path: str = "filters",
-) -> None:
+def validate_filter_node(catalog: FieldCatalog, node: FilterNode) -> None:
     """
-    Recursive structural + field/op whitelist check. Raises
+    Structural + field/op whitelist + size check. Raises
     FilterValidationError on the first problem found, with a path-qualified
     message.
     """
+    leaf_count = _validate_subtree(catalog, node, path="filters", depth=1)
+    if leaf_count > MAX_FILTER_LEAVES:
+        raise FilterValidationError(
+            f"filters: {leaf_count} conditions exceed the limit of {MAX_FILTER_LEAVES}"
+        )
+
+
+def _validate_subtree(catalog: FieldCatalog, node: FilterNode, *, path: str, depth: int) -> int:
+    """Validate `node` and everything under it; return how many leaves it holds."""
+    # Checked before descending, so even a thousands-deep tree stops here.
+    if depth > MAX_FILTER_DEPTH:
+        raise FilterValidationError(
+            f"{path}: filter is nested deeper than {MAX_FILTER_DEPTH} levels"
+        )
     if not isinstance(node, dict):
-        raise FilterValidationError(f"{_path}: expected an object, got {type(node).__name__}")
+        raise FilterValidationError(f"{path}: expected an object, got {type(node).__name__}")
 
     op = node.get("op")
 
     if op in ("and", "or"):
         children = node.get("children")
         if not isinstance(children, list) or not children:
-            raise FilterValidationError(f"{_path}: '{op}' requires a non-empty 'children' list")
-        for i, child in enumerate(children):
-            validate_filter_node(catalog, child, _path=f"{_path}.children[{i}]")
-        return
+            raise FilterValidationError(f"{path}: '{op}' requires a non-empty 'children' list")
+        return sum(
+            _validate_subtree(catalog, child, path=f"{path}.children[{i}]", depth=depth + 1)
+            for i, child in enumerate(children)
+        )
 
     if op == "not":
         child = node.get("child")
         if child is None:
-            raise FilterValidationError(f"{_path}: 'not' requires a 'child'")
-        validate_filter_node(catalog, child, _path=f"{_path}.child")
-        return
+            raise FilterValidationError(f"{path}: 'not' requires a 'child'")
+        return _validate_subtree(catalog, child, path=f"{path}.child", depth=depth + 1)
 
+    _validate_leaf(catalog, node, path=path)
+    return 1
+
+
+def _validate_leaf(catalog: FieldCatalog, node: FilterNode, *, path: str) -> None:
     field = node.get("field")
     leaf_op = node.get("op")
     if not isinstance(field, str) or not field:
-        raise FilterValidationError(f"{_path}: leaf node missing a 'field' string")
+        raise FilterValidationError(f"{path}: leaf node missing a 'field' string")
     if not isinstance(leaf_op, str) or not leaf_op:
-        raise FilterValidationError(f"{_path}: leaf node missing an 'op' string")
+        raise FilterValidationError(f"{path}: leaf node missing an 'op' string")
 
-    spec = _resolve_field_spec(catalog, field, path=_path)
+    spec = _resolve_field_spec(catalog, field, path=path)
     if leaf_op not in spec.allowed_ops:
         raise FilterValidationError(
-            f"{_path}: op {leaf_op!r} is not valid for field {field!r} "
+            f"{path}: op {leaf_op!r} is not valid for field {field!r} "
             f"(allowed: {sorted(spec.allowed_ops)})"
         )
-    if leaf_op in ("in", "not_in") and not isinstance(node.get("value"), list):
-        raise FilterValidationError(f"{_path}: op {leaf_op!r} requires a list 'value'")
+    raw_value = node.get("value")
+    if leaf_op in ("in", "not_in"):
+        if not isinstance(raw_value, list):
+            raise FilterValidationError(f"{path}: op {leaf_op!r} requires a list 'value'")
+        if len(raw_value) > MAX_LIST_VALUES:
+            raise FilterValidationError(
+                f"{path}: op {leaf_op!r} takes at most {MAX_LIST_VALUES} values, "
+                f"got {len(raw_value)}"
+            )
+    if (
+        leaf_op in _PATTERN_OPS
+        and isinstance(raw_value, str)
+        and len(raw_value) > MAX_PATTERN_VALUE_LENGTH
+    ):
+        raise FilterValidationError(
+            f"{path}: op {leaf_op!r} takes a value of at most "
+            f"{MAX_PATTERN_VALUE_LENGTH} characters, got {len(raw_value)}"
+        )
     if spec.allowed_values is not None:
-        raw_value = node.get("value")
         candidates = raw_value if isinstance(raw_value, list) else [raw_value]
         invalid = [v for v in candidates if v not in spec.allowed_values]
         if invalid:
             raise FilterValidationError(
-                f"{_path}: value(s) {invalid!r} not allowed for field {field!r} "
+                f"{path}: value(s) {invalid!r} not allowed for field {field!r} "
                 f"(allowed: {sorted(spec.allowed_values)})"
             )
     if spec.numeric:
-        raw_value = node.get("value")
         candidates = raw_value if isinstance(raw_value, list) else [raw_value]
         invalid = [v for v in candidates if not _is_number(v)]
         if invalid:
             raise FilterValidationError(
-                f"{_path}: value(s) {invalid!r} for field {field!r} must be numbers"
+                f"{path}: value(s) {invalid!r} for field {field!r} must be numbers"
             )
 
 

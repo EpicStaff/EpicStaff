@@ -1,11 +1,8 @@
 from collections import defaultdict
-from pathlib import Path
 
 from django.core.management.base import BaseCommand
 from django.db import models, transaction
-from tables.management.commands.helpers import load_json_from_file
 from tables.management.commands.upload_tools import upload_tools
-from tables.models import DefaultRealtimeAgentConfig, RealtimeModel, RealtimeTranscriptionModel
 
 from ai_models.domain.specs import ModelKind, ProviderSpec
 from ai_models.models import (
@@ -27,29 +24,16 @@ class Command(BaseCommand):
         upload_tags()
         upload_providers()
         upload_llm_models()
-        upload_realtime_agent_models()
-        upload_realtime_transcription_models()
         upload_embedding_models()
         upload_tools()
-        upload_default_realtime_agent_config()
 
 
-REALTIME_MODELS_JSON = "realtime_models.json"
-TRANSCRIPTION_MODELS_JSON = "transcription_models.json"
-
-MODEL_JSON_FILES = [
-    REALTIME_MODELS_JSON,
-    TRANSCRIPTION_MODELS_JSON,
-]
 PREDEFINED_TAGS = {
     "llm_model": ["recommended"],
     "embedding_model": ["recommended"],
 }
 # LLM and embedding models come from the model catalog; only the kinds below have rows.
 CATALOG_KINDS = (ModelKind.LLM, ModelKind.EMBEDDING)
-
-# The seed files stay with the tables app: django_app/tables/provider_models.
-PROVIDER_MODELS_DIR = Path(__file__).resolve().parents[3] / "tables" / "provider_models"
 
 
 def upload_tags():
@@ -68,17 +52,8 @@ def upload_tags():
     EmbeddingModelTag.objects.filter(predefined=True).exclude(name__in=embed_tag_names).delete()
 
 
-def get_all_providers_from_files():
-    all_providers = set()
-    for path in MODEL_JSON_FILES:
-        js_path = PROVIDER_MODELS_DIR / path
-        data = load_json_from_file(js_path)
-        all_providers.update(data.keys())
-    return all_providers
-
-
 def upload_providers():
-    """Create a row for each catalog provider a user can pick and each realtime seed provider.
+    """Create a row for each catalog provider a user can pick.
 
     A catalog provider that already has a row under its name or any of its aliases keeps
     that row: a second row for the same provider is never created.
@@ -87,9 +62,6 @@ def upload_providers():
     for kind in CATALOG_KINDS:
         for provider in repository.providers(kind):
             _provider_row(provider)
-
-    for name in get_all_providers_from_files():
-        Provider.objects.get_or_create(name=name)
 
 
 def upload_llm_models():
@@ -211,50 +183,3 @@ def _canonical_entries(
         if canonical not in kept:
             kept.append(canonical)
     return kept
-
-
-def upload_realtime_agent_models():
-    path = PROVIDER_MODELS_DIR / REALTIME_MODELS_JSON
-    models_by_provider = load_json_from_file(path)
-
-    active_ids = []
-
-    for provider_name, model_names in models_by_provider.items():
-        provider, _ = Provider.objects.get_or_create(name=provider_name)
-        for model_name in model_names:
-            realtime_model, _ = RealtimeModel.objects.get_or_create(
-                name=model_name, provider=provider, org__isnull=True
-            )
-            active_ids.append(realtime_model.pk)
-
-    if not active_ids:
-        return
-    RealtimeModel.objects.filter(is_custom=False, org__isnull=True).exclude(
-        pk__in=active_ids
-    ).delete()
-
-
-def upload_realtime_transcription_models():
-    path = PROVIDER_MODELS_DIR / TRANSCRIPTION_MODELS_JSON
-    models_by_provider = load_json_from_file(path)
-
-    active_ids = []
-
-    for provider_name, model_names in models_by_provider.items():
-        provider, _ = Provider.objects.get_or_create(name=provider_name)
-        for model_name in model_names:
-            transcription_model, _ = RealtimeTranscriptionModel.objects.get_or_create(
-                name=model_name, provider=provider, org__isnull=True
-            )
-            active_ids.append(transcription_model.pk)
-
-    if not active_ids:
-        return
-    RealtimeTranscriptionModel.objects.filter(is_custom=False, org__isnull=True).exclude(
-        pk__in=active_ids
-    ).delete()
-
-
-def upload_default_realtime_agent_config():
-    DefaultRealtimeAgentConfig.objects.all().delete()
-    DefaultRealtimeAgentConfig.objects.create(id=1)

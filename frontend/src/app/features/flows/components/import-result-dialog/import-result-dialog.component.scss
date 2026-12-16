@@ -191,6 +191,16 @@
         .summary-block {
             display: flex;
             flex-direction: row;
+            flex-wrap: wrap;
+            row-gap: 0.5rem;
+
+            // Follows the heading in reading order but shows on its own line under the heading and the totals.
+            .skipped-note {
+                order: 1;
+                flex-basis: 100%;
+                margin: 0;
+                color: var(--color-ks-transparent-text-60);
+            }
 
             .summary-title {
                 margin: 0;

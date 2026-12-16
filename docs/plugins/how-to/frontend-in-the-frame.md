@@ -131,7 +131,7 @@ every rule.
    highlight does not follow its links; it stays on the entry that was clicked.
 6. Remove the menu your page drew itself, if it had one.
 
-`epicstaff-plugin validate` and `pack` check the menu and its icons, and `pack` takes only the icon files the menu
+`epicstaff-store validate` and `pack` check the menu and its icons, and `pack` takes only the icon files the menu
 names. A menu change ships like any other change: with a new version ([Local development](local-development.md#ship-a-change)).
 
 ## Keep data on your backend

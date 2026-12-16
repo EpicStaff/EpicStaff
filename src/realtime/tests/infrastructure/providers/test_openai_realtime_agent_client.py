@@ -8,8 +8,10 @@ turn. The Twilio bridge has nobody driving that follow-up, so `call_tool()` requ
 it there; the browser's vendored client already does, so it must not be duplicated.
 """
 
+import json
+
 import pytest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from infrastructure.providers.openai.event_handlers.agent_server_event_handler import (
     HIDDEN_ITEM_ID_PREFIX,
@@ -83,14 +85,42 @@ async def test_tool_failure_reaches_openai_without_the_exception_text(client, ca
     assert "search_tool" in log
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("voice", "expected"), [("", "alloy"), (None, "alloy"), ("verse", "verse")], ids=["blank", "omitted", "explicit"]
+    ("voice", "expected_voice_entry"),
+    [
+        ("", {}),
+        ("marin", {"voice": "marin"}),
+        ("Puck", {}),
+        ("fable", {}),
+    ],
+    ids=[
+        "blank-means-openai-default",
+        "catalog-voice",
+        "gemini-voice-gets-openai-default",
+        "retired-openai-voice-gets-openai-default",
+    ],
 )
-def test_a_blank_voice_falls_back_to_alloy(voice, expected):
-    """allow_blank serializers can send "", which errors or garbles audio at OpenAI."""
-    kwargs = {} if voice is None else {"voice": voice}
+async def test_connect_sends_the_configured_voice_and_none_when_blank(voice, expected_voice_entry):
+    """An empty voice means the provider's default voice: OpenAI picks it when the key is absent.
 
-    assert OpenaiRealtimeAgentClient(api_key="test_key", connection_key="conn_1", **kwargs).voice == expected
+    A stored voice outside the OpenAI catalog (a definition switched from Gemini, or an
+    OpenAI voice since retired) would be refused by OpenAI, so it gets the default too.
+    """
+    provider_socket = AsyncMock()
+    client = OpenaiRealtimeAgentClient(api_key="test_key", connection_key="conn_1", voice=voice)
+
+    with patch(
+        "infrastructure.providers.openai.openai_realtime_agent_client.websockets.connect",
+        AsyncMock(return_value=provider_socket),
+    ):
+        await client.connect()
+
+    (frame,) = [call.args[0] for call in provider_socket.send.await_args_list]
+    event = json.loads(frame)
+    assert event["type"] == "session.update"
+    output = event["session"]["audio"]["output"]
+    assert {key: output[key] for key in output if key == "voice"} == expected_voice_entry
 
 
 @pytest.mark.asyncio

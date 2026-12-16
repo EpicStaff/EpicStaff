@@ -1,0 +1,60 @@
+{
+  "protocol": 1,
+  "market": "Fixture market",
+  "generated_at": "2026-11-20T10:00:00Z",
+  "expires_at": "2027-11-20T10:00:00Z",
+  "sequence": 4,
+  "revocations_sequence": 1,
+  "plugins": [
+    {
+      "id": "weather",
+      "name": "Weather",
+      "summary": "Forecasts for your workspace.",
+      "publisher": {
+        "name": "Acme"
+      },
+      "repository": "https://git.example.com/acme/weather",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "channel": "stable",
+          "released_at": "2026-11-20T10:00:00Z",
+          "package": {
+            "path": "packages/weather/1.0.0.esplugin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1024
+          },
+          "source": {
+            "repository": "https://git.example.com/acme/weather",
+            "commit": "0123456789abcdef0123456789abcdef01234567"
+          },
+          "build": {
+            "by": "market",
+            "declared_source": {
+              "repository": "https://git.example.com/acme/weather",
+              "commit": "0123456789abcdef0123456789abcdef01234567"
+            }
+          },
+          "platform": {
+            "frame_protocol": 1,
+            "gateway_context": 1,
+            "hook_api": 1
+          },
+          "access": [],
+          "user_permissions": [
+            {
+              "action": "read",
+              "description": "Open Weather.",
+              "defaults": {
+                "org_admin": true,
+                "member": true,
+                "viewer": true
+              }
+            }
+          ],
+          "outbound_hosts": []
+        }
+      ]
+    }
+  ]
+}

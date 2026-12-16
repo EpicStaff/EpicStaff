@@ -14,7 +14,7 @@ from src.shared.models import CombinedSurfacePythonToolData
 from tables.models.graph_models import Graph, TaskNode
 from tables.models.python_models import PythonCode, PythonCodeTool, PythonCodeToolConfig
 from tables.services.converter_service import ConverterService
-from tables.services.realtime_surface_service import RealtimeSurfaceService
+from realtime.services.realtime_surface_service import RealtimeSurfaceService
 from tables.services.task_node_payload_service import TaskNodePayloadService
 
 

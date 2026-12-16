@@ -43,6 +43,12 @@
             </div>
         }
         @if (review(); as reviewed) {
+            @if (isBeta()) {
+                <p class="dialog__beta text-body">
+                    This is a beta version: a pre-release the market offers for testing, which may change before its
+                    stable release.
+                </p>
+            }
             <app-plugin-review-panel
                 [review]="reviewed"
                 [busy]="busy()"

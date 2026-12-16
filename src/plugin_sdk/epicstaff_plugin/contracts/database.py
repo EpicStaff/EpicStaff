@@ -8,7 +8,7 @@ replaces each with that role's name as a quoted SQL identifier:
 - `app_role` is the role the backend logs in as (`DATABASE_URL`).
 - `job_role` is the role `epicstaff_plugin.database.job_transaction` switches to.
 
-The plugin node gives each its own role. `epicstaff-plugin dev --apply-migrations` applies the
+The plugin node gives each its own role. `epicstaff-store dev --apply-migrations` applies the
 same files to an author's local database, where the login role plays owner and app.
 
 Each applied file is recorded in the ledger table `_epicstaff.migrations`, in the database the

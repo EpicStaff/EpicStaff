@@ -21,6 +21,7 @@ from app.emitters.base import Emitter
 from app.emitters.redis_tool_events import RedisStreamToolEventEmitter
 from app.exceptions import RunCancelled
 from app.llm.client import LLMChunk, LLMClient, ToolCallFragment
+from app.llm.failure_kinds import LlmFailureKind
 from app.logging_utils import redact_value
 from app.loop.agent_loop import DefaultAgentLoop
 from app.loop.context import AgentContext
@@ -489,6 +490,50 @@ async def test_undecryptable_llm_secret_fails_the_run_without_the_value(
     logged = "\n".join(messages)
     for value in filter(None, sealed_values):
         assert value not in logged
+
+
+@pytest.mark.parametrize(
+    ("llm_config", "expected_setting", "expected_prefix"),
+    [
+        (
+            LLMConfigData(model="fake-model", api_key=seal("os.environ/REDIS_PASSWORD")),
+            "api_key",
+            "os.environ/",
+        ),
+        (
+            LLMConfigData(
+                model="fake-model",
+                api_key=seal("sk-live-key"),
+                connection={"azure_ad_token": "oidc/env/INTERNAL_TOKEN"},
+            ),
+            "azure_ad_token",
+            "oidc/",
+        ),
+    ],
+    ids=["environ-api-key", "oidc-connection-value"],
+)
+async def test_an_environment_reference_in_the_llm_config_fails_the_run_without_a_call(
+    llm_config, expected_setting, expected_prefix
+):
+    # litellm would send an environment variable of the agent service in its place.
+    context = AgentContext(
+        agent=AgentSpec(id=1, name="a", instructions="i", llm=LLMData(provider="openai", config=llm_config)),
+        attachments=[],
+        correlation_id="c",
+        is_cancelled=never_cancelled,
+    )
+    fake_llm = FakeLLMClient([text_chunks("never sent")])
+
+    result = await DefaultAgentLoop(fake_llm, agent_cryptographer()).run(
+        context, StubToolRegistry({}), RecordingEmitter(), MaxIterAndNoToolCalls(max_iter=5)
+    )
+
+    assert result.stop_reason == "llm_error"
+    assert result.failure.kind is LlmFailureKind.ENVIRONMENT_REFERENCE
+    assert result.failure.setting_name == expected_setting
+    assert result.failure.environment_reference_prefix == expected_prefix
+    assert shown_failure(result)[0] == "llm_setting_not_accepted"
+    assert fake_llm.received_configs == []
 
 
 @pytest.mark.parametrize(
@@ -1815,6 +1860,25 @@ async def test_fallback_failure_states_the_fallback_models_own_error():
     assert _called_models(llm) == [_PRIMARY_MODEL, _FALLBACK_MODEL]
     error_line = log_line_starting_with(logs, "loop llm_error")
     assert "FallbackLLMFailedError" in error_line
+
+
+async def test_an_environment_reference_in_the_fallback_config_fails_the_run_without_calling_it():
+    fallback = LLMData(
+        provider="anthropic",
+        config=LLMConfigData(
+            model="claude-sonnet-4-5", custom_name="Key B", api_key=seal("os.environ/REDIS_PASSWORD")
+        ),
+    )
+    llm = FakeLLMClient([_provider_error(litellm.RateLimitError), text_chunks("never reached")])
+
+    result = await _run(llm, _context_with_fallback(fallback=fallback), RecordingEmitter())
+
+    assert result.stop_reason == "llm_error"
+    assert result.failure.kind is LlmFailureKind.ENVIRONMENT_REFERENCE
+    assert result.failure.setting_name == "api_key"
+    assert result.failure.environment_reference_prefix == "os.environ/"
+    assert shown_failure(result)[0] == "llm_setting_not_accepted"
+    assert _called_models(llm) == [_PRIMARY_MODEL]
 
 
 async def test_cancelled_run_does_not_call_the_fallback():

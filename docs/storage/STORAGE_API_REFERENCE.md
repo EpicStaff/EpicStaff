@@ -20,14 +20,17 @@ Access is gated by the caller's **FILES** permission in the active org:
 
 | Permission | Endpoints |
 |---|---|
-| `READ` | list, tree, search, info, download, usage, graph-files, upload-limits, add-to-graph, remove-from-graph |
-| `EXPORT` | download-zip |
-| `CREATE` | upload (replacing an existing file also needs `UPDATE`), mkdir |
+| `READ` | list, tree, search, info, preview, files, usage, graph-files, upload-limits, add-to-graph, remove-from-graph, recycle-bin, recycle-bin/{id}/contents |
+| `EXPORT` | download, download-zip |
+| `CREATE` | upload (replacing an existing file also needs `UPDATE`), mkdir, recycle-bin/restore |
 | `UPDATE` | rename, move, copy |
 | `DELETE` | delete |
 
 Linking files to a flow edits the flow, so `add-to-graph` and `remove-from-graph` also need
 **FLOWS** `UPDATE`, and `graph-files` also needs **FLOWS** `READ`.
+
+`recycle-bin/purge` deletes for good, so only a superadmin may call it, and only from a
+signed-in session: every API key gets `403`.
 
 A caller lacking the required permission gets `403`. Built-in role grants:
 Org Admin = C R U D E; Member = C R U E; Viewer = R.
@@ -292,6 +295,7 @@ Downloads a single file as a binary stream. Requires `files:export`; to view a f
 **Response:** `200 OK`
 - Content-Type: `application/octet-stream`
 - Header: `Content-Disposition: attachment; filename="<name>"`
+- Header: `Content-Length` (the body is streamed, never held whole by the server)
 - Body: Binary file stream
 
 **Error:** `400 Bad Request`
@@ -318,6 +322,7 @@ Returns a single file's content for in-app viewing. Requires `files:read`. Same 
 **Response:** `200 OK` (whole file) or `206 Partial Content` (with `Range`)
 - Content-Type: `application/octet-stream`
 - Header: `Content-Disposition: inline; filename="<name>"`
+- Header: `Content-Length` (the body is streamed)
 - Header: `Content-Range` (206 only)
 - Body: Binary file stream
 
@@ -815,7 +820,7 @@ Lists all files written to storage during a session's execution. This endpoint l
 
 ### Blocked Executable Extensions
 
-Uploading or renaming to any of these extensions is rejected.
+Uploading or renaming to any of these extensions is rejected. Trailing dots and spaces are ignored, so `tool.exe.` is rejected like `tool.exe`: Windows drops them when it saves the file.
 
 | Platform | Extensions |
 |----------|------------|
@@ -838,7 +843,7 @@ These archive formats are rejected on upload.
 
 These formats are accepted and automatically extracted into a subfolder named after the archive stem.
 
-`.zip`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`
+`.zip`, `.tar`, `.tgz`, `.taz`, `.tar.gz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.xz`, `.txz`
 
 ---
 

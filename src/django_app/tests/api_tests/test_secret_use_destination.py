@@ -18,8 +18,8 @@ import pytest
 from rbac.models.enums import Permission, ResourceType
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.mcp_models import McpTool
-from tables.models.realtime_models import OpenAIRealtimeConfig
-from tables.models.webhook_models import RealtimeChannel, TwilioChannel
+from realtime.models import OpenAIRealtimeConfig
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import SecretUseDeniedError, secret_service
 from tables.services.secrets.secret_use_checks import check_llm_config_write
 from tables.services.secrets.secret_use_service import SecretActor

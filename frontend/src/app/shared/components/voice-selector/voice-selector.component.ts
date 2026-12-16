@@ -6,6 +6,9 @@ import { RealtimeVoice } from '@shared/services';
 
 import { TooltipComponent } from '../tooltip/tooltip.component';
 
+/** The entry that selects "", the provider's default voice. */
+const DEFAULT_VOICE_LABEL = 'Default';
+
 @Component({
     selector: 'app-voice-selector',
     imports: [MatTooltip, FormsModule, ReactiveFormsModule, ClickOutsideDirective, TooltipComponent],
@@ -20,11 +23,13 @@ export class VoiceSelectorComponent {
     label = input<string>('');
     required = input<boolean>(false);
     tooltipText = input<string>('');
-    selectedVoice = model<string>('alloy');
+    selectedVoice = model<string>('');
 
     @Output() voiceChange = new EventEmitter<string>();
 
     isOpen = false;
+
+    protected readonly defaultVoiceLabel = DEFAULT_VOICE_LABEL;
 
     toggleDropdown(): void {
         if (!this.disabled()) {
@@ -38,7 +43,9 @@ export class VoiceSelectorComponent {
         this.isOpen = false;
     }
 
+    /** "" stands for the provider's default voice; an id the list does not hold shows as unselected. */
     getSelectedVoiceName(): string {
+        if (!this.selectedVoice()) return DEFAULT_VOICE_LABEL;
         const selected = this.voices().find((voice) => voice.id === this.selectedVoice());
         return selected ? selected.name : 'Select a voice';
     }

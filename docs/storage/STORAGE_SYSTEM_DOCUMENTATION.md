@@ -31,7 +31,7 @@ EpicStaff Storage is an org-scoped file management system backed by S3-compatibl
 
 Storage also integrates with the agent system (`AgentDefinition`) via Surfaces: a `Surface`/`InlineSurface`/`AgentInlineSurface` can grant an agent per-file access (`can_list` / `can_view` / `can_edit` / `can_delete`) to specific `StorageFile` records, independent of the Python-node SDK path. See [agent-definitions.md](../agents/agent-definitions.md).
 
-All file operations are namespaced per organization. Permissions are enforced at every layer — REST API, StorageManager, the flow execution SDK, and the Surface storage-access grants used by agents.
+All file operations are namespaced per organization. The REST API layer (`StorageAPIView`) checks storage permissions: the caller's FILES permission in the active organization. `StorageManager` checks no permissions. Flow code that uses the storage SDK is limited to the paths in `STORAGE_ALLOWED_PATHS`, and Surface storage grants decide which files an agent is given (see [Architecture](#2-architecture)).
 
 ---
 
@@ -221,8 +221,8 @@ Authorization (superadmin) is enforced at the API layer; the `StorageManager` pe
 | DB folder records | Stored with trailing `/` (e.g., `reports/`) |
 | DB file records | Stored without trailing `/` (e.g., `reports/data.csv`) |
 | SDK paths | Auto-prefixed with `STORAGE_ORG_PREFIX` env var |
-| SDK traversal protection | `posixpath.normpath` applied; `../` sequences resolved and rejected |
-| Local backend | Resolved paths validated to stay within storage root |
+| SDK traversal protection | `sanitize_storage_path` rejects a null byte, turns `\` into `/`, removes a leading `/`, then normalizes with `posixpath.normpath` and rejects a result that is `..` or starts with `../` |
+| Django storage service | The same `sanitize_storage_path` check on request paths (serializers), upload names, archive member names and every caller-supplied path `S3StorageBackend` turns into a key (`_full_path`) |
 
 ---
 
@@ -234,7 +234,7 @@ Authorization (superadmin) is enforced at the API layer; the `StorageManager` pe
 | Executable blocking | Upload and rename reject known executable extensions via `FileValidator` |
 | Archive scanning | ZIP/TAR contents inspected for executable entries without extraction |
 | Password-protected archives | Rejected at upload time before extraction begins |
-| Path traversal protection | Local backend resolves and validates paths; SDK normalizes and checks via `posixpath.normpath` |
+| Path traversal protection | `sanitize_storage_path` (`shared/epicstaff_storage/path_safety.py`), used by the Django storage service and the SDK, rejects a null byte and turns `\` into `/`. Request paths and SDK paths may start with `/`, which is removed first (root-relative). It then applies `posixpath.normpath` and rejects any result that is `..` or starts with `../`. File names, archive member names and S3 keys must not start with `/` and are rejected if they do. |
 | Authorization | Enforced at the REST API layer: `IsAuthenticated` + `HasOrgPermission(FILES)` + active-org membership (`StorageAPIView`) |
 | SDK allowlist | Flow execution constrains file access to paths listed in `STORAGE_ALLOWED_PATHS` env var |
 
@@ -259,6 +259,7 @@ Authorization (superadmin) is enforced at the API layer; the `StorageManager` pe
 | `tables/views/storage_upload_stream_view.py` | Raw ASGI handler of `POST /api/storage/upload/stream` |
 | `tables/validators/file_upload_validator.py` | `FileValidator` (upload security) |
 | `shared/epicstaff_storage/storage.py` | Storage SDK for flow execution |
+| `shared/epicstaff_storage/path_safety.py` | `sanitize_storage_path` (path traversal check shared by Django and the SDK) |
 | `tables/views/views.py` | `SessionViewSet.output_files` endpoint |
 
 ---
@@ -269,7 +270,7 @@ Storage infrastructure is defined in `src/docker-compose.yaml`.
 
 | Service | Image | Purpose |
 |---------|-------|---------|
-| `storage` | `rustfs/rustfs:1.0.4` (pinned by digest) | S3-compatible object storage (RustFS), volume `rustfs_data` |
+| `storage` | `rustfs/rustfs:1.0.4` (pinned by digest) | S3-compatible object storage (RustFS), volume `storage_data` |
 | `storage-init` | `curlimages/curl:8.23.0` (pinned by digest) | One-shot container that creates the bucket on startup (SigV4-signed `curl`) |
 
 `django_app` and `knowledge_new` depend on `storage` being healthy before starting.

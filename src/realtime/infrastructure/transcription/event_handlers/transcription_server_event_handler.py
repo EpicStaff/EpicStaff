@@ -6,6 +6,7 @@ from domain.services.chat_buffer import ChatSummarizedBuffer
 from loguru import logger
 
 from infrastructure.persistence.database import save_realtime_session_item_to_db
+from infrastructure.providers.openai.event_names import to_browser_event
 
 
 class TranscriptionServerEventHandler:
@@ -51,7 +52,7 @@ class TranscriptionServerEventHandler:
         )
 
     async def default_handler(self, data: dict[str, Any]) -> None:
-        await self.client.send_client(data)
+        await self.client.send_client(to_browser_event(data))
 
     async def unknown_event_handler(self, data: dict[str, Any]) -> None:
         """Default handler for unknown events."""
