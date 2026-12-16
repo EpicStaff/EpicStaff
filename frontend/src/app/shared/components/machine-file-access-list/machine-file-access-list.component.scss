@@ -7,14 +7,6 @@
     min-width: 0;
 }
 
-.machine-files__locked {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-    margin: 0;
-    color: var(--color-text-secondary);
-}
-
 .picker__toggle {
     display: flex;
     align-items: center;
@@ -258,6 +250,18 @@ $remove-col: 28px;
     }
 }
 
+// Sits after the name, inside the resource column: the grid keeps its columns with or without it.
+.file-row__detail {
+    flex-shrink: 0;
+    margin-left: auto;
+    padding-right: 0.5rem;
+    color: var(--color-text-secondary);
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+    white-space: nowrap;
+}
+
 .file-row__chevron {
     display: inline-flex;
     align-items: center;
@@ -350,6 +354,15 @@ $remove-col: 28px;
 
     &:is(:hover, :focus-visible) {
         color: var(--color-text-primary);
+    }
+}
+
+// The cell shows the reason: hovering the disabled button reaches it.
+.file-row__perm--frozen {
+    cursor: not-allowed;
+
+    > .perm-cell:disabled {
+        pointer-events: none;
     }
 }
 

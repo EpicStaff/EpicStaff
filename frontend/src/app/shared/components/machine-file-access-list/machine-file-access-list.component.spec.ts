@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
-import { ActionCode, CatalogResponse } from '@shared/models';
+import { ActionCode, CatalogResponse, FileAccessAction } from '@shared/models';
 import { Observable, of, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
@@ -71,7 +72,12 @@ interface Rendered {
 
 function render(
     rows: MachineFileAccessRow[],
-    inputs: Partial<{ availableActions: string[]; readonly: boolean; lockedReason: string; refusal: string }> = {}
+    inputs: Partial<{
+        states: 'allow-deny' | 'allow-only';
+        frozenCellReason: (row: MachineFileAccessRow, action: FileAccessAction) => string | null;
+        readonly: boolean;
+        refusal: string;
+    }> = {}
 ): Rendered {
     const fixture = TestBed.createComponent(MachineFileAccessListComponent);
     fixture.componentRef.setInput('rows', rows);
@@ -200,26 +206,6 @@ describe('MachineFileAccessListComponent', () => {
         expect(emitted.map((rows) => rows[0].can_edit)).toEqual(['deny', 'unset']);
     });
 
-    it('shows only the View column on a machine that may only view files', () => {
-        const { host } = render([row(12, { can_view: 'allow' })], { availableActions: ['view'] });
-
-        const labels = Array.from(host.querySelectorAll('.perm-cell')).map((button) =>
-            button.getAttribute('aria-label')
-        );
-
-        expect(labels).toEqual(['report.csv, View: allow']);
-    });
-
-    it('starts a picked file readable, with only View on a view-only machine', () => {
-        const { fixture, emitted } = render([], { availableActions: ['view'] });
-        const picker = fixture.debugElement.query(By.directive(SelectDropdownComponent))
-            .componentInstance as SelectDropdownComponent;
-
-        picker.selectionChangeDetailed.emit({ fileIds: [12], folderIds: ['hr'] });
-
-        expect(emitted[0]).toEqual([row(12, { can_view: 'allow' }), row(10, { can_view: 'allow' })]);
-    });
-
     describe('a row of a file the reader cannot see', () => {
         it('is shown by its name with a lock, and can be neither changed nor removed', () => {
             const { host } = render([row(12), HIDDEN_ROW]);
@@ -275,16 +261,119 @@ describe('MachineFileAccessListComponent', () => {
         );
     });
 
-    it('is locked, with its reason, while a locked reason is given', () => {
-        const { host, emitted } = render([row(12, { can_view: 'allow' })], {
-            lockedReason: 'You can only view this flow',
+    describe('in two-state mode', () => {
+        it('toggles a cell between allow and unset', () => {
+            const { host, emitted } = render([row(12)], { states: 'allow-only' });
+
+            for (let click = 0; click < 3; click++) cell(host, 'report.csv', 'Edit').click();
+
+            expect(emitted.map((rows) => rows[0].can_edit)).toEqual(['allow', 'unset', 'allow']);
         });
 
-        cell(host, 'report.csv', 'View').click();
+        it('never denies, whatever the reader clicks', () => {
+            const { host, emitted } = render([row(12), row(13)], { states: 'allow-only' });
+            const shownStates: string[] = [];
+            const readShownStates = (): void => {
+                for (const button of Array.from(host.querySelectorAll('button[aria-label]'))) {
+                    const state = /: (allow|deny|unset)\b/.exec(button.getAttribute('aria-label') ?? '');
+                    if (state) shownStates.push(state[1]);
+                }
+            };
 
-        expect(host.textContent).toContain('You can only view this flow');
-        expect(host.querySelector('app-select-dropdown')).toBeNull();
-        expect(cell(host, 'report.csv', 'View').disabled).toBe(true);
-        expect(emitted).toEqual([]);
+            const acts = [
+                () => click(host, '[aria-label^="Edit for all files"]'),
+                () => click(host, '[aria-label^="Edit for all files"]'),
+                () => click(host, '[aria-label^="Delete for all files"]'),
+                () => click(host, '[aria-label^="Delete for all files"]'),
+                // The reader may not allow Edit on notes.txt.
+                () => cell(host, 'notes.txt', 'Edit').click(),
+                () => clickText(host, 'Select all'),
+                () => clickText(host, 'Clear'),
+            ];
+            for (const act of acts) {
+                act();
+                readShownStates();
+            }
+
+            const sentStates = emitted
+                .flat()
+                .flatMap((item) => [item.can_list, item.can_view, item.can_edit, item.can_delete]);
+            expect(sentStates).toContain('allow');
+            expect(sentStates).not.toContain('deny');
+            expect(shownStates).toContain('allow');
+            expect(shownStates).not.toContain('deny');
+        });
+    });
+
+    describe('a frozen cell', () => {
+        const FROZEN_REASON = 'Changing View needs your View on report.csv';
+        const frozenCellReason = (item: MachineFileAccessRow, action: FileAccessAction): string | null =>
+            item.storage_file === 12 && action === 'view' ? FROZEN_REASON : null;
+
+        it('is disabled and gives its reason on hover', () => {
+            const { fixture, host } = render([row(12)], { frozenCellReason, states: 'allow-only' });
+            const frozen = cell(host, 'report.csv', 'View');
+
+            // A disabled button gets no mouse events: the reason must sit on an element around it.
+            const hoverTexts = fixture.debugElement
+                .queryAll(By.directive(MatTooltip))
+                .filter((element) => element.nativeElement !== frozen && element.nativeElement.contains(frozen))
+                .map((element) => element.injector.get(MatTooltip).message);
+
+            expect(frozen.disabled).toBe(true);
+            expect(hoverTexts).toContain(FROZEN_REASON);
+            expect(cell(host, 'report.csv', 'Edit').disabled).toBe(false);
+        });
+
+        it.each([
+            {
+                case: 'it is clicked',
+                frozenState: 'allow' as const,
+                otherBefore: 'unset' as const,
+                otherAfter: 'unset' as const,
+                act: (host: HTMLElement) => cell(host, 'report.csv', 'View').click(),
+            },
+            {
+                case: 'its column is toggled',
+                frozenState: 'unset' as const,
+                otherBefore: 'unset' as const,
+                otherAfter: 'allow' as const,
+                act: (host: HTMLElement) => click(host, '[aria-label^="View for all files"]'),
+            },
+            {
+                case: '"Select all" is clicked',
+                frozenState: 'unset' as const,
+                otherBefore: 'unset' as const,
+                otherAfter: 'allow' as const,
+                act: (host: HTMLElement) => clickText(host, 'Select all'),
+            },
+            {
+                case: '"Clear" is clicked',
+                frozenState: 'allow' as const,
+                otherBefore: 'allow' as const,
+                otherAfter: 'unset' as const,
+                act: (host: HTMLElement) => clickText(host, 'Clear'),
+            },
+        ])('keeps its state when $case', ({ frozenState, otherBefore, otherAfter, act }) => {
+            const rows = [row(12, { can_view: frozenState }), row(13, { can_view: otherBefore })];
+            const { host, emitted } = render(rows, { frozenCellReason, states: 'allow-only' });
+
+            act(host);
+
+            const latest = emitted.at(-1) ?? rows;
+            expect(latest.map((item) => item.can_view)).toEqual([frozenState, otherAfter]);
+        });
+
+        it('keeps its row from being removed', () => {
+            const { host, emitted } = render([row(12, { can_view: 'allow' }), row(13)], {
+                frozenCellReason,
+                states: 'allow-only',
+            });
+            expect(host.querySelector('[aria-label="Remove notes.txt"]')).not.toBeNull();
+
+            host.querySelector<HTMLButtonElement>('[aria-label="Remove report.csv"]')?.click();
+
+            expect(emitted.every((rows) => rows.some((item) => item.storage_file === 12))).toBe(true);
+        });
     });
 });

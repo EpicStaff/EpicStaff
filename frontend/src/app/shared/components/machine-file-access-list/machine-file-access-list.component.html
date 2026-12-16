@@ -1,16 +1,6 @@
-@if (lockedReason(); as reason) {
-    <p class="machine-files__locked text-body-small">
-        <app-svg-icon
-            icon="lock"
-            size="12px"
-        />
-        {{ reason }}
-    </p>
-}
-
 <app-error-banner [message]="refusal()" />
 
-@if (!locked()) {
+@if (!readonly()) {
     <app-select-dropdown
         #picker
         mode="tree"
@@ -70,7 +60,7 @@
 
 <div
     class="file-table"
-    [class.file-table--readonly]="locked()"
+    [class.file-table--readonly]="readonly()"
     [style.--perm-count]="columns().length"
 >
     <div class="file-table__head">
@@ -87,7 +77,7 @@
                     [class.file-table__col-perm--allow]="columnState(column) === 'allow'"
                     [class.file-table__col-perm--deny]="columnState(column) === 'deny'"
                     [attr.aria-label]="columnLabel(column)"
-                    [disabled]="locked()"
+                    [disabled]="readonly()"
                     (click)="toggleColumn(column)"
                 >
                     <app-svg-icon
@@ -97,7 +87,7 @@
                 </button>
             </span>
         }
-        @if (!locked()) {
+        @if (!readonly()) {
             <span class="file-table__col-remove">
                 <button
                     type="button"
@@ -151,6 +141,16 @@
                         [matTooltip]="row.path"
                         >{{ row.name }}</span
                     >
+                    @if (row.entry; as entry) {
+                        @if (rowDetail(); as detail) {
+                            <span class="file-row__detail">
+                                <ng-container
+                                    [ngTemplateOutlet]="detail"
+                                    [ngTemplateOutletContext]="{ $implicit: entry.row }"
+                                />
+                            </span>
+                        }
+                    }
                 </span>
             } @else {
                 <span class="file-row__resource">
@@ -167,11 +167,25 @@
                         [matTooltip]="row.entry.path || row.entry.name"
                         >{{ row.entry.name }}</span
                     >
+                    @if (rowDetail(); as detail) {
+                        <span class="file-row__detail">
+                            <ng-container
+                                [ngTemplateOutlet]="detail"
+                                [ngTemplateOutletContext]="{ $implicit: row.entry.row }"
+                            />
+                        </span>
+                    }
                 </span>
             }
 
             @for (column of columns(); track column.action) {
-                <span class="file-row__perm">
+                @let cellFrozenReason = row.entry ? frozenReason(row.entry, column) : null;
+                <!-- A frozen cell's reason sits on the cell: its disabled button gets no mouse events. -->
+                <span
+                    class="file-row__perm"
+                    [class.file-row__perm--frozen]="!!cellFrozenReason"
+                    [matTooltip]="cellFrozenReason"
+                >
                     @if (row.entry; as entry) {
                         <button
                             type="button"
@@ -181,7 +195,7 @@
                             [class.perm-cell--greyed]="isGreyed(entry, column)"
                             [attr.aria-label]="cellLabel(entry, column)"
                             [matTooltip]="cellLabel(entry, column)"
-                            [disabled]="locked() || entry.hidden"
+                            [disabled]="readonly() || entry.hidden || !!cellFrozenReason"
                             (click)="toggleCell(entry, column)"
                         >
                             @if (entry.row[column.field] === 'allow') {
@@ -200,10 +214,10 @@
                 </span>
             }
 
-            @if (!locked()) {
+            @if (!readonly()) {
                 <span class="file-row__remove">
                     @if (row.entry; as entry) {
-                        @if (!entry.hidden) {
+                        @if (isRemovable(entry)) {
                             <button
                                 type="button"
                                 class="file-row__remove-btn"
