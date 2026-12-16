@@ -31,7 +31,11 @@ _KIND_BY_MODE = {
     "chat": ModelKind.LLM,
     "embedding": ModelKind.EMBEDDING,
     "audio_transcription": ModelKind.TRANSCRIPTION,
+    "evaluation": ModelKind.DECISION,
+    "decisions": ModelKind.DECISION,
 }
+# A chat model LiteLLM also serves decisions with (gpt-6-luna) keeps mode "chat".
+_DECISIONS_ENDPOINT = "/v1/decisions"
 
 # LiteLLM files some models under names that are not providers you can call: each is
 # a variant of the provider its models are called through. Every `vertex_ai-<family>`
@@ -62,6 +66,14 @@ def _ask[T](question: str, answer: Callable[[], T]) -> T:
         return answer()
     except Exception as error:
         raise CatalogSourceError(f"LiteLLM failed to {question}: {error!r}") from error
+
+
+def _is_of_kind(entry: Mapping, kind: ModelKind) -> bool:
+    if _KIND_BY_MODE.get(entry.get("mode")) == kind:
+        return True
+    return kind == ModelKind.DECISION and _DECISIONS_ENDPOINT in (
+        entry.get("supported_endpoints") or ()
+    )
 
 
 class LiteLLMAdapter:
@@ -96,7 +108,7 @@ class LiteLLMAdapter:
         keys_by_lookup_name: dict[tuple[str, str], str] = {}
         entries = {}
         for key, entry in sorted(litellm.model_cost.items()):
-            if _KIND_BY_MODE.get(entry.get("mode")) != kind:
+            if not _is_of_kind(entry, kind):
                 continue
             provider = _provider(entry["litellm_provider"])
             lookup_name = (provider, litellm_lookup_name(provider, key))

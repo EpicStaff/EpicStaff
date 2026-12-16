@@ -15,11 +15,16 @@ THINKING_PARAMETER = "thinking"
 
 
 class ModelKind(StrEnum):
-    """What a model is used for. LiteLLM calls `LLM` mode "chat"; only the adapter knows."""
+    """What a model is used for. LiteLLM calls `LLM` mode "chat"; only the adapter knows.
+
+    A `DECISION` model answers typed questions about a state instead of chatting (System
+    One). A chat model that also does is in the catalog under both kinds.
+    """
 
     LLM = "llm"
     EMBEDDING = "embedding"
     TRANSCRIPTION = "transcription"
+    DECISION = "decision"
 
 
 @dataclass(frozen=True, slots=True)

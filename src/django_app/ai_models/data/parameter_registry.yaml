@@ -311,6 +311,7 @@ hidden:
   - modalities  # output types (text, audio) of one call
   - prediction  # expected output text of one edit request
   - speculation  # Fireworks: draft text or tokens for speculative decoding
+  - suffix  # Codestral: text after the gap in one fill-in-the-middle completion
   - web_search_options  # web search for one request
   - instruction_override  # Gradient AI: system instruction for one request
   - kb_filters  # Gradient AI: knowledge base filters for one request
