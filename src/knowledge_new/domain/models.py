@@ -186,6 +186,10 @@ class Document(Entity):
         self.status = DocumentStatusEnum.FAILED
         self.failure = failure
         self.error_message = None
+        # Stamp on failure too: `processed_at` is "when the last indexing run touched this
+        # document", regardless of outcome. Migration 0324 backfilled historical `failed_at`
+        # into `processed_at`; stamping here keeps fresh failures consistent with that.
+        self.processed_at = utcnow()
 
 
 class GraphDocument(Entity):
