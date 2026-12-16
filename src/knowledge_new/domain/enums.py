@@ -77,7 +77,6 @@ class IndexStatusEnum(StrEnum):
     NEW = "new"
     PROCESSING = "processing"
     COMPLETED = "completed"
-    WARNING = "warning"  # deprecated
     FAILED = "failed"
     CANCELLED = "cancelled"
     PARTIAL = "partial"

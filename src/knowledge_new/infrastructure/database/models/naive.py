@@ -59,9 +59,7 @@ class NaiveRagDocumentConfig(BaseModel):
     additional_params = Column(JSON, default=dict)
     status = Column(String(20), default="new")
     created_at = Column(DateTime, default=utcnow)
-    completed_at = Column(
-        "processed_at", DateTime, nullable=True
-    )  # need to change this name in django models
+    processed_at = Column(DateTime, nullable=True)
 
     naive_rag_id = Column(Integer, ForeignKey("tables_naiverag.naive_rag_id"), nullable=False)
     document_id = Column(Integer, ForeignKey("tables_documentmetadata.document_id"), nullable=False)

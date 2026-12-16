@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from common.utils import utcnow
 from domain.enums import (
     DocumentStatusEnum,
     IndexStatusEnum,
@@ -111,6 +112,7 @@ class Rag(Entity):
 
     def mark_as_completed(self):
         self.status = IndexStatusEnum.COMPLETED
+        self.indexed_at = utcnow()
 
     def mark_as_failed(self, failure: IndexingFailure):
         self.status = IndexStatusEnum.FAILED
@@ -123,6 +125,7 @@ class Rag(Entity):
 
     def mark_as_partial(self):
         self.status = IndexStatusEnum.PARTIAL
+        self.indexed_at = utcnow()
 
     def mark_as_cancelled(self):
         self.status = IndexStatusEnum.CANCELLED
@@ -159,6 +162,8 @@ class Document(Entity):
     indexed_chunks: list[IndexedChunk] = Field(default_factory=list)
     failure: IndexingFailure | None = None
     error_message: str | None = None
+    processed_at: datetime | None = None
+    failed_at: datetime | None = None
 
     @computed_field
     def extension(self) -> str:
@@ -178,11 +183,16 @@ class Document(Entity):
         self.indexed_chunks = chunks
         self.last_indexing_config = self.config.model_copy(deep=True)
         self.indexed_content_hash = self.content_hash
+        self.processed_at = utcnow()
+        # Current-state marker, not history: a successful re-index clears the last
+        # failure stamp so (status=COMPLETED, failed_at=...) can never coexist.
+        self.failed_at = None
 
     def mark_as_failed(self, failure: IndexingFailure):
         self.status = DocumentStatusEnum.FAILED
         self.failure = failure
         self.error_message = None
+        self.failed_at = utcnow()
 
 
 class GraphDocument(Entity):
