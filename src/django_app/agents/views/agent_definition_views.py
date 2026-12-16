@@ -69,7 +69,9 @@ class AgentDefinitionViewSet(
         "llm_config__model__llm_provider",
         "fallback_llm_config__model__llm_provider",
         "realtime_agent",
-    ).prefetch_related("default_surfaces__surface", "owned_surfaces", *authorship_prefetches())
+    ).prefetch_related(
+        "default_surfaces__surface", "owned_surfaces", "labels", *authorship_prefetches()
+    )
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ["llm_config", "fallback_llm_config"]
 

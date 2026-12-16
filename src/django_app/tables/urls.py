@@ -92,6 +92,7 @@ from tables.views.model_view_sets import (
     SecretViewSet,
     StartNodeModelViewSet,
     SubGraphNodeModelViewSet,
+    SurfaceLabelViewSet,
     SystemOneConfigReadWriteViewSet,
     TaskNodeViewSet,
     TelegramTriggerNodeViewSet,
@@ -197,6 +198,7 @@ router.register(r"flow-filter-presets", FlowFilterPresetViewSet)
 router.register(r"tool-filter-presets", ToolFilterPresetViewSet)
 router.register(r"tool-labels", ToolLabelViewSet, basename="tool-label")
 router.register(r"agent-labels", AgentLabelViewSet, basename="agent-label")
+router.register(r"surface-labels", SurfaceLabelViewSet, basename="surface-label")
 router.register(r"secrets", SecretViewSet)
 router.register(r"key-value-tables", KeyValueTableViewSet, basename="key-value-tables")
 router.register(

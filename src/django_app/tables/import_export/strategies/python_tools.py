@@ -11,7 +11,7 @@ from tables.import_export.serializers.python_tools import (
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import (
-    attach_tool_labels,
+    attach_labels,
     compared_values,
     create_filters,
     ensure_unique_identifier,
@@ -20,7 +20,7 @@ from tables.import_export.utils import (
     python_code_venv_ids,
     remap_python_code_venv,
 )
-from tables.models import PythonCode, PythonCodeTool, User
+from tables.models import Label, PythonCode, PythonCodeTool, User
 from tables.serializers.utils.description_sanitizer import sanitize_description
 
 # Scalar fields compared for reuse, next to the rename-aware name match,
@@ -122,7 +122,7 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
         )
 
         if import_labels and labels_data:
-            attach_tool_labels(python_code_tool, id_mapper, labels_data)
+            attach_labels(python_code_tool, id_mapper, labels_data, Label.Scope.TOOL)
 
         return python_code_tool
 

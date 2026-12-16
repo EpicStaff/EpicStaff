@@ -143,7 +143,7 @@ class AgentDefinitionReadSerializer(LastEditFieldsSerializerMixin, serializers.M
             "max_consecutive_failures",
             "schema_max_retries",
             "metadata",
-            "group",
+            "labels",
             "default_surfaces",
             "agent_definition_realtime_config_id",
             "has_realtime_definition",
@@ -181,10 +181,10 @@ class AgentDefinitionWriteSerializer(
         required=False,
         allow_null=True,
     )
-    group = OrgScopedPrimaryKeyRelatedField(
-        queryset=Label.objects.filter(scope=Label.Scope.AGENT),
+    labels = OrgScopedPrimaryKeyRelatedField(
+        many=True,
         required=False,
-        allow_null=True,
+        queryset=Label.objects.filter(scope=Label.Scope.AGENT),
     )
     default_surfaces = AgentDefaultSurfaceWriteSerializer(many=True, required=False)
     instruction_list = InstructionListField(required=False)
@@ -218,7 +218,7 @@ class AgentDefinitionWriteSerializer(
             "max_consecutive_failures",
             "schema_max_retries",
             "metadata",
-            "group",
+            "labels",
             "default_surfaces",
         ]
 

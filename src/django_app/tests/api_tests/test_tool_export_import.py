@@ -324,6 +324,20 @@ def test_import_recreates_the_tool_with_its_labels_when_asked(
 
 @pytest.mark.django_db
 @EACH_KIND
+def test_import_ignores_a_label_id_the_file_does_not_carry(request, client_a, org_a, kind):
+    tool = request.getfixturevalue(kind.fixture)
+    payload = kind.export(client_a, tool).envelope
+    payload[kind.export_key][0]["labels"].append(999999)
+
+    resp = kind.import_json(client_a, payload, import_labels="true")
+
+    assert resp.status_code == 200, resp.data
+    new_tool = kind.model.objects.filter(org=org_a).exclude(id=tool.id).latest("id")
+    assert set(new_tool.labels.values_list("name", flat=True)) == {"Billing"}
+
+
+@pytest.mark.django_db
+@EACH_KIND
 def test_import_ignores_a_stale_created_by_reference(request, client_a, kind):
     """`created_by` is server-managed: a payload naming a user that no longer exists
     must be ignored on import, not validated into a 400 ("Invalid pk")."""

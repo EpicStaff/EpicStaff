@@ -51,6 +51,13 @@ class EntityImportExportStrategy(ABC):
         `node_number=kwargs.get("node_number")` to the write that creates it.
         """
 
+    def skipped_by(self, settings: ImportSettings | None) -> bool:
+        """Whether `settings` leave this type's entries out of the import entirely.
+
+        A skipped entry creates nothing, so the importer needs no permission for it.
+        """
+        return False
+
     def import_entity(
         self,
         data: dict,

@@ -348,7 +348,7 @@ AGENT_DEFINITION_COPY_POST = {
         response_serializer=AgentDefinitionReadSerializer,
         built_in_note=(
             "Requires CREATE on agents, and also CREATE on surfaces when the agent owns "
-            "surfaces. Settings, LLM configs, the group and the realtime settings are "
+            "surfaces. Settings, LLM configs, labels and the realtime settings are "
             "copied. Shared default surfaces are linked to the copy as they are; every "
             "surface the agent owns is cloned for the copy with its tools, storage items "
             "and knowledge, and gets its own numbered name. The realtime wake word is "

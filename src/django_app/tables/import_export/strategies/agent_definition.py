@@ -24,6 +24,7 @@ from tables.import_export.serializers.surface_knowledge import KNOWLEDGE_PREFETC
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.strategies.surface import SurfaceStrategy
 from tables.import_export.utils import (
+    attach_labels,
     compared_values,
     create_filters,
     ensure_unique_identifier,
@@ -31,6 +32,7 @@ from tables.import_export.utils import (
     import_values,
     resolve_import_organization,
 )
+from tables.models.label_models import Label
 
 # Scalar fields compared for reuse, next to the rename-aware name match, the
 # llm configs and the owned/default surfaces. Explicit allowlist (not
@@ -160,6 +162,7 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         owned_surface_ids = set(instance.owned_surfaces.values_list("id", flat=True))
         default_surface_ids = set(instance.default_surface_list.values_list("id", flat=True))
         deps[EntityType.SURFACE] = list(owned_surface_ids | default_surface_ids)
+        deps[EntityType.LABEL] = list(instance.labels.values_list("id", flat=True))
 
         return deps
 
@@ -171,7 +174,9 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         return deps
 
     def export_entity(self, instance: AgentDefinition) -> dict:
-        return self.serializer_class(instance).data
+        data = self.serializer_class(instance).data
+        data["labels"] = list(instance.labels.values_list("id", flat=True))
+        return data
 
     def export_entity_org_scoped(self, instance: AgentDefinition, org_id: int) -> dict:
         """Export the agent with the default config it runs on, for another organization.
@@ -225,6 +230,7 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         default_surfaces = data.pop("default_surfaces", [])
         old_llm_config_id = data.pop("llm_config", None)
         old_fallback_llm_config_id = data.pop("fallback_llm_config", None)
+        labels_data = data.pop("labels", [])
         data.pop("id", None)
         normalize_legacy_agent_entry(data)
 
@@ -251,6 +257,8 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
             old_fallback_llm_config_id,
             id_mapper,
         )
+        if kwargs.get("import_labels", True) and labels_data:
+            attach_labels(agent_definition, id_mapper, labels_data, Label.Scope.AGENT)
         # Owned surfaces are always created fresh for a new agent: a reused row
         # is never re-owned, and each agent's owned surfaces are its own. They are
         # created here rather than by the import service, so their last edit is

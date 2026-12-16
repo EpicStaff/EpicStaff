@@ -14,7 +14,7 @@ from tables.import_export.constants import DEPENDENCY_ORDER, NODE_ENTITY_TYPES, 
 from tables.import_export.default_model_choices import resolve_default_model_choices
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
-from tables.import_export.permissions import ENTITY_RESOURCE_MAP
+from tables.import_export.permissions import created_resource_type
 from tables.import_export.preparation import convert_to_current_version, prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.strategies.graph import GraphStrategy
@@ -223,7 +223,7 @@ class PartialImportService:
                         entity_type,
                         *strategy.nested_entity_types(entity_data),
                     ):
-                        resource = ENTITY_RESOURCE_MAP.get(created_type)
+                        resource = created_resource_type(created_type, entity_data)
                         if resource is not None and not effective_permissions.can(
                             resource, Permission.CREATE
                         ):

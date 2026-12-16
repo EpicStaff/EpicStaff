@@ -92,6 +92,7 @@ TAG_MAP = [
     ("api/permissions", "Organizations & Admin"),
     ("api/tool-labels", "Labels"),
     ("api/agent-labels", "Labels"),
+    ("api/surface-labels", "Labels"),
     ("api/labels", "Labels"),
     ("api/secrets", "Secrets"),
     ("api/storage", "Storage"),
