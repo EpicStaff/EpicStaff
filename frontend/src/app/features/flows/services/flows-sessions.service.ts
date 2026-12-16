@@ -1,7 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { DateRangeFilter, GraphSessionStatus } from '@shared/models';
-import { Observable, Subject, tap } from 'rxjs';
+import { map, Observable, Subject, tap } from 'rxjs';
 
 import { ApiGetRequest } from '../../../core/models/api-request.model';
 import { GraphMessage } from '../../../pages/running-graph/models/graph-session-message.model';
@@ -92,6 +92,19 @@ export class GraphSessionService {
         return this.http.get<GraphSessionLight>(`${this.apiUrl}${sessionId}/`, {
             params: new HttpParams().set('detailed', 'false'),
         });
+    }
+
+    getAdjacentSessionId(session: GraphSessionLight, direction: 'older' | 'newer'): Observable<number | null> {
+        const older = direction === 'older';
+        const params = new HttpParams()
+            .set('graph_id', session.graph_id)
+            .set('detailed', 'false')
+            .set('limit', 2)
+            .set(older ? 'created_at_before' : 'created_at_after', session.created_at)
+            .set('ordering', older ? '-created_at,id' : 'created_at,-id');
+        return this.http
+            .get<ApiGetRequest<GraphSessionLight>>(this.apiUrl, { params })
+            .pipe(map((response) => response.results.find((s) => s.id !== session.id)?.id ?? null));
     }
 
     getSessionUpdates(sessionId: string): Observable<SessionUpdates> {

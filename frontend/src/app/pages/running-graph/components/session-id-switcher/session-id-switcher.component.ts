@@ -16,6 +16,8 @@ import { GraphSessionLight } from '../../../../features/flows/services/flows-ses
 export class SessionIdSwitcherComponent {
     @Input() sessions: GraphSessionLight[] = [];
     @Input() selectedSessionId: string | null = null;
+    @Input() previousSessionId: number | null = null;
+    @Input() nextSessionId: number | null = null;
     @Output() sessionSelected = new EventEmitter<string>();
 
     public searchQuery = '';
@@ -55,28 +57,24 @@ export class SessionIdSwitcherComponent {
         return this.selectedSessionId ? `ID ${this.selectedSessionId}` : `ID -`;
     }
 
-    // `sessions` is sorted newest-first, so the previous (older) session is the next index down the list.
     public goToPreviousSession(): void {
-        const index = this.getCurrentSessionIndex();
-        if (index >= 0 && index < this.sessions.length - 1) {
-            this.onSessionChange(this.sessions[index + 1].id.toString());
+        if (this.previousSessionId !== null) {
+            this.onSessionChange(this.previousSessionId.toString());
         }
     }
 
     public goToNextSession(): void {
-        const index = this.getCurrentSessionIndex();
-        if (index > 0) {
-            this.onSessionChange(this.sessions[index - 1].id.toString());
+        if (this.nextSessionId !== null) {
+            this.onSessionChange(this.nextSessionId.toString());
         }
     }
 
     public get hasPreviousSession(): boolean {
-        const index = this.getCurrentSessionIndex();
-        return index >= 0 && index < this.sessions.length - 1;
+        return this.previousSessionId !== null;
     }
 
     public get hasNextSession(): boolean {
-        return this.getCurrentSessionIndex() > 0;
+        return this.nextSessionId !== null;
     }
 
     public getTimeAgo(dateStr: string): string {
@@ -95,10 +93,5 @@ export class SessionIdSwitcherComponent {
         if (days < 7) return `${days}d ago`;
         if (weeks < 5) return `${weeks}w ago`;
         return `${months}mo ago`;
-    }
-
-    private getCurrentSessionIndex(): number {
-        if (!this.selectedSessionId) return -1;
-        return this.sessions.findIndex((s) => s.id.toString() === this.selectedSessionId);
     }
 }

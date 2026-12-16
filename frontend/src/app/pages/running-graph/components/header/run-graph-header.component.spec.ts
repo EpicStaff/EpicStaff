@@ -98,6 +98,7 @@ describe('RunningGraphHeaderComponent dispatched trigger', () => {
                     useValue: {
                         getSessionsByGraphId: () => of({ results: [dispatchedSession] }),
                         getSessionLightById: () => of(dispatchedSession),
+                        getAdjacentSessionId: () => of(null),
                     },
                 },
             ],
@@ -156,6 +157,8 @@ describe('RunningGraphHeaderComponent session outside the loaded list', () => {
                     useValue: {
                         getSessionsByGraphId: () => of({ results: [session(300, '2026-12-07T20:16:23Z')] }),
                         getSessionLightById: (id: string) => of(id === '241' ? openSession : null),
+                        getAdjacentSessionId: (_session: GraphSessionLight, direction: 'older' | 'newer') =>
+                            of(direction === 'older' ? 236 : 240),
                     },
                 },
             ],
@@ -177,5 +180,7 @@ describe('RunningGraphHeaderComponent session outside the loaded list', () => {
         expect(values[0]).toBe('Live');
         expect(values[1]).toBeTruthy();
         expect(chip?.textContent?.trim()).toBe('Manual Run');
+        expect(fixture.componentInstance.previousSessionId).toBe(236);
+        expect(fixture.componentInstance.nextSessionId).toBe(240);
     });
 });
