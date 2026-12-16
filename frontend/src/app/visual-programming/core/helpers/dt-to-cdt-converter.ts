@@ -7,7 +7,7 @@ import { ClassificationDecisionTableNodeModel, DecisionTableNodeModel } from '..
 import { newCdtDefaultLlmFields } from './cdt-default-llm.util';
 import { generatePortsForClassificationDecisionTableNode } from './helpers';
 import { getClassificationTableVisualHeight, TABLE_NODE_WIDTH } from './node-size.util';
-import { newNodeStorageAccessLists } from './node-storage-access.util';
+import { newNodeStorageFilePicks } from './node-storage-access.util';
 
 /**
  * Pure conversion function: maps a DecisionTableNodeModel to a new
@@ -127,7 +127,7 @@ export function convertDecisionTableToCdt(
         input_map: { ...dtNode.input_map },
         output_variable_path: dtNode.output_variable_path,
         nodeNumber: dtNode.nodeNumber,
-        ...newNodeStorageAccessLists(NodeType.CLASSIFICATION_TABLE),
+        ...newNodeStorageFilePicks(NodeType.CLASSIFICATION_TABLE),
         ports,
         data: {
             name: dtNode.node_name,

@@ -30,7 +30,11 @@ describe('SavedFlowStateService — unsaved changes', () => {
         flowService = TestBed.inject(FlowService);
         savedFlowState = TestBed.inject(SavedFlowStateService);
         undoRedo = TestBed.inject(UndoRedoService);
-        flowService.setFlow({ nodes: [node('keep', 11), node('removed', 12)], connections: [] });
+        flowService.setFlow({
+            nodes: [node('keep', 11), node('removed', 12)],
+            connections: [],
+            storageFilePermissions: [],
+        });
     });
 
     it('is dirty when undo restores a node a save already deleted, keeping its backend id, and clean again after redo', () => {

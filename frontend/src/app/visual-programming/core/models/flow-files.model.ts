@@ -1,0 +1,39 @@
+import { FileAccessAction } from '@shared/models';
+
+/** An action a flow gives its nodes on a file or folder, as the API names it (the role codes). */
+export type FlowFileAction = 'list' | 'read' | 'update' | 'delete';
+
+/**
+ * One row of the flow's Flow files: a Storage file or folder and the actions the flow's nodes may get on it. A row of
+ * a file the reader can't see has `storage_file: null` and its name in `reference_names`; it is sent back as it is.
+ */
+export interface FlowFilePermission {
+    storage_file: number | null;
+    actions: FlowFileAction[];
+    /** Read only, never sent: `storage_file` is the file's name, given also when the reader can't see the file. */
+    reference_names?: { storage_file?: string | null };
+}
+
+const FILE_ACCESS_ACTION_BY_FLOW_FILE_ACTION: Readonly<Record<FlowFileAction, FileAccessAction>> = {
+    list: 'list',
+    read: 'view',
+    update: 'edit',
+    delete: 'delete',
+};
+
+const FLOW_FILE_ACTION_BY_FILE_ACCESS_ACTION: Readonly<Record<FileAccessAction, FlowFileAction>> = {
+    list: 'list',
+    view: 'read',
+    edit: 'update',
+    delete: 'delete',
+};
+
+/** The action matrix's name of a flow file action. */
+export function toFileAccessAction(action: FlowFileAction): FileAccessAction {
+    return FILE_ACCESS_ACTION_BY_FLOW_FILE_ACTION[action];
+}
+
+/** The API's name of an action of the action matrix. */
+export function toFlowFileAction(action: FileAccessAction): FlowFileAction {
+    return FLOW_FILE_ACTION_BY_FILE_ACCESS_ACTION[action];
+}

@@ -66,6 +66,7 @@ describe('FlowImportExportService', () => {
                 node('table-2', NodeType.CLASSIFICATION_TABLE, 13),
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         service = TestBed.inject(FlowImportExportService);
         httpMock = TestBed.inject(HttpTestingController);

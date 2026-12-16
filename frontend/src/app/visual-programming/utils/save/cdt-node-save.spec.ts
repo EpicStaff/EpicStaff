@@ -61,7 +61,7 @@ function load(): ClassificationDecisionTableNodeModel {
 }
 
 function flow(nodes: NodeModel[], connections: ConnectionModel[] = []): FlowModel {
-    return { nodes, connections };
+    return { nodes, connections, storageFilePermissions: [] };
 }
 
 function payloadFor(previous: FlowModel, current: FlowModel): Record<string, unknown>[] {
@@ -71,7 +71,8 @@ function payloadFor(previous: FlowModel, current: FlowModel): Record<string, unk
         { toCreate: [], toDelete: [], toUpdate: [] },
         current,
         new Map(),
-        1
+        1,
+        previous
     );
     return payload['classification_decision_table_node_list'] as Record<string, unknown>[];
 }

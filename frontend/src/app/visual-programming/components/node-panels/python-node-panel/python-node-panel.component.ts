@@ -58,7 +58,6 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { getValidInputPairs, initializeInputMap } from '../node-panel-form.utils';
-import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { parseTestInputValues, PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
     NODE_SAVING_MESSAGE,
@@ -89,7 +88,6 @@ import { PythonTerminalComponent } from './python-terminal/python-terminal.compo
         MissingReferenceNoteComponent,
         CodeDiffViewComponent,
         HintMessageComponent,
-        NodeFileAccessFieldComponent,
     ],
     templateUrl: './python-node-panel.component.html',
     styleUrls: ['./python-node-panel.component.scss'],
@@ -397,7 +395,6 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
             venv: [this.node().data.venv_id ?? null],
             execution_timeout: this.executionTimeout.control,
             test_input: this.fb.array([]),
-            storage_access_list: [this.node().storageAccessList],
         });
 
         this.initializeInputMap(form);
@@ -448,7 +445,6 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
             node_name: this.form.value.node_name,
             input_map: inputMapValue,
             output_variable_path: this.form.value.output_variable_path || null,
-            storageAccessList: this.form.get('storage_access_list')?.value ?? undefined,
             data: {
                 ...this.node().data,
                 name: this.form.value.node_name || 'Python Code',

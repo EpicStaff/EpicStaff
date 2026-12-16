@@ -146,8 +146,12 @@ describe('FlowBaseNodeComponent "on" dot of a trigger node', () => {
     it('follows a switch from the node panel, both ways, without making the flow unsaved', () => {
         setUp();
         const node = webhookNode(LIVE_WEBHOOK_TRIGGER_ID);
-        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [] });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: [],
+        });
         const unsaved = TestBed.inject(SavedFlowStateService).hasUnsavedChanges;
         const fixture = render(node);
         answerTriggerList([trigger(LIVE_WEBHOOK_TRIGGER_ID, true)]);

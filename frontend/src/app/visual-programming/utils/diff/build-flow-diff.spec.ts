@@ -104,6 +104,7 @@ function withoutNode(flow: FlowModel, nodeUuid: string): FlowModel {
         connections: flow.connections.filter(
             (connection) => connection.sourceNodeId !== id && connection.targetNodeId !== id
         ),
+        storageFilePermissions: [],
     };
 }
 
@@ -339,120 +340,6 @@ describe('buildFlowDiff', () => {
         expect(entryOf(diff, testCase.nodeUuid).fields).toEqual([
             expect.objectContaining({ path: testCase.path, current: testCase.current, version: testCase.version }),
         ]);
-    });
-
-    describe('file access lists', () => {
-        const ROW = {
-            storage_file: 5,
-            can_list: 'allow',
-            can_view: 'allow',
-            can_edit: 'unset',
-            can_delete: 'deny',
-        } as const;
-        const HIDDEN_ROW = {
-            storage_file: null,
-            can_list: 'unset',
-            can_view: 'allow',
-            can_edit: 'unset',
-            can_delete: 'unset',
-            reference_names: { storage_file: 'payroll.xlsx' },
-        } as const;
-
-        // The fixture's version holds no file access lists: a restore leaves every list empty.
-        it.each([
-            fieldCase(NodeType.PYTHON, UUID.python, (node) => ({ ...node, storageAccessList: [ROW] }), {
-                path: 'storage_access_list',
-                current: { '#5': 'List, View allowed; Delete denied' },
-                version: {},
-            }),
-            fieldCase(
-                NodeType.WEBHOOK_TRIGGER,
-                UUID.webhook,
-                (node) => ({ ...node, storageAccessList: [HIDDEN_ROW] }),
-                {
-                    path: 'storage_access_list',
-                    current: { 'Hidden file 1': 'View allowed' },
-                    version: {},
-                }
-            ),
-            fieldCase(NodeType.FILE_EXTRACTOR, UUID.fileExtractor, (node) => ({ ...node, storageAccessList: [ROW] }), {
-                path: 'storage_access_list',
-                current: { '#5': 'List, View allowed; Delete denied' },
-                version: {},
-            }),
-            fieldCase(NodeType.AUDIO_TO_TEXT, UUID.audio, (node) => ({ ...node, storageAccessList: [ROW] }), {
-                path: 'storage_access_list',
-                current: { '#5': 'List, View allowed; Delete denied' },
-                version: {},
-            }),
-            fieldCase(
-                NodeType.CLASSIFICATION_TABLE,
-                UUID.classificationTable,
-                (node) => ({ ...node, preStorageAccessList: [ROW] }),
-                { path: 'pre_storage_access_list', current: { '#5': 'List, View allowed; Delete denied' }, version: {} }
-            ),
-            fieldCase(
-                NodeType.CLASSIFICATION_TABLE,
-                UUID.classificationTable,
-                (node) => ({ ...node, postStorageAccessList: [ROW] }),
-                {
-                    path: 'post_storage_access_list',
-                    current: { '#5': 'List, View allowed; Delete denied' },
-                    version: {},
-                }
-            ),
-        ])('$type: a row added on the canvas is a change ($path)', (testCase) => {
-            const diff = diffVersion(snapshot, { liveFlow: testCase.edit(loadLive()) });
-
-            expect(entryOf(diff, testCase.nodeUuid).fields).toEqual([
-                expect.objectContaining({ path: testCase.path, current: testCase.current, version: testCase.version }),
-            ]);
-        });
-
-        it('shows no change for a hidden row the version holds unchanged, though only the canvas knows its name', () => {
-            // A version preview nulls the id of a file the reader can't see and gives no name.
-            const version = withSnapshotNode(snapshot, ID.python, {
-                storage_access_list: [{ ...HIDDEN_ROW, reference_names: undefined }, ROW],
-            });
-            const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({
-                ...node,
-                storageAccessList: [HIDDEN_ROW, ROW],
-            }));
-
-            expect(entryOf(diffVersion(version, { liveFlow }), UUID.python).fields).toEqual([]);
-        });
-
-        describe('two hidden rows that allow different things', () => {
-            const VIEW_ONLY = { ...HIDDEN_ROW, reference_names: undefined };
-            const VIEW_EDIT = { ...HIDDEN_ROW, reference_names: undefined, can_edit: 'allow' } as const;
-            const version = withSnapshotNode(snapshot, ID.python, { storage_access_list: [VIEW_ONLY, VIEW_EDIT] });
-
-            it('shows no change when the canvas holds them in the other order', () => {
-                const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({
-                    ...node,
-                    storageAccessList: [VIEW_EDIT, VIEW_ONLY],
-                }));
-
-                expect(entryOf(diffVersion(version, { liveFlow }), UUID.python).fields).toEqual([]);
-            });
-
-            it('shows a change when the canvas lost one of them', () => {
-                const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({
-                    ...node,
-                    storageAccessList: [VIEW_EDIT],
-                }));
-
-                expect(entryOf(diffVersion(version, { liveFlow }), UUID.python).fields).toEqual([
-                    expect.objectContaining({ path: 'storage_access_list' }),
-                ]);
-            });
-        });
-
-        it('treats a node with an empty list and one without a list as the same', () => {
-            const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({ ...node, storageAccessList: [] }));
-
-            expect(entryOf(diffVersion(snapshot, { liveFlow }), UUID.python).fields).toEqual([]);
-        });
     });
 
     // The canvas keeps a node it saved as it sent it: the text as typed and no timeout of its own. The backend stores
@@ -758,6 +645,7 @@ describe('buildFlowDiff', () => {
                     targetNodeId: 'version-only',
                 },
             ],
+            storageFilePermissions: [],
         };
         const live = loadLive();
         const liveFlow: FlowModel = {
@@ -840,6 +728,7 @@ describe('buildFlowDiff', () => {
                 waypoints: [{ x: 1, y: 2 }],
                 userAdjustedWaypoints: true,
             })),
+            storageFilePermissions: [],
         };
         const recoloured = updateNode(moved, NodeType.NOTE, (node) => ({
             ...node,
@@ -1542,6 +1431,7 @@ describe('buildFlowDiff', () => {
                 // Touches the canvas-only node, so its key holds a canvas id that differs between the two diffs.
                 { ...after.connections[0], id: 'edge-to-new-node', targetNodeId: 'new-node' },
             ],
+            storageFilePermissions: [],
         };
         expect(python).not.toBe(canvasIdOf(after, UUID.python));
 

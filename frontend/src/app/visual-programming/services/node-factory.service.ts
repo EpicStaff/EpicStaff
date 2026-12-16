@@ -12,7 +12,7 @@ import { generatePortsForNode } from '../core/helpers/helpers';
 import { isNumberedNodeType } from '../core/helpers/node-number.util';
 import { findNearestFreePosition, getCollisionBounds, snapPointToGrid } from '../core/helpers/node-placement.utils';
 import { getDefaultNodeSize } from '../core/helpers/node-size.util';
-import { newNodeStorageAccessLists } from '../core/helpers/node-storage-access.util';
+import { newNodeStorageFilePicks } from '../core/helpers/node-storage-access.util';
 import { orgDefaultConfigIdWhenLoaded } from '../core/helpers/org-default-models.util';
 import { NEW_INPUT_ROW_PATH, parseMainParameters } from '../core/helpers/python-main-signature.util';
 import { defaultScheduleStartDateTime, generateScheduleName } from '../core/helpers/schedule-trigger-defaults.util';
@@ -77,7 +77,7 @@ export class NodeFactoryService {
             input_map: inputMap,
             output_variable_path: null,
             size,
-            ...newNodeStorageAccessLists(type),
+            ...newNodeStorageFilePicks(type),
             ...overrides,
             // A created node is always a new identity, whatever the overrides carry.
             nodeUuid: generateUuid(),

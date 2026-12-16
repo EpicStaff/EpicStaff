@@ -66,6 +66,7 @@ describe('NodeFactoryService', () => {
                 } as NodeModel,
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         flowService.setNodeNumberFloor(4);
         factory = TestBed.inject(NodeFactoryService);
@@ -75,7 +76,7 @@ describe('NodeFactoryService', () => {
         const note = factory.createNode(NodeType.NOTE, { nodeUuid: 'copied-node-uuid' });
         const python = factory.createNode(NodeType.PYTHON);
 
-        expect(python.storageAccessList).toEqual([]);
+        expect(python.graphStorageFilePermissions).toEqual([]);
         expect(python.nodeNumber).toBe(5);
         expect(note.nodeNumber).toBeUndefined();
         expect(note.nodeUuid).toEqual(expect.any(String));

@@ -33,6 +33,6 @@ export function mapWebhookTriggerNodeToModel(wn: GetWebhookTriggerNodeRequest): 
         input_map: wn.input_map ?? {},
         output_variable_path: wn.output_variable_path,
         size: ui.size,
-        storageAccessList: wn.storage_access_list,
+        graphStorageFilePermissions: wn.graph_storage_file_permissions,
     };
 }

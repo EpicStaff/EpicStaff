@@ -28,7 +28,7 @@ export interface PasteResult {
     newNodes: NodeModel[];
     newConnections: ConnectionModel[];
     skippedNodeCount: number;
-    /** Rows of files the user can't see, left out of the pasted nodes' file access lists. */
+    /** Picks and inline surface rows of files the user can't see, left out of the pasted nodes. */
     droppedFileAccessRowCount: number;
 }
 
@@ -156,9 +156,8 @@ export class ClipboardService {
             const newPorts: ViewPort[] = generatePortsForNode(newNodeId, oldNode.type, newData);
 
             // The copy keeps its name (names may repeat); the number, which tells the two apart, is new.
-            // A row of a file the user can't see is not the user's to hand on: the copy goes without it. Whether the
-            // user may give the copy the other rows is the backend's call on save (the delegation ceiling); a refusal
-            // then shows on the pasted node's list, as its rows name the refused file.
+            // A pick of a file the user can't see is not the user's to hand on: the copy goes without it. Whether the
+            // user may give the copy the other picks is the backend's call on save (the delegation ceiling).
             // That covers the rows of an agent or task node's inline surface too.
             const visible = withoutHiddenStorageAccessRows({
                 ...oldNode,

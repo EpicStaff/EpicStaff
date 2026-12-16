@@ -176,6 +176,7 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
                 } as unknown as ClassificationDecisionTableNodeModel,
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         persistRequests = [];
         TestBed.inject(SidePanelService).cdtExplanationsSaveRequest$.subscribe((nodeId) =>

@@ -38,7 +38,7 @@ function withTasks(node: AgentNodeModel, tasks: AgentNodeTaskUi[]): AgentNodeMod
 }
 
 function flow(node: AgentNodeModel): FlowModel {
-    return { nodes: [node], connections: [] };
+    return { nodes: [node], connections: [], storageFilePermissions: [] };
 }
 
 function tasksOf(patched: FlowModel): Pick<AgentNodeTaskUi, 'tempId' | 'id' | 'contextRefs'>[] {

@@ -97,6 +97,7 @@ describe('ScheduleTriggerNodePanelComponent naming', () => {
         TestBed.inject(FlowService).setFlow({
             nodes: [{ ...unsavedScheduleNode, node_name: 'Every hour', nodeNumber: 1 }, node],
             connections: [],
+            storageFilePermissions: [],
         });
         const fixture = TestBed.createComponent(ScheduleTriggerNodePanelComponent);
         fixture.componentRef.setInput('node', node);

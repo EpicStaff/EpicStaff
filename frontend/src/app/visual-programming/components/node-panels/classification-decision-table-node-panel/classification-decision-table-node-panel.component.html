@@ -281,17 +281,6 @@
                                     label="Pre-computation code timeout"
                                 />
                             </app-diff-field-mark>
-                            <app-diff-field-mark
-                                [diffField]="'pre_storage_access_list'"
-                                [diffGroup]="true"
-                            >
-                                <app-node-file-access-field
-                                    formControlName="pre_storage_access_list"
-                                    [readonly]="isReadOnly()"
-                                    [lockedReason]="fileAccessLockedReason()"
-                                    [refusal]="fileAccessRefusal()"
-                                />
-                            </app-diff-field-mark>
                         </div>
                         <app-column-resize-divider
                             ariaLabel="Resize inputs and code columns"
@@ -383,17 +372,6 @@
                                     [field]="postExecutionTimeout"
                                     [readonly]="isReadOnly()"
                                     label="Post-computation code timeout"
-                                />
-                            </app-diff-field-mark>
-                            <app-diff-field-mark
-                                [diffField]="'post_storage_access_list'"
-                                [diffGroup]="true"
-                            >
-                                <app-node-file-access-field
-                                    formControlName="post_storage_access_list"
-                                    [readonly]="isReadOnly()"
-                                    [lockedReason]="fileAccessLockedReason()"
-                                    [refusal]="fileAccessRefusal()"
                                 />
                             </app-diff-field-mark>
                         </div>

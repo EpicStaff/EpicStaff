@@ -61,6 +61,7 @@ export function extractToSubflow(
     const subflowModel: FlowModel = {
         nodes: [startNodeWithPorts, ...subflowNodes],
         connections: [...subflowInternalConnections, ...startToEntryConnections],
+        storageFilePermissions: [],
     };
 
     const subGraphNodeInputMap = buildSubGraphNodeInputMap(selectedNodes, unselectedNodes, parentFlow.nodes);
@@ -78,6 +79,7 @@ export function extractToSubflow(
     const updatedUnselectedNodes = redirectParentDecisionTableRefs(unselectedNodes, effectiveSelection, subGraphNodeId);
 
     const parentModel: FlowModel = {
+        ...parentFlow,
         nodes: [...updatedUnselectedNodes, subGraphNode],
         connections: [...external, ...reconnectedInboundConnections],
     };

@@ -131,15 +131,16 @@ describe('SubGraphNodePanelComponent', () => {
 
         flowSelect.choose('Invoices');
         const saved = panel.onSave()!;
-        const previous = { nodes: [BLOCKED_NODE], connections: [] } as unknown as FlowModel;
-        const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+        const previous = { nodes: [BLOCKED_NODE], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
+        const current = { nodes: [saved], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
         const payload = buildBulkSavePayload(
             1,
             getNodeDiff(previous, current),
             { toCreate: [], toDelete: [], toUpdate: [] },
             current,
             new Map(),
-            1
+            1,
+            previous
         );
 
         expect(saved.isBlocked).toBe(false);
@@ -175,8 +176,12 @@ describe('SubGraphNodePanelComponent', () => {
             const panel = open(ATTACHED_NODE);
             tick();
             const saved = panel.onSave()!;
-            const previous = { nodes: [ATTACHED_NODE], connections: [] } as unknown as FlowModel;
-            const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+            const previous = {
+                nodes: [ATTACHED_NODE],
+                connections: [],
+                storageFilePermissions: [],
+            } as unknown as FlowModel;
+            const current = { nodes: [saved], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
             const nodeDiff = getNodeDiff(previous, current);
 
             const payload = buildBulkSavePayload(
@@ -185,7 +190,8 @@ describe('SubGraphNodePanelComponent', () => {
                 { toCreate: [], toDelete: [], toUpdate: [] },
                 current,
                 new Map(),
-                1
+                1,
+                previous
             );
 
             expect(nodeDiff.subgraphNodes.toUpdate).toHaveLength(1);
@@ -225,15 +231,20 @@ describe('SubGraphNodePanelComponent', () => {
         });
 
         function payloadSubgraph(saved: SubGraphNodeModel): unknown {
-            const previous = { nodes: [HIDDEN_FLOW_NODE], connections: [] } as unknown as FlowModel;
-            const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+            const previous = {
+                nodes: [HIDDEN_FLOW_NODE],
+                connections: [],
+                storageFilePermissions: [],
+            } as unknown as FlowModel;
+            const current = { nodes: [saved], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
             const payload = buildBulkSavePayload(
                 1,
                 getNodeDiff(previous, current),
                 { toCreate: [], toDelete: [], toUpdate: [] },
                 current,
                 new Map(),
-                1
+                1,
+                previous
             );
             return (payload['subgraph_node_list'] as { subgraph: unknown }[] | undefined)?.[0]?.subgraph;
         }

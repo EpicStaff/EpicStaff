@@ -8,6 +8,7 @@ import { Edge } from '../../../visual-programming/core/models/edge.model';
 import { EndNode } from '../../../visual-programming/core/models/end-node.model';
 import { GetFileExtractorNodeRequest } from '../../../visual-programming/core/models/file-extractor.model';
 import { FlowModel } from '../../../visual-programming/core/models/flow.model';
+import { FlowFilePermission } from '../../../visual-programming/core/models/flow-files.model';
 import { GraphNote } from '../../../visual-programming/core/models/graph-note.model';
 import { GetKeyValueNodeRequest } from '../../../visual-programming/core/models/key-value-node.model';
 import { GetKnowledgeRetrieverNodeRequest } from '../../../visual-programming/core/models/knowledge-retriever-node.model';
@@ -100,9 +101,11 @@ export interface GraphDto extends GetGraphLightRequest {
     schedule_trigger_node_list: GetScheduleTriggerNodeRequest[];
     knowledge_node_list: GetKnowledgeRetrieverNodeRequest[];
     key_value_node_list: GetKeyValueNodeRequest[];
+    /** The flow's Flow files: the files and folders its nodes may use. */
+    storage_file_permissions: FlowFilePermission[];
 }
 
-/** A graph's nodes and edges, in the shape `GET graphs/{id}/` returns them. */
+/** A graph's nodes and edges, in the shape `GET graphs/{id}/` returns them (no Flow files: only `*_list` keys). */
 export type GraphContentDto = Pick<GraphDto, Extract<keyof GraphDto, `${string}_list`>>;
 
 /**

@@ -5,7 +5,7 @@ import { NodeModel } from '../core/models/node.model';
 import { toDirtyComparableFlowState } from '../utils/save';
 import { FlowService } from './flow.service';
 
-const EMPTY_FLOW: FlowModel = { nodes: [], connections: [] };
+const EMPTY_FLOW: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
 
 /**
  * The flow as last persisted to the backend: the baseline the editor page's dirty tracking

@@ -48,7 +48,6 @@ import { CodeDiffViewComponent } from '../../code-diff-view/code-diff-view.compo
 import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { PythonTerminalComponent } from '../python-node-panel/python-terminal/python-terminal.component';
-import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
     PYTHON_CODE_RUNNING_MESSAGE,
@@ -87,7 +86,6 @@ export const RUN_PYTHON_CODE_LABEL = 'Run python code';
         DiffFieldMarkComponent,
         CodeDiffViewComponent,
         HintMessageComponent,
-        NodeFileAccessFieldComponent,
         WebhookLegacyUrlComponent,
         WebhookTriggerCardComponent,
     ],
@@ -320,7 +318,6 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
             node_name: [this.node().node_name, this.createNodeNameValidators()],
             webhook_trigger: [this.node().data.webhook_trigger ?? null],
             execution_timeout: this.executionTimeout.control,
-            storage_access_list: [this.node().storageAccessList],
         });
         this.pythonCode = this.node().data.python_code.code || '';
         this.initialPythonCode = this.pythonCode;
@@ -339,7 +336,6 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
             node_name: this.form.value.node_name,
             input_map: {},
             output_variable_path: null,
-            storageAccessList: this.form.get('storage_access_list')?.value ?? undefined,
             data: {
                 ...this.node().data,
                 webhook_trigger: this.form.value.webhook_trigger ?? null,

@@ -111,8 +111,8 @@ export class FlowReadOnlyService {
      * it on create): an agent, subflow or knowledge collection the node's `reference_names` names (an inline surface's
      * collections by their row's) while the loaded list lacks it, or a Telegram bot key secret they can't see.
      * A reference made in this session carries no name, so it never counts: the list may predate the item. While a list
-     * is not loaded nothing counts either; the backend still refuses a hidden reference on save. Its file rows are
-     * judged apart (`hasHiddenStorageAccessRows`): a copy drops them, a move can't.
+     * is not loaded nothing counts either; the backend still refuses a hidden reference on save. Its picks and inline
+     * surface rows are judged apart (`hasHiddenStorageAccessRows`): a copy drops them, a move can't.
      */
     public holdsHiddenReference(node: NodeModel): boolean {
         const isHiddenNamed = (
@@ -150,8 +150,8 @@ export class FlowReadOnlyService {
 
     /**
      * Whether the node may not be moved into another flow (extract to subflow, unpack): it may not be copied either
-     * (`isNodeCodeSecretLocked`, `holdsHiddenReference`), or it holds a row of a file the user can't see, which a
-     * move would have to drop, silently cutting the moved node's access.
+     * (`isNodeCodeSecretLocked`, `holdsHiddenReference`), or it holds a pick or row of a file the user can't see, which
+     * a move would have to drop, silently cutting the moved node's access.
      */
     public isNodeMoveLocked(node: NodeModel): boolean {
         return this.isNodeCodeSecretLocked(node) || this.holdsHiddenReference(node) || hasHiddenStorageAccessRows(node);

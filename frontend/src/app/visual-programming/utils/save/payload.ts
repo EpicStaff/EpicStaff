@@ -4,7 +4,7 @@ import { DEFAULT_KEY_VALUE_MODE, MISSING_END_OUTPUT_MAP } from '../../core/const
 import { visibleSecretIds } from '../../core/helpers/code-secret-ids.util';
 import { slugifyPortName } from '../../core/helpers/helpers';
 import { isNumberedNodeType } from '../../core/helpers/node-number.util';
-import { storageAccessListPayload } from '../../core/helpers/node-storage-access.util';
+import { storageFilePicksPayload } from '../../core/helpers/node-storage-access.util';
 import { AgentNodeTaskUi, AgentNodeTaskWrite } from '../../core/models/agent-node.model';
 import { CdtSection, normalizeCdtSectionColor } from '../../core/models/cdt-section.model';
 import {
@@ -17,6 +17,7 @@ import {
     CreateDecisionTableNodeRequest,
 } from '../../core/models/decision-table-node.model';
 import { FlowModel } from '../../core/models/flow.model';
+import { FlowFilePermission } from '../../core/models/flow-files.model';
 import {
     ClassificationDecisionTableNodeModel,
     DecisionTableNodeModel,
@@ -228,7 +229,7 @@ function buildCdtNodePayload(
             : null,
         pre_input_map: preComp?.input_map ?? tableData.pre_input_map ?? {},
         pre_output_variable_path: preComp?.output_variable_path || tableData.pre_output_variable_path || null,
-        ...storageAccessListPayload(node.preStorageAccessList, 'pre_storage_access_list'),
+        ...storageFilePicksPayload(node.preGraphStorageFilePermissions, 'pre_graph_storage_file_permissions'),
         post_python_code: isPythonCodeBlockSaved(postCodeValue, postSecretIds)
             ? {
                   code: postCodeValue,
@@ -240,7 +241,7 @@ function buildCdtNodePayload(
             : null,
         post_input_map: postComp?.input_map ?? tableData.post_input_map ?? {},
         post_output_variable_path: postComp?.output_variable_path || tableData.post_output_variable_path || null,
-        ...storageAccessListPayload(node.postStorageAccessList, 'post_storage_access_list'),
+        ...storageFilePicksPayload(node.postGraphStorageFilePermissions, 'post_graph_storage_file_permissions'),
         prompt_configs: Object.entries(tableData.prompts ?? {}).map(
             ([key, cfg]) =>
                 ({
@@ -321,13 +322,40 @@ function createdNodeItemKeys(node: NodeModel): CreatedNodeItemKeys {
     };
 }
 
+/** The rows as the save sends them: the file and its actions; `reference_names` is read only. */
+function toStorageFilePermissionsWrite(rows: FlowFilePermission[]): FlowFilePermission[] {
+    return rows.map(({ storage_file, actions }) => ({ storage_file, actions }));
+}
+
+/** The rows compared whatever their order and the order of their actions: the server keeps neither. */
+function storageFilePermissionsKey(rows: FlowFilePermission[]): string {
+    return JSON.stringify(rows.map((row) => JSON.stringify([row.storage_file, [...row.actions].sort()])).sort());
+}
+
+/**
+ * The flow's Flow files when they differ from the saved flow's: then the whole list, a row of a file the reader can't
+ * see (`storage_file: null`) as it is; nothing when they don't (the server keeps its rows).
+ */
+function changedStorageFilePermissionsPayload(
+    current: FlowModel,
+    savedFlow: FlowModel
+): { storage_file_permissions?: FlowFilePermission[] } {
+    const rows = current.storageFilePermissions;
+    if (storageFilePermissionsKey(rows) === storageFilePermissionsKey(savedFlow.storageFilePermissions)) return {};
+    return { storage_file_permissions: toStorageFilePermissionsWrite(rows) };
+}
+
+/**
+ * @param savedFlow the flow as the backend holds it: the Flow files are sent only when `current`'s differ from it.
+ */
 export function buildBulkSavePayload(
     graphId: number,
     nodeDiff: NodeDiffByType,
     connectionDiff: ConnectionDiff,
     current: FlowModel,
     idMap: Map<string, number>,
-    saveVersion: number
+    saveVersion: number,
+    savedFlow: FlowModel
 ): Record<string, unknown> {
     const nodeItems = <T extends NodeModel>(diff: NodeDiff<T>, mapPayload: (node: T) => Record<string, unknown>) => [
         ...diff.toCreate.map((node) => ({ ...createdNodeItemKeys(node), ...mapPayload(node) })),
@@ -392,6 +420,7 @@ export function buildBulkSavePayload(
 
     return {
         save_version: saveVersion,
+        ...changedStorageFilePermissionsPayload(current, savedFlow),
         start_node_list: nodeItems(nodeDiff.startNodes, (n) => ({
             graph: graphId,
             variables: n.data.initialState ?? {},
@@ -405,7 +434,7 @@ export function buildBulkSavePayload(
                 input_map: n.input_map || {},
                 output_variable_path: n.output_variable_path || null,
                 test_input: n.test_input ?? {},
-                ...storageAccessListPayload(n.storageAccessList),
+                ...storageFilePicksPayload(n.graphStorageFilePermissions),
                 metadata: toNodeMetadata(n),
             };
         }),
@@ -438,7 +467,7 @@ export function buildBulkSavePayload(
             graph: graphId,
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
-            ...storageAccessListPayload(n.storageAccessList),
+            ...storageFilePicksPayload(n.graphStorageFilePermissions),
             metadata: toNodeMetadata(n),
         })),
         audio_transcription_node_list: nodeItems(nodeDiff.audioToTextNodes, (n) => ({
@@ -446,7 +475,7 @@ export function buildBulkSavePayload(
             graph: graphId,
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
-            ...storageAccessListPayload(n.storageAccessList),
+            ...storageFilePicksPayload(n.graphStorageFilePermissions),
             metadata: toNodeMetadata(n),
         })),
         end_node_list: nodeItems(nodeDiff.endNodes, (n) => ({
@@ -472,7 +501,7 @@ export function buildBulkSavePayload(
             webhook_trigger_path: '',
             webhook_trigger: n.data.webhook_trigger,
             test_payload: n.data.test_payload ?? {},
-            ...storageAccessListPayload(n.storageAccessList),
+            ...storageFilePicksPayload(n.graphStorageFilePermissions),
             metadata: toNodeMetadata(n),
         })),
         telegram_trigger_node_list: nodeItems(nodeDiff.telegramNodes, (n) => ({

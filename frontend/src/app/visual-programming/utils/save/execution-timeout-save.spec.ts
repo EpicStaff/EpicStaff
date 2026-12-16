@@ -118,7 +118,8 @@ function bulkSavePayload(previous: FlowModel, current: FlowModel): Record<string
         getConnectionDiff(previous, current, idMap),
         current,
         idMap,
-        liveGraph.save_version
+        liveGraph.save_version,
+        previous
     );
 }
 
@@ -141,7 +142,10 @@ describe('execution timeout of python code in nodes', () => {
     });
 
     it('sends the timeout of every python code on a new node', () => {
-        const payload = bulkSavePayload({ nodes: [], connections: [] }, load(storedGraph(STORED_SECONDS)));
+        const payload = bulkSavePayload(
+            { nodes: [], connections: [], storageFilePermissions: [] },
+            load(storedGraph(STORED_SECONDS))
+        );
 
         const sent = CASES.map((testCase) => [
             testCase.name,
@@ -156,7 +160,10 @@ describe('execution timeout of python code in nodes', () => {
     });
 
     it('sends no timeout for a code without one, so the backend applies its default', () => {
-        const payload = bulkSavePayload({ nodes: [], connections: [] }, load(storedGraph(undefined)));
+        const payload = bulkSavePayload(
+            { nodes: [], connections: [], storageFilePermissions: [] },
+            load(storedGraph(undefined))
+        );
 
         const sent = CASES.map((testCase) => {
             const [item] = payload[testCase.listKey] as Record<string, unknown>[];

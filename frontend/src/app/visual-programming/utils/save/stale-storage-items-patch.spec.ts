@@ -88,11 +88,11 @@ describe('stale inline-surface storage items after a save', () => {
     const task = mapTaskNodeToModel(SAVED_TASK);
     const unsentTask = mapTaskNodeToModel(UNSENT_TASK);
 
-    const previous: FlowModel = { nodes: [agent, task, unsentTask], connections: [] };
+    const previous: FlowModel = { nodes: [agent, task, unsentTask], connections: [], storageFilePermissions: [] };
     // Both nodes are edited so they land in the diff's toUpdate and are sent with the binned item.
     const sentAgent = { ...agent, node_name: 'Agent edited' };
     const sentTask = { ...task, node_name: 'Task edited' };
-    const sent: FlowModel = { nodes: [sentAgent, sentTask, unsentTask], connections: [] };
+    const sent: FlowModel = { nodes: [sentAgent, sentTask, unsentTask], connections: [], storageFilePermissions: [] };
     const nodeDiff = getNodeDiff(previous, sent);
 
     function savedFlows(response: GraphDto, live: FlowModel = sent) {
@@ -119,8 +119,8 @@ describe('stale inline-surface storage items after a save', () => {
             { ...task, id: 'new-task-uuid', backendId: null },
             surface(FILE_KEPT, FILE_BINNED)
         );
-        const emptyFlow: FlowModel = { nodes: [], connections: [] };
-        const createFlow: FlowModel = { nodes: [brandNew], connections: [] };
+        const emptyFlow: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
+        const createFlow: FlowModel = { nodes: [brandNew], connections: [], storageFilePermissions: [] };
         const createDiff = getNodeDiff(emptyFlow, createFlow);
 
         const patched = patchFlowStateWithBackendIds(createFlow, emptyFlow, createDiff, responseWith());
@@ -133,8 +133,13 @@ describe('stale inline-surface storage items after a save', () => {
         const before: FlowModel = {
             nodes: [withSurface(agent, surface(FILE_KEPT, FILE_BINNED, null))],
             connections: [],
+            storageFilePermissions: [],
         };
-        const after: FlowModel = { nodes: [{ ...before.nodes[0], node_name: 'Agent edited' }], connections: [] };
+        const after: FlowModel = {
+            nodes: [{ ...before.nodes[0], node_name: 'Agent edited' }],
+            connections: [],
+            storageFilePermissions: [],
+        };
         const response = responseWith({ agent: { inline_surface: surface(FILE_KEPT, null) } });
 
         const patched = patchFlowStateWithBackendIds(after, before, getNodeDiff(before, after), response);
@@ -150,6 +155,7 @@ describe('stale inline-surface storage items after a save', () => {
                 unsentTask,
             ],
             connections: [],
+            storageFilePermissions: [],
         };
 
         const { sentPatched, livePatched } = savedFlows(responseWith(), live);
@@ -160,7 +166,10 @@ describe('stale inline-surface storage items after a save', () => {
     });
 
     it('prunes a single-node save, whose diff covers one node while the baseline holds several', () => {
-        const singleDiff = getNodeDiff({ nodes: [task], connections: [] }, { nodes: [sentTask], connections: [] });
+        const singleDiff = getNodeDiff(
+            { nodes: [task], connections: [], storageFilePermissions: [] },
+            { nodes: [sentTask], connections: [], storageFilePermissions: [] }
+        );
         const response = responseWith();
 
         const sentPatched = patchFlowStateWithBackendIds(sent, previous, singleDiff, response);

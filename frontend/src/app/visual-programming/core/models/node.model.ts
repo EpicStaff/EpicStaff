@@ -1,4 +1,3 @@
-import type { MachineFileAccessRow } from '@shared/components';
 import { CustomPythonCode, NodeType } from '@shared/models';
 
 import { GetGraphLightRequest } from '../../../features/flows/models/graph.model';
@@ -36,13 +35,12 @@ export interface BaseNodeModel {
     nodeNumber?: number;
     isBlocked?: boolean;
     /**
-     * The node's file access list (python, webhook trigger, file extractor, audio to text): which files and folders
-     * it may list, view, edit or delete. At the root and not in `data` on purpose: python and webhook `data` is sent
-     * as the code block, and panels rebuild `data` on every edit. A row of a file the user can't see has
-     * `storage_file: null` and is sent back as it is. `undefined` for a version older than file access lists (a save
-     * then leaves the list out) and for a type without one.
+     * The node's picks (python, webhook trigger, file extractor, audio to text): ids of the storage files whose Flow
+     * files rows it uses. At the root and not in `data` on purpose: python and webhook `data` is sent as the code
+     * block, and panels rebuild `data` on every edit. A pick of a file the user can't see is `null` and is sent back as
+     * it is. `undefined` for a version without picks (a save then leaves them out) and for a type without them.
      */
-    storageAccessList?: MachineFileAccessRow[];
+    graphStorageFilePermissions?: (number | null)[];
     /**
      * The backend's `reference_names` of the node: the name of each item a single reference field points at, by
      * field (`agent_definition`, `subgraph`, `source_collection`, `telegram_bot_api_key_secret_id`), also for an item
@@ -157,9 +155,9 @@ export interface ClassificationDecisionTableNodeModel extends BaseNodeModel {
      * dropped the first time a user touched the grid.
      */
     explanations?: CdtExplanations;
-    /** File access lists of the pre-code and the post-code; they replace `storageAccessList`, which this node never uses. */
-    preStorageAccessList?: MachineFileAccessRow[];
-    postStorageAccessList?: MachineFileAccessRow[];
+    /** The picks of the pre code and of the post code; this node never uses `graphStorageFilePermissions`. */
+    preGraphStorageFilePermissions?: (number | null)[];
+    postGraphStorageFilePermissions?: (number | null)[];
 }
 
 export interface EndNodeData {

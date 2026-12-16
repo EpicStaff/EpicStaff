@@ -1,4 +1,3 @@
-import type { MachineFileAccessRow } from '@shared/components';
 import {
     effectiveExecutionTimeoutSeconds,
     ExecutionTimeoutLimits,
@@ -159,7 +158,7 @@ export const SEMANTIC_PROJECTIONS = {
             node_name: nodeName(node),
             // Only here: the webhook and table load mappers drop the venv, so their models never hold one.
             python_code: { ...pythonCode(node.data, context), venv_id: node.data.venv_id ?? null },
-            storage_access_list: storageAccessList(node.storageAccessList),
+            graph_storage_file_permissions: storageFilePicks(node.graphStorageFilePermissions),
             ...inputOutput(node),
         }),
         ignored: { test_input: TEST_AID, ...prefixKeys('data.', PYTHON_CODE_IGNORED) },
@@ -168,7 +167,7 @@ export const SEMANTIC_PROJECTIONS = {
         project: (node, context) => ({
             node_name: nodeName(node),
             python_code: pythonCode(node.data.python_code, context),
-            storage_access_list: storageAccessList(node.storageAccessList),
+            graph_storage_file_permissions: storageFilePicks(node.graphStorageFilePermissions),
             webhook_trigger: node.data.webhook_trigger,
         }),
         ignored: {
@@ -232,7 +231,7 @@ export const SEMANTIC_PROJECTIONS = {
         project: (node) => ({
             node_name: nodeName(node),
             ...inputOutput(node),
-            storage_access_list: storageAccessList(node.storageAccessList),
+            graph_storage_file_permissions: storageFilePicks(node.graphStorageFilePermissions),
         }),
         ignored: {},
     },
@@ -240,7 +239,7 @@ export const SEMANTIC_PROJECTIONS = {
         project: (node) => ({
             node_name: nodeName(node),
             ...inputOutput(node),
-            storage_access_list: storageAccessList(node.storageAccessList),
+            graph_storage_file_permissions: storageFilePicks(node.graphStorageFilePermissions),
         }),
         ignored: {},
     },
@@ -322,7 +321,7 @@ export const SEMANTIC_PROJECTIONS = {
                     },
                     context
                 ),
-                pre_storage_access_list: storageAccessList(node.preStorageAccessList),
+                pre_graph_storage_file_permissions: storageFilePicks(node.preGraphStorageFilePermissions),
                 post_computation: computation(
                     table.post_computation,
                     {
@@ -332,7 +331,7 @@ export const SEMANTIC_PROJECTIONS = {
                     },
                     context
                 ),
-                post_storage_access_list: storageAccessList(node.postStorageAccessList),
+                post_graph_storage_file_permissions: storageFilePicks(node.postGraphStorageFilePermissions),
                 condition_groups: keyedBy(
                     comparedConditionGroups(NodeType.CLASSIFICATION_TABLE, table.condition_groups ?? []),
                     ({ key }) => key,
@@ -397,40 +396,18 @@ function nodeName(node: BaseNodeModel): string {
     return stripNodeNumberSuffix(storedText(node.node_name ?? ''));
 }
 
-const FILE_ACCESS_COLUMNS = [
-    ['can_list', 'List'],
-    ['can_view', 'View'],
-    ['can_edit', 'Edit'],
-    ['can_delete', 'Delete'],
-] as const;
-
 /**
- * A file access list as a map compared whole, like `input_map`: each row by its file, `#12`, to what it allows and
- * denies: `List, View allowed; Delete denied`. A file the reader can't see has no id on either side, and a version
- * preview gives it no name either (the backend nulls the id and adds nothing), so such rows are told apart by what
- * they allow alone: their texts are sorted, as rows come in no set order, then numbered `Hidden file 1`, `Hidden file 2`.
- * A node without a list (a version older than file access lists) reads as an empty list, as a restore leaves it.
+ * A node's picks as a list of files, `#12`, sorted: picks come in no set order. A pick of a file the reader can't see
+ * has no id, so such picks are numbered `Hidden file 1`, `Hidden file 2`. A node without picks (an older version) reads
+ * as none, as a restore leaves it.
  */
-function storageAccessList(rows: readonly MachineFileAccessRow[] | undefined): Projection {
-    const projection: Record<string, string> = Object.create(null);
-    const hiddenTexts: string[] = [];
-    for (const row of rows ?? []) {
-        if (row.storage_file === null) hiddenTexts.push(fileAccessText(row));
-        else projection[`#${row.storage_file}`] = fileAccessText(row);
-    }
-    hiddenTexts.sort().forEach((text, index) => (projection[`Hidden file ${index + 1}`] = text));
-    return projection;
-}
-
-function fileAccessText(row: MachineFileAccessRow): string {
-    const labelsOf = (state: 'allow' | 'deny'): string =>
-        FILE_ACCESS_COLUMNS.filter(([field]) => row[field] === state)
-            .map(([, label]) => label)
-            .join(', ');
-    const allowed = labelsOf('allow');
-    const denied = labelsOf('deny');
-    const parts = [allowed && `${allowed} allowed`, denied && `${denied} denied`].filter(Boolean);
-    return parts.length > 0 ? parts.join('; ') : 'Nothing set';
+function storageFilePicks(picks: readonly (number | null)[] | undefined): string[] {
+    const visible = (picks ?? []).filter((pick): pick is number => pick !== null).sort((left, right) => left - right);
+    const hiddenCount = (picks ?? []).length - visible.length;
+    return [
+        ...visible.map((pick) => `#${pick}`),
+        ...Array.from({ length: hiddenCount }, (_, index) => `Hidden file ${index + 1}`),
+    ];
 }
 
 function inputOutput(node: BaseNodeModel): Projection {

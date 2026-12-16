@@ -1,4 +1,3 @@
-import type { MachineFileAccessRow } from '@shared/components';
 import { AuthorshipFields, DeclaredSecretRef, SystemOnePromptKind, SystemOneQuestion } from '@shared/models';
 
 import { NodeIdentityDto } from './node-identity.model';
@@ -109,9 +108,9 @@ export interface GetClassificationDecisionTableNodeRequest extends AuthorshipFie
     condition_groups: ClassificationConditionGroupBackend[];
     sections?: ClassificationDecisionTableSectionBackend[];
     metadata?: unknown;
-    /** Absent in a version snapshot older than file access lists. */
-    pre_storage_access_list?: MachineFileAccessRow[];
-    post_storage_access_list?: MachineFileAccessRow[];
+    /** Ids of the Flow files the pre code and the post code picked; `null` for a file the reader can't see. Absent in an older version snapshot. */
+    pre_graph_storage_file_permissions?: (number | null)[];
+    post_graph_storage_file_permissions?: (number | null)[];
 }
 
 export interface CreateClassificationDecisionTableNodeRequest {
@@ -136,7 +135,7 @@ export interface CreateClassificationDecisionTableNodeRequest {
     condition_groups: CreateClassificationConditionGroupRequest[];
     sections?: ClassificationDecisionTableSectionBackend[];
     metadata?: unknown;
-    /** Absent in a version snapshot older than file access lists. */
-    pre_storage_access_list?: MachineFileAccessRow[];
-    post_storage_access_list?: MachineFileAccessRow[];
+    /** Ids of the Flow files the pre code and the post code picked; `null` for a file the reader can't see. Absent in an older version snapshot. */
+    pre_graph_storage_file_permissions?: (number | null)[];
+    post_graph_storage_file_permissions?: (number | null)[];
 }

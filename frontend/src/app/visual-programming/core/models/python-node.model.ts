@@ -1,4 +1,3 @@
-import type { MachineFileAccessRow } from '@shared/components';
 import { AuthorshipFields, GetPythonCodeRequest } from '@shared/models';
 
 import { NodeIdentityDto } from './node-identity.model';
@@ -14,6 +13,6 @@ export interface PythonNode extends AuthorshipFields, NodeIdentityDto, NumberedN
     output_variable_path: string | null;
     metadata: Record<string, unknown>;
     created_at: string;
-    /** Absent in a version snapshot older than file access lists. */
-    storage_access_list?: MachineFileAccessRow[];
+    /** Ids of the picked Flow files; `null` for a file the reader can't see. Absent in an older version snapshot. */
+    graph_storage_file_permissions?: (number | null)[];
 }

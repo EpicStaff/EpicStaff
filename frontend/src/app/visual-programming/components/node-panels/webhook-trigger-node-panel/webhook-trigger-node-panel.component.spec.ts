@@ -27,7 +27,6 @@ import { WebhookTriggerNodeModel } from '../../../core/models/node.model';
 import { GetWebhookTriggerNodeRequest } from '../../../core/models/webhook-trigger';
 import { FlowService } from '../../../services/flow.service';
 import { TRIGGER_NODES_NEED_USE_MESSAGE } from '../../../services/flow-readonly.service';
-import { NodeSaveErrorsStore } from '../../../services/node-save-errors.store';
 import { PollEvent, PythonCodeRunService } from '../../../services/python-code-run.service';
 import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
 import { SidePanelService } from '../../../services/side-panel.service';
@@ -38,7 +37,6 @@ import {
     FLOW_ACTIONS_WITHOUT_USE,
     grantPermissions,
 } from '../../../utils/testing/permissions.fixture';
-import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import {
     PYTHON_CODE_RUNNING_MESSAGE,
     SAVE_GRAPH_BEFORE_CODE_RUN_MESSAGE,
@@ -798,80 +796,6 @@ describe('WebhookTriggerNodePanelComponent and the Run permission on this flow',
     );
 });
 
-describe('WebhookTriggerNodePanelComponent file access list', () => {
-    const HIDDEN_ROW = {
-        storage_file: null,
-        can_list: 'unset',
-        can_view: 'allow',
-        can_edit: 'unset',
-        can_delete: 'unset',
-        reference_names: { storage_file: 'payroll.xlsx' },
-    } as const;
-    const ADDED_ROW = {
-        storage_file: 6,
-        can_list: 'allow',
-        can_view: 'allow',
-        can_edit: 'unset',
-        can_delete: 'unset',
-    } as const;
-
-    function open(): ComponentFixture<WebhookTriggerNodePanelComponent> {
-        TestBed.configureTestingModule({
-            providers: [
-                provideLoadedExecutionTimeoutLimits(),
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                { provide: ToastService, useValue: { warning: vi.fn() } },
-                {
-                    provide: PermissionsService,
-                    useValue: { can: () => true, canAny: () => true, canEditSecrets: () => true },
-                },
-                {
-                    provide: SecretsStorageService,
-                    useValue: { secrets: signal([]), namesForIds: () => [], getSecrets: vi.fn() },
-                },
-            ],
-        });
-        TestBed.overrideComponent(WebhookTriggerNodePanelComponent, {
-            set: { imports: [NgTemplateOutlet], schemas: [NO_ERRORS_SCHEMA] },
-        });
-        const fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
-        fixture.componentRef.setInput(
-            'node',
-            mapWebhookTriggerNodeToModel({ ...DTO, storage_access_list: [HIDDEN_ROW] })
-        );
-        fixture.detectChanges();
-        return fixture;
-    }
-
-    it("saves an added row through the shell's Save, keeping the row of a file the user cannot see", () => {
-        const fixture = open();
-        const requestSaveNode = vi
-            .spyOn(TestBed.inject(SidePanelService), 'requestSaveNode')
-            .mockImplementation(() => undefined);
-
-        fixture.componentInstance.form.get('storage_access_list')!.setValue([HIDDEN_ROW, ADDED_ROW]);
-        fixture.componentInstance.onSaveClick();
-
-        const savedNode = requestSaveNode.mock.calls[0][0] as WebhookTriggerNodeModel;
-        expect(savedNode.storageAccessList).toEqual([HIDDEN_ROW, ADDED_ROW]);
-    });
-
-    it("passes the refusal of the node's last save to its list, until a save of the node goes through", () => {
-        const fixture = open();
-        const saveErrors = TestBed.inject(NodeSaveErrorsStore);
-        const nodeId = fixture.componentInstance.node().id;
-
-        saveErrors.setFileAccessRefusal([nodeId], 'Too many single files — grant their folder instead');
-        expect(fixture.componentInstance.fileAccessRefusal()).toBe(
-            'Too many single files — grant their folder instead'
-        );
-
-        saveErrors.setForNode(nodeId, []);
-        expect(fixture.componentInstance.fileAccessRefusal()).toBeNull();
-    });
-});
-
 // jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
 class ResizeObserverStub {
     observe(): void {}
@@ -934,7 +858,6 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
                 imports: [
                     ReactiveFormsModule,
                     CustomInputComponent,
-                    NodeFileAccessFieldComponent,
                     NgTemplateOutlet,
                     CodeEditorComponent,
                     WebhookLegacyUrlComponent,
@@ -953,7 +876,11 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
         overlay = TestBed.inject(OverlayContainer).getContainerElement();
         fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
         const node = mapWebhookTriggerNodeToModel({ ...DTO, webhook_trigger: 7 });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: [],
+        });
         fixture.componentRef.setInput('node', node);
         fixture.detectChanges();
         answerTriggerList([UPGRADED_TRIGGER, OTHER_TRIGGER]);
@@ -1091,7 +1018,6 @@ describe('WebhookTriggerNodePanelComponent trigger card', () => {
                 imports: [
                     ReactiveFormsModule,
                     CustomInputComponent,
-                    NodeFileAccessFieldComponent,
                     NgTemplateOutlet,
                     CodeEditorComponent,
                     WebhookTriggerCardComponent,
@@ -1109,7 +1035,11 @@ describe('WebhookTriggerNodePanelComponent trigger card', () => {
         httpMock = TestBed.inject(HttpTestingController);
         const fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
         const node = mapWebhookTriggerNodeToModel({ ...DTO, webhook_trigger: OFFLINE.id ?? null });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: [],
+        });
         fixture.componentRef.setInput('node', node);
         fixture.detectChanges();
         httpMock.expectOne(LIST_URL).flush({ results: [OFFLINE] });

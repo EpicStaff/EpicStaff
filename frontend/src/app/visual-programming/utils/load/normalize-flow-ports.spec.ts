@@ -49,6 +49,7 @@ describe('normalizeFlowPorts', () => {
             tableNode('table-stale-ports', groups, generatePortsForDecisionTableNode('table-stale-ports', [])),
         ],
         connections: [],
+        storageFilePermissions: [],
     };
 
     it('gives a decision table one output per group that is not explicitly invalid', () => {

@@ -1,5 +1,4 @@
 import { TestBed } from '@angular/core/testing';
-import { MachineFileAccessRow } from '@shared/components';
 import { NodeType } from '@shared/models';
 
 import { ConnectionModel } from '../core/models/connection.model';
@@ -7,7 +6,7 @@ import { AgentNodeModel, NodeModel, ScheduleTriggerNodeModel } from '../core/mod
 import { mapPythonNodeToModel } from '../utils/load/nodes/python-node.mapper';
 import { mapScheduleTriggerNodeToModel } from '../utils/load/nodes/schedule-trigger-node.mapper';
 import { LIVE_NODE_UUID, liveGraph, livePython } from '../utils/testing/live-graph.fixture';
-import { ClipboardService, PasteResult } from './clipboard.service';
+import { ClipboardService } from './clipboard.service';
 import { FlowService } from './flow.service';
 
 function canvasNode(id: string, type: NodeType, overrides: Partial<NodeModel> = {}): NodeModel {
@@ -36,7 +35,7 @@ describe('ClipboardService paste', () => {
     });
 
     function copyAndPaste(...nodes: NodeModel[]): NodeModel[] {
-        flowService.setFlow({ nodes, connections: [] });
+        flowService.setFlow({ nodes, connections: [], storageFilePermissions: [] });
         clipboard.copy({ fNodeIds: nodes.map((node) => node.id), fConnectionIds: [], fGroupIds: [] });
         return clipboard.paste({ x: 400, y: 400 }).newNodes;
     }
@@ -218,7 +217,7 @@ describe('ClipboardService paste', () => {
                 sourcePortId: 'cdt-1_decision-route-billing',
                 targetPortId: 'python-1_python-in',
             };
-            flowService.setFlow({ nodes: [cdt, target], connections: [connection] });
+            flowService.setFlow({ nodes: [cdt, target], connections: [connection], storageFilePermissions: [] });
             clipboard.copy({ fNodeIds: ['cdt-1', 'python-1'], fConnectionIds: [], fGroupIds: [] });
 
             const { newNodes, newConnections } = clipboard.paste({ x: 400, y: 400 });
@@ -237,64 +236,10 @@ describe('ClipboardService paste', () => {
     });
 });
 
-describe('ClipboardService paste of file access lists', () => {
-    const VISIBLE_ROW: MachineFileAccessRow = {
-        storage_file: 5,
-        can_list: 'allow',
-        can_view: 'allow',
-        can_edit: 'unset',
-        can_delete: 'deny',
-    };
-    const HIDDEN_ROW: MachineFileAccessRow = {
-        storage_file: null,
-        can_list: 'unset',
-        can_view: 'allow',
-        can_edit: 'unset',
-        can_delete: 'unset',
-        reference_names: { storage_file: 'payroll.xlsx' },
-    };
-
-    function paste(...nodes: NodeModel[]): PasteResult {
-        const flowService = TestBed.inject(FlowService);
-        const clipboard = TestBed.inject(ClipboardService);
-        flowService.setFlow({ nodes, connections: [] });
-        clipboard.copy({ fNodeIds: nodes.map((node) => node.id), fConnectionIds: [], fGroupIds: [] });
-        return clipboard.paste({ x: 400, y: 400 });
-    }
-
-    it('leaves out the rows of files the user cannot see, counts them, and keeps the source node as it is', () => {
-        const python = canvasNode('python-1', NodeType.PYTHON, { storageAccessList: [VISIBLE_ROW, HIDDEN_ROW] });
-
-        const { newNodes, droppedFileAccessRowCount } = paste(python);
-
-        expect(newNodes[0].storageAccessList).toEqual([VISIBLE_ROW]);
-        expect(droppedFileAccessRowCount).toBe(1);
-        expect(TestBed.inject(FlowService).nodes()[0].storageAccessList).toEqual([VISIBLE_ROW, HIDDEN_ROW]);
-    });
-
-    it('leaves them out of each list of a classification table', () => {
-        const table = canvasNode('cdt-1', NodeType.CLASSIFICATION_TABLE, {
-            preStorageAccessList: [HIDDEN_ROW, VISIBLE_ROW],
-            postStorageAccessList: [HIDDEN_ROW],
-        } as Partial<NodeModel>);
-
-        const { newNodes, droppedFileAccessRowCount } = paste(table);
-
-        expect(newNodes[0]).toMatchObject({ preStorageAccessList: [VISIBLE_ROW], postStorageAccessList: [] });
-        expect(droppedFileAccessRowCount).toBe(2);
-    });
-
-    it('counts nothing for nodes without hidden rows', () => {
-        const python = canvasNode('python-1', NodeType.PYTHON, { storageAccessList: [VISIBLE_ROW] });
-
-        expect(paste(python).droppedFileAccessRowCount).toBe(0);
-    });
-});
-
 describe('ClipboardService node uuid', () => {
     it('gives each paste a new uuid, different from its source and from every other paste', () => {
         const sourceNode = mapPythonNodeToModel(livePython);
-        TestBed.inject(FlowService).setFlow({ nodes: [sourceNode], connections: [] });
+        TestBed.inject(FlowService).setFlow({ nodes: [sourceNode], connections: [], storageFilePermissions: [] });
         const clipboard = TestBed.inject(ClipboardService);
         clipboard.copy({ fNodeIds: [sourceNode.id], fGroupIds: [], fConnectionIds: [] });
 

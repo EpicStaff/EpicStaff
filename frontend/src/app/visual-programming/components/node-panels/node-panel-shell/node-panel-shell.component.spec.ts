@@ -52,7 +52,7 @@ async function mount(isPreview: boolean): Promise<ComponentFixture<NodePanelShel
         ],
     });
     TestBed.overrideComponent(EndNodePanelComponent, { set: { template: '', imports: [] } });
-    TestBed.inject(FlowService).setFlow({ nodes: [endNode], connections: [] });
+    TestBed.inject(FlowService).setFlow({ nodes: [endNode], connections: [], storageFilePermissions: [] });
     TestBed.inject(SidePanelService).setSelectedNodeId(endNode.id);
 
     const fixture = TestBed.createComponent(NodePanelShellComponent);
@@ -206,7 +206,7 @@ describe('NodePanelShellComponent', () => {
         TestBed.overrideComponent(PythonNodePanelComponent, { set: { template: '', imports: [] } });
         const node = liveNodeOfType(NodeType.PYTHON);
         TestBed.inject(FlowService).bindSavedGraph(signal<GraphDto>(liveGraph));
-        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [] });
+        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
         const sidePanel = TestBed.inject(SidePanelService);
         sidePanel.setSelectedNodeId(node.id);
         const fixture = TestBed.createComponent(NodePanelShellComponent);
@@ -289,7 +289,7 @@ describe('NodePanelShellComponent', () => {
         });
         TestBed.overrideComponent(ScheduleTriggerNodePanelComponent, { set: { template: '', imports: [] } });
         grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE });
-        TestBed.inject(FlowService).setFlow({ nodes: [scheduleNode], connections: [] });
+        TestBed.inject(FlowService).setFlow({ nodes: [scheduleNode], connections: [], storageFilePermissions: [] });
         const sidePanel = TestBed.inject(SidePanelService);
         sidePanel.setSelectedNodeId(scheduleNode.id);
         const fixture = TestBed.createComponent(NodePanelShellComponent);
@@ -344,7 +344,11 @@ describe('NodePanelShellComponent', () => {
         TestBed.overrideComponent(ScheduleTriggerNodePanelComponent, { set: { template: '', imports: [] } });
         TestBed.overrideComponent(EndNodePanelComponent, { set: { template: '', imports: [] } });
         grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE });
-        TestBed.inject(FlowService).setFlow({ nodes: [scheduleNode, endNode], connections: [] });
+        TestBed.inject(FlowService).setFlow({
+            nodes: [scheduleNode, endNode],
+            connections: [],
+            storageFilePermissions: [],
+        });
         TestBed.inject(SidePanelService).setSelectedNodeId(scheduleNode.id);
         const fixture = TestBed.createComponent(NodePanelShellComponent);
         fixture.componentRef.setInput('node', scheduleNode);

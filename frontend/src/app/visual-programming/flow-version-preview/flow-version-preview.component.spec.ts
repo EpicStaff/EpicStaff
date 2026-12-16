@@ -157,7 +157,7 @@ describe('FlowVersionPreviewComponent', () => {
 
     beforeEach(() => {
         responses = new Map();
-        liveFlow = { nodes: [], connections: [] };
+        liveFlow = { nodes: [], connections: [], storageFilePermissions: [] };
         TestBed.configureTestingModule({
             providers: [
                 {

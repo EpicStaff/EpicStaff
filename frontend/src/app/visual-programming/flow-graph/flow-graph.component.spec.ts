@@ -210,7 +210,11 @@ describe('FlowGraphComponent', () => {
     afterEach(() => vi.restoreAllMocks());
 
     it('changes nothing in a version preview, but copies the selection for pasting into the live flow', () => {
-        const component = mount(true, { nodes: [createStartNode(), noteNode()], connections: [] }).componentInstance;
+        const component = mount(true, {
+            nodes: [createStartNode(), noteNode()],
+            connections: [],
+            storageFilePermissions: [],
+        }).componentInstance;
         const flowService = TestBed.inject(FlowService);
         vi.spyOn(TestBed.inject(ToastService), 'info').mockImplementation(() => undefined);
         const flowBefore = flowService.getFlowState();
@@ -248,7 +252,7 @@ describe('FlowGraphComponent', () => {
     it('blocks paste and delete for a Viewer (no Flows:Update) in the live editor, and still copies', () => {
         const component = mount(
             false,
-            { nodes: [createStartNode(), noteNode()], connections: [] },
+            { nodes: [createStartNode(), noteNode()], connections: [], storageFilePermissions: [] },
             { canUpdateFlows: false }
         ).componentInstance;
         const flowService = TestBed.inject(FlowService);
@@ -272,7 +276,7 @@ describe('FlowGraphComponent', () => {
         // A save requested while an earlier canvas instance was alive.
         const fixture = mount(
             false,
-            { nodes: [createStartNode()], connections: [] },
+            { nodes: [createStartNode()], connections: [], storageFilePermissions: [] },
             { beforeCreate: () => TestBed.inject(SidePanelService).requestFullSave() }
         );
         const saved: FlowModel[] = [];
@@ -304,7 +308,7 @@ describe('FlowGraphComponent', () => {
         ): void {
             fixture = mount(
                 options.isPreview ?? false,
-                { nodes: [createStartNode(), noteNode()], connections: [] },
+                { nodes: [createStartNode(), noteNode()], connections: [], storageFilePermissions: [] },
                 options
             );
             TestBed.tick();
@@ -589,7 +593,11 @@ describe('FlowGraphComponent', () => {
         function setUp(options: { canUpdateFlows?: boolean; canRunFlows?: boolean }): void {
             fixture = mount(
                 false,
-                { nodes: [createStartNode(), noteNode(), scheduleTriggerNode()], connections: [] },
+                {
+                    nodes: [createStartNode(), noteNode(), scheduleTriggerNode()],
+                    connections: [],
+                    storageFilePermissions: [],
+                },
                 options
             );
             vi.spyOn(TestBed.inject(ToastService), 'info').mockImplementation(() => undefined);
@@ -652,7 +660,11 @@ describe('FlowGraphComponent', () => {
         const unchanged = { status: 'unchanged' as const, fields: [], missingReferences: [] };
         const component = mount(
             true,
-            { nodes: [keptNote, otherNote, grownTable, removedNote], connections: [keptEdge, removedEdge] },
+            {
+                nodes: [keptNote, otherNote, grownTable, removedNote],
+                connections: [keptEdge, removedEdge],
+                storageFilePermissions: [],
+            },
             {
                 diffState: {
                     nodes: new Map<string, UnionNodeDiffState>([
@@ -757,7 +769,7 @@ describe('FlowGraphComponent', () => {
             vi.spyOn(toast, 'success').mockImplementation(() => undefined);
             flowService = TestBed.inject(FlowService);
             fixture = TestBed.createComponent(FlowGraphComponent);
-            fixture.componentRef.setInput('flowState', { nodes, connections: [] });
+            fixture.componentRef.setInput('flowState', { nodes, connections: [], storageFilePermissions: [] });
             fixture.componentRef.setInput('currentFlowId', 3);
             fixture.detectChanges();
             return fixture.componentInstance;
@@ -1139,17 +1151,9 @@ describe('FlowGraphComponent', () => {
             });
 
             it('leaves a node holding a row of a file the user cannot see in the flow: a move would cut it', () => {
-                const hiddenRow = {
-                    storage_file: null,
-                    can_list: 'unset',
-                    can_view: 'allow',
-                    can_edit: 'unset',
-                    can_delete: 'unset',
-                    reference_names: { storage_file: 'payroll.xlsx' },
-                } as const;
                 mountCanvas(FLOW_ACTIONS_WITH_USE, [
                     pythonNode('python-plain', { x: 400, y: 0 }),
-                    { ...pythonNode('python-files', { x: 0, y: 0 }), storageAccessList: [hiddenRow] } as NodeModel,
+                    { ...pythonNode('python-files', { x: 0, y: 0 }), graphStorageFilePermissions: [null] },
                 ]);
 
                 const extracted = extractSelection(['python-plain', 'python-files']);
@@ -1180,15 +1184,6 @@ describe('FlowGraphComponent', () => {
         });
 
         describe('file nodes, for a user without any Files permission', () => {
-            function fileExtractorNode(storageAccessList: NodeModel['storageAccessList'] = []): NodeModel {
-                return {
-                    ...pythonNode('file-extractor-1', { x: 0, y: 0 }),
-                    type: NodeType.FILE_EXTRACTOR,
-                    node_name: 'File Extractor #1',
-                    storageAccessList,
-                } as unknown as NodeModel;
-            }
-
             it.each([NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT])(
                 'adds a %s node from the context menu',
                 (type) => {
@@ -1205,38 +1200,6 @@ describe('FlowGraphComponent', () => {
                     expect(flowService.nodes().filter((node) => node.type === type).length).toBe(1);
                 }
             );
-
-            it('pastes a file node without the rows of files the user cannot see, saying so', async () => {
-                const hiddenRow = {
-                    storage_file: null,
-                    can_list: 'unset',
-                    can_view: 'allow',
-                    can_edit: 'unset',
-                    can_delete: 'unset',
-                    reference_names: { storage_file: 'payroll.xlsx' },
-                } as const;
-                mountCanvas(FLOW_ACTIONS_WITH_USE, [fileExtractorNode([hiddenRow])]);
-                grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE });
-                vi.spyOn(flowElement().injector.get(FFlowComponent), 'getSelection').mockReturnValue({
-                    fNodeIds: ['file-extractor-1'],
-                    fGroupIds: [],
-                    fConnectionIds: [],
-                });
-
-                pressShortcut('c');
-                pressShortcut('v');
-                await new Promise((resolve) => setTimeout(resolve, 0));
-
-                const pasted = flowService.nodes().filter((node) => node.id !== 'file-extractor-1');
-                expect(pasted.map((node) => [node.type, node.storageAccessList])).toEqual([
-                    [NodeType.FILE_EXTRACTOR, []],
-                ]);
-                expect(warning).toHaveBeenCalledWith(
-                    "1 file access row of files you can't see was not pasted.",
-                    6000,
-                    'bottom-right'
-                );
-            });
         });
 
         it('leaves a trigger node in place when a saved decision table grows over it, but moves the others', () => {
@@ -1344,7 +1307,8 @@ describe('FlowGraphComponent', () => {
                     getConnectionDiff(before, current, idMap),
                     current,
                     idMap,
-                    1
+                    1,
+                    before
                 );
                 const [nodeA, nodeB] = imported;
                 expect(payload['python_node_list']).toEqual([
@@ -1402,6 +1366,7 @@ describe('FlowGraphComponent', () => {
         const component = mount(false, {
             nodes: [table, pythonNode('py1'), pythonNode('py2')],
             connections: [],
+            storageFilePermissions: [],
         }).componentInstance;
         const flowService = TestBed.inject(FlowService);
         vi.spyOn(TestBed.inject(ToastService), 'warning').mockImplementation(() => undefined);
@@ -1496,7 +1461,8 @@ describe('FlowGraphComponent', () => {
             getConnectionDiff(previous, flowToSave, idMap),
             flowToSave,
             idMap,
-            graph.save_version
+            graph.save_version,
+            previous
         );
         expect(payload['agent_node_list']).toEqual([
             expect.objectContaining({ id: liveAgent.id, metadata: { position: { x: 0, y: 0 } } }),

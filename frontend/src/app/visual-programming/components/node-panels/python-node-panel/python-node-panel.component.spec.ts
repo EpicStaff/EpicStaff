@@ -398,7 +398,11 @@ describe('PythonNodePanelComponent node name', () => {
         });
         TestBed.overrideComponent(PythonNodePanelComponent, { set: { template: '', imports: [] } });
         const otherNode = { ...pythonNode, id: 'python-2', node_name: otherNodeName };
-        TestBed.inject(FlowService).setFlow({ nodes: [pythonNode, otherNode], connections: [] });
+        TestBed.inject(FlowService).setFlow({
+            nodes: [pythonNode, otherNode],
+            connections: [],
+            storageFilePermissions: [],
+        });
         const fixture = TestBed.createComponent(PythonNodePanelComponent);
         fixture.componentRef.setInput('node', pythonNode);
         fixture.detectChanges();
@@ -885,31 +889,6 @@ describe('PythonNodePanelComponent code that reads secrets', () => {
         open(canUseSecrets);
 
         expect(locks()).toEqual({ codeEditor: locked, venv: locked });
-    });
-});
-
-describe('PythonNodePanelComponent file access list', () => {
-    it('saves the rows the list holds, the row of a file the user cannot see included', () => {
-        const hidden = {
-            storage_file: null,
-            can_list: 'unset',
-            can_view: 'allow',
-            can_edit: 'unset',
-            can_delete: 'unset',
-            reference_names: { storage_file: 'payroll.xlsx' },
-        } as const;
-        const added = {
-            storage_file: 6,
-            can_list: 'allow',
-            can_view: 'allow',
-            can_edit: 'deny',
-            can_delete: 'unset',
-        } as const;
-        const panel = create(false);
-
-        panel.form.get('storage_access_list')!.setValue([hidden, added]);
-
-        expect(panel.onSaveSilently()?.storageAccessList).toEqual([hidden, added]);
     });
 });
 

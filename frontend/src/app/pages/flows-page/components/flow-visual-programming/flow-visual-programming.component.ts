@@ -44,16 +44,13 @@ import {
 import {
     escapeHtml,
     extractApiErrors,
-    extractErrorCode,
     extractServerMessage,
-    fileAccessRefusalMessage,
     formatDeniedEntitiesMessage,
     formatNodeLabel,
     generateUuid,
     httpFailureReason,
     isSpendLimitRefusal,
     joinErrorMessages,
-    readRefusal,
 } from '@shared/utils';
 import {
     catchError,
@@ -124,10 +121,6 @@ import { getNodeTitle } from '../../../../visual-programming/core/enums/node-tit
 import { hasMissingCdtLlmConfig } from '../../../../visual-programming/core/helpers/cdt-default-llm.util';
 import { invalidKeyValueNodeMessages } from '../../../../visual-programming/core/helpers/key-value-node.helpers';
 import { renumberUnsavedNodesHolding } from '../../../../visual-programming/core/helpers/node-number.util';
-import {
-    hasStorageAccessRows,
-    storageAccessFileIds,
-} from '../../../../visual-programming/core/helpers/node-storage-access.util';
 import { loadedOrgDefaultConfigId } from '../../../../visual-programming/core/helpers/org-default-models.util';
 import { isTriggerNodeType } from '../../../../visual-programming/core/helpers/trigger-node-type.util';
 import { EditorActionId } from '../../../../visual-programming/core/keymap/editor-actions';
@@ -184,7 +177,6 @@ import {
     hasTriggerNodeWrites,
     mapBulkSaveErrors,
     MappedSaveErrors,
-    NodeDiff,
     NodeDiffByType,
     patchCdtPromptBackendIds,
     patchFlowStateWithBackendIds,
@@ -230,18 +222,10 @@ interface ButtonShortcut {
 const CDT_EXPLANATIONS_SAVE_DEBOUNCE_MS = 1500;
 
 /**
- * A flow save shows a refusal of the file access it gives above the nodes' lists itself: the interceptor skips that
- * 403. Any other 403 keeps the interceptor's toast and permission refresh (the role may have changed).
+ * A flow save toasts a refusal of an item it names itself: the interceptor skips that 403. Any other 403 keeps the
+ * interceptor's toast and permission refresh (the role may have changed).
  */
 const FILE_ACCESS_SAVE_CONTEXT = new HttpContext().set(INLINE_FORBIDDEN_CODES, new Set(['entity_permission_denied']));
-
-/** The file ids a refusal names (`denied_entities` of kind `file`); `null` when it names no file at all. */
-function refusedFileIds(error: unknown): number[] | null {
-    if (extractErrorCode(error) === 'temporary_policy_too_large') return [];
-    const files = readRefusal(error).denied_entities.filter((entity) => entity.entity_type === 'file');
-    if (files.length === 0) return null;
-    return files.flatMap((entity) => (typeof entity.id === 'number' ? [entity.id] : []));
-}
 
 /** The toast text of a refused save: a 403 about items names them, as the interceptor would have. */
 function forbiddenOrHttpErrorMessage(error: HttpErrorResponse): string {
@@ -370,7 +354,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     protected readonly collaborationEditors = this.wsService.editors;
     public readonly loadedFlowState = computed<FlowModel>(() => {
         const graph = this.graphState();
-        if (!graph) return { nodes: [], connections: [] };
+        if (!graph) return { nodes: [], connections: [], storageFilePermissions: [] };
         return buildFlowModelFromGraphDto(graph);
     });
     public readonly currentFlowState = computed<FlowModel>(() => this.flowService.getFlowState());
@@ -875,7 +859,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         );
 
         // Step 4: Build the subflow save payload (empty previous = all creates).
-        const emptyFlow: FlowModel = { nodes: [], connections: [] };
+        const emptyFlow: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
         const subflowNodeDiff = getNodeDiff(emptyFlow, subflowModel);
         const subflowIdMap = buildUuidToBackendIdMap(subflowModel.nodes);
         const subflowConnectionDiff = getConnectionDiff(emptyFlow, subflowModel, subflowIdMap);
@@ -885,7 +869,8 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             subflowConnectionDiff,
             subflowModel,
             subflowIdMap,
-            newGraphDto.save_version
+            newGraphDto.save_version,
+            emptyFlow
         );
 
         // Step 5: Bulk-save the subflow nodes to the server. If this save or the parent's fails, the new flow is
@@ -1336,7 +1321,8 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             connectionDiff,
             flowToSave,
             idMap,
-            this.graphState()!.save_version
+            this.graphState()!.save_version,
+            previous
         );
 
         return this.flowApiService.bulkSaveGraph(graphId, payload, FILE_ACCESS_SAVE_CONTEXT).pipe(
@@ -1360,11 +1346,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.toastService.warning(
                         'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
-                } else if (
-                    this.isCurrentGraph(graphId) &&
-                    this.showFileAccessRefusal(err, nodeDiff, "Couldn't save the flow")
-                ) {
-                    // Shown above the file access lists of the nodes it is about.
                 } else if (err.status === 400) {
                     if (!this.isCurrentGraph(graphId)) return EMPTY;
                     // The backend checks every node of the save before refusing it, so these replace all earlier ones.
@@ -1399,37 +1380,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         return refused.unplaced.length > 0
             ? `${fieldsRefused} Also: ${joinErrorMessages(refused.unplaced)}`
             : fieldsRefused;
-    }
-
-    /**
-     * A save refused over file access (an action the saver does not hold on a file, a list too long for one storage
-     * credential) is shown above the file access lists of the sent nodes whose rows name a refused file. When no row
-     * names one (a list too long, a file inside a granted folder), it goes on every sent node with rows; toasted only
-     * when no such node was sent. False for any other error, a refusal naming no file included.
-     */
-    private showFileAccessRefusal(
-        error: HttpErrorResponse,
-        nodeDiff: ReturnType<typeof getNodeDiff>,
-        prefix: string
-    ): boolean {
-        const message = fileAccessRefusalMessage(error);
-        const refusedFiles = refusedFileIds(error);
-        if (message === null || refusedFiles === null) return false;
-        const diffs: NodeDiff<NodeModel>[] = Object.values(nodeDiff);
-        const nodesWithRows = diffs
-            .flatMap((diff) => [...diff.toCreate, ...diff.toUpdate.map(({ current }) => current)])
-            .filter(hasStorageAccessRows);
-        const namingRefusedFile = nodesWithRows.filter((node) => {
-            const fileIds = storageAccessFileIds(node);
-            return refusedFiles.some((fileId) => fileIds.has(fileId));
-        });
-        const nodeIds = (namingRefusedFile.length > 0 ? namingRefusedFile : nodesWithRows).map((node) => node.id);
-        if (nodeIds.length > 0) {
-            this.nodeSaveErrors.setFileAccessRefusal(nodeIds, message);
-        } else {
-            this.toastService.error(`${prefix}. ${message}`);
-        }
-        return true;
     }
 
     private onFlowSaved(
@@ -1544,11 +1494,17 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         const node = wholeFlow.nodes.find((candidate) => candidate.id === nodeId);
         if (!node) return EMPTY;
 
+        // Only this node is diffed and sent; the Flow files go with it when they changed (see `buildBulkSavePayload`).
         const previousForDiff: FlowModel = {
             nodes: node.backendId != null ? previous.nodes.filter((n) => n.backendId === node.backendId) : [],
             connections: [],
+            storageFilePermissions: previous.storageFilePermissions,
         };
-        const singleNodeFlow: FlowModel = { nodes: [node], connections: [] };
+        const singleNodeFlow: FlowModel = {
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: wholeFlow.storageFilePermissions,
+        };
         const nodeDiff = getNodeDiff(previousForDiff, singleNodeFlow);
         if (this.refuseTriggerNodeWrites(nodeDiff)) {
             return EMPTY;
@@ -1566,7 +1522,8 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             connectionDiff,
             wholeFlow,
             idMap,
-            this.graphState()!.save_version
+            this.graphState()!.save_version,
+            previous
         );
 
         return this.flowApiService.bulkSaveGraph(graphId, payload, FILE_ACCESS_SAVE_CONTEXT).pipe(
@@ -1581,12 +1538,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 // patching only `backendId` would drop the agent task ids and the
                 // schedule-trigger fields, leaving those nodes dirty forever after a
                 // successful save.
-                const sentFlow = patchFlowStateWithBackendIds(
-                    { nodes: [node], connections: [] },
-                    previous,
-                    nodeDiff,
-                    responseGraph
-                );
+                const sentFlow = patchFlowStateWithBackendIds(singleNodeFlow, previous, nodeDiff, responseGraph);
                 const liveFlow = patchLiveFlowWithBackendIds(
                     clearStaleIds(previous, this.currentFlowState()),
                     sentFlow,
@@ -1605,7 +1557,14 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                         : [...prev.nodes, savedNode];
                     this.savedFlowStateService.setSavedFlow(
                         cloneFlowState(
-                            withNodeNumbers({ nodes: nextNodes, connections: prev.connections }, movedNumbers)
+                            withNodeNumbers(
+                                {
+                                    nodes: nextNodes,
+                                    connections: prev.connections,
+                                    storageFilePermissions: sentFlow.storageFilePermissions,
+                                },
+                                movedNumbers
+                            )
                         )
                     );
                 }
@@ -1621,11 +1580,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.toastService.warning(
                         'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
-                } else if (
-                    this.isCurrentGraph(graphId) &&
-                    this.showFileAccessRefusal(err, nodeDiff, "Couldn't save the node")
-                ) {
-                    // Shown above the node's file access lists.
                 } else if (err.status === 400) {
                     if (!this.isCurrentGraph(graphId)) return EMPTY;
                     // Only this node was sent; the errors of the others stand.

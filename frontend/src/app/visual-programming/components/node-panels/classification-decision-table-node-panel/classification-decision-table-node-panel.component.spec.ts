@@ -41,7 +41,6 @@ import { createFlowConnection } from '../../../utils/connection.factory';
 import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from '../../../utils/save/diff';
 import { buildBulkSavePayload } from '../../../utils/save/payload';
 import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
-import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { CdtDecisionTreeBlockComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-block/cdt-decision-tree-block.component';
 import { CdtDecisionTreeDialogComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-dialog.component';
 import { CdtSystemOneEntryComponent } from './cdt-system-one-entry/cdt-system-one-entry.component';
@@ -213,15 +212,17 @@ function renderPanel(node: NodeModel): ComponentFixture<ClassificationDecisionTa
 
 /** What a bulk save sends for `node` as a new node of the flow. */
 function sentTableItem(node: NodeModel): Record<string, unknown> {
-    const current: FlowModel = { nodes: [node], connections: [] };
+    const previous: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
+    const current: FlowModel = { nodes: [node], connections: [], storageFilePermissions: [] };
     const idMap = buildUuidToBackendIdMap(current.nodes);
     const payload = buildBulkSavePayload(
         1,
-        getNodeDiff({ nodes: [], connections: [] }, current),
-        getConnectionDiff({ nodes: [], connections: [] }, current, idMap),
+        getNodeDiff(previous, current),
+        getConnectionDiff(previous, current, idMap),
         current,
         idMap,
-        1
+        1,
+        previous
     );
     return (payload['classification_decision_table_node_list'] as Record<string, unknown>[])[0];
 }
@@ -233,6 +234,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
         flowService.setFlow({
             nodes: [tableNode(), pythonNode('py1'), pythonNode('py2')],
             connections: [APPROVE_CONNECTION, UNRELATED_CONNECTION],
+            storageFilePermissions: [],
         });
         const fixture = renderPanel(flowService.nodes()[0]);
         fixture.componentInstance.conditionGroups.set(CANVAS_ROWS.map((row) => ({ ...row })));
@@ -272,6 +274,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
                 } as unknown as ClassificationDecisionTableNodeModel,
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         const fixture = renderPanel(flowService.nodes()[0]);
         const panel = fixture.componentInstance;
@@ -308,6 +311,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
                 } as ClassificationDecisionTableNodeModel,
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         TestBed.inject(SavedFlowStateService).setSavedFlow(flowService.getFlowState());
         const fixture = renderPanel(flowService.nodes()[0]);
@@ -376,7 +380,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
     it('sends a new System One entry as a System One entry with the config its card emits', () => {
         configurePanelTestBed();
         const flowService = TestBed.inject(FlowService);
-        flowService.setFlow({ nodes: [tableNode()], connections: [] });
+        flowService.setFlow({ nodes: [tableNode()], connections: [], storageFilePermissions: [] });
         TestBed.inject(SavedFlowStateService).setSavedFlow(flowService.getFlowState());
         const fixture = renderPanel(flowService.nodes()[0]);
         const panel = fixture.componentInstance;
@@ -428,6 +432,7 @@ describe('ClassificationDecisionTableNodePanelComponent — enabling Continue on
         flowService.setFlow({
             nodes: [tableNode(), pythonNode('py1'), pythonNode('py2')],
             connections: [APPROVE_CONNECTION, UNRELATED_CONNECTION],
+            storageFilePermissions: [],
         });
         vi.spyOn(TestBed.inject(ToastService), 'error').mockImplementation(() => undefined);
         const fixture = renderPanel(flowService.nodes()[0]);
@@ -484,6 +489,7 @@ describe('ClassificationDecisionTableNodePanelComponent — explanations in a re
                 } as unknown as ClassificationDecisionTableNodeModel,
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         const fixture = renderPanel(flowService.nodes()[0]);
         const panel = fixture.componentInstance;
@@ -525,6 +531,7 @@ describe('ClassificationDecisionTableNodePanelComponent — export and the pre-c
                 } as ClassificationDecisionTableNodeModel,
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         TestBed.inject(SavedFlowStateService).setSavedFlow(flowService.getFlowState());
         fixture = renderPanel(flowService.nodes()[0]);
@@ -602,46 +609,6 @@ describe('ClassificationDecisionTableNodePanelComponent — export and the pre-c
     });
 });
 
-describe('ClassificationDecisionTableNodePanelComponent — a file access list per code', () => {
-    const PRE_ROW = {
-        storage_file: 5,
-        can_list: 'allow',
-        can_view: 'allow',
-        can_edit: 'unset',
-        can_delete: 'unset',
-    } as const;
-    const POST_ROW = {
-        storage_file: 6,
-        can_list: 'unset',
-        can_view: 'allow',
-        can_edit: 'allow',
-        can_delete: 'deny',
-    } as const;
-
-    it('saves the rows of each code on its own list', () => {
-        configurePanelTestBed();
-        const fixture = renderPanel({ ...tableNode(), preStorageAccessList: [], postStorageAccessList: [] });
-
-        fixture.componentInstance.form.get('pre_storage_access_list')!.setValue([PRE_ROW]);
-        fixture.componentInstance.form.get('post_storage_access_list')!.setValue([POST_ROW]);
-
-        expect(fixture.componentInstance.onSaveSilently()).toMatchObject({
-            preStorageAccessList: [PRE_ROW],
-            postStorageAccessList: [POST_ROW],
-        });
-    });
-
-    it('locks the file access list in a version preview', () => {
-        configurePanelTestBed({ isPreview: true });
-        const fixture = renderPanel(tableNode());
-        fixture.componentInstance.setActiveTab('postcomputation');
-        fixture.detectChanges();
-
-        const list = fixture.debugElement.query(By.directive(NodeFileAccessFieldComponent));
-        expect(list.componentInstance.readonly()).toBe(true);
-    });
-});
-
 describe('ClassificationDecisionTableNodePanelComponent — the pre-computation Input List on save', () => {
     it('saves the filled and the named rows as they are, and leaves out a row added and left empty', () => {
         configurePanelTestBed();
@@ -697,6 +664,7 @@ describe('ClassificationDecisionTableNodePanelComponent — naming a new System 
         flowService.setFlow({
             nodes: [{ ...node, data: { ...node.data, table: { ...node.data.table, prompts } } }],
             connections: [],
+            storageFilePermissions: [],
         });
         TestBed.inject(SavedFlowStateService).setSavedFlow(flowService.getFlowState());
         const fixture = renderPanel(flowService.nodes()[0]);
@@ -929,7 +897,7 @@ describe('ClassificationDecisionTableNodePanelComponent — explaining a rule of
             },
             ports: generatePortsForClassificationDecisionTableNode(NODE_ID, EXPLAINABLE_ROWS),
         } as unknown as ClassificationDecisionTableNodeModel;
-        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [] });
+        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
         const fixture = renderPanel(node);
         answerDefaultModels({ cdt_llm_config: ORG_DEFAULT });
         fixture.detectChanges();

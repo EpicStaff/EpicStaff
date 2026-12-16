@@ -1,4 +1,3 @@
-import type { MachineFileAccessRow } from '@shared/components';
 import { AuthorshipFields, CreatePythonCodeRequest, GetPythonCodeRequest } from '@shared/models';
 
 import { NodeIdentityDto } from './node-identity.model';
@@ -18,8 +17,8 @@ export interface GetWebhookTriggerNodeRequest extends AuthorshipFields, NodeIden
     webhook_trigger: number | null;
     /** Payload used by "Run with test payload"; a JSON object, `{}` when unset. */
     test_payload: Record<string, unknown>;
-    /** Absent in a version snapshot older than file access lists. */
-    storage_access_list?: MachineFileAccessRow[];
+    /** Ids of the picked Flow files; `null` for a file the reader can't see. Absent in an older version snapshot. */
+    graph_storage_file_permissions?: (number | null)[];
 }
 
 export interface CreateWebhookTriggerNodeRequest {
@@ -33,5 +32,5 @@ export interface CreateWebhookTriggerNodeRequest {
     /** Bulk save accepts only the id of an existing trigger; triggers are created through `/webhook-triggers/`. */
     webhook_trigger: number | null;
     test_payload: Record<string, unknown>;
-    storage_access_list?: MachineFileAccessRow[];
+    graph_storage_file_permissions?: (number | null)[];
 }

@@ -72,6 +72,7 @@ export function unpackSubflow(
     const updatedParentNodes = redirectParentDecisionTableRefs(remainingParentNodes, subGraphNodeId, firstNewEntryId);
 
     return {
+        ...parentFlow,
         nodes: [...updatedParentNodes, ...copiedNodes],
         connections: [...remainingParentConnections, ...copiedConnections, ...rewiredConnections],
     };

@@ -163,7 +163,7 @@ describe('TelegramTriggerNodePanelComponent', () => {
     }
 
     function markSaved(...nodes: TelegramTriggerNodeModel[]): void {
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes, connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes, connections: [], storageFilePermissions: [] });
         fixture?.detectChanges();
     }
 
@@ -177,7 +177,11 @@ describe('TelegramTriggerNodePanelComponent', () => {
     /** Opens a node whose canvas state equals its saved state, as right after loading the flow. */
     function openSaved(node: TelegramTriggerNodeModel, options: Options = {}): TelegramTriggerNodePanelComponent {
         configure(options);
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: [],
+        });
         return render(node);
     }
 
@@ -625,7 +629,11 @@ describe('TelegramTriggerNodePanelComponent Online switch of the picked trigger 
         httpMock = TestBed.inject(HttpTestingController);
         overlay = TestBed.inject(OverlayContainer).getContainerElement();
         const node = telegramNode({ fields: [] });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: [],
+        });
         fixture = TestBed.createComponent(TelegramTriggerNodePanelComponent);
         fixture.componentRef.setInput('node', node);
         fixture.detectChanges();

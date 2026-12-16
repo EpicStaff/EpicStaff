@@ -132,7 +132,7 @@ export function mapClassificationDecisionTableNodeToModel(
         output_variable_path: null,
         size: ui.size,
         explanations: readCdtExplanations(n.metadata as Record<string, unknown> | undefined),
-        preStorageAccessList: n.pre_storage_access_list,
-        postStorageAccessList: n.post_storage_access_list,
+        preGraphStorageFilePermissions: n.pre_graph_storage_file_permissions,
+        postGraphStorageFilePermissions: n.post_graph_storage_file_permissions,
     };
 }

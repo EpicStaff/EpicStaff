@@ -343,7 +343,7 @@ function patchWithBackendIds(
         return { ...connection, data: backendEdge };
     });
 
-    return { nodes: patchedNodes, connections: patchedConnections };
+    return { ...currentFlow, nodes: patchedNodes, connections: patchedConnections };
 }
 
 function buildCreatedNodeIdMap(

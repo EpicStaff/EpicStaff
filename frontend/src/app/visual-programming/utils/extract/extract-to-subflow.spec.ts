@@ -126,6 +126,7 @@ describe('extractToSubflow', () => {
                 makeConnection('start-1', 'start-start', 'a', 'task-in'),
                 makeConnection('a', 'task-out', 'b', 'task-in'),
             ],
+            storageFilePermissions: [],
         };
 
         const { subflowModel } = extractToSubflow(parentFlow, new Set(['a', 'b', 'orphan']), 'sg-1', 42, 1);
@@ -168,7 +169,7 @@ describe('extractToSubflow', () => {
                 ],
             } as unknown as NodeModel['data'],
         });
-        const parentFlow: FlowModel = { nodes: [makeStartNode(), agent], connections: [] };
+        const parentFlow: FlowModel = { nodes: [makeStartNode(), agent], connections: [], storageFilePermissions: [] };
 
         const { subflowModel } = extractToSubflow(parentFlow, new Set(['agent']), 'sg-1', 42, 1);
 
@@ -192,6 +193,7 @@ describe('extractToSubflow', () => {
         const parentFlow: FlowModel = {
             nodes: [makeStartNode(), makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } })],
             connections: [makeConnection('start-1', 'start-start', 'a', 'task-in')],
+            storageFilePermissions: [],
         };
 
         const { parentModel } = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
@@ -213,6 +215,7 @@ describe('extractToSubflow', () => {
                 makeConnection('picked', 'task-out', 'after', 'python-in'),
                 makeConnection('before', 'python-out', 'after', 'python-in'),
             ],
+            storageFilePermissions: [],
         };
 
         // The parent's Start is never moved, even when selected.
@@ -251,6 +254,7 @@ describe('extractToSubflow', () => {
                 makeNode('left-behind', NodeType.TASK),
             ],
             connections: [],
+            storageFilePermissions: [],
         };
 
         const { parentModel, subflowModel } = extractToSubflow(
@@ -280,6 +284,7 @@ describe('extractToSubflow', () => {
                 makeNode('b', NodeType.TASK, { nodeNumber: 7 }),
             ],
             connections: [],
+            storageFilePermissions: [],
         };
 
         const { parentModel, subflowModel } = extractToSubflow(parentFlow, new Set(['a', 'b']), 'sg-1', 42, 8);
@@ -449,6 +454,7 @@ describe('extractToSubflow', () => {
         const parentFlow: FlowModel = {
             nodes: [makeStartNode(initialState), ...selected, ...leftBehind],
             connections: [],
+            storageFilePermissions: [],
         };
 
         const { parentModel } = extractToSubflow(parentFlow, new Set(selected.map((node) => node.id)), 'sg-1', 42, 1);

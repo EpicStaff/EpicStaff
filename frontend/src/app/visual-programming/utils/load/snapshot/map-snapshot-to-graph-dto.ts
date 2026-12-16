@@ -216,6 +216,8 @@ export function mapSnapshotToGraphDto(
         metadata: (snapshot.metadata ?? {}) as unknown as FlowModel,
         ...nodeLists,
         edge_list: (snapshot.edge_list ?? []).map((edge) => ({ ...edge, graph: 0 })),
+        // A preview is never saved, so its canvas holds no Flow files.
+        storage_file_permissions: [],
     };
 }
 

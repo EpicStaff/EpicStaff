@@ -128,7 +128,6 @@ import {
 } from '../../missing-reference-note/missing-reference-note.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { routeTargetFormat } from '../shared/diff/route-target-format';
-import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { NodeSaveErrorsComponent } from '../shared/node-save-errors/node-save-errors.component';
 import {
     CDT_HEADER_COLLAPSE_AT,
@@ -180,7 +179,6 @@ type TabType = 'table' | 'precomputation' | 'postcomputation' | 'prompts';
         DiffFieldMarkComponent,
         CodeDiffViewComponent,
         HintMessageComponent,
-        NodeFileAccessFieldComponent,
         NodeSaveErrorsComponent,
         TooltipComponent,
     ],
@@ -676,8 +674,6 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             fallback_llm_config: [tableData.fallback_llm_config ?? null],
             pre_execution_timeout: this.preExecutionTimeout.control,
             post_execution_timeout: this.postExecutionTimeout.control,
-            pre_storage_access_list: [node.preStorageAccessList],
-            post_storage_access_list: [node.postStorageAccessList],
         });
 
         this.initializeInputMapArray(form, 'pre_input_map', preComp.input_map || {});
@@ -807,8 +803,6 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             // before `node()` has caught up with the move, so its copy would put the
             // explanations back under the keys they were just moved from.
             explanations: this.canvasNode()?.explanations ?? currentNode.explanations,
-            preStorageAccessList: this.form.get('pre_storage_access_list')?.value ?? undefined,
-            postStorageAccessList: this.form.get('post_storage_access_list')?.value ?? undefined,
             node_name: this.form.value.node_name,
             size: updatedSize,
             ports: updatedPorts,

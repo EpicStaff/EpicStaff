@@ -29,20 +29,17 @@ const dto: PythonNode = {
 
 /** The `python_code` a save would send for the one python node in `current`. */
 function savedPythonCode(previous: PythonNodeModel, current: PythonNodeModel): Record<string, unknown> {
-    const diff = getNodeDiff(
-        { nodes: [previous], connections: [] } as unknown as FlowModel,
-        {
-            nodes: [current],
-            connections: [],
-        } as unknown as FlowModel
-    );
+    const savedFlow: FlowModel = { nodes: [previous], connections: [], storageFilePermissions: [] };
+    const currentFlow: FlowModel = { nodes: [current], connections: [], storageFilePermissions: [] };
+    const diff = getNodeDiff(savedFlow, currentFlow);
     const payload = buildBulkSavePayload(
         1,
         diff,
         { toCreate: [], toDelete: [], toUpdate: [] },
-        { nodes: [current], connections: [] } as unknown as FlowModel,
+        currentFlow,
         new Map(),
-        1
+        1,
+        savedFlow
     );
     const [node] = payload['python_node_list'] as Record<string, unknown>[];
     return node['python_code'] as Record<string, unknown>;

@@ -32,12 +32,6 @@ function scheduleDateTime(value: unknown): string {
     return `${day}.${month}.${year} at ${hour}:${minute}`;
 }
 
-/** A file access list as the diff projects it (`{'#12': 'View allowed'}`): `#12: View allowed, ...`, or `No files`. */
-function fileAccessListText(value: unknown): string {
-    const rows = Object.entries((value ?? {}) as Record<string, string>);
-    return rows.length > 0 ? rows.map(([file, access]) => `${file}: ${access}`).join(', ') : 'No files';
-}
-
 export const FIELD_DISPLAY = {
     node_name: { label: 'Name' },
     input_map: { label: 'Input map' },
@@ -52,7 +46,7 @@ export const FIELD_DISPLAY = {
     'python_code.venv_id': { label: 'Virtual environment', kind: 'entityRef' },
     'python_code.secret_names': { label: 'Secrets' },
     'python_code.execution_timeout': { label: 'Code timeout', format: clockDuration },
-    storage_access_list: { label: 'File access', format: fileAccessListText },
+    graph_storage_file_permissions: { label: 'Files' },
     webhook_trigger: { label: 'Webhook trigger', kind: 'entityRef' },
     telegram_bot_api_key_secret_id: { label: 'Bot key secret', kind: 'entityRef' },
     fields: { label: 'Telegram fields' },
@@ -116,14 +110,14 @@ export const FIELD_DISPLAY = {
     'pre_computation.output_variable_path': { label: 'Pre-computation output variable path' },
     'pre_computation.secret_names': { label: 'Pre-computation secrets' },
     'pre_computation.execution_timeout': { label: 'Pre-computation code timeout', format: clockDuration },
-    pre_storage_access_list: { label: 'Pre-computation file access', format: fileAccessListText },
+    pre_graph_storage_file_permissions: { label: 'Pre-computation files' },
     post_computation: { label: 'Post-computation' },
     'post_computation.code': { label: 'Post-computation code', kind: 'text' },
     'post_computation.input_map': { label: 'Post-computation input map' },
     'post_computation.output_variable_path': { label: 'Post-computation output variable path' },
     'post_computation.secret_names': { label: 'Post-computation secrets' },
     'post_computation.execution_timeout': { label: 'Post-computation code timeout', format: clockDuration },
-    post_storage_access_list: { label: 'Post-computation file access', format: fileAccessListText },
+    post_graph_storage_file_permissions: { label: 'Post-computation files' },
     default_llm_config: { label: 'Default LLM', kind: 'entityRef' },
     fallback_llm_config: { label: 'Fallback LLM', kind: 'entityRef' },
     prompts: { label: 'Prompts' },

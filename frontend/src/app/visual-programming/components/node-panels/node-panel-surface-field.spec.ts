@@ -106,15 +106,16 @@ describe('Agent and Task panels: the Surface field and the surfaces read permiss
             rename(fixture, 'Renamed');
             const saved = fixture.componentInstance.onSave()!;
 
-            const previous = { nodes: [stored], connections: [] } as unknown as FlowModel;
-            const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+            const previous = { nodes: [stored], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
+            const current = { nodes: [saved], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
             const payload = buildBulkSavePayload(
                 1,
                 getNodeDiff(previous, current),
                 { toCreate: [], toDelete: [], toUpdate: [] },
                 current,
                 new Map(),
-                1
+                1,
+                previous
             );
             expect(payload[panelCase.payloadKey]).toEqual([
                 expect.objectContaining({

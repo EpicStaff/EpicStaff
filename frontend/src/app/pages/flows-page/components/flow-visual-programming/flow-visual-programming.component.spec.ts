@@ -30,7 +30,6 @@ import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs';
 
 import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
-import { INLINE_FORBIDDEN_CODES } from '../../../../core/interceptors/inline-forbidden-codes.context';
 import { UnsavedChangesRegistry } from '../../../../core/services/unsaved-changes-registry.service';
 import { AgentDefinitionsApiService } from '../../../../features/agent-definitions/services/agent-definitions-api.service';
 import { FlowAssistantService } from '../../../../features/flow-assistant/flow-assistant.service';
@@ -55,7 +54,7 @@ import {
     provideLoadedExecutionTimeoutLimits,
     TEST_EXECUTION_TIMEOUT_LIMITS,
 } from '../../../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
-import { entityRefusalEnvelope, errorEnvelope } from '../../../../shared/testing/error-envelope.testing';
+import { errorEnvelope } from '../../../../shared/testing/error-envelope.testing';
 import { NodePanelShellComponent } from '../../../../visual-programming/components/node-panels/node-panel-shell/node-panel-shell.component';
 import { PythonNodePanelComponent } from '../../../../visual-programming/components/node-panels/python-node-panel/python-node-panel.component';
 import { AgentNode, AgentNodeTaskUi } from '../../../../visual-programming/core/models/agent-node.model';
@@ -65,6 +64,7 @@ import {
 } from '../../../../visual-programming/core/models/classification-decision-table.model';
 import { GetClassificationDecisionTableNodeRequest } from '../../../../visual-programming/core/models/classification-decision-table-node.model';
 import { FlowModel } from '../../../../visual-programming/core/models/flow.model';
+import { FlowFilePermission } from '../../../../visual-programming/core/models/flow-files.model';
 import { FlowViewport } from '../../../../visual-programming/core/models/flow-viewport.model';
 import {
     AgentNodeModel,
@@ -195,6 +195,7 @@ class FlowVersionPreviewStubComponent {
         inject(FlowService).setFlow({
             nodes: [{ id: 'snapshot-node', node_name: 'Snapshot node' } as FlowModel['nodes'][number]],
             connections: [],
+            storageFilePermissions: [],
         });
     }
 }
@@ -778,7 +779,7 @@ describe('FlowVisualProgrammingComponent', () => {
         });
 
         it('saves both the open node panel and the flow', async () => {
-            flowService.setFlow({ nodes: [pythonNode], connections: [] });
+            flowService.setFlow({ nodes: [pythonNode], connections: [], storageFilePermissions: [] });
             TestBed.inject(SidePanelService).setSelectedNodeId(pythonNode.id);
             const panelFixture = TestBed.createComponent(NodePanelShellComponent);
             panelFixture.componentRef.setInput('node', pythonNode);
@@ -1585,11 +1586,11 @@ describe('FlowVisualProgrammingComponent', () => {
             openFlow(pythonGraph);
             const deletedNode = livePythonNode();
             flowsApi['bulkSaveGraph'].mockReturnValue(of(graphDto({ save_version: 2, python_node_list: [] })));
-            flowService.setFlow({ nodes: [], connections: [] });
+            flowService.setFlow({ nodes: [], connections: [], storageFilePermissions: [] });
             component.onGraphSave(flowService.getFlowState());
 
             // Undo brings the node back with the id of the row the save deleted.
-            flowService.setFlow({ nodes: [deletedNode], connections: [] });
+            flowService.setFlow({ nodes: [deletedNode], connections: [], storageFilePermissions: [] });
             const recreatedRow = {
                 ...livePython,
                 id: 40,
@@ -1639,160 +1640,18 @@ describe('FlowVisualProgrammingComponent', () => {
         });
     });
 
-    describe('a save the backend refuses over file access', () => {
-        const ROW = {
-            storage_file: 5,
-            can_list: 'unset',
-            can_view: 'allow',
-            can_edit: 'allow',
-            can_delete: 'unset',
-        } as const;
-        const MESSAGE = 'You can\'t give a machine Edit on File "q1.csv".';
-
-        function canvasPython(): NodeModel {
-            return flowService.nodes().find((node) => node.backendId === livePython.id)!;
-        }
-
-        beforeEach(() => {
-            flowsApi['getGraphById'].mockReturnValue(
-                of(
-                    graphDto({
-                        start_node_list: [liveStart],
-                        python_node_list: [{ ...livePython, storage_access_list: [] }],
-                    })
-                )
-            );
-            component.refreshCurrentFlow();
-            flowService.updateNode({ ...canvasPython(), storageAccessList: [ROW] });
-            flowsApi['bulkSaveGraph'].mockReturnValue(
-                throwError(
-                    () =>
-                        new HttpErrorResponse({
-                            status: 403,
-                            error: entityRefusalEnvelope(MESSAGE, {
-                                denied_entities: [{ entity_type: 'file', id: 5, name: 'q1.csv', action: 'update' }],
-                            }),
-                        })
-                )
-            );
-        });
-
-        it("shows the refusal on the list of the node that gave the access, without a toast or the interceptor's reload", () => {
-            component.onGraphSave(flowService.getFlowState());
-
-            const [, payload, context] = flowsApi['bulkSaveGraph'].mock.calls[0] as [number, unknown, HttpContext];
-            expect((payload as { python_node_list: unknown[] }).python_node_list).toEqual([
-                expect.objectContaining({ storage_access_list: [ROW] }),
-            ]);
-            expect([...context.get(INLINE_FORBIDDEN_CODES)]).toEqual(['entity_permission_denied']);
-            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasPython().id)).toBe(MESSAGE);
-            expect(toast['error']).not.toHaveBeenCalled();
-            expect(component.hasUnsavedChanges()).toBe(true);
-        });
-
-        it('toasts a refusal about something other than files', () => {
-            flowsApi['bulkSaveGraph'].mockReturnValue(
-                throwError(
-                    () =>
-                        new HttpErrorResponse({
-                            status: 403,
-                            error: entityRefusalEnvelope("You can't use the agent.", {
-                                denied_entities: [{ entity_type: 'agent', id: 3, name: 'Writer', action: 'use' }],
-                            }),
-                        })
-                )
-            );
-
-            component.onGraphSave(flowService.getFlowState());
-
-            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasPython().id)).toBeNull();
-            expect(toast['error']).toHaveBeenCalledWith(expect.stringContaining('Not allowed: Agent "Writer".'));
-        });
-    });
-
-    describe('a save refused over file access, with two nodes giving file access', () => {
-        const grants = (storageFile: number) =>
-            ({
-                storage_file: storageFile,
-                can_list: 'unset',
-                can_view: 'allow',
-                can_edit: 'allow',
-                can_delete: 'unset',
-            }) as const;
-        const FIRST = { ...livePython, id: 41, uuid: 'python-41', node_number: 1, node_name: 'First' };
-        const SECOND = { ...livePython, id: 42, uuid: 'python-42', node_number: 2, node_name: 'Second' };
-
-        function canvasNode(backendId: number): NodeModel {
-            return flowService.nodes().find((node) => node.backendId === backendId)!;
-        }
-
+    describe('a refused flow save', () => {
         function refuseWith(status: number, error: object): void {
             flowsApi['bulkSaveGraph'].mockReturnValue(throwError(() => new HttpErrorResponse({ status, error })));
         }
 
         beforeEach(() => {
             flowsApi['getGraphById'].mockReturnValue(
-                of(
-                    graphDto({
-                        start_node_list: [liveStart],
-                        python_node_list: [
-                            { ...FIRST, storage_access_list: [] },
-                            { ...SECOND, storage_access_list: [] },
-                        ],
-                    })
-                )
+                of(graphDto({ start_node_list: [liveStart], python_node_list: [livePython] }))
             );
             component.refreshCurrentFlow();
-            flowService.updateNode({ ...canvasNode(41), storageAccessList: [grants(5)] });
-            flowService.updateNode({ ...canvasNode(42), storageAccessList: [grants(6)] });
-        });
-
-        it('shows the refusal only on the node whose list names the refused file', () => {
-            refuseWith(
-                403,
-                entityRefusalEnvelope('Refused.', {
-                    denied_entities: [{ entity_type: 'file', id: 6, name: 'q2.csv', action: 'update' }],
-                })
-            );
-
-            component.onGraphSave(flowService.getFlowState());
-
-            const saveErrors = TestBed.inject(NodeSaveErrorsStore);
-            expect(saveErrors.fileAccessRefusal(canvasNode(41).id)).toBeNull();
-            expect(saveErrors.fileAccessRefusal(canvasNode(42).id)).toContain('Refused.');
-        });
-
-        it.each([
-            {
-                refusal: 'a list too long',
-                status: 400,
-                error: errorEnvelope('temporary_policy_too_large', 'Too many single files.'),
-            },
-            {
-                refusal: 'a file inside a granted folder (not on any list)',
-                status: 403,
-                error: entityRefusalEnvelope('Refused.', {
-                    denied_entities: [{ entity_type: 'file', id: 99, name: 'inner.csv', action: 'update' }],
-                }),
-            },
-        ])('shows $refusal on every sent node with rows', ({ status, error }) => {
-            refuseWith(status, error);
-
-            component.onGraphSave(flowService.getFlowState());
-
-            const saveErrors = TestBed.inject(NodeSaveErrorsStore);
-            expect(saveErrors.fileAccessRefusal(canvasNode(41).id)).not.toBeNull();
-            expect(saveErrors.fileAccessRefusal(canvasNode(42).id)).not.toBeNull();
-            expect(toast['error']).not.toHaveBeenCalled();
-        });
-
-        it('toasts a refusal naming only items the user cannot see, on no list', () => {
-            refuseWith(403, entityRefusalEnvelope("You can't do this.", { hidden_denied_count: 2 }));
-
-            component.onGraphSave(flowService.getFlowState());
-
-            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasNode(41).id)).toBeNull();
-            expect(toast['error']).toHaveBeenCalledWith(expect.stringContaining("You can't do this."));
+            const python = flowService.nodes().find((node) => node.backendId === livePython.id)!;
+            flowService.updateNode({ ...python, node_name: 'Renamed' });
         });
 
         it('still tells about a failed save of a flow the page has left', () => {
@@ -1820,7 +1679,69 @@ describe('FlowVisualProgrammingComponent', () => {
             });
             expect(wasHandledByForbiddenInterceptor(plainForbidden, context)).toBe(true);
             expect(toast['error']).not.toHaveBeenCalled();
-            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasNode(41).id)).toBeNull();
+        });
+    });
+
+    describe('flow files in a single-node save', () => {
+        const SAVED_ROWS: FlowFilePermission[] = [{ storage_file: 5, actions: ['list', 'read'] }];
+        const WIDENED_ROWS: FlowFilePermission[] = [{ storage_file: 5, actions: ['list', 'read', 'update'] }];
+
+        const canvasPython = () => flowService.nodes().find((node) => node.backendId === livePython.id)!;
+
+        function sentPayload(): Record<string, unknown> {
+            return flowsApi['bulkSaveGraph'].mock.calls[0][1] as Record<string, unknown>;
+        }
+
+        beforeEach(() => {
+            flowsApi['getGraphById'].mockReturnValue(
+                of(
+                    graphDto({
+                        start_node_list: [liveStart],
+                        python_node_list: [livePython],
+                        storage_file_permissions: SAVED_ROWS,
+                    })
+                )
+            );
+            component.refreshCurrentFlow();
+        });
+
+        it('sends the changed flow files with the node, and the flow is saved after', () => {
+            flowService.setStorageFilePermissions(WIDENED_ROWS);
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                of(
+                    graphDto({
+                        save_version: 2,
+                        start_node_list: [liveStart],
+                        python_node_list: [{ ...livePython, node_name: 'Renamed' }],
+                        storage_file_permissions: WIDENED_ROWS,
+                    })
+                )
+            );
+
+            TestBed.inject(SidePanelService).requestSaveNode({ ...canvasPython(), node_name: 'Renamed' });
+
+            expect(sentPayload()['storage_file_permissions']).toEqual(WIDENED_ROWS);
+            expect(sentPayload()['python_node_list']).toEqual([
+                expect.objectContaining({ id: livePython.id, node_name: 'Renamed' }),
+            ]);
+            expect(component.hasUnsavedChanges()).toBe(false);
+        });
+
+        it('leaves the flow files out when they did not change', () => {
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                of(
+                    graphDto({
+                        save_version: 2,
+                        start_node_list: [liveStart],
+                        python_node_list: [{ ...livePython, node_name: 'Renamed' }],
+                        storage_file_permissions: SAVED_ROWS,
+                    })
+                )
+            );
+
+            TestBed.inject(SidePanelService).requestSaveNode({ ...canvasPython(), node_name: 'Renamed' });
+
+            expect(sentPayload()).not.toHaveProperty('storage_file_permissions');
         });
     });
 
@@ -2196,7 +2117,7 @@ describe('FlowVisualProgrammingComponent', () => {
         beforeEach(() => {
             sidePanelService = TestBed.inject(SidePanelService);
             note = mapGraphNoteToModel(RESTORED_GRAPH.graph_note_list![0]);
-            flowService.setFlow({ nodes: [note], connections: [] });
+            flowService.setFlow({ nodes: [note], connections: [], storageFilePermissions: [] });
         });
 
         it('sends nothing in a read-only editor and clears the saving state', () => {
@@ -2210,12 +2131,12 @@ describe('FlowVisualProgrammingComponent', () => {
 
         it('sends nothing for a node deleted while its save waited behind a full save', () => {
             const fullSave = new Subject<GraphDto>();
-            flowService.setFlow({ nodes: [{ ...note, backendId: null }], connections: [] });
+            flowService.setFlow({ nodes: [{ ...note, backendId: null }], connections: [], storageFilePermissions: [] });
             flowsApi['bulkSaveGraph'].mockReturnValueOnce(fullSave);
             component.onGraphSave(flowService.getFlowState());
 
             sidePanelService.requestSaveNode({ ...note, backendId: null, node_name: 'Renamed note' });
-            flowService.setFlow({ nodes: [], connections: [] });
+            flowService.setFlow({ nodes: [], connections: [], storageFilePermissions: [] });
             fullSave.next(graphDto({ save_version: 2, graph_note_list: RESTORED_GRAPH.graph_note_list }));
             fullSave.complete();
 
@@ -2417,7 +2338,7 @@ describe('FlowVisualProgrammingComponent', () => {
         const savedNote = RESTORED_GRAPH.graph_note_list![0];
         // Added since the last save: the full save below is what creates it on the server.
         const unsavedNote: GraphNoteModel = { ...mapGraphNoteToModel(savedNote), backendId: null };
-        flowService.setFlow({ nodes: [unsavedNote], connections: [] });
+        flowService.setFlow({ nodes: [unsavedNote], connections: [], storageFilePermissions: [] });
         const fullSave = new Subject<GraphDto>();
         flowsApi['bulkSaveGraph']
             .mockReturnValueOnce(fullSave)
