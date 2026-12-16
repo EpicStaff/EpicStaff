@@ -244,8 +244,6 @@ class TestLegacyToolEntries:
     @pytest.mark.parametrize(
         "field_name, stored_value, reused",
         [
-            ("use_storage", True, False),
-            ("use_storage", False, True),
             # variables has a callable JSONField default (list).
             ("variables", [{"name": "city", "description": "a city"}], False),
             ("variables", [], True),
@@ -264,6 +262,27 @@ class TestLegacyToolEntries:
 
         mapped_id = id_mapper.get(EntityType.PYTHON_CODE_TOOL, python_tool.id)
         assert (mapped_id == python_tool.id) is reused
+
+    # Until the switch was removed, tool entries carried `use_storage`. Storage now follows the
+    # files a surface grants, so the key neither blocks the import nor tells two tools apart.
+    @pytest.mark.parametrize("tool_exists", [True, False], ids=["reused", "created"])
+    def test_the_retired_storage_switch_of_a_tool_is_ignored(
+        self, agent_flow, export_file, import_file, tool_exists
+    ):
+        data = json.loads(export_file)
+        entry = data[EntityType.PYTHON_CODE_TOOL][0]
+        entry["use_storage"] = True
+        python_tool = agent_flow["python_tool"]
+        if not tool_exists:
+            python_tool.delete()
+
+        id_mapper = import_file(json.dumps(data))
+
+        imported = PythonCodeTool.objects.get(
+            id=id_mapper.get(EntityType.PYTHON_CODE_TOOL, entry["id"])
+        )
+        assert (imported.id == python_tool.id) is tool_exists
+        assert imported.python_code.code == entry["python_code"]["code"]
 
     @pytest.mark.parametrize("stored_timeout, reused", [(60.0, False), (30.0, True)])
     def test_mcp_tool_missing_field_compared_to_model_default(

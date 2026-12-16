@@ -78,7 +78,6 @@ def test_org_tools_named_like_a_new_catalog_tool_keep_their_content_and_a_built_
         assert stored.org_id == org_tool.org_id
         assert stored.description == "Own description."
         assert stored.variables == []
-        assert stored.use_storage is False
         assert stored.python_code.code == org_tool.python_code.code
         assert stored.python_code.entrypoint == "run"
 

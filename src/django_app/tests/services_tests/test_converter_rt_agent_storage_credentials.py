@@ -1,7 +1,7 @@
 """Temporary storage credentials for a realtime (voice) chat.
 
 Converting a realtime chat for the realtime service mints one service account for
-the whole chat when the agent's surface grants a storage tool, and none otherwise.
+the whole chat when the agent's surface holds a tool and grants it files, and none otherwise.
 The surface is built for real; only the storage backend's admin API is faked.
 """
 
@@ -61,18 +61,18 @@ def chat(org, surface):
     )
 
 
-def _allow_tools(surface, *uses_storage: bool) -> None:
-    for index, use_storage in enumerate(uses_storage):
+def _allow_tools(surface, count: int) -> None:
+    for index in range(count):
         tool = PythonCodeTool.objects.create(
-            name=f"tool-{index}", description="", use_storage=use_storage,
+            name=f"tool-{index}", description="",
             python_code=PythonCode.objects.create(code="def main(**kw): return kw"),
         )
         SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode=ToolMode.ALLOW)
 
 
 @pytest.mark.django_db
-def test_storage_tool_without_attached_files_starts_chat_without_an_account(gateway, surface, chat):
-    _allow_tools(surface, True)
+def test_a_tool_without_granted_files_starts_the_chat_without_an_account(gateway, surface, chat):
+    _allow_tools(surface, 1)
 
     chat_data = ConverterService().convert_rt_agent_definition_chat_to_pydantic(
         chat
@@ -85,12 +85,14 @@ def test_storage_tool_without_attached_files_starts_chat_without_an_account(gate
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("tools", "minted"),
-    [((False,), False), ((True, True), True), ((True, False), True)],
-    ids=["plain-tool", "two-storage-tools", "storage-and-plain-tool"],
+    ("tool_count", "minted"),
+    [(0, False), (1, True), (2, True)],
+    ids=["no-tool", "one-tool", "two-tools"],
 )
-def test_one_account_per_chat_only_when_a_storage_tool_is_granted(gateway, org, surface, chat, tools, minted):
-    _allow_tools(surface, *tools)
+def test_one_account_per_chat_only_when_a_tool_can_use_the_granted_files(
+    gateway, org, surface, chat, tool_count, minted
+):
+    _allow_tools(surface, tool_count)
     grant = StorageFile.objects.create(org=org, name="report.txt", path="reports/report.txt")
     SurfaceStorageItem.objects.create(surface=surface, storage_file=grant, can_view="allow")
 

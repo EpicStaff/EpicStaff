@@ -66,7 +66,6 @@ def _python_tool_entry(code: str) -> dict:
         "name": "py",
         "description": "description",
         "variables": [],
-        "use_storage": False,
         "python_code": _python_code_data(code),
     }
 

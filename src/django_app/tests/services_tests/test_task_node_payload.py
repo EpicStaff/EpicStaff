@@ -49,6 +49,7 @@ from ai_models.models import LLMConfig
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool
 from rbac.models import Organization
+from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models.session_models import Session
 from agents.services.node_surface_service import NodeSurfaceService
 from tables.services.converter_service import ConverterService
@@ -115,17 +116,6 @@ def storage_file(db, org):
 
 
 @pytest.fixture
-def storage_py_tool(db):
-    code = PythonCode.objects.create(code="def main(): pass")
-    return PythonCodeTool.objects.create(
-        name="task-node-payload-storage-py-tool",
-        description="test",
-        python_code=code,
-        use_storage=True,
-    )
-
-
-@pytest.fixture
 def mcp_tool(db, org):
     return McpTool.objects.create(
         org=org,
@@ -149,7 +139,7 @@ def graph_data_for_run(graph) -> GraphData:
 
 
 def session_folder(graph) -> str:
-    """Every run may also use its own session folder, whatever the surface grants."""
+    """The folder a run adds to the files its surface grants."""
     return f"sessions/{Session.objects.filter(graph=graph).latest('pk').pk}/"
 
 
@@ -725,34 +715,19 @@ class TestCollectionPool:
         assert entry.rag_id == completed_rag.naive_rag_id
 
 
-class TestStorageToolAllowedPathsScopedToSurface:
-    """storage_allowed_paths baked into a use_storage python tool must come from
-    the node's SURFACE storage items, not from every GraphStorageFile attached
-    to the graph."""
+class TestToolStorageNeedsASurfaceGrant:
+    """A python tool has storage only when the node's SURFACE grants it files. Neither a file
+    attached to the flow nor the session's own folder gives it storage on its own."""
 
     @pytest.mark.django_db
-    def test_graph_file_not_granted_by_surface_is_excluded(
-        self, graph, task_node, surface_a, storage_file, storage_py_tool
+    @pytest.mark.parametrize("attached", [False, True], ids=["no-files", "file-attached-to-the-flow"])
+    def test_a_tool_whose_surface_grants_nothing_gets_no_storage_and_no_account(
+        self, graph, task_node, surface_a, storage_file, py_tool, org, attached
     ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
+        if attached:
+            GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
         SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        tool = task_data.tools[0]
-        assert storage_file.path not in tool.data.python_code.storage_allowed_paths
-
-    @pytest.mark.django_db
-    def test_no_surface_storage_items_with_session_yields_session_fallback(
-        self, graph, task_node, surface_a, storage_py_tool
-    ):
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
+            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
         )
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
@@ -760,33 +735,29 @@ class TestStorageToolAllowedPathsScopedToSurface:
             graph=graph, status=Session.SessionStatus.PENDING, variables={}
         )
 
-        graph_data = SessionManagerService().create_session_data(
+        session_data = SessionManagerService().create_session_data(
             session, start_node=graph.start_node_list.first()
-        ).graph
-
-        task_data = graph_data.task_node_list[0]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths == [f"sessions/{session.pk}/"]
-
-    @pytest.mark.django_db
-    def test_no_surface_storage_items_in_a_subflow_yields_empty_list_not_none(
-        self, graph, task_node, surface_a, storage_py_tool
-    ):
-        """A subflow is built without a session, so there is no session folder to fall back to."""
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
         )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
 
-        graph_data = graph_data_as_subflow(graph)
+        python_code = session_data.graph.task_node_list[0].tools[0].data.python_code
+        assert (
+            python_code.use_storage,
+            python_code.storage_allowed_paths,
+            python_code.storage_org_prefix,
+        ) == (False, None, None)
+        accounts = session_credential_service.issue_session_accounts(
+            session_data=session_data, session_orm=session, org=org
+        )
+        assert (accounts.default, accounts.by_grant) == (None, {})
 
-        task_data = graph_data.task_node_list[0]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths == []
+
+class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
+    """A surface may grant a StorageFile the flow never attached. The flow's
+    GraphStorageFile rows are a ceiling on top of the surface: effective set =
+    surface grants ∩ files attached to the graph."""
 
     @pytest.mark.django_db
-    def test_use_storage_false_tool_keeps_none(
+    def test_surface_granted_file_not_attached_to_graph_is_excluded(
         self, graph, task_node, surface_a, storage_file, py_tool
     ):
         SurfaceStorageItem.objects.create(
@@ -801,47 +772,20 @@ class TestStorageToolAllowedPathsScopedToSurface:
         graph_data = graph_data_for_run(graph)
 
         task_data = graph_data.task_node_list[0]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths is None
-
-
-class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
-    """A surface may grant a StorageFile the flow never attached. The flow's
-    GraphStorageFile rows are a ceiling on top of the surface: effective set =
-    surface grants ∩ files attached to the graph."""
-
-    @pytest.mark.django_db
-    def test_surface_granted_file_not_attached_to_graph_is_excluded(
-        self, graph, task_node, surface_a, storage_file, storage_py_tool
-    ):
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=storage_file, can_view="allow"
-        )
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
         assert task_data.s3_files == []
-        tool = task_data.tools[0]
-        assert storage_file.path not in (
-            tool.data.python_code.storage_allowed_paths or []
-        )
+        python_code = task_data.tools[0].data.python_code
+        assert (python_code.use_storage, python_code.storage_allowed_paths) == (False, None)
 
     @pytest.mark.django_db
     def test_surface_granted_file_attached_to_graph_is_included(
-        self, graph, task_node, surface_a, storage_file, storage_py_tool
+        self, graph, task_node, surface_a, storage_file, py_tool
     ):
         GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
         SurfaceStorageItem.objects.create(
             surface=surface_a, storage_file=storage_file, can_view="allow"
         )
         SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
+            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
         )
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
@@ -850,8 +794,31 @@ class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
 
         task_data = graph_data.task_node_list[0]
         assert [f.id for f in task_data.s3_files] == [storage_file.pk]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths == [storage_file.path, session_folder(graph)]
+        python_code = task_data.tools[0].data.python_code
+        assert python_code.use_storage is True
+        assert python_code.storage_allowed_paths == [storage_file.path, session_folder(graph)]
+
+    @pytest.mark.django_db
+    def test_in_a_subflow_a_granted_tool_gets_the_files_without_a_session_folder(
+        self, graph, task_node, surface_a, storage_file, py_tool
+    ):
+        """A subflow is built without a session, so there is no session folder to add."""
+        GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
+        SurfaceStorageItem.objects.create(
+            surface=surface_a, storage_file=storage_file, can_view="allow"
+        )
+        SurfacePythonTool.objects.create(
+            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
+        )
+        task_node.surface_list.set([surface_a])
+        wire_entrypoint(graph, task_node)
+
+        python_code = graph_data_as_subflow(graph).task_node_list[0].tools[0].data.python_code
+
+        assert (python_code.use_storage, python_code.storage_allowed_paths) == (
+            True,
+            [storage_file.path],
+        )
 
     @pytest.mark.django_db
     def test_graph_id_none_skips_ceiling_surface_stays_authoritative(
@@ -884,7 +851,7 @@ class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
     ],
 )
 def test_the_flow_ceiling_matches_on_path_prefix(
-    graph, task_node, surface_a, storage_py_tool, org, attached_path, granted_path, included
+    graph, task_node, surface_a, py_tool, org, attached_path, granted_path, included
 ):
     """A folder attached to the flow covers surface-granted files inside it, never the reverse."""
     attached = StorageFile.objects.create(
@@ -902,7 +869,7 @@ def test_the_flow_ceiling_matches_on_path_prefix(
     GraphStorageFile.objects.create(graph=graph, storage_file=attached)
     SurfaceStorageItem.objects.create(surface=surface_a, storage_file=granted, can_view="allow")
     SurfacePythonTool.objects.create(
-        surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
+        surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
     )
     task_node.surface_list.set([surface_a])
     wire_entrypoint(graph, task_node)
@@ -917,4 +884,4 @@ def test_the_flow_ceiling_matches_on_path_prefix(
         ]
     else:
         assert task_data.s3_files == []
-        assert granted_path not in (task_data.tools[0].data.python_code.storage_allowed_paths or [])
+        assert task_data.tools[0].data.python_code.storage_allowed_paths is None

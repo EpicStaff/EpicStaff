@@ -34,7 +34,6 @@ def _python_tool(**overrides):
         "name": "py",
         "description": "description",
         "variables": [],
-        "use_storage": False,
         "built_in": False,
         "python_code": {
             "code": "def main(): return 1",
@@ -353,7 +352,6 @@ class TestToolEntries:
             is_soft_deleted=False,
             soft_deleted_at=None,
         )
-        del legacy_python_tool["use_storage"]
         del legacy_python_tool["python_code"]["entrypoint"]
         del legacy_python_tool["python_code"]["global_kwargs"]
 
