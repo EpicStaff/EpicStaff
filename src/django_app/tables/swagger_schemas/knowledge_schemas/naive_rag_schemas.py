@@ -12,6 +12,9 @@ from tables.swagger_schemas.common_schemas import (
     UNAUTHORIZED_401_RESPONSE,
     error_example,
 )
+from tables.swagger_schemas.embedding_change_schemas import (
+    EMBEDDING_INDEXING_IN_PROGRESS_409_RESPONSE,
+)
 
 NAIVE_RAG_DOCUMENT_CONFIGS_GET = {
     "summary": "List all document configs for a NaiveRag.",
@@ -789,6 +792,9 @@ NAIVE_RAG_COLLECTIONS_POST = {
     "description": (
         "Create new NaiveRag or update existing one for a collection.\n"
         "Creates BaseRagType + NaiveRag in one step.\n\n"
+        "Switching to an embedder that produces other vectors (another model or "
+        "`dimensions`) marks the RAG outdated when it holds vectors, and is refused with "
+        "409 while the RAG is indexing.\n\n"
         "URL: GET /naive-rag/collections/{collection_id}/naive-rag/"
     ),
     "responses": {
@@ -846,6 +852,7 @@ NAIVE_RAG_COLLECTIONS_POST = {
                 )
             ],
         ),
+        409: EMBEDDING_INDEXING_IN_PROGRESS_409_RESPONSE,
         500: INTERNAL_SERVER_ERROR_500_RESPONSE,
     },
 }

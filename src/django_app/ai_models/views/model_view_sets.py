@@ -1,3 +1,5 @@
+from functools import partial
+
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.db.models.deletion import RestrictedError
@@ -19,6 +21,7 @@ from rest_framework.exceptions import ValidationError as FieldValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from tables.exceptions import InUseRestrictedError
+from tables.services.knowledge_services.embedding_change_service import EmbeddingChangeService
 from tables.services.secrets.secret_use_checks import (
     check_embedding_config_write,
     check_embedding_model_write,
@@ -28,6 +31,10 @@ from tables.services.secrets.secret_use_checks import (
 from tables.swagger_schemas.bulk_delete_schemas import (
     EMBEDDING_CONFIG_BULK_DELETE_POST,
     LLM_CONFIG_BULK_DELETE_POST,
+)
+from tables.swagger_schemas.embedding_change_schemas import (
+    EMBEDDING_CONFIG_UPDATE,
+    EMBEDDING_MODEL_UPDATE,
 )
 from tables.views.mixins import BulkDeleteActionMixin
 from tables.views.secret_use import SecretUseCheckedViewSetMixin
@@ -241,6 +248,10 @@ class LLMModelReadWriteViewSet(
     filterset_class = LLMModelFilter
 
 
+@extend_schema_view(
+    update=extend_schema(**EMBEDDING_MODEL_UPDATE),
+    partial_update=extend_schema(**EMBEDDING_MODEL_UPDATE),
+)
 class EmbeddingModelReadWriteViewSet(
     # As LLMModelReadWriteViewSet: renaming a model can move the secrets of its configs.
     BuiltInWriteProtectedMixin,
@@ -267,8 +278,19 @@ class EmbeddingModelReadWriteViewSet(
     filter_backends = [DjangoFilterBackend]
     filterset_class = EmbeddingModelFilter
 
+    def perform_update(self, serializer):
+        EmbeddingChangeService.save_model_edit(
+            serializer.instance,
+            partial(super().perform_update, serializer),
+            org_id=self.get_active_org_id(),
+        )
 
-@extend_schema_view(bulk_delete=extend_schema(**EMBEDDING_CONFIG_BULK_DELETE_POST))
+
+@extend_schema_view(
+    bulk_delete=extend_schema(**EMBEDDING_CONFIG_BULK_DELETE_POST),
+    update=extend_schema(**EMBEDDING_CONFIG_UPDATE),
+    partial_update=extend_schema(**EMBEDDING_CONFIG_UPDATE),
+)
 class EmbeddingConfigReadWriteViewSet(
     SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, BulkDeleteActionMixin, ModelViewSet
 ):
@@ -299,3 +321,10 @@ class EmbeddingConfigReadWriteViewSet(
     serializer_class = EmbeddingConfigSerializer
     filter_backends = [DjangoFilterBackend]
     filterset_class = EmbeddingConfigFilter
+
+    def perform_update(self, serializer):
+        EmbeddingChangeService.save_config_edit(
+            serializer.instance,
+            partial(super().perform_update, serializer),
+            org_id=self.get_active_org_id(),
+        )

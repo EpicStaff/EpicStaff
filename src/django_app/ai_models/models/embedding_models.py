@@ -15,6 +15,15 @@ class EmbeddingModel(OrgScopedModel, models.Model):
     is_custom = models.BooleanField(default=False)
     tags = models.ManyToManyField(EmbeddingModelTag, blank=True, related_name="embedding_models")
 
+    @property
+    def vector_signature(self) -> tuple[str, int | None]:
+        """Return what decides the vectors of this model: the name and provider it is called by.
+
+        A config keeps pointing at the same row when the row is renamed or moved to another
+        provider, so an edit of either changes the vectors of every config on it.
+        """
+        return self.name, self.embedding_provider_id
+
     class Meta(OrgScopedModel.Meta):
         db_table = "tables_embeddingmodel"
         constraints = [
@@ -55,6 +64,22 @@ class EmbeddingConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
     # Nullable because configs created before this column existed have no known
     # creation time; they stay NULL rather than getting a guessed one.
     created_at = models.DateTimeField(auto_now_add=True, null=True)
+
+    @property
+    def vector_signature(self) -> tuple[int | None, int | None]:
+        """Return what decides the vectors this config produces: its model and `dimensions`.
+
+        Every other parameter (`task_type`…) and the connection leave stored vectors valid,
+        so they are deliberately not part of it.
+        """
+        return self.model_id, (self.parameters or {}).get("dimensions")
+
+    def produces_same_vectors_as(self, other: "EmbeddingConfig") -> bool:
+        """Return whether vectors stored with `other` stay valid for this config.
+
+        A config without a model produces no known vectors, so it never matches.
+        """
+        return self.model_id is not None and self.vector_signature == other.vector_signature
 
     class Meta(OrgScopedModel.Meta):
         db_table = "tables_embeddingconfig"
