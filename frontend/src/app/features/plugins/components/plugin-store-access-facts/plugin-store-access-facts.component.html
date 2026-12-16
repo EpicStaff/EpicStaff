@@ -1,0 +1,56 @@
+<h3 class="facts__subtitle text-body-medium">Access to EpicStaff</h3>
+@if (access().length > 0) {
+    <table class="facts__table">
+        <thead>
+            <tr>
+                <th scope="col">What</th>
+                <th scope="col">Actions</th>
+                <th scope="col">Why</th>
+            </tr>
+        </thead>
+        <tbody>
+            @for (entry of access(); track entry.resource_type) {
+                <tr>
+                    <td>{{ entry.resource_label }}</td>
+                    <td>
+                        @for (action of entry.actions; track action.code; let last = $last) {
+                            {{ action.label }}{{ last ? '' : ', ' }}
+                        }
+                    </td>
+                    <td>{{ entry.reason }}</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+} @else {
+    <p class="facts__none text-body">None</p>
+}
+
+<h3 class="facts__subtitle text-body-medium">Outbound hosts</h3>
+@if (outboundHosts().length > 0) {
+    <table class="facts__table">
+        <thead>
+            <tr>
+                <th scope="col">Host</th>
+                <th scope="col">Why</th>
+            </tr>
+        </thead>
+        <tbody>
+            @for (outbound of outboundHosts(); track outbound.host) {
+                <tr>
+                    <td>
+                        <code>{{ outbound.host }}</code>
+                    </td>
+                    <td>{{ outbound.reason }}</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+} @else {
+    <p class="facts__none text-body">None</p>
+}
+
+<h3 class="facts__subtitle text-body-medium">Database</h3>
+<p class="facts__none text-body">
+    {{ usesDatabase() ? 'Has a database of its own' : 'No database of its own' }}
+</p>

@@ -6,11 +6,23 @@ package (the open upgrade's target, else the current package), and that moves. A
 an explicit acknowledgement, bound to the baseline the review named. Everything else in
 `UpgradeReview` is shown without one.
 
+The same review decides whether a market source's `automatic` policy may install the version
+with nobody approving it: only when it brings nothing new to approve, judged by
+`AUTOMATIC_UPDATE_BLOCKERS`; `AUTOMATIC_UPDATE_IGNORED` says why each other field does not hold
+it. Every field of `UpgradeReview` and `AccessGrowth` is in exactly one of the two tables.
+
 Adding a growth rule: a comparer in `GROWTH_RULES`, keyed by the `AccessGrowth` field it
 fills, then the frontend's review section for it and its row in
-`reference/compatibility-and-versioning.md`.
+`reference/compatibility-and-versioning.md`. It holds an automatic update with no step of its
+own: every growth rule is a blocker.
+
+Adding a field to `UpgradeReview`: an entry in `AUTOMATIC_UPDATE_BLOCKERS` (a new blocker code,
+then the frontend's label for it and its row in the operator's update policy docs) or in
+`AUTOMATIC_UPDATE_IGNORED` with the reason it never holds an automatic update; a test fails
+until it is in one of them.
 """
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, fields
 
@@ -136,6 +148,7 @@ class UpgradeReview:
     from_version: str
     replaces_version: str | None
     trust_change: str
+    build_change: str
     maintenance: bool
     backend: str
     database: str
@@ -149,6 +162,11 @@ class UpgradeReview:
     settings_needed: list[NeededSetting]
     limits_changed: list[str]
     navigation_changed: bool
+    name_changed: bool
+    description_changed: bool
+    publisher_changed: bool
+    icons_changed: list[str]
+    texts_changed: list[str]
     backup_required: bool
     database_size_bytes: int | None
     database_name: str | None
@@ -185,6 +203,7 @@ def review_upgrade(package: PluginPackage) -> PackageUpgradeReview | None:
         from_version=current.version,
         replaces_version=upgrade.to_version if upgrade is not None and upgrade.failed else None,
         trust_change=_trust_change(baseline, package),
+        build_change=_build_change(baseline, package),
         maintenance=maintenance,
         backend="added" if current_manifest.backend is None and new.backend else "unchanged",
         database=_database_change(current_manifest, new),
@@ -198,6 +217,11 @@ def review_upgrade(package: PluginPackage) -> PackageUpgradeReview | None:
         settings_needed=settings_needed(new, plugin.setting_values.all()),
         limits_changed=_limits_changed(baseline_manifest, new),
         navigation_changed=_navigation(baseline_manifest) != _navigation(new),
+        name_changed=baseline_manifest.name != new.name,
+        description_changed=baseline_manifest.description != new.description,
+        publisher_changed=baseline_manifest.publisher != new.publisher,
+        icons_changed=_icons_changed(baseline, package),
+        texts_changed=_texts_changed(baseline_manifest, new),
         backup_required=_backup_required(upgrade, database),
         database_size_bytes=database.size_bytes if database is not None else None,
         database_name=database.database_name if database is not None else None,
@@ -219,6 +243,21 @@ def _trust_change(baseline: PluginPackage, new: PluginPackage) -> str:
     if new.trust == Trust.TRUSTED:
         return "became_trusted"
     return "none"
+
+
+def _build_change(baseline: PluginPackage, new: PluginPackage) -> str:
+    """Whether another party built the new version than the baseline, as the market's listings
+    said. `unknown_to_developer`: a developer build over a market package whose build is not
+    recorded (installed before EpicStaff kept it, or from a listing that did not say), which may
+    have been built by the market. `none` when both say the same, the new listing does not say,
+    or the baseline came from an upload."""
+    before, after = baseline.market_build_origin, new.market_build_origin
+    if before is None:
+        from_a_market = baseline.market_source_url is not None
+        return "unknown_to_developer" if from_a_market and after == "developer" else "none"
+    if after is None or before == after:
+        return "none"
+    return "market_to_developer" if after == "developer" else "developer_to_market"
 
 
 def _database_change(current: PluginManifest, new: PluginManifest) -> str:
@@ -268,10 +307,57 @@ def _limits_changed(baseline: PluginManifest, new: PluginManifest) -> list[str]:
 
 def _navigation(manifest: PluginManifest) -> list[tuple[str, str, str, str | None]]:
     """The app menu as the review compares it: label, path, icon file name and permission of
-    each item, in order. A redrawn icon under the same name is not a change."""
+    each item, in order. A redrawn icon under the same name is not a menu change; it is in
+    `icons_changed`."""
     if manifest.spa is None:
         return []
     return [(item.label, item.path, item.icon, item.permission) for item in manifest.spa.navigation]
+
+
+PLUGIN_ICON = "icon"
+
+
+def _icon_hashes(package: PluginPackage) -> dict[str, str]:
+    """The SHA-256 of each image the package shows in EpicStaff's own pages, by name: the
+    plugin's icon (`icon`) and each app menu icon (its `icons/...` path), from the copies the
+    upload stored with the package. One query for the menu icons."""
+    hashes = {PLUGIN_ICON: hashlib.sha256(bytes(package.icon_bytes)).hexdigest()}
+    for path, icon_bytes in package.navigation_icons.values_list("path", "icon_bytes"):
+        hashes[path] = hashlib.sha256(bytes(icon_bytes)).hexdigest()
+    return hashes
+
+
+def _icons_changed(baseline: PluginPackage, new: PluginPackage) -> list[str]:
+    """The images of the new version the baseline does not show with the same bytes: `icon`
+    when the plugin's icon was redrawn, and each menu icon path redrawn or new. Compared by
+    content, so a redrawn icon under the same file name is a change."""
+    before, after = _icon_hashes(baseline), _icon_hashes(new)
+    return sorted(name for name, digest in after.items() if before.get(name) != digest)
+
+
+def _texts_changed(baseline: PluginManifest, new: PluginManifest) -> list[str]:
+    """The texts EpicStaff shows in its own pages (the role editor, the settings form, the
+    service accounts and review pages) that the new version words differently, for an entry
+    both versions declare: a user permission's description, a setting's label, description or
+    values, an access declaration's or an outbound host's reason. A new entry is judged as
+    new access, a new permission or a new setting instead."""
+
+    def texts(manifest: PluginManifest) -> dict[str, object]:
+        found: dict[str, object] = {}
+        for permission in manifest.user_permissions:
+            found[f"user_permissions.{permission.action}.description"] = permission.description
+        for setting in manifest.settings:
+            found[f"settings.{setting.key}.label"] = setting.label
+            found[f"settings.{setting.key}.description"] = setting.description
+            found[f"settings.{setting.key}.values"] = setting.values
+        for declaration in manifest.access:
+            found[f"access.{declaration.resource_type}.reason"] = declaration.reason
+        for outbound in manifest.outbound_hosts:
+            found[f"outbound_hosts.{outbound.host}.reason"] = outbound.reason
+        return found
+
+    before, after = texts(baseline), texts(new)
+    return sorted(key for key, text in after.items() if key in before and before[key] != text)
 
 
 def _backup_required(upgrade: PluginUpgrade | None, database: PluginDatabase | None) -> bool:
@@ -280,3 +366,107 @@ def _backup_required(upgrade: PluginUpgrade | None, database: PluginDatabase | N
     if upgrade is not None:
         return upgrade.backup_required and upgrade.backup_id is None
     return database is not None and database.ready_at is not None
+
+
+_BUILD_CHANGES_TO_THE_DEVELOPER = frozenset({"market_to_developer", "unknown_to_developer"})
+
+
+@dataclass(frozen=True)
+class AutomaticUpdateBlocker:
+    """Something new a version brings that a Superadmin must approve, so the market sync never
+    installs it by itself. `reads` names the review fields it judges."""
+
+    reads: tuple[str, ...]
+    holds: Callable[[PackageUpgradeReview], bool]
+
+
+def _growth_blocker(field: str) -> AutomaticUpdateBlocker:
+    return AutomaticUpdateBlocker((field,), lambda upgrade: bool(getattr(upgrade.growth, field)))
+
+
+# By blocker code, the codes `automatic_update_blockers` returns and the API shows. Every growth
+# rule comes first, so a new one blocks with no step of its own.
+AUTOMATIC_UPDATE_BLOCKERS: dict[str, AutomaticUpdateBlocker] = {
+    **{field: _growth_blocker(field) for field in GROWTH_RULES},
+    # A removed action is less, not more: only added ones hold it.
+    "user_permissions": AutomaticUpdateBlocker(
+        ("user_permissions",), lambda upgrade: bool(upgrade.review.user_permissions["added"])
+    ),
+    # Defaults granted to more roles give more people the plugin's actions: more access.
+    "user_permission_defaults": AutomaticUpdateBlocker(
+        ("user_permissions",),
+        lambda upgrade: bool(upgrade.review.user_permissions["defaults_changed"]),
+    ),
+    "settings": AutomaticUpdateBlocker(
+        ("settings_added", "settings_needed"),
+        lambda upgrade: bool(upgrade.review.settings_added or upgrade.review.settings_needed),
+    ),
+    "database": AutomaticUpdateBlocker(
+        ("database",), lambda upgrade: upgrade.review.database == "added"
+    ),
+    "backend": AutomaticUpdateBlocker(
+        ("backend",), lambda upgrade: upgrade.review.backend == "added"
+    ),
+    # A new signer, or a change of trust, is a key rotation a person confirms.
+    "signer": AutomaticUpdateBlocker(
+        ("trust_change",), lambda upgrade: upgrade.review.trust_change != "none"
+    ),
+    # A version the developer built and uploaded, where the installed one was built by the
+    # market from its source, is weaker evidence of what it contains: a person confirms it. So
+    # where the installed market package's build is not recorded, as it may have been the
+    # market's. The reverse is stronger evidence and holds nothing.
+    "build_origin_changed": AutomaticUpdateBlocker(
+        ("build_change",),
+        lambda upgrade: upgrade.review.build_change in _BUILD_CHANGES_TO_THE_DEVELOPER,
+    ),
+    # What EpicStaff's own pages show of the plugin, outside its frame: a release that renames
+    # it, redraws its icons, changes its menu or rewords what people read about it could pass
+    # itself off as EpicStaff (a "Change password" menu entry under EpicStaff's name and icon).
+    "navigation": AutomaticUpdateBlocker(
+        ("navigation_changed",), lambda upgrade: upgrade.review.navigation_changed
+    ),
+    "name": AutomaticUpdateBlocker(("name_changed",), lambda upgrade: upgrade.review.name_changed),
+    "description": AutomaticUpdateBlocker(
+        ("description_changed",), lambda upgrade: upgrade.review.description_changed
+    ),
+    "publisher": AutomaticUpdateBlocker(
+        ("publisher_changed",), lambda upgrade: upgrade.review.publisher_changed
+    ),
+    "icons": AutomaticUpdateBlocker(
+        ("icons_changed",), lambda upgrade: bool(upgrade.review.icons_changed)
+    ),
+    "texts": AutomaticUpdateBlocker(
+        ("texts_changed",), lambda upgrade: bool(upgrade.review.texts_changed)
+    ),
+    # Operational: a failure after a migration or an upgrade hook cannot be undone by
+    # cancelling, so the previous version could not run again by itself.
+    "migrations": AutomaticUpdateBlocker(
+        ("migrations_added",), lambda upgrade: bool(upgrade.review.migrations_added)
+    ),
+    "upgrade_hook": AutomaticUpdateBlocker(
+        ("has_upgrade_hook",), lambda upgrade: upgrade.review.has_upgrade_hook
+    ),
+}
+
+# The review fields that never hold an automatic update, each with the reason.
+AUTOMATIC_UPDATE_IGNORED: dict[str, str] = {
+    "baseline_package_id": "Names the version compared with, not a change.",
+    "from_version": "Names the version compared with, not a change.",
+    "replaces_version": "An automatic update starts only when no upgrade is open.",
+    "limits_changed": "Resources, capped by the platform maximums; not access to data.",
+    "hooks_added": "Run within the access already approved; the upgrade hook blocks on its own.",
+    "hooks_removed": "Less, not more.",
+    "settings_removed": "Less, not more.",
+    "maintenance": "How every upgrade of a plugin with a backend runs.",
+    "backup_required": "How every upgrade of a plugin with a database runs.",
+    "database_size_bytes": "Describes the backup, not a change.",
+    "database_name": "Describes the backup, not a change.",
+    "organizations_going_offline": "How every upgrade of a plugin with a backend runs.",
+    "cancellable": "False only for a version that adds a backend, which blocks on its own.",
+}
+
+
+def automatic_update_blockers(upgrade: PackageUpgradeReview) -> list[str]:
+    """The codes of what `upgrade` brings that a Superadmin must approve, in table order; empty
+    when the market sync may install it by itself."""
+    return [code for code, blocker in AUTOMATIC_UPDATE_BLOCKERS.items() if blocker.holds(upgrade)]

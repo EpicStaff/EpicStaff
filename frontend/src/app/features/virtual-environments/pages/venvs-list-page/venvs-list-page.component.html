@@ -166,6 +166,17 @@
                         placeholder="Search by name..."
                         [(searchTerm)]="searchTerm"
                     />
+
+                    @if (canUpdate() && venvs().length && !selectionMode()) {
+                        <button
+                            type="button"
+                            class="menu-trigger"
+                            data-test="venvs-select-button"
+                            (click)="startSelection()"
+                        >
+                            Select
+                        </button>
+                    }
                 </div>
             } @else {
                 <div class="tabs-right">
@@ -259,14 +270,54 @@
             </div>
         } @else {
             <div class="venvs-page__list">
+                @if (selectionMode()) {
+                    <div
+                        class="venvs-page__selection-bar text-body-small"
+                        data-test="venvs-selection-bar"
+                    >
+                        <span class="venvs-page__selection-count">{{ selectionLabel() }}</span>
+                        <app-button
+                            type="ghost"
+                            mod="small"
+                            data-test="venvs-select-all-button"
+                            (click)="toggleSelectAll()"
+                        >
+                            {{ allSelected() ? 'Clear selection' : 'Select all' }}
+                        </app-button>
+                        <span class="venvs-page__selection-actions">
+                            <app-button
+                                type="primary"
+                                mod="small"
+                                data-test="venvs-update-libraries-button"
+                                tooltip="Update the libraries in each selected environment that has updates"
+                                [disabled]="!updatableSelectedVenvs().length || updatePending()"
+                                (click)="updateSelectedVenvs()"
+                            >
+                                Update libraries ({{ updatableSelectedVenvs().length }})
+                            </app-button>
+                            <app-button
+                                type="ghost"
+                                mod="small"
+                                data-test="venvs-selection-done-button"
+                                (click)="endSelection()"
+                            >
+                                Done
+                            </app-button>
+                        </span>
+                    </div>
+                }
                 @for (venv of venvs(); track venv.id) {
                     <app-venv-card
                         [venv]="venv"
                         [canEdit]="canUpdate()"
                         [canDelete]="canDelete()"
+                        [selectionMode]="selectionMode()"
+                        [selected]="selectedIds().has(venv.id)"
                         (editRequested)="onEdit(venv)"
                         (deleteRequested)="onDelete(venv)"
                         (favoriteChange)="onFavoriteChange(venv, $event)"
+                        (selectedChange)="onSelectedChange(venv, $event)"
+                        (updateRequested)="onUpdateLibraries(venv, $event)"
                     />
                 }
             </div>

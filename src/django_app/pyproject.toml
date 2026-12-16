@@ -36,6 +36,7 @@ dependencies = [
     "filelock==3.32.5",
     "foundation[cryptographer,s3-storage]",
     "gunicorn==23.0.0",
+    "httpcore==1.0.9",
     "httpx==0.28.1",
     "jsonschema==4.25.1",
     "litellm==1.108.12",
@@ -56,6 +57,9 @@ dev = [
     "daphne==4.2.1",
     "django-stubs>=6.1.1",
     "djangorestframework-stubs>=3.18.1",
+    # A test checks that EpicStaff shows the fingerprint the `epicstaff-store` command prints.
+    # Only in dev: the image excludes this group, so it ships the plugin library, not the tool.
+    "epicstaff-store",
     "fakeredis==2.32.0",
     "pytest-asyncio==1.2.0",
     "pytest-django==4.11.1",
@@ -76,12 +80,14 @@ transitive-pins = [
 
 [tool.uv]
 package = false
-no-binary-package = ["psycopg2", "foundation", "epicstaff-plugin"]
+no-binary-package = ["psycopg2", "foundation", "epicstaff-plugin", "epicstaff-store"]
 
 [tool.uv.sources]
 foundation = { path = "../foundation", editable = true}
 # The plugin contracts, package format and signing, shared with plugin authors' tooling.
 epicstaff-plugin = { path = "../plugin_sdk", editable = true }
+# The plugin developer's command, for the tests only (dev group).
+epicstaff-store = { path = "../store_cli", editable = true }
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "tests.settings"

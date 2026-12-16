@@ -1,13 +1,16 @@
 """Start-up checks for the plugin platform, run only while `PLUGINS_ENABLED` is true.
 
 Most are Django system checks of level Error, so every management command the container
-runs at start-up (`check_db_init`, `migrate`) stops before the server starts. One is a
-Warning: plugin development mode is on, and allowed.
+runs at start-up (`check_db_init`, `migrate`) stops before the server starts. Two are
+Warnings: plugin development mode is on, and allowed (W001); a network of
+PLUGINS_MARKET_INTERNAL_NETWORKS overlaps this container's own network, whose addresses stay
+refused anyway (W002).
 
 Adding a check: an id constant here, a case in `test_plugins_system_checks.py`, then a row in
 the "What stops at start-up" table of `docs/plugins/operator/enable-plugins.md`.
 """
 
+import ipaddress
 import re
 from urllib.parse import urlsplit
 
@@ -22,12 +25,24 @@ from plugins.configuration.host_template import (
     PluginHostTemplate,
 )
 from plugins.configuration.limits import MAXIMUM_SETTINGS, positive_integer
+from plugins.configuration.market_internal_networks import (
+    ENABLED_SETTING,
+    NETWORKS_SETTING,
+    internal_network_entries,
+    internal_network_problem,
+)
+from plugins.configuration.market_sync_interval import (
+    MAX_MARKET_SYNC_INTERVAL_MINUTES,
+    MIN_MARKET_SYNC_INTERVAL_MINUTES,
+    market_sync_interval_minutes,
+)
 from plugins.development.development_mode import (
     LOCALHOST_SUFFIX,
     development_mode_on,
     development_mode_problems,
     parse_development_port,
 )
+from plugins.market.container_networks import container_networks
 from plugins.nodes.node_registration import parse_uid_range
 
 HTTPS_REQUIRED_CHECK_ID = "plugins.E001"
@@ -44,7 +59,10 @@ GRACE_PERIOD_CHECK_ID = "plugins.E011"
 DEVELOPMENT_MODE_CHECK_ID = "plugins.E012"
 DEVELOPMENT_API_PORT_CHECK_ID = "plugins.E013"
 SAME_SITE_CHECK_ID = "plugins.E014"
+MARKET_SYNC_INTERVAL_CHECK_ID = "plugins.E015"
+MARKET_INTERNAL_NETWORKS_CHECK_ID = "plugins.E016"
 DEVELOPMENT_MODE_WARNING_ID = "plugins.W001"
+MARKET_INTERNAL_NETWORKS_OVERLAP_WARNING_ID = "plugins.W002"
 
 MIN_SHARED_SECRET_LENGTH = 32
 UNCONFIGURED = "none"
@@ -88,6 +106,8 @@ def check_plugin_platform_settings(app_configs, **kwargs) -> list[checks.CheckMe
         *_uid_range_errors(),
         *_platform_maximum_errors(),
         *_grace_period_errors(),
+        *_market_sync_interval_errors(),
+        *_market_internal_network_messages(),
         *_development_mode_messages(),
     ]
 
@@ -388,3 +408,75 @@ def _grace_period_errors() -> list[checks.Error]:
             id=GRACE_PERIOD_CHECK_ID,
         )
     ]
+
+
+def _market_sync_interval_errors() -> list[checks.Error]:
+    if market_sync_interval_minutes(settings.PLUGINS_MARKET_SYNC_INTERVAL_MINUTES) is not None:
+        return []
+    return [
+        checks.Error(
+            "PLUGINS_MARKET_SYNC_INTERVAL_MINUTES must be a whole number from "
+            f"{MIN_MARKET_SYNC_INTERVAL_MINUTES} to {MAX_MARKET_SYNC_INTERVAL_MINUTES}.",
+            hint=(
+                "It is how many minutes pass between background syncs of each market source; "
+                "the default is 60."
+            ),
+            id=MARKET_SYNC_INTERVAL_CHECK_ID,
+        )
+    ]
+
+
+def _market_internal_network_messages() -> list[checks.CheckMessage]:
+    # A network that is too broad would let an internal-network market reach this machine or
+    # the cloud metadata service, and a list without the switch suggests a limit nothing uses.
+    # The list is required with the switch on: there is no "any private address" mode.
+    entries = internal_network_entries(settings.PLUGINS_MARKET_INTERNAL_NETWORKS)
+    hint = (
+        f"List comma-separated networks in CIDR form, such as 192.168.110.80/32, that hold your "
+        f"markets and leave out loopback and link-local addresses; or set {ENABLED_SETTING} to "
+        "false and the list to none."
+    )
+
+    def error(message: str) -> checks.Error:
+        return checks.Error(message, hint=hint, id=MARKET_INTERNAL_NETWORKS_CHECK_ID)
+
+    enabled = settings.PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED
+    if entries and not enabled:
+        return [
+            error(
+                f"{NETWORKS_SETTING} is set, but {ENABLED_SETTING} is false: no market source "
+                "can be on the internal network."
+            )
+        ]
+    if enabled and not entries:
+        return [
+            error(
+                f"{ENABLED_SETTING} is true, but {NETWORKS_SETTING} lists no network: name the "
+                "networks your markets are on."
+            )
+        ]
+    messages: list[checks.CheckMessage] = []
+    own = container_networks()
+    for entry in entries:
+        problem = internal_network_problem(entry)
+        if problem is not None:
+            messages.append(error(f"{NETWORKS_SETTING} lists {entry!r}, which {problem}."))
+            continue
+        network = ipaddress.ip_network(entry)
+        overlapping = [
+            mine for mine in own if mine.version == network.version and mine.overlaps(network)
+        ]
+        if overlapping:
+            messages.append(
+                checks.Warning(
+                    f"{NETWORKS_SETTING} lists {entry!r}, which overlaps this container's own "
+                    f"network ({', '.join(str(mine) for mine in overlapping)}).",
+                    hint=(
+                        "EpicStaff never connects a market to its own containers or to their "
+                        "gateway, so those addresses stay refused; narrow the entry to the "
+                        "markets' own addresses."
+                    ),
+                    id=MARKET_INTERNAL_NETWORKS_OVERLAP_WARNING_ID,
+                )
+            )
+    return messages

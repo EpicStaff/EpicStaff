@@ -1,0 +1,1 @@
+{% autoescape off %}EpicStaff: {% if attempts|length == 1 %}the automatic update of {{ attempts.0.name }} to {{ attempts.0.version }} failed{% else %}{{ attempts|length }} automatic plugin updates failed{% endif %}{% endautoescape %}

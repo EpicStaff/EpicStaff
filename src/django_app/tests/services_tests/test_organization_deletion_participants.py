@@ -163,7 +163,7 @@ def test_agent_definitions_with_a_fallback_config_survive_deleting_the_org_that_
 def test_realtime_agent_chat_referencing_two_organizations_survives_deleting_one_of_them(
     actor, acme, beta
 ):
-    from tables.models.realtime_models import (
+    from realtime.models import (
         ElevenLabsRealtimeConfig,
         OpenAIRealtimeConfig,
         RealtimeAgentChat,
@@ -199,7 +199,7 @@ def test_preview_counts_equal_real_delete_counts_with_the_participant_in_place(a
         SourceCollection,
     )
     from ai_models.models import LLMConfig
-    from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentChat
+    from realtime.models import OpenAIRealtimeConfig, RealtimeAgentChat
 
     crew = Crew.objects.create(org=acme, name="c")
     agent = Agent.objects.create(org=acme, role="r", goal="g", backstory="b")

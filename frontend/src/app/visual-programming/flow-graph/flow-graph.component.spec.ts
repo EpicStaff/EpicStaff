@@ -395,8 +395,6 @@ describe('FlowGraphComponent', () => {
                     flow_assistant_llm_config: null,
                     cdt_llm_config: cdtDefault,
                     embedding_config: null,
-                    voice_llm_config: null,
-                    transcription_llm_config: null,
                 });
             }
 
@@ -457,8 +455,6 @@ describe('FlowGraphComponent', () => {
                         flow_assistant_llm_config: null,
                         cdt_llm_config: 6,
                         embedding_config: null,
-                        voice_llm_config: null,
-                        transcription_llm_config: null,
                     });
                     if (forcedReload) {
                         expect(storage.isDefaultModelsLoaded()).toBe(false);

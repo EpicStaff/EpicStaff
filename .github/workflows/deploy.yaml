@@ -221,8 +221,8 @@ jobs:
           git checkout "$BRANCH"
           git pull --ff-only origin "$BRANCH"
           # Shell values win over deploy.env, so the run's checkboxes decide the optional stacks;
-          # an empty COMPOSE_PROFILES starts the core only.
-          profiles=()
+          # voice (the realtime profile) is always on, as it was before it became optional.
+          profiles=(realtime)
           [ "$AUDIT_INPUT" = "true" ] && profiles+=(auditor)
           [ "$CHAT_INPUT" = "true" ] && profiles+=(chat)
           COMPOSE_PROFILES=$(IFS=,; echo "${profiles[*]:-}")
@@ -230,6 +230,7 @@ jobs:
           export SESSION_AUDIT_TRAIL_ENABLED="$AUDIT_INPUT"
           export USER_AUDIT_TRAIL_ENABLED="$AUDIT_INPUT"
           export CHAT_ENABLED="$CHAT_INPUT"
+          export REALTIME_ENABLED=true
           export IMAGE_TAG
           export NUKE_DB="$RESET_DATABASE_INPUT"
           export REGENERATE_ENV="$REGENERATE_ENV_INPUT"

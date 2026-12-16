@@ -89,11 +89,13 @@ const ACTIONS_WITH_REASON: ReadonlySet<PluginActivityAction> = new Set<PluginAct
 ]);
 
 /**
- * Who did it: the plugin ("Weather (plugin)"), a SuperAdmin ("ada@example.com (SuperAdmin)") or EpicStaff itself
- * ("Platform"), followed by "on behalf of <email>" when the plugin acted for a person.
+ * Who did it: the plugin ("Weather (plugin)"), a SuperAdmin ("ada@example.com (SuperAdmin)"), a person acting in their
+ * organization ("ada@example.com") or EpicStaff itself ("Platform"), marked "(automatic)" for an automatic update from
+ * the market source, and followed by "on behalf of
+ * <email>" when the plugin acted for a person.
  */
 export function pluginActivityActorText(event: PluginActivityEvent): string {
-    const actor = actorLabel(event);
+    const actor = event.detail['automatic'] === true ? `${actorLabel(event)} (automatic)` : actorLabel(event);
     return event.on_behalf_of ? `${actor} on behalf of ${event.on_behalf_of.label}` : actor;
 }
 
@@ -309,6 +311,8 @@ function actorLabel(event: PluginActivityEvent): string {
     switch (event.actor.kind) {
         case 'superadmin':
             return `${event.actor.label} (SuperAdmin)`;
+        case 'member':
+            return event.actor.label;
         case 'platform':
             return 'Platform';
         case 'plugin':

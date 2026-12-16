@@ -10,8 +10,6 @@ const ENTITY_SPRITE_ICONS: Record<string, string> = {
     LLMModelTag: 'tags-filled',
     EmbeddingModelTag: 'tags-filled',
     EmbeddingConfig: 'settings-filled',
-    RealtimeConfig: 'settings-filled',
-    RealtimeTranscriptionConfig: 'settings-filled',
     EmbeddingModel: 'database',
 };
 

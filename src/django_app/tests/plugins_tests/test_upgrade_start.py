@@ -271,4 +271,5 @@ def test_starting_records_the_activity(weather, newer, upgrade_of):
         "access_growth_acknowledged": True,
         "untrusted_acknowledged": True,
         "replaced_version": None,
+        "automatic": False,
     }

@@ -188,6 +188,13 @@ KEY_REFUSED = {
     "api/admin/plugins/<str:identifier>/restart/",
     "api/admin/plugins/<str:identifier>/development/",
     "api/admin/plugins/<str:identifier>/development/runtime-file/",
+    "api/admin/plugin-market-sources/",
+    "api/admin/plugin-market-sources/preview/",
+    "api/admin/plugin-market-sources/<int:source_id>/",
+    "api/admin/plugin-market-sources/<int:source_id>/sync/",
+    "api/admin/plugin-market-sources/<int:source_id>/keys/confirm/",
+    "api/admin/plugin-market-sources/<int:source_id>/read-token/",
+    "api/admin/plugin-store/install/",
 }
 
 

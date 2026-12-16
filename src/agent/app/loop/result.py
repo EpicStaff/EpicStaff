@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.constants import FAILURE_STOP_REASONS
 from app.llm.failure_kinds import LlmFailureKind
+from shared.litellm_environment_references import ENVIRONMENT_REFERENCE_PREFIXES
 from shared.models.agent_service import TaskRunSummary, TokenUsage
 
 
@@ -38,7 +39,9 @@ class LoopCallFailed(BaseModel):
 
     ``kind`` is read from the exception where the loop caught it; the exception itself and
     its text are only logged. ``secret`` names the secret that didn't open, and is set
-    exactly for ``LlmFailureKind.SECRET_UNREADABLE``.
+    exactly for ``LlmFailureKind.SECRET_UNREADABLE``; ``setting_name`` names the setting
+    holding an environment reference and ``environment_reference_prefix`` the prefix it
+    starts with, and both are set exactly for ``LlmFailureKind.ENVIRONMENT_REFERENCE``.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -47,6 +50,10 @@ class LoopCallFailed(BaseModel):
     model_name: str
     """The model the run was calling when it failed (the fallback's, after a switch)."""
     secret: LlmSecretReference | None = None
+    setting_name: str | None = None
+    """The setting's name only (``api_key``, ``api_base``, ...), never its value."""
+    environment_reference_prefix: str | None = None
+    """The matched prefix only (one of ``ENVIRONMENT_REFERENCE_PREFIXES``), never the value."""
 
     @model_validator(mode="after")
     def _secret_matches_kind(self) -> LoopCallFailed:
@@ -54,6 +61,29 @@ class LoopCallFailed(BaseModel):
             raise ValueError(
                 f"secret must be set exactly for an unreadable secret, got {self.kind}"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _setting_matches_kind(self) -> LoopCallFailed:
+        if (self.setting_name is not None) != (self.kind is LlmFailureKind.ENVIRONMENT_REFERENCE):
+            raise ValueError(
+                f"setting_name must be set exactly for an environment reference, got {self.kind}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _environment_reference_prefix_matches_kind(self) -> LoopCallFailed:
+        is_environment_reference = self.kind is LlmFailureKind.ENVIRONMENT_REFERENCE
+        if (self.environment_reference_prefix is not None) != is_environment_reference:
+            raise ValueError(
+                "environment_reference_prefix must be set exactly for an environment "
+                f"reference, got {self.kind}"
+            )
+        # A known prefix only: anything else could be (part of) the value itself.
+        if is_environment_reference and (
+            self.environment_reference_prefix not in ENVIRONMENT_REFERENCE_PREFIXES
+        ):
+            raise ValueError("environment_reference_prefix must be a known prefix")
         return self
 
 

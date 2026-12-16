@@ -12,9 +12,9 @@ from tables.services.secrets.usage_sources import (
     READABLE_NEVER,
     SHAPE_NAMED,
     SHAPE_PROJECTIONS,
-    USAGE_SOURCES,
     UsageHit,
     secret_ids_by_marker_name,
+    usage_sources,
 )
 
 
@@ -90,7 +90,7 @@ class SecretUsageService:
                 secret_ids=secret_ids,
                 readability=source.readability(readable_types=readable_types, org_id=org_id),
             )
-            for source in USAGE_SOURCES
+            for source in usage_sources()
         ]
         secret_ids_by_name = secret_ids_by_marker_name(org_id=org_id, secret_ids=secret_ids)
         marker_pairs = [
@@ -218,7 +218,7 @@ class SecretUsageService:
             return []
 
         by_shape: dict[str, list] = defaultdict(list)
-        for source in USAGE_SOURCES:
+        for source in usage_sources():
             readability = source.readability(readable_types=readable_types, org_id=org_id)
             if readability == READABLE_NEVER:
                 continue

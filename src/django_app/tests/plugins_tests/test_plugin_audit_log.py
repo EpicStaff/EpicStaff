@@ -4,6 +4,7 @@ a hook assertion or body, a verification phrase, a database password or a runtim
 import hashlib
 
 import pytest
+from plugins.audit import GrantChannel
 from plugins.databases.database_records import app_password_of
 from plugins.models import PluginDatabase, PluginGrant, PluginHookJob
 from rest_framework.test import APIClient

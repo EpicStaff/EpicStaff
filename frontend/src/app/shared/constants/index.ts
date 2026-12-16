@@ -9,7 +9,6 @@ export * from './provider-icons.constants';
 export * from './python-node.constants';
 export * from './rag.constants';
 export * from './rag-type-labels.constants';
-export * from './realtime-voice.constants';
 export * from './role-labels.constants';
 export * from './sidebar-width.constants';
 export * from './steps';

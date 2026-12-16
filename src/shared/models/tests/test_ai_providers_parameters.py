@@ -4,6 +4,7 @@ The generation settings are `litellm_generation_kwargs` in shared/litellm_model_
 """
 
 import pytest
+from shared.litellm_environment_references import EnvironmentReferenceError
 from shared.models.ai_providers import EmbedderConfigData, LLMConfigData
 
 
@@ -34,6 +35,32 @@ from shared.models.ai_providers import EmbedderConfigData, LLMConfigData
 )
 def test_connection_kwargs_carry_the_connection_and_the_main_secret(config_class, fields, expected):
     assert config_class(model="m", **fields).connection_kwargs() == expected
+
+
+@pytest.mark.parametrize("config_class", [LLMConfigData, EmbedderConfigData])
+@pytest.mark.parametrize(
+    ("fields", "expected_setting"),
+    [
+        ({"api_key": "os.environ/REDIS_PASSWORD"}, "api_key"),
+        (
+            {"api_key": "os.environ/AWS_SECRET", "main_secret_argument": "aws_secret_access_key"},
+            "aws_secret_access_key",
+        ),
+        ({"api_key": "sk-1", "connection": {"api_base": "os.environ/GATEWAY_URL"}}, "api_base"),
+        ({"api_key": "sk-1", "connection": {"azure_ad_token": "oidc/env/AZURE_TOKEN"}}, "azure_ad_token"),
+    ],
+    ids=["api-key", "other-main-secret-argument", "connection-value", "oidc-connection-value"],
+)
+def test_connection_kwargs_refuse_an_environment_reference(config_class, fields, expected_setting):
+    # litellm would resolve the value from the environment of the calling service. The
+    # matching rules (case, whitespace, nesting) are pinned in
+    # src/agent/tests/shared/test_litellm_environment_references.py.
+    config = config_class(model="m", **fields)
+
+    with pytest.raises(EnvironmentReferenceError) as raised:
+        config.connection_kwargs()
+
+    assert raised.value.argument_name == expected_setting
 
 
 def test_the_main_secret_argument_survives_the_wire():

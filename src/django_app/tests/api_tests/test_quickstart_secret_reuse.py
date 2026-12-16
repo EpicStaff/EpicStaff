@@ -13,7 +13,7 @@ from rest_framework.test import APIClient
 from tables.models import Secret
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.llm_models import SystemOneConfig
-from tables.models.realtime_models import OpenAIRealtimeConfig
+from realtime.models import OpenAIRealtimeConfig
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.services.quickstart_service import QuickstartService

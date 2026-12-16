@@ -22,6 +22,7 @@
             ],
             "type": "string"
           },
+          "maxItems": 6,
           "minItems": 1,
           "title": "Actions",
           "type": "array",

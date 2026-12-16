@@ -4,9 +4,9 @@ from django.db import transaction
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import record_last_edits, resolve_author
 from rbac.models.enums import Permission, ResourceType
+from realtime.models import RealtimeAgentDefinition
 from tables.import_export.utils import clean_base_name
 from tables.models.base_models import copied_field_values
-from tables.models.realtime_models import RealtimeAgentDefinition
 from tables.services.copy_services.base_copy_service import BaseCopyService
 from tables.services.copy_services.helpers import name_lock_key, next_copy_name
 

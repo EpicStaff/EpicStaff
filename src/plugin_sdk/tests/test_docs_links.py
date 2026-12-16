@@ -12,7 +12,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from conftest import REPO_ROOT
+from plugin_fixtures import REPO_ROOT
 
 DOCS = REPO_ROOT / "docs" / "plugins"
 README = DOCS / "README.md"
@@ -22,6 +22,9 @@ PAGES_WITH_LINKS = [*DOC_PAGES, SAMPLE_README]
 LINKED_FROM_README = [
     *(page for page in DOC_PAGES if page != README),
     DOCS / "reference" / "manifest.schema.json",
+    DOCS / "reference" / "market" / "market.schema.json",
+    DOCS / "reference" / "market" / "index.schema.json",
+    DOCS / "reference" / "market" / "revocations.schema.json",
 ]
 
 # The published page set. A missing page fails here by name.
@@ -38,9 +41,11 @@ DOCUMENTED_PAGES = [
     "how-to/org-removed-hook.md",
     "how-to/outbound-hosts.md",
     "how-to/public-paths.md",
+    "how-to/publish-a-market.md",
     "how-to/settings.md",
     "how-to/sign-and-package.md",
     "how-to/upgrade-hook.md",
+    "how-to/use-the-terminal-ui.md",
     "how-to/user-permissions.md",
     "reference/cli.md",
     "reference/compatibility-and-versioning.md",
@@ -53,6 +58,10 @@ DOCUMENTED_PAGES = [
     "reference/limits.md",
     "reference/manifest.md",
     "reference/manifest.schema.json",
+    "reference/market-protocol.md",
+    "reference/market/market.schema.json",
+    "reference/market/index.schema.json",
+    "reference/market/revocations.schema.json",
     "reference/python-sdk.md",
     "reference/runtime.md",
     "reference/service-account-api.md",
@@ -62,7 +71,9 @@ DOCUMENTED_PAGES = [
     "explanation/lifecycle.md",
     "explanation/security-model.md",
     "explanation/trust-and-signing.md",
+    "operator/add-a-market-source.md",
     "operator/enable-plugins.md",
+    "operator/organization-plugins.md",
 ]
 
 INTERNAL_WORDING = {

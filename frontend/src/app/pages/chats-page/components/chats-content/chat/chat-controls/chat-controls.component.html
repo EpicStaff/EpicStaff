@@ -1,5 +1,18 @@
 <!-- chat-controls.component.html -->
-<div class="chat-controls">
+<div
+    #controlsBar
+    class="chat-controls"
+>
+    <!-- Always rendered: a status region added together with its text may not be announced. -->
+    <p
+        class="wake-word-hint text-body-small"
+        role="status"
+    >
+        @if (wakeWordHint(); as hint) {
+            {{ hint }}
+        }
+    </p>
+
     <!-- Text input area that shows when keyboard mode is active -->
     @if (isKeyboardMode() && isConversationSetuped) {
         <div class="text-input-container">
@@ -31,44 +44,66 @@
 
     <!-- Initial controls for starting conversation -->
     @if (!isConversationSetuped) {
-        <div class="controls-container">
-            <!-- aria-disabled, not disabled: it keeps the focus while it connects. -->
+        <div
+            #idleBar
+            class="controls-container"
+        >
+            <!-- Start Speaking and, at its end, the microphone it records from. -->
+            <div class="start-split-btn">
+                <!-- aria-disabled, not disabled: it keeps the focus while it connects. -->
+                <button
+                    #startSpeakingButton
+                    type="button"
+                    class="start-speaking-btn"
+                    [appCollapseOnOverflow]="true"
+                    appTooltipWhenCollapsed
+                    collapseOnOverflowTarget=".start-speaking-btn__label"
+                    collapseOnOverflowClass="start-speaking-btn--only-icon"
+                    [collapseOnOverflowCheckExternalClip]="true"
+                    [attr.aria-label]="startSpeakingLabel()"
+                    [matTooltip]="startSpeakingLabel()"
+                    (click)="onStartSpeaking()"
+                    [attr.aria-disabled]="!canStartSpeaking()"
+                    [attr.aria-busy]="connectingVia() === 'speaking'"
+                >
+                    <app-svg-icon
+                        [icon]="connectingVia() === 'speaking' ? 'loader' : 'microphone'"
+                        size="1.25rem"
+                        [class.spinning-icon]="connectingVia() === 'speaking'"
+                    />
+                    <span class="start-speaking-btn__label">{{ startSpeakingLabel() }}</span>
+                </button>
+                <app-microphone-selector
+                    appearance="split"
+                    [disabled]="isConnecting()"
+                    [menuAnchor]="idleBar"
+                    (deviceChanged)="onMicrophoneChanged($event)"
+                />
+            </div>
             <button
-                #startSpeakingButton
                 type="button"
-                class="start-speaking-btn"
-                [appCollapseOnOverflow]="true"
-                appTooltipWhenCollapsed
-                collapseOnOverflowTarget=".start-speaking-btn__label"
-                collapseOnOverflowClass="start-speaking-btn--only-icon"
-                [collapseOnOverflowCheckExternalClip]="true"
-                [attr.aria-label]="isConnecting() ? 'Connecting...' : 'Start Speaking'"
-                [matTooltip]="isConnecting() ? 'Connecting...' : 'Start Speaking'"
-                (click)="onStartSpeaking()"
+                class="start-typing-btn"
+                [attr.aria-label]="startTypingLabel()"
+                [matTooltip]="startTypingLabel()"
+                (click)="onStartTyping()"
                 [attr.aria-disabled]="!canStartSpeaking()"
+                [attr.aria-busy]="connectingVia() === 'typing'"
             >
-                @if (!isConnecting()) {
-                    <app-svg-icon
-                        icon="microphone"
-                        size="1.25rem"
-                    />
-                }
-                @if (isConnecting()) {
-                    <app-svg-icon
-                        icon="loader"
-                        size="1.25rem"
-                        class="ti-spin"
-                    />
-                }
-                <span class="start-speaking-btn__label">{{ isConnecting() ? 'Connecting...' : 'Start Speaking' }}</span>
+                <app-svg-icon
+                    [icon]="connectingVia() === 'typing' ? 'loader' : 'keyboard'"
+                    size="1.25rem"
+                    [class.spinning-icon]="connectingVia() === 'typing'"
+                />
             </button>
-            <app-microphone-selector></app-microphone-selector>
         </div>
     }
 
     <!-- Controls when conversation is active -->
     @if (isConversationSetuped) {
-        <div class="controls-container active-recording">
+        <div
+            #activeBar
+            class="controls-container active-recording"
+        >
             <app-voice-visualizer></app-voice-visualizer>
             <div class="recording-controls">
                 <!-- Switch to keyboard/mic button -->
@@ -102,6 +137,11 @@
                         size="1.25rem"
                     />
                 </button>
+                <app-microphone-selector
+                    appearance="toolbar"
+                    [menuAnchor]="activeBar"
+                    (deviceChanged)="onMicrophoneChanged($event)"
+                />
                 <!-- Divider -->
                 <span class="control-divider"></span>
                 <!-- End conversation button -->

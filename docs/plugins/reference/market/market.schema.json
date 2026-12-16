@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "MarketSigningKey": {
+      "description": "A key the market signs its files and packages with.",
+      "properties": {
+        "key_id": {
+          "description": "16 hexadecimal digits, as minisign shows them.",
+          "pattern": "^[0-9A-F]{16}$",
+          "title": "Key Id",
+          "type": "string"
+        },
+        "public_key": {
+          "description": "The minisign public key in its one-line form.",
+          "pattern": "^RW[A-Za-z0-9+/]{54}$",
+          "title": "Public Key",
+          "type": "string"
+        },
+        "status": {
+          "description": "`active`: the market's current key; during a rotation it takes over signing when the rotation finishes. `retiring`: the key being replaced; it keeps signing until the rotation finishes, then leaves market.json.",
+          "enum": [
+            "active",
+            "retiring"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key_id",
+        "public_key",
+        "status"
+      ],
+      "title": "MarketSigningKey",
+      "type": "object"
+    }
+  },
+  "description": "`market.json`: who the market is and which keys sign it.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "name": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "homepage": {
+      "anyOf": [
+        {
+          "maxLength": 2048,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Homepage"
+    },
+    "contact": {
+      "anyOf": [
+        {
+          "maxLength": 254,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Where to reach the market's operator: an e-mail address or a URL.",
+      "title": "Contact"
+    },
+    "access": {
+      "default": "public",
+      "description": "`token`: every request for market.json, index.json, revocations.json, their signatures and packages needs `Authorization: Bearer <token>`; images may be served without it.",
+      "enum": [
+        "public",
+        "token"
+      ],
+      "title": "Access",
+      "type": "string"
+    },
+    "signing_keys": {
+      "items": {
+        "$ref": "#/$defs/MarketSigningKey"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "title": "Signing Keys",
+      "type": "array"
+    }
+  },
+  "required": [
+    "protocol",
+    "name",
+    "signing_keys"
+  ],
+  "title": "EpicStaff market, protocol 1",
+  "type": "object"
+}

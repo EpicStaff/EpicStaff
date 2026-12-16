@@ -9,13 +9,8 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
-import { GetDefaultModelsResponse } from '@shared/models';
-import {
-    DefaultModelsStorageService,
-    FullLLMConfig,
-    FullLLMConfigService,
-    FullRealtimeConfigService,
-} from '@shared/services';
+import { ActionCode, GetDefaultModelsResponse, ResourceCode } from '@shared/models';
+import { DefaultModelsStorageService, FullLLMConfig, FullLLMConfigService } from '@shared/services';
 import { of } from 'rxjs';
 
 import { GuidedTourService } from '../../../../../../core/guided-tour';
@@ -25,7 +20,10 @@ import { ToastService } from '../../../../../../services/notifications';
 import { AgentDefinition } from '../../../../models/agent-definition.model';
 import { RealtimeAgentDefinition } from '../../../../models/realtime-agent-definition.model';
 import { RealtimeAgentDefinitionsApiService } from '../../../../services/realtime-agent-definitions-api.service';
-import { AgentAdditionalSettingsResult } from './agent-additional-settings-dialog/agent-additional-settings-dialog.component';
+import {
+    AgentAdditionalSettingsData,
+    AgentAdditionalSettingsResult,
+} from './agent-additional-settings-dialog/agent-additional-settings-dialog.component';
 import { AgentDetailComponent, AgentSavePayload } from './agent-detail.component';
 
 function llmConfig(id: number, modelName: string): FullLLMConfig {
@@ -74,8 +72,6 @@ function defaultModels(agentDefault: number | null): GetDefaultModelsResponse {
         flow_assistant_llm_config: null,
         cdt_llm_config: null,
         embedding_config: null,
-        voice_llm_config: null,
-        transcription_llm_config: null,
     };
 }
 
@@ -106,11 +102,11 @@ function render(
                 provide: FullLLMConfigService,
                 useValue: { fullLLMConfigs: signal(CONFIGS), getFullLLMConfigs: () => of(CONFIGS) },
             },
-            { provide: FullRealtimeConfigService, useValue: {} },
             { provide: PermissionsService, useValue: { active: signal(null), can: () => true, canAny: () => true } },
             { provide: ToastService, useValue: {} },
             { provide: RealtimeAgentDefinitionsApiService, useValue: {} },
-            { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+            // Voice on, as these specs leave the voice settings alone either way.
+            { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled: true } },
             // The editor reads GuidedTourService.activeTour() to suppress instruction side effects during the tour;
             // these specs never run a tour, so a signal(null) covers every read without pulling in the engine.
             { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
@@ -652,26 +648,48 @@ describe('AgentDetailComponent additional settings', () => {
         schema_max_retries: AGENT.schema_max_retries,
     };
 
-    /** Shows the agent, its voice settings answered by `realtimeApi`. */
+    /**
+     * Shows the agent, its voice settings answered by `realtimeApi`. Voice is on unless `isRealtimeEnabled` says
+     * otherwise; `realtimeApi: 'http'` keeps the real voice API, so its requests reach `HttpTestingController`.
+     */
     function renderAgent(
         agent: AgentDefinition,
-        realtimeApi: Partial<RealtimeAgentDefinitionsApiService> = { getByAgentId: () => of(NO_VOICE) },
-        existingAgents: AgentDefinition[] = []
+        realtimeApi: Partial<RealtimeAgentDefinitionsApiService> | 'http' = { getByAgentId: () => of(NO_VOICE) },
+        {
+            isRealtimeEnabled = true,
+            dialogResult = DIALOG_RESULT,
+            can = (): boolean => true,
+            existingAgents = [],
+        }: {
+            isRealtimeEnabled?: boolean;
+            dialogResult?: AgentAdditionalSettingsResult;
+            can?: (resource: ResourceCode, action: ActionCode) => boolean;
+            existingAgents?: AgentDefinition[];
+        } = {}
     ): {
         fixture: ComponentFixture<AgentDetailComponent>;
+        opened: AgentAdditionalSettingsData[];
         saved: AgentSavePayload[];
     } {
+        const opened: AgentAdditionalSettingsData[] = [];
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
-                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
-                { provide: ToastService, useValue: {} },
-                { provide: RealtimeAgentDefinitionsApiService, useValue: realtimeApi },
+                { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled } },
+                { provide: PermissionsService, useValue: { can, canAny: () => true } },
+                { provide: ToastService, useValue: { error: () => {} } },
+                ...(realtimeApi === 'http'
+                    ? []
+                    : [{ provide: RealtimeAgentDefinitionsApiService, useValue: realtimeApi }]),
                 {
                     provide: Dialog,
-                    useValue: { open: () => ({ closed: of(DIALOG_RESULT) }) },
+                    useValue: {
+                        open: (_component: unknown, config: { data: AgentAdditionalSettingsData }) => {
+                            opened.push(config.data);
+                            return { closed: of(dialogResult) };
+                        },
+                    },
                 },
                 { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
             ],
@@ -693,7 +711,7 @@ describe('AgentDetailComponent additional settings', () => {
         fixture.detectChanges();
         const saved: AgentSavePayload[] = [];
         fixture.componentInstance.save.subscribe((payload) => saved.push(payload));
-        return { fixture, saved };
+        return { fixture, opened, saved };
     }
 
     function clickAdditionalSettings(fixture: ComponentFixture<AgentDetailComponent>): void {
@@ -721,7 +739,7 @@ describe('AgentDetailComponent additional settings', () => {
     it('keeps the previously-saved name when the Additional Settings dialog saves on a duplicate typed name', () => {
         const self: AgentDefinition = { ...AGENT, id: 3, name: 'Alpha' };
         const beta: AgentDefinition = { ...AGENT, id: 11, name: 'Beta' };
-        const { fixture, saved } = renderAgent(self, { getByAgentId: () => of(NO_VOICE) }, [self, beta]);
+        const { fixture, saved } = renderAgent(self, undefined, { existingAgents: [self, beta] });
 
         // Set a duplicate name on the form without blurring the Name input — the dialog save path (`emitAgentSave()`)
         // is the one under test, not the name-blur autosave.
@@ -732,5 +750,62 @@ describe('AgentDetailComponent additional settings', () => {
 
         expect(saved).toHaveLength(1);
         expect(saved[0].name).toBe('Alpha');
+    });
+
+    describe('voice settings and REALTIME_ENABLED', () => {
+        const VOICE_API = '/api/realtime-agent-definitions/';
+
+        function voiceRequests(): string[] {
+            return TestBed.inject(HttpTestingController)
+                .match((request) => request.url.startsWith(VOICE_API))
+                .map((request) => `${request.request.method} ${request.request.url}`);
+        }
+
+        it('reads and writes the agent voice settings with voice on', () => {
+            const { fixture, saved } = renderAgent(AGENT, 'http', {
+                dialogResult: { ...DIALOG_RESULT, openai_config: 7 },
+            });
+
+            clickAdditionalSettings(fixture);
+            const controller = TestBed.inject(HttpTestingController);
+            controller.expectOne(`${VOICE_API}${AGENT.id}/`).flush(null, { status: 404, statusText: 'Not Found' });
+            const create = controller.expectOne({ method: 'POST', url: VOICE_API });
+            expect(create.request.body).toMatchObject({ agent_definition: AGENT.id, openai_config: 7 });
+            create.flush({ ...NO_VOICE, openai_config: 7 });
+
+            expect(saved).toHaveLength(1);
+        });
+
+        it('neither reads nor writes the agent voice settings with voice off, and still saves the agent', () => {
+            const { fixture, opened, saved } = renderAgent(AGENT, 'http', {
+                isRealtimeEnabled: false,
+                dialogResult: { ...DIALOG_RESULT, openai_config: 7 },
+            });
+
+            clickAdditionalSettings(fixture);
+
+            expect(voiceRequests()).toEqual([]);
+            expect(opened).toHaveLength(1);
+            expect(saved).toHaveLength(1);
+            expect(saved[0]).toMatchObject({ id: AGENT.id });
+        });
+
+        it.each([
+            { isRealtimeEnabled: true, shown: false },
+            { isRealtimeEnabled: false, shown: true },
+        ])(
+            'shows Additional Settings without Voice read: $shown, when voice on is $isRealtimeEnabled',
+            ({ isRealtimeEnabled, shown }) => {
+                const { fixture } = renderAgent(AGENT, undefined, {
+                    isRealtimeEnabled,
+                    can: (resource) => resource !== ResourceCode.Voice,
+                });
+
+                const button = (fixture.nativeElement as HTMLElement).querySelector(
+                    '[aria-label="Additional Settings"]'
+                );
+                expect(button !== null).toBe(shown);
+            }
+        );
     });
 });

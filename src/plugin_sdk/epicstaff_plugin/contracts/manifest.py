@@ -1,7 +1,7 @@
 """Manifest version 1: the `manifest.json` at the root of every EpicStaff plugin package.
 
 This model is the one definition of the manifest. EpicStaff validates every upload with it,
-`epicstaff-plugin validate` and `pack` validate sources with it, and
+`epicstaff-store validate` and `pack` validate sources with it, and
 `docs/plugins/reference/manifest.schema.json` is generated from it.
 
 Which `access` resource types and actions exist depends on the EpicStaff a plugin is
@@ -118,7 +118,8 @@ def _rule_error(code: str, message: str, **context: Any) -> PydanticCustomError:
     return PydanticCustomError(code, message, context or None)
 
 
-def _plain_text(value: str) -> str:
+def plain_text(value: str) -> str:
+    """Refuse blank text and control characters; the rule of every manifest text field."""
     if not value.strip():
         raise _rule_error("blank_text", "must not be blank")
     if any(unicodedata.category(character) == "Cc" for character in value):
@@ -226,18 +227,17 @@ def _unique(values: list[Any], what: str, key: Callable[[Any], Any] | None = Non
 
 
 ShortText = Annotated[
-    str, StringConstraints(min_length=1, max_length=64), AfterValidator(_plain_text)
+    str, StringConstraints(min_length=1, max_length=64), AfterValidator(plain_text)
 ]
-Reason = Annotated[
-    str, StringConstraints(min_length=1, max_length=200), AfterValidator(_plain_text)
-]
+Reason = Annotated[str, StringConstraints(min_length=1, max_length=200), AfterValidator(plain_text)]
 LongText = Annotated[
-    str, StringConstraints(min_length=1, max_length=500), AfterValidator(_plain_text)
+    str, StringConstraints(min_length=1, max_length=500), AfterValidator(plain_text)
 ]
 Identifier = Annotated[
     str, StringConstraints(pattern=IDENTIFIER_PATTERN), AfterValidator(_not_reserved)
 ]
 Version = Annotated[str, StringConstraints(max_length=64, pattern=SEMVER_PATTERN)]
+HttpsUrl = Annotated[str, StringConstraints(max_length=2048), AfterValidator(_https_url)]
 UniqueItems = Field(json_schema_extra={"uniqueItems": True})
 
 
@@ -249,9 +249,7 @@ class Publisher(_ManifestPart):
     """Who publishes the plugin. Shown as claimed unless the package is signed by a trusted key."""
 
     name: ShortText
-    url: Annotated[str, StringConstraints(max_length=2048), AfterValidator(_https_url)] | None = (
-        None
-    )
+    url: HttpsUrl | None = None
 
 
 class Platform(_ManifestPart):
@@ -268,7 +266,7 @@ class NavigationItem(_ManifestPart):
     label: Annotated[
         str,
         StringConstraints(min_length=1, max_length=MAX_NAVIGATION_LABEL_LENGTH),
-        AfterValidator(_plain_text),
+        AfterValidator(plain_text),
         AfterValidator(_navigation_label),
     ]
     path: Annotated[
@@ -328,7 +326,9 @@ class AccessDeclaration(_ManifestPart):
     """What the plugin may do in EpicStaff, in the terms of EpicStaff's permission catalog."""
 
     resource_type: Annotated[str, StringConstraints(pattern=RESOURCE_TYPE_PATTERN)]
-    actions: Annotated[list[Action], Field(min_length=1), UniqueItems]
+    # Distinct actions can be no more than there are; the cap only makes a longer list fail at
+    # its first extra item, rather than after every item is checked.
+    actions: Annotated[list[Action], Field(min_length=1, max_length=len(ACTIONS)), UniqueItems]
     reason: Reason
 
     @field_validator("actions")

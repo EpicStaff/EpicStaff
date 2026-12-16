@@ -11,16 +11,9 @@ import pytest
 from agents.models import AgentDefinition
 from rbac.models import Organization
 from storage_credentials.models import TemporaryStorageAccount
+from realtime.models import OpenAIRealtimeConfig, RealtimeAgentChat, RealtimeAgentDefinition
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import (
-    Graph,
-    OpenAIRealtimeConfig,
-    PythonCodeResult,
-    RealtimeAgentChat,
-    RealtimeAgentDefinition,
-    Secret,
-    Session,
-)
+from tables.models import Graph, PythonCodeResult, Secret, Session
 
 GATEWAY_PATH = "storage_credentials.services.session_credential_service.StorageAdminGateway"
 ORG_CREDENTIAL_STORE_GET = (

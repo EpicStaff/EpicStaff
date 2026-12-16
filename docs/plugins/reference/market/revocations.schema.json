@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Revocation": {
+      "description": "Versions of a plugin the market pulled back.",
+      "properties": {
+        "plugin_id": {
+          "pattern": "^[a-z][a-z0-9-]{0,30}[a-z0-9]$",
+          "title": "Plugin Id",
+          "type": "string"
+        },
+        "versions": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+                "type": "string"
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "const": "*",
+              "type": "string"
+            }
+          ],
+          "description": "The versions pulled back, or `*` for every version.",
+          "title": "Versions"
+        },
+        "reason": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "revoked_at": {
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+          "title": "Revoked At",
+          "type": "string"
+        },
+        "replacement_version": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replacement Version"
+        }
+      },
+      "required": [
+        "plugin_id",
+        "versions",
+        "reason",
+        "revoked_at"
+      ],
+      "title": "Revocation",
+      "type": "object"
+    }
+  },
+  "description": "`revocations.json`: what the market pulled back.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "market": {
+      "description": "The `name` of the market's market.json, so the list cannot be replayed onto another market signed with the same key.",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Market",
+      "type": "string"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "sequence": {
+      "description": "Grows with every publication; never goes down.",
+      "maximum": 9223372036854775807,
+      "minimum": 1,
+      "title": "Sequence",
+      "type": "integer"
+    },
+    "revocations": {
+      "items": {
+        "$ref": "#/$defs/Revocation"
+      },
+      "maxItems": 10000,
+      "title": "Revocations",
+      "type": "array"
+    }
+  },
+  "required": [
+    "protocol",
+    "market",
+    "generated_at",
+    "sequence"
+  ],
+  "title": "EpicStaff market revocations, protocol 1",
+  "type": "object"
+}

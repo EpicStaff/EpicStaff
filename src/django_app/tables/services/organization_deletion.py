@@ -1,4 +1,3 @@
-from django.core.files.storage import default_storage
 from django.db.models import Q, QuerySet
 from loguru import logger
 from rbac.governance.delete_collector import ModelCount
@@ -15,7 +14,6 @@ from tables.models.knowledge_models.collection_models import (
     SourceCollection,
 )
 from tables.models.knowledge_models.graphrag_models import GraphRag, GraphRagIndexConfig
-from tables.models.realtime_models import ConversationRecording, RealtimeAgentChat
 from tables.models.transfer_job_models import TransferJob
 from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.knowledge_services.graph_rag_service import GraphRagService
@@ -48,20 +46,11 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "ai_models.EmbeddingConfig": "embedding_configs",
     "tables.PythonCodeTool": "tools",
     "tables.McpTool": "tools",
-    "tables.RealtimeModel": "realtime_configs",
-    "tables.RealtimeConfig": "realtime_configs",
-    "tables.RealtimeTranscriptionModel": "realtime_configs",
-    "tables.RealtimeTranscriptionConfig": "realtime_configs",
-    "tables.OpenAIRealtimeConfig": "realtime_configs",
-    "tables.ElevenLabsRealtimeConfig": "realtime_configs",
-    "tables.GeminiRealtimeConfig": "realtime_configs",
-    "tables.RealtimeSessionItem": "realtime_configs",
     "tables.SourceCollection": "knowledge_collections",
     "tables.DocumentMetadata": "knowledge_documents",
     "tables.DocumentContent": "knowledge_documents",
     "agents.AgentDefinition": "agent_definitions",
     "agents.Surface": "surfaces",
-    "tables.RealtimeChannel": "realtime_channels",
     "tables.KeyValueTable": "key_value_tables",
     "tables.AuditFilterPreset": "audit_filter_presets",
     "tables.FlowFilterPreset": "flow_filter_presets",
@@ -70,7 +59,6 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     # TablesOrganizationDeletion.sweep, not the Collector)
     "tables.Task": "tasks",
     "tables.TemplateAgent": "template_agents",
-    "tables.RealtimeAgentChat": "realtime_agent_chats",
 }
 
 # Deliberately excluded: graph-internal structure (implied by "flow"), tool
@@ -114,9 +102,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.StorageFile",
         # Short-lived export/import jobs; their archives are purged after commit.
         "tables.TransferJob",
-        # The swept ConversationRecording DB row -- its audio file is already
-        # counted via the "storage_files" external artifact.
-        "tables.ConversationRecording",
         # Session-internal detail, implied by "sessions":
         "tables.GraphSessionMessage",
         "tables.SessionStorageFile",
@@ -125,7 +110,7 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.SessionPrincipal",
         "tables.SessionCallback",
         # A run's storage credentials; also reached through a Python code result or a
-        # realtime chat, both run detail as well.
+        # voice chat, both run detail as well.
         "storage_credentials.TemporaryStorageAccount",
         "tables.AgentSessionMessage",
         "tables.TaskSessionMessage",
@@ -133,8 +118,8 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # FlowAssistant is a 1:1 extension of Graph, implied by "flow":
         "tables.FlowAssistant",
         # The organization's default-model settings row, not a resource of its
-        # own -- the configs it points at are counted as llm_configs,
-        # embedding_configs and realtime_configs:
+        # own -- the configs it points at are counted as llm_configs and
+        # embedding_configs:
         "ai_models.DefaultModels",
         # The organization's daily spend history, written by the spend job; a record of
         # usage, not a resource anyone manages.
@@ -182,14 +167,8 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.TaskPythonCodeToolConfigs",
         # Webhook sub-detail, implied by "webhook_triggers":
         "tables.WebhookTriggerAuth",
-        # RealtimeChannel sub-detail, implied by "realtime_channels":
-        "tables.TwilioChannel",
         # Key-Value table rows, implied by "key_value_tables":
         "tables.KeyValueTableEntry",
-        # RealtimeAgent/RealtimeAgentDefinition are 1:1 extensions of
-        # Agent/AgentDefinition, implied by "agents"/"agent_definitions":
-        "tables.RealtimeAgent",
-        "tables.RealtimeAgentDefinition",
         # Surface sub-detail, implied by "surfaces":
         "agents.AgentDefaultSurface",
         "agents.SurfacePythonTool",
@@ -235,7 +214,7 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
 )
 
 
-def _linked_only_to(organization: Organization, *relations: str) -> Q:
+def linked_only_to(organization: Organization, *relations: str) -> Q:
     """Match rows linked to the organization through at least one relation and to no other organization through any of them."""
     linked = Q()
     linked_to_no_other_organization = Q()
@@ -277,14 +256,13 @@ class TablesOrganizationDeletion:
         return {STORAGE_FILES: len(objects)}
 
     def count(self, organization: Organization) -> OrganizationDeletionCounts:
-        """Count what `sweep` would remove, plus the recording audio files it would orphan, without writing anything."""
+        """Count what `sweep` would remove, without writing anything."""
         targets = self._sweep_querysets(organization)
 
         by_model: list[ModelCount] = []
         for model, queryset in (
             (Task, targets["tasks"]),
             (TemplateAgent, targets["template_agents"]),
-            (RealtimeAgentChat, targets["realtime_agent_chats"]),
         ):
             count = queryset.count()
             if count:
@@ -323,17 +301,7 @@ class TablesOrganizationDeletion:
         if unreferenced_count:
             by_model.append(ModelCount(model=DocumentContent._meta.label, count=unreferenced_count))
 
-        recording_count = ConversationRecording.objects.filter(
-            rt_agent_chat__in=targets["realtime_agent_chats"]
-        ).count()
-        if recording_count:
-            by_model.append(
-                ModelCount(model=ConversationRecording._meta.label, count=recording_count)
-            )
-
-        return OrganizationDeletionCounts(
-            by_model=by_model, external_counts={STORAGE_FILES: recording_count}
-        )
+        return OrganizationDeletionCounts(by_model=by_model)
 
     def sweep(self, organization: Organization) -> PostCommitCleanup:
         """Purge the organization's stored files, then hard-delete its knowledge collections, their now-unreferenced content and its deprecated linked rows.
@@ -344,7 +312,7 @@ class TablesOrganizationDeletion:
         succeeds but the transaction then rolls back (a later sweep, the cascade or
         the commit fails), the organization survives without its files; its file
         rows point at missing keys. Repeating the delete finishes it, because
-        purging an empty prefix and deleting a missing file both succeed.
+        purging an empty prefix succeeds.
 
         The cost: the delete calls this while it holds FOR UPDATE on every active
         organization row, so the purge's network round trips (one listing and one
@@ -356,28 +324,20 @@ class TablesOrganizationDeletion:
         instead of after botocore's retries. A slow but working store is not bounded:
         the read timeout applies per socket read, not per request, so a store that
         keeps sending data, or a large prefix needing many requests, keeps the locks
-        for as long as the whole purge takes. The recordings are deleted from the
-        local disk (`default` is a FileSystemStorage), without network calls.
+        for as long as the whole purge takes.
 
         Stored document files no document refers to any more are deleted after commit;
         a failure there is only logged, since no row points at them.
 
         Raises:
-            OrganizationStoragePurgeError: The prefix or a recording could not be deleted.
+            OrganizationStoragePurgeError: The prefix could not be deleted.
         """
         targets = self._sweep_querysets(organization)
         # Captured now: the Collector delete that follows clears organization.pk.
         organization_id = organization.pk
         storage_prefix = StorageManager.organization_prefix(organization_id)
 
-        recording_files = [
-            name
-            for name in ConversationRecording.objects.filter(
-                rt_agent_chat__in=targets["realtime_agent_chats"]
-            ).values_list("file", flat=True)
-            if name
-        ]
-        self._purge_storage(storage_prefix, recording_files)
+        self._purge_storage(storage_prefix)
 
         collection_ids = list(targets["collections"].values_list("pk", flat=True))
         content_ids = list(
@@ -409,9 +369,6 @@ class TablesOrganizationDeletion:
 
         targets["tasks"].delete()
         targets["template_agents"].delete()
-        # Each cascaded ConversationRecording also sends post_delete, whose receiver deletes
-        # its file after commit; `_purge_storage` has removed it already, which it tolerates.
-        targets["realtime_agent_chats"].delete()
 
         # Transfer archives live outside the org's prefix, keyed by job: the job
         # rows go with the cascade, so their ids are captured now. A failed
@@ -441,12 +398,9 @@ class TablesOrganizationDeletion:
         # DocumentContent survives as an orphan.
         return {
             "collections": SourceCollection.all_objects.filter(org=organization),
-            "tasks": Task.objects.filter(_linked_only_to(organization, "crew", "agent")),
+            "tasks": Task.objects.filter(linked_only_to(organization, "crew", "agent")),
             "template_agents": TemplateAgent.objects.filter(
-                _linked_only_to(organization, "llm_config", "fcm_llm_config")
-            ),
-            "realtime_agent_chats": RealtimeAgentChat.objects.filter(
-                _linked_only_to(organization, "openai_config", "elevenlabs_config", "gemini_config")
+                linked_only_to(organization, "llm_config", "fcm_llm_config")
             ),
         }
 
@@ -494,17 +448,15 @@ class TablesOrganizationDeletion:
             )
 
     @staticmethod
-    def _purge_storage(storage_prefix: str, recording_files: list[str]) -> None:
-        """Delete everything under the organization's prefix and its recording files, raising if any of it stays."""
+    def _purge_storage(storage_prefix: str) -> None:
+        """Delete everything under the organization's prefix, raising if any of it stays."""
         try:
             # Fail fast: the caller holds FOR UPDATE on every organization row.
             backend = get_storage_backend(organization_prefix=storage_prefix, fail_fast=True)
             backend.delete_prefix("")
-            for name in recording_files:
-                default_storage.delete(name)
-        # Broad on purpose: the S3 client, the DeleteObjects error check and the
-        # file storage each raise their own types, and every one of them means
-        # files would outlive the organization. Nothing is swallowed.
+        # Broad on purpose: the S3 client and the DeleteObjects error check each raise
+        # their own types, and every one of them means files would outlive the
+        # organization. Nothing is swallowed.
         except Exception as exc:
             logger.error(
                 "TablesOrganizationDeletion storage_purge_failed prefix={prefix} error={error}",

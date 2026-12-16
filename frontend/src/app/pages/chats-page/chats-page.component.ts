@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { SpinnerComponent } from '@shared/components';
 import { HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
-import { FullRealtimeConfigService } from '@shared/services';
 import { finalize, forkJoin, Subject, takeUntil } from 'rxjs';
 
 import { AgentDefinitionsApiService } from '../../features/agent-definitions/services/agent-definitions-api.service';
@@ -23,7 +22,6 @@ export class ChatsPageComponent implements OnInit, OnDestroy {
     private readonly chatsService = inject(ChatsService);
     private readonly agentDefinitionsApi = inject(AgentDefinitionsApiService);
     private readonly realtimeApi = inject(RealtimeAgentDefinitionsApiService);
-    private readonly fullRealtimeConfigService = inject(FullRealtimeConfigService);
     private readonly consoleService = inject(ConsoleService);
 
     public readonly agents = signal<ChatAgent[]>([]);
@@ -39,7 +37,6 @@ export class ChatsPageComponent implements OnInit, OnDestroy {
         forkJoin({
             definitions: this.agentDefinitionsApi.getAgentDefinitions(),
             realtimeDefs: this.realtimeApi.list(),
-            realtimeConfigs: this.fullRealtimeConfigService.getFullRealtimeConfigs(),
         })
             .pipe(
                 takeUntil(this.destroy$),

@@ -73,7 +73,7 @@ export class RealtimeConversation {
       }
       // If we have a transcript item, can pre-populate transcript
       if (this.queuedTranscriptItems[newItem.id]) {
-        newItem.formatted.transcript = this.queuedTranscriptItems.transcript;
+        newItem.formatted.transcript = this.queuedTranscriptItems[newItem.id].transcript;
         delete this.queuedTranscriptItems[newItem.id];
       }
       if (newItem.type === "message") {
@@ -110,7 +110,6 @@ export class RealtimeConversation {
       const endIndex = Math.floor(
         (audio_end_ms * this.defaultFrequency) / 1000
       );
-      item.formatted.transcript = "";
       item.formatted.audio = item.formatted.audio.slice(0, endIndex);
       return { item, delta: null };
     },

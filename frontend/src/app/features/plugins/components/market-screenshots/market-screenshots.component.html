@@ -1,0 +1,35 @@
+@if (shown().length > 0) {
+    <section
+        class="screenshots"
+        aria-labelledby="market-screenshots-title"
+    >
+        <h2
+            id="market-screenshots-title"
+            class="screenshots__title text-body-bold"
+        >
+            Screenshots
+        </h2>
+        <ul class="screenshots__strip">
+            @for (screenshot of shown(); track screenshot.url) {
+                <li>
+                    <figure class="screenshots__figure">
+                        <img
+                            class="screenshots__image"
+                            [src]="screenshot.url"
+                            [alt]="screenshot.alt"
+                            loading="lazy"
+                            decoding="async"
+                            referrerpolicy="no-referrer"
+                            (error)="onError(screenshot.url)"
+                        />
+                        @if (screenshot.caption) {
+                            <figcaption class="screenshots__caption text-body-small">
+                                {{ screenshot.caption }}
+                            </figcaption>
+                        }
+                    </figure>
+                </li>
+            }
+        </ul>
+    </section>
+}

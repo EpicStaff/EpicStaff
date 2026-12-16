@@ -1,0 +1,18 @@
+<app-route-tabs
+    class="market__tabs"
+    [tabs]="tabs"
+>
+    <a
+        class="market__store-link text-body-medium"
+        [routerLink]="pluginStoreUrl"
+    >
+        <i
+            class="ti ti-building-store"
+            aria-hidden="true"
+        ></i>
+        Plugin store
+    </a>
+</app-route-tabs>
+<div class="market__content">
+    <router-outlet />
+</div>

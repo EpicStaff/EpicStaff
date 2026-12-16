@@ -48,6 +48,16 @@
 
     @if (isOpen) {
         <div class="dropdown-menu">
+            <button
+                type="button"
+                class="dropdown-item"
+                [class.selected]="!selectedVoice()"
+                [attr.aria-pressed]="!selectedVoice()"
+                (click)="selectVoice('')"
+            >
+                <span class="dropdown-item__name">{{ defaultVoiceLabel }}</span>
+                <span class="dropdown-item__desc">The provider's default voice</span>
+            </button>
             @for (voice of voices(); track voice.id) {
                 <button
                     type="button"

@@ -5,7 +5,7 @@ import pytest
 from rbac.models import Organization
 from agents.models import AgentDefaultSurface, AgentDefinition, Surface, SurfacePythonTool, ToolMode
 from tables.models import AgentNode, TaskNode
-from tables.models.realtime_models import RealtimeAgentDefinition
+from realtime.models import RealtimeAgentDefinition
 from tables.services.recycle_bin.restore_service import RestoreService
 
 

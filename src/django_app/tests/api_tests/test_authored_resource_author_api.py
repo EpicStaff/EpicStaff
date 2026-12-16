@@ -12,7 +12,8 @@ from ai_models.models import EmbeddingConfig, LLMConfig
 from tables.models.graph_models import GraphNote
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool
-from tables.models.webhook_models import RealtimeChannel, WebhookTrigger
+from tables.models.webhook_models import WebhookTrigger
+from realtime.models import RealtimeChannel
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.user_summary_helpers import expected_user_summary
 

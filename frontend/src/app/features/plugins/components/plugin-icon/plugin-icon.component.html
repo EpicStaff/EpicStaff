@@ -1,10 +1,11 @@
-@if (src(); as source) {
+@if (!failed() && src(); as source) {
     <img
         class="plugin-icon"
         [src]="source"
         [alt]="alt()"
         decoding="async"
         referrerpolicy="no-referrer"
+        (error)="failed.set(true)"
     />
 } @else {
     <i

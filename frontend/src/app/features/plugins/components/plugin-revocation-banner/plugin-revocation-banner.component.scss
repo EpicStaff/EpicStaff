@@ -1,0 +1,32 @@
+:host {
+    display: block;
+    max-width: 960px;
+}
+
+.revocation {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--color-status-error-subtle);
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
+
+    &__title {
+        margin: 0;
+        color: var(--color-status-error);
+    }
+
+    &__reason,
+    &__line {
+        margin: 0;
+    }
+
+    &__actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding-top: 6px;
+    }
+}

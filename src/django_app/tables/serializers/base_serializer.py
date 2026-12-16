@@ -1,5 +1,3 @@
-from django.db.models import Q
-from rbac.scoping.fields import resolve_active_org_id
 from rest_framework import serializers
 
 
@@ -48,69 +46,3 @@ class BaseGraphEntityMixin(TimestampMixin, ContentHashMixin, MetadataMixin):
             + ContentHashMixin.Meta.common_fields
             + MetadataMixin.Meta.common_fields
         )
-
-
-class OpenAIRealtimeModelNameValidationMixin(serializers.Serializer):
-    """Mixin with shared `validate_model_name` for serializers backed by `OpenAIRealtimeConfig`.
-
-    On UPDATE: skips validation if the value is unchanged from the instance's
-    current model_name (the frontend resends the full form on PUT, so an
-    already-stale model_name must not block edits to unrelated fields).
-    On CREATE: always validates against the org's OpenAI realtime registry.
-    """
-
-    def validate_model_name(self, value):
-        if self.instance is not None and value == self.instance.model_name:
-            return value
-
-        if self.instance is not None:
-            org_id = self.instance.org_id
-        else:
-            # Never read `org` from the payload: a forged value would probe
-            # another org's custom model names.
-            request = self.context.get("request")
-            if request is not None:
-                org_id = resolve_active_org_id(request)
-            else:
-                org_id = self.context.get("org_id")
-                if org_id is None:
-                    return value
-
-        self._validate_openai_realtime_model_name(value, org_id)
-        return value
-
-    def _validate_openai_realtime_model_name(self, model_name: str, org_id: int) -> None:
-        """Validate that model_name exists in the RealtimeModel registry for OpenAI.
-
-        Checks both builtin models (is_custom=False, org__isnull=True) and
-        org-scoped custom models (is_custom=True, org=org_id).
-
-        Raises ValidationError if no matching RealtimeModel is found.
-        """
-        from ai_models.models import Provider
-        from tables.models import RealtimeModel
-
-        try:
-            openai_provider = Provider.objects.get(name="openai")
-        except Provider.DoesNotExist:
-            raise serializers.ValidationError(
-                "OpenAI provider is not registered in the system."
-            ) from None
-
-        # Filter: builtin models OR org's custom models
-        scoped_filter = Q(is_custom=False, org__isnull=True) | Q(is_custom=True, org_id=org_id)
-
-        model_exists = (
-            RealtimeModel.objects.filter(
-                provider=openai_provider,
-                name=model_name,
-            )
-            .filter(scoped_filter)
-            .exists()
-        )
-
-        if not model_exists:
-            raise serializers.ValidationError(
-                f"Model '{model_name}' is not available in the OpenAI realtime registry "
-                f"for your organization."
-            )

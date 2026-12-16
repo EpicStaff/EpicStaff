@@ -1,0 +1,19 @@
+:host {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.install-action__beta {
+    color: var(--color-warning);
+}
+
+.install-action__link {
+    color: var(--accent-color);
+    white-space: nowrap;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color-hover);
+    }
+}

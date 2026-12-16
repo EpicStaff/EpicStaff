@@ -45,7 +45,7 @@ jobs:
           python -m pip install --quiet --require-hashes -r .github/requirements/pyyaml.txt
           python scripts/envtool.py --dev
           docker compose --env-file src/.env -f src/docker-compose.yaml \
-            --profile chat --profile plugins --profile auditor config --format json > "$RUNNER_TEMP/compose.json"
+            --profile chat --profile plugins --profile auditor --profile realtime config --format json > "$RUNNER_TEMP/compose.json"
           python .github/scripts/compose_matrix.py --compose-json "$RUNNER_TEMP/compose.json" \
             --repo-root . --output-key unused \
             | jq -r '"PACKAGES=" + ([.include[].service] | join(","))' >> "$GITHUB_ENV"

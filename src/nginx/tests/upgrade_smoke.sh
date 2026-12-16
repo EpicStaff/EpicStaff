@@ -260,7 +260,7 @@ PYTHON
   for migration in "$@"; do
     printf '%s\n' "${migration#*=}" > "$directory/database/migrations/${migration%%=*}"
   done
-  (cd "$repository" && uv run --frozen --project src/plugin_sdk epicstaff-plugin pack "$directory" \
+  (cd "$repository" && uv run --frozen --project src/store_cli epicstaff-store pack "$directory" \
     --spa-dir "$spa_dir" --download-wheels --local-wheel "$sdk_wheel" --out "$directory.esplugin") \
     > "$work_dir/pack-$version.log" 2>&1 || {
     # In a command substitution: the message goes to stderr, and the script stops.

@@ -1,3 +1,5 @@
+@use '../../components/plugin-dialog' as plugin-dialog;
+
 :host {
     display: flex;
     flex-direction: column;
@@ -46,6 +48,18 @@
     &__muted {
         margin: 0;
         color: var(--color-text-secondary);
+    }
+
+    &__source {
+        overflow-wrap: anywhere;
+    }
+
+    &__source-link {
+        color: var(--accent-color);
+
+        &:is(:hover, :focus-visible) {
+            color: var(--accent-color-hover);
+        }
     }
 
     &__badges {
@@ -97,4 +111,70 @@
             margin: 0;
         }
     }
+}
+
+// The newer version the plugin's own market source offers.
+.update {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 960px;
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--color-ghost-btn-hover);
+    overflow-wrap: anywhere;
+
+    &__line {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+    &__actions {
+        display: flex;
+        flex-shrink: 0;
+        align-items: center;
+        gap: 8px;
+    }
+
+    &__released,
+    &__blocked,
+    &__automatic-detail {
+        color: var(--color-text-secondary);
+    }
+
+    &__blocked {
+        margin: 0;
+    }
+
+    // What a source that updates automatically did or will do with the version.
+    &__automatic {
+        margin: 0;
+        color: var(--color-text-secondary);
+
+        &--held {
+            color: var(--color-warning);
+        }
+
+        &--failed {
+            color: var(--color-status-error);
+        }
+    }
+
+    &__reasons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+}
+
+// A refused update download, under the offer: it stays when the reload that follows withdraws the offer.
+@include plugin-dialog.plugin-refusal(update__error);
+
+.update__error {
+    max-width: 960px;
 }

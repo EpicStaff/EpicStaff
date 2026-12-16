@@ -1,0 +1,36 @@
+<div class="certificates-field">
+    <label
+        class="certificates-field__label text-body-medium"
+        [for]="inputId()"
+    >
+        {{ label() }}
+    </label>
+    <textarea
+        #textarea
+        class="certificates-field__input text-body-small"
+        rows="6"
+        autocomplete="off"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        [id]="inputId()"
+        [placeholder]="placeholder"
+        [formControl]="control()"
+        [attr.aria-invalid]="problem() ? 'true' : null"
+        [attr.aria-describedby]="describedBy()"
+    ></textarea>
+    <span
+        class="certificates-field__hint text-body-small"
+        [id]="hintId()"
+    >
+        Paste the certificate authority that signed the market's HTTPS certificate, in PEM format. EpicStaff trusts it
+        for this market only.
+    </span>
+    @if (problem(); as text) {
+        <span
+            class="certificates-field__problem text-body-small"
+            [id]="problemId()"
+            >{{ text }}</span
+        >
+    }
+</div>
