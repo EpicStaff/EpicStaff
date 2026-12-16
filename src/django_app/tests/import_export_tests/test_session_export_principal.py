@@ -6,6 +6,7 @@ import fakeredis
 import pytest
 from django.utils import timezone
 
+from rbac.governance.users import UserManagementService
 from tables.import_export.enums import EntityType
 from tables.import_export.export_format_strategies import CsvExportFormatStrategy
 from tables.import_export.export_tabular_projections.session import (
@@ -246,6 +247,31 @@ def test_export_csv_started_by_an_api_key(
         started_by_type,
         started_by.format(email=regular_user.email),
     )
+
+
+@pytest.mark.django_db
+def test_export_of_a_user_run_whose_user_was_deleted_names_no_one(default_org, django_user_model):
+    actor = django_user_model.objects.create_user(
+        email="export-actor@example.com", password="StrongPass123!", is_superadmin=True
+    )
+    starter = django_user_model.objects.create_user(
+        email="export-starter@example.com", password="StrongPass123!"
+    )
+    graph = Graph.objects.create(name="export-deleted-user", org=default_org)
+    session = Session.objects.create(graph=graph, status=Session.SessionStatus.END)
+    SessionPrincipal.objects.create(
+        session=session, kind=SessionPrincipal.ActionKind.USER, user=starter, email=starter.email
+    )
+    _add_message(session.id)
+    UserManagementService().delete_user(
+        actor=actor, target_user_id=starter.pk, verification_phrase=f"delete-{starter.email}"
+    )
+
+    principal = _export(session.id)["session"]["principal"]
+    [row] = _export_csv_rows(session.id)
+
+    assert (principal["kind"], principal["user"], principal["email"]) == ("user", None, None)
+    assert (row["started_by_type"], row["started_by"]) == ("user", "")
 
 
 @pytest.mark.django_db
