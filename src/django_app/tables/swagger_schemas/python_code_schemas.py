@@ -74,5 +74,12 @@ RUN_PYTHON_CODE_POST = {
                 "lacks Flows use permission for a trigger node's target."
             ),
         ),
+        429: OpenApiResponse(
+            description=(
+                "The caller started too many test runs: both request forms share one "
+                "per-user limit (DJANGO_RUN_PYTHON_CODE_THROTTLE_RATE), which a personal "
+                "API key shares with its owner. Retry after the `Retry-After` seconds."
+            ),
+        ),
     },
 }
