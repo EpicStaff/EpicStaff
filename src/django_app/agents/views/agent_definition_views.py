@@ -18,7 +18,11 @@ from tables.serializers.serializers import ImportRequestSerializer
 from tables.serializers.transfer_job_serializers import KnowledgeExportJobCreateSerializer
 from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.import_export_service import ViewSetImportExportService
-from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.agent_run_lock import AgentRunLock
+from tables.services.machine_file_access.ceiling import (
+    MachineFileAccessCeiling,
+    _ceiling_for_request,
+)
 from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.transfer_jobs.export_definitions import export_definition
@@ -88,6 +92,25 @@ class AgentDefinitionViewSet(
         if self.action in ["list", "retrieve"]:
             return AgentDefinitionReadSerializer
         return AgentDefinitionWriteSerializer
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the agent, unless the save changes what it runs and the caller may not.
+
+        Raises:
+            MachineFileAccessDeniedError: The save changes what the agent runs and the
+                caller lacks a file action of an agent or task node that uses it.
+        """
+        # The lock judges the agent as this save finds it: an instance read before another
+        # save of it committed would compare the sent values with stale ones.
+        lock_org_checked_saves(serializer.instance.org_id)
+        serializer.instance.refresh_from_db(
+            from_queryset=AgentDefinition.all_objects.select_for_update(no_key=True, of=("self",))
+        )
+        AgentRunLock(
+            MachineFileAccessCeiling(self.get_entity_permission_resolver())
+        ).assert_may_change_agent(serializer.instance, serializer.validated_data)
+        super().perform_update(serializer)
 
     @transaction.atomic
     def perform_destroy(self, instance):

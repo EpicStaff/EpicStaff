@@ -12,7 +12,7 @@ and after it, children included, without the free fields. A field added to a nod
 is locked without anyone listing it, and a field sent as it is stored is no change.
 """
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -269,8 +269,9 @@ class NodeFileAccessLock:
         for node in nodes:
             key = _key(node)
             if type(node) in _INLINE_SURFACE_ROWS:
-                shown = effective_rows(shown_row_sets.get(key, []), self._flow_files.rows)
-                told_rows += reached_in(shown, self._rows_by_node[key])
+                told_rows += told_rows_of_surface_node(
+                    shown_row_sets.get(key, []), self._flow_files.rows, self._rows_by_node[key]
+                )
             else:
                 told_rows += self._rows_by_node[key]
         return told_rows
@@ -313,6 +314,25 @@ class NodeFileAccessLock:
                 "id",
             },
         )
+
+
+def told_rows_of_surface_node(
+    shown_row_sets: Iterable[Iterable[FileAccessRow]],
+    flow_rows: Iterable[FileAccessRow],
+    rows: Sequence[FileAccessRow],
+) -> list[FileAccessRow]:
+    """The access of an agent or task node a refusal may tell a person of.
+
+    Only what the surfaces they are shown give the node in its flow and it really has:
+    what only a surface they are not shown gives is never told.
+
+    Args:
+        shown_row_sets: The rows of each surface of the node the person is shown
+            (`shown_row_sets`).
+        flow_rows: The rows of the node's flow.
+        rows: All the access the node has (`effective_rows`).
+    """
+    return reached_in(effective_rows(shown_row_sets, flow_rows), rows)
 
 
 def _key(node: Model) -> _NodeKey:

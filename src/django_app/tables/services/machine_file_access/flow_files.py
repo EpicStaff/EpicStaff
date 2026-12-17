@@ -148,6 +148,23 @@ def add_picks(
     )
 
 
+def flow_rows_with_binned(graph_ids: Iterable[int]) -> dict[int, list[FileAccessRow]]:
+    """Return the rows of each of these flows' Flow files, by flow id, rows in the recycle bin included.
+
+    As `FlowFilesOfRun.rows` reads one flow's, for flows a restore may bring back: binning
+    a flow bins its rows with it. One query; no ids, no query.
+    """
+    graph_ids = set(graph_ids)
+    if not graph_ids:
+        return {}
+    rows: dict[int, list[FileAccessRow]] = {}
+    for graph_id, *columns in GraphStorageFilePermission.all_objects.filter(
+        graph_id__in=graph_ids, storage_file__org_id=F("graph__org_id")
+    ).values_list("graph_id", *FLOW_FILE_ROW_COLUMNS):
+        rows.setdefault(graph_id, []).append(flow_file_access_row(*columns))
+    return rows
+
+
 class FlowFilesOfRun:
     """A flow's Flow files as one run of the flow reads them.
 

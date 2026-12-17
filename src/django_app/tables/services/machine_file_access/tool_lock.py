@@ -99,7 +99,7 @@ class PythonToolCodeLock:
                 Q(surface_list__in=catalog_surface_ids)
                 | Q(pk__in=set().union(*inline_nodes_by_tool.values()))
             )
-            for machine, (surface_ids, own_rows) in _node_machines(model, reached_nodes).items():
+            for machine, (surface_ids, own_rows) in node_machines(model, reached_nodes).items():
                 _, node_id = machine
                 surfaces_by_machine[machine] = surface_ids
                 own_rows_by_machine[machine] = own_rows
@@ -294,7 +294,7 @@ def _rows_of_machines_using_surface(
     """
     machines: dict[Hashable, tuple[set[int], list[FileAccessRow]]] = {}
     for model in _INLINE_TOOL_CONNECTIONS:
-        machines |= _node_machines(
+        machines |= node_machines(
             model, model.all_objects.filter(graph__org_id=surface.org_id, surface_list=surface)
         )
     for agent_id, surface_ids in _realtime_surfaces_of_agents_using(
@@ -311,7 +311,7 @@ def _rows_of_machines_using_surface(
     ]
 
 
-def _node_machines(
+def node_machines(
     model: type[Model], nodes: QuerySet
 ) -> dict[Hashable, tuple[set[int], list[FileAccessRow]]]:
     """Each of these task or agent nodes as a machine: the surfaces it lists and its own surface's rows.

@@ -93,6 +93,7 @@ from tables.services.delete_services.base_delete_service import _ItemDeleteRule
 from tables.services.knowledge_services.collection_last_edit import record_rag_change
 from tables.services.knowledge_services.indexing_service import IndexingService
 from tables.services.knowledge_services.naive_rag_service import NaiveRagService
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.notification_email_sender import NotificationEmailSender
 from tables.services.quickstart_service import QuickstartService
 from tables.services.redis_service import RedisService
@@ -883,6 +884,7 @@ class QuickstartApplyView(APIView):
             last["config_name"],
             org_id=org_id,
             overwrite=serializer.validated_data["overwrite"],
+            ceiling=_ceiling_for_request(request),
         )
         return Response(
             DefaultModelsSerializer(dm, context={"request": request}).data,

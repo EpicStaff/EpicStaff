@@ -1,4 +1,5 @@
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.db.models.deletion import RestrictedError
 from django_filters import rest_framework as filters
@@ -19,6 +20,9 @@ from rest_framework.exceptions import ValidationError as FieldValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from tables.exceptions import InUseRestrictedError
+from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.machine_file_access.agent_run_lock import AgentRunLock
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.secrets.secret_use_checks import (
     check_embedding_config_write,
     check_embedding_model_write,
@@ -192,6 +196,24 @@ class LLMConfigReadWriteViewSet(
     filter_backends = [DjangoFilterBackend]
     filterset_class = LLMConfigFilter
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the config, unless the save changes how it calls its model and the caller may not.
+
+        Raises:
+            MachineFileAccessDeniedError: The save changes a field the run sends and the
+                caller lacks a file action of an agent or task node that runs on the config.
+        """
+        # The lock judges the config as this save finds it.
+        lock_org_checked_saves(serializer.instance.org_id)
+        serializer.instance.refresh_from_db(
+            from_queryset=LLMConfig.objects.select_for_update(no_key=True, of=("self",))
+        )
+        AgentRunLock(_ceiling_for_request(self.request)).assert_may_change_llm_config(
+            serializer.instance, serializer.validated_data
+        )
+        super().perform_update(serializer)
+
 
 class ProviderReadWriteViewSet(SuperadminWriteMixin, ModelViewSet):
     # No rbac_resource_type: Provider is a global catalog (no org column).
@@ -239,6 +261,26 @@ class LLMModelReadWriteViewSet(
     serializer_class = LLMModelSerializer
     filter_backends = [DjangoFilterBackend]
     filterset_class = LLMModelFilter
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the model, unless the save changes where it sends content and the caller may not.
+
+        Raises:
+            MachineFileAccessDeniedError: The save renames the model or moves it to another
+                provider and the caller lacks a file action of an agent or task node that
+                runs on it.
+        """
+        # Before any row lock (the secret check below locks this row): every checked save
+        # of the organization takes the organization's lock first.
+        lock_org_checked_saves(serializer.instance.org_id)
+        serializer.instance.refresh_from_db(
+            from_queryset=LLMModel.objects.select_for_update(no_key=True, of=("self",))
+        )
+        AgentRunLock(_ceiling_for_request(self.request)).assert_may_change_llm_model(
+            serializer.instance, serializer.validated_data
+        )
+        super().perform_update(serializer)
 
 
 class EmbeddingModelReadWriteViewSet(

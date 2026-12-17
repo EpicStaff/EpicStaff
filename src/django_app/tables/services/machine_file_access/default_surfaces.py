@@ -232,7 +232,7 @@ def _node_changes_of_restore(
     """The changes of each task or agent node listing one of these binned surfaces.
 
     Nodes in the recycle bin count, with their binned own-surface rows and tools, as
-    `tool_lock._node_machines` counts them: restoring their flow brings them back
+    `tool_lock.node_machines` counts them: restoring their flow brings them back
     still listing the surface, unchecked. A node's rows are those of the surfaces in its
     `surface_list` and of its own surface. Now, a binned surface gives nothing; after,
     the restored surfaces give theirs. Three queries per node model, two for the live
