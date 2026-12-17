@@ -26,9 +26,16 @@ present in several services or lockfiles are deduplicated by name + version.
 
 Every LGPL or MPL package gets a Source line: the sdist of that exact release
 from the PyPI JSON API or, for a wheel-only release, the code repository its
-metadata names at the tag of that release ("<version>" or "v<version>").
-Generation stops when neither exists, so it needs network access; --check
-does not.
+metadata names at the tag of that release ("<version>", "v<version>", or a
+single tag ending in the version such as "<name>==<version>").
+Generation stops when neither exists.
+
+Every package carries its licence text. When the wheel ships none, the text
+comes from the sdist of that exact release (read from the archive, never
+extracted or executed) or else from the GitHub repository at the tag of that
+release; the entry names where it came from, and generation stops when neither
+has one. Apache-2.0 packages whose wheel ships no NOTICE get it the same way,
+best effort. Generation therefore needs network access; --check does not.
 
 The generated Markdown is spliced directly into THIRD-PARTY-NOTICES.md between
 the `<!-- BEGIN GENERATED: backend -->` / `<!-- END GENERATED: backend -->`
@@ -64,14 +71,18 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
+import zipfile
 from collections import defaultdict
 from collections.abc import Iterator
 from http import HTTPStatus
 from pathlib import Path
+from typing import NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -210,15 +221,83 @@ WEAK_COPYLEFT_PATTERN = re.compile(
 # Project-URL labels that name a code repository, compared after PEP 753
 # normalisation (lowercase, punctuation and whitespace removed).
 SOURCE_PROJECT_URL_LABELS: frozenset[str] = frozenset(
-    {"source", "code", "repository", "sourcecode"}
+    {"source", "code", "repository", "sourcecode", "github"}
 )
 
+# Labels of a project's homepage; read for the licence text only when it is a GitHub repository.
+HOMEPAGE_PROJECT_URL_LABELS: frozenset[str] = frozenset({"homepage", "home"})
+
 PYPI_RELEASE_URL = "https://pypi.org/pypi/{name}/{version}/json"
+# A GitHub repository URL, and the directory a /tree/<ref>/<path> URL points
+# at ("https://github.com/langchain-ai/langchain-community/tree/main/libs/community").
+GITHUB_REPOSITORY_PATTERN = re.compile(
+    r"^https?://(?:www\.)?github\.com/(?P<owner>[^/#?]+)/(?P<repository>[^/#?]+)"
+    r"(?:/tree/[^/#?]+/(?P<subdirectory>[^#?]*))?"
+)
+GITHUB_RAW_FILE_URL = "https://raw.githubusercontent.com/{owner}/{repository}/{tag}/{path}"
 LOOKUP_TIMEOUT_SECONDS = 30
+# An sdist is downloaded whole to read its licence files; larger ones are skipped
+# in favour of the code repository. The biggest one the notices need today is
+# about 32 MiB (langchain-community).
+MAX_SDIST_BYTES = 64 * 1024 * 1024
+# Larger "licence" files are not licence texts; they are skipped.
+MAX_LICENSE_FILE_BYTES = 1024 * 1024
+DOWNLOAD_CHUNK_BYTES = 64 * 1024
+
+
+class UpstreamFileKind(NamedTuple):
+    """A kind of file the notices reproduce: how to spot it in an sdist and what to ask a repository for."""
+
+    label: str
+    sdist_file_pattern: re.Pattern[str]
+    repository_file_names: tuple[str, ...]
+
+
+LICENSE_FILES = UpstreamFileKind(
+    label="Licence text",
+    sdist_file_pattern=re.compile(r"^(LICEN[CS]E|COPYING)([-._].*)?$", re.IGNORECASE),
+    # A repository cannot be listed over raw.githubusercontent.com, so the
+    # common spellings of the same names are asked for one by one.
+    repository_file_names=(
+        "LICENSE",
+        "LICENSE.txt",
+        "LICENSE.md",
+        "LICENSE.rst",
+        "LICENCE",
+        "LICENCE.txt",
+        "LICENCE.md",
+        "LICENSE-MIT",
+        "LICENSE-APACHE",
+        "LICENSE.MIT",
+        "LICENSE.APACHE",
+        "COPYING",
+        "COPYING.txt",
+    ),
+)
+NOTICE_FILES = UpstreamFileKind(
+    label="NOTICE",
+    sdist_file_pattern=re.compile(r"^NOTICE([-._].*)?$", re.IGNORECASE),
+    repository_file_names=("NOTICE", "NOTICE.txt", "NOTICE.md"),
+)
+
+
+class UpstreamText(NamedTuple):
+    """File text found upstream and a sentence fragment naming where it came from."""
+
+    text: str
+    origin: str
+
+
+class UpstreamLookupError(Exception):
+    """Raised when PyPI or a code repository cannot be reached, or answers with an error other than 404."""
 
 
 class SourceLinkError(Exception):
     """Raised when an LGPL or MPL package has no source location the notices can link."""
+
+
+class LicenseTextError(Exception):
+    """Raised when packages ship no licence text and neither their sdist nor their repository has one."""
 
 
 def log(msg: str) -> None:
@@ -309,7 +388,12 @@ def uv_sync_cmd(svc_dir: Path) -> list[str]:
     return cmd
 
 
-def run(cmd: list[str], cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess:
+def run(
+    cmd: list[str],
+    cwd: Path | None = None,
+    check: bool = True,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess:
     log("$ " + " ".join(str(c) for c in cmd))
     return subprocess.run(
         cmd,
@@ -317,6 +401,7 @@ def run(cmd: list[str], cwd: Path | None = None, check: bool = True) -> subproce
         check=check,
         capture_output=True,
         text=True,
+        env=env,
     )
 
 
@@ -469,13 +554,7 @@ def declared_license_texts(venv_dir: Path) -> dict[tuple[str, str], str]:
         # Partial set: keep pip-licenses' text rather than risk dropping the file it found.
         if not complete or not sections:
             continue
-        if len(sections) == 1:
-            joined = sections[0][1]
-        else:
-            joined = "\n\n".join(
-                f"── {license_path} ──\n\n{text}" for license_path, text in sections
-            )
-        texts[distribution_key(metadata)] = joined
+        texts[distribution_key(metadata)] = join_file_texts(sections)
     return texts
 
 
@@ -659,7 +738,6 @@ def add_entries(
             "version": version,
             "license": spdx,
             "license_text": "" if license_raw == "UNKNOWN" else license_raw,
-            "license_text_missing": license_raw == "UNKNOWN",
             "notice_text": "" if notice_raw == "UNKNOWN" else notice_raw,
             "notice_text_missing": notice_raw == "UNKNOWN",
             "author": (entry.get("Author") or "").strip(),
@@ -711,20 +789,20 @@ def is_weak_copyleft(license_expression: str) -> bool:
     return bool(WEAK_COPYLEFT_PATTERN.search(license_expression))
 
 
-def pypi_sdist_url(name: str, version: str) -> str | None:
-    """Return the URL of the sdist PyPI publishes for this exact release, or None for a wheel-only release.
+def pypi_sdist(name: str, version: str) -> dict | None:
+    """Return PyPI's file record ("url", "size", ...) of the sdist of this exact release, or None for a wheel-only release.
 
     Raises:
-        SourceLinkError: PyPI could not be reached, or has no such release.
+        UpstreamLookupError: PyPI could not be reached, or has no such release.
     """
     release_url = PYPI_RELEASE_URL.format(name=name, version=version)
     try:
         with urllib.request.urlopen(release_url, timeout=LOOKUP_TIMEOUT_SECONDS) as response:
             release = json.load(response)
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise SourceLinkError(f"{name}@{version}: PyPI lookup {release_url} failed: {exc}") from exc
+        raise UpstreamLookupError(f"PyPI lookup {release_url} failed: {exc}") from exc
     return next(
-        (file["url"] for file in release.get("urls", []) if file.get("packagetype") == "sdist"),
+        (file for file in release.get("urls", []) if file.get("packagetype") == "sdist"),
         None,
     )
 
@@ -733,7 +811,7 @@ def url_resolves(url: str) -> bool:
     """Return whether a HEAD request to the URL succeeds; False when the URL is a 404.
 
     Raises:
-        SourceLinkError: The host could not be reached, or answered with any
+        UpstreamLookupError: The host could not be reached, or answered with any
             HTTP error status other than 404.
     """
     request = urllib.request.Request(url, method="HEAD")
@@ -743,23 +821,407 @@ def url_resolves(url: str) -> bool:
     except urllib.error.HTTPError as exc:
         if exc.code == HTTPStatus.NOT_FOUND:
             return False
-        raise SourceLinkError(f"lookup {url} failed: {exc}") from exc
+        raise UpstreamLookupError(f"lookup {url} failed: {exc}") from exc
     except (urllib.error.URLError, OSError) as exc:
-        raise SourceLinkError(f"lookup {url} failed: {exc}") from exc
+        raise UpstreamLookupError(f"lookup {url} failed: {exc}") from exc
 
 
-def repository_release_url(repository: str, version: str) -> str | None:
-    """Return the repository's tree at the tag of this release, or None when no tag matches.
+def download_text(url: str) -> str | None:
+    """GET a licence-sized text file; None when the URL is a 404 or the file is too large to be one.
+
+    Raises:
+        UpstreamLookupError: The host could not be reached, or answered with any
+            HTTP error status other than 404.
+    """
+    try:
+        with urllib.request.urlopen(url, timeout=LOOKUP_TIMEOUT_SECONDS) as response:
+            data = response.read(MAX_LICENSE_FILE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        if exc.code == HTTPStatus.NOT_FOUND:
+            return None
+        raise UpstreamLookupError(f"download {url} failed: {exc}") from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise UpstreamLookupError(f"download {url} failed: {exc}") from exc
+    if len(data) > MAX_LICENSE_FILE_BYTES:
+        log(f"  {url}: larger than {MAX_LICENSE_FILE_BYTES} bytes, not a licence text")
+        return None
+    return decode_text(data)
+
+
+def download_sdist(url: str, declared_size: int | None, destination: Path) -> bool:
+    """Download an sdist to `destination`; False when it is a 404 or larger than MAX_SDIST_BYTES.
+
+    The size PyPI declares is checked first, and the download stops once it
+    passes the cap whatever the server claims.
+
+    Raises:
+        UpstreamLookupError: The host could not be reached, or answered with any
+            HTTP error status other than 404.
+    """
+    if declared_size and declared_size > MAX_SDIST_BYTES:
+        log(f"  {url}: {declared_size} bytes is over the {MAX_SDIST_BYTES}-byte sdist cap, skipped")
+        return False
+    written = 0
+    try:
+        with (
+            urllib.request.urlopen(url, timeout=LOOKUP_TIMEOUT_SECONDS) as response,
+            destination.open("wb") as archive,
+        ):
+            while chunk := response.read(DOWNLOAD_CHUNK_BYTES):
+                written += len(chunk)
+                if written > MAX_SDIST_BYTES:
+                    log(f"  {url}: over the {MAX_SDIST_BYTES}-byte sdist cap, skipped")
+                    return False
+                archive.write(chunk)
+    except urllib.error.HTTPError as exc:
+        if exc.code == HTTPStatus.NOT_FOUND:
+            return False
+        raise UpstreamLookupError(f"download {url} failed: {exc}") from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise UpstreamLookupError(f"download {url} failed: {exc}") from exc
+    return True
+
+
+def decode_text(data: bytes) -> str:
+    return data.decode("utf-8", errors="backslashreplace").replace("\r\n", "\n").strip()
+
+
+def sdist_candidate_paths(
+    file_sizes: dict[str, int], kinds: list[UpstreamFileKind]
+) -> dict[UpstreamFileKind, list[str]]:
+    """Pick the archive paths of each kind's files from an sdist's file list.
+
+    Only files directly in the project directory (the shallowest one holding
+    pyproject.toml, setup.py or PKG-INFO), the archive's top directory or the
+    archive root count, in that order; the first directory with a match wins,
+    so a vendored dependency's LICENSE deeper in the tree is never taken.
+    """
+    paths = {path.removeprefix("./"): path for path in file_sizes}
+    top_directories = {relative.split("/", 1)[0] for relative in paths if "/" in relative}
+    top_directory = next(iter(top_directories)) if len(top_directories) == 1 else ""
+    project_files = sorted(
+        (
+            relative
+            for relative in paths
+            if relative.rsplit("/", 1)[-1] in ("pyproject.toml", "setup.py", "PKG-INFO")
+        ),
+        key=lambda relative: relative.count("/"),
+    )
+    directories = [project_files[0].rpartition("/")[0]] if project_files else []
+    directories += [top_directory, ""]
+    selected: dict[UpstreamFileKind, list[str]] = {}
+    for kind in kinds:
+        for directory in dict.fromkeys(directories):
+            matches = sorted(
+                original
+                for relative, original in paths.items()
+                if relative.rpartition("/")[0] == directory
+                and kind.sdist_file_pattern.match(relative.rpartition("/")[2])
+                and file_sizes[original] <= MAX_LICENSE_FILE_BYTES
+            )
+            if matches:
+                selected[kind] = matches
+                break
+    return selected
+
+
+def read_sdist_files(
+    archive: Path, kinds: list[UpstreamFileKind]
+) -> dict[UpstreamFileKind, list[tuple[str, str]]]:
+    """Read each kind's files from an sdist archive (.tar.gz or .zip) as (path, text) pairs.
+
+    Members are read in memory and never extracted, so a hostile archive
+    cannot write outside the temporary directory, and nothing in it is run.
+    """
+    if zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as zip_archive:
+            file_sizes = {
+                info.filename: info.file_size
+                for info in zip_archive.infolist()
+                if not info.is_dir()
+            }
+            selected = sdist_candidate_paths(file_sizes, kinds)
+            return {
+                kind: [(path, decode_text(zip_archive.read(path))) for path in paths]
+                for kind, paths in selected.items()
+            }
+    with tarfile.open(archive, "r:*") as tar_archive:
+        members = {member.name: member for member in tar_archive.getmembers() if member.isfile()}
+        selected = sdist_candidate_paths(
+            {name: member.size for name, member in members.items()}, kinds
+        )
+        texts: dict[UpstreamFileKind, list[tuple[str, str]]] = {}
+        for kind, paths in selected.items():
+            texts[kind] = []
+            for path in paths:
+                member_file = tar_archive.extractfile(members[path])
+                if member_file is not None:
+                    texts[kind].append((path, decode_text(member_file.read())))
+        return texts
+
+
+def join_file_texts(files: list[tuple[str, str]]) -> str:
+    """One file's text as is; several under a `── <path> ──` header each."""
+    if len(files) == 1:
+        return files[0][1]
+    return "\n\n".join(f"── {path} ──\n\n{text}" for path, text in files)
+
+
+# Words of a licence expression that name no particular licence.
+GENERIC_LICENSE_WORDS: frozenset[str] = frozenset(
+    {
+        "AND",
+        "OR",
+        "WITH",
+        "ONLY",
+        "LATER",
+        "CLAUSE",
+        "LICENSE",
+        "LICENCE",
+        "COPYING",
+        "TXT",
+        "MD",
+        "RST",
+    }
+)
+
+
+def preferred_license_files(
+    files: list[tuple[str, str]], declared_license: str
+) -> list[tuple[str, str]]:
+    """Of several licence files, keep those whose name names the declared licence; all when none does.
+
+    "LICENSE-APACHE" and "LICENSE-MIT" for an "MIT" package keep only the MIT
+    one; "LICENSE.APACHE" and "LICENSE.BSD" for "Apache-2.0 OR BSD-2-Clause" keep both.
+    """
+    if len(files) <= 1:
+        return files
+    declared_words = set(re.findall(r"[A-Z]+", declared_license.upper())) - GENERIC_LICENSE_WORDS
+    matching = [
+        (path, text)
+        for path, text in files
+        if declared_words
+        & (set(re.findall(r"[A-Z]+", path.rpartition("/")[2].upper())) - GENERIC_LICENSE_WORDS)
+    ]
+    return matching or files
+
+
+def upstream_text(
+    kind: UpstreamFileKind, files: list[tuple[str, str]], declared_license: str, origin: str
+) -> UpstreamText:
+    if kind is LICENSE_FILES:
+        files = preferred_license_files(files, declared_license)
+    return UpstreamText(text=join_file_texts(files), origin=origin)
+
+
+def sdist_texts(
+    package: dict, kinds: list[UpstreamFileKind]
+) -> dict[UpstreamFileKind, UpstreamText]:
+    """Each kind's text from the sdist PyPI publishes for this exact release; empty for a wheel-only one.
+
+    Raises:
+        UpstreamLookupError: PyPI could not be reached.
+    """
+    sdist = pypi_sdist(package["name"], package["version"])
+    if sdist is None:
+        return {}
+    url = sdist["url"]
+    with tempfile.TemporaryDirectory(prefix="python-notices-sdist-") as temporary_directory:
+        archive = Path(temporary_directory) / "sdist"
+        if not download_sdist(url, sdist.get("size"), archive):
+            return {}
+        try:
+            files = read_sdist_files(archive, kinds)
+        except (tarfile.TarError, zipfile.BadZipFile, EOFError, OSError) as exc:
+            log(f"  {url}: unreadable sdist, skipped: {exc}")
+            return {}
+    origin = f"the {package['version']} source distribution on PyPI ({url})"
+    return {
+        kind: upstream_text(kind, kind_files, package["license"], origin)
+        for kind, kind_files in files.items()
+        if kind_files
+    }
+
+
+def repository_root(repository: str) -> str:
+    """The repository URL without a trailing slash or ".git"; a GitHub URL also loses any /tree/<ref>/<path>."""
+    match = GITHUB_REPOSITORY_PATTERN.match(repository)
+    if match:
+        return f"https://github.com/{match['owner']}/{match['repository'].removesuffix('.git')}"
+    return repository.rstrip("/").removesuffix(".git")
+
+
+def repository_tags(repository: str) -> list[str]:
+    """List the repository's tags with `git ls-remote`; only https URLs are ever handed to git.
+
+    Raises:
+        UpstreamLookupError: git could not list the tags.
+    """
+    if not repository.startswith("https://"):
+        return []
+    result = run(
+        ["git", "ls-remote", "--tags", "--refs", repository],
+        check=False,
+        # Never prompt for credentials, and refuse any transport but https.
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https"},
+    )
+    if result.returncode != 0:
+        raise UpstreamLookupError(
+            f"git ls-remote {repository} failed: {result.stderr.strip()[:300]}"
+        )
+    return [
+        line.split("\t", 1)[1].removeprefix("refs/tags/")
+        for line in result.stdout.splitlines()
+        if "\t" in line
+    ]
+
+
+# Tag prefixes that name no package: a lone tag "v1.2.3", "python-v1.2.3" or
+# "release/1.2.3" is the release of whatever the repository ships.
+GENERIC_TAG_PREFIXES = frozenset({"", "v", "python", "py", "release", "releases", "version"})
+
+
+def normalized_name(text: str) -> str:
+    """Lowercase the text and keep only letters and digits, so "Foo_Bar-" and "foo-bar" compare equal."""
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def prefix_names_package(prefix: str, name: str) -> bool:
+    """Whether a tag prefix names this package rather than a monorepo sibling.
+
+    It does when it is the package name ("langchain-text-splitters=="), or a
+    directory path whose last part ends the package name ("libs/community/"
+    for langchain-community).
+    """
+    if normalized_name(prefix) == normalized_name(name):
+        return True
+    directory = prefix.rstrip("/=@_-").rsplit("/", 1)
+    if len(directory) < 2:
+        return False
+    name_words = re.split(r"[^a-z0-9]+", name.lower())
+    directory_words = re.split(r"[^a-z0-9]+", directory[1].lower())
+    return bool(directory[1]) and name_words[-len(directory_words) :] == directory_words
+
+
+def matching_release_tag(tags: list[str], name: str, version: str) -> str | None:
+    """The tag naming this release in a list of tags, or None when there is none or the choice is ambiguous.
+
+    A tag matches when it ends in "<version>" or "v<version>" after a "/", "=",
+    "@", "_" or "-" separator ("langchain-text-splitters==1.1.2",
+    "python-v0.6.3", "libs/community/v0.4.2"). A single match is taken when
+    its prefix is generic ("v", "python-", "release/") or names the package
+    (see prefix_names_package); any other prefix ("js-v0.6.3") is a monorepo
+    sibling's release. Of several matches, the one whose prefix is the package name.
+    """
+    pattern = re.compile(rf"^(?P<prefix>(?:.*[/=@_-])?)v?{re.escape(version)}$")
+    candidates = {tag: match["prefix"] for tag in tags if (match := pattern.match(tag))}
+    if len(candidates) == 1:
+        tag, prefix = next(iter(candidates.items()))
+        if normalized_name(prefix) in GENERIC_TAG_PREFIXES or prefix_names_package(prefix, name):
+            return tag
+        return None
+    wanted = normalized_name(name)
+    named = [tag for tag, prefix in candidates.items() if normalized_name(prefix) == wanted]
+    return named[0] if len(named) == 1 else None
+
+
+def repository_release_tag(repository: str, name: str, version: str) -> str | None:
+    """Return the tag of this release in the repository, or None when no tag matches.
 
     Projects tag releases either as the bare version or with a "v" prefix; the
-    first one that resolves wins.
+    first one that resolves wins. Otherwise, for a repository that exists, the
+    tag list decides (see matching_release_tag): monorepos qualify their tags.
+
+    Raises:
+        UpstreamLookupError: The repository could not be reached.
     """
-    repository = repository.rstrip("/").removesuffix(".git")
     for tag in (version, f"v{version}"):
-        candidate = f"{repository}/tree/{tag}"
-        if url_resolves(candidate):
-            return candidate
-    return None
+        if url_resolves(f"{repository}/tree/{tag}"):
+            return tag
+    if not url_resolves(repository):
+        return None
+    return matching_release_tag(repository_tags(repository), name, version)
+
+
+def repository_release_url(repository: str, name: str, version: str) -> str | None:
+    """Return the repository's tree at the tag of this release, or None when no tag matches."""
+    repository = repository_root(repository)
+    tag = repository_release_tag(repository, name, version)
+    return f"{repository}/tree/{tag}" if tag else None
+
+
+def source_repository_urls(project_urls: list[tuple[str, str]]) -> list[str]:
+    """The Project-URLs whose label names a code repository, in METADATA order."""
+    return [
+        url
+        for label, url in project_urls
+        if re.sub(r"[^a-z0-9]", "", label.lower()) in SOURCE_PROJECT_URL_LABELS
+    ]
+
+
+def github_repository_urls(package: dict) -> list[str]:
+    """The GitHub URLs naming the package's code repository, one per repository.
+
+    Source/Code/Repository Project-URLs come first, then a homepage that is a
+    GitHub repository (loguru names its repository only as "Homepage").
+    """
+    homepages = [
+        url
+        for label, url in package["project_urls"]
+        if re.sub(r"[^a-z0-9]", "", label.lower()) in HOMEPAGE_PROJECT_URL_LABELS
+    ]
+    urls_by_repository: dict[str, str] = {}
+    for url in [*source_repository_urls(package["project_urls"]), *homepages, package["url"]]:
+        if url and GITHUB_REPOSITORY_PATTERN.match(url):
+            urls_by_repository.setdefault(repository_root(url), url)
+    return list(urls_by_repository.values())
+
+
+def repository_texts(
+    package: dict, kinds: list[UpstreamFileKind]
+) -> dict[UpstreamFileKind, UpstreamText]:
+    """Each kind's text from the GitHub repository the METADATA names, at the tag of this release.
+
+    The /tree/<ref>/<path> directory a Project-URL points at is asked first,
+    then the repository root. Repositories outside GitHub are not read: there
+    is no host-independent way to fetch one file at a tag.
+
+    Raises:
+        UpstreamLookupError: A repository could not be reached.
+    """
+    found: dict[UpstreamFileKind, UpstreamText] = {}
+    for url in github_repository_urls(package):
+        remaining = [kind for kind in kinds if kind not in found]
+        if not remaining:
+            break
+        match = GITHUB_REPOSITORY_PATTERN.match(url)
+        root = repository_root(url)
+        tag = repository_release_tag(root, package["name"], package["version"])
+        if tag is None:
+            continue
+        owner, repository = root.removeprefix("https://github.com/").split("/")
+        subdirectory = (match["subdirectory"] or "").strip("/")
+        directories = [subdirectory, ""] if subdirectory else [""]
+        origin = f"{root} at tag `{tag}`"
+        for kind in remaining:
+            for directory in directories:
+                files = []
+                for file_name in kind.repository_file_names:
+                    path = f"{directory}/{file_name}" if directory else file_name
+                    text = download_text(
+                        GITHUB_RAW_FILE_URL.format(
+                            owner=owner,
+                            repository=repository,
+                            tag=urllib.parse.quote(tag, safe=""),
+                            path=urllib.parse.quote(path),
+                        )
+                    )
+                    if text:
+                        files.append((path, text))
+                if files:
+                    found[kind] = upstream_text(kind, files, package["license"], origin)
+                    break
+    return found
 
 
 def source_url(name: str, version: str, project_urls: list[tuple[str, str]]) -> str | None:
@@ -768,18 +1230,20 @@ def source_url(name: str, version: str, project_urls: list[tuple[str, str]]) -> 
     The sdist on PyPI comes first. A wheel-only release falls back to the code
     repository its METADATA names, at the tag of that release. None when there
     is neither.
+
+    Raises:
+        UpstreamLookupError: PyPI or a repository could not be reached, naming the package.
     """
-    sdist = pypi_sdist_url(name, version)
-    if sdist:
-        return sdist
-    for label, url in project_urls:
-        if re.sub(r"[^a-z0-9]", "", label.lower()) in SOURCE_PROJECT_URL_LABELS:
-            try:
-                release_url = repository_release_url(url, version)
-            except SourceLinkError as exc:
-                raise SourceLinkError(f"{name}@{version}: {exc}") from exc
+    try:
+        sdist = pypi_sdist(name, version)
+        if sdist:
+            return sdist["url"]
+        for url in source_repository_urls(project_urls):
+            release_url = repository_release_url(url, name, version)
             if release_url:
                 return release_url
+    except UpstreamLookupError as exc:
+        raise UpstreamLookupError(f"{name}@{version}: {exc}") from exc
     return None
 
 
@@ -788,6 +1252,7 @@ def attach_source_links(packages: dict[tuple[str, str], dict]) -> None:
 
     Raises:
         SourceLinkError: A package has no source location, naming every such package.
+        UpstreamLookupError: PyPI or a repository could not be reached.
     """
     missing = []
     for package in packages.values():
@@ -806,12 +1271,94 @@ def attach_source_links(packages: dict[tuple[str, str], dict]) -> None:
         )
 
 
+def missing_file_kinds(package: dict) -> list[UpstreamFileKind]:
+    """The files the wheel did not ship: its licence text, and the NOTICE of an Apache package."""
+    kinds = []
+    if not package["license_text"]:
+        kinds.append(LICENSE_FILES)
+    if "apache" in package["license"].lower() and not package["notice_text"]:
+        kinds.append(NOTICE_FILES)
+    return kinds
+
+
+def upstream_texts(
+    package: dict, kinds: list[UpstreamFileKind]
+) -> dict[UpstreamFileKind, UpstreamText]:
+    """Each kind's text from the sdist of this release, else from its code repository at the release tag.
+
+    Raises:
+        UpstreamLookupError: PyPI or a repository could not be reached, naming the package.
+    """
+    try:
+        found = sdist_texts(package, kinds)
+        remaining = [kind for kind in kinds if kind not in found]
+        if remaining:
+            found |= repository_texts(package, remaining)
+    except UpstreamLookupError as exc:
+        raise UpstreamLookupError(f"{package['name']}@{package['version']}: {exc}") from exc
+    return found
+
+
+def attach_upstream_texts(packages: dict[tuple[str, str], dict]) -> None:
+    """Fill in the licence text, and an Apache package's NOTICE, that the wheel did not ship.
+
+    Sets "license_text_origin" / "notice_text_origin" to where the text came
+    from. A missing NOTICE is best effort; a missing licence text is not.
+
+    Raises:
+        LicenseTextError: A package has no licence text anywhere, naming every such package.
+        UpstreamLookupError: PyPI or a repository could not be reached.
+    """
+    missing = []
+    for package in packages.values():
+        kinds = missing_file_kinds(package)
+        if not kinds:
+            continue
+        log(
+            f"  {package['name']}@{package['version']}: looking upstream for {', '.join(kind.label for kind in kinds)}"
+        )
+        found = upstream_texts(package, kinds)
+        if LICENSE_FILES in found:
+            package["license_text"] = found[LICENSE_FILES].text
+            package["license_text_origin"] = found[LICENSE_FILES].origin
+        elif LICENSE_FILES in kinds:
+            missing.append(f"{package['name']}@{package['version']} ({package['license']})")
+        if NOTICE_FILES in found:
+            package["notice_text"] = found[NOTICE_FILES].text
+            package["notice_text_origin"] = found[NOTICE_FILES].origin
+    if missing:
+        raise LicenseTextError(
+            "no licence text for "
+            + ", ".join(missing)
+            + ": neither the wheel, the sdist on PyPI, nor a GitHub Source/Code/Repository"
+            " Project-URL at the tag of that version ships a LICENSE, LICENCE or COPYING file"
+        )
+
+
+# A line that states a copyright holder: "Copyright (c) ...", "Copyright © ...",
+# "Copyright 2020 ...", "Copyright Google LLC", "(c) 2020 ...", "© 2020 ...". Prose
+# that merely mentions copyright ("copyright notice that is included in ...",
+# "Copyright: 2004-2025 The ASF" in a bundled-code section) does not match.
+COPYRIGHT_STATEMENT = re.compile(
+    r"""^(?:
+        (?:Copyright|COPYRIGHT)\s*(?:\([cC]\)|©)
+      | (?:Copyright|COPYRIGHT)\s+(?:\d{4}|(?!(?i:notices?|owners?|holders?|and|licen[cs]es?|statements?)\b)[A-Z])
+      | (?:©|\([cC]\))\s*\d{4}
+    )""",
+    re.VERBOSE,
+)
+# A licence template's unfilled holder line: "Copyright [yyyy] [name of copyright owner]",
+# "Copyright (c) <year> <copyright holders>", "Copyright CURRENT_YEAR_HERE YOUR_NAME_HERE".
+COPYRIGHT_PLACEHOLDER = re.compile(r"\[yyyy\]|\{yyyy\}|<year>|\[year\]|_HERE\b", re.IGNORECASE)
+
+
 def derive_copyright(pkg: dict) -> str:
+    """Return the first copyright statement of the licence text, else one built from the author field."""
     text = pkg.get("license_text", "")
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped.lower().startswith("copyright"):
-            return stripped
+        if COPYRIGHT_STATEMENT.match(stripped) and not COPYRIGHT_PLACEHOLDER.search(stripped):
+            return " ".join(stripped.split())
     author = pkg.get("author") or ""
     if author and author.lower() not in ("unknown", "none"):
         return f"Copyright (c) {author}"
@@ -828,8 +1375,28 @@ def backend_intro() -> str:
     return (
         intro + ". Dev / test dependencies are excluded. "
         "Packages present in several services or lockfiles are deduplicated by `name + version`. "
-        "Every LGPL or MPL package names where its source code is published."
+        "Every LGPL or MPL package names where its source code is published. "
+        "A licence or NOTICE text that the wheel does not ship is taken from the release's "
+        "source distribution or repository tag, and the entry says so."
     )
+
+
+def file_text_block(summary: str, text: str, origin: str | None) -> list[str]:
+    """A collapsed <pre> block of a file's text, followed by where it came from when not the wheel."""
+    safe = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    lines = [
+        f"<details><summary>{summary}</summary>",
+        "",
+        "<pre>",
+        safe,
+        "</pre>",
+        "",
+        "</details>",
+        "",
+    ]
+    if origin:
+        lines += [f"> {summary} taken from {origin}.", ""]
+    return lines
 
 
 def build_markdown(packages: dict[tuple[str, str], dict], provenance: dict[str, str]) -> str:
@@ -875,9 +1442,10 @@ def build_markdown(packages: dict[tuple[str, str], dict], provenance: dict[str, 
     lines.append("### Python package notices")
     lines.append("")
     lines.append(
-        "Per-package license texts. When the upstream package ships a LICENSE / NOTICE file, "
-        "its verbatim text is included below; otherwise the SPDX identifier above is the binding "
-        "record."
+        "Per-package license texts, verbatim. When a wheel ships no licence file, the text "
+        "comes from the source distribution of that release on PyPI or from its code repository "
+        "at the tag of that release, and the entry says which. Apache-2.0 packages get their "
+        "NOTICE file the same way when the wheel has none."
     )
     lines.append("")
 
@@ -893,42 +1461,12 @@ def build_markdown(packages: dict[tuple[str, str], dict], provenance: dict[str, 
             lines.append(f"- **Source:** {pkg['source']}")
         lines.append("")
         license_text = pkg.get("license_text", "")
-        notice_text = pkg.get("notice_text", "")
-        license_text_missing = pkg.get("license_text_missing", False)
-        notice_text_missing = pkg.get("notice_text_missing", False)
-        if not license_text and not notice_text:
-            if license_text_missing:
-                lines.append("> No LICENSE file shipped by upstream wheel.")
-            else:
-                lines.append("> :warning: License text not found — verify manually")
-            if notice_text_missing:
-                lines.append("> No NOTICE file shipped by upstream.")
-            lines.append("")
-            continue
         if license_text:
-            safe = license_text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            lines.append("<details><summary>License text</summary>")
-            lines.append("")
-            lines.append("<pre>")
-            lines.append(safe)
-            lines.append("</pre>")
-            lines.append("")
-            lines.append("</details>")
-            lines.append("")
-        elif license_text_missing:
-            lines.append("> No LICENSE file shipped by upstream wheel.")
-            lines.append("")
+            lines += file_text_block("License text", license_text, pkg.get("license_text_origin"))
+        notice_text = pkg.get("notice_text", "")
         if notice_text:
-            safe = notice_text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            lines.append("<details><summary>NOTICE</summary>")
-            lines.append("")
-            lines.append("<pre>")
-            lines.append(safe)
-            lines.append("</pre>")
-            lines.append("")
-            lines.append("</details>")
-            lines.append("")
-        elif notice_text_missing:
+            lines += file_text_block("NOTICE", notice_text, pkg.get("notice_text_origin"))
+        elif pkg.get("notice_text_missing", False):
             lines.append("> No NOTICE file shipped by upstream.")
             lines.append("")
 
@@ -1043,7 +1581,8 @@ def main() -> int:
         return 1
     try:
         attach_source_links(packages)
-    except SourceLinkError as exc:
+        attach_upstream_texts(packages)
+    except (SourceLinkError, LicenseTextError, UpstreamLookupError) as exc:
         log(f"error: {exc} -- THIRD-PARTY-NOTICES.md was not changed")
         return 1
     body = build_markdown(packages, provenance)

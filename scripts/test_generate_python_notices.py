@@ -10,10 +10,13 @@ import json
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -151,14 +154,27 @@ def requirements_lock_text(pins: list[tuple[str, str]]) -> str:
 
 
 class FakePackage:
+    """A wheel as pip-licenses reports it; `license_text=None` is a wheel that ships no licence file."""
+
     def __init__(
-        self, name, version, license="MIT", license_text="MIT License text", project_urls=()
+        self,
+        name,
+        version,
+        license="MIT",
+        license_text="MIT License text",
+        project_urls=(),
+        notice_text=None,
+        home_page=None,
+        author="Upstream Author",
     ):
         self.name = name
         self.version = version
         self.license = license
         self.license_text = license_text
         self.project_urls = list(project_urls)
+        self.notice_text = notice_text
+        self.home_page = home_page or f"https://example.org/{name}"
+        self.author = author
 
     def pip_licenses_row(self) -> dict:
         return {
@@ -166,9 +182,9 @@ class FakePackage:
             "Version": self.version,
             "License": self.license,
             "LicenseText": self.license_text or "UNKNOWN",
-            "NoticeText": "UNKNOWN",
-            "Author": "Upstream Author",
-            "URL": f"https://example.org/{self.name}",
+            "NoticeText": self.notice_text or "UNKNOWN",
+            "Author": self.author,
+            "URL": self.home_page,
         }
 
 
@@ -186,6 +202,9 @@ class FakeToolchain:
         self.service_pins = service_pins
         self.installed: dict[str, list[FakePackage]] = {}
         self.failing_lock_names: set[str] = set()
+        # `git ls-remote --tags --refs <url>` answers with these tags.
+        self.tags: dict[str, list[str]] = {}
+        self.git_calls: list[list[str]] = []
 
     def __call__(self, cmd, cwd=None, check=True, **kwargs):
         cmd = [str(part) for part in cmd]
@@ -210,6 +229,13 @@ class FakeToolchain:
                 match = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;\\]+)", line)
                 if match:
                     self.install(venv_dir, (match.group(1), match.group(2)))
+        elif cmd[:1] == ["git"]:
+            self.git_calls.append(cmd)
+            if cmd[1:4] == ["ls-remote", "--tags", "--refs"]:
+                stdout = "".join(
+                    f"{'0' * 40}\trefs/tags/{tag}\n" for tag in self.tags.get(cmd[-1], [])
+                )
+                return subprocess.CompletedProcess(cmd, 0, stdout, "")
         elif "piplicenses" in cmd:
             venv_dir = Path(cmd[0]).parent.parent
             rows = [
@@ -268,25 +294,35 @@ def sdist_url(name: str, version: str) -> str:
 
 
 class FakePyPI:
-    """Answers https://pypi.org/pypi/<name>/<version>/json, and any other URL in
-    `existing_urls` (a code repository's tree at a tag). Every release has an
-    sdist unless its name is in `wheel_only`; a URL in `failures` raises its
-    exception; every other URL is a 404."""
+    """Answers https://pypi.org/pypi/<name>/<version>/json, any URL in `files`
+    with its bytes (an sdist archive, a raw repository file), and any other URL
+    in `existing_urls` (a code repository's tree at a tag) with an empty body.
+    Every release has an sdist unless its name is in `wheel_only`; its declared
+    size is taken from `sdist_sizes`. A URL in `failures` raises its exception;
+    every other URL is a 404. Every URL asked for is kept in `requested`."""
 
     def __init__(
         self,
         wheel_only: set[str] = frozenset(),
         existing_urls: set[str] = frozenset(),
         failures: dict[str, Exception] | None = None,
+        files: dict[str, bytes] | None = None,
+        sdist_sizes: dict[str, int] | None = None,
     ):
         self.wheel_only = {normalized(name) for name in wheel_only}
         self.existing_urls = set(existing_urls)
         self.failures = dict(failures or {})
+        self.files = dict(files or {})
+        self.sdist_sizes = {normalized(name): size for name, size in (sdist_sizes or {}).items()}
+        self.requested: list[str] = []
 
     def __call__(self, request, *args, **kwargs):
         url = getattr(request, "full_url", request)
+        self.requested.append(url)
         if url in self.failures:
             raise self.failures[url]
+        if url in self.files:
+            return io.BytesIO(self.files[url])
         if url in self.existing_urls:
             return io.BytesIO(b"")
         match = re.match(r"^https://pypi\.org/pypi/([^/]+)/([^/]+)/json$", url)
@@ -300,7 +336,10 @@ class FakePyPI:
             }
         ]
         if name not in self.wheel_only:
-            urls.append({"packagetype": "sdist", "url": sdist_url(name, version)})
+            sdist = {"packagetype": "sdist", "url": sdist_url(name, version)}
+            if name in self.sdist_sizes:
+                sdist["size"] = self.sdist_sizes[name]
+            urls.append(sdist)
         return io.BytesIO(
             json.dumps({"info": {"name": name, "version": version}, "urls": urls}).encode()
         )
@@ -308,6 +347,35 @@ class FakePyPI:
 
 def refuse_network(request, *args, **kwargs):
     raise AssertionError(f"unexpected network access: {getattr(request, 'full_url', request)}")
+
+
+def refuse_subprocess(cmd, *args, **kwargs):
+    raise AssertionError(f"unexpected subprocess: {cmd}")
+
+
+def tar_gz(files: dict[str, str]) -> bytes:
+    """An sdist-style .tar.gz holding `files` (archive path -> text)."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for path, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(path)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def zip_archive(files: dict[str, str]) -> bytes:
+    """An sdist-style .zip holding `files` (archive path -> text)."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for path, text in files.items():
+            archive.writestr(path, text)
+    return buffer.getvalue()
+
+
+def raw_url(owner: str, repository: str, tag: str, path: str) -> str:
+    return f"https://raw.githubusercontent.com/{owner}/{repository}/{tag}/{path}"
 
 
 class GeneratorHarness(unittest.TestCase):
@@ -388,9 +456,14 @@ class GeneratorHarness(unittest.TestCase):
         )[0]
 
     def check(self) -> int:
+        """Run --check with every network and subprocess call refused."""
         with contextlib.redirect_stderr(io.StringIO()), contextlib.ExitStack() as stack:
             for patcher in self.network_patches(refuse_network):
                 stack.enter_context(patcher)
+            stack.enter_context(
+                mock.patch.object(generate_python_notices, "run", refuse_subprocess)
+            )
+            stack.enter_context(mock.patch.object(subprocess, "run", refuse_subprocess))
             return generate_python_notices.check()
 
     @staticmethod
@@ -403,6 +476,17 @@ class GeneratorHarness(unittest.TestCase):
         )
         assert match, f"no notice block for {name}@{version}"
         return match.group(1)
+
+    @staticmethod
+    def file_section(block: str, summary: str) -> tuple[str, str] | None:
+        """(text, what follows it up to the next file) of a block's `summary` file; None when absent."""
+        match = re.search(
+            rf"<details><summary>{re.escape(summary)}</summary>\n\n<pre>\n(.*?)\n</pre>\n\n"
+            r"</details>\n(.*?)(?=<details>|\Z)",
+            block,
+            re.DOTALL,
+        )
+        return (match.group(1), match.group(2)) if match else None
 
 
 class RequirementsLockfilesTest(GeneratorHarness):
@@ -760,6 +844,583 @@ class SourceLinkTest(GeneratorHarness):
         self.assertNotEqual(status, 0, report)
         self.assertIn("orphan-lgpl", report)
         self.assertEqual(self.notices.read_text(encoding="utf-8"), NOTICES_TEMPLATE)
+
+
+class UpstreamLicenseTextTest(GeneratorHarness):
+    """A wheel that ships no licence text gets it from its sdist or, else, its GitHub
+    repository at the release tag; generation stops when neither has one."""
+
+    def build_single(self, package: FakePackage, pypi: FakePyPI) -> None:
+        self.build_repo(
+            [package], services={"svc_alpha": [(package.name, package.version)]}, pypi=pypi
+        )
+
+    def license_section(self, region: str, name: str, version: str) -> tuple[str, str]:
+        section = self.file_section(self.block(region, name, version), "License text")
+        self.assertIsNotNone(section, f"{name}@{version} has no licence text")
+        return section
+
+    def assert_generation_stops(self, package_reference: str) -> None:
+        status, report = self.generate()
+        self.assertEqual(status, 1, report)
+        self.assertIn(package_reference, report)
+        self.assertEqual(self.notices.read_text(encoding="utf-8"), NOTICES_TEMPLATE)
+
+    def test_licence_text_comes_from_the_project_directory_of_the_sdist(self):
+        sdist_files = {
+            "ctranslate2-4.9.1/PKG-INFO": "Metadata-Version: 2.1\n",
+            "ctranslate2-4.9.1/LICENSE": "MIT License\n\nCopyright (c) 2019 OpenNMT\n",
+            "ctranslate2-4.9.1/third_party/ruy/LICENSE": "Vendored ruy licence\n",
+        }
+        for archive_kind, archive in [("tar.gz", tar_gz), ("zip", zip_archive)]:
+            with self.subTest(archive=archive_kind):
+                url = sdist_url("ctranslate2", "4.9.1")
+                self.build_single(
+                    FakePackage("ctranslate2", "4.9.1", license_text=None),
+                    FakePyPI(files={url: archive(sdist_files)}),
+                )
+
+                text, origin = self.license_section(self.generate_ok(), "ctranslate2", "4.9.1")
+
+                self.assertEqual(text, "MIT License\n\nCopyright (c) 2019 OpenNMT")
+                self.assertIn(url, origin)
+
+    def test_licence_text_comes_from_the_repository_tag_when_the_sdist_has_none(self):
+        repository = "https://github.com/OpenNMT/CTranslate2"
+        sdist_without_licence = tar_gz(
+            {
+                "ctranslate2-4.9.1/pyproject.toml": "[project]\n",
+                "ctranslate2-4.9.1/third_party/ruy/LICENSE": "Vendored ruy licence\n",
+            }
+        )
+        cases = [
+            # (case, release files on PyPI besides the wheel)
+            ("wheel-only release", None),
+            ("sdist licence only in a vendored directory", sdist_without_licence),
+        ]
+        for case, sdist in cases:
+            with self.subTest(case=case):
+                self.build_single(
+                    FakePackage(
+                        "ctranslate2",
+                        "4.9.1",
+                        license_text=None,
+                        project_urls=[("Source", repository)],
+                    ),
+                    FakePyPI(
+                        wheel_only=set() if sdist else {"ctranslate2"},
+                        existing_urls={f"{repository}/tree/v4.9.1"},
+                        files={
+                            **({sdist_url("ctranslate2", "4.9.1"): sdist} if sdist else {}),
+                            raw_url("OpenNMT", "CTranslate2", "v4.9.1", "LICENSE"): (
+                                b"MIT License\n\nCopyright (c) 2019 OpenNMT (repository)\n"
+                            ),
+                        },
+                    ),
+                )
+
+                text, origin = self.license_section(self.generate_ok(), "ctranslate2", "4.9.1")
+
+                self.assertEqual(text, "MIT License\n\nCopyright (c) 2019 OpenNMT (repository)")
+                self.assertIn(repository, origin)
+                self.assertIn("v4.9.1", origin)
+
+    def test_repository_subdirectory_named_by_the_project_url_is_read_before_the_root(self):
+        self.build_single(
+            FakePackage(
+                "langchain-community",
+                "0.4.2",
+                license_text=None,
+                project_urls=[
+                    (
+                        "Source Code",
+                        "https://github.com/langchain-ai/langchain-community/tree/main/libs/community",
+                    )
+                ],
+            ),
+            FakePyPI(
+                wheel_only={"langchain-community"},
+                existing_urls={"https://github.com/langchain-ai/langchain-community/tree/v0.4.2"},
+                files={
+                    raw_url(
+                        "langchain-ai", "langchain-community", "v0.4.2", "libs/community/LICENSE"
+                    ): b"Community package licence\n",
+                    raw_url(
+                        "langchain-ai", "langchain-community", "v0.4.2", "LICENSE"
+                    ): b"Repository root licence\n",
+                },
+            ),
+        )
+
+        text, _ = self.license_section(self.generate_ok(), "langchain-community", "0.4.2")
+
+        self.assertEqual(text, "Community package licence")
+
+    def test_licence_text_found_nowhere_stops_generation_naming_the_package(self):
+        repository = "https://github.com/OpenNMT/CTranslate2"
+        self.build_repo(
+            [
+                FakePackage("requests", "2.32.3"),
+                FakePackage(
+                    "ctranslate2",
+                    "4.9.1",
+                    license_text=None,
+                    project_urls=[("Source", repository)],
+                ),
+            ],
+            services={"svc_alpha": [("requests", "2.32.3"), ("ctranslate2", "4.9.1")]},
+            pypi=FakePyPI(
+                existing_urls={repository, f"{repository}/tree/v4.9.1"},
+                files={
+                    sdist_url("ctranslate2", "4.9.1"): tar_gz(
+                        {"ctranslate2-4.9.1/README.md": "no licence here\n"}
+                    )
+                },
+            ),
+        )
+
+        self.assert_generation_stops("ctranslate2@4.9.1")
+
+    def test_oversized_sdist_is_not_used_and_the_repository_supplies_the_text(self):
+        repository = "https://github.com/acme/bigpkg"
+        url = sdist_url("bigpkg", "2.0.0")
+        archive = tar_gz({"bigpkg-2.0.0/LICENSE": "Licence inside the oversized sdist\n"})
+        cases = [
+            # (case, sdist size PyPI declares, patched MAX_SDIST_BYTES)
+            ("declared size over the cap", generate_python_notices.MAX_SDIST_BYTES + 1, None),
+            ("stream passes the cap", None, len(archive) - 1),
+        ]
+        for case, declared_size, cap in cases:
+            with self.subTest(case=case):
+                pypi = FakePyPI(
+                    existing_urls={f"{repository}/tree/2.0.0"},
+                    files={
+                        url: archive,
+                        raw_url("acme", "bigpkg", "2.0.0", "LICENSE"): b"Repository licence\n",
+                    },
+                    sdist_sizes={"bigpkg": declared_size} if declared_size else {},
+                )
+                self.build_single(
+                    FakePackage(
+                        "bigpkg", "2.0.0", license_text=None, project_urls=[("Source", repository)]
+                    ),
+                    pypi,
+                )
+                if cap is not None:
+                    patcher = mock.patch.object(generate_python_notices, "MAX_SDIST_BYTES", cap)
+                    patcher.start()
+                    self.addCleanup(patcher.stop)
+
+                text, _ = self.license_section(self.generate_ok(), "bigpkg", "2.0.0")
+
+                self.assertEqual(text, "Repository licence")
+                if declared_size:
+                    self.assertNotIn(url, pypi.requested)
+
+    def test_repository_file_over_the_size_cap_is_not_taken_as_a_licence(self):
+        oversized = b"x" * 200
+        self.build_single(
+            FakePackage(
+                "rawpkg",
+                "1.0.0",
+                license_text=None,
+                project_urls=[("Source", "https://github.com/acme/rawpkg")],
+            ),
+            FakePyPI(
+                wheel_only={"rawpkg"},
+                existing_urls={"https://github.com/acme/rawpkg/tree/1.0.0"},
+                files={
+                    raw_url("acme", "rawpkg", "1.0.0", "LICENSE"): oversized,
+                    raw_url("acme", "rawpkg", "1.0.0", "LICENSE.txt"): b"Small licence\n",
+                },
+            ),
+        )
+        patcher = mock.patch.object(generate_python_notices, "MAX_LICENSE_FILE_BYTES", 100)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        text, _ = self.license_section(self.generate_ok(), "rawpkg", "1.0.0")
+
+        self.assertEqual(text, "Small licence")
+
+    def test_wheel_texts_are_kept_and_nothing_is_fetched_for_them(self):
+        packages = [
+            FakePackage("requests", "2.32.3", license_text="Wheel MIT text"),
+            FakePackage(
+                "boto3",
+                "1.44.6",
+                license="Apache-2.0",
+                license_text="Wheel Apache text",
+                notice_text="Wheel NOTICE text",
+            ),
+        ]
+        self.build_repo(packages, services={"svc_alpha": [(p.name, p.version) for p in packages]})
+
+        region = self.generate_ok()
+
+        self.assertEqual(self.pypi.requested, [])
+        self.assertEqual(self.license_section(region, "requests", "2.32.3")[0], "Wheel MIT text")
+        boto3 = self.block(region, "boto3", "1.44.6")
+        self.assertEqual(self.file_section(boto3, "License text")[0], "Wheel Apache text")
+        self.assertEqual(self.file_section(boto3, "NOTICE")[0], "Wheel NOTICE text")
+
+    def test_apache_notice_missing_from_the_wheel_is_taken_upstream_best_effort(self):
+        url = sdist_url("grpcio", "1.83.1")
+        cases = [
+            (
+                "sdist ships a NOTICE",
+                {"grpcio-1.83.1/NOTICE.txt": "Copyright 2015 gRPC authors.\n"},
+            ),
+            ("NOTICE nowhere", {}),
+        ]
+        for case, notice_files in cases:
+            with self.subTest(case=case):
+                self.build_single(
+                    FakePackage(
+                        "grpcio", "1.83.1", license="Apache-2.0", license_text="Wheel Apache text"
+                    ),
+                    FakePyPI(
+                        files={
+                            url: tar_gz(
+                                {
+                                    "grpcio-1.83.1/setup.py": "",
+                                    "grpcio-1.83.1/LICENSE": "Sdist licence must not replace the wheel's\n",
+                                    **notice_files,
+                                }
+                            )
+                        }
+                    ),
+                )
+
+                block = self.block(self.generate_ok(), "grpcio", "1.83.1")
+
+                self.assertEqual(self.file_section(block, "License text")[0], "Wheel Apache text")
+                notice = self.file_section(block, "NOTICE")
+                if notice_files:
+                    self.assertEqual(notice[0], "Copyright 2015 gRPC authors.")
+                    self.assertIn(url, notice[1])
+                else:
+                    self.assertIsNone(notice)
+
+    def test_of_several_licence_files_those_naming_the_declared_licence_are_kept(self):
+        cases = [
+            # (declared licence, licence texts expected in the entry)
+            ("MIT", ["MIT text"]),
+            ("Apache-2.0 OR MIT", ["Apache text", "MIT text"]),
+        ]
+        for declared, expected in cases:
+            with self.subTest(declared=declared):
+                url = sdist_url("dualpkg", "1.0.0")
+                self.build_single(
+                    FakePackage("dualpkg", "1.0.0", license=declared, license_text=None),
+                    FakePyPI(
+                        files={
+                            url: tar_gz(
+                                {
+                                    "dualpkg-1.0.0/pyproject.toml": "",
+                                    "dualpkg-1.0.0/LICENSE-APACHE": "Apache text\n",
+                                    "dualpkg-1.0.0/LICENSE-MIT": "MIT text\n",
+                                }
+                            )
+                        }
+                    ),
+                )
+
+                text, _ = self.license_section(self.generate_ok(), "dualpkg", "1.0.0")
+
+                for licence in ["Apache text", "MIT text"]:
+                    if licence in expected:
+                        self.assertIn(licence, text)
+                    else:
+                        self.assertNotIn(licence, text)
+
+    def test_repository_named_only_by_homepage_or_github_label_supplies_the_text(self):
+        repository = "https://github.com/Delgan/loguru"
+        cases = [
+            ("Homepage Project-URL", {"project_urls": [("Homepage", repository)]}),
+            ("GitHub Project-URL", {"project_urls": [("GitHub", repository)]}),
+            ("Home-page field", {"home_page": repository}),
+        ]
+        for case, metadata in cases:
+            with self.subTest(case=case):
+                self.build_single(
+                    FakePackage("loguru", "0.7.3", license_text=None, **metadata),
+                    FakePyPI(
+                        wheel_only={"loguru"},
+                        existing_urls={f"{repository}/tree/0.7.3"},
+                        files={raw_url("Delgan", "loguru", "0.7.3", "LICENSE"): b"Loguru MIT\n"},
+                    ),
+                )
+
+                text, origin = self.license_section(self.generate_ok(), "loguru", "0.7.3")
+
+                self.assertEqual(text, "Loguru MIT")
+                self.assertIn(repository, origin)
+
+    def test_monorepo_release_tag_is_found_in_the_tag_list(self):
+        cases = [
+            # (name, version, tags git lists, tag whose files are read)
+            ("magika", "0.6.3", ["python-v0.6.3", "js-v0.6.2"], "python-v0.6.3"),
+            (
+                "langchain-text-splitters",
+                "1.1.2",
+                ["langchain-text-splitters==1.1.2", "langchain-core==1.1.2"],
+                "langchain-text-splitters==1.1.2",
+            ),
+            (
+                "langchain-text-splitters",
+                "1.1.2",
+                ["langchain-text-splitters==1.1.2"],
+                "langchain-text-splitters==1.1.2",
+            ),
+            ("langchain-community", "0.4.2", ["libs/community/v0.4.2"], "libs/community/v0.4.2"),
+            ("toolkit", "1.2.3", ["v1.2.3"], "v1.2.3"),
+            ("toolkit", "1.2.3", ["1.2.3"], "1.2.3"),
+            ("toolkit", "1.2.3", ["release/1.2.3"], "release/1.2.3"),
+        ]
+        for name, version, tags, expected_tag in cases:
+            with self.subTest(package=name, tags=tags):
+                repository = f"https://github.com/acme/{name}"
+                self.build_single(
+                    FakePackage(
+                        name, version, license_text=None, project_urls=[("Source", repository)]
+                    ),
+                    FakePyPI(
+                        wheel_only={name},
+                        existing_urls={repository},
+                        files={
+                            raw_url(
+                                "acme", name, urllib.parse.quote(expected_tag, safe=""), "LICENSE"
+                            ): f"{name} licence\n".encode()
+                        },
+                    ),
+                )
+                self.toolchain.tags[repository] = tags
+
+                text, origin = self.license_section(self.generate_ok(), name, version)
+
+                self.assertEqual(text, f"{name} licence")
+                self.assertIn(expected_tag, origin)
+
+    def test_ambiguous_monorepo_tags_match_nothing_and_generation_stops(self):
+        repository = "https://github.com/acme/toolkit"
+        self.build_single(
+            FakePackage(
+                "toolkit", "1.0.0", license_text=None, project_urls=[("Source", repository)]
+            ),
+            FakePyPI(
+                wheel_only={"toolkit"},
+                existing_urls={repository},
+                files={
+                    raw_url("acme", "toolkit", tag, "LICENSE"): b"some licence\n"
+                    for tag in ("alpha-v1.0.0", "beta-v1.0.0")
+                },
+            ),
+        )
+        self.toolchain.tags[repository] = ["alpha-v1.0.0", "beta-v1.0.0"]
+
+        self.assert_generation_stops("toolkit@1.0.0")
+
+    def test_lone_release_tag_of_a_monorepo_sibling_matches_nothing_and_generation_stops(self):
+        # The only tag of that version belongs to another package of the same
+        # repository, so its licence file is not this package's.
+        cases = [
+            # (name, version, the one tag git lists)
+            ("magika", "0.6.3", "js-v0.6.3"),
+            ("langchain-community", "0.4.2", "libs/core/v0.4.2"),
+            ("langchain-text-splitters", "1.1.2", "langchain-core==1.1.2"),
+            ("toolkit", "1.2.3", "foo/v1.2.3"),
+        ]
+        for name, version, tag in cases:
+            with self.subTest(package=name, tag=tag):
+                repository = f"https://github.com/acme/{name}"
+                self.build_single(
+                    FakePackage(
+                        name, version, license_text=None, project_urls=[("Source", repository)]
+                    ),
+                    FakePyPI(
+                        wheel_only={name},
+                        existing_urls={repository},
+                        files={
+                            raw_url(
+                                "acme", name, urllib.parse.quote(tag, safe=""), "LICENSE"
+                            ): b"sibling licence\n"
+                        },
+                    ),
+                )
+                self.toolchain.tags[repository] = [tag]
+
+                self.assert_generation_stops(f"{name}@{version}")
+
+    def test_git_is_never_asked_for_a_missing_repository_or_a_non_https_url(self):
+        cases = [
+            (
+                "GitHub repository that does not exist",
+                FakePackage(
+                    "ghost",
+                    "1.0.0",
+                    license_text=None,
+                    project_urls=[("Source", "https://github.com/acme/ghost")],
+                ),
+                set(),
+            ),
+            (
+                "plain-http code repository of an LGPL package",
+                FakePackage(
+                    "lgpl-http",
+                    "1.0.0",
+                    license="LGPL-3.0-only",
+                    project_urls=[("Code", "http://git.example.org/acme/lgpl-http")],
+                ),
+                {"http://git.example.org/acme/lgpl-http"},
+            ),
+        ]
+        for case, package, existing_urls in cases:
+            with self.subTest(case=case):
+                self.build_single(
+                    package, FakePyPI(wheel_only={package.name}, existing_urls=existing_urls)
+                )
+
+                self.assert_generation_stops(f"{package.name}@1.0.0")
+                self.assertEqual(self.toolchain.git_calls, [])
+
+    def test_upstream_error_other_than_404_stops_generation_naming_the_package(self):
+        repository = "https://github.com/OpenNMT/CTranslate2"
+        sdist = sdist_url("ctranslate2", "4.9.1")
+        raw_license = raw_url("OpenNMT", "CTranslate2", "v4.9.1", "LICENSE")
+        cases = [
+            (
+                "sdist download 503",
+                sdist,
+                urllib.error.HTTPError(sdist, 503, "Unavailable", {}, None),
+            ),
+            (
+                "raw file unreachable",
+                raw_license,
+                urllib.error.URLError("Name or service not known"),
+            ),
+        ]
+        for case, failing_url, error in cases:
+            with self.subTest(case=case):
+                self.build_single(
+                    FakePackage(
+                        "ctranslate2",
+                        "4.9.1",
+                        license_text=None,
+                        project_urls=[("Source", repository)],
+                    ),
+                    FakePyPI(
+                        existing_urls={f"{repository}/tree/v4.9.1"},
+                        # Were the error taken for "absent", these would let generation pass.
+                        files={
+                            raw_license: b"MIT License\n",
+                            raw_url("OpenNMT", "CTranslate2", "v4.9.1", "LICENSE.txt"): (
+                                b"MIT License\n"
+                            ),
+                        },
+                        failures={failing_url: error},
+                    ),
+                )
+
+                self.assert_generation_stops("ctranslate2@4.9.1")
+
+
+APACHE_LICENSE_EXCERPT = """\
+                                 Apache License
+                           Version 2.0, January 2004
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+"""
+
+
+class CopyrightColumnTest(GeneratorHarness):
+    """The package index's Copyright column names the holder: the licence text's own
+    copyright statement, else one built from the package author, else nothing."""
+
+    def test_copyright_column_shows_the_holder_and_never_licence_prose_or_a_template(self):
+        cases = [
+            # (package, licence text, author, expected Copyright cell)
+            (
+                "apache-full-text",
+                APACHE_LICENSE_EXCERPT,
+                "Upstream Author",
+                "Copyright (c) Upstream Author",
+            ),
+            (
+                "holder-line",
+                "MIT License\n\nCopyright (c) 2020 Foo Ltd\n\nPermission is hereby granted",
+                "Upstream Author",
+                "Copyright (c) 2020 Foo Ltd",
+            ),
+            ("holder-name", "Copyright Google LLC\n", "Upstream Author", "Copyright Google LLC"),
+            (
+                "holder-line-spaced",
+                "MIT License\n\nCopyright (c)    2018-     SYSTRAN.\n",
+                "Upstream Author",
+                "Copyright (c) 2018- SYSTRAN.",
+            ),
+            (
+                "angle-template",
+                "MIT License\n\nCopyright (c) <year> <copyright holders>\n",
+                "Upstream Author",
+                "Copyright (c) Upstream Author",
+            ),
+            (
+                "here-template",
+                "Copyright CURRENT_YEAR_HERE YOUR_NAME_HERE\n",
+                "Upstream Author",
+                "Copyright (c) Upstream Author",
+            ),
+            (
+                "bundled-colon",
+                (
+                    "Apache License\n\nThis product bundles code:\n"
+                    "Copyright: 2004-2025 The Apache Software Foundation.\n"
+                ),
+                "Upstream Author",
+                "Copyright (c) Upstream Author",
+            ),
+            (
+                "bundled-lowercase",
+                (
+                    "Apache License\n\nThird-party code:\n"
+                    "copyright (c) Google inc and (c) others, licensed under the\n"
+                ),
+                "Upstream Author",
+                "Copyright (c) Upstream Author",
+            ),
+            ("no-holder", "MIT License\n\nPermission is hereby granted\n", "", ""),
+        ]
+        self.build_repo(
+            [
+                FakePackage(name, "1.0.0", license_text=text, author=author)
+                for name, text, author, _ in cases
+            ],
+            services={"svc_alpha": [(name, "1.0.0") for name, *_ in cases]},
+        )
+
+        region = self.generate_ok()
+
+        for name, _, _, expected in cases:
+            with self.subTest(package=name):
+                row = re.search(
+                    rf"(?m)^\| `{re.escape(name)}` \| 1\.0\.0 \| MIT \| (.*) \|$", region
+                )
+                self.assertIsNotNone(row, f"no index row for {name}")
+                self.assertEqual(row.group(1).strip(), expected)
 
 
 if __name__ == "__main__":
