@@ -181,8 +181,8 @@ import { MemoryItemComponent } from './memory-item/memory-item.component';
                 padding-bottom: 6px;
                 h2 {
                     margin: 0;
-                    font-size: var(--text-h4-size);
-                    font-weight: var(--text-h4-weight);
+                    font-size: var(--text-h3-size);
+                    font-weight: var(--text-h3-weight);
                     color: var(--white);
                 }
 
