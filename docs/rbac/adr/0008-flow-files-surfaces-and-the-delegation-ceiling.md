@@ -106,7 +106,7 @@ What each save is judged on:
 
 Surfaces edited on the agent page keep their own checks; a flow only narrows what a surface gives. Every check runs under the organization-wide save lock (ADR-0012).
 
-Refusals are `403 entity_permission_denied` with the body of ADR-0005 (`denied_entities` names the files the saver can view; `has_hidden_denied_entities` says whether others are affected). The texts name the action that is missing, for example:
+Refusals are `403 entity_permission_denied` with the body of ADR-0005 (`denied_entities` names the files the saver can view; `has_hidden_denied_entities` says whether others are affected). A refusal about an agent or task node names only what the surfaces the saver may see (and the node's own surface) give it; an action that comes only from a surface they may not see is told through `has_hidden_denied_entities` alone. The texts name the action that is missing, for example:
 
 - `You can't give this flow Edit on the folder "reports/": your role lacks Edit on something inside it.`
 - `You can't use "reports/" in this node: your role lacks Edit on it or on something inside it.`
