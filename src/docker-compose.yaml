@@ -137,11 +137,10 @@ services:
       context: .
       dockerfile: ./django_app/Dockerfile.dj
     container_name: ${INSTANCE_PREFIX?}django_app
-    # The graph message stream consumer is named after the hostname; a fixed one lets a
-    # recreated container resume the entries its predecessor left unacknowledged at once.
     hostname: django_app
     command: ./entrypoint.sh
-    environment:
+    # django_jobs runs the same code and takes this environment as it is.
+    environment: &django-app-environment
       <<: [*docker-env, *database-env, *redis-env, *storage-env, *communication-env, *retention-env, *secrets-encryption-env, *secrets-transport-env]
       DJANGO_HOST: ${DJANGO_HOST:?}
       DJANGO_PORT: ${DJANGO_PORT:?}
@@ -311,6 +310,44 @@ services:
       interval: 30s
       timeout: 10s
       retries: 100
+
+  # Django's background commands (the Redis listeners, export and import jobs, the recycle-bin
+  # purge, dashboard builds, the plugin market sync, session callbacks), each a child forked
+  # by one launcher that loads Django once. Exactly one container: listen_redis gets every
+  # pub/sub message, so each copy would act on it, and the callback sender expects to be alone.
+  # The launcher is PID 1 and restarts a failed command; Docker restarts the container if the
+  # launcher itself dies.
+  django_jobs:
+    mem_limit: ${DJANGO_JOBS_MEMORY:?}
+    pids_limit: 1024
+    cpus: ${DJANGO_JOBS_CPUS:?}
+    <<: *hardened
+    logging: *bounded-logs
+    restart: unless-stopped
+    image: ghcr.io/epicstaff/django_app:${IMAGE_TAG:?}
+    container_name: ${INSTANCE_PREFIX?}django_jobs
+    # The stream consumers are named after the hostname; a fixed one lets a recreated
+    # container resume the entries its predecessor left unacknowledged at once.
+    hostname: django_jobs
+    # /tmp is a volume, so a killed export's spill files outlive it; find logs what it can't
+    # delete.
+    command: ["sh", "-c", "find /tmp -mindepth 1 -delete || true; exec python manage.py run_background_jobs"]
+    environment:
+      <<: *django-app-environment
+      # Each command queries from a single thread: one connection, plus one spare.
+      DJANGO_DB_POOL_MIN_SIZE: "1"
+      DJANGO_DB_POOL_MAX_SIZE: "2"
+    volumes:
+      # On disk, not tmpfs: exports and imports spill their archives here.
+      - django_jobs_tmp:/tmp
+    networks:
+      - backend-network
+      # Imports and exports of venvs and custom libraries call sandbox_new.
+      - sandbox-producer-network
+    depends_on:
+      # django_app applies the migrations at its start.
+      django_app:
+        condition: service_healthy
 
   # Voice service. Gated behind profiles: ["realtime"]: it starts only when COMPOSE_PROFILES
   # includes "realtime"; REALTIME_ENABLED=true then exposes voice in Django, nginx and the UI.
@@ -1605,6 +1642,7 @@ volumes:
   chat_pgdata: {}
   plugin_spa: {}
   django_app_tmp: {}
+  django_jobs_tmp: {}
   knowledge_new_tmp: {}
   es_plugins_data: {}
   plugins_pgdata: {}
