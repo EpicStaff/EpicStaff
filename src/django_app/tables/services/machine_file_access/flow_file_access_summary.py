@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from itertools import chain
 
-from django.db.models import Model, Q, QuerySet
+from django.db.models import Model, Q
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, FILE_ACCESS_FLAGS
 from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
@@ -31,7 +31,7 @@ from tables.services.machine_file_access.flow_files import (
     flow_file_actions,
 )
 from tables.services.machine_file_access.node_lock import NodeFileAccessLock
-from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS
+from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS, surfaces_shown_to
 from tables.services.machine_file_access.stored_rows import StoredSurfaceRowsOfNodes
 
 # The summary's `node_type` of each node model: its graph relation without "_list"
@@ -97,21 +97,12 @@ class FlowFileAccessSummary:
 
     Args:
         resolver: The reader's actions in the flow's organization.
-        shown_surfaces: The shared surfaces whose content the reader may see; None when
-            they may see no surface content.
     """
 
-    def __init__(
-        self,
-        graph: Graph,
-        resolver: EntityPermissionResolver,
-        *,
-        shown_surfaces: QuerySet | None,
-    ):
+    def __init__(self, graph: Graph, resolver: EntityPermissionResolver):
         self._graph = graph
         self._resolver = resolver
         self._ceiling = MachineFileAccessCeiling(resolver)
-        self._shown_surfaces = shown_surfaces
         self._flow_files = FlowFilesOfRun(graph.pk)
         self._surface_rows = StoredSurfaceRowsOfNodes()
 
@@ -220,34 +211,15 @@ class FlowFileAccessSummary:
         ]
 
     def _asked_paths(self, surface_nodes: list[Model]) -> dict[_NodeKey, list[_AskedPath]]:
-        """What the surfaces the reader may see ask, per agent or task node, files hidden from them included.
+        """What the surfaces the reader is shown ask, per agent or task node, files hidden from them included.
 
-        The node's own surface is shown with surfaces READ; a listed one when it is among
-        `shown_surfaces`, one query for all nodes.
+        Which surfaces those are: `StoredSurfaceRowsOfNodes.shown_row_sets`, one query for
+        all nodes.
         """
-        if self._shown_surfaces is None:
-            return {}
-        listed_surface_ids = set().union(
-            *(self._surface_rows.surface_ids(node) for node in surface_nodes)
+        shown_row_sets = self._surface_rows.shown_row_sets(
+            surface_nodes, surfaces_shown_to(self._resolver)
         )
-        shown_surface_ids = (
-            set(self._shown_surfaces.filter(pk__in=listed_surface_ids).values_list("pk", flat=True))
-            if listed_surface_ids
-            else set()
-        )
-        return {
-            _key(node): _asked_paths_of(
-                [
-                    *(
-                        self._surface_rows.rows_of_surface(surface_id)
-                        for surface_id in self._surface_rows.surface_ids(node)
-                        if surface_id in shown_surface_ids
-                    ),
-                    self._surface_rows.inline_rows(node),
-                ]
-            )
-            for node in surface_nodes
-        }
+        return {key: _asked_paths_of(row_sets) for key, row_sets in shown_row_sets.items()}
 
     def _surface_file_requests(
         self,

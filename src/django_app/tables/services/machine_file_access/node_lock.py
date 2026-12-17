@@ -24,7 +24,7 @@ from rbac.authorship.last_edit import (
 )
 from rest_framework import serializers
 from tables.models.graph_models import ClassificationDecisionTableNode
-from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling, reached_in
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.errors import (
     FlowFilePickDeniedError,
@@ -239,10 +239,40 @@ class NodeFileAccessLock:
         self._locked |= self._ceiling.keys_refused(rows_by_node)
 
     def _refuse(self, nodes: Iterable[Model]) -> None:
-        """Raise the lock's refusal of changing these locked nodes."""
+        """Raise the lock's refusal of changing these locked nodes.
+
+        Judged on all the access the nodes have; told only of what the person may be told
+        they have (`_told_rows`).
+        """
+        nodes = list(nodes)
         self._ceiling.assert_may_change_node(
-            [row for node in nodes for row in self._rows_by_node[_key(node)]]
+            [row for node in nodes for row in self._rows_by_node[_key(node)]],
+            told_rows=self._told_rows(nodes),
         )
+
+    def _told_rows(self, nodes: list[Model]) -> list[FileAccessRow]:
+        """The access of these judged nodes the person may be told of.
+
+        A picked row is theirs to see. Of an agent or task node, only what the surfaces
+        they are shown give it in its flow (as `FlowFileAccessSummary` shows them) and it
+        really has: what only a surface they are not shown gives is never told. One query
+        for all the nodes.
+        """
+        surface_nodes = [node for node in nodes if type(node) in _INLINE_SURFACE_ROWS]
+        shown_row_sets = (
+            self._surface_rows.shown_row_sets(surface_nodes, self._ceiling.shown_surfaces())
+            if surface_nodes
+            else {}
+        )
+        told_rows = []
+        for node in nodes:
+            key = _key(node)
+            if type(node) in _INLINE_SURFACE_ROWS:
+                shown = effective_rows(shown_row_sets.get(key, []), self._flow_files.rows)
+                told_rows += reached_in(shown, self._rows_by_node[key])
+            else:
+                told_rows += self._rows_by_node[key]
+        return told_rows
 
     def _access_rows(self, nodes: Iterable[Model]) -> dict[_NodeKey, list[FileAccessRow]]:
         """The file access each of these stored nodes has, as rows the ceiling judges, by node."""

@@ -3,7 +3,6 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 
-from agents.models.surface_models import Surface
 from agents.serializers.surface_serializers import SurfaceReadSerializer
 from agents.services.node_surface_service import NodeSurfaceService
 from agents.services.tool_connection_impact_service import ToolConnectionImpactService
@@ -210,9 +209,6 @@ from tables.serializers.model_serializers.key_value_serializers import (
     KeyValueTableSerializer,
 )
 from tables.serializers.model_serializers.llm_serializers import SystemOneConfigSerializer
-from tables.serializers.model_serializers.node_serializers.basic_node_serializers import (
-    _reads_surfaces,
-)
 from tables.serializers.model_serializers.node_serializers.node_file_access_lock_serializers import (
     judged_by_the_node_lock,
 )
@@ -1025,16 +1021,7 @@ class GraphViewSet(
     @extend_schema(**GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER)
     @action(detail=True, methods=["get"], url_path="storage-access-summary")
     def storage_access_summary(self, request, pk=None):
-        resolver = self.get_entity_permission_resolver()
-        summary = FlowFileAccessSummary(
-            self.get_object(),
-            resolver,
-            shown_surfaces=(
-                Surface.objects.filter(NodeSurfaceService._shown_surfaces(resolver))
-                if _reads_surfaces(request)
-                else None
-            ),
-        )
+        summary = FlowFileAccessSummary(self.get_object(), self.get_entity_permission_resolver())
         return Response(summary.build())
 
     @extend_schema(**GRAPH_DELETE_BY_UUID_DELETE)

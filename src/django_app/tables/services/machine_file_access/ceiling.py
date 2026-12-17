@@ -4,6 +4,7 @@ from functools import partial, reduce
 from operator import or_
 
 from agents.models.surface_models import StorageAccess
+from django.db.models import QuerySet
 from rbac.access.bitmask import bitmask_to_actions
 from rbac.access.catalog import applicable_actions_for
 from rbac.access.effective import EffectivePermissions
@@ -24,6 +25,7 @@ from tables.services.machine_file_access.errors import (
     RefusedFileActionOpening,
     RefusedFlowFilePick,
 )
+from tables.services.machine_file_access.rows import surfaces_shown_to
 
 _FOLDER = "folder"
 
@@ -252,12 +254,21 @@ class MachineFileAccessCeiling:
             ),
         )
 
-    def assert_may_change_node(self, rows: list[FileAccessRow]) -> None:
+    def assert_may_change_node(
+        self, rows: list[FileAccessRow], *, told_rows: list[FileAccessRow] | None = None
+    ) -> None:
         """Require the saver to hold every action a node has: else the node is locked for them.
 
         The rows are every action the node has now (`NodeFileAccessLock`), judged as one
         whole, each allowed action as giving it to a machine is judged (the class
         docstring).
+
+        Args:
+            told_rows: What the saver may be told the node has, when that is less than
+                `rows` (an agent or task node's surfaces they are not shown), each a part
+                of what `rows` give (`reached_in`); None: all of `rows`. Only refused
+                actions these rows give are told; the others only as existing
+                (`has_hidden_denied_entities`).
 
         Raises:
             NodeLockedError: The saver lacks what an allowed action needs. The body is
@@ -270,23 +281,62 @@ class MachineFileAccessCeiling:
                 NodeLockedError,
                 RefusedFileActionOpening.HAD_BY_THE_LOCKED_NODE,
             ),
+            told_rows=told_rows,
         )
 
+    def shown_surfaces(self) -> QuerySet | None:
+        """The shared surfaces whose content the saver is shown (`surfaces_shown_to`)."""
+        return surfaces_shown_to(self._resolver)
+
     def _assert_holds_every_allowed(
-        self, rows: Iterable[FileAccessRow], refused: _RefusalBuilder
+        self,
+        rows: Iterable[FileAccessRow],
+        refused: _RefusalBuilder,
+        *,
+        told_rows: Iterable[FileAccessRow] | None = None,
     ) -> None:
         """Raise what `refused` builds when the saver lacks what an action the rows allow needs.
 
         `refused` gets the ceiling's refusal and, by path, what the rows allow there and
         what the saver lacks, for each path the saver can view.
+
+        Args:
+            told_rows: The rows the refusal may tell of, each a part of what `rows` give
+                (`reached_in`); None: all of `rows`. An action they allow is told when
+                the saver lacks what it needs. A refused action of `rows` that no told
+                refused action reaches (on its path or on a folder around it) is told
+                only as existing.
         """
         granted = _granted_by_path(rows)
         shortfalls = self._shortfalls(granted)
         if not shortfalls:
             return
-        viewable = self._viewable_paths(shortfalls)
+        untold = False
+        if told_rows is not None:
+            refused_by_flag = _paths_by_flag_of(granted, shortfalls)
+            granted = _granted_by_path(told_rows)
+            shortfalls = self._shortfalls(granted)
+            told_by_flag = _paths_by_flag_of(granted, shortfalls)
+            untold = any(
+                not _covered(path, told_by_flag.get(flag, set()))
+                for flag, paths in refused_by_flag.items()
+                for path in paths
+            )
+        refusal = (
+            self._denial(shortfalls)
+            if shortfalls
+            else MachineFileAccessDeniedError(denied=[], has_hidden_denied_entities=True)
+        )
+        if untold and not refusal.given_has_hidden_denied_entities:
+            refusal = MachineFileAccessDeniedError(
+                denied=refusal.denied,
+                denied_inside=refusal.denied_inside,
+                has_hidden_denied_entities=True,
+                more_denied_count=refusal.given_more_denied_count,
+            )
+        viewable = self._viewable_paths(shortfalls) if shortfalls else set()
         raise refused(
-            self._denial(shortfalls),
+            refusal,
             {
                 path: (granted[path], shortfall)
                 for path, shortfall in shortfalls.items()
@@ -755,6 +805,50 @@ def _paths_by_flag(
             elif value == StorageAccess.DENY:
                 denied.setdefault(flag.field_name, set()).add(path)
     return allowed, denied
+
+
+def reached_in(
+    told_rows: Iterable[FileAccessRow], rows: Sequence[FileAccessRow]
+) -> list[FileAccessRow]:
+    """`told_rows` with each allowed flag left unset where `rows` do not reach it.
+
+    A flag is reached on a path when a row of `rows` on it or around it allows it and none
+    denies it, as a credential reads them. For the rows a refusal tells of
+    (`assert_may_change_node`): what they allow but the machine's whole rows take away is
+    not the machine's, and is never told.
+    """
+    allowed, denied = _paths_by_flag(rows)
+    reached = []
+    for path, item_type, *values in told_rows:
+        entry_path = _entry_path(path, item_type)
+        reached.append(
+            (
+                path,
+                item_type,
+                *(
+                    value
+                    if value != StorageAccess.ALLOW
+                    or (
+                        _covered(entry_path, allowed.get(flag.field_name, set()))
+                        and not _covered(entry_path, denied.get(flag.field_name, set()))
+                    )
+                    else StorageAccess.UNSET
+                    for flag, value in zip(FILE_ACCESS_FLAGS, values, strict=True)
+                ),
+            )
+        )
+    return reached
+
+
+def _paths_by_flag_of(
+    granted: Mapping[str, _Granted], shortfalls: Mapping[str, _Shortfall]
+) -> dict[str, set[str]]:
+    """The paths each refused flag is refused on, by flag name, as `_entry_path` writes them."""
+    paths: dict[str, set[str]] = {}
+    for path, shortfall in shortfalls.items():
+        for flag_name in shortfall.flags:
+            paths.setdefault(flag_name, set()).add(_entry_path(path, granted[path].item_type))
+    return paths
 
 
 def _covered(path: str, by: Iterable[str]) -> bool:

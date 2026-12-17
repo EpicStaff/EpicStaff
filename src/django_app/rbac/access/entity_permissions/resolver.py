@@ -225,6 +225,13 @@ class EntityPermissionResolver:
         """Return whether the principal holds `action` on `entity`."""
         return self._holds(self.mask_of(kind, entity), action)
 
+    def passes_resource_type_gate(self, resource_type: str, action: Permission) -> bool:
+        """Return whether the principal's role gate for the resource type passes (`EffectivePermissions.can`).
+
+        No query. It does not grant the action on any particular item.
+        """
+        return self._effective.can(resource_type, action)
+
     def assert_can(
         self,
         kind: EntityPermissionKind,

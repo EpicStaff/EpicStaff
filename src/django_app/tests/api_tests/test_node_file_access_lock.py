@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 import pytest
+from agents.models import AgentDefinition, Surface, SurfaceStorageItem
 from django.db.models import Model
 from django.urls import reverse
 from rest_framework import status
@@ -33,6 +34,7 @@ from tests.api_tests.test_flow_file_picks import CODE, PICKS
 from tests.api_tests.test_flow_files_save import _bulk_save, _stored, reports  # noqa: F401
 from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.api_tests.test_machine_file_access_ceiling import (  # noqa: F401  -- fixtures
+    ALLOW,
     editor_client,
     editor_role,
     finance,
@@ -42,7 +44,7 @@ from tests.api_tests.test_machine_file_access_ceiling import (  # noqa: F401  --
     viewer_role,
 )
 from tests.entity_permission_fixtures import store
-from tests.error_envelope import error_codes
+from tests.error_envelope import error_codes, error_context
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, UPDATE = Permission.READ, Permission.UPDATE
@@ -384,6 +386,49 @@ def test_the_node_endpoint_refuses_changing_a_locked_nodes_code(
 
     _assert_refused_as_locked(response)
     assert not locked.content_changed()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "surface_shown",
+    [
+        pytest.param(True, id="surface-the-saver-is-shown"),
+        pytest.param(False, id="surface-owned-by-an-agent-hidden-from-the-saver"),
+    ],
+)
+def test_a_lock_from_a_surface_hidden_from_the_saver_names_no_file(
+    viewer_client, acme, flow, finance, surface_shown
+):
+    # The saver's role views no agent, so a surface owned by the agent "Clerk" is hidden
+    # from them, as the flow's storage access summary hides it. That surface alone gives
+    # the node Delete on "finance/salaries.csv", which the saver may view but not delete:
+    # the refusal must not tell them what a surface they may not see gives.
+    owner_agent = None if surface_shown else AgentDefinition.objects.create(org=acme, name="Clerk")
+    surface = Surface.objects.create(org=acme, name="Clerk files", owner_agent=owner_agent)
+    SurfaceStorageItem.objects.create(
+        surface=surface, storage_file=finance.salaries, can_view=ALLOW, can_delete=ALLOW
+    )
+    _flow_files_row(flow, finance.folder, READ | Permission.DELETE)
+    node = AgentNode.objects.create(graph=flow, node_name="analyst", metadata=POSITION)
+    node.surface_list.set([surface])
+
+    response = viewer_client.patch(
+        f"/api/agentnodes/{node.pk}/", {"node_name": "renamed"}, format="json"
+    )
+
+    _assert_refused_as_locked(response)
+    assert _reloaded(node).node_name == "analyst"
+    context = error_context(response.json())
+    named_files = [entity["id"] for entity in context["denied_entities"]]
+    detail = response.json()["errors"][0]["detail"]
+    if surface_shown:
+        assert named_files == [finance.salaries.pk]
+        assert 'Delete on the file "finance/salaries.csv"' in detail
+    else:
+        assert detail == NODE_LOCKED
+        assert finance.salaries.pk not in named_files
+        assert context["has_hidden_denied_entities"] is True
+        assert "salaries.csv" not in response.content.decode()
 
 
 @pytest.mark.django_db

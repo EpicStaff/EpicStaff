@@ -8,13 +8,17 @@ from agents.models.surface_models import (
     InlineSurfacePythonTool,
     InlineSurfaceStorageItem,
     StorageAccess,
+    Surface,
     SurfacePythonTool,
     SurfaceStorageItem,
     ToolMode,
 )
-from django.db.models import Model, QuerySet
+from django.db.models import Model, Q, QuerySet
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import _unowned_or_of_viewable_owner
 from tables.models import StorageFile
 from tables.models.graph_models import AgentNode, TaskNode
 from tables.services.machine_file_access.compiler import FileAccessRow, MachineFileAccessCompiler
@@ -133,6 +137,22 @@ def _show_only_viewable_files(rows: Iterable[dict], resolver) -> None:
     for row in rows:
         if row["storage_file"] not in viewable:
             row["storage_file"] = None
+
+
+def shown_surfaces_filter(resolver: EntityPermissionResolver) -> Q:
+    """The filter for the shared surfaces whose content the principal may see: of no agent, or of one they can view."""
+    return _unowned_or_of_viewable_owner(resolver, "agent", "owner_agent")
+
+
+def surfaces_shown_to(resolver: EntityPermissionResolver) -> QuerySet | None:
+    """The shared surfaces whose content the principal is shown; None when they are shown no surface content.
+
+    Without surfaces READ they are shown no surface, a node's own surface included; with
+    it, a node's own surface and the shared surfaces of `shown_surfaces_filter`. No query.
+    """
+    if not resolver.passes_resource_type_gate(ResourceType.SURFACES, Permission.READ):
+        return None
+    return Surface.objects.filter(shown_surfaces_filter(resolver))
 
 
 def _assert_fits(rows: list[FileAccessRow]) -> None:

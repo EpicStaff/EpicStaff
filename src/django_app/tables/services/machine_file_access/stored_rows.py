@@ -8,7 +8,7 @@ from collections.abc import Callable, Hashable, Iterable, Mapping
 from functools import partial
 
 from agents.models.surface_models import Surface
-from django.db.models import Model
+from django.db.models import Model, QuerySet
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.machine_file_access.rows import (
@@ -234,6 +234,36 @@ class StoredSurfaceRowsOfNodes:
             *(self.rows_of_surface(surface_id) for surface_id in self.surface_ids(node)),
             self.inline_rows(node),
         ]
+
+    def shown_row_sets(
+        self, nodes: Iterable[Model], shown_surfaces: QuerySet | None
+    ) -> dict[_NodeKey, list[list[FileAccessRow]]]:
+        """The rows of each surface of these read nodes that a person is shown, by node.
+
+        A node's own surface is shown whenever any surface content is; a listed one when it
+        is among `shown_surfaces` (`surfaces_shown_to`). One query for all the nodes; none
+        when they list no surface. No entry at all when no surface content is shown.
+        """
+        if shown_surfaces is None:
+            return {}
+        nodes = list(nodes)
+        listed_surface_ids = set().union(*(self.surface_ids(node) for node in nodes))
+        shown_surface_ids = (
+            set(shown_surfaces.filter(pk__in=listed_surface_ids).values_list("pk", flat=True))
+            if listed_surface_ids
+            else set()
+        )
+        return {
+            (type(node), node.pk): [
+                *(
+                    self.rows_of_surface(surface_id)
+                    for surface_id in self.surface_ids(node)
+                    if surface_id in shown_surface_ids
+                ),
+                self.inline_rows(node),
+            ]
+            for node in nodes
+        }
 
 
 def _surface_ids_by_node(model: type[Model], node_ids: set[int]) -> dict[int, set[int]]:
