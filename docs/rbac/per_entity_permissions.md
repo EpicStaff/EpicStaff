@@ -157,7 +157,7 @@ Built-in roles always behave as if the setting is on. Files and folders have no 
 
 An item you cannot View behaves as if it does not exist:
 
-- It is not in any list or search. The one exception is the dashboard: it is organization-wide, and whoever holds the Dashboard permission sees every flow there by name, with its run numbers.
+- It is not in any list or search. The one exception is the dashboard: it is organization-wide, and whoever holds the Dashboard permission sees every flow there by name, with its run numbers and the names of its active trigger nodes, and the organization's totals of agents, tools, knowledge sources, files, model configurations, users, roles and plugins.
 - Opening it gives "not found", the same as for an item that never existed.
 
 You still see the **name** of an item you cannot View when something you can see uses it. For example, you can open the flow Refund bot, which uses the agent Accountant that you cannot see:

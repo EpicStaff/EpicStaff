@@ -54,7 +54,7 @@ Accepted leaks:
 - A node's own link fields (`subgraph`, `agent_definition`, tool ids) still carry the id of a hidden target; only the extra detail shows `id: null`. The node is the caller's to see.
 - Audit pages (Flow Session Audit, User Actions Audit) and the Conversations inbox still show organization-wide data to whoever holds those permissions. Follow-up.
 - A View deny on a folder for a machine: a recursive listing of an allowed parent still shows the denied file names (an S3 policy limit).
-- The dashboard is organization-wide on purpose, and no filtering is built. A role that holds the Dashboard permission sees every flow by name, with its run numbers, and the organization's totals of knowledge sources, agents, tools and files, including items the role cannot view. For example, a role with View on one flow only, and the Dashboard permission, still sees every flow's name and run numbers on the dashboard. Give the Dashboard permission only to roles that may see all of that.
+- The dashboard is organization-wide on purpose, and no filtering is built. A role that holds the Dashboard permission sees every flow by name, with its run numbers and its sessions waiting for a person, the names of the flows' active trigger nodes, and the organization's totals of agents, tools, knowledge sources (with their indexing usage and cost), files (number and size), LLM, embedding and realtime configurations, users, roles and plugins, including items the role cannot view. For example, a role with View on one flow only, and the Dashboard permission, still sees every flow's name and run numbers on the dashboard. Give the Dashboard permission only to roles that may see all of that.
 
 ### Consequences
 
