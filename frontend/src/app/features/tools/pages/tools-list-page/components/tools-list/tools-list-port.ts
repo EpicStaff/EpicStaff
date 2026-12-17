@@ -19,7 +19,6 @@ export interface ToolsListPort<
         id: number;
         name: string;
         labels: number[];
-        is_favorite: boolean;
         updated_at?: string;
     },
 > {
@@ -45,8 +44,6 @@ export interface ToolsListPort<
     patchLabels(id: number, labelIds: number[]): Observable<T>;
     delete(id: number): Observable<void>;
     bulkDelete(ids: number[]): Observable<BulkDeleteToolsResponse>;
-    addFav(id: number): Observable<void>;
-    delFav(id: number): Observable<void>;
     importFile(file: File): Observable<unknown>;
     inspectFile(file: File): Observable<InspectResult>;
     getBulkUsage(ids: number[]): Observable<GetBulkToolUsageItem[]>;

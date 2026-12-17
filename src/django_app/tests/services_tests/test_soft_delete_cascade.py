@@ -87,7 +87,6 @@ from tables.models import Crew, CrewNode
 from tables.services import cascade_org_guard
 from tests.rbac_cross_org_fixtures import acme, beta  # noqa: F401  -- fixtures
 from tests.knowledge_content import stored_document_content
-from tools.models import PythonCodeToolFavorite
 
 
 @pytest.mark.django_db
@@ -762,13 +761,6 @@ class TestOwnedChildrenGoToTheBinWithTheirOwner:
 
         assert InlineSurfaceGraphGlobalSearchConfig.all_objects.get(pk=global_config.pk).soft_delete_batch == batch
         assert InlineSurfaceGraphDriftSearchConfig.all_objects.get(pk=drift_config.pk).soft_delete_batch == batch
-
-    def test_favorite_goes_to_the_bin_with_its_tool(self, python_code_tool, regular_user):
-        favorite = PythonCodeToolFavorite.objects.create(user=regular_user, tool=python_code_tool)
-
-        batch = python_code_tool.delete()
-
-        assert PythonCodeToolFavorite.all_objects.get(pk=favorite.pk).soft_delete_batch == batch
 
     def test_agent_inline_surface_search_configs_go_to_the_bin_with_their_flow(self, graph, default_org):
         agent_inline_surface = AgentInlineSurface.objects.create(

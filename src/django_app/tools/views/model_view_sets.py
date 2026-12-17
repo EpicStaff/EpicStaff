@@ -1,6 +1,6 @@
 from agents.services.tool_connection_impact_service import ToolConnectionImpactService
 from django.db import transaction
-from django.db.models import NOT_PROVIDED, Exists, OuterRef, Q, Value
+from django.db.models import NOT_PROVIDED, Q
 from django_filters.rest_framework import (
     DjangoFilterBackend,
 )
@@ -17,7 +17,6 @@ from rbac.access.gates import (
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import (
     authorship_prefetches,
-    resolve_author,
 )
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.mixins import (
@@ -70,15 +69,10 @@ from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.swagger_schemas.tools_schemas import (
     MCP_TOOL_BULK_DELETE_POST,
     MCP_TOOL_COPY_POST,
-    MCP_TOOL_FAVORITE_DELETE,
-    MCP_TOOL_FAVORITE_POST,
     MCP_TOOL_IMPORT_POST,
     PYTHON_CODE_TOOL_BULK_DELETE_POST,
     PYTHON_CODE_TOOL_COPY_POST,
-    PYTHON_CODE_TOOL_FAVORITE_DELETE,
-    PYTHON_CODE_TOOL_FAVORITE_POST,
     PYTHON_CODE_TOOL_IMPORT_POST,
-    TOOL_ORDERING_PARAMETER,
 )
 from tables.swagger_schemas.tools_usage_schemas import (
     MCP_TOOL_USAGE_DETAIL_GET,
@@ -102,13 +96,10 @@ from tables.views.secret_use import (
 from user_audit.context import mark_request_handled
 from user_audit.read_only import reads_only
 
-from tools.filters import McpToolFilter, PythonCodeToolFilter
 from tools.models import (
     McpTool,
-    McpToolFavorite,
     PythonCodeTool,
     PythonCodeToolConfig,
-    PythonCodeToolFavorite,
     ToolFilterPreset,
 )
 from tools.serializers import (
@@ -122,7 +113,6 @@ from tools.services.copy_services import McpToolCopyService, PythonCodeToolCopyS
 
 @extend_schema_view(
     copy=extend_schema(**PYTHON_CODE_TOOL_COPY_POST),
-    list=extend_schema(parameters=[TOOL_ORDERING_PARAMETER]),
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
 class PythonCodeToolViewSet(
@@ -153,7 +143,6 @@ class PythonCodeToolViewSet(
         "bulk_delete": Permission.DELETE,
         "usage": Permission.READ,
         "usage_detail": Permission.READ,
-        "favorite": Permission.READ,
         "export_jobs": Permission.EXPORT,
         "import_entity": Permission.CREATE,
         "inspect_import": Permission.CREATE,
@@ -174,7 +163,7 @@ class PythonCodeToolViewSet(
     serializer_class = PythonCodeToolSerializer
     secret_use_check = check_python_code_tool_write
     filter_backends = [DjangoFilterBackend]
-    filterset_class = PythonCodeToolFilter
+    filterset_fields = ["name", "python_code"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -205,26 +194,7 @@ class PythonCodeToolViewSet(
         super().perform_update(serializer)
 
     def get_queryset(self):
-        # Only a user has favorites; any other caller (a plugin service account,
-        # the system API key) sees none rather than a filter on a non-user.
-        author = resolve_author(self.request.user)
-        is_favorite = (
-            Exists(PythonCodeToolFavorite.objects.filter(user=author, tool=OuterRef("pk")))
-            if author is not None
-            else Value(False)
-        )
-        queryset = super().get_queryset().annotate(is_favorite=is_favorite)
-        ordering = ["-id"]
-        if self.request.query_params.get("ordering") == "favorite":
-            ordering = ["-is_favorite", "-id"]
-        return queryset.order_by(*ordering)
-
-    def get_permissions(self):
-        permissions = super().get_permissions()
-        # A favorite belongs to a person.
-        if self.action == "favorite":
-            return [*permissions, DenyPluginCredential()]
-        return permissions
+        return super().get_queryset().order_by("-id")
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -246,17 +216,6 @@ class PythonCodeToolViewSet(
             )
             if not effective_permissions.can(ResourceType.VENVS, Permission.CREATE):
                 raise BuiltInToolCopyRequiresVenvCreateError()
-
-    @extend_schema(methods=["POST"], **PYTHON_CODE_TOOL_FAVORITE_POST)
-    @extend_schema(methods=["DELETE"], **PYTHON_CODE_TOOL_FAVORITE_DELETE)
-    @action(detail=True, methods=["post", "delete"], url_path="favorite")
-    def favorite(self, request, pk=None):
-        tool = self.get_object()
-        if request.method == "POST":
-            PythonCodeToolFavorite.objects.get_or_create(user=request.user, tool=tool)
-        else:
-            PythonCodeToolFavorite.objects.filter(user=request.user, tool=tool).delete()
-        return Response(status=status.HTTP_200_OK)
 
     @extend_schema(**PYTHON_CODE_TOOL_BULK_DELETE_POST)
     @action(detail=False, methods=["post"], url_path="bulk-delete")
@@ -326,7 +285,6 @@ class PythonCodeToolConfigViewSet(
 
 @extend_schema_view(
     copy=extend_schema(**MCP_TOOL_COPY_POST),
-    list=extend_schema(parameters=[TOOL_ORDERING_PARAMETER]),
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
 class McpToolViewSet(
@@ -349,7 +307,6 @@ class McpToolViewSet(
         "bulk_delete": Permission.DELETE,
         "usage": Permission.READ,
         "usage_detail": Permission.READ,
-        "favorite": Permission.READ,
         "export_jobs": Permission.EXPORT,
         "import_entity": Permission.CREATE,
         "inspect_import": Permission.CREATE,
@@ -366,44 +323,14 @@ class McpToolViewSet(
     )
     serializer_class = McpToolSerializer
     filter_backends = [DjangoFilterBackend]
-    filterset_class = McpToolFilter
+    filterset_fields = ["name", "tool_name"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.import_export_service = ViewSetImportExportService(EntityType.MCP_TOOL)
 
     def get_queryset(self):
-        # Only a user has favorites; any other caller (a plugin service account,
-        # the system API key) sees none rather than a filter on a non-user.
-        author = resolve_author(self.request.user)
-        is_favorite = (
-            Exists(McpToolFavorite.objects.filter(user=author, tool=OuterRef("pk")))
-            if author is not None
-            else Value(False)
-        )
-        queryset = super().get_queryset().annotate(is_favorite=is_favorite)
-        ordering = ["-id"]
-        if self.request.query_params.get("ordering") == "favorite":
-            ordering = ["-is_favorite", "-id"]
-        return queryset.order_by(*ordering)
-
-    def get_permissions(self):
-        permissions = super().get_permissions()
-        # A favorite belongs to a person.
-        if self.action == "favorite":
-            return [*permissions, DenyPluginCredential()]
-        return permissions
-
-    @extend_schema(methods=["POST"], **MCP_TOOL_FAVORITE_POST)
-    @extend_schema(methods=["DELETE"], **MCP_TOOL_FAVORITE_DELETE)
-    @action(detail=True, methods=["post", "delete"], url_path="favorite")
-    def favorite(self, request, pk=None):
-        tool = self.get_object()
-        if request.method == "POST":
-            McpToolFavorite.objects.get_or_create(user=request.user, tool=tool)
-        else:
-            McpToolFavorite.objects.filter(user=request.user, tool=tool).delete()
-        return Response(status=status.HTTP_200_OK)
+        return super().get_queryset().order_by("-id")
 
     def update(self, request, *args, **kwargs):
         # PUT is a full-replace: any concrete field missing from the body is

@@ -481,7 +481,6 @@ export class ExplorerToolsStore {
             idOf: (tool) => indexOf.get(tool) ?? -1,
             nameOf: (tool) => tool.name,
             labelIdsOf: (tool) => tool.labelIds,
-            favoriteOf: () => false,
             searchableTextOf: (tool) => [tool.name],
             updatedAtOf: (tool) => (tool.pythonTool ?? tool.mcpTool)?.updated_at,
             builtInOf: (tool) => tool.builtIn,

@@ -57,7 +57,6 @@ from tables.services.trigger_spec import TriggerSpec
 from tables.signals import rows_bulk_created
 from tables.throttles import TransferJobCreateThrottle
 from tables.views.storage_bin_purge_access import StorageBinPurgeAccess
-from tools.models import McpTool
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import error_codes
@@ -314,8 +313,6 @@ def test_deny_personal_and_system_api_keys_passes_a_plugin_credential(
     [
         ("get", "/api/audit-filter-presets/"),
         ("post", "/api/audit-filter-presets/"),
-        ("post", "/api/python-code-tool/1/favorite/"),
-        ("delete", "/api/mcp-tools/1/favorite/"),
         ("post", "/api/ai-models/favorite/?provider=openai&model=gpt-4o"),
         ("delete", "/api/ai-models/favorite/?provider=openai&model=gpt-4o"),
         ("get", "/api/flow-assistants/1/"),
@@ -455,21 +452,6 @@ def test_user_api_key_is_still_refused_on_secrets(member_only, acme, issue_api_k
 
 
 # ---- Tables code a pinned principal reaches ----
-
-
-def test_tool_lists_show_no_favorites_to_a_pinned_principal(plugin_client, principal, acme):
-    McpTool.objects.create(
-        org=acme, name="fake-mcp", transport="https://example.com/mcp", tool_name="t"
-    )
-    client = plugin_client(principal)
-
-    mcp_tools = client.get("/api/mcp-tools/?ordering=favorite")
-    python_tools = client.get("/api/python-code-tool/?ordering=favorite")
-
-    assert mcp_tools.status_code == 200, mcp_tools.content
-    assert [tool["is_favorite"] for tool in mcp_tools.json()["results"]] == [False]
-    assert python_tools.status_code == 200, python_tools.content
-    assert all(tool["is_favorite"] is False for tool in python_tools.json()["results"])
 
 
 def test_the_model_catalog_shows_no_favorites_to_a_pinned_principal(

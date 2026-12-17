@@ -6,8 +6,6 @@ export type ToolSortOrder = 'default' | 'last_modified' | 'name_asc' | 'name_des
 export type UsageBucket = 'agent_surface' | 'shared_surface' | 'inline_surface';
 
 export interface ToolsFilterState {
-    showFavoriteOnly: boolean;
-    showNotFavoriteOnly: boolean;
     sourceBuiltIn: boolean;
     sourceCustom: boolean;
     usageBuckets: readonly UsageBucket[];
@@ -19,8 +17,6 @@ export interface ToolsFilterState {
 }
 
 export const EMPTY_TOOLS_FILTER: ToolsFilterState = {
-    showFavoriteOnly: false,
-    showNotFavoriteOnly: false,
     sourceBuiltIn: false,
     sourceCustom: false,
     usageBuckets: [],

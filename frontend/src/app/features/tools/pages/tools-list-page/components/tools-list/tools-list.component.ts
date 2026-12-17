@@ -31,7 +31,7 @@ import {
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { LABELS_STORE } from '@shared/services';
 import { extractServerMessage, isFocusLost, movedToRecycleBinMessage, takeQueryParams } from '@shared/utils';
-import { map, tap } from 'rxjs/operators';
+import { tap } from 'rxjs/operators';
 
 import { TransferExportService } from '../../../../../../core/services/transfer-export.service';
 import { ToastService } from '../../../../../../services/notifications';
@@ -59,7 +59,6 @@ interface Tool extends AuthorshipDetailsSource {
     id: number;
     name: string;
     labels: number[];
-    is_favorite: boolean;
     updated_at?: string;
 }
 
@@ -138,7 +137,6 @@ export class ToolsListComponent implements OnInit {
                 name: t.name,
                 description: this.port.descriptionOf(t),
                 labelIds: t.labels ?? [],
-                favorite: t.is_favorite,
                 builtIn: this.port.isBuiltIn(t),
                 copyBlockedReason: this.port.copyBlockedReason?.(t),
                 ...toUsageVmFields(usage, t.id, showUsage),
@@ -230,16 +228,6 @@ export class ToolsListComponent implements OnInit {
         this.viewState.setSelected(payload.tool.id, payload.selected);
     }
 
-    public onCardFavoriteChange(payload: { tool: ToolCardVM; favorite: boolean }): void {
-        const req$ = payload.favorite ? this.port.addFav(payload.tool.id) : this.port.delFav(payload.tool.id);
-        req$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-            next: () => this.setFavoriteInState([payload.tool.id], payload.favorite),
-            error: (err: HttpErrorResponse) => {
-                this.handleStaleResource(err, `Failed to update favorite for "${payload.tool.name}".`);
-            },
-        });
-    }
-
     public onCardLabelsChange(payload: { tool: ToolCardVM; labelIds: number[] }): void {
         this.port
             .patchLabels(payload.tool.id, payload.labelIds)
@@ -323,9 +311,6 @@ export class ToolsListComponent implements OnInit {
                         onError: () => this.loadTools(),
                     }
                 );
-                return;
-            case 'favorite':
-                this.handleBulkFavorite();
                 return;
             case 'duplicate':
                 this.handleBulkDuplicate();
@@ -419,20 +404,6 @@ export class ToolsListComponent implements OnInit {
                     includedLabelIds: result.includedLabelIds,
                 });
             });
-        });
-    }
-
-    private handleBulkFavorite(): void {
-        const ids = Array.from(this.viewState.selectedIds());
-        const requests = ids.map((id) => this.port.addFav(id).pipe(map(() => id)));
-        runSettledBulk(requests, {
-            destroyRef: this.destroyRef,
-            toast: this.toastService,
-            viewState: this.viewState,
-            applySuccess: (succeededIds) => this.setFavoriteInState(succeededIds, true),
-            successMessage: (n) => `Marked ${n} ${this.port.entityLabel}(s) as favorite.`,
-            failureMessage: (n) => `Failed to update ${n} ${this.port.entityLabel}(s).`,
-            onError: () => this.loadTools(),
         });
     }
 
@@ -640,11 +611,6 @@ export class ToolsListComponent implements OnInit {
     private replaceManyInState(updated: Tool[]): void {
         const byId = new Map(updated.map((t) => [t.id, t]));
         this.allTools.update((list) => list.map((t) => byId.get(t.id) ?? t));
-    }
-
-    private setFavoriteInState(ids: number[], value: boolean): void {
-        const idSet = new Set(ids);
-        this.allTools.update((list) => list.map((t) => (idSet.has(t.id) ? { ...t, is_favorite: value } : t)));
     }
 
     private addNewTool(tool: Tool): void {

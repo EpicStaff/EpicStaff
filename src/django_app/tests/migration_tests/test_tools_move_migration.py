@@ -22,6 +22,11 @@ BEFORE = [
     ("rbac", "0020_organizationconfig_retention_timezone"),
     ("plugins", "0026_merge_market_and_sandbox_bindings"),
 ]
+AFTER = [
+    ("tables", "0327_move_tools_to_tools_app"),
+    ("agents", "0028_tool_foreign_keys_to_tools"),
+    ("tools", "0002_move_content_types_from_tables"),
+]
 MOVED_MODEL_NAMES = [
     "mcptool",
     "mcptoolfavorite",
@@ -37,6 +42,11 @@ def _migrate_before():
     executor = MigrationExecutor(connection)
     executor.migrate([*BEFORE, ("tools", None)])
     return MigrationExecutor(connection).loader.project_state(BEFORE).apps
+
+
+def _migrate_after():
+    MigrationExecutor(connection).migrate(AFTER)
+    return MigrationExecutor(connection).loader.project_state(AFTER).apps
 
 
 def _migrate_to_leaves():
@@ -124,9 +134,8 @@ def test_tools_keep_their_rows_links_and_content_types_across_the_move():
         # row under the new label, which must not displace the row the records point at.
         old_apps.get_model("contenttypes", "ContentType").objects.create(app_label="tools", model="pythoncodetool")
 
-        _migrate_to_leaves()
+        new_apps = _migrate_after()
         ContentType.objects.clear_cache()
-        new_apps = MigrationExecutor(connection).loader.project_state().apps
         assert _stored_ids(new_apps, "tools") == seeded
         assert _content_type_app_labels(new_apps) == {"tools"}
 

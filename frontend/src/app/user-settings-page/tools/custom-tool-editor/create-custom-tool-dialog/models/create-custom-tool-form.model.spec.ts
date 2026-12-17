@@ -23,7 +23,6 @@ const LOADED_TOOL: GetPythonCodeToolRequest = {
     args_schema: { title: 'ArgsSchema', type: 'object', properties: {} },
     built_in: false,
     variables: [{ name: 'limit', type: 'integer' }],
-    is_favorite: true,
     labels: [3],
     created_at: '2026-09-15T08:00:00Z',
     updated_at: '2026-10-01T09:30:00Z',
@@ -35,7 +34,6 @@ const LOADED_TOOL: GetPythonCodeToolRequest = {
 const READ_ONLY_KEYS = [
     'id',
     'built_in',
-    'is_favorite',
     'labels',
     'args_schema',
     'created_by',

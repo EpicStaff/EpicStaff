@@ -55,19 +55,6 @@
             <!-- QUICK FILTERS heading -->
             <div class="filter-sidebar__heading">QUICK FILTERS</div>
 
-            <app-tools-filter-group
-                label="Status"
-                [(expanded)]="statusExpanded"
-                [summary]="statusSummary()"
-                (cleared)="clearStatus()"
-            >
-                <app-tools-checkbox-enum
-                    [options]="statusOptions"
-                    [value]="statusValue()"
-                    (valueChange)="onStatusChange($event)"
-                />
-            </app-tools-filter-group>
-
             @if (showSource()) {
                 <app-tools-filter-group
                     label="Source"

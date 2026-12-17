@@ -26,8 +26,6 @@ STORAGE_FILES = "storage_files"
 
 TABLES_RESOURCE_NAMES: dict[str, str] = {
     # user cascade
-    "tools.PythonCodeToolFavorite": "tool_favorites",
-    "tools.McpToolFavorite": "tool_favorites",
     "ai_models.LLMModelFavorite": "llm_model_favorites",
     "tables.FlowAssistantConversation": "assistant_conversations",
     "tables.FlowAssistantMessage": "assistant_conversations",

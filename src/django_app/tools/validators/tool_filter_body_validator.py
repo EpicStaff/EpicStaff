@@ -1,8 +1,6 @@
 from tables.validators.filter_body_shape import validate_filter_body_shape
 
 _ALLOWED_KEY_TYPES: dict[str, type | tuple[type, ...]] = {
-    "showFavoriteOnly": bool,
-    "showNotFavoriteOnly": bool,
     "sourceBuiltIn": bool,
     "sourceCustom": bool,
     "usageBuckets": list,

@@ -302,8 +302,6 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("tables.TaskPythonCodeTools", "tool"): "A legacy crew-task link.",
         ("tables.AgentMcpTools", "mcptool"): "A legacy crew-agent link.",
         ("tables.TaskMcpTools", "tool"): "A legacy crew-task link.",
-        ("tools.PythonCodeToolFavorite", "tool"): "A person's favourites.",
-        ("tools.McpToolFavorite", "tool"): "A person's favourites.",
         ("ai_models.LLMModelFavorite", "llm_model"): "A person's favourites.",
     }
 )

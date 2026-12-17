@@ -11,7 +11,6 @@ const adapter: ToolFilterAdapter<FakeTool> = {
     idOf: (tool) => tool.id,
     nameOf: (tool) => tool.fields['name']?.[0] ?? '',
     labelIdsOf: () => [],
-    favoriteOf: () => false,
     searchableTextOf: (tool) => Object.values(tool.fields).flat(),
     updatedAtOf: () => null,
     fieldTextsOf: (tool) => tool.fields,

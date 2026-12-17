@@ -96,7 +96,6 @@
                 flex-shrink: 0;
                 color: var(--text-secondary-60);
 
-                .star-btn,
                 .menu-btn {
                     display: flex;
                     align-items: center;
@@ -205,8 +204,4 @@
             font-size: 0.625rem;
         }
     }
-}
-
-.star-btn.active:hover {
-    color: var(--accent-color-hover);
 }

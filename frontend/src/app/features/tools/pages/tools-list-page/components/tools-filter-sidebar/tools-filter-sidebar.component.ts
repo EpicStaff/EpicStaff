@@ -39,11 +39,6 @@ interface ToolEntry {
     name: string;
 }
 
-const STATUS_OPTIONS: ToolsEnumOption[] = [
-    { value: 'favorite', label: 'Favorite', icon: 'star-filled' },
-    { value: 'not_favorite', label: 'Not Favorite', icon: 'star' },
-];
-
 const SOURCE_OPTIONS: ToolsEnumOption[] = [
     { value: 'built_in', label: 'Built In' },
     { value: 'custom', label: 'Custom' },
@@ -64,8 +59,6 @@ const CUSTOM_KEY_OPTIONS: { value: string; label: string }[] = [
 
 /** Keys from ToolsFilterState that the sidebar controls (excludes sortOrder). */
 type SidebarFilterKeys =
-    | 'showFavoriteOnly'
-    | 'showNotFavoriteOnly'
     | 'sourceBuiltIn'
     | 'sourceCustom'
     | 'usageBuckets'
@@ -78,8 +71,6 @@ type SidebarFilterState = Pick<ToolsFilterState, SidebarFilterKeys>;
 
 function snapshotSidebarFilter(filter: ToolsFilterState): SidebarFilterState {
     return {
-        showFavoriteOnly: filter.showFavoriteOnly,
-        showNotFavoriteOnly: filter.showNotFavoriteOnly,
         sourceBuiltIn: filter.sourceBuiltIn,
         sourceCustom: filter.sourceCustom,
         usageBuckets: [...filter.usageBuckets],
@@ -123,7 +114,6 @@ export class ToolsFilterSidebarComponent implements OnInit {
 
     private readonly closeButton = viewChild.required<ElementRef<HTMLButtonElement>>('closeButton');
 
-    protected readonly statusExpanded = signal(false);
     protected readonly sourceExpanded = signal(false);
     protected readonly usageExpanded = signal(false);
     protected readonly toolsExpanded = signal(false);
@@ -142,24 +132,10 @@ export class ToolsFilterSidebarComponent implements OnInit {
 
     protected readonly labels = computed(() => this.labelsStorage.labels());
 
-    protected readonly statusOptions = STATUS_OPTIONS;
     protected readonly sourceOptions = SOURCE_OPTIONS;
     protected readonly usageOptions = USAGE_OPTIONS;
     protected readonly customKeyOptions = CUSTOM_KEY_OPTIONS;
     protected readonly customOperators: AuditFilterOp[] = [...DEEP_TEXT_OPERATORS, 'is_empty', 'is_not_empty'];
-
-    protected readonly statusValue = computed(() => {
-        const result: string[] = [];
-        if (this.pending().showFavoriteOnly) result.push('favorite');
-        if (this.pending().showNotFavoriteOnly) result.push('not_favorite');
-        return result;
-    });
-
-    protected readonly statusSummary = computed(() => {
-        if (this.pending().showFavoriteOnly) return 'Favorite';
-        if (this.pending().showNotFavoriteOnly) return 'Not Favorite';
-        return '';
-    });
 
     protected readonly sourceValue = computed(() => {
         const result: string[] = [];
@@ -248,33 +224,6 @@ export class ToolsFilterSidebarComponent implements OnInit {
         this.viewState.patchFilter(this.pending());
         this.isCreatingPreset.set(true);
         this.activeTab.set('presets');
-    }
-
-    protected onStatusChange(values: string[]): void {
-        const wasFavorite = this.pending().showFavoriteOnly;
-        const isFavorite = values.includes('favorite');
-        const isNotFavorite = values.includes('not_favorite');
-
-        if (isFavorite && !wasFavorite) {
-            this.patchPending({
-                showFavoriteOnly: true,
-                showNotFavoriteOnly: false,
-            });
-        } else if (isNotFavorite && !this.pending().showNotFavoriteOnly) {
-            this.patchPending({
-                showFavoriteOnly: false,
-                showNotFavoriteOnly: true,
-            });
-        } else {
-            this.patchPending({
-                showFavoriteOnly: isFavorite,
-                showNotFavoriteOnly: isNotFavorite,
-            });
-        }
-    }
-
-    protected clearStatus(): void {
-        this.patchPending({ showFavoriteOnly: false, showNotFavoriteOnly: false });
     }
 
     protected onSourceChange(values: string[]): void {

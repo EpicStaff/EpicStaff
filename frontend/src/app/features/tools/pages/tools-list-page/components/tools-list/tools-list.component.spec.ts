@@ -30,7 +30,6 @@ const MCP_TOOL: GetMcpToolRequest = {
     transport: 'https://mcp.example/sse',
     tool_name: 'weather',
     org: 1,
-    is_favorite: false,
     created_at: '2026-03-12T13:28:23Z',
     updated_at: '2026-03-13T09:00:00Z',
     created_by: { id: 1, display_name: 'Ivan Bohun', avatar_url: null },
@@ -44,7 +43,6 @@ const MCP_CARD: ToolCardVM = {
     name: MCP_TOOL.name,
     description: '',
     labelIds: [],
-    favorite: false,
     builtIn: false,
 };
 
@@ -58,7 +56,6 @@ function fakePort(overrides: Record<string, unknown>): Record<string, unknown> {
             idOf: (tool: GetMcpToolRequest) => tool.id,
             nameOf: (tool: GetMcpToolRequest) => tool.name,
             labelIdsOf: (tool: GetMcpToolRequest) => tool.labels,
-            favoriteOf: (tool: GetMcpToolRequest) => tool.is_favorite,
             searchableTextOf: (tool: GetMcpToolRequest) => [tool.name],
             updatedAtOf: (tool: GetMcpToolRequest) => tool.updated_at,
         },

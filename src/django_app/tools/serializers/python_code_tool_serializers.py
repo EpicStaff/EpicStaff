@@ -39,7 +39,6 @@ class PythonCodeToolSerializer(
 ):
     python_code = PythonCodeSerializer()
     built_in = serializers.ReadOnlyField()
-    is_favorite = serializers.BooleanField(read_only=True, default=False)
     # Per-org unique name → clean 400 instead of a DB IntegrityError (500).
     name = serializers.CharField(
         validators=[
@@ -65,7 +64,6 @@ class PythonCodeToolSerializer(
             "description",
             "variables",
             "python_code",
-            "is_favorite",
             "built_in",
             "labels",
             "created_by",

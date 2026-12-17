@@ -18,7 +18,6 @@ function readShowUsageAndUnusedFromStorage(): boolean {
 export type ToolsBulkActionKind =
     | 'select-all'
     | 'delete-unused'
-    | 'favorite'
     | 'duplicate'
     | 'delete-selected'
     | 'manage-labels'

@@ -30,13 +30,6 @@ function describeConditionValue(condition: { op: string; value: string }): strin
 export function describeToolFilter(state: ToolsFilterState): FilterChip[] {
     const chips: FilterChip[] = [];
 
-    if (state.showFavoriteOnly) {
-        chips.push({ label: 'Favorites', value: 'Only' });
-    }
-    if (state.showNotFavoriteOnly) {
-        chips.push({ label: 'Not Favorites', value: 'Only' });
-    }
-
     if (state.sourceBuiltIn && state.sourceCustom) {
         chips.push({ label: 'Source', value: 'All' });
     } else if (state.sourceBuiltIn) {

@@ -22,7 +22,6 @@ export interface ToolFilterAdapter<T> {
     idOf: (t: T) => number;
     nameOf: (t: T) => string;
     labelIdsOf: (t: T) => number[];
-    favoriteOf: (t: T) => boolean;
     /** Fields checked by the free-text search box (already trimmed strings). */
     searchableTextOf: (t: T) => string[];
     updatedAtOf: (t: T) => string | null | undefined;
@@ -54,7 +53,7 @@ const BUCKET_COUNT_KEY: Record<
 };
 
 /**
- * Combined predicate: sidebar label filter, favorite, source (built-in vs
+ * Combined predicate: sidebar label filter, source (built-in vs
  * custom), usage buckets, unused-only, include/exclude sets, custom filter
  * condition, and free-text search.
  */
@@ -66,10 +65,6 @@ export function matchesToolFilter<T>(tool: T, ctx: ToolFilterContext, adapter: T
     // Sidebar single-label filter.
     if (sidebarLabelFilter === 'unlabeled' && labels.length > 0) return false;
     if (typeof sidebarLabelFilter === 'number' && !labels.includes(sidebarLabelFilter)) return false;
-
-    // Favorite-only / Not-favorite-only.
-    if (filter.showFavoriteOnly && !adapter.favoriteOf(tool)) return false;
-    if (filter.showNotFavoriteOnly && adapter.favoriteOf(tool)) return false;
 
     if (applySourceFilter && adapter.builtInOf && filter.sourceBuiltIn !== filter.sourceCustom) {
         const isBuiltIn = adapter.builtInOf(tool);

@@ -24,7 +24,6 @@ export interface GetPythonCodeToolRequest extends AuthorshipFields {
     args_schema: ArgsSchema;
     built_in: boolean;
     variables?: unknown[];
-    is_favorite: boolean;
     labels: number[];
     created_at: string;
     updated_at: string;

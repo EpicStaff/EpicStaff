@@ -68,20 +68,6 @@
 
             <div class="card-top-right">
                 <button
-                    type="button"
-                    class="star-btn"
-                    aria-label="Favorite"
-                    [attr.aria-pressed]="!!tool().favorite"
-                    [matTooltip]="tool().favorite ? 'Remove from favorites' : 'Add to favorites'"
-                    [class.active]="tool().favorite"
-                    (click)="$event.stopPropagation(); onStarClick($event)"
-                >
-                    <app-svg-icon
-                        [icon]="tool().favorite ? 'star-filled' : 'star'"
-                        size="1.125rem"
-                    />
-                </button>
-                <button
                     #menuTrigger="cdkOverlayOrigin"
                     cdkOverlayOrigin
                     type="button"

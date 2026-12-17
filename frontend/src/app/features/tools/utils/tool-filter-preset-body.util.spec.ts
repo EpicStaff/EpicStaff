@@ -4,8 +4,6 @@ import { buildPresetBody, restorePresetState } from './tool-filter-preset-body.u
 describe('tool filter preset body', () => {
     it('restores every filter setting saved in a preset', () => {
         const state: ToolsFilterState = {
-            showFavoriteOnly: true,
-            showNotFavoriteOnly: true,
             sourceBuiltIn: true,
             sourceCustom: true,
             usageBuckets: ['shared_surface'],
@@ -30,13 +28,20 @@ describe('tool filter preset body', () => {
             restorePresetState({
                 unusedOnly: true,
                 includedToolIds: [4],
-                showFavoriteOnly: 'yes',
+                sourceBuiltIn: 'yes',
                 sortOrder: 5,
                 usageBuckets: 'agent_surface',
                 includedLabelIds: '1,2',
                 unknownKey: 'garbage',
             })
         ).toEqual({ ...EMPTY_TOOLS_FILTER, unusedOnly: true, includedToolIds: [4] });
+    });
+
+    it('drops the favorite settings of a preset saved while tools still had favorites', () => {
+        expect(restorePresetState({ showFavoriteOnly: true, showNotFavoriteOnly: true, sourceCustom: true })).toEqual({
+            ...EMPTY_TOOLS_FILTER,
+            sourceCustom: true,
+        });
     });
 
     it('restores null custom conditions as the default conditions, keeping the other fields', () => {

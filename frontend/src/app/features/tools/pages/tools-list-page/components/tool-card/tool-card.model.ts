@@ -16,7 +16,6 @@ export interface ToolCardVM {
     name: string;
     description: string;
     labelIds: number[];
-    favorite: boolean;
     builtIn: boolean;
     /** Why the tool cannot be duplicated by this user; absent when it can. */
     copyBlockedReason?: string;

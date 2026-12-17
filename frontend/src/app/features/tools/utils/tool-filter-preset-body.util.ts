@@ -6,8 +6,6 @@ import { EMPTY_TOOLS_FILTER, ToolsFilterState } from '../models/tool-filter.mode
  */
 export interface ToolPresetBody {
     [key: string]: unknown;
-    showFavoriteOnly: boolean;
-    showNotFavoriteOnly: boolean;
     sourceBuiltIn: boolean;
     sourceCustom: boolean;
     usageBuckets: readonly string[];
@@ -21,8 +19,6 @@ export interface ToolPresetBody {
 /** Snapshot the current filter state for persisting as a preset body. */
 export function buildPresetBody(state: ToolsFilterState): ToolPresetBody {
     return {
-        showFavoriteOnly: state.showFavoriteOnly,
-        showNotFavoriteOnly: state.showNotFavoriteOnly,
         sourceBuiltIn: state.sourceBuiltIn,
         sourceCustom: state.sourceCustom,
         usageBuckets: [...state.usageBuckets],
@@ -37,17 +33,6 @@ export function buildPresetBody(state: ToolsFilterState): ToolPresetBody {
 /** Merge a (possibly incomplete) saved body over defaults for forward compatibility. */
 export function restorePresetState(body: Record<string, unknown>): ToolsFilterState {
     const mapped: Partial<ToolsFilterState> = {};
-
-    // Backend key names → frontend key names
-    if ('showFavoriteOnly' in body && typeof body['showFavoriteOnly'] === 'boolean')
-        mapped.showFavoriteOnly = body['showFavoriteOnly'];
-    if ('showNotFavoriteOnly' in body && typeof body['showNotFavoriteOnly'] === 'boolean')
-        mapped.showNotFavoriteOnly = body['showNotFavoriteOnly'];
-    // Forward compat with old presets that used the frontend key names
-    if ('showFavoriteOnly' in body && typeof body['showFavoriteOnly'] === 'boolean')
-        mapped.showFavoriteOnly = body['showFavoriteOnly'];
-    if ('showNotFavoriteOnly' in body && typeof body['showNotFavoriteOnly'] === 'boolean')
-        mapped.showNotFavoriteOnly = body['showNotFavoriteOnly'];
 
     if ('sourceBuiltIn' in body && typeof body['sourceBuiltIn'] === 'boolean')
         mapped.sourceBuiltIn = body['sourceBuiltIn'];

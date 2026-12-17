@@ -4,7 +4,6 @@ import { AppSvgIconComponent, CheckboxComponent } from '@shared/components';
 export interface ToolsEnumOption {
     value: string;
     label: string;
-    icon?: string;
 }
 
 @Component({
