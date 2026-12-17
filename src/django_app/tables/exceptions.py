@@ -84,7 +84,8 @@ class TriggerNodesRequireUsePermissionError(EntityPermissionDeniedError):
 
     Trigger nodes (webhook, Telegram, schedule) start flow runs by themselves, so
     writing one is gated on the same action as running the flow. The `context` is every
-    item refusal's: the flows the caller can view are named, the others counted.
+    item refusal's: the flows the caller can view are named; of the others it only
+    says that they exist.
     """
 
     default_detail = (
@@ -93,8 +94,8 @@ class TriggerNodesRequireUsePermissionError(EntityPermissionDeniedError):
     )
     default_code = "trigger_nodes_require_use_permission"
 
-    def _wording(self, denied, hidden_denied_count: int, more_denied_count: int) -> str:
-        items = super()._wording(denied, hidden_denied_count, more_denied_count)
+    def _wording(self, denied, has_hidden_denied_entities: bool, more_denied_count: int) -> str:
+        items = super()._wording(denied, has_hidden_denied_entities, more_denied_count)
         return f"{self.default_detail} {items}"
 
 
@@ -1466,22 +1467,31 @@ class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
     """A tool update would leave some of its surface connections unable to run.
 
     409: the update is valid, but it makes a setting required that those connections
-    don't set. The error's `context` lists them under `broken_connections`, and counts
-    under `hidden_count` those in places the caller cannot view; sending the update again
-    with `?confirm_broken_connections=true` saves it anyway.
+    don't set. The error's `context` lists them under `broken_connections`, and says in
+    `has_hidden_broken_connections` whether some are in places the caller cannot view,
+    never how many; sending the update again with `?confirm_broken_connections=true`
+    saves it anyway.
     """
 
     status_code = 409
     default_code = "tool_update_breaks_connections"
-    default_detail = (
+    _what_breaks = (
         "This change makes a setting required that some agents' connections of this tool "
-        "don't set, so they would fail to run. Set it in those connections, or confirm "
-        "to save anyway."
+        "don't set, so they would fail to run."
     )
+    _what_to_do = "Set it in those connections, or confirm to save anyway."
+    default_detail = f"{_what_breaks} {_what_to_do}"
 
-    def __init__(self, broken_connections: list[dict], hidden_count: int):
-        super().__init__()
+    def __init__(self, broken_connections: list[dict], has_hidden_broken_connections: bool):
+        super().__init__(
+            detail=(
+                f"{self._what_breaks} Some of these connections are in places you don't "
+                f"have access to. {self._what_to_do}"
+                if has_hidden_broken_connections
+                else None
+            )
+        )
         self.context = {
             "broken_connections": broken_connections,
-            "hidden_count": hidden_count,
+            "has_hidden_broken_connections": has_hidden_broken_connections,
         }

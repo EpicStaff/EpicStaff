@@ -103,8 +103,8 @@ export interface DeniedEntity {
  *  `detail`. */
 export interface DeniedEntitiesErrorContext {
     denied_entities: DeniedEntity[];
-    /** Refused items the caller cannot see: counted, never named. */
-    hidden_denied_count: number;
+    /** Whether refused items the caller cannot see are among them: never named, never counted. */
+    has_hidden_denied_entities: boolean;
     /** Refused items the caller can see but `denied_entities` does not name (it names at most 20). */
     more_denied_count: number;
 }

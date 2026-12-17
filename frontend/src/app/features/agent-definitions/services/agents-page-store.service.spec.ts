@@ -919,7 +919,7 @@ describe('AgentsPageStore surface copies and file access refusals', () => {
 
     afterEach(() => backend.verify());
 
-    it('copies only the rows of files the user can see, and says once how many were left out', () => {
+    it('copies only the rows of files the user can see, and says once, without a number, that some were left out', () => {
         loadPage(store, backend, [], [RESEARCH]);
 
         store.duplicateSurface(RESEARCH.id);
@@ -927,7 +927,11 @@ describe('AgentsPageStore surface copies and file access refusals', () => {
         request.flush({ ...RESEARCH, ...request.request.body, id: 21 });
 
         expect(request.request.body.storage_items).toEqual([VISIBLE_ROW]);
-        expect(toast.warning).toHaveBeenCalledExactlyOnceWith("1 file you can't see was not copied");
+        expect(toast.warning).toHaveBeenCalledOnce();
+        const [warning] = vi.mocked(toast.warning).mock.calls[0];
+        expect(warning).toContain("you don't have access to");
+        expect(warning).not.toContain("can't see");
+        expect(warning).not.toMatch(/\d/);
     });
 
     it.each([

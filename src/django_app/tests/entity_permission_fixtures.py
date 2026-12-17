@@ -69,6 +69,7 @@ __all__ = [
     "ITEM_FACTORIES",
     "NODE_ROUTES",
     "admin_client",
+    "assert_tells_of_hidden_items_without_a_number",
     "assert_use_denied",
     "client_of",
     "give_rule",
@@ -282,6 +283,17 @@ def rows_of(response):
 def without_digits(response):
     """Status and body with every digit blanked, for answers that repeat the id they were asked about."""
     return response.status_code, re.sub(r"\d", "", response.content.decode())
+
+
+def assert_tells_of_hidden_items_without_a_number(line, told_before_hidden):
+    """The line starts with `told_before_hidden` (the part about items the reader can view,
+    counted), then tells of the hidden items as ones "you don't have access to", never with
+    a number."""
+    assert line.startswith(told_before_hidden), line
+    about_hidden = line[len(told_before_hidden) :]
+    assert "you don't have access to" in about_hidden, line
+    assert "can't see" not in line, line
+    assert not re.search(r"\d", about_hidden), line
 
 
 def denied(item, action):

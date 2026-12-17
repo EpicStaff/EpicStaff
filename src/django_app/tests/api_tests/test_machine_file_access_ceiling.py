@@ -163,7 +163,7 @@ def test_a_folder_row_of_two_actions_is_refused_when_an_item_inside_lacks_only_o
         {"entity_type": "file", "id": view_only.pk, "name": "b.csv", "action": "update"},
         {"entity_type": "file", "id": folder.pk, "name": "ledger", "action": "update"},
     ]
-    assert error_context(body)["hidden_denied_count"] == 0
+    assert error_context(body)["has_hidden_denied_entities"] is False
     assert _stored(flow) == {}
 
 
@@ -190,15 +190,15 @@ def test_giving_edit_on_a_folder_needs_create_on_the_folders_inside_it(
 
 
 @pytest.mark.django_db
-def test_files_of_another_org_under_the_same_folder_path_are_never_counted_or_named(
+def test_files_of_another_org_under_the_same_folder_path_never_reach_the_refusal(
     django_user_model, acme, beta, flow
 ):
     # Files are out of reach by default and the folder's rule gives what lies inside it, so
-    # a file of the other organization, were it counted, would lack every action.
+    # a file of the other organization, were it counted, would lack every action and make
+    # the refusal affect an item the keeper doesn't have access to.
     role = _role(acme, "Payroll keeper", 0)
-    folder, hidden, viewable = store(acme, "payroll/", "payroll/a.csv", "payroll/b.csv")
+    folder, viewable = store(acme, "payroll/", "payroll/b.csv")
     give_rule(role, folder, READ | CREATE | UPDATE | DELETE)
-    give_rule(role, hidden, 0)
     give_rule(role, viewable, READ)
     store(beta, "payroll/", "payroll/a.csv", "payroll/c.csv")
     keeper = client_of(_member(django_user_model, acme, role, "payroll-keeper@example.com"), acme)
@@ -211,7 +211,7 @@ def test_files_of_another_org_under_the_same_folder_path_are_never_counted_or_na
         {"entity_type": "file", "id": viewable.pk, "name": "b.csv", "action": "update"},
         {"entity_type": "file", "id": folder.pk, "name": "payroll", "action": "update"},
     ]
-    assert error_context(body)["hidden_denied_count"] == 1
+    assert error_context(body)["has_hidden_denied_entities"] is False
 
 
 @pytest.fixture

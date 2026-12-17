@@ -317,7 +317,7 @@ def test_restoring_a_webhook_trigger_needs_run_on_every_flow_it_reconnects(
     assert error_context(refused.json())["denied_entities"] == [
         {"entity_type": "flow", "id": flows[0].id, "name": "Orders", "action": "use"}
     ]
-    assert error_context(refused.json())["hidden_denied_count"] == 1
+    assert error_context(refused.json())["has_hidden_denied_entities"] is True
     assert still_binned
     assert restored.status_code == 200, restored.content
 

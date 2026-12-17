@@ -213,7 +213,8 @@ ROLES_DUPLICATE_POST = {
             "org_membership_required (the caller is not a member of the target "
             "organization) or "
             "permission_escalation_denied (the copy holds an action the caller does not; "
-            "items the caller cannot see are only counted in `hidden_denied_count`)."
+            "of items the caller cannot view, `has_hidden_denied_entities` only says that "
+            "there are some, never how many)."
         ),
         404: _NOT_FOUND_404,
     },
@@ -272,7 +273,7 @@ ROLES_UPDATE_PATCH = {
                 "If true, store nothing and return `changed` and `summary`: one line "
                 "per change, then how many items gain or lose each action. A number "
                 "counts only the items the caller can view; the others are told as "
-                '"some you can\'t see".'
+                '"some you don\'t have access to".'
             ),
         ),
     ],
@@ -304,8 +305,11 @@ ROLES_UPDATE_PATCH = {
                 "changed": True,
                 "summary": [
                     "Default Actions for flows: \N{MINUS SIGN} Export",
-                    "Removed Export from 16 flows and from some you can't see.",
-                    "Export will be removed from 12 flows and from some items you can't see.",
+                    "Removed Export from 16 flows and from some you don't have access to.",
+                    (
+                        "Export will be removed from 12 flows and from some items you "
+                        "don't have access to."
+                    ),
                 ],
             },
             response_only=True,

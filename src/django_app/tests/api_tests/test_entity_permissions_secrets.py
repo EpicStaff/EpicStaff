@@ -301,7 +301,7 @@ def test_changing_a_value_trigger_nodes_use_needs_run_on_every_flow_holding_one(
     assert refused.status_code == 403, refused.content
     assert error_codes(refused.json())[0] == "trigger_nodes_require_use_permission"
     assert error_context(refused.json())["denied_entities"] == denied(not_runnable, "use")
-    assert error_context(refused.json())["hidden_denied_count"] == 1
+    assert error_context(refused.json())["has_hidden_denied_entities"] is True
     assert value_after_refusal == "ciphertext"
     assert allowed.status_code == 200, allowed.content
     secret.refresh_from_db()

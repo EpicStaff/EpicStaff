@@ -20,7 +20,8 @@ export const TRIGGER_NODES_NEED_USE_MESSAGE =
 export const READ_ONLY_FLOW_MESSAGE = 'You have read-only access to this flow.';
 
 /** Why nodes holding a reference to an item the user can't see were left out of a copy or a move. */
-export const HIDDEN_REFERENCES_MESSAGE = "Nodes that reference items you can't see can't be copied or moved.";
+export const HIDDEN_REFERENCES_MESSAGE =
+    "Nodes that reference items you don't have access to can't be copied or moved.";
 
 /**
  * Says that `count` nodes were left where they are by a copy or a move into a flow (paste, extract to subflow,

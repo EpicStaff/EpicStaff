@@ -381,7 +381,7 @@ class PermissionEscalationError(CustomAPIExeption):
     permission bit the caller does not itself hold in that org (ceiling /
     no-escalation rule). Superadmin bypasses the rule.
 
-    Every error of this code carries `denied_entities`, `hidden_denied_count`
+    Every error of this code carries `denied_entities`, `has_hidden_denied_entities`
     and `more_denied_count` in its `context`: a refusal that is about no single
     item has them empty, the ceiling on single items fills them in."""
 
@@ -390,7 +390,7 @@ class PermissionEscalationError(CustomAPIExeption):
     default_code = "permission_escalation_denied"
     # Shared by every instance, so never changed in place: a refusal about items sets
     # its own on the instance.
-    context = {"denied_entities": [], "hidden_denied_count": 0, "more_denied_count": 0}
+    context = {"denied_entities": [], "has_hidden_denied_entities": False, "more_denied_count": 0}
 
 
 class RoleNameConflictError(CustomAPIExeption):

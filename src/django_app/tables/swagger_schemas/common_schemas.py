@@ -69,9 +69,10 @@ TRIGGER_NODES_REQUIRE_USE_403_RESPONSE = OpenApiResponse(
     description=(
         "The request would create or edit a trigger node (webhook, Telegram, schedule) "
         "and the caller lacks Run (USE) on its flow; nothing was written. "
-        "The error's `context` names the flow in `denied_entities` and counts flows the "
-        "caller cannot view in `hidden_denied_count`. Also returned as the standard `permission_denied` 403 when the "
-        "caller lacks the endpoint's own permission."
+        "The error's `context` names the flow in `denied_entities`; for flows the caller "
+        "cannot view, `has_hidden_denied_entities` only says that there are some, never how "
+        "many. Also returned as the standard `permission_denied` 403 when the caller lacks "
+        "the endpoint's own permission."
     ),
     examples=[
         OpenApiExample(
@@ -86,7 +87,7 @@ TRIGGER_NODES_REQUIRE_USE_403_RESPONSE = OpenApiResponse(
                     "denied_entities": [
                         {"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}
                     ],
-                    "hidden_denied_count": 0,
+                    "has_hidden_denied_entities": False,
                     "more_denied_count": 0,
                 },
                 status_code=403,

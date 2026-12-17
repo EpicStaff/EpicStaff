@@ -534,7 +534,7 @@ describe('CreateCustomToolDialogComponent per-item rules', () => {
                         status: 409,
                         error: errorEnvelope('tool_update_breaks_connections', 'Refused.', {
                             broken_connections: [],
-                            hidden_count: 2,
+                            has_hidden_broken_connections: true,
                         }),
                     })
             )
@@ -543,7 +543,9 @@ describe('CreateCustomToolDialogComponent per-item rules', () => {
         clickSave(fixture);
 
         expect(confirm).toHaveBeenCalledOnce();
-        expect(confirm.mock.calls[0][0].message).toContain("2 places you can't see");
+        const message: string = confirm.mock.calls[0][0].message;
+        expect(message).toContain("you don't have access to");
+        expect(message).not.toMatch(/\d/);
         expect(customTools.updatePythonCodeToolV2.mock.calls[1][2]).toEqual({ confirmBrokenConnections: true });
     });
 });

@@ -18,7 +18,7 @@ class ToolConnectionImpactService:
     @staticmethod
     def find_broken_connections(
         tool, new_variables: object, *, _resolver: EntityPermissionResolver
-    ) -> tuple[list[dict], int]:
+    ) -> tuple[list[dict], bool]:
         """Return the tool's connections that `new_variables` would leave unable to run.
 
         A connection breaks when the new variables make a user_input required that the
@@ -29,23 +29,24 @@ class ToolConnectionImpactService:
         surface, `flow` and `node` for a node's own surface, plus the `connection`
         name the agent sees and the `missing_settings`. Only places the caller can
         view are named: a shared surface, a surface of an agent the caller can view, a
-        node of a flow the caller can view. The other broken connections are counted.
+        node of a flow the caller can view. Of the other broken connections only their
+        existence is told, never their number.
 
         `new_variables` is the request's value, unchecked in shape, so it is read like a
         stored one: a value that is not a list counts as no variables.
 
         Returns:
-            The named broken connections, and how many more break in places the
-            caller cannot view.
+            The named broken connections, and whether more break in places the caller
+            cannot view.
         """
         newly_required = required_user_inputs(
             normalize_tool_variables(new_variables)
         ) - required_user_inputs(tool.declared_variables)
         if not newly_required:
-            return [], 0
+            return [], False
 
         broken = []
-        hidden_count = 0
+        has_hidden_broken_connections = False
         for row in _allowed_connections(tool, _resolver):
             missing = sorted(
                 name for name in newly_required if row.settings.get(name) in (None, "")
@@ -53,12 +54,12 @@ class ToolConnectionImpactService:
             if not missing:
                 continue
             if not row.shown:
-                hidden_count += 1
+                has_hidden_broken_connections = True
                 continue
             broken.append(
                 {**_location(row), "connection": row.name or tool.name, "missing_settings": missing}
             )
-        return broken, hidden_count
+        return broken, has_hidden_broken_connections
 
 
 def _allowed_connections(tool, resolver: EntityPermissionResolver) -> list:

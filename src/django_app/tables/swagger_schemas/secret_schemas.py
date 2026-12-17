@@ -165,7 +165,8 @@ SECRET_VALUE_PUT = {
                 "their flows (`trigger_nodes_require_use_permission`): a new value "
                 "re-keys those triggers, so it needs Run on every such flow. "
                 "The error's `context` names the flows the caller can view in "
-                "`denied_entities` and counts the others in `hidden_denied_count`; "
+                "`denied_entities`; of the others, `has_hidden_denied_entities` only "
+                "says that there are some, never how many; "
                 "the value is unchanged."
             ),
             examples=[
@@ -188,7 +189,7 @@ SECRET_VALUE_PUT = {
                                     "action": "use",
                                 }
                             ],
-                            "hidden_denied_count": 0,
+                            "has_hidden_denied_entities": False,
                             "more_denied_count": 0,
                         },
                         status_code=403,

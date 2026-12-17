@@ -99,7 +99,7 @@ class RoleAccessChangeSummary:
             lose actions everywhere, counted, and the kinds whose existing items keep
             their actions. A dry run adds how many items gain or lose each action.
             A number counts only the items the actor can view; the others are told
-            as "some you can't see", never counted.
+            as "some you don't have access to", never counted.
         changed: Whether anything stored differs from before.
     """
 
@@ -201,8 +201,9 @@ class RolePermissionEditor:
 
         Raises:
             PermissionEscalationError: The copy holds an action the actor does not:
-                by default, on an item, or on items other roles create later. Items the
-                actor cannot view are only counted. The caller rolls the target back.
+                by default, on an item, or on items other roles create later. Of items the
+                actor cannot view it only says that they exist. The caller rolls the
+                target back.
         """
         copy = _RoleAccessCopy(source, target, actor)
         with transaction.atomic():

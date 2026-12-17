@@ -124,7 +124,8 @@ class MachineFileAccessCeiling:
 
         Raises:
             MachineFileAccessDeniedError: A newly allowed flag needs an action the saver
-                lacks; every such file is named or counted, all or nothing.
+                lacks; every such file the saver can view is named or counted, the
+                others are told only as existing; all or nothing.
         """
         refusal = self.refusal(before=before, after=after)
         if refusal is not None:
@@ -519,11 +520,11 @@ class MachineFileAccessCeiling:
         return shortfalls
 
     def _denial(self, shortfalls: Mapping[str, _Shortfall]) -> MachineFileAccessDeniedError:
-        """The refusal naming each file the saver can view and counting the others, each once.
+        """The refusal naming each file the saver can view, each once, and saying only that others exist.
 
-        An item inside a refused folder is named when the saver can view it and counted
-        otherwise, like a file of the list itself, up to `NAMED_DENIED_LIMIT` named; the
-        folder is named with the action its contents lack.
+        An item inside a refused folder is named when the saver can view it and told as
+        hidden otherwise, like a file of the list itself, up to `NAMED_DENIED_LIMIT` named;
+        the folder is named with the action its contents lack.
         """
         folders_inside = self._folders_lacking_inside(shortfalls)
         # A folder named for its contents may be refused by `refused_files` as well (it
@@ -545,7 +546,7 @@ class MachineFileAccessCeiling:
         return MachineFileAccessDeniedError(
             denied=refused.denied,
             denied_inside=folders_inside,
-            hidden_denied_count=refused.hidden_denied_count,
+            has_hidden_denied_entities=refused.has_hidden_denied_entities,
             more_denied_count=refused.more_denied_count,
         )
 

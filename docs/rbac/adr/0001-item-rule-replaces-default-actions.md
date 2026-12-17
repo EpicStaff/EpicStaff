@@ -93,7 +93,7 @@ Backend validation refuses (400) any action without View on every write of role 
 - At most 5000 changes in one save (`ENTITY_PERMISSION_CHANGES_MAX`); more is a 400: "List at most 5000 changes in one save." There is no limit on the number of rules a role holds.
 - An item that does not exist, is in the recycle bin, belongs to another organization or is hidden from the saver is refused as `"Not found."`. An item listed twice: "Listed more than once; list each item at most once."
 - `?dry_run=true` runs the whole save and rolls it back. It answers the summary lines and how many items gain or lose each action.
-- The User Actions Audit records each change as plain lines (Default Actions ±, setting on/off, an item's actions added / removed / reset). An action on every item writes one counted line per kind ("Removed Edit from 5 flows and from some you can't see.", "Added Edit to 7 flows."; a number covers only the items the saver can view), and a change of the Default Actions alone writes "Existing flows keep their actions."
+- The User Actions Audit records each change as plain lines (Default Actions ±, setting on/off, an item's actions added / removed / reset). An action on every item writes one counted line per kind ("Removed Edit from 5 flows and from some you don't have access to.", "Added Edit to 7 flows."; a number covers only the items the saver can view), and a change of the Default Actions alone writes "Existing flows keep their actions."
 
 ### Lifecycle
 

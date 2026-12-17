@@ -378,7 +378,7 @@ def test_add_member_with_role_above_ceiling_is_403(
     error = resp.json()["errors"][0]
     assert error["code"] == "permission_escalation_denied"
     # A refusal about no single item carries the keys of one about items, empty.
-    assert (error["context"]["denied_entities"], error["context"]["hidden_denied_count"]) == ([], 0)
+    assert (error["context"]["denied_entities"], error["context"]["has_hidden_denied_entities"]) == ([], False)
     assert not OrganizationUser.objects.filter(user=newcomer, org=acme).exists()
 
 

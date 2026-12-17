@@ -10,29 +10,29 @@ function failed(status: number, body: unknown): HttpErrorResponse {
 describe('formatDeniedEntitiesMessage', () => {
     it.each([
         {
-            case: 'a message that names nothing gets the items and the hidden count',
+            case: 'a message that names nothing gets the items and says some hidden ones, without a number',
             body: entityRefusalEnvelope('You cannot grant permissions you do not have in this organization.', {
                 denied_entities: [
                     { entity_type: 'python_tool', id: 3, name: 'Parser', action: 'update' },
                     { entity_type: 'python_tool', id: 3, name: 'Parser', action: 'delete' },
                     { entity_type: 'knowledge_source', id: null, name: 'Docs', action: 'read' },
                 ],
-                hidden_denied_count: 2,
+                has_hidden_denied_entities: true,
             }),
             expected:
-                'You cannot grant permissions you do not have in this organization. Not allowed: Python tool "Parser", Knowledge source "Docs" … and 2 you can\'t see.',
+                'You cannot grant permissions you do not have in this organization. Not allowed: Python tool "Parser", Knowledge source "Docs" … and some you don\'t have access to.',
         },
         {
             case: 'a message that already names the items and the hidden ones is kept as is',
             body: entityRefusalEnvelope(
-                'You can\'t edit the flow "Billing": your role does not have Edit on it. It also affects 1 item you can\'t see.',
+                'You can\'t edit the flow "Billing": your role does not have Edit on it. It also affects some items you don\'t have access to.',
                 {
                     denied_entities: [{ entity_type: 'flow', id: 4, name: 'Billing', action: 'update' }],
-                    hidden_denied_count: 1,
+                    has_hidden_denied_entities: true,
                 }
             ),
             expected:
-                'You can\'t edit the flow "Billing": your role does not have Edit on it. It also affects 1 item you can\'t see.',
+                'You can\'t edit the flow "Billing": your role does not have Edit on it. It also affects some items you don\'t have access to.',
         },
         {
             case: 'visible items past the list limit are counted, before the hidden ones',
@@ -43,10 +43,10 @@ describe('formatDeniedEntitiesMessage', () => {
                     name: `Flow ${index + 1}`,
                     action: 'update',
                 })),
-                hidden_denied_count: 2,
+                has_hidden_denied_entities: true,
                 more_denied_count: 5,
             }),
-            expected: `Refused. Not allowed: ${Array.from({ length: 20 }, (_, index) => `Flow "Flow ${index + 1}"`).join(', ')} … and 5 more, and 2 you can't see.`,
+            expected: `Refused. Not allowed: ${Array.from({ length: 20 }, (_, index) => `Flow "Flow ${index + 1}"`).join(', ')} … and 5 more, and some you don't have access to.`,
         },
         {
             case: 'visible items past the list limit are counted without hidden ones',
@@ -76,8 +76,8 @@ describe('formatDeniedEntitiesMessage', () => {
         },
         {
             case: 'only hidden items',
-            body: entityRefusalEnvelope('Refused.', { hidden_denied_count: 1 }),
-            expected: "Refused. Not allowed: 1 item you can't see.",
+            body: entityRefusalEnvelope('Refused.', { has_hidden_denied_entities: true }),
+            expected: "Refused. Not allowed: some items you don't have access to.",
         },
         { case: 'a plain refusal', body: entityRefusalEnvelope('Refused.'), expected: 'Refused.' },
         {
@@ -88,6 +88,17 @@ describe('formatDeniedEntitiesMessage', () => {
         { case: 'no body', body: null, expected: 'Forbidden' },
     ])('$case', ({ body, expected }) => {
         expect(formatDeniedEntitiesMessage(failed(403, body))).toBe(expected);
+    });
+
+    it.each([
+        ['missing', {}],
+        ['0', { has_hidden_denied_entities: 0 }],
+        ['the string "true"', { has_hidden_denied_entities: 'true' }],
+        ['null', { has_hidden_denied_entities: null }],
+    ])('reads hidden items as none when the flag is %s', (_label, flag) => {
+        const body = errorEnvelope('entity_permission_denied', 'Refused.', { denied_entities: [], ...flag });
+
+        expect(formatDeniedEntitiesMessage(failed(403, body))).toBe('Refused.');
     });
 });
 
@@ -100,10 +111,10 @@ describe('fileAccessRefusalMessage', () => {
                 `You can't give a machine view on the folder "hr": your role lacks View on something inside it.`,
                 {
                     denied_entities: [{ entity_type: 'file', id: 31, name: 'hr', action: 'read' }],
-                    hidden_denied_count: 2,
+                    has_hidden_denied_entities: true,
                 }
             ),
-            expected: `You can't give a machine view on the folder "hr": your role lacks View on something inside it. Not allowed: 2 items you can't see.`,
+            expected: `You can't give a machine view on the folder "hr": your role lacks View on something inside it. Not allowed: some items you don't have access to.`,
         },
         {
             case: 'too many single files is told as the backend says it',

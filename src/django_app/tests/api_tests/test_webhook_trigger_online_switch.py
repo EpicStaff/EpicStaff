@@ -220,7 +220,7 @@ def test_a_rule_withholding_run_on_a_flow_using_the_trigger_refuses_the_change(
     assert error["context"]["denied_entities"] == [
         {"entity_type": "flow", "id": orders.id, "name": "Orders", "action": "use"}
     ]
-    assert error["context"]["hidden_denied_count"] == 1
+    assert error["context"]["has_hidden_denied_entities"] is True
     trigger.refresh_from_db()
     assert (trigger.is_enabled, trigger.legacy_path_route) == (True, True)
 

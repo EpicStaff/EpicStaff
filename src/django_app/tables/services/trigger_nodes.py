@@ -75,7 +75,7 @@ class TriggerNodeAccess:
 
         Raises:
             TriggerNodesRequireUsePermissionError (403): the role lacks Run on a flow
-                using the trigger; names the flows the caller can view, counts the others.
+                using the trigger; names the flows the caller can view, tells only that others exist.
         """
         self.assert_run_on_every_flow(
             user,
@@ -116,7 +116,7 @@ class TriggerNodeAccess:
                 trigger nodes back and the role lacks Run on the flow, or by default.
             TriggerNodesRequireUsePermissionError (403): the restored webhook trigger
                 would reconnect a flow the role lacks Run on, all or nothing; names the
-                flows the caller can view and counts the others.
+                flows the caller can view and tells only that others exist.
         """
         if not TriggerNodeInspector.restore_brings_back_any(root):
             return
@@ -168,12 +168,12 @@ class TriggerNodeAccess:
 
         For a change that can bring the trigger nodes of several flows live at once: a
         shared webhook trigger, or a secret those nodes authenticate with. A flow the
-        caller cannot view is counted, never named.
+        caller cannot view is never named nor counted.
 
         Raises:
             OrgMembershipRequiredError (403): `user` is not a member of `org_id`.
             TriggerNodesRequireUsePermissionError (403): the role lacks Run on a flow;
-                names the flows the caller can view, counts the others.
+                names the flows the caller can view, tells only that others exist.
         """
         self._entity_resolver(user, org_id).assert_can_on_every(
             _FLOW, flows, Permission.USE, refusal=TriggerNodesRequireUsePermissionError

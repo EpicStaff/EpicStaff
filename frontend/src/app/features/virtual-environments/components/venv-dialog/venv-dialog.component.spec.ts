@@ -246,13 +246,13 @@ describe('VenvDialogComponent library rows', () => {
         httpMock.expectOne(`${VENVS_URL}7/`).flush(
             entityRefusalEnvelope(message, {
                 denied_entities: [{ entity_type: 'file', id: 3, name: 'report.csv', action: 'delete' }],
-                hidden_denied_count: 1,
+                has_hidden_denied_entities: true,
             }),
             { status: 403, statusText: '' }
         );
 
         expect(TestBed.inject(ToastService).error).toHaveBeenCalledExactlyOnceWith(
-            `${message} Not allowed: File "report.csv" … and 1 you can't see.`
+            `${message} Not allowed: File "report.csv" … and some you don't have access to.`
         );
         expect(close).not.toHaveBeenCalled();
     });

@@ -109,8 +109,8 @@ _ATTACHED_TRIGGER_USE_DESCRIPTION = (
     "or switch decides whether those nodes receive deliveries; without it the "
     "response is 403 `trigger_nodes_require_use_permission` and nothing is written. "
     "The error's `context` names the flows the caller can view in `denied_entities` "
-    "and counts the others in `hidden_denied_count`. A trigger with no attached nodes needs only the webhooks "
-    "permission."
+    "and, of the others, `has_hidden_denied_entities` only says that there are some, never "
+    "how many. A trigger with no attached nodes needs only the webhooks permission."
 )
 
 WEBHOOK_TRIGGER_UPDATE = {

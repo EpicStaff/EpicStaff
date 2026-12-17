@@ -532,7 +532,7 @@ def test_trigger_node_write_needs_run_on_that_flow(support_client, flows):
     assert created.status_code == status.HTTP_201_CREATED, created.content
     _assert_trigger_denied(refused)
     assert error_context(refused.json())["denied_entities"] == _denied_run_on(flows.editable)
-    assert error_context(refused.json())["hidden_denied_count"] == 0
+    assert error_context(refused.json())["has_hidden_denied_entities"] is False
     assert not ScheduleTriggerNode.objects.filter(graph=flows.editable).exists()
     # A hidden flow is answered like a missing one, before any Run refusal.
     assert hidden.status_code == missing.status_code == status.HTTP_400_BAD_REQUEST
@@ -569,17 +569,17 @@ def test_run_on_another_flow_does_not_help(support_client, flows):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("other_flow", "expected_status", "named", "hidden_denied_count"),
+    ("other_flow", "expected_status", "named", "has_hidden"),
     [
-        pytest.param(None, status.HTTP_200_OK, False, 0, id="run-on-every-flow"),
+        pytest.param(None, status.HTTP_200_OK, False, False, id="run-on-every-flow"),
         pytest.param(
-            "editable", status.HTTP_403_FORBIDDEN, True, 0, id="a-visible-flow-without-run"
+            "editable", status.HTTP_403_FORBIDDEN, True, False, id="a-visible-flow-without-run"
         ),
-        pytest.param("hidden", status.HTTP_403_FORBIDDEN, False, 1, id="a-hidden-flow"),
+        pytest.param("hidden", status.HTTP_403_FORBIDDEN, False, True, id="a-hidden-flow"),
     ],
 )
 def test_shared_webhook_edit_needs_run_on_every_flow_using_it(
-    support_client, acme, flows, mocker, other_flow, expected_status, named, hidden_denied_count
+    support_client, acme, flows, mocker, other_flow, expected_status, named, has_hidden
 ):
     mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
     trigger = WebhookTrigger.objects.create(path="shared", org=acme)
@@ -598,7 +598,7 @@ def test_shared_webhook_edit_needs_run_on_every_flow_using_it(
         return
     assert error_codes(response.data)[0] == TRIGGER_CODE
     assert error_context(response.json())["denied_entities"] == (_denied_run_on(flows.editable) if named else [])
-    assert error_context(response.json())["hidden_denied_count"] == hidden_denied_count
+    assert error_context(response.json())["has_hidden_denied_entities"] is has_hidden
     assert trigger.path == "shared"
 
 

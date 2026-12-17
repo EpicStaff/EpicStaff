@@ -12,10 +12,10 @@ export interface BrokenToolConnection {
     missing_settings: string[];
 }
 
-/** A refused tool update: the broken connections the caller can see, and how many more are in places they can't. */
+/** A refused tool update: the broken connections the caller can see, and whether more are in places they can't. */
 export interface BrokenToolConnections {
     connections: BrokenToolConnection[];
-    hiddenCount: number;
+    hasHiddenBrokenConnections: boolean;
 }
 
 const BROKEN_CONNECTIONS_ERROR_CODE = 'tool_update_breaks_connections';
@@ -26,21 +26,20 @@ export function brokenConnectionsOf(error: HttpErrorResponse): BrokenToolConnect
     const context = extractErrorContext(error);
     const brokenConnections = context?.['broken_connections'];
     if (!Array.isArray(brokenConnections)) return null;
-    const hiddenCount = context?.['hidden_count'];
     return {
         connections: brokenConnections as BrokenToolConnection[],
-        hiddenCount: typeof hiddenCount === 'number' ? hiddenCount : 0,
+        hasHiddenBrokenConnections: context?.['has_hidden_broken_connections'] === true,
     };
 }
 
 /**
  * Asks whether to save a tool update that leaves the listed connections without a required setting. Connections in
- * places the user can't see are only counted; when there are no others, the count is all the dialog names. Never
- * an empty list: the backend refuses only when something breaks.
+ * places the user can't see are only mentioned, never counted; when there are no others, that mention is all the
+ * dialog says. Never an empty list: the backend refuses only when something breaks.
  */
 export function buildBrokenConnectionsDialog({
     connections,
-    hiddenCount,
+    hasHiddenBrokenConnections,
 }: BrokenToolConnections): ConfirmationDialogData {
     const items = connections.map((connection) => {
         const where = connection.surface
@@ -49,13 +48,12 @@ export function buildBrokenConnectionsDialog({
         const missing = connection.missing_settings.map((name) => escapeHtml(name)).join(', ');
         return `<li><strong>${escapeHtml(connection.connection)}</strong> in ${where}: needs ${missing}</li>`;
     });
-    const hiddenPlaces = `${hiddenCount} ${hiddenCount === 1 ? 'place' : 'places'} you can't see`;
     const message = items.length
         ? `This change makes a setting required that these connections don't set:<ul>${items.join('')}${
-              hiddenCount ? `<li>… and ${hiddenPlaces}</li>` : ''
+              hasHiddenBrokenConnections ? "<li>… and some places you don't have access to</li>" : ''
           }</ul>`
-        : hiddenCount
-          ? `This change makes a setting required that connections in ${hiddenPlaces} don't set.`
+        : hasHiddenBrokenConnections
+          ? "This change makes a setting required that some connections don't set, in places you don't have access to."
           : "This change makes a setting required that some connections don't set.";
     return {
         title: 'Save and break connections?',

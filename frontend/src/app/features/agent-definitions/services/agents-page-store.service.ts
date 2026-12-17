@@ -1071,7 +1071,7 @@ export class AgentsPageStore {
             },
             'Surface duplicated',
             (created) => {
-                this.reportHiddenFilesNotCopied(src.storage_items.length - storageItems.length);
+                this.reportHiddenFilesNotCopied(storageItems.length < src.storage_items.length);
                 if (ownerAgentId == null) return;
                 this.afterAgentSurfaceChange(ownerAgentId, () => {
                     if (srcCategory != null && srcCategory !== 'every-place') {
@@ -1102,7 +1102,7 @@ export class AgentsPageStore {
             },
             'Agent-specific copy created',
             () => {
-                this.reportHiddenFilesNotCopied(src.storage_items.length - storageItems.length);
+                this.reportHiddenFilesNotCopied(storageItems.length < src.storage_items.length);
                 this.afterAgentSurfaceChange(agentId, () => this.selectAgentSurfaces(agentId));
             },
             src.id
@@ -1169,10 +1169,9 @@ export class AgentsPageStore {
     }
 
     /** A copy leaves out the rows of files the copier can't see (that access is not theirs to hand on): told once. */
-    private reportHiddenFilesNotCopied(count: number): void {
-        if (count === 0) return;
-        const files = count === 1 ? "1 file you can't see was" : `${count} files you can't see were`;
-        this.toast.warning(`${files} not copied`);
+    private reportHiddenFilesNotCopied(hasHiddenFiles: boolean): void {
+        if (!hasHiddenFiles) return;
+        this.toast.warning("Some files you don't have access to were not copied");
     }
 
     private patchAgentDefaultSurfaces(

@@ -253,7 +253,7 @@ class RoleManagementService(CrossOrgResourceService):
         Checks, validates and refuses exactly like `update_role`, with the same
         errors. Stores nothing and records no user action. The summary also counts
         the items that would gain or lose each action; a number counts only the items
-        the actor can view, the others are told as "some you can't see".
+        the actor can view, the others are told as "some you don't have access to".
 
         Returns:
             The lines of `RolePermissionEditor.apply`; `changed` is also true for a

@@ -12,7 +12,7 @@ const ENTITY_KIND_LABELS: Readonly<Record<EntityKind, string>> = {
     file: 'File',
 };
 
-const HIDDEN_ITEMS_PHRASE = "you can't see";
+const HIDDEN_ITEMS_PHRASE = "you don't have access to";
 const MORE_ITEMS_PATTERN = /\band \d+ more\b/;
 const LIST_INTRODUCTION = 'Not allowed:';
 
@@ -31,23 +31,23 @@ export function formatDeniedEntitiesMessage(error: unknown, fallback = 'Forbidde
 
 /**
  * The sentence for a refusal: its `message`, then "Not allowed:" and the refused items it names (`denied_entities`),
- * then "… and N more" (`more_denied_count`, visible items past the backend's list limit), then "and N you can't see"
- * (`hidden_denied_count`). A refusal whose `message` already names an item, the "and N more" part or the hidden ones
- * is not told twice. `fallback` stands in for a refusal without a message.
+ * then "… and N more" (`more_denied_count`, visible items past the backend's list limit), then "and some you don't
+ * have access to" (`has_hidden_denied_entities`; hidden items are never counted). A refusal whose `message` already
+ * names an item, the "and N more" part or the hidden ones is not told twice. `fallback` stands in for a refusal
+ * without a message.
  */
 export function formatRefusal(refusal: EntityRefusal, fallback = 'Forbidden'): string {
     const message = refusal.message?.trim() || fallback;
     const untold = refusal.denied_entities.filter((entity) => !message.includes(`"${entity.name}"`));
     // An item refused several actions is listed once per action; the reader sees it once.
     const names = [...new Set(untold.map(entityLabel))];
-    const hiddenCount = message.includes(HIDDEN_ITEMS_PHRASE) ? 0 : refusal.hidden_denied_count;
-    if (!names.length && !hiddenCount) return message;
-    if (!names.length)
-        return `${message} ${LIST_INTRODUCTION} ${hiddenCount} ${hiddenCount === 1 ? 'item' : 'items'} ${HIDDEN_ITEMS_PHRASE}.`;
+    const tellsHidden = refusal.has_hidden_denied_entities && !message.includes(HIDDEN_ITEMS_PHRASE);
+    if (!names.length && !tellsHidden) return message;
+    if (!names.length) return `${message} ${LIST_INTRODUCTION} some items ${HIDDEN_ITEMS_PHRASE}.`;
     const moreCount = MORE_ITEMS_PATTERN.test(message) ? 0 : refusal.more_denied_count;
     const more = moreCount ? ` … and ${moreCount} more` : '';
     const hiddenLead = more ? ', and' : ' … and';
-    const hidden = hiddenCount ? `${hiddenLead} ${hiddenCount} ${HIDDEN_ITEMS_PHRASE}` : '';
+    const hidden = tellsHidden ? `${hiddenLead} some ${HIDDEN_ITEMS_PHRASE}` : '';
     return `${message} ${LIST_INTRODUCTION} ${names.join(', ')}${more}${hidden}.`;
 }
 
@@ -66,16 +66,16 @@ export function fileAccessRefusalMessage(error: unknown): string | null {
 
 /**
  * The refusal a failed request reports, from the first error of its envelope: the sentence from `detail`, the items
- * and counts from `context`. Empty (no message, no items) for anything else.
+ * and the rest from `context`. Empty (no message, no items) for anything else.
  */
 export function readRefusal(error: unknown): EntityRefusal {
     const [first] = extractApiErrors(error);
     const context: Partial<Record<keyof DeniedEntitiesErrorContext, unknown>> = first?.context ?? {};
-    const { denied_entities, hidden_denied_count, more_denied_count } = context;
+    const { denied_entities, has_hidden_denied_entities, more_denied_count } = context;
     return {
         message: first?.detail || null,
         denied_entities: Array.isArray(denied_entities) ? (denied_entities as DeniedEntity[]) : [],
-        hidden_denied_count: typeof hidden_denied_count === 'number' ? hidden_denied_count : 0,
+        has_hidden_denied_entities: has_hidden_denied_entities === true,
         more_denied_count: typeof more_denied_count === 'number' ? more_denied_count : 0,
     };
 }

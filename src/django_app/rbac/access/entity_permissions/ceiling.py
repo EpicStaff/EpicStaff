@@ -14,7 +14,7 @@ from rbac.access.entity_permissions.errors import (
     _denied_entities,
     _within_named_limit,
 )
-from rbac.access.entity_permissions.kinds import _NARROWED_ROW_COUNT, EntityPermissionKind
+from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS, _has_auto_grant
 from rbac.exceptions import PermissionEscalationError
 from rbac.models import Role, RolePermission
@@ -208,13 +208,15 @@ class _RulePoints:
 class _Excess:
     """Actions a role would gain on one item beyond what the actor holds on it.
 
+    One excess may stand for a group of rows binned below a binned folder, which every
+    rule answers alike.
+
     Attributes:
         entity_id: None for a group of rows binned below a binned folder.
         name: The item's name; None for an item that could not be read.
         viewable: Whether the actor can view the item. An item the actor cannot view,
-            and any item in the recycle bin, is only ever counted, never named.
-        count: How many items this stands for: a group of rows binned below a binned
-            folder, which every rule answers alike, is one excess (`_NARROWED_ROW_COUNT`).
+            and any item in the recycle bin, is never named: the refusal only says
+            that such items exist.
     """
 
     kind: EntityPermissionKind
@@ -222,7 +224,6 @@ class _Excess:
     name: str | None
     actions: int
     viewable: bool
-    count: int = 1
 
 
 class _ItemActionsRule:
@@ -247,7 +248,7 @@ class _ItemActionsRule:
         points = self._points.of(kind, named_item_ids)
         held_by_actor = self._actor.actions_on(kind, points)
         # Items no rule point speaks for (binned rows narrowed by a binned folder above
-        # them); in the recycle bin, so never named: only counted.
+        # them); in the recycle bin, so never named.
         below = kind._rows_narrowed_below(points, self._org_id)
         gained_default_actions = gain.default_actions().get(kind.resource_type, 0)
         for point, gained in gain.on_items(kind, points, below):
@@ -265,7 +266,6 @@ class _ItemActionsRule:
                     name=getattr(point, kind.name_field),
                     actions=beyond,
                     viewable=point.active and bool(held_by_actor(point) & Permission.READ),
-                    count=getattr(point, _NARROWED_ROW_COUNT, 1),
                 )
         # A named item that is not there to compare is refused, not passed over.
         for entity_id in named_item_ids - {point.pk for point in points}:
@@ -329,11 +329,11 @@ class _NewItemsRule:
 
 
 def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
-    """Return the refusal, naming the items the actor can view and counting the others.
+    """Return the refusal, naming the items the actor can view and saying only that others exist.
 
     Every refusal of the ceiling has this one shape: a refusal that is about no single
     item carries the same keys, empty. Like every refusal about items, it names at most
-    `NAMED_DENIED_LIMIT` of them and counts the rest in `more_denied_count`.
+    `NAMED_DENIED_LIMIT` of them and counts the viewable rest in `more_denied_count`.
     """
     denied = [
         entry
@@ -341,14 +341,14 @@ def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
         if excess.viewable
         for entry in _denied_entities(excess.kind, excess.entity_id, excess.name, excess.actions)
     ]
-    named, more_count, hidden_left_out = _within_named_limit(denied)
-    hidden_count = hidden_left_out + sum(excess.count for excess in excesses if not excess.viewable)
+    named, more_count, has_hidden_left_out = _within_named_limit(denied)
+    has_hidden = has_hidden_left_out or any(not excess.viewable for excess in excesses)
     sentences = [
         PermissionEscalationError.default_detail,
-        _DenialWording(named, hidden_count, more_count).text(),
+        _DenialWording(named, has_hidden, more_count).text(),
     ]
     error = PermissionEscalationError(detail=" ".join(filter(None, sentences)))
-    error.context = _denial_body(named, hidden_count, more_count)
+    error.context = _denial_body(named, has_hidden, more_count)
     return error
 
 
@@ -391,7 +391,8 @@ class EntityPermissionCeiling:
             PermissionEscalationError: An action is added that the actor does not
                 hold: among the Default Actions, on an item, or on the items other
                 roles create later. Its `context` names the items the actor can view
-                (`denied_entities`) and only counts the others (`hidden_denied_count`).
+                (`denied_entities`) and only says that others exist
+                (`has_hidden_denied_entities`), never how many.
             ValueError: `role` belongs to another organization.
         """
         if actor.is_superadmin:

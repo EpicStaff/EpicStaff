@@ -407,7 +407,7 @@ derives everything else from them:
   `WebhookTriggerViewSet.update`: Run on every flow holding a live trigger node on it
   (`TriggerNodeInspector.graphs_attached_to_webhook_trigger`), all or nothing, since
   re-keying, re-pathing or switching it Online can bring those nodes live; flows the caller
-  cannot view are counted in `hidden_denied_count`, never named.
+  cannot view are never named nor counted: they set `has_hidden_denied_entities`.
   `GET /api/webhook-triggers/{id}/flows/` (`flows_using_trigger`, webhooks READ) names
   those flows in advance, every one by name, with a null `id` for a flow the caller
   cannot view, and always returns the count.

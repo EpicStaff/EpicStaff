@@ -284,7 +284,7 @@ def test_edit_refused_on_a_default_flow_with_denied_entities(support_client, flo
                     "denied_entities": [
                         {"entity_type": "flow", "id": flow.id, "name": "Order status", "action": "update"}
                     ],
-                    "hidden_denied_count": 0,
+                    "has_hidden_denied_entities": False,
                     "more_denied_count": 0,
                 },
             }

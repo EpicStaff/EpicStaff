@@ -1,7 +1,5 @@
 """Writing a role's access: its Default Actions, the new-items checkbox and its own rules on items."""
 
-import re
-
 import pytest
 from agents.models import AgentDefinition
 from django.db import connection
@@ -1214,16 +1212,12 @@ def test_removing_an_action_everywhere_counts_only_the_flows_the_saver_can_view(
     dry_run = editor.apply(role=night_shift, changes=top_row_untick, actor=saver, dry_run=True)
     saved = editor.apply(role=night_shift, changes=top_row_untick, actor=saver)
 
-    assert dry_run.lines == [
-        "Default Actions for flows: − Edit",
-        "Removed Edit from 5 flows and from some you can't see.",
-        "Edit will be removed from 5 flows and from some items you can't see.",
-    ]
+    default_line, removed_line, impact_line = dry_run.lines
+    assert default_line == "Default Actions for flows: − Edit"
+    assert_tells_of_hidden_items_without_a_number(removed_line, "Removed Edit from 5 flows ")
+    assert_tells_of_hidden_items_without_a_number(impact_line, "Edit will be removed from 5 flows ")
     # The audit record, which other admins read, carries the same texts.
-    assert saved.lines == [
-        "Default Actions for flows: − Edit",
-        "Removed Edit from 5 flows and from some you can't see.",
-    ]
+    assert saved.lines == [default_line, removed_line]
     assert actions_on_flows(night_shift, *flows) == [READ] * 7
 
 
@@ -1242,8 +1236,7 @@ def test_dry_run_reaching_only_hidden_items_tells_no_number(
     )
 
     removed_line, impact_line = summary.lines
-    assert removed_line == "Removed Export from some flows you can't see."
+    assert_tells_of_hidden_items_without_a_number(removed_line, "Removed Export from ")
     # The rulings give no exact text for an impact line about hidden items alone.
-    assert impact_line.startswith("Export will be removed from some ")
+    assert_tells_of_hidden_items_without_a_number(impact_line, "Export will be removed from ")
     assert impact_line.endswith(".")
-    assert not re.search(r"\d", impact_line)

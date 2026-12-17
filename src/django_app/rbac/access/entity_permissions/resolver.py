@@ -6,7 +6,7 @@ from itertools import starmap
 from operator import or_
 from typing import NamedTuple
 
-from django.contrib.postgres.aggregates import BitOr
+from django.contrib.postgres.aggregates import BitOr, BoolOr
 from django.db import connection
 from django.db.models import Count, F, IntegerField, Model, Q, QuerySet, Value
 from django.db.models.lookups import Exact
@@ -36,15 +36,16 @@ class RefusedItems(NamedTuple):
         denied: The refused items the caller can view, at most `NAMED_DENIED_LIMIT`,
             ordered by name.
         more_denied_count: The other refused items the caller can view.
-        hidden_denied_count: The refused items the caller cannot view or cannot reach.
+        has_hidden_denied_entities: Whether some refused items are ones the caller cannot
+            view or cannot reach; never how many.
     """
 
     denied: list[DeniedEntity]
     more_denied_count: int
-    hidden_denied_count: int
+    has_hidden_denied_entities: bool
 
 
-_NOTHING_REFUSED = RefusedItems(denied=[], more_denied_count=0, hidden_denied_count=0)
+_NOTHING_REFUSED = RefusedItems(denied=[], more_denied_count=0, has_hidden_denied_entities=False)
 
 
 class _ViewableItem(NamedTuple):
@@ -287,18 +288,18 @@ class EntityPermissionResolver:
         refusal: type[EntityPermissionDeniedError] = EntityPermissionDeniedError,
     ) -> None:
         """Require `action` on every one of the items, all or nothing, naming the items the
-        caller can view and counting the others.
+        caller can view and saying only that others exist.
 
-        Unlike `assert_can`, an item the caller cannot view is counted, not answered as
-        missing: the caller reached the items through something else (the flows using a
-        trigger or a secret, the collections sharing a document's file, what lies inside
-        a folder), not by asking for them. Given ids, it fails closed: an id out of
-        reach (of another organization, in the recycle bin, or that does not exist)
-        counts as an item lacking `action`, hidden. Given rows, those of another
+        Unlike `assert_can`, an item the caller cannot view is told as hidden, not
+        answered as missing: the caller reached the items through something else (the
+        flows using a trigger or a secret, the collections sharing a document's file,
+        what lies inside a folder), not by asking for them. Given ids, it fails closed:
+        an id out of reach (of another organization, in the recycle bin, or that does not
+        exist) is an item lacking `action`, hidden. Given rows, those of another
         organization are left out: they are not the caller's items.
 
         One query when every item holds `action`. A refusal names at most
-        `NAMED_DENIED_LIMIT` viewable items, by name, and counts the rest in the
+        `NAMED_DENIED_LIMIT` viewable items, by name, and counts the viewable rest in the
         database: one more query, however many items there are. It reads no more names
         than the refusal shows.
 
@@ -327,7 +328,7 @@ class EntityPermissionResolver:
         if refused is not None:
             raise refusal(
                 denied=refused.denied,
-                hidden_denied_count=refused.hidden_denied_count,
+                has_hidden_denied_entities=refused.has_hidden_denied_entities,
                 more_denied_count=refused.more_denied_count,
             )
 
@@ -343,21 +344,22 @@ class EntityPermissionResolver:
     ) -> RefusedItems | None:
         """Return what a refusal tells about the `lacking` among `rows`, or None when none lacks.
 
-        Counted in one query; the named items, if any, are read in a second.
+        Read in one query; the named items, if any, are read in a second. The hidden
+        refused rows are never counted: the query only says whether there are any.
 
         Args:
             rows: Rows of `kind.model`, each with `entity_permissions_mask`.
             lacking: The filter for the refused rows.
             missing_of: The refused actions on one named row, as a bit mask.
             expected: (the filter for the rows asked for, None for all of `rows`; how many
-                were asked for): those not found among `rows` are refused, and counted
-                as hidden.
+                were asked for): those not found among `rows` are refused, as hidden.
             named_elsewhere: Ids of rows the refusal names by other means: never counted
                 in `more_denied_count`.
         """
-        viewable_lacking = lacking & Q(self.holding(Permission.READ))
+        viewable = Q(self.holding(Permission.READ))
+        viewable_lacking = lacking & viewable
         counts = rows.aggregate(
-            lacking=Count("pk", filter=lacking),
+            has_hidden=BoolOr(Value(True), filter=lacking & ~viewable, default=False),
             viewable=Count("pk", filter=viewable_lacking),
             **({"found": Count("pk", filter=expected[0])} if expected else {}),
             **(
@@ -370,8 +372,9 @@ class EntityPermissionResolver:
                 else {}
             ),
         )
-        not_found = expected[1] - counts["found"] if expected else 0
-        if not counts["lacking"] and not not_found:
+        any_not_found = expected is not None and counts["found"] != expected[1]
+        has_hidden = counts["has_hidden"] or any_not_found
+        if not counts["viewable"] and not has_hidden:
             return None
         named = []
         if counts["viewable"]:
@@ -392,7 +395,7 @@ class EntityPermissionResolver:
                 )
             ],
             more_denied_count=counts["viewable"] - len(named) - unnamed_here_but_elsewhere,
-            hidden_denied_count=counts["lacking"] - counts["viewable"] + not_found,
+            has_hidden_denied_entities=has_hidden,
         )
 
     def actions_allowed(self, kind: EntityPermissionKind, mask: int) -> list[str]:
@@ -503,7 +506,7 @@ class EntityPermissionResolver:
         inside a folder of `needed_inside` lacks what it does not hold of (the actions
         every file inside must hold, the actions every folder inside must hold). Each
         item is told once, however many of the paths reach it; a path of `missing_at`
-        with nothing stored at it is counted as hidden. Names at most
+        with nothing stored at it is told as hidden. Names at most
         `NAMED_DENIED_LIMIT` viewable items, by name; two queries at most.
 
         Args:

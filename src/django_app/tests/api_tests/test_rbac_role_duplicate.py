@@ -153,7 +153,7 @@ def test_duplicate_copies_rules_on_items_the_copier_cannot_see_or_is_refused_by_
     body = refused.json()
     assert error_codes(body)[0] == "permission_escalation_denied"
     assert error_context(body)["denied_entities"] == []
-    assert error_context(body)["hidden_denied_count"] == 1
+    assert error_context(body)["has_hidden_denied_entities"] is True
     assert "Payroll" not in refused.content.decode()
     assert not Role.objects.filter(name="Viewing copy").exists()
 

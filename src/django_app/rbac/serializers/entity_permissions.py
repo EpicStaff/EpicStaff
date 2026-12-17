@@ -189,7 +189,8 @@ class RoleAccessChangeSummarySerializer(serializers.Serializer):
         child=serializers.CharField(),
         source="lines",
         help_text=(
-            "One line per change, then how many items gain or lose each action; items the "
-            "caller cannot view are only counted."
+            "One line per change, then how many items gain or lose each action. A number "
+            "counts only the items the caller can view; the others are told as "
+            '"some you don\'t have access to".'
         ),
     )

@@ -47,9 +47,9 @@ Duplicating a role (`POST /api/admin/roles/{id}/duplicate/`): runs in the backen
 - Another organization: Default Actions and settings only; the dialog says "Per-item rules are not copied to another organization."
 - Plugin role permissions are copied too.
 - The ceiling judges the copy as a whole (a new role gains everything). A name clash answers `400 role_name_conflict`.
-- The audit records "Copied from role "<name>"" and "Copied N own rules and some on items you can't see." (N counts only the rules on items the copier can view).
+- The audit records "Copied from role "<name>"" and "Copied 3 own rules and some on items you don't have access to." The number counts only the rules on items the copier can view; rules on items the copier cannot view are told as "some", never counted, and when every copied rule is on such an item the line is "Copied own rules on items you don't have access to."
 
-The comparison runs only at the rule points of both sides plus the defaults: one query per type. Superadmin bypasses. A refusal is `403 permission_escalation_denied` and always carries `denied_entities`, `hidden_denied_count` and `more_denied_count` (empty when it is about no single item). Like every refusal it names at most 20 items the caller can view and counts the rest in `more_denied_count` (ADR-0005).
+The comparison runs only at the rule points of both sides plus the defaults: one query per type. Superadmin bypasses. A refusal is `403 permission_escalation_denied` and always carries `denied_entities`, `has_hidden_denied_entities` and `more_denied_count` (empty when it is about no single item). Like every refusal it names at most 20 items the caller can view, counts the other viewable ones in `more_denied_count` and only says whether hidden items are affected (ADR-0005).
 
 In the role editor, a cell the saver cannot turn on is greyed (only while it is unticked: removing is always allowed). A per-item row's `editable_actions` is the caller's own actions on the item, within what a rule there may hold.
 

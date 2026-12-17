@@ -648,10 +648,12 @@ answers `200`:
 `summary` has one line per change. A change of the Default Actions
 alone adds "Existing flows keep their actions."; the two "everywhere"
 keys add one counted line per kind, for example "Removed Export from
-12 flows and from some you can't see."; then come how many items gain or lose
-each action. Items the caller cannot view are never named and never
-counted: a number covers only the items the caller can view, and the
-rest is told as "some you can't see". `changed` is also `true` for a new name or description alone,
+12 flows and from some you don't have access to."; then come how many
+items gain or lose each action. Items the caller cannot view are never
+named and never counted: a number covers only the items the caller can
+view, and the rest is told as "some you don't have access to" ("Removed
+Export from some flows you don't have access to." when every such item
+is hidden). `changed` is also `true` for a new name or description alone,
 which add no line.
 
 ---
@@ -1245,7 +1247,7 @@ with the per-item refusal body, under their own code:
       "attr": null,
       "context": {
         "denied_entities": [{"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}],
-        "hidden_denied_count": 0,
+        "has_hidden_denied_entities": false,
         "more_denied_count": 0
       }
     }
@@ -1253,8 +1255,11 @@ with the per-item refusal body, under their own code:
 }
 ```
 
-and write nothing. Flows the caller cannot view are not named, only counted in
-`hidden_denied_count` (a webhook trigger used by such a flow); at most 20 viewable
+and write nothing. Flows the caller cannot view are neither named nor counted:
+`has_hidden_denied_entities` is `true` when the refusal also affects one (a webhook
+trigger used by such a flow). The sentence then adds "It also affects some items you
+don't have access to." after the named flows, or, when no flow can be named, ends with
+"You can't do this: it affects some items you don't have access to."; at most 20 viewable
 flows are named and the rest counted in `more_denied_count`. Run-session, test-run,
 stop and run-python-code refusals answer `403 permission_denied` when the role holds
 the action on no flow; a flow the caller cannot view is answered like a missing one

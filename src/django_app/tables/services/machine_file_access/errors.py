@@ -27,23 +27,23 @@ class _CeilingWording:
 
     A file or folder the saver lacks an action on is told the way every refusal tells
     it; a folder whose contents lack an action is told as such, since the saver may hold
-    the action on the folder itself; what lies inside is only counted.
+    the action on the folder itself; what lies inside is never named.
     """
 
     def __init__(
         self,
         denied: Sequence[DeniedEntity],
         denied_inside: Sequence[DeniedEntity],
-        hidden_denied_count: int,
+        has_hidden_denied_entities: bool,
         more_denied_count: int = 0,
     ):
         self._denied = denied
         self._denied_inside = denied_inside
-        self._hidden_denied_count = hidden_denied_count
+        self._has_hidden_denied_entities = has_hidden_denied_entities
         self._more_denied_count = more_denied_count
 
     def text(self) -> str:
-        sentences = [_DenialWording(self._denied, 0, self._more_denied_count).text()]
+        sentences = [_DenialWording(self._denied, False, self._more_denied_count).text()]
         action_codes_by_folder: dict[str, list[str]] = {}
         for folder in self._denied_inside:
             action_codes_by_folder.setdefault(folder.name, []).append(folder.action)
@@ -51,11 +51,9 @@ class _CeilingWording:
             self._sentence_about_inside(name, action_codes)
             for name, action_codes in action_codes_by_folder.items()
         )
-        if self._hidden_denied_count:
+        if self._has_hidden_denied_entities:
             named = [*self._denied, *self._denied_inside]
-            sentences.append(
-                _DenialWording(named, self._hidden_denied_count)._sentence_about_hidden_items()
-            )
+            sentences.append(_DenialWording(named, True)._sentence_about_hidden_items())
         return " ".join(sentence for sentence in sentences if sentence)
 
     @staticmethod
@@ -72,7 +70,8 @@ class MachineFileAccessDeniedError(EntityPermissionDeniedError):
 
     The `context` is every refusal's: `denied_entities` names the files and folders the saver
     can view (a folder also when something inside it lacks the action), and
-    `hidden_denied_count` counts the others, the items inside such a folder included.
+    `has_hidden_denied_entities` says whether there are others, the items inside such a
+    folder included, never how many.
 
     Args:
         denied: The files and folders the saver lacks an action on.
@@ -85,31 +84,34 @@ class MachineFileAccessDeniedError(EntityPermissionDeniedError):
         *,
         denied: list[DeniedEntity],
         denied_inside: list[DeniedEntity] | None = None,
-        hidden_denied_count: int = 0,
+        has_hidden_denied_entities: bool = False,
         more_denied_count: int = 0,
     ):
         # Kept as given, before the named limit, so refusals of several machines can be
-        # told as one. The response carries the counts the limit leaves
-        # (in its `context`), which may be larger.
+        # told as one. The response carries what the limit leaves (in its `context`):
+        # a larger `more_denied_count`, and hidden items it left out.
         self.denied = list(denied)
         self.denied_inside = list(denied_inside or ())
-        self.given_hidden_denied_count = hidden_denied_count
+        self.given_has_hidden_denied_entities = has_hidden_denied_entities
         self.given_more_denied_count = more_denied_count
         super().__init__(
             denied=[*self.denied, *self.denied_inside],
-            hidden_denied_count=hidden_denied_count,
+            has_hidden_denied_entities=has_hidden_denied_entities,
             more_denied_count=more_denied_count,
         )
 
     def _wording(
-        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+        self,
+        denied: Sequence[DeniedEntity],
+        has_hidden_denied_entities: bool,
+        more_denied_count: int,
     ) -> str:
         # `denied` is what the named limit kept of both lists.
         named = set(denied)
         return _CeilingWording(
             [entity for entity in self.denied if entity in named],
             [entity for entity in self.denied_inside if entity in named],
-            hidden_denied_count,
+            has_hidden_denied_entities,
             more_denied_count,
         ).text()
 
@@ -121,7 +123,7 @@ class _AttachedSurfacesCopyDeniedError(MachineFileAccessDeniedError):
 
     Args:
         refusal: The ceiling's refusal of the refused surfaces' rows judged together, so
-            a file reached through two of them is named or counted once.
+            a file reached through two of them is told once.
     """
 
     def __init__(self, *, surface_names: list[str], refusal: MachineFileAccessDeniedError):
@@ -129,12 +131,15 @@ class _AttachedSurfacesCopyDeniedError(MachineFileAccessDeniedError):
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
-            hidden_denied_count=refusal.given_hidden_denied_count,
+            has_hidden_denied_entities=refusal.given_has_hidden_denied_entities,
             more_denied_count=refusal.given_more_denied_count,
         )
 
     def _wording(
-        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+        self,
+        denied: Sequence[DeniedEntity],
+        has_hidden_denied_entities: bool,
+        more_denied_count: int,
     ) -> str:
         names = [f'"{name}"' for name in self._surface_names]
         if len(names) == 1:
@@ -159,12 +164,15 @@ class _RunsWithFileAccessDeniedError(MachineFileAccessDeniedError):
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
-            hidden_denied_count=refusal.given_hidden_denied_count,
+            has_hidden_denied_entities=refusal.given_has_hidden_denied_entities,
             more_denied_count=refusal.given_more_denied_count,
         )
 
     def _wording(
-        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+        self,
+        denied: Sequence[DeniedEntity],
+        has_hidden_denied_entities: bool,
+        more_denied_count: int,
     ) -> str:
         return self._message
 
@@ -268,14 +276,17 @@ class FlowFilesChangeDeniedError(MachineFileAccessDeniedError):
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
-            hidden_denied_count=refusal.given_hidden_denied_count,
+            has_hidden_denied_entities=refusal.given_has_hidden_denied_entities,
             more_denied_count=refusal.given_more_denied_count,
         )
         # The exception handler reads a detail keyed by a field as that field's error.
         self.detail = {FLOW_FILES_KEY: self.detail}
 
     def _wording(
-        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+        self,
+        denied: Sequence[DeniedEntity],
+        has_hidden_denied_entities: bool,
+        more_denied_count: int,
     ) -> str:
         return self._message
 
@@ -301,15 +312,20 @@ class NodeSurfacesDeniedError(MachineFileAccessDeniedError):
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
-            hidden_denied_count=refusal.given_hidden_denied_count,
+            has_hidden_denied_entities=refusal.given_has_hidden_denied_entities,
             more_denied_count=refusal.given_more_denied_count,
         )
 
     def _wording(
-        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+        self,
+        denied: Sequence[DeniedEntity],
+        has_hidden_denied_entities: bool,
+        more_denied_count: int,
     ) -> str:
         # No refused action on a file the saver can view: told as every ceiling refusal tells it.
-        return self._message or super()._wording(denied, hidden_denied_count, more_denied_count)
+        return self._message or super()._wording(
+            denied, has_hidden_denied_entities, more_denied_count
+        )
 
 
 NODE_LOCKED_MESSAGE = (
@@ -322,7 +338,7 @@ class NodeLockedError(MachineFileAccessDeniedError):
 
     The body names the files as every ceiling refusal does; the message is
     `NODE_LOCKED_MESSAGE`, then one sentence per action the node has on a file the saver
-    can view and lacks. It never counts the files the saver cannot view.
+    can view and lacks. It never tells of the files the saver cannot view.
 
     Args:
         refusal: The ceiling's refusal of every action the node has.
@@ -341,12 +357,15 @@ class NodeLockedError(MachineFileAccessDeniedError):
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
-            hidden_denied_count=refusal.given_hidden_denied_count,
+            has_hidden_denied_entities=refusal.given_has_hidden_denied_entities,
             more_denied_count=refusal.given_more_denied_count,
         )
 
     def _wording(
-        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+        self,
+        denied: Sequence[DeniedEntity],
+        has_hidden_denied_entities: bool,
+        more_denied_count: int,
     ) -> str:
         return self._message
 
@@ -394,12 +413,17 @@ class FlowFilePickDeniedError(MachineFileAccessDeniedError):
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
-            hidden_denied_count=refusal.given_hidden_denied_count,
+            has_hidden_denied_entities=refusal.given_has_hidden_denied_entities,
             more_denied_count=refusal.given_more_denied_count,
         )
 
     def _wording(
-        self, denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int
+        self,
+        denied: Sequence[DeniedEntity],
+        has_hidden_denied_entities: bool,
+        more_denied_count: int,
     ) -> str:
         # No refused row the saver can view: told as every ceiling refusal tells it.
-        return self._message or super()._wording(denied, hidden_denied_count, more_denied_count)
+        return self._message or super()._wording(
+            denied, has_hidden_denied_entities, more_denied_count
+        )

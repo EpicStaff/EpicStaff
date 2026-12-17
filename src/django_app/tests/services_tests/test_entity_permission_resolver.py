@@ -465,7 +465,7 @@ def test_assert_can_lists_every_denied_item(
             {"entity_type": "flow", "id": flow_b.id, "name": "B", "action": "delete"},
             {"entity_type": "flow", "id": flow_a.id, "name": "A", "action": "delete"},
         ],
-        "hidden_denied_count": 0,
+        "has_hidden_denied_entities": False,
         "more_denied_count": 0,
     }
     assert str(error.value.detail) == 'You can\'t delete 2 flows: "B", "A".'
@@ -484,7 +484,7 @@ def test_assert_can_names_twenty_requested_items_and_counts_the_rest(acme, suppo
     assert [entity["name"] for entity in body["denied_entities"]] == [
         f"Flow {number:02}" for number in range(24, 4, -1)
     ]
-    assert (body["more_denied_count"], body["hidden_denied_count"]) == (5, 0)
+    assert (body["more_denied_count"], body["has_hidden_denied_entities"]) == (5, False)
     assert str(error.value.detail).endswith('"Flow 05". … and 5 more.')
 
 
@@ -512,10 +512,11 @@ def test_assert_can_on_every_names_twenty_viewable_items_and_counts_the_rest(
         f"Flow {number:02}" for number in range(20)
     ]
     assert {entity["action"] for entity in body["denied_entities"]} == {"use"}
-    # A hidden flow and an id that does not exist are both refused, and only counted.
-    assert (body["more_denied_count"], body["hidden_denied_count"]) == (3, 2)
+    # A hidden flow and an id that does not exist are both refused, and never counted.
+    assert (body["more_denied_count"], body["has_hidden_denied_entities"]) == (3, True)
+    assert "hidden_denied_count" not in body
     assert str(error.value.detail).endswith(
-        "… and 3 more. It also affects 2 items you can't see."
+        "… and 3 more. It also affects some items you don't have access to."
     )
 
 
@@ -694,7 +695,7 @@ def test_denial_is_rendered_with_the_denied_entities():
                     "denied_entities": [
                         {"entity_type": "flow", "id": 7, "name": "Refund bot", "action": "update"}
                     ],
-                    "hidden_denied_count": 0,
+                    "has_hidden_denied_entities": False,
                     "more_denied_count": 0,
                 },
             }
@@ -707,16 +708,14 @@ def _denied(entity_type, name, action):
 
 
 @pytest.mark.parametrize(
-    ("denied", "hidden_denied_count", "expected"),
+    ("denied", "expected"),
     [
         (
             [_denied("flow", name, "delete") for name in ("A", "B", "C")],
-            0,
             'You can\'t delete 3 flows: "A", "B", "C".',
         ),
         (
             [_denied("python_tool", "Fetch page", "export")],
-            0,
             'You can\'t export the python tool "Fetch page": '
             "your role does not have Export on it.",
         ),
@@ -726,33 +725,49 @@ def _denied(entity_type, name, action):
                 _denied("secret", "KEY", "use"),
                 _denied("flow", "B", "read"),
             ],
-            0,
             'You can\'t view 2 flows: "A", "B". '
             'You can\'t use the secret "KEY": your role does not have Use on it.',
         ),
-        (
-            [_denied("flow", "A", "use")],
-            2,
-            'You can\'t use the flow "A": your role does not have Use on it. '
-            "It also affects 2 items you can't see.",
-        ),
-        ([], 1, "You can't do this: it affects 1 item you can't see."),
     ],
-    ids=["several-items", "two-word-kind", "several-kinds", "with-hidden-items", "hidden-items-only"],
+    ids=["several-items", "two-word-kind", "several-kinds"],
 )
-def test_denial_says_which_items_and_which_action(denied, hidden_denied_count, expected):
-    error = EntityPermissionDeniedError(denied=denied, hidden_denied_count=hidden_denied_count)
+def test_denial_says_which_items_and_which_action(denied, expected):
+    error = EntityPermissionDeniedError(denied=denied)
 
     assert str(error.detail) == expected
-    assert error.context["hidden_denied_count"] == hidden_denied_count
+    assert error.context["has_hidden_denied_entities"] is False
+
+
+@pytest.mark.parametrize(
+    ("denied", "named", "expected"),
+    [
+        (
+            [_denied("flow", "A", "use")],
+            ["A"],
+            'You can\'t use the flow "A": your role does not have Use on it. '
+            "It also affects some items you don't have access to.",
+        ),
+        ([], [], "You can't do this: it affects some items you don't have access to."),
+    ],
+    ids=["with-a-named-item", "nothing-named"],
+)
+def test_denial_over_hidden_items_says_some_and_never_how_many(denied, named, expected):
+    """The refusal also affects items the caller can't view: it tells that some are
+    affected, never how many, and names none of them."""
+    error = EntityPermissionDeniedError(denied=denied, has_hidden_denied_entities=True)
+
+    assert str(error.detail) == expected
+    assert error.context["has_hidden_denied_entities"] is True
+    assert "hidden_denied_count" not in error.context
+    assert [entity["name"] for entity in error.context["denied_entities"]] == named
 
 
 @pytest.mark.parametrize(
     ("named_items", "hidden_items", "expected_counts"),
-    [(20, 0, (0, 0)), (21, 0, (1, 0)), (20, 2, (0, 2)), (19, 2, (0, 1))],
+    [(20, 0, (0, False)), (21, 0, (1, False)), (20, 2, (0, True)), (19, 2, (0, True))],
     ids=["at-the-limit", "one-past", "hidden-past-the-limit", "hidden-across-the-limit"],
 )
-def test_denial_names_at_most_twenty_items_and_counts_hidden_ones_as_hidden(
+def test_denial_names_at_most_twenty_items_and_tells_of_hidden_ones_as_hidden(
     named_items, hidden_items, expected_counts
 ):
     # Each viewable item is refused two actions: an item counts once, however many.
@@ -770,12 +785,12 @@ def test_denial_names_at_most_twenty_items_and_counts_hidden_ones_as_hidden(
     assert len({(entity["entity_type"], entity["name"]) for entity in body["denied_entities"]}) == min(
         named_items + hidden_items, 20
     )
-    assert (body["more_denied_count"], body["hidden_denied_count"]) == expected_counts
+    assert (body["more_denied_count"], body["has_hidden_denied_entities"]) == expected_counts
 
 
 def test_denial_counts_two_hidden_items_of_one_name_as_two():
     # 19 viewable flows, then two hidden secrets both named "API key", each refused View
-    # and Use: 21 items, so the second secret is left out and counted as hidden.
+    # and Use: 21 items, so the second secret is left out, and told of as hidden.
     denied = [
         DeniedEntity(entity_type="flow", id=number, name=f"Flow {number}", action="update")
         for number in range(19)
@@ -788,7 +803,7 @@ def test_denial_counts_two_hidden_items_of_one_name_as_two():
     body = EntityPermissionDeniedError(denied=denied).context
 
     assert [entity["action"] for entity in body["denied_entities"][19:]] == ["read", "use"]
-    assert (body["more_denied_count"], body["hidden_denied_count"]) == (0, 1)
+    assert (body["more_denied_count"], body["has_hidden_denied_entities"]) == (0, True)
 
 
 # ---- action codes ----

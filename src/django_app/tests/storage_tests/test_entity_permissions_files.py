@@ -233,7 +233,7 @@ def test_folder_delete_is_refused_when_one_item_inside_cannot_be_deleted(member,
 
     assert response.status_code == 403, response.content
     assert error_context(response.json())["denied_entities"] == refused((view_only, "delete"))
-    assert error_context(response.json())["hidden_denied_count"] == 1
+    assert error_context(response.json())["has_hidden_denied_entities"] is True
     assert all(
         is_live(acme, path)
         for path in ("reports/", "reports/a.csv", "reports/b.csv", "reports/c.csv")
@@ -256,8 +256,9 @@ def test_folder_delete_refusal_names_twenty_items_inside_and_counts_the_rest(
     assert response.status_code == 403, response.content
     body = response.json()
     assert error_context(body)["denied_entities"] == refused(*((item, "delete") for item in inside[:20]))
-    assert (error_context(body)["more_denied_count"], error_context(body)["hidden_denied_count"]) == (3, 1)
+    assert (error_context(body)["more_denied_count"], error_context(body)["has_hidden_denied_entities"]) == (3, True)
     assert "… and 3 more." in error_text(body)
+    assert "It also affects some items you don't have access to." in error_text(body)
     assert is_live(acme, "reports/00.csv")
 
 

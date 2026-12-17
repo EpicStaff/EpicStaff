@@ -112,7 +112,8 @@ def test_folder_reset_with_the_rules_inside_is_one_line_telling_no_number_of_hid
     patch_role(client_of(saver, acme), edited, {"entity_permission_changes": [reset]}, django_capture_on_commit_callbacks)
 
     # Only the rule the saver can view is counted; the hidden one is told without a number.
-    assert sent_events[0].details == ['File "hr": reset to default, and 1 rule inside it and some you can\'t see']
+    (line,) = sent_events[0].details
+    assert_tells_of_hidden_items_without_a_number(line, 'File "hr": reset to default, and 1 rule inside it ')
 
 
 def test_update_of_per_item_rules_alone_is_recorded_as_updated(
@@ -263,9 +264,9 @@ def test_removing_an_action_everywhere_is_one_line_telling_no_number_of_hidden_i
 
     patch_role(client_of(saver, acme), edited, body, django_capture_on_commit_callbacks)
 
-    assert [(event.action, event.details) for event in sent_events] == [
-        ("updated", ["Removed Edit from 1 file and from some you can't see."])
-    ]
+    ((action, (line,)),) = [(event.action, event.details) for event in sent_events]
+    assert action == "updated"
+    assert_tells_of_hidden_items_without_a_number(line, "Removed Edit from 1 file ")
 
 
 def test_default_actions_change_alone_is_one_record_that_names_no_flow(
@@ -309,24 +310,22 @@ def test_role_duplicate_records_its_source_and_counts_the_copied_rules(
         )
 
     assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert [(event.action, event.details) for event in sent_events] == [
-        (
-            "created",
-            [
-                'Copied from role "Support"',
-                "Default Actions for flows: + View, + Export",
-                "Default Actions for secrets: + View",
-                "Apply Default Actions to new secrets: off",
-                # The rule on "Payroll bot", hidden from the copier, is told without a number.
-                "Copied 1 own rule and some on items you can't see.",
-            ],
-        )
+    ((action, details),) = [(event.action, event.details) for event in sent_events]
+    assert action == "created"
+    assert details[:-1] == [
+        'Copied from role "Support"',
+        "Default Actions for flows: + View, + Export",
+        "Default Actions for secrets: + View",
+        "Apply Default Actions to new secrets: off",
     ]
+    # The rule on "Payroll bot", hidden from the copier, is told without a number.
+    assert_tells_of_hidden_items_without_a_number(details[-1], "Copied 1 own rule ")
 
 
 @pytest.mark.parametrize(
     ("saver_flow_actions", "expected_line"),
-    [(READ, "Copied 1 own rule."), (0, "Copied own rules on items you can't see.")],
+    # None: the line tells of rules on hidden items alone, without a number.
+    [(READ, "Copied 1 own rule."), (0, None)],
 )
 def test_role_duplicate_counts_a_rule_on_a_binned_item_by_what_the_saver_could_view(
     django_user_model,
@@ -351,4 +350,7 @@ def test_role_duplicate_counts_a_rule_on_a_binned_item_by_what_the_saver_could_v
         )
 
     assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert sent_events[0].details[-1] == expected_line
+    if expected_line is None:
+        assert_tells_of_hidden_items_without_a_number(sent_events[0].details[-1], "Copied ")
+    else:
+        assert sent_events[0].details[-1] == expected_line

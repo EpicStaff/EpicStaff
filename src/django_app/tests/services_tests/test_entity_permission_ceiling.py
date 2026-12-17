@@ -112,10 +112,11 @@ def rule_masks(kind, role):
 
 
 def refused_items(raised):
-    """The items a refusal names and how many more it only counts."""
+    """The items a refusal names, and whether it also affects items it does not name."""
     body = raised.value.context
+    assert "hidden_denied_count" not in body
     named = [(entity["name"], entity["action"]) for entity in body["denied_entities"]]
-    return named, body["hidden_denied_count"]
+    return named, body["has_hidden_denied_entities"]
 
 
 # ---- an own rule: the saver must hold what the rule adds, on that item ----
@@ -135,7 +136,7 @@ def test_cannot_add_edit_on_a_flow_the_saver_cannot_edit(editor, acme, refund_bo
             actor=acting_with(saver),
         )
 
-    assert refused_items(raised) == ([("Refund bot", "update")], 0)
+    assert refused_items(raised) == ([("Refund bot", "update")], False)
     assert 'the flow "Refund bot"' in str(raised.value.detail)
     assert rule_masks(FLOW, support) == {}
 
@@ -191,7 +192,7 @@ def test_removing_an_own_rule_is_refused_when_the_default_gives_more_than_the_sa
             actor=acting_with(saver),
         )
 
-    assert refused_items(raised) == ([("Refund bot", "update")], 0)
+    assert refused_items(raised) == ([("Refund bot", "update")], False)
     assert rule_masks(FLOW, support) == {refund_bot.pk: READ}
 
 
@@ -231,7 +232,7 @@ def test_cannot_widen_default_beyond_the_savers_own_default_actions(editor, acme
         )
 
     # A refusal about no single item has the shape of one about items.
-    assert refused_items(raised) == ([], 0)
+    assert refused_items(raised) == ([], False)
     assert default_actions_of(support) == {"flows": READ}
 
 
@@ -265,7 +266,7 @@ def test_cannot_give_an_action_everywhere_when_one_flow_is_beyond_the_saver(
             actor=acting_with(saver),
         )
 
-    assert refused_items(raised) == ([("Payroll", "update")], 0)
+    assert refused_items(raised) == ([("Payroll", "update")], False)
     assert [actions_on(support, FLOW, flow) for flow in (refund_bot, payroll)] == [READ, READ]
 
 
@@ -297,7 +298,7 @@ def test_widening_default_actions_alone_reaches_no_flow_and_needs_the_savers_new
     else:
         with pytest.raises(PermissionEscalationError) as raised:
             editor.apply(role=support, changes=wider, actor=acting_with(saver))
-        assert refused_items(raised) == ([], 0)
+        assert refused_items(raised) == ([], False)
 
     expected = READ | UPDATE if saver_setting_on else READ
     assert default_actions_of(support) == {"flows": expected}
@@ -327,7 +328,7 @@ def test_giving_an_action_everywhere_over_twenty_five_flows_beyond_the_saver_nam
     body = raised.value.context
     assert len(body["denied_entities"]) == 20
     assert {entity["action"] for entity in body["denied_entities"]} == {"update"}
-    assert (body["more_denied_count"], body["hidden_denied_count"]) == (5, 0)
+    assert (body["more_denied_count"], body["has_hidden_denied_entities"]) == (5, False)
     assert str(raised.value.detail).endswith("… and 5 more.")
     assert rule_masks(FLOW, support) == {}
 
@@ -348,8 +349,10 @@ def test_giving_an_action_everywhere_is_refused_for_a_flow_the_saver_cannot_see(
             actor=acting_with(saver),
         )
 
-    assert refused_items(raised) == ([], 1)
-    assert "1 item you can't see" in str(raised.value.detail)
+    assert refused_items(raised) == ([], True)
+    assert str(raised.value.detail).endswith(
+        " You can't do this: it affects some items you don't have access to."
+    )
     assert "Payroll" not in str(raised.value.detail)
 
 
@@ -383,7 +386,7 @@ def test_widening_default_counts_a_flow_whose_own_rule_the_same_save_removes(
             actor=acting_with(saver),
         )
 
-    assert refused_items(raised) == ([("Refund bot", "update")], 0)
+    assert refused_items(raised) == ([("Refund bot", "update")], False)
 
 
 @pytest.mark.django_db
@@ -440,7 +443,7 @@ def test_giving_an_action_everywhere_is_refused_over_a_flow_in_the_recycle_bin_b
             actor=acting_with(saver),
         )
 
-    assert refused_items(raised) == ([], 1)
+    assert refused_items(raised) == ([], True)
     assert "Refund bot" not in str(raised.value.detail)
     assert rule_masks(FLOW, support) == {}
 
@@ -510,7 +513,7 @@ def test_an_action_the_saver_lacks_on_one_item_is_beyond_them_for_every_kind(
     holds_it_on_the_item = custom_role(
         acme, "Night shift", {resource_type: READ}, rules=[(kind, item, READ | action)]
     )
-    refusal = ([("Shared item", action_code)], 0)
+    refusal = ([("Shared item", action_code)], False)
 
     with pytest.raises(PermissionEscalationError) as by_an_own_rule:
         editor.apply(
@@ -599,8 +602,9 @@ def test_removing_an_action_on_a_hidden_flow_is_allowed_and_names_nothing(
 
     assert default_actions_of(support) == {"flows": READ}
     assert [actions_on(support, FLOW, flow) for flow in (refund_bot, payroll)] == [READ, READ]
-    # The hidden flow is told without a number.
-    assert "Edit will be removed from 1 flow and from some items you can't see." in summary.lines
+    # The hidden flow is told without a number; the one flow the saver views is counted.
+    (edit_line,) = [line for line in summary.lines if line.startswith("Edit will be removed from")]
+    assert_tells_of_hidden_items_without_a_number(edit_line, "Edit will be removed from 1 flow ")
     assert "Payroll" not in " ".join(summary.lines)
 
 
@@ -739,7 +743,7 @@ def test_widening_default_under_the_checkbox_needs_it_on_the_savers_role(
     if role_has_it_on:
         with pytest.raises(PermissionEscalationError) as raised:
             editor.apply(role=support, changes=wider, actor=acting_with(saver))
-        assert refused_items(raised) == ([], 0)
+        assert refused_items(raised) == ([], False)
     else:
         editor.apply(role=support, changes=wider, actor=acting_with(saver))
 
@@ -856,7 +860,7 @@ def test_saver_cannot_give_their_own_role_an_action_they_lack_on_a_flow(
             actor=acting_with(own_role),
         )
 
-    assert refused_items(raised) == ([("Refund bot", "update")], 0)
+    assert refused_items(raised) == ([("Refund bot", "update")], False)
     assert rule_masks(FLOW, own_role) == {refund_bot.pk: READ}
     assert default_actions_of(own_role) == {"flows": READ | UPDATE}
 
@@ -891,7 +895,7 @@ def test_actor_without_a_role_is_refused_any_gain(
     with pytest.raises(PermissionEscalationError):
         ceiling.assert_role_within(actor=without_a_role, org_id=acme.id, role=one_flow_only)
 
-    assert refused_items(raised) == ([], 1)
+    assert refused_items(raised) == ([], True)
     assert "Refund bot" not in str(raised.value.detail)
 
 
@@ -964,7 +968,7 @@ def test_role_with_an_own_rule_beyond_the_assigner_on_one_flow_is_refused(
     with pytest.raises(PermissionEscalationError) as raised:
         ceiling.assert_role_within(actor=acting_with(assigner), org_id=acme.id, role=support)
 
-    assert refused_items(raised) == ([("Refund bot", "update")], 0)
+    assert refused_items(raised) == ([("Refund bot", "update")], False)
 
 
 @pytest.mark.django_db
@@ -981,7 +985,7 @@ def test_role_whose_default_reaches_a_flow_hidden_from_the_assigner_is_refused(
         with pytest.raises(PermissionEscalationError) as raised:
             ceiling.assert_role_within(actor=acting_with(assigner), org_id=acme.id, role=role)
 
-        assert refused_items(raised) == ([], 1)
+        assert refused_items(raised) == ([], True)
         assert "Payroll" not in str(raised.value.detail)
 
 
@@ -1022,7 +1026,7 @@ def test_role_that_applies_its_default_actions_to_new_flows_needs_that_of_the_as
         with pytest.raises(PermissionEscalationError) as raised:
             ceiling.assert_role_within(actor=assigner, org_id=acme.id, role=role)
 
-        assert refused_items(raised) == ([], 0)
+        assert refused_items(raised) == ([], False)
     ceiling.assert_role_within(actor=assigner, org_id=acme.id, role=views_no_new_flows)
 
 
@@ -1051,7 +1055,7 @@ def test_role_with_a_rule_beyond_the_assigner_on_a_flow_in_the_recycle_bin_is_re
     with pytest.raises(PermissionEscalationError) as raised:
         ceiling.assert_role_within(actor=acting_with(assigner), org_id=acme.id, role=support)
 
-    assert refused_items(raised) == ([], 1)
+    assert refused_items(raised) == ([], True)
     assert "Refund bot" not in str(raised.value.detail)
 
 
@@ -1098,7 +1102,7 @@ def test_an_item_a_save_names_that_cannot_be_read_is_refused_and_not_named(ceili
             actor=acting_with(saver), org_id=acme.id, role=support, before=stored, after=with_a_rule
         )
 
-    assert refused_items(raised) == ([], 1)
+    assert refused_items(raised) == ([], True)
     assert "Foreign bot" not in str(raised.value.detail)
 
 
@@ -1129,8 +1133,8 @@ def test_files_where_the_saver_holds_less_refuse_giving_everywhere_and_widening_
             role=support, changes=access({"files": READ | UPDATE}), actor=acting_with(saver)
         )
 
-    assert refused_items(by_giving_everywhere) == ([("finance", "update")], 0)
-    assert refused_items(by_widening_default) == ([("finance", "update")], 0)
+    assert refused_items(by_giving_everywhere) == ([("finance", "update")], False)
+    assert refused_items(by_widening_default) == ([("finance", "update")], False)
     assert default_actions_of(support) == {"files": READ}
     assert [actions_on(support, FILE, item) for item in (finance, report)] == [READ, READ]
 
@@ -1168,7 +1172,7 @@ def test_widening_files_default_is_judged_at_the_savers_file_rules(
     with pytest.raises(PermissionEscalationError) as raised:
         editor.apply(role=night_shift, changes=widening, actor=acting_with(saver))
 
-    assert refused_items(raised) == ([("q4.csv", "delete")], 0)
+    assert refused_items(raised) == ([("q4.csv", "delete")], False)
     assert default_actions_of(night_shift) == {"files": 0}
 
 
@@ -1189,7 +1193,7 @@ def test_folder_rule_cannot_give_more_than_the_saver_holds_deeper_inside(editor,
             actor=acting_with(saver),
         )
 
-    assert refused_items(raised) == ([("payroll", "update")], 0)
+    assert refused_items(raised) == ([("payroll", "update")], False)
     assert rule_masks(FILE, support) == {}
 
 
@@ -1226,7 +1230,7 @@ def test_folder_rule_cannot_give_create_the_saver_lacks_in_that_folder(editor, a
             actor=acting_with(saver),
         )
 
-    assert refused_items(raised) == ([("inbox", "create")], 0)
+    assert refused_items(raised) == ([("inbox", "create")], False)
 
 
 @pytest.mark.django_db
@@ -1249,7 +1253,7 @@ def test_assigning_a_role_compares_files_along_the_folder_tree(ceiling, acme):
             actor=acting_with(holds_less_deeper), org_id=acme.id, role=support
         )
 
-    assert refused_items(raised) == ([], 1)
+    assert refused_items(raised) == ([], True)
     assert "payroll" not in str(raised.value.detail)
 
 
@@ -1265,7 +1269,7 @@ def restore_storage_batch(row):
 def test_widening_files_default_over_a_binned_folder(editor, acme):
     """The folder "finance" is in the recycle bin with its file, and the saver only views it.
     The saver's rule there still counts, so the saver cannot widen the Default Actions with
-    Edit, and the binned folder is counted, never named. A superadmin can: Edit does not reach
+    Edit, and the binned folder is never named. A superadmin can: Edit does not reach
     the binned items, and restored, both keep the View the role had."""
     finance, report = store(acme, "finance/", "finance/report.csv")
     saver = custom_role(
@@ -1277,7 +1281,7 @@ def test_widening_files_default_over_a_binned_folder(editor, acme):
 
     with pytest.raises(PermissionEscalationError) as raised:
         editor.apply(role=support, changes=wider, actor=acting_with(saver))
-    assert refused_items(raised) == ([], 1)
+    assert refused_items(raised) == ([], True)
     assert "finance" not in str(raised.value.detail)
 
     editor.apply(role=support, changes=wider, actor=SUPERADMIN)
@@ -1288,7 +1292,9 @@ def test_widening_files_default_over_a_binned_folder(editor, acme):
 
 
 @pytest.mark.django_db
-def test_rule_on_a_folder_in_the_recycle_bin_is_counted_and_never_named(editor, ceiling, acme):
+def test_rule_on_a_folder_in_the_recycle_bin_holds_the_saver_back_and_is_never_named(
+    editor, ceiling, acme
+):
     """Restored, the folder "finance" brings the saver's rule back: inside it the saver only
     views, so giving every file Edit, or handing out a role that edits there, is refused.
     A new stored "finance" folder takes the path but not the binned folder's rule."""
@@ -1310,7 +1316,7 @@ def test_rule_on_a_folder_in_the_recycle_bin_is_counted_and_never_named(editor, 
     with pytest.raises(PermissionEscalationError):
         ceiling.assert_role_within(actor=acting_with(saver), org_id=acme.id, role=edits_files)
 
-    assert refused_items(raised) == ([], 1)
+    assert refused_items(raised) == ([], True)
     assert "finance" not in str(raised.value.detail)
     assert rule_masks(FILE, support) == {}
 
@@ -1323,7 +1329,7 @@ def test_widening_a_binned_folder_rule_is_held_to_the_actor_on_rows_binned_befor
     """"secret/a.txt" was binned on its own, then "secret" with the role's rule 0 on it,
     then another "secret". Both roles view files by default. Widening the role's rule on
     the binned "secret" to View gives it View on "a.txt", which no rule point stands for:
-    refused, and only counted, when the actor's rule on the other binned "secret" hides it."""
+    refused, and never named, when the actor's rule on the other binned "secret" hides it."""
     hidden_folder, _ = store(acme, "secret/", "secret/a.txt")
     StorageFileSync.on_soft_delete(acme.id, "secret/a.txt", user=None)
     StorageFileSync.on_soft_delete(acme.id, "secret/", user=None)
@@ -1354,7 +1360,7 @@ def test_widening_a_binned_folder_rule_is_held_to_the_actor_on_rows_binned_befor
         return
     with pytest.raises(PermissionEscalationError) as raised:
         widen()
-    assert refused_items(raised) == ([], 1)
+    assert refused_items(raised) == ([], True)
     assert "secret" not in str(raised.value.detail)
 
 
@@ -1402,46 +1408,18 @@ def test_a_binned_file_below_stored_folders_is_held_to_the_actor(
         return
     with pytest.raises(PermissionEscalationError) as raised:
         run()
-    assert refused_items(raised) == ([], 1)
+    assert refused_items(raised) == ([], True)
     assert "r.txt" not in str(raised.value.detail)
 
 
 @pytest.mark.django_db
-def test_rows_of_a_batch_binned_at_a_binned_folders_path_are_counted_once(editor, acme):
-    """"finance" was binned whole twice, each time holding a file and the saver's rule
-    letting it only view. Giving every file Edit is refused on each binned folder; each
-    file is decided by its own folder, so it is not counted again under the other."""
-    first_finance, _ = store(acme, "finance/", "finance/a.csv")
-    StorageFileSync.on_soft_delete(acme.id, "finance/", user=None)
-    second_finance, _ = store(acme, "finance/", "finance/b.csv")
-    StorageFileSync.on_soft_delete(acme.id, "finance/", user=None)
-    saver = custom_role(
-        acme,
-        "Role manager",
-        {"files": READ | UPDATE},
-        rules=[(FILE, first_finance, READ), (FILE, second_finance, READ)],
-    )
-    support = custom_role(acme, "Support", {"files": READ})
-
-    with pytest.raises(PermissionEscalationError) as raised:
-        editor.apply(
-            role=support,
-            changes=access(give_actions_everywhere={FILE: READ | UPDATE}),
-            actor=acting_with(saver),
-        )
-
-    assert refused_items(raised) == ([], 2)
-    assert "finance" not in str(raised.value.detail)
-
-
-@pytest.mark.django_db
-def test_every_row_binned_below_a_binned_folder_is_counted_at_a_cost_that_ignores_them(
+def test_widening_a_rule_over_rows_binned_below_a_binned_folder_is_refused_at_a_cost_that_ignores_them(
     ceiling, acme, beta
 ):
     """"secret/sub" was binned with its files, then "secret" with the role's rule 0 on it,
     then another "secret" with the actor's rule hiding it. Widening the role's rule to View
-    gives it View on the binned "sub" and on each file in it: each is counted, and four
-    times the files cost no more queries than one."""
+    gives it View on the binned "sub" and on each file in it: refused, naming none of them,
+    and four times the files cost no more queries than one."""
 
     def widen_with_files_below(org, file_count):
         file_paths = [f"secret/sub/{number}.txt" for number in range(file_count)]
@@ -1477,8 +1455,8 @@ def test_every_row_binned_below_a_binned_folder_is_counted_at_a_cost_that_ignore
     one_file, one_file_queries = widen_with_files_below(acme, 1)
     four_files, four_files_queries = widen_with_files_below(beta, 4)
 
-    assert one_file == ([], 2)
-    assert four_files == ([], 5)
+    assert one_file == ([], True)
+    assert four_files == ([], True)
     assert four_files_queries == one_file_queries
 
 

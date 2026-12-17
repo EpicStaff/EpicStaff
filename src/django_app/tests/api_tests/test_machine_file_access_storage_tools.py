@@ -167,7 +167,7 @@ def test_adding_a_storage_tool_to_a_shared_surface_counts_for_each_node_listing_
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert error_context(response.json())["hidden_denied_count"] == 1
+    assert error_context(response.json())["has_hidden_denied_entities"] is True
     assert not SurfacePythonTool.objects.filter(python_tool=csv_parser).exists()
 
 
@@ -189,7 +189,7 @@ def test_placing_a_storage_tool_in_an_agents_realtime_chat_needs_the_chats_file_
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert error_context(response.json())["hidden_denied_count"] == 1
+    assert error_context(response.json())["has_hidden_denied_entities"] is True
     assert not agent.default_surfaces.exists()
 
 
@@ -208,7 +208,7 @@ def test_handing_a_surface_with_a_storage_tool_to_an_agent_needs_its_chats_file_
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert error_context(response.json())["hidden_denied_count"] == 1
+    assert error_context(response.json())["has_hidden_denied_entities"] is True
     office_tools.refresh_from_db()
     assert office_tools.owner_agent_id is None
 
@@ -237,7 +237,7 @@ def test_creating_a_surface_with_a_storage_tool_for_an_agent_needs_its_chats_fil
     created = Surface.objects.filter(name="Office tools")
     if refused:
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert error_context(response.json())["hidden_denied_count"] == 1
+        assert error_context(response.json())["has_hidden_denied_entities"] is True
         assert not created.exists()
     else:
         assert response.status_code == status.HTTP_201_CREATED, response.content
@@ -272,7 +272,7 @@ def test_restoring_a_surface_that_brings_a_storage_tool_back_to_a_node_needs_its
 
     if refused:
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert error_context(response.json())["hidden_denied_count"] == 1
+        assert error_context(response.json())["has_hidden_denied_entities"] is True
         assert not Surface.objects.filter(pk=office_tools.pk).exists()
     else:
         assert response.status_code == status.HTTP_200_OK, response.content
@@ -307,7 +307,7 @@ def test_restoring_a_surface_with_a_storage_tool_counts_a_node_in_the_bin_listin
 
     if refused:
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert error_context(response.json())["hidden_denied_count"] == 1
+        assert error_context(response.json())["has_hidden_denied_entities"] is True
         assert not Surface.objects.filter(pk=office_tools.pk).exists()
     else:
         assert response.status_code == status.HTTP_200_OK, response.content

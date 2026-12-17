@@ -119,11 +119,11 @@ describe('forbiddenInterceptor', () => {
                         { entity_type: 'flow', id: 4, name: 'Billing', action: 'use' },
                         { entity_type: 'flow', id: null, name: 'Payroll', action: 'use' },
                     ],
-                    hidden_denied_count: 2,
+                    has_hidden_denied_entities: true,
                 },
                 'trigger_nodes_require_use_permission'
             ),
-            toast: `Creating trigger nodes requires Run on their flows. Not allowed: Flow "Billing", Flow "Payroll" … and 2 you can't see.`,
+            toast: `Creating trigger nodes requires Run on their flows. Not allowed: Flow "Billing", Flow "Payroll" … and some you don't have access to.`,
         },
     ])(
         'shows a $code 403 with the refused items, keeps the session and fails the caller',

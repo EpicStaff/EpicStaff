@@ -230,7 +230,7 @@ def test_tool_used_by_a_hidden_agent_still_locks_without_naming_it(
     body = response.json()
     assert error_text(body) == LOCKED
     assert error_context(body)["denied_entities"] == []
-    assert error_context(body)["hidden_denied_count"] == 1
+    assert error_context(body)["has_hidden_denied_entities"] is True
     assert "Accountant" not in response.content.decode()
     assert "report.csv" not in response.content.decode()
 

@@ -522,13 +522,15 @@ class PythonCodeToolViewSet(
         )
         confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
         if "variables" in serializer.validated_data and confirmed != "true":
-            broken, hidden_count = ToolConnectionImpactService.find_broken_connections(
-                serializer.instance,
-                serializer.validated_data["variables"],
-                _resolver=self.get_entity_permission_resolver(),
+            broken, has_hidden_broken_connections = (
+                ToolConnectionImpactService.find_broken_connections(
+                    serializer.instance,
+                    serializer.validated_data["variables"],
+                    _resolver=self.get_entity_permission_resolver(),
+                )
             )
-            if broken or hidden_count:
-                raise ToolUpdateBreaksConnectionsError(broken, hidden_count)
+            if broken or has_hidden_broken_connections:
+                raise ToolUpdateBreaksConnectionsError(broken, has_hidden_broken_connections)
         super().perform_update(serializer)
 
     def get_serializer_context(self):

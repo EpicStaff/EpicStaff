@@ -9,7 +9,6 @@ from typing import ClassVar
 from django.apps import apps
 from django.db.models import (
     Case,
-    Count,
     Expression,
     IntegerField,
     Min,
@@ -40,9 +39,6 @@ from rbac.models.enums import Permission, ResourceType
 
 # The name under which a row carries a principal's actions on it (`with_actions`).
 _MASK_ANNOTATION = "entity_permissions_mask"
-
-# How many binned rows one row of `_rows_narrowed_below` stands for.
-_NARROWED_ROW_COUNT = "narrowed_row_count"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -153,8 +149,7 @@ class EntityPermissionKind(ABC):
 
         Items the points' rules decide for in a way no point stands for; read in one
         query, in the shape of the points. Items that every rule answers alike come as
-        one unsaved row, which carries how many it stands for in `_NARROWED_ROW_COUNT`.
-        None for a flat kind: there a rule decides for its own item only.
+        one unsaved row. None for a flat kind: there a rule decides for its own item only.
         """
         return []
 
@@ -350,7 +345,7 @@ class StorageEntityPermissionKind(EntityPermissionKind):
             .filter(self.org_scope_q(org_id))
             .exclude(pk__in=[point.pk for point in points])
             .values("org_id", "parent_path", "item_type", "soft_delete_batch", _BATCH_ROOT)
-            .annotate(sample_path=Min("path"), row_count=Count("pk"))
+            .annotate(sample_path=Min("path"))
             .order_by("org_id", "parent_path", "item_type", "soft_delete_batch")
         )
         return [self._narrowed_group_row(group) for group in groups]
@@ -365,7 +360,6 @@ class StorageEntityPermissionKind(EntityPermissionKind):
             soft_delete_batch=group["soft_delete_batch"],
         )
         setattr(row, _BATCH_ROOT, group[_BATCH_ROOT])
-        setattr(row, _NARROWED_ROW_COUNT, group["row_count"])
         return row
 
     def _actions_by_rules(

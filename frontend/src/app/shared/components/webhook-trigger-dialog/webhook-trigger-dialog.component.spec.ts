@@ -276,7 +276,7 @@ describe('WebhookTriggerDialogComponent', () => {
                 'Editing this trigger needs the Run permission on every flow that uses it.',
                 {
                     denied_entities: [{ entity_type: 'flow', id: 3, name: 'Billing', action: 'use' }],
-                    hidden_denied_count: 1,
+                    has_hidden_denied_entities: true,
                 },
                 'trigger_nodes_require_use_permission'
             ),
@@ -291,7 +291,7 @@ describe('WebhookTriggerDialogComponent', () => {
                 (message) => (message.textContent ?? '').trim()
             )
         ).toEqual([
-            `Editing this trigger needs the Run permission on every flow that uses it. Not allowed: Flow "Billing" … and 1 you can't see.`,
+            `Editing this trigger needs the Run permission on every flow that uses it. Not allowed: Flow "Billing" … and some you don't have access to.`,
         ]);
         expect(setup.host.querySelector('app-error-banner')?.textContent?.trim() ?? '').toBe('');
         expect(setup.close).not.toHaveBeenCalled();

@@ -97,11 +97,11 @@ class TestToolUpdateBreaksConnections:
                 "missing_settings": ["token"],
             },
         ]
-        assert error_context(response.json())["hidden_count"] == 0
+        assert error_context(response.json())["has_hidden_broken_connections"] is False
         tool.refresh_from_db()
         assert [variable["name"] for variable in tool.variables] == ["db_uri"]
 
-    def test_connections_in_places_the_caller_cannot_view_are_only_counted(
+    def test_connections_in_places_the_caller_cannot_view_are_never_named_or_counted(
         self, django_user_model, acme, tool
     ):
         role = make_role(
@@ -137,7 +137,8 @@ class TestToolUpdateBreaksConnections:
             (entry["surface"], entry["flow"], entry["node"])
             for entry in error_context(response.json())["broken_connections"]
         ] == [("Refund surface", None, None), (None, "Refund flow", "Refund task")]
-        assert error_context(response.json())["hidden_count"] == 2
+        assert error_context(response.json())["has_hidden_broken_connections"] is True
+        assert "hidden_count" not in error_context(response.json())
         assert "Payroll" not in response.content.decode()
 
     def test_confirming_saves_the_update(self, client, tool, connections):

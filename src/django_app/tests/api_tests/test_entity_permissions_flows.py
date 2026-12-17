@@ -100,7 +100,7 @@ def test_bulk_delete_with_one_view_only_id_is_refused_as_a_whole(support_client,
 
     assert response.status_code == 403, response.content
     assert error_context(response.json())["denied_entities"] == denied_delete_of(flows.order_status)
-    assert error_context(response.json())["hidden_denied_count"] == 0
+    assert error_context(response.json())["has_hidden_denied_entities"] is False
     assert all(map(is_live, vars(flows).values()))
 
 

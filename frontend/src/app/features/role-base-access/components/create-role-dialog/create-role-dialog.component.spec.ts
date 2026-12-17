@@ -925,7 +925,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
                     'You cannot grant permissions you do not have in this organization.',
                     {
                         denied_entities: [{ entity_type: 'flow', id: 1, name: 'Billing', action: ActionCode.Export }],
-                        hidden_denied_count: 2,
+                        has_hidden_denied_entities: true,
                     },
                     'permission_escalation_denied'
                 ),
@@ -934,7 +934,9 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             settle();
 
             expect(element.querySelector('.row-error[role="alert"]')?.textContent).toContain('Flow "Billing"');
-            expect(element.querySelector('.permission-notice--error')?.textContent).toContain("2 items you can't see");
+            expect(element.querySelector('.permission-notice--error')?.textContent ?? '').toContain(
+                "some items you don't have access to"
+            );
             expect(toast.error).not.toHaveBeenCalled();
         });
 

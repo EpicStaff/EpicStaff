@@ -496,11 +496,11 @@ def edit_text(client, document, scope):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("copy_in", "named", "hidden_count"),
-    [("view_only", True, 0), ("hidden", False, 1)],
+    ("copy_in", "named", "has_hidden"),
+    [("view_only", True, False), ("hidden", False, True)],
 )
 def test_editing_a_shared_file_everywhere_needs_edit_on_every_collection_it_reaches(
-    support_client, knowledge, copy_in, named, hidden_count
+    support_client, knowledge, copy_in, named, has_hidden
 ):
     document = knowledge.editable.document
     reached = getattr(knowledge, copy_in).collection
@@ -512,7 +512,7 @@ def test_editing_a_shared_file_everywhere_needs_edit_on_every_collection_it_reac
     assert response.status_code == 403, response.content
     assert error_codes(response.json())[0] == "entity_permission_denied"
     assert error_context(response.json())["denied_entities"] == (denied(reached, "update") if named else [])
-    assert error_context(response.json())["hidden_denied_count"] == hidden_count
+    assert error_context(response.json())["has_hidden_denied_entities"] is has_hidden
     assert "Payroll records" not in response.content.decode()
     document.refresh_from_db()
     copy.refresh_from_db()

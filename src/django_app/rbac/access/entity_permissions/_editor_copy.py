@@ -91,15 +91,16 @@ class _RoleAccessCopy:
 
     @staticmethod
     def _rules_line(copied: int, hidden: int) -> list[str]:
-        """Return "Copied 3 own rules and some on items you can't see.", or no line for no rule."""
+        """Return "Copied 3 own rules and some on items you don't have access to.", or no
+        line for no rule."""
         if not copied:
             return []
         rules = _told_without_hidden_number(
             copied - hidden,
             any_hidden=bool(hidden),
             counted=lambda count: f"{count} own {_plural('rule', count)}",
-            hidden_too="some on items you can't see",
-            hidden_only="own rules on items you can't see",
+            hidden_too="some on items you don't have access to",
+            hidden_only="own rules on items you don't have access to",
         )
         return [f"Copied {rules}."]
 

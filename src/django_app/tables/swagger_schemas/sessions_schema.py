@@ -612,7 +612,7 @@ SESSION_BULK_DELETE_POST = {
                                     "action": "delete",
                                 }
                             ],
-                            "hidden_denied_count": 0,
+                            "has_hidden_denied_entities": False,
                             "more_denied_count": 0,
                         },
                         status_code=403,

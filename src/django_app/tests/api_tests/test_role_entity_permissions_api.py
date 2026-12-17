@@ -1223,13 +1223,10 @@ def test_dry_run_of_a_folder_reset_counts_the_rules_inside(limited_admin_client,
     response = limited_admin_client.patch(f"{role_url(support)}?dry_run=true", reset_with_inside(hr), format="json")
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json() == {
-        "changed": True,
-        "summary": [
-            "File \"hr\": reset to default, and 1 rule inside it and some you can't see",
-            "Export will be removed from 1 file.",
-        ],
-    }
+    assert response.json()["changed"] is True
+    reset_line, export_line = response.json()["summary"]
+    assert_tells_of_hidden_items_without_a_number(reset_line, 'File "hr": reset to default, and 1 rule inside it ')
+    assert export_line == "Export will be removed from 1 file."
     assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]
 
 
@@ -1246,7 +1243,7 @@ def test_folder_reset_that_would_give_the_role_more_than_the_admin_holds_is_refu
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     assert error_codes(response.json())[0] == "permission_escalation_denied"
     assert error_context(response.json())["denied_entities"] == []
-    assert error_context(response.json())["hidden_denied_count"] == 1
+    assert error_context(response.json())["has_hidden_denied_entities"] is True
     assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]
 
 
@@ -1330,7 +1327,9 @@ def test_removing_view_everywhere_leaves_rules_with_no_actions(limited_admin_cli
 
     # The line names every action that went, not only the one asked for.
     # Only the flows the caller can view are counted; the hidden one is "some".
-    assert dry_run.json()["summary"][0] == "Removed View, Edit, Export from 2 flows and from some you can't see."
+    assert_tells_of_hidden_items_without_a_number(
+        dry_run.json()["summary"][0], "Removed View, Edit, Export from 2 flows "
+    )
     assert response.status_code == status.HTTP_200_OK, response.content
     # A rule with no actions stays: it hides the item, the narrowing asked for.
     assert flow_rules(support) == {"Refund bot": 0, "Payroll bot": 0, "Billing bot": 0}
@@ -1362,10 +1361,9 @@ def test_dry_run_of_removing_everywhere_counts_the_rules(limited_admin_client, s
     assert response.status_code == status.HTTP_200_OK, response.content
     body = response.json()
     assert body["changed"] is True
-    assert body["summary"] == [
-        "Removed Edit from 1 flow and from some you can't see.",
-        "Edit will be removed from 1 flow and from some items you can't see.",
-    ]
+    removed_line, impact_line = body["summary"]
+    assert_tells_of_hidden_items_without_a_number(removed_line, "Removed Edit from 1 flow ")
+    assert_tells_of_hidden_items_without_a_number(impact_line, "Edit will be removed from 1 flow ")
     assert flow_rules(support)["Payroll bot"] == READ | UPDATE
 
 

@@ -95,8 +95,8 @@ class _ChangeLines:
 
     def _removed_everywhere_lines(self) -> list[str]:
         """One line per kind whose items lose actions by being removed everywhere: "Removed
-        Edit from 7 flows and from some you can't see." It names the actions that really
-        went, View taking the others along, not those asked for."""
+        Edit from 7 flows and from some you don't have access to." It names the actions
+        that really went, View taking the others along, not those asked for."""
         lines = []
         for kind, changes in self._changes_by_kind(lambda change: change.lost_by_removing).items():
             removed = reduce(or_, (change.lost_by_removing for change in changes))
@@ -134,14 +134,15 @@ class _ChangeLines:
 
     @staticmethod
     def _counted_rules(changes: Sequence["_ItemChange"]) -> str:
-        """Return "3 rules inside it and some you can't see": the rules removed with a folder."""
+        """Return "3 rules inside it and some you don't have access to": the rules removed
+        with a folder."""
         viewable_count = sum(not change.hidden for change in changes)
         return _told_without_hidden_number(
             viewable_count,
             any_hidden=viewable_count < len(changes),
             counted=lambda count: f"{count} {_plural('rule', count)} inside it",
-            hidden_too="some you can't see",
-            hidden_only="some rules inside it you can't see",
+            hidden_too="some you don't have access to",
+            hidden_only="some rules inside it you don't have access to",
         )
 
     @staticmethod
@@ -182,7 +183,8 @@ class _ImpactOnItems:
     item's actions: the Default Actions, its own rule, a folder rule above it.
 
     A number counts only the items the saver can view; the others are never named nor
-    counted: "Export will be removed from 12 flows and from some items you can't see."
+    counted: "Export will be removed from 12 flows and from some items you don't have access
+    to."
 
     The actions before, and what the saver can view, are read on construction: build
     this before the write, ask for `lines` after it.
@@ -290,8 +292,10 @@ def _told_without_hidden_number(
         viewable_count: How many of the items the reader can view.
         any_hidden: Some of the items are hidden from the reader.
         counted: The words for the viewable items, given their number: "5 flows".
-        hidden_too: What follows "and" when items are hidden too: "from some you can't see".
-        hidden_only: The words when every item is hidden: "some flows you can't see".
+        hidden_too: What follows "and" when items are hidden too: "from some you don't have
+            access to".
+        hidden_only: The words when every item is hidden: "some flows you don't have
+            access to".
     """
     if not viewable_count:
         return hidden_only
@@ -302,15 +306,16 @@ def _told_without_hidden_number(
 def _counted_changes(
     kind: EntityPermissionKind, changes: Sequence["_ItemChange"], *, preposition: str
 ) -> str:
-    """Return "7 flows", "7 flows and from some you can't see" or "some flows you can't see"."""
+    """Return "7 flows", "7 flows and from some you don't have access to" or "some flows you
+    don't have access to"."""
     viewable_count = sum(not change.hidden for change in changes)
     noun = _item_noun(kind.code)
     return _told_without_hidden_number(
         viewable_count,
         any_hidden=viewable_count < len(changes),
         counted=lambda count: f"{count} {_plural(noun, count)}",
-        hidden_too=f"{preposition} some you can't see",
-        hidden_only=f"some {_plural(noun, 2)} you can't see",
+        hidden_too=f"{preposition} some you don't have access to",
+        hidden_only=f"some {_plural(noun, 2)} you don't have access to",
     )
 
 
@@ -321,16 +326,16 @@ def _counted_items(
     *,
     preposition: str,
 ) -> str:
-    """Return "12 flows", "12 flows and from some items you can't see" or "some items you
-    can't see"."""
+    """Return "12 flows", "12 flows and from some items you don't have access to" or "some
+    items you don't have access to"."""
     viewable_count = sum(item_id in viewable for item_id in item_ids)
     noun = _item_noun(kind.code)
     return _told_without_hidden_number(
         viewable_count,
         any_hidden=viewable_count < len(item_ids),
         counted=lambda count: f"{count} {_plural(noun, count)}",
-        hidden_too=f"{preposition} some items you can't see",
-        hidden_only="some items you can't see",
+        hidden_too=f"{preposition} some items you don't have access to",
+        hidden_only="some items you don't have access to",
     )
 
 
