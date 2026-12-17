@@ -23,6 +23,7 @@ from tables.models.graph_models import (
     AgentNode,
     AgentNodeTask,
     Graph,
+    GraphStorageFilePermission,
     StorageFile,
 )
 from tables.models.mcp_models import McpTool
@@ -31,6 +32,7 @@ from tables.serializers.model_serializers.node_serializers.basic_node_serializer
     AgentNodeSerializer,
 )
 from agents.services.agent_inline_surface_service import AgentInlineSurfaceService
+from rbac.models.enums import Permission
 from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService
 
@@ -481,7 +483,7 @@ def test_build_agent_node_data_orders_tasks_and_resolves_context_to_names(
 
 
 # ---------------------------------------------------------------------------
-# 7b. s3 pool comes from the surface rows alone: a flow does not cap them
+# 7b. s3 pool: the surface rows, capped by the flow's Flow files when in a flow
 # ---------------------------------------------------------------------------
 
 
@@ -493,13 +495,32 @@ def org_scoped_agent_node(db, org):
     )
 
 
-@pytest.mark.parametrize("pass_graph_id", [True, False], ids=["in-a-flow", "no-flow"])
+@pytest.mark.parametrize(
+    ("pass_graph_id", "flow_gives_the_file", "agent_gets_the_file"),
+    [
+        pytest.param(True, True, True, id="in-a-flow-whose-flow-files-give-it"),
+        pytest.param(True, False, False, id="in-a-flow-whose-flow-files-lack-it"),
+        pytest.param(False, False, True, id="no-flow"),
+    ],
+)
 @pytest.mark.django_db
-def test_agent_files_come_from_the_surface_rows_alone(
-    org_scoped_agent_node, surface_a, storage_file, org, pass_graph_id
+def test_agent_files_are_the_surface_rows_capped_by_the_flow_files(
+    org_scoped_agent_node,
+    surface_a,
+    storage_file,
+    org,
+    pass_graph_id,
+    flow_gives_the_file,
+    agent_gets_the_file,
 ):
     SurfaceStorageItem.objects.create(surface=surface_a, storage_file=storage_file, can_view="allow")
     org_scoped_agent_node.surface_list.set([surface_a])
+    if flow_gives_the_file:
+        GraphStorageFilePermission.objects.create(
+            graph=org_scoped_agent_node.graph,
+            storage_file=storage_file,
+            permissions=int(Permission.READ),
+        )
 
     data = AgentNodePayloadService(ConverterService()).build_agent_node_data(
         org_scoped_agent_node,
@@ -510,4 +531,6 @@ def test_agent_files_come_from_the_surface_rows_alone(
         default_model_resolver=OrgDefaultModelResolver(None, roles=()),
     )
 
-    assert [file.id for file in data.s3_files] == [storage_file.pk]
+    assert [file.id for file in data.s3_files] == (
+        [storage_file.pk] if agent_gets_the_file else []
+    )

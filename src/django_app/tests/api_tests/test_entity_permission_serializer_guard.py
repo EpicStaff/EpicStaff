@@ -3,8 +3,9 @@
 A plain or org-scoped related field to a flow, agent, tool, knowledge source, secret or
 file lets a caller attach an item they cannot see. Such a field must be the access-aware
 `EntityPermissionRelatedField`, a secret's `KeptLinkPrimaryKeyRelatedField` (narrowed to
-the secrets the caller may view; `SecretUseService` decides Use), or be listed below with
-the reason it is no reference.
+the secrets the caller may view; `SecretUseService` decides Use), a node's
+`FlowFilePicksField` (see `_is_access_aware`), or be listed below with the reason it is
+no reference.
 """
 
 import pytest
@@ -14,6 +15,9 @@ from rest_framework.serializers import BaseSerializer
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.scoping.entity_permission_fields import EntityPermissionRelatedField
 from tables.models import Secret
+from tables.serializers.model_serializers.node_serializers.flow_file_pick_serializers import (
+    FlowFilePicksField,
+)
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 
 # A row's own parent: the item it belongs to, checked as that item's child (Edit on the
@@ -80,17 +84,23 @@ def _defined_in_a_test(serializer_class) -> bool:
 
 
 def _kind_fields_of(serializer):
+    """Each writable field naming an item of a kind by id: (name, field, its relation)."""
     for name, field in serializer.get_fields().items():
         relation = field.child_relation if isinstance(field, ManyRelatedField) else field
         if not isinstance(relation, PrimaryKeyRelatedField) or relation.read_only:
             continue
         queryset = getattr(relation, "queryset", None)
         if queryset is not None and kind_for_model(queryset.model) is not None:
-            yield name, relation
+            yield name, field, relation
 
 
-def _is_access_aware(relation) -> bool:
+def _is_access_aware(field, relation) -> bool:
     if isinstance(relation, EntityPermissionRelatedField):
+        return True
+    if isinstance(field, FlowFilePicksField):
+        # A node's picks of its flow's Flow files: the child relation looks up nothing
+        # (an empty queryset); the node's save refuses a file that is no row of the flow
+        # or that the saver cannot view, like a missing one (`FlowFilePickSave.unpickable`).
         return True
     return isinstance(relation, KeptLinkPrimaryKeyRelatedField) and relation.queryset.model is Secret
 
@@ -107,10 +117,10 @@ def test_every_reference_field_to_a_kind_uses_the_access_aware_field():
             if serializer_class.__name__ not in CANNOT_BE_BUILT_BARE:
                 not_built.append(f"{serializer_class.__module__}.{serializer_class.__name__}: {error!r}")
             continue
-        for name, relation in fields:
+        for name, field, relation in fields:
             key = (serializer_class.__name__, name)
             discovered.add(key)
-            if key not in PARENT_FIELDS and not _is_access_aware(relation):
+            if key not in PARENT_FIELDS and not _is_access_aware(field, relation):
                 unchecked.append(f"{serializer_class.__module__}.{serializer_class.__name__}.{name}")
 
     assert not not_built, (

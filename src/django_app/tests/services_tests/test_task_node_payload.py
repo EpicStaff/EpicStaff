@@ -32,6 +32,7 @@ from agents.models.surface_models import (
 from tables.models.graph_models import (
     Edge,
     Graph,
+    GraphStorageFilePermission,
     StartNode,
     StorageFile,
     SubGraphNode,
@@ -47,6 +48,7 @@ from ai_models.models import LLMConfig
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool
 from rbac.models import Organization
+from rbac.models.enums import Permission
 from tables.models.session_models import Session
 from agents.services.node_surface_service import NodeSurfaceService
 from tables.services.converter_service import ConverterService
@@ -165,6 +167,13 @@ def graph_data_as_subflow(graph) -> GraphData:
         session, start_node=start_node
     ).unique_subgraph_list
     return subflow.data
+
+
+def flow_files_give(graph, storage_file, permissions):
+    """A row of the flow's Flow files: an agent of the flow gets at most this on the file or folder."""
+    GraphStorageFilePermission.objects.create(
+        graph=graph, storage_file=storage_file, permissions=int(permissions)
+    )
 
 
 def wire_entrypoint(graph, task_node):
@@ -551,6 +560,7 @@ class TestS3Pool:
         SurfaceStorageItem.objects.create(
             surface=surface_a, storage_file=storage_file, can_view="allow"
         )
+        flow_files_give(graph, storage_file, Permission.READ)
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
 
@@ -586,6 +596,7 @@ class TestS3Pool:
             for path in ("reports/", "reports/final/")
         )
         SurfaceStorageItem.objects.create(surface=surface_a, storage_file=reports, can_edit="allow")
+        flow_files_give(graph, reports, Permission.UPDATE)
         task_node.surface_list.set([surface_a])
         inline_surface = InlineSurface.objects.create(task_node=task_node)
         InlineSurfaceStorageItem.objects.create(
@@ -829,7 +840,7 @@ def _search_collection(surface, collection, rag_type: str) -> None:
 
 class TestStorageToolAllowedPathsScopedToSurface:
     """storage_allowed_paths baked into a use_storage python tool come from the node's
-    SURFACE storage items, and only those."""
+    SURFACE storage items, and only those, capped by the flow's Flow files."""
 
     @pytest.mark.django_db
     def test_surface_granted_file_is_included(
@@ -841,6 +852,7 @@ class TestStorageToolAllowedPathsScopedToSurface:
         SurfacePythonTool.objects.create(
             surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
         )
+        flow_files_give(graph, storage_file, Permission.READ)
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
 
@@ -861,6 +873,15 @@ class TestStorageToolAllowedPathsScopedToSurface:
             SurfaceStorageItem.objects.create(surface=surface_a, storage_file=file, can_view="allow")
         SurfacePythonTool.objects.create(
             surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
+        )
+        # The flow gives the folder holding both paths, so only the surface side can
+        # keep the other organization's file out.
+        flow_files_give(
+            graph,
+            StorageFile.objects.create(
+                org=graph.org, name="task-node-payload", path="task-node-payload/", item_type="folder"
+            ),
+            Permission.READ,
         )
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)

@@ -32,6 +32,7 @@ from tables.import_export.services.export_service import ExportService
 from tables.models import (
     ClassificationDecisionTableNode,
     Graph,
+    GraphStorageFilePermission,
     McpTool,
     PythonCode,
     PythonCodeTool,
@@ -626,12 +627,6 @@ def _referencing(flow, acme, support_role, reference, rule=0):
         TelegramTriggerNode.objects.create(
             graph=flow, node_name="bot", telegram_bot_api_key_secret=target
         )
-    elif reference == "file of a tool set":
-        [target] = store(acme, "payroll/salaries.csv")
-        node = TaskNode.objects.create(graph=flow, node_name="files")
-        InlineSurfaceStorageItem.objects.create(
-            inline_surface=InlineSurface.objects.create(task_node=node), storage_file=target
-        )
     else:  # a secret the code declares
         target = ITEM_FACTORIES["secret"](acme, "Payroll key")
         code = PythonCode.objects.create(code=PAYROLL_CODE, entrypoint="main")
@@ -647,7 +642,6 @@ def _referencing(flow, acme, support_role, reference, rule=0):
         ("subflow", "flow"),
         ("knowledge source", "knowledge source"),
         ("bot token", "secret"),
-        ("file of a tool set", "file"),
         ("secret the code declares", "secret"),
     ],
 )
@@ -669,6 +663,36 @@ def test_flow_copy_is_refused_for_each_reference_it_would_carry(
         (None, name)
     }
     assert Graph.objects.count() == flows_before
+
+
+def test_flow_copy_gives_no_access_to_a_file_the_copier_cannot_view(
+    support_client, support_role, acme, items
+):
+    """A file is no reference a copy refuses on: the copy keeps only the Flow files actions
+    the copier holds, so it gives none on a file they cannot view. The node's own surface
+    row is copied as it is, and the file reads as null on it for the copier."""
+    flow = items["flow"].B
+    [salaries] = store(acme, "payroll/salaries.csv")
+    give_rule(support_role, salaries, 0)
+    GraphStorageFilePermission.objects.create(
+        graph=flow, storage_file=salaries, permissions=int(READ)
+    )
+    node = TaskNode.objects.create(graph=flow, node_name="files")
+    InlineSurfaceStorageItem.objects.create(
+        inline_surface=InlineSurface.objects.create(task_node=node),
+        storage_file=salaries,
+        can_view="allow",
+    )
+
+    copied = support_client.post(f"/api/graphs/{flow.pk}/copy/", {}, format="json")
+
+    assert copied.status_code == 201, copied.content
+    copy = Graph.objects.get(pk=copied.json()["id"])
+    assert not GraphStorageFilePermission.objects.filter(graph=copy).exists()
+    copied_node = support_client.get(f"/api/tasknodes/{TaskNode.objects.get(graph=copy).pk}/")
+    assert copied_node.status_code == 200, copied_node.content
+    [inline_row] = copied_node.json()["inline_surface"]["storage_items"]
+    assert inline_row["storage_file"] is None
 
 
 def test_flow_copy_names_a_declared_secret_in_view_without_use(

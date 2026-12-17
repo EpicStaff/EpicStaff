@@ -207,7 +207,9 @@ def test_partial_import_content_is_wired_only_to_nodes_inside_it(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     content = response.data["content"]
-    assert set(content) == set(GRAPH_LIST_FIELDS)
+    # Content is the flow's node and edge lists; its Flow files are rows of the target
+    # flow, not pasted nodes, so they are no part of it.
+    assert set(content) == set(GRAPH_LIST_FIELDS) - {"storage_file_permissions"}
     [python_node] = content["python_node_list"]
     [decision_table] = content["decision_table_node_list"]
     assert python_node["node_name"] == "Pasted python"
