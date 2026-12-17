@@ -2,12 +2,15 @@
 
 Start -> File Extractor -> End. The node (src/crew/services/graph/nodes/file_extractor_node.py)
 runs pdfplumber / python-docx inside the sandbox's `file_extractor` system venv and reads each
-input path through `epicstaff_storage`, so a file is readable only when it is attached to the
-flow (`POST /api/storage/add-to-graph/`). Its output is `{input name: extracted text}`.
+input path through `epicstaff_storage`, so a file is readable only when it is a row of the
+flow's Flow files and the node picks that row. Both are saved with the flow's bulk save: the
+row (`storage_file_permissions`) with View (`["list", "read"]`, all a File Extractor needs),
+the pick in the node's `graph_storage_file_permissions`. Its output is
+`{input name: extracted text}`.
 
 The files are built here with the standard library (helpers/documents.py), so the suite
 carries no binary fixtures. One run per module serves the content tests; a second flow, whose
-file is uploaded but not attached, shows the node cannot read storage outside its flow.
+file is uploaded but not in its Flow files, shows the node cannot read storage outside them.
 """
 
 import pytest
@@ -24,10 +27,11 @@ from helpers.flows import (
     wait_for_graph_end,
 )
 from helpers.node_flows import (
-    attach_to_flow,
     file_node,
+    flow_files,
     messages_of_type,
     node_flow_save_payload,
+    storage_file_id,
     upload_storage_file,
 )
 from helpers.polling import fetch_session_messages, poll, session_diagnostics
@@ -40,6 +44,7 @@ TEXT_CONTENT = "Plain text file for the extractor.\nSecond line."
 CSV_CONTENT = "name,score\nalice,7\nbob,9\n"
 PDF_TEXT = "Quarterly report E2E-PDF-MARKER"
 DOCX_PARAGRAPHS = ["First paragraph E2E-DOCX-MARKER", "Second paragraph"]
+VIEW = ["list", "read"]
 FILES = {
     "text_file": ("notes.txt", TEXT_CONTENT.encode()),
     "csv_file": ("scores.csv", CSV_CONTENT.encode()),
@@ -59,17 +64,24 @@ def stored_paths(user_client: ApiClient) -> dict[str, str]:
 
 
 @pytest.fixture(scope="module")
-def extractor_flow(user_client: ApiClient, stored_paths: dict[str, str]) -> CreatedFlow:
-    flow = create_flow(
+def stored_file_ids(user_client: ApiClient, stored_paths: dict[str, str]) -> dict[str, int]:
+    """Each uploaded file's storage path mapped to its storage file id."""
+    return {path: storage_file_id(user_client, path) for path in stored_paths.values()}
+
+
+@pytest.fixture(scope="module")
+def extractor_flow(user_client: ApiClient, stored_file_ids: dict[str, int]) -> CreatedFlow:
+    """The flow's Flow files hold every uploaded file with View; the node picks them all."""
+    file_ids = list(stored_file_ids.values())
+    return create_flow(
         user_client,
         f"e2e-file-extractor-{unique_suffix()}",
         node_flow_save_payload(
             "file_extractor_node_list",
-            file_node(NODE_NAME, {name: f"variables.{name}" for name in FILES}),
+            file_node(NODE_NAME, {name: f"variables.{name}" for name in FILES}, file_picks=file_ids),
+            storage_file_permissions=flow_files(file_ids, VIEW),
         ),
     )
-    attach_to_flow(user_client, flow.graph_id, list(stored_paths.values()))
-    return flow
 
 
 @pytest.fixture(scope="module")
@@ -101,13 +113,16 @@ def test_node_is_saved_as_a_file_extractor(extractor_flow: CreatedFlow) -> None:
     assert node["output_variable_path"] == "variables.result"
 
 
-def test_attached_files_are_listed_on_the_flow(
-    user_client: ApiClient, extractor_flow: CreatedFlow, stored_paths: dict[str, str]
+def test_flow_files_are_listed_on_the_flow_and_picked_by_the_node(
+    user_client: ApiClient, extractor_flow: CreatedFlow, stored_file_ids: dict[str, int]
 ) -> None:
-    attached = user_client.get(
-        "/api/storage/graph-files/", params={"graph_id": extractor_flow.graph_id}
-    ).json()
-    assert {item["path"] for item in attached} == set(stored_paths.values())
+    flow = user_client.get(f"/api/graphs/{extractor_flow.graph_id}/").json()
+    assert {
+        row["reference_names"]["storage_file"]: (row["storage_file"], row["actions"])
+        for row in flow["storage_file_permissions"]
+    } == {path: (file_id, VIEW) for path, file_id in stored_file_ids.items()}
+    [node] = flow["file_extractor_node_list"]
+    assert sorted(node["graph_storage_file_permissions"]) == sorted(stored_file_ids.values())
 
 
 def test_text_file_is_extracted_verbatim(extracted: dict) -> None:
@@ -140,10 +155,10 @@ def test_session_messages_carry_the_texts(
     assert finish["message_data"]["output"] == extracted
 
 
-def test_a_file_not_attached_to_the_flow_cannot_be_read(
+def test_a_file_not_in_the_flow_files_cannot_be_read(
     user_client: ApiClient, extractor_flow: CreatedFlow, stored_paths: dict[str, str]
 ) -> None:
-    """Storage access is limited to the flow's attached files, not the whole organization."""
+    """Storage access is limited to the flow's Flow files the node picks, not the whole organization."""
     unattached = upload_storage_file(
         user_client, f"e2e-extract-{unique_suffix()}", "unattached.txt", b"not for the flow"
     )["path"]
