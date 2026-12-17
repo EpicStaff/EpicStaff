@@ -657,38 +657,31 @@ def test_an_agent_copy_warns_about_rows_of_an_owned_surface_it_drops(
 
 
 @pytest.mark.django_db
-def test_copying_a_node_whose_attached_surface_grants_what_the_copier_lacks_is_refused(
-    editor_client, flow, folder_surface
+def test_a_copied_flow_keeps_its_agent_nodes_surfaces_whatever_they_give(
+    viewer_client, flow, finance
 ):
+    # The copy's rows are lowered to what the copier holds, so a surface asking more than
+    # they hold refuses nothing, and the node's own surface is copied unchanged.
+    _flow_files_row(flow, finance.folder, READ | UPDATE)
     node = TaskNode.objects.create(graph=flow, node_name="summarize")
-    node.surface_list.set([folder_surface])
-    flows_before = Graph.objects.count()
-
-    response = editor_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert "Finance editing" in error_text(response.json())
-    assert error_context(response.json())["hidden_denied_count"] == 1
-    assert Graph.objects.count() == flows_before
-
-
-@pytest.mark.django_db
-def test_a_copy_refusal_counts_a_hidden_file_reached_through_two_surfaces_once(
-    editor_client, acme, flow, folder_surface, folder_with_a_hidden_file
-):
-    second = Surface.objects.create(org=acme, name="Finance review")
-    SurfaceStorageItem.objects.create(
-        surface=second, storage_file=folder_with_a_hidden_file, can_edit=ALLOW
+    node.surface_list.set([finance.surface])
+    InlineSurfaceStorageItem.objects.create(
+        inline_surface=InlineSurface.objects.create(task_node=node),
+        storage_file=finance.folder,
+        can_edit=ALLOW,
     )
-    node = TaskNode.objects.create(graph=flow, node_name="summarize")
-    node.surface_list.set([folder_surface, second])
 
-    response = editor_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
+    response = viewer_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    body = response.json()
-    assert error_context(body)["hidden_denied_count"] == 1
-    assert "Finance editing" in error_text(body) and "Finance review" in error_text(body)
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    copied = TaskNode.objects.get(graph_id=response.data["id"])
+    assert list(copied.surface_list.all()) == [finance.surface]
+    assert list(
+        InlineSurfaceStorageItem.objects.filter(inline_surface__task_node=copied).values_list(
+            "storage_file_id", "can_view", "can_edit"
+        )
+    ) == [(finance.folder.pk, UNSET, ALLOW)]
+    assert _stored(response.data["id"]) == {finance.folder.pk: int(READ)}
 
 
 @pytest.mark.django_db

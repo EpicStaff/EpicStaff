@@ -2,14 +2,18 @@ from django.db import transaction
 from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edits, resolve_author
-from tables.models import Graph, Label
+from tables.models import Graph, GraphStorageFilePermission, Label
 from tables.models.base_models import NumberedNode
 from tables.models.graph_models import Edge, StartNode
 from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 from tables.services.copy_services.helpers import next_copy_name
 from tables.services.copy_services.node_copy_handlers import NODE_COPY_HANDLERS
-from tables.services.machine_file_access.copying import _FileAccessCopy
+from tables.services.machine_file_access.copying import FlowFilesCopy, NodePicksToCopy
+from tables.services.machine_file_access.flow_files import (
+    NODE_FILE_ACCESS_SLOTS,
+    FlowFilesOfRun,
+)
 from tables.services.node_number_service import source_order
 from tables.services.persistent_variables_service import PersistentVariablesService
 from tables.services.secrets.secret_use_service import SecretActor
@@ -23,11 +27,15 @@ class GraphCopyService(BaseCopyService):
     the last editor of the new graph and of every new node.
 
     The copy references what the source does, each reference anew: its subflows,
-    agents, tools, knowledge sources, files and secrets (`GraphStrategy._entity_references`).
+    agents, tools, knowledge sources and secrets (`GraphStrategy._entity_references`).
     One the acting user may not reference refuses the whole copy before anything is
     written, naming it; a reference is never carried over unchecked, nor dropped. Runs in
     one transaction: a node whose code declares a secret a plugin's service account may
     not reference (`copy_python_code`) refuses the copy too, and nothing of it is left.
+
+    Its file access follows the copy rule of Flow files (`FlowFilesCopy`): each row keeps
+    the actions the acting user holds, and the nodes' picks follow the rows that stay.
+    Nothing of it refuses the copy; what was dropped is in the result.
     """
 
     @transaction.atomic
@@ -39,19 +47,20 @@ class GraphCopyService(BaseCopyService):
         user=None,
     ) -> _CopyResult:
         target_org_id = org_id if org_id is not None else graph.org_id
-        # Its nodes attach existing surfaces, checked against their rows.
+        # The copy checks references and secrets and judges file access against the
+        # copier's actions, as every checked save of the organization does.
         lock_org_checked_saves(target_org_id)
         base_name = name if name else graph.name
-        # A copy without an acting user is internal and checks nothing.
+        # A copy without an acting user is internal: its references and secrets are not
+        # checked, and it holds no file action, so it carries no Flow files row and no
+        # pick (`FlowFilesCopy.for_user`).
         if user is not None:
             EntityReferenceGuard(
                 EntityPermissionResolver.for_user(user, target_org_id)
             )._assert_may_copy("flow", _references_of(graph))
-        # One actor for every node, so secrets:USE is resolved once per copy, and one
-        # file access copy, which also collects what the copier's ceiling drops.
+        # One actor for every node, so secrets:USE is resolved once per copy.
         actor = SecretActor.for_user(user, target_org_id)
-        file_access = _FileAccessCopy.for_user(user, target_org_id)
-        file_access.judge_rows_of_graph(graph, target_org_id)
+        flow_files_copy = FlowFilesCopy.for_user(user, target_org_id)
 
         new_graph = Graph.objects.create(
             name=next_copy_name(Graph, org_id=target_org_id, base_name=base_name),
@@ -67,6 +76,15 @@ class GraphCopyService(BaseCopyService):
         PersistentVariablesService().seed_for_copy(
             new_graph, source_start.variables if source_start else {}
         )
+        flow_files_copy.copy_rows(
+            dict(
+                GraphStorageFilePermission.objects.filter(graph=graph).values_list(
+                    "storage_file_id", "permissions"
+                )
+            ),
+            new_graph,
+        )
+        source_flow_files = FlowFilesOfRun(graph.pk)
 
         source_nodes = [
             (handler, node)
@@ -84,6 +102,7 @@ class GraphCopyService(BaseCopyService):
 
         node_id_map: dict[int, int] = {}
         new_nodes = []
+        node_picks: list[NodePicksToCopy] = []
         for handler, node in source_nodes:
             new_node = handler(
                 new_graph,
@@ -91,10 +110,20 @@ class GraphCopyService(BaseCopyService):
                 user=user,
                 node_number=new_node_numbers.get(node.id),
                 actor=actor,
-                file_access=file_access,
             )
             node_id_map[node.id] = new_node.id
             new_nodes.append(new_node)
+            node_picks.append(
+                (
+                    type(new_node),
+                    new_node.pk,
+                    {
+                        slot.pick_field: source_flow_files.picked_file_ids(node, slot)
+                        for slot in NODE_FILE_ACCESS_SLOTS.get(type(node), ())
+                    },
+                )
+            )
+        flow_files_copy.copy_picks(node_picks)
 
         for edge in graph.edge_list.all():
             Edge.objects.create(
@@ -108,7 +137,7 @@ class GraphCopyService(BaseCopyService):
         self._remap_classification_decision_table_references(new_graph, node_id_map)
         record_last_edits([new_graph, *new_nodes], user)
 
-        return _CopyResult(new_graph, tuple(file_access.dropped))
+        return _CopyResult(new_graph, tuple(flow_files_copy.dropped))
 
     def _remap_decision_table_references(self, graph: Graph, node_id_map: dict[int, int]) -> None:
         for dt_node in graph.decision_table_node_list.all():

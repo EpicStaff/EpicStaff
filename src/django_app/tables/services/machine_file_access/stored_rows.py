@@ -190,7 +190,7 @@ class StoredSurfaceRowsOfNodes:
 
     def __init__(self):
         self._surface_ids: dict[_NodeKey, set[int]] = {}
-        self._inline_rows: dict[_NodeKey, list[FileAccessRow]] = {}
+        self._inline_items: dict[_NodeKey, list[tuple[int, FileAccessRow]]] = {}
         self._rows_by_surface: dict[int, list[FileAccessRow]] = {}
 
     def read(self, nodes: Iterable[Model]) -> None:
@@ -202,10 +202,10 @@ class StoredSurfaceRowsOfNodes:
                 unread.setdefault(model, set()).add(node.pk)
         for model, node_ids in unread.items():
             surface_ids_by_node = _surface_ids_by_node(model, node_ids)
-            inline_rows_by_node = _inline_rows_by_node(model, node_ids)
+            inline_items_by_node = _inline_items_by_node(model, node_ids)
             for node_id in node_ids:
                 self._surface_ids[model, node_id] = surface_ids_by_node.get(node_id, set())
-                self._inline_rows[model, node_id] = inline_rows_by_node.get(node_id, [])
+                self._inline_items[model, node_id] = inline_items_by_node.get(node_id, [])
         unread_surface_ids = set().union(*self._surface_ids.values()) - self._rows_by_surface.keys()
         if unread_surface_ids:
             rows_by_surface = _surface_rows(unread_surface_ids)
@@ -222,7 +222,11 @@ class StoredSurfaceRowsOfNodes:
 
     def inline_rows(self, node: Model) -> list[FileAccessRow]:
         """The rows of a read node's own surface."""
-        return self._inline_rows[type(node), node.pk]
+        return [row for _, row in self.inline_items(node)]
+
+    def inline_items(self, node: Model) -> list[tuple[int, FileAccessRow]]:
+        """The rows of a read node's own surface, each with its storage file's id."""
+        return self._inline_items[type(node), node.pk]
 
     def row_sets(self, node: Model) -> list[list[FileAccessRow]]:
         """The rows of each surface a read node combines: each listed surface's, then its own."""
@@ -245,9 +249,20 @@ def _surface_ids_by_node(model: type[Model], node_ids: set[int]) -> dict[int, se
 
 
 def _inline_rows_by_node(model: type[Model], node_ids: set[int]) -> dict[int, list[FileAccessRow]]:
+    return {
+        node_id: [row for _, row in items]
+        for node_id, items in _inline_items_by_node(model, node_ids).items()
+    }
+
+
+def _inline_items_by_node(
+    model: type[Model], node_ids: set[int]
+) -> dict[int, list[tuple[int, FileAccessRow]]]:
+    """The own-surface rows of these task or agent nodes, each with its file's id, by node id; one query."""
     item_model, node_path = _INLINE_SURFACE_ROWS[model]
-    rows: dict[int, list[FileAccessRow]] = {}
-    items = item_model.objects.filter(**{f"{node_path}__in": node_ids})
-    for node_id, *row in items.values_list(node_path, *_ROW_COLUMNS):
-        rows.setdefault(node_id, []).append(tuple(row))
-    return rows
+    items: dict[int, list[tuple[int, FileAccessRow]]] = {}
+    for node_id, file_id, *row in item_model.objects.filter(
+        **{f"{node_path}__in": node_ids}
+    ).values_list(node_path, "storage_file_id", *_ROW_COLUMNS):
+        items.setdefault(node_id, []).append((file_id, tuple(row)))
+    return items

@@ -6,11 +6,9 @@ from agents.models import (
     AgentInlineSurfaceKnowledge,
     AgentInlineSurfaceMcpTool,
     AgentInlineSurfacePythonTool,
-    AgentInlineSurfaceStorageItem,
     InlineSurfaceKnowledge,
     InlineSurfaceMcpTool,
     InlineSurfacePythonTool,
-    InlineSurfaceStorageItem,
     Surface,
 )
 from django.db import transaction
@@ -178,8 +176,9 @@ class GraphStrategy(EntityImportExportStrategy):
         """Return the items with own rules the flow's nodes reference, by kind code.
 
         What a copy of the flow references anew: its subflows, agents, tools, knowledge
-        sources, the files of its nodes' own surfaces, and the secrets its code declares
-        and its Telegram triggers hold.
+        sources, and the secrets its code declares and its Telegram triggers hold. No
+        file: what a copy gives of files is lowered to what the copier holds instead
+        (`FlowFilesCopy`), so a file the copier lacks an action on refuses nothing.
         """
         dependencies = self.extract_dependencies_from_instance(instance)
         references = {
@@ -190,15 +189,6 @@ class GraphStrategy(EntityImportExportStrategy):
             instance.telegram_trigger_node_list.exclude(
                 telegram_bot_api_key_secret=None
             ).values_list("telegram_bot_api_key_secret_id", flat=True)
-        )
-        references["file"] = set(
-            InlineSurfaceStorageItem.objects.filter(
-                inline_surface__task_node__graph=instance
-            ).values_list("storage_file_id", flat=True)
-        ) | set(
-            AgentInlineSurfaceStorageItem.objects.filter(
-                agent_inline_surface__agent_node__graph=instance
-            ).values_list("storage_file_id", flat=True)
         )
         return references
 
@@ -523,7 +513,9 @@ class GraphStrategy(EntityImportExportStrategy):
             keep_node_uuids: Give each node the uuid it carries in `data` (restore,
                 in-place replace). When false, every node gets a new uuid, so the
                 same data can be added to a graph twice. See `KeptNodeUuids` for
-                the uuids that are not kept.
+                the uuids that are not kept. A node's child rows whose primary key
+                the client gives (a decision table's sections) keep theirs alike
+                (`keep_client_given_ids` of the node strategies).
             preserve_node_numbers: Keep each node's stored number (version restore).
                 When false, the nodes are numbered from the graph's counter in
                 source order. See `_create_nodes` for the numbers that cannot be kept.
@@ -631,7 +623,12 @@ class GraphStrategy(EntityImportExportStrategy):
 
             # The graph's org: a node relinks to collections and other rows of that org.
             node = strategy.create_entity(
-                node_data, id_mapper, user=user, node_number=node_number, org_id=graph.org_id
+                node_data,
+                id_mapper,
+                user=user,
+                node_number=node_number,
+                org_id=graph.org_id,
+                keep_client_given_ids=keep_node_uuids,
             )
             if node:
                 created_nodes.append(node)

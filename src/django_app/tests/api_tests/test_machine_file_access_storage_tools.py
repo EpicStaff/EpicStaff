@@ -30,13 +30,12 @@ from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.models.graph_models import StartNode, TaskNode
-from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
 from tests.api_tests.test_flow_files_save import _refused_entities
 from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.entity_permission_fixtures import client_of, give_rule, make_python_tool, make_role, store
-from tests.error_envelope import error_context
+from tests.error_envelope import error_codes, error_context
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -318,31 +317,35 @@ def test_restoring_a_surface_with_a_storage_tool_counts_a_node_in_the_bin_listin
 @pytest.mark.django_db
 @pytest.mark.parametrize("restorer, refused", [("builder", True), ("keeper", False)])
 def test_restoring_a_version_that_allows_a_storage_tool_on_a_node_needs_its_file_actions(
-    restorer, refused, request, hr_assistant, csv_parser
+    restorer, refused, request, acme, hr_folder, hr_assistant, csv_parser
 ):
+    # The flow gives "hr/" View, so the node gets View on it from its own surface: a
+    # restore changing the node is a save of it, judged on that.
+    flow = hr_assistant.graph
+    _flow_files_row(flow, hr_folder, Permission.READ)
     connection = InlineSurfacePythonTool.objects.create(
         inline_surface=hr_assistant.inline_surface, python_tool=csv_parser, mode=ALLOW
     )
-    flow = hr_assistant.graph
     version = GraphVersioningService().save_version(graph=flow, name="with the parser")
     # Switched to deny since: the restore allows the tool on the node again.
     InlineSurfacePythonTool.objects.filter(pk=connection.pk).update(mode="deny")
     flow.refresh_from_db()
 
-    def restore():
-        GraphVersioningService().restore_version(
-            version, expected_save_version=flow.save_version, user=request.getfixturevalue(restorer)
-        )
+    response = client_of(request.getfixturevalue(restorer), acme).post(
+        f"/api/graph-versions/{version.pk}/restore/",
+        {"save_version": flow.save_version},
+        format="json",
+    )
 
     allowed = InlineSurfacePythonTool.objects.filter(
         inline_surface__task_node__graph=flow, python_tool=csv_parser, mode=ALLOW
     )
     if refused:
-        with pytest.raises(MachineFileAccessDeniedError):
-            restore()
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert error_codes(response.json()) == ["entity_permission_denied"]
         assert not allowed.exists()
     else:
-        restore()
+        assert response.status_code == status.HTTP_200_OK, response.content
         assert allowed.exists()
 
 

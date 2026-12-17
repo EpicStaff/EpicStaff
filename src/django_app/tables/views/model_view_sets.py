@@ -815,7 +815,10 @@ class GraphViewSet(
                 Prefetch("graph_note_list", queryset=GraphNote.objects.all()),
                 Prefetch(
                     "storage_file_permissions",
-                    queryset=GraphStorageFilePermission.objects.order_by("pk"),
+                    # The file of a row the reader can view gives its path.
+                    queryset=GraphStorageFilePermission.objects.select_related(
+                        "storage_file"
+                    ).order_by("pk"),
                 ),
                 Prefetch(
                     "knowledge_node_list",

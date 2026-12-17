@@ -1,7 +1,6 @@
 from agents.services.surface_content_service import SurfaceContentModels, SurfaceContentService
 from django.core.exceptions import ObjectDoesNotExist
 from tables.models import AgentNode, AgentNodeTask
-from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.services.secrets.secret_use_service import SecretActor
 
 
@@ -12,15 +11,14 @@ def copy_node_inline_surface(
     node_fk_name: str,
     content: SurfaceContentModels,
     actor: SecretActor | None,
-    *,
-    file_access: _FileAccessCopy,
 ) -> None:
     """Deep-copy a TaskNode/AgentNode inline surface and its content rows.
 
     Shared by both inline-surface families (InlineSurface + AgentInlineSurface):
     their content model layout is identical, only the model classes and FK
     names differ, which are bundled in `surface_model` / `content`. Its file access
-    rows keep what the copier may hand out (`file_access`).
+    rows are copied as they are: the new node is in a flow, whose copied Flow files cap
+    what they give.
     """
     try:
         source_surface = source_node.inline_surface
@@ -37,7 +35,7 @@ def copy_node_inline_surface(
         content,
         org_id=new_node.graph.org_id,
         actor=actor,
-        file_access=file_access.from_source(source_node.node_name),
+        file_access=None,
     )
 
 

@@ -88,11 +88,11 @@ class GraphVersioningManager:
         Serialize the graph's internal state (metadata, nodes, edges)
         into a JSON-serializable dict.
 
-        Unlike an export, each node also keeps its machine file access, so a restore
-        brings it back (see `machine_file_access.versions`).
+        Unlike an export, it also keeps the flow's Flow files, its nodes' picks and their
+        own surfaces' rows, so a restore brings them back (see `machine_file_access.versions`).
         """
         snapshot = self._graph_strategy.export_entity(graph)
-        _add_to_snapshot(graph, snapshot["nodes"])
+        _add_to_snapshot(graph, snapshot)
         return snapshot
 
     def collect_secret_declarations(self, *, graph: Graph) -> dict:

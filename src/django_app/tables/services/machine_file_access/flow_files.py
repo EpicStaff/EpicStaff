@@ -4,11 +4,12 @@ A row holds a bitmask of four actions (List, View, Edit, Delete as the `Permissi
 `LIST`, `READ`, `UPDATE`, `DELETE`); the wire carries them as the role action codes.
 """
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
 from agents.models.surface_models import StorageAccess
-from django.db.models import F, Model
+from django.db.models import F, Field, Model
 from rbac.access.bitmask import actions_to_bitmask, bitmask_to_actions
 from tables.models import GraphStorageFilePermission
 from tables.models.graph_models import (
@@ -61,6 +62,14 @@ def flow_file_access_row(path: str, item_type: str, permissions: int) -> FileAcc
         path,
         item_type,
         *(StorageAccess.ALLOW if permissions & bit else StorageAccess.UNSET for bit in _FLAG_BITS),
+    )
+
+
+def flow_file_row_permissions(row: FileAccessRow) -> int:
+    """The bitmask of a row as `flow_file_access_row` builds it: the bit of each allowed flag."""
+    _, _, *values = row
+    return sum(
+        bit for bit, value in zip(_FLAG_BITS, values, strict=True) if value == StorageAccess.ALLOW
     )
 
 
@@ -131,6 +140,32 @@ def picked_rows(node: Model, slot: NodeFileAccessSlot) -> list[FileAccessRow]:
     return [slot.access_row(*columns) for columns in picks.values_list(*FLOW_FILE_ROW_COLUMNS)]
 
 
+def _pick_links(model: type[Model], pick_field: str) -> tuple[type[Model], Field, Field]:
+    """The link table of a pick field, and its fields naming the node and the picked row."""
+    field = model._meta.get_field(pick_field)
+    links = field.remote_field.through
+    return (
+        links,
+        links._meta.get_field(field.m2m_field_name()),
+        links._meta.get_field(field.m2m_reverse_field_name()),
+    )
+
+
+def add_picks(
+    model: type[Model], pick_field: str, row_ids_by_node_id: Mapping[int, Iterable[int]]
+) -> None:
+    """Store picks of nodes of `model` through `pick_field`, rows by node id, in one query.
+
+    For nodes a copy or a version restore has just created: none of the picks is stored yet.
+    """
+    links, node_link, row_link = _pick_links(model, pick_field)
+    links.objects.bulk_create(
+        links(**{node_link.attname: node_id, row_link.attname: row_id})
+        for node_id, row_ids in row_ids_by_node_id.items()
+        for row_id in row_ids
+    )
+
+
 class FlowFilesOfRun:
     """A flow's Flow files as one run of the flow reads them.
 
@@ -167,11 +202,20 @@ class FlowFilesOfRun:
 
     def picked_file_ids(self, node: Model, slot: NodeFileAccessSlot) -> list[int]:
         """The storage files of the rows `node` picks through `slot`."""
-        return [
-            self._stored_by_row_id[row_id][0]
-            for row_id in self._picks_of(type(node), slot).get(node.pk, ())
-            if row_id in self._stored_by_row_id
-        ]
+        return self.picked_file_ids_by_node(type(node), slot).get(node.pk, [])
+
+    def picked_file_ids_by_node(
+        self, model: type[Model], slot: NodeFileAccessSlot
+    ) -> dict[int, list[int]]:
+        """The storage files of the rows each node of `model` in the flow picks through `slot`, by node id."""
+        return {
+            node_id: [
+                self._stored_by_row_id[row_id][0]
+                for row_id in row_ids
+                if row_id in self._stored_by_row_id
+            ]
+            for node_id, row_ids in self._picks_of(model, slot).items()
+        }
 
     @cached_property
     def _stored_by_row_id(self) -> dict[int, tuple[int, tuple[str, str, int]]]:
@@ -187,10 +231,7 @@ class FlowFilesOfRun:
         """The ids of the rows each node of `model` in the flow picks through `slot`, by node id."""
         key = (model, slot.pick_field)
         if key not in self._picked_row_ids:
-            pick_field = model._meta.get_field(slot.pick_field)
-            links = pick_field.remote_field.through
-            node_link = links._meta.get_field(pick_field.m2m_field_name())
-            row_link = links._meta.get_field(pick_field.m2m_reverse_field_name())
+            links, node_link, row_link = _pick_links(model, slot.pick_field)
             row_ids_by_node: dict[int, list[int]] = {}
             for node_id, row_id in links.objects.filter(
                 **{f"{node_link.name}__graph_id": self._graph_id}

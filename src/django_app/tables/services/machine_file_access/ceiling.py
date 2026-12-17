@@ -35,16 +35,31 @@ class DroppedFileAccess:
     Attributes:
         path: The file or folder of the row, as `StorageFile.path` holds it.
         flags: The dropped flags (`FILE_ACCESS_FLAGS` entries), in row order.
-        source: The node or surface whose row it is, by name; "" when not told.
+        source: The node or surface whose row it is, by name; `FLOW_FILES_WARNING_SOURCE`
+            for a row of the flow's Flow files; "" when not told.
         file_gone: The flags were dropped because the file no longer exists (a flow
-            version's row), not because the saver does not hold them; `path` is ""
-            when the file is gone for good.
+            version's row), not because the saver does not hold them.
+        hidden: It stands for every row of `source` that lost flags whose file the reader
+            cannot view, or that is gone for good (with `file_gone`): `path` is "" and
+            `flags` empty, so the warning names and counts none of them.
+        of_flow_files: The row is one of the flow's Flow files (`for_flow_files`).
     """
 
     path: str
     flags: tuple[_FileAccessFlag, ...]
     source: str = ""
     file_gone: bool = False
+    hidden: bool = False
+    of_flow_files: bool = False
+
+    @classmethod
+    def for_flow_files(cls, **fields) -> "DroppedFileAccess":
+        """What a row of the flow's Flow files lost."""
+        return cls(source=FLOW_FILES_WARNING_SOURCE, of_flow_files=True, **fields)
+
+
+# The `source` of what a row of a flow's Flow files lost; a node's row names its node.
+FLOW_FILES_WARNING_SOURCE = "flow files"
 
 
 @dataclass(frozen=True)
@@ -790,17 +805,16 @@ def _render_file_access_warning(dropped: DroppedFileAccess) -> dict:
     """The `warnings` item telling a dropped file action, for a copy's or a flow version's response."""
     actions = [flag.action_name for flag in dropped.flags]
     listed = ", ".join(actions)
-    if not dropped.file_gone:
-        held_word = "it" if len(actions) == 1 else "them"
-        reason = f"you do not hold {held_word}"
-        message = f"Dropped {listed} on '{dropped.path}' in '{dropped.source}' — {reason}"
-    elif dropped.path:
-        message = (
-            f"Dropped {listed} on '{dropped.path}' in '{dropped.source}' — "
-            "the file no longer exists"
-        )
+    place = "the flow files" if dropped.of_flow_files else f"'{dropped.source}'"
+    if dropped.hidden and dropped.file_gone:
+        message = f"Dropped actions on some files that no longer exist in {place}"
+    elif dropped.hidden:
+        message = f"Dropped actions on some files you don't have access to in {place}"
+    elif dropped.file_gone:
+        message = f"Dropped {listed} on '{dropped.path}' in {place} — the file no longer exists"
     else:
-        message = f"Dropped {listed} on a deleted file in '{dropped.source}'"
+        held_word = "it" if len(actions) == 1 else "them"
+        message = f"Dropped {listed} on '{dropped.path}' in {place} — you do not hold {held_word}"
     return {
         "type": "file_access_dropped",
         "path": dropped.path,
@@ -841,6 +855,12 @@ def _ceiling_for_user(user, org_id: int) -> MachineFileAccessCeiling:
 
 def _ceiling_holding_nothing(org_id: int | None) -> MachineFileAccessCeiling:
     return MachineFileAccessCeiling(_resolver_holding_nothing(org_id))
+
+
+def _ceiling_holding_everything(org_id: int) -> MachineFileAccessCeiling:
+    """The ceiling of an internal write, which has no acting user to be short of an action."""
+    everything = EffectivePermissions(is_superadmin=True, role=None, by_resource={})
+    return MachineFileAccessCeiling(EntityPermissionResolver(everything, org_id))
 
 
 def _resolver_for_user(user, org_id: int) -> EntityPermissionResolver:

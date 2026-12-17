@@ -20,16 +20,18 @@ from tables.models import (
     PythonCode,
 )
 from tables.models.python_models import linked_secrets_prefetch
-from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.checked_save_locks import lock_flow, lock_org_checked_saves
 from tables.services.machine_file_access.ceiling import (
     _ceiling_for_user,
+    _ceiling_holding_everything,
     _render_file_access_warning,
 )
-from tables.services.machine_file_access.copying import _FileAccessCopy
+from tables.services.machine_file_access.copying import FlowFilesCopy
+from tables.services.machine_file_access.version_restore import VersionFileAccessRestore
 from tables.services.machine_file_access.versions import (
+    VersionFileAccess,
     _drop_rows_of_missing_files,
     _show_only_viewable_files_of,
-    _VersionFileAccess,
 )
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.secret_code_inspector import SecretCodeInspector
@@ -311,14 +313,15 @@ class GraphVersioningService:
         ``user`` authors and last edits the new graph and every node in it; the
         version's recorded node authorship is not replayed.
 
-        Like a copy, the new flow's machines keep only the file actions ``user`` may hand
-        out, and each dropped action is a ``file_access_dropped`` warning; a surface its
-        nodes attach that gives more is refused.
+        A new flow is a copy (`FlowFilesCopy`): each of the version's Flow files keeps only
+        the actions ``user`` holds, a row left with none is dropped, and the picks follow
+        the rows that stay; each dropped action is a ``file_access_dropped`` warning. Its
+        nodes' surfaces come back as they are: the lowered rows cap what they give.
         """
         source_graph = version.graph
         lock_org_checked_saves(source_graph.org_id)
         references = self._references_of(user, source_graph, into=None)
-        prepared = self._prepare(version, references)
+        prepared = self._prepare(version, references, user)
         if references is not None:
             references.assert_may_reference(prepared.available_dependencies)
             references._assert_may_reference_secrets(
@@ -326,12 +329,9 @@ class GraphVersioningService:
                 prepared.filtered_snapshot["nodes"],
             )
         warnings = list(prepared.filter_warnings)
-        # A new flow is a copy: it keeps the file actions its creator may hand out.
-        file_access = _VersionFileAccess.of(
-            prepared.filtered_snapshot["nodes"], source_graph.org_id
-        )
-        file_access_copy = _FileAccessCopy.for_user(user, source_graph.org_id)
-        file_access.keep_held(file_access_copy)
+        # Read before writing the nodes: recreating them consumes the snapshot's node dicts.
+        file_access = VersionFileAccess.of(prepared.filtered_snapshot, source_graph.org_id)
+        flow_files_copy = FlowFilesCopy.for_user(user, source_graph.org_id)
 
         graph_name = prepared.converted_snapshot.get("name", "Flow")
         id_mapper = IDMapper() if references is None else references._id_mapper()
@@ -345,7 +345,9 @@ class GraphVersioningService:
                 user=user,
                 _id_mapper=id_mapper,
             )
-        file_access.write(node_mapper)
+        flow_files_copy.copy_rows(file_access.permissions_by_file_id(), new_graph)
+        flow_files_copy.copy_picks(file_access.picks_of_new_nodes(node_mapper))
+        file_access.write_inline_rows(node_mapper)
 
         # Copy labels from source graph
         new_graph.labels.set(source_graph.labels.filter(scope=Label.Scope.FLOW))
@@ -361,7 +363,7 @@ class GraphVersioningService:
         )
 
         self._manager.change_old_warnings_ids(warnings, node_mapper)
-        warnings.extend(map(_render_file_access_warning, file_access_copy.dropped))
+        warnings.extend(map(_render_file_access_warning, flow_files_copy.dropped))
 
         return {
             "created": True,
@@ -406,7 +408,7 @@ class GraphVersioningService:
             ``GraphVersioningManager.resolve_secret_declarations``).
         """
         prepared = self._prepare(
-            version, self._references_of(user, version.graph, into=version.graph)
+            version, self._references_of(user, version.graph, into=version.graph), user
         )
         resolved_secrets, secret_warnings = self._manager.resolve_secret_declarations(
             declarations=prepared.converted_snapshot.get("secret_declarations"),
@@ -421,7 +423,7 @@ class GraphVersioningService:
         }
         if "metadata" in snapshot:
             snapshot = {**snapshot, "metadata": _scrub_plaintext_secrets(snapshot["metadata"])}
-        _show_only_viewable_files_of(snapshot["nodes"], user, version.graph.org_id)
+        _show_only_viewable_files_of(snapshot, user, version.graph.org_id)
         recorded_authorship = snapshot.pop("node_authorship", None)
         recorded_last_edits = snapshot.pop("node_last_edit", None)
         return {
@@ -450,6 +452,11 @@ class GraphVersioningService:
         Any exception raised during restoration rolls back all database changes —
         including the auto-backup row — and propagates to the caller; the dict is
         never returned in that case.
+
+        The version's file access comes back as a save of the flow by ``user``
+        (`VersionFileAccessRestore`): a change of the Flow files, a new pick, a change of a
+        task or agent node's surfaces or of a node locked for ``user`` that they may not
+        make refuses the restore (403).
 
         Parameters
         ----------
@@ -485,11 +492,12 @@ class GraphVersioningService:
           successfully and the ID is a valid database row.
         """
         graph = version.graph
-        lock_org_checked_saves(graph.org_id)
+        # The lock of the flow's save: a restore is a save of the flow.
+        lock_flow(graph.pk, graph.org_id)
         Graph.increment_version_if_current(pk=graph.pk, expected=expected_save_version)
 
         references = self._references_of(user, graph, into=graph)
-        prepared = self._prepare(version, references)
+        prepared = self._prepare(version, references, user)
         if references is not None:
             references.assert_may_reference(prepared.available_dependencies)
             references._assert_may_reference_secrets(
@@ -497,11 +505,7 @@ class GraphVersioningService:
                 prepared.filtered_snapshot["nodes"],
             )
         # Read before applying: recreating the nodes consumes the snapshot's node dicts.
-        file_access = _VersionFileAccess.of(prepared.filtered_snapshot["nodes"], graph.org_id)
-        # A call with no acting user is internal (the restore endpoint always has one) and
-        # has no one whose permissions could be short.
-        if user is not None:
-            file_access.assert_restore_allowed(_ceiling_for_user(user, graph.org_id), graph)
+        file_access = VersionFileAccess.of(prepared.filtered_snapshot, graph.org_id)
         warnings = list(prepared.filter_warnings)
 
         auto_backup_id = None
@@ -513,6 +517,17 @@ class GraphVersioningService:
             )
             auto_backup_id = backup_version.id
 
+        # A restore is a save of the flow by the restorer. A call with no acting user is
+        # internal (the restore endpoint always has one): no one's actions can be short.
+        file_access_restore = VersionFileAccessRestore(
+            graph,
+            file_access,
+            _ceiling_holding_everything(graph.org_id)
+            if user is None
+            else _ceiling_for_user(user, graph.org_id),
+        )
+        file_access_restore.check_before_nodes_are_written()
+
         id_mapper = IDMapper() if references is None else references._id_mapper()
         with id_mapper._writing():
             node_mapper = self._manager.apply_snapshot_to_graph(
@@ -522,7 +537,7 @@ class GraphVersioningService:
                 user=user,
                 _id_mapper=id_mapper,
             )
-        file_access.write(node_mapper)
+        file_access_restore.write_onto_restored_nodes(node_mapper)
         self._manager.restore_node_authorship(
             graph=graph,
             recorded_authorship=prepared.converted_snapshot.get("node_authorship"),
@@ -544,6 +559,8 @@ class GraphVersioningService:
                 _may_link=None if references is None else references._may_link_secret,
             )
         )
+        # Once every write of the restored nodes is done, their secret links included.
+        file_access_restore.assert_locked_nodes_unchanged(node_mapper)
 
         self._manager.change_old_warnings_ids(warnings, node_mapper)
 
@@ -586,8 +603,9 @@ class GraphVersioningService:
         )
 
     def _prepare(
-        self, version: GraphVersion, references: _VersionReferences | None = None
+        self, version: GraphVersion, references: _VersionReferences | None, user
     ) -> PreparedVersion:
+        """Convert and filter the version's snapshot; its warnings name only what `user` could view."""
         dependencies_validation = self._manager.validate_dependencies(
             version.dependencies or {}, version.graph.org_id
         )
@@ -607,7 +625,7 @@ class GraphVersioningService:
         filter_warnings.extend(
             map(
                 _render_file_access_warning,
-                _drop_rows_of_missing_files(filtered_snapshot["nodes"], version.graph.org_id),
+                _drop_rows_of_missing_files(filtered_snapshot, version.graph.org_id, user),
             )
         )
         return PreparedVersion(

@@ -52,6 +52,10 @@ class EntityImportExportStrategy(ABC):
         A graph node that shows a "#N" badge takes `kwargs["node_number"]` when it is
         given, else the next number from the graph's counter: pass
         `node_number=kwargs.get("node_number")` to the write that creates it.
+
+        A graph node's child row whose primary key the client gives keeps the one in
+        `data` when `kwargs["keep_client_given_ids"]` is true and no row holds it yet
+        (a version restore writes the version's node again); else it gets a new one.
         """
 
     def import_entity(

@@ -5,12 +5,14 @@ import attaching one is judged here. In a flow, a node save is judged on what th
 gets there: its surfaces capped by the flow's Flow files (`effective_rows`).
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 
 from agents.models.agent_models import AgentDefaultSurface
 from agents.models.surface_models import StorageAccess, SurfaceStorageItem
 from django.db.models import Model
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.default_surfaces import (
     _assert_new_owner_may_get,
     _assert_old_owner_may_lose,
@@ -46,8 +48,9 @@ def _assert_node_surfaces_may_be_set(
     flow's Flow files), judged as one whole: what the node already had needs the saver
     as much as what the save adds. A surface that gives nothing in this flow needs
     nothing. A storage tool runs with exactly that access, so allowing one is judged the
-    same way. A save that changes none of the three is not judged here. The node's local
-    surface, when the save carries it, must fit one credential.
+    same way. A save that changes none of the three is not judged here; one that does
+    must leave a local surface that fits one credential. The check itself is the one a
+    version restore runs (`_assert_node_surfaces_may_change`).
 
     Call it before anything of the node is written, under the flow's save lock and after
     the save has stored the Flow files it carries: the flow's rows are read from
@@ -59,32 +62,89 @@ def _assert_node_surfaces_may_be_set(
     """
     if "surface_list" not in validated_data and "inline_surface" not in validated_data:
         return
-    stored_surface_ids = set() if node is None else stored_rows.surface_ids(model, node)
-    stored_inline_rows = [] if node is None else stored_rows.inline_rows(model, node)
-    stored_inline_tools = set() if node is None else stored_rows.inline_storage_tools(model, node)
-    surface_ids = (
-        {surface.pk for surface in validated_data["surface_list"]}
-        if "surface_list" in validated_data
-        else stored_surface_ids
+    stored = (
+        NodeSurfaces()
+        if node is None
+        else NodeSurfaces(
+            surface_ids=frozenset(stored_rows.surface_ids(model, node)),
+            own_rows=tuple(stored_rows.inline_rows(model, node)),
+            storage_tools=frozenset(stored_rows.inline_storage_tools(model, node)),
+        )
     )
-    inline_rows, inline_tools = stored_inline_rows, stored_inline_tools
+    saved = stored
+    if "surface_list" in validated_data:
+        saved = replace(
+            saved, surface_ids=frozenset(surface.pk for surface in validated_data["surface_list"])
+        )
     if "inline_surface" in validated_data:
         inline_data = validated_data["inline_surface"] or {}
-        inline_rows = _rows_of_data(inline_data.get("storage_items", []))
-        inline_tools = _storage_tools_of_data(inline_data.get("python_tools", []))
-        _assert_fits(inline_rows)
-    if (surface_ids, set(inline_rows), inline_tools) == (
-        stored_surface_ids,
-        set(stored_inline_rows),
-        stored_inline_tools,
-    ):
+        saved = replace(
+            saved,
+            own_rows=tuple(_rows_of_data(inline_data.get("storage_items", []))),
+            storage_tools=frozenset(_storage_tools_of_data(inline_data.get("python_tools", []))),
+        )
+    _assert_node_surfaces_may_change(
+        ceiling,
+        before=stored,
+        after=saved,
+        rows_by_surface=stored_rows.rows_by_surface,
+        flow_rows=lambda: stored_rows.flow_rows(
+            validated_data["graph"].pk if "graph" in validated_data else node.graph_id
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class NodeSurfaces:
+    """What a task or agent node combines: the surfaces it lists, its own surface's rows, the storage tools that surface allows."""
+
+    surface_ids: frozenset[int] = frozenset()
+    own_rows: tuple[FileAccessRow, ...] = ()
+    storage_tools: frozenset[int] = frozenset()
+
+    def same_as(self, other: "NodeSurfaces") -> bool:
+        """Whether both give the same: the order of the own rows does not matter."""
+        return (self.surface_ids, set(self.own_rows), self.storage_tools) == (
+            other.surface_ids,
+            set(other.own_rows),
+            other.storage_tools,
+        )
+
+
+def _assert_node_surfaces_may_change(
+    ceiling: MachineFileAccessCeiling,
+    *,
+    before: NodeSurfaces,
+    after: NodeSurfaces,
+    rows_by_surface: Callable[[Iterable[int]], Mapping[int, Sequence[FileAccessRow]]],
+    flow_rows: Callable[[], list[FileAccessRow]],
+) -> None:
+    """Check a change of a task or agent node's surfaces, by a save or a version restore.
+
+    A change that gives the same needs nothing. Otherwise the node's own rows must fit
+    one credential, and the saver must hold every action the node gets in its flow after
+    the change (`effective_rows`), judged as one whole. The rows of the surfaces and of
+    the flow are read only for a change.
+
+    Args:
+        rows_by_surface: Reads the rows of each of these surfaces, by surface id.
+        flow_rows: Reads the rows of the flow's Flow files as they are after the change.
+
+    Raises:
+        MachineFileAccessTooLargeError: The node's own rows do not fit one credential.
+        NodeSurfacesDeniedError: The saver lacks an action the node gets in its flow.
+    """
+    if after.same_as(before):
         return
-    graph_id = validated_data["graph"].pk if "graph" in validated_data else node.graph_id
-    rows_by_surface = stored_rows.rows_by_surface(surface_ids)
+    _assert_fits(list(after.own_rows))
+    surface_rows = rows_by_surface(after.surface_ids)
     ceiling.assert_may_give_through_surfaces(
         effective_rows(
-            [*(rows_by_surface.get(surface_id, ()) for surface_id in surface_ids), inline_rows],
-            stored_rows.flow_rows(graph_id),
+            [
+                *(surface_rows.get(surface_id, ()) for surface_id in after.surface_ids),
+                list(after.own_rows),
+            ],
+            flow_rows(),
         )
     )
 

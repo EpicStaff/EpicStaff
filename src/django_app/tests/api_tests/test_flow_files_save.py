@@ -237,7 +237,7 @@ def test_folder_with_a_file_inside_the_saver_cannot_edit_is_refused_naming_the_f
     ],
 )
 def test_a_row_the_saver_cannot_view_survives_their_save_and_reads_as_hidden(
-    django_user_model, acme, flow, payload
+    django_user_model, acme, flow, reports, payload
 ):
     client, role = _saver_client(django_user_model, acme, EVERY_FILE_ACTION)
     (hidden,) = store(acme, "salaries.csv")
@@ -248,14 +248,22 @@ def test_a_row_the_saver_cannot_view_survives_their_save_and_reads_as_hidden(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert _stored(flow) == {hidden.pk: int(LIST | READ)}
+    # A row the reader can view is read with its file's path; a hidden one with its name.
+    _row(flow, reports, READ)
     detail = client.get(f"/api/graphs/{flow.pk}/")
     assert detail.status_code == status.HTTP_200_OK, detail.content
-    assert detail.json()["storage_file_permissions"] == [
+    rows = detail.json()["storage_file_permissions"]
+    assert sorted(rows, key=lambda row: row["storage_file"] is None) == [
+        {
+            "storage_file": reports.pk,
+            "actions": ["read"],
+            "reference_names": {"storage_file": "reports/"},
+        },
         {
             "storage_file": None,
             "actions": ["list", "read"],
             "reference_names": {"storage_file": "salaries.csv"},
-        }
+        },
     ]
 
 

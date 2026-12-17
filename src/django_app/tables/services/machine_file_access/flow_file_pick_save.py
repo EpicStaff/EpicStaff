@@ -29,11 +29,16 @@ class _FlowFileRow:
 
 @dataclass(frozen=True)
 class FlowFilePickChange:
-    """What a save does to the picks of one slot of a node, by id of the picked rows."""
+    """What a save does to the picks of one slot of a node, by id of the picked rows.
+
+    Attributes:
+        row_ids_after: Every row the slot picks once the change is stored.
+    """
 
     slot: NodeFileAccessSlot
     added_row_ids: frozenset[int] = frozenset()
     removed_row_ids: frozenset[int] = frozenset()
+    row_ids_after: frozenset[int] = frozenset()
 
     def write(self, node: Model) -> None:
         """Store the change on `node`, which holds the slot."""
@@ -125,6 +130,7 @@ class FlowFilePickSave:
             added_row_ids=frozenset(after_row_ids - stored_row_ids),
             # Also a pick of a row that is no longer one of this flow.
             removed_row_ids=frozenset(stored_row_ids - after_row_ids),
+            row_ids_after=frozenset(after_row_ids),
         )
 
     def _access_rows(

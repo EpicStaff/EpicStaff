@@ -52,6 +52,15 @@ NODE_FIELDS_FREE_OF_THE_LOCK: dict[type[Model], frozenset[str]] = {
     | {"default_next_node_id", "next_error_node_id", "condition_groups.next_node_id"},
 }
 
+# Fields a node renders that hold the database id of another of its child rows, next to a
+# field naming that same row (a condition group's `prompt` and its `prompt_key`, unique in
+# the node), by node model. The id changes whenever that row is written anew (a version
+# restore writes every node anew), so the lock compares the reference by its name: a
+# change of the reference changes the name.
+_REFERENCES_COMPARED_BY_NAME: dict[type[Model], frozenset[str]] = {
+    ClassificationDecisionTableNode: frozenset({"condition_groups.prompt"}),
+}
+
 # The refusals of a grant a save of a node may meet before it is written. Each needs a
 # change of the node's picks or surfaces, so on a locked node the lock answers instead.
 _GRANT_REFUSALS = (FlowFilePickDeniedError, NodeSurfacesDeniedError)
@@ -97,6 +106,7 @@ class NodeFileAccessLock:
         self._rows_by_node: dict[_NodeKey, list[FileAccessRow]] = {}
         self._locked: set[_NodeKey] = set()
         self._guarded: list[_GuardedSave] = []
+        self._replaced: list[_GuardedSave] = []
 
     def expect(self, node: Model) -> None:
         """Name a stored node to judge together with the first node judged."""
@@ -133,21 +143,56 @@ class NodeFileAccessLock:
         Raises:
             NodeLockedError: The node is locked and the save is refused a grant on it.
         """
-        if not self.is_locked(node):
+        guarded = self._guard(serializer, node)
+        if guarded is not None:
+            self._guarded.append(guarded)
+        with self._refusing_grants_as_locked(node):
             yield
-            return
-        state_serializer = state_serializer_for(serializer)
-        # Read afresh: the save may have dropped picks of rows it removed from the Flow
-        # files since the node was loaded, and dropping those is no change of the node.
-        reload_persisted_state(node)
-        self._guarded.append(
-            _GuardedSave(node, state_serializer, self._state(state_serializer, node))
-        )
-        try:
+
+    @contextmanager
+    def guarding_replacement(
+        self, serializer: serializers.BaseSerializer, node: Model
+    ) -> Iterator[None]:
+        """Guard a stored node a save deletes to write another in its place (a version restore).
+
+        As `guarding`, but the node the save writes in its place is compared
+        (`assert_replacements_unchanged`), its own id aside. Enter it before the save
+        deletes the node.
+
+        Raises:
+            NodeLockedError: The node is locked and the save is refused a grant on it.
+        """
+        guarded = self._guard(serializer, node)
+        if guarded is not None:
+            self._replaced.append(guarded)
+        with self._refusing_grants_as_locked(node):
             yield
-        except _GRANT_REFUSALS:
-            self._refuse([node])
-            raise
+
+    def assert_replacements_unchanged(self, replacement_ids: Mapping[Model, int]) -> None:
+        """Refuse the save when the node it wrote in place of a guarded one differs beyond the free fields.
+
+        Call it once the save has written everything of the new nodes, inside its
+        transaction. One query per guarded node replaced.
+
+        Args:
+            replacement_ids: The id of the node written in place of each stored node;
+                a guarded node without one was deleted, which the lock allows.
+
+        Raises:
+            NodeLockedError: A replacement of a node locked for the person differs from
+                it; told for every such node at once.
+        """
+        changed = []
+        for guarded in self._replaced:
+            replacement_id = replacement_ids.get(guarded.node)
+            if replacement_id is None:
+                continue
+            replacement = type(guarded.node)._default_manager.get(pk=replacement_id)
+            if self._state(guarded.state_serializer, replacement) != guarded.state_before:
+                changed.append(guarded.node)
+        self._replaced.clear()
+        if changed:
+            self._refuse(changed)
 
     def assert_locked_nodes_unchanged(self) -> None:
         """Refuse the save when it changed a guarded node beyond the fields free of the lock.
@@ -167,6 +212,26 @@ class NodeFileAccessLock:
         self._guarded.clear()
         if changed:
             self._refuse(changed)
+
+    def _guard(self, serializer: serializers.BaseSerializer, node: Model) -> _GuardedSave | None:
+        """The node as it renders before the save, when it is locked; None when it is not."""
+        if not self.is_locked(node):
+            return None
+        state_serializer = state_serializer_for(serializer)
+        # Read afresh: the save may have dropped picks of rows it removed from the Flow
+        # files since the node was loaded, and dropping those is no change of the node.
+        reload_persisted_state(node)
+        return _GuardedSave(node, state_serializer, self._state(state_serializer, node))
+
+    @contextmanager
+    def _refusing_grants_as_locked(self, node: Model) -> Iterator[None]:
+        """Turn a grant refused on a locked node into the lock's refusal of changing it."""
+        try:
+            yield
+        except _GRANT_REFUSALS:
+            if self.is_locked(node):
+                self._refuse([node])
+            raise
 
     def _judge(self, nodes: Mapping[_NodeKey, Model]) -> None:
         rows_by_node = self._access_rows(nodes.values())
@@ -199,9 +264,23 @@ class NodeFileAccessLock:
 
     @staticmethod
     def _state(state_serializer: serializers.BaseSerializer, node: Model) -> dict:
-        """The node as a save compares it: its comparable state without the fields free of the lock."""
+        """The node as a save compares it: its comparable state without the fields free of the lock.
+
+        What a node written in place of another (a version restore) gets anew while it
+        stays the same node is left out too: its own id, which names the row and is no
+        content of it, and the references compared by name (`_REFERENCES_COMPARED_BY_NAME`).
+        Its child rows' database ids are left out by `comparable_state` already; ids a
+        client gives (a decision table's sections) are kept, and the restore keeps them.
+        """
+        model = type(node)
         return comparable_state(
-            state_serializer, node, without=NODE_FIELDS_FREE_OF_THE_LOCK[type(node)]
+            state_serializer,
+            node,
+            without={
+                *NODE_FIELDS_FREE_OF_THE_LOCK[model],
+                *_REFERENCES_COMPARED_BY_NAME.get(model, ()),
+                "id",
+            },
         )
 
 
