@@ -48,9 +48,18 @@ const IMPORT_TARGET_PATHS: Record<TransferImportTarget, string> = {
 /** The filters an export of every session that matches them takes, in place of the sessions' ids. */
 export interface SessionExportFilters {
     graph_id?: number;
+    graph_name?: string[];
     status?: string[];
+    trigger_type?: string[];
+    is_test_run?: boolean;
     is_error_cause?: boolean;
     id_search?: string;
+    created_at_after?: string;
+    created_at_before?: string;
+    duration_lt?: number;
+    duration_gt?: number;
+    duration_lte?: number;
+    duration_gte?: number;
 }
 
 /** The body each export job takes, by what it exports. */
