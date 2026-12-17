@@ -55,6 +55,9 @@ from shared.untrusted_content import wrap_untrusted_tool_result
 # not). Nothing here reuses stored responses, so storage is always opted out.
 _STORE_OPT_OUT_PROVIDERS = frozenset({"openai", "azure"})
 
+# Already reported by `Emitter.on_llm_reply` and `Emitter.on_tool_result`.
+_ROLES_NOT_IN_LLM_REQUEST = frozenset({"assistant", "tool"})
+
 # Custom token prices: LiteLLMClient reads them to cost the usage, then strips them
 # before the provider call.
 _PRICING_FIELDS = (
@@ -460,6 +463,7 @@ class DefaultAgentLoop(AgentLoop):
                     ]
 
                 context.append_message(assistant_message)
+                await emitter.on_llm_reply(assistant_message, context.llm_call_count)
                 logger.debug(
                     "assistant text_len={} tool_calls={}",
                     len(text_buf),
@@ -601,6 +605,8 @@ class DefaultAgentLoop(AgentLoop):
 
         The switch happens once and sticks for the rest of ``context``.  Any other
         error, or a trigger error with no fallback configured, escapes unchanged.
+        Counts the call in ``context.llm_call_count`` once, a fallback retry
+        included, and reports its new prompt messages under that number.
 
         Raises:
             TokenBudgetReached: The session's token budget refuses the call.
@@ -610,6 +616,8 @@ class DefaultAgentLoop(AgentLoop):
         # Before the primary call and outside its error handling, so a refusal never
         # switches to the fallback LLM.
         await self._check_spend(context)
+        context.llm_call_count += 1
+        await self._report_new_prompt_messages(context, emitter)
         yielded = False
 
         try:
@@ -650,6 +658,19 @@ class DefaultAgentLoop(AgentLoop):
                 f'fallback LLM "{_llm_name(context.active_llm)}" failed with '
                 f"{type(fallback_error).__name__}."
             ) from fallback_error
+
+    async def _report_new_prompt_messages(self, context: AgentContext, emitter: Emitter) -> None:
+        # After the spend check, so a refused call reports no prompt that never reached
+        # the model; once per call, so a fallback retry does not report it twice.
+        new_messages = context.messages[context.reported_message_count :]
+        context.reported_message_count = len(context.messages)
+        prompt_messages = [
+            message
+            for message in new_messages
+            if message.get("role") not in _ROLES_NOT_IN_LLM_REQUEST
+        ]
+        if prompt_messages:
+            await emitter.on_llm_request(prompt_messages, context.llm_call_count)
 
     async def _check_spend(self, context: AgentContext) -> None:
         if self._redis is None:
@@ -781,7 +802,9 @@ class DefaultAgentLoop(AgentLoop):
                 await self._add_usage(context, state, chunk.usage)
 
         if text_buf:
-            context.append_message({"role": "assistant", "content": text_buf})
+            assistant_message = {"role": "assistant", "content": text_buf}
+            context.append_message(assistant_message)
+            await emitter.on_llm_reply(assistant_message, context.llm_call_count)
             state.final_text = text_buf
 
         state.iterations += 1

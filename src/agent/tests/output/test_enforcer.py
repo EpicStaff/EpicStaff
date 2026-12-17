@@ -7,6 +7,8 @@ LLM calling the tool), or do nothing (simulating the LLM not calling the tool).
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from app.emitters.base import Emitter
 from app.exceptions import (
@@ -27,7 +29,13 @@ from shared.models.agent_service import AgentSpec, TokenUsage, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
 from tests.cancellation import never_cancelled
 from tests.log_capture import log_line_starting_with, capture_logs_at
-from tests.loop.test_default_agent_loop import FakeLLMClient, text_chunks
+from app.emitters.redis_tool_events import RedisStreamToolEventEmitter
+from tests.loop.test_default_agent_loop import (
+    FakeLLMClient,
+    RecordingStream,
+    requested_messages,
+    text_chunks,
+)
 from tests.secret_sealing import agent_cryptographer
 
 # ---------------------------------------------------------------------------
@@ -662,3 +670,46 @@ async def test_wrapped_schema_counts_only_result_as_a_field():
     assert _field_explanation("result") in tool_results["call-result"]
     assert "Unknown tool: title" in tool_results["call-title"]
     assert result.parsed == [{"title": "A"}]
+
+
+async def test_every_corrective_prompt_the_model_gets_is_published_for_the_audit():
+    stream = RecordingStream()
+    emitter = RedisStreamToolEventEmitter(stream, "agent.results", "test-corr", result_stream_ttl_s=60)
+    llm = FakeLLMClient(
+        [
+            text_chunks("plain text"),
+            _tool_calls_response(
+                ("call-answer", ANSWER_TOOL, '{"initial_email": "Hi", "status": "sent"}')
+            ),
+        ]
+    )
+    enforcer = StructuredOutputEnforcer(
+        DefaultAgentLoop(llm, agent_cryptographer()),
+        max_retries=2,
+        validation_timeout_s=VALIDATION_TIMEOUT_S,
+    )
+    context = _make_context()
+    context.append_message({"role": "user", "content": "Write the email."})
+
+    await enforcer.enforce(context, EMAIL_SCHEMA, emitter)
+
+    sent_prompts = [
+        (message["role"], message["content"])
+        for message in llm.received_messages[-1]
+        if message["role"] in ("system", "user")
+    ]
+    assert len(sent_prompts) == 3
+    assert requested_messages(stream) == sent_prompts
+    # Each attempt runs the loop again on the same context; its LLM calls keep counting,
+    # so every request still pairs with exactly one reply.
+    audit = [
+        (fields["type"], json.loads(fields["payload"])["llm_call"])
+        for fields in stream.published
+        if fields["type"] in ("agent.llm_request", "agent.llm_reply")
+    ]
+    assert audit == [
+        ("agent.llm_request", 1),
+        ("agent.llm_reply", 1),
+        ("agent.llm_request", 2),
+        ("agent.llm_reply", 2),
+    ]
