@@ -12,14 +12,23 @@ metadata and license texts, then removes pip-licenses.
 The excluded groups are computed per service, not hardcoded: the script reads
 each service's own `[dependency-groups]` table and excludes only dev/test
 TOOLING groups (dev, test, tests, lint, typing, docs). Non-dev PRODUCTION
-groups — e.g. knowledge's `graphrag` (pulls networkx, pyarrow via a vendored
-path dependency), crew's `dotdict`, or the `secfloor` group most services
+groups — e.g. crew's `dotdict` or the `transitive-pins` group most services
 declare — are deliberately INCLUDED, because the corresponding Dockerfiles
 install them too (`uv sync --frozen --no-install-project --all-groups`
 there, not a plain `uv sync`, which only installs main + the "dev" group).
 Excluding them previously caused real shipped dependencies to be missing from
-the notices. Packages present in multiple services are deduplicated by name +
-version.
+the notices.
+
+The sandbox manager image also ships wheelhouses downloaded from hash-pinned
+requirements lockfiles (REQUIREMENTS_LOCKS). Each one is installed into a
+throwaway venv in a temporary directory and scanned the same way. Packages
+present in several services or lockfiles are deduplicated by name + version.
+
+Every LGPL or MPL package gets a Source line: the sdist of that exact release
+from the PyPI JSON API or, for a wheel-only release, the code repository its
+metadata names at the tag of that release ("<version>" or "v<version>").
+Generation stops when neither exists, so it needs network access; --check
+does not.
 
 The generated Markdown is spliced directly into THIRD-PARTY-NOTICES.md between
 the `<!-- BEGIN GENERATED: backend -->` / `<!-- END GENERATED: backend -->`
@@ -47,14 +56,21 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import email.message
 import email.parser
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import tomllib
+import urllib.error
+import urllib.request
 from collections import defaultdict
+from collections.abc import Iterator
+from http import HTTPStatus
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -65,19 +81,38 @@ NOTICES_SKELETON_FILE = SCRIPTS_DIR / "notices-skeleton.md"
 BACKEND_BEGIN_MARKER = "<!-- BEGIN GENERATED: backend -->"
 BACKEND_END_MARKER = "<!-- END GENERATED: backend -->"
 
-# Every backend service whose pyproject.toml is tracked by git, so a new or
-# renamed service is never silently skipped. Asking git rather than globbing
-# the filesystem keeps an untracked local service directory out of the notices;
-# CI's checkout never has one, so a glob made local output disagree with --check.
-SERVICES = sorted(
-    Path(pyproject).parent.as_posix()
-    for pyproject in subprocess.run(
-        ["git", "ls-files", "--", ":(glob)src/*/pyproject.toml"],
+
+def tracked_files(*pathspecs: str) -> list[str]:
+    """Return the repository-relative paths git tracks for these pathspecs.
+
+    Asking git rather than globbing the filesystem keeps an untracked local file
+    out of the notices; CI's checkout never has one, so a glob made local output
+    disagree with --check.
+    """
+    return subprocess.run(
+        ["git", "ls-files", "--", *pathspecs],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         check=True,
     ).stdout.splitlines()
+
+
+# Every backend service whose pyproject.toml is tracked, so a new or renamed
+# service is never silently skipped.
+SERVICES = sorted(
+    Path(pyproject).parent.as_posix() for pyproject in tracked_files(":(glob)src/*/pyproject.toml")
+)
+
+# Hash-pinned requirements lockfiles whose wheels ship in the sandbox manager
+# image: src/sandbox_new/Dockerfile.manager downloads every pin of these into its
+# predefined and system-venv wheelhouses. A new lockfile in that directory is
+# picked up without editing this list.
+REQUIREMENTS_LOCKS = sorted(
+    tracked_files(
+        ":(glob)src/sandbox_new/system-venv-requirements/*.txt",
+        "src/sandbox_new/predefined-requirements.txt",
+    )
 )
 
 BOOTSTRAP_PACKAGES = {
@@ -90,16 +125,14 @@ BOOTSTRAP_PACKAGES = {
     "piplicenses",
 }
 
-# Vendored / local path dependencies (uv.lock `source = { directory = ... }`,
-# already listed separately under VENDORED below where applicable) that must
-# not also appear as a regular third-party package in the index: "dotdict"
-# (src/shared/dotdict) and "graphrag" (src/knowledge/libraries/graphrag).
-FIRST_PARTY_NAMES: frozenset[str] = frozenset({"dotdict", "graphrag"})
+# Local path dependencies (uv.lock `source = { directory = ... }`) that are our
+# own code, not third-party packages: "dotdict" (src/shared/dotdict).
+FIRST_PARTY_NAMES: frozenset[str] = frozenset({"dotdict"})
 FIRST_PARTY_AUTHOR_DOMAINS: tuple[str, ...] = ("hys-enterprise.com",)
 
 # Dependency-group names treated as dev/test TOOLING and excluded via
-# `uv sync --no-group`. Anything else a service declares (graphrag,
-# dotdict, secfloor, ...) is a production group and stays installed, matching
+# `uv sync --no-group`. Anything else a service declares (dotdict,
+# transitive-pins, ...) is a production group and stays installed, matching
 # what that service's Dockerfile actually ships.
 DEV_GROUP_NAMES: frozenset[str] = frozenset({"dev", "test", "tests", "lint", "typing", "docs"})
 
@@ -133,6 +166,7 @@ SPDX_OVERRIDES: dict[str, str] = {
     "mpmath": "BSD-3-Clause",
     "pandas": "BSD-3-Clause",  # bundled third-party code under LICENSES/ is MIT/Apache/public domain
     "pyperclip": "BSD-3-Clause",
+    "pysocks": "BSD-3-Clause",  # metadata "BSD"
     "sqlparse": "BSD-3-Clause",
     "sympy": "BSD-3-Clause",
     "websockets": "BSD-3-Clause",  # 13.x says "BSD License"; 16.x already declares BSD-3-Clause
@@ -140,9 +174,14 @@ SPDX_OVERRIDES: dict[str, str] = {
     "nest-asyncio2": "BSD-2-Clause",
     "pyasn1-modules": "BSD-2-Clause",
     "pycryptodome": "BSD-2-Clause",  # the rest of its code is public domain (no conditions)
+    "scrapfly-sdk": "BSD-2-Clause",  # metadata "BSD"
     # Several classifiers; the shipped text says which combination applies.
     "packaging": "Apache-2.0 OR BSD-2-Clause",  # "either of the licenses in LICENSE.APACHE or LICENSE.BSD"
     "python-dateutil": "Apache-2.0 AND BSD-3-Clause",  # older code BSD-3, newer contributions Apache-2.0
+    # Metadata "GNU Library or Lesser General Public License (LGPL)"; wheel ships LGPL v3 "or (at your
+    # option) any later version". Its OpenSSL linking exception only adds permissions and has no SPDX
+    # id, and the Zlib terms it offers for psycopg/adapter* and microprotocol* are an alternative.
+    "psycopg2-binary": "LGPL-3.0-or-later",
     "pebble": "LGPL-3.0-only",  # metadata "GNU Library or Lesser General Public License (LGPL)"; wheel ships LGPL v3
     # Metadata "BSD-3-Clause, Apache-2.0, dependency licenses". Its own code is either licence;
     # the bundled PDFium binary is BSD-3-Clause AND Apache-2.0 plus the libraries whose texts the
@@ -158,16 +197,28 @@ SPDX_OVERRIDES: dict[str, str] = {
     "numpy@1.26.4": "BSD-3-Clause",
 }
 
-VENDORED = [
-    {
-        "name": "graphrag",
-        "version": "vendored fork (modified)",
-        "license": "MIT",
-        "copyright": "Copyright (c) Microsoft Corporation",
-        "source": "https://github.com/microsoft/graphrag",
-        "note": "vendored with local modifications (see src/knowledge/libraries/graphrag/)",
-    },
-]
+# Licences that oblige us to tell the recipient where the source code is.
+# Matches SPDX ids ("LGPL-3.0-only", "MPL-2.0 AND MIT"), the short forms some
+# packages declare with the version glued on ("LGPLv3", "MPL2"), and the
+# free-text names ("Mozilla Public License 2.0 (MPL 2.0)", the old "GNU Library
+# General Public License"). No word boundary after the name, so the glued
+# version does not stop the match.
+WEAK_COPYLEFT_PATTERN = re.compile(
+    r"\b(LGPL|MPL)|Lesser General Public|Library General Public|Mozilla Public", re.IGNORECASE
+)
+
+# Project-URL labels that name a code repository, compared after PEP 753
+# normalisation (lowercase, punctuation and whitespace removed).
+SOURCE_PROJECT_URL_LABELS: frozenset[str] = frozenset(
+    {"source", "code", "repository", "sourcecode"}
+)
+
+PYPI_RELEASE_URL = "https://pypi.org/pypi/{name}/{version}/json"
+LOOKUP_TIMEOUT_SECONDS = 30
+
+
+class SourceLinkError(Exception):
+    """Raised when an LGPL or MPL package has no source location the notices can link."""
 
 
 def log(msg: str) -> None:
@@ -188,11 +239,14 @@ def get_git_sha() -> str:
         return "UNKNOWN"
 
 
-def lock_hash(svc_dir: Path) -> str:
-    lock = svc_dir / "uv.lock"
-    if not lock.exists():
+def file_hash(path: Path) -> str:
+    if not path.exists():
         return "no-lock"
-    return hashlib.sha256(lock.read_bytes()).hexdigest()[:16]
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def lock_hash(svc_dir: Path) -> str:
+    return file_hash(svc_dir / "uv.lock")
 
 
 def load_pyproject(svc_dir: Path) -> dict:
@@ -206,8 +260,8 @@ def load_pyproject(svc_dir: Path) -> dict:
 
 def dependency_group_names(svc_dir: Path) -> set[str]:
     """Names of the `[dependency-groups]` table declared by this service's
-    pyproject.toml, e.g. {"dev", "secfloor", "graphrag"} for knowledge,
-    {"dev", "secfloor", "dotdict"} for crew."""
+    pyproject.toml, e.g. {"dev", "transitive-pins"} for knowledge_new,
+    {"dev", "dotdict", "transitive-pins"} for crew."""
     data = load_pyproject(svc_dir)
     groups = data.get("dependency-groups", {})
     return set(groups.keys())
@@ -216,7 +270,7 @@ def dependency_group_names(svc_dir: Path) -> set[str]:
 def dev_group_names(svc_dir: Path) -> list[str]:
     """Groups to pass to `uv sync --no-group` for this service: only the
     dev/test tooling groups it declares (see DEV_GROUP_NAMES).
-    Production-only groups (graphrag, dotdict, secfloor, ...) are
+    Production-only groups (dotdict, transitive-pins, ...) are
     intentionally kept installed — they ship in the service's Docker image
     and must be captured in the notices."""
     declared = dependency_group_names(svc_dir)
@@ -247,7 +301,7 @@ def uv_sync_cmd(svc_dir: Path) -> list[str]:
     every dependency group) — a plain `uv sync` would install main + the
     "dev" group only. `--no-group` then strips back out just the dev/test
     tooling groups this service declares, so production-only groups
-    (graphrag, dotdict, secfloor, ...) install the same way the Dockerfile
+    (dotdict, transitive-pins, ...) install the same way the Dockerfile
     installs them."""
     cmd = ["uv", "sync", "--frozen", "--no-install-project", "--all-groups"]
     for group in dev_group_names(svc_dir):
@@ -274,8 +328,8 @@ def venv_python(venv_dir: Path) -> Path:
 
 def bootstrap_venv(svc_dir: Path) -> Path | None:
     """Ensure the venv has exactly the production dependency groups
-    installed (main + any non-dev/test groups such as graphrag, dotdict,
-    secfloor) and no project/self package.
+    installed (main + any non-dev/test groups such as dotdict,
+    transitive-pins) and no project/self package.
     Returns the venv directory Path on success, None on failure.
 
     Strategy:
@@ -360,6 +414,25 @@ def normalize_name(name: str) -> str:
     return name.strip().lower().replace("_", "-")
 
 
+def installed_distributions(venv_dir: Path) -> Iterator[tuple[Path, email.message.Message]]:
+    """Yield the dist-info directory and parsed METADATA headers of every distribution in the venv."""
+    site_packages_dirs = [
+        *venv_dir.glob("lib/python*/site-packages"),
+        venv_dir / "Lib" / "site-packages",
+    ]
+    for site_packages in site_packages_dirs:
+        for metadata_path in sorted(site_packages.glob("*.dist-info/METADATA")):
+            metadata = email.parser.Parser().parsestr(
+                metadata_path.read_text(encoding="utf-8", errors="backslashreplace"),
+                headersonly=True,
+            )
+            yield metadata_path.parent, metadata
+
+
+def distribution_key(metadata: email.message.Message) -> tuple[str, str]:
+    return normalize_name(metadata["Name"] or ""), metadata["Version"] or ""
+
+
 def declared_license_texts(venv_dir: Path) -> dict[tuple[str, str], str]:
     """Read every `License-File:` a package's METADATA declares, keyed by (normalized_name, version).
 
@@ -368,65 +441,68 @@ def declared_license_texts(venv_dir: Path) -> dict[tuple[str, str], str]:
     NOTICE files are left out: they still reach the NOTICE section through pip-licenses.
     """
     texts: dict[tuple[str, str], str] = {}
-    site_packages_dirs = [
-        *venv_dir.glob("lib/python*/site-packages"),
-        venv_dir / "Lib" / "site-packages",
-    ]
-    for site_packages in site_packages_dirs:
-        for metadata_path in sorted(site_packages.glob("*.dist-info/METADATA")):
-            dist_info = metadata_path.parent
-            metadata = email.parser.Parser().parsestr(
-                metadata_path.read_text(encoding="utf-8", errors="backslashreplace"),
-                headersonly=True,
-            )
-            dist_info_root = dist_info.resolve()
-            sections = []
-            complete = True
-            for license_path in metadata.get_all("License-File") or []:
-                # Case-sensitive on purpose: mirrors pip-licenses' own "NOTICE.*" match.
-                if Path(license_path).name.startswith("NOTICE"):
-                    continue
-                # PEP 639 puts declared files under licenses/; older wheels put them at the root.
-                candidates = [dist_info / "licenses" / license_path, dist_info / license_path]
-                # Metadata is untrusted: never read outside the dist-info (../ or absolute paths).
-                found = next(
-                    (
-                        candidate
-                        for candidate in candidates
-                        if candidate.resolve().is_relative_to(dist_info_root) and candidate.is_file()
-                    ),
-                    None,
-                )
-                if found is None:
-                    log(f"  {dist_info.name}: declared License-File {license_path} not readable")
-                    complete = False
-                    break
-                text = found.read_text(encoding="utf-8", errors="backslashreplace").strip()
-                sections.append((license_path, text))
-            # Partial set: keep pip-licenses' text rather than risk dropping the file it found.
-            if not complete or not sections:
+    for dist_info, metadata in installed_distributions(venv_dir):
+        dist_info_root = dist_info.resolve()
+        sections = []
+        complete = True
+        for license_path in metadata.get_all("License-File") or []:
+            # Case-sensitive on purpose: mirrors pip-licenses' own "NOTICE.*" match.
+            if Path(license_path).name.startswith("NOTICE"):
                 continue
-            if len(sections) == 1:
-                joined = sections[0][1]
-            else:
-                joined = "\n\n".join(
-                    f"── {license_path} ──\n\n{text}" for license_path, text in sections
-                )
-            texts[(normalize_name(metadata["Name"] or ""), metadata["Version"] or "")] = joined
+            # PEP 639 puts declared files under licenses/; older wheels put them at the root.
+            candidates = [dist_info / "licenses" / license_path, dist_info / license_path]
+            # Metadata is untrusted: never read outside the dist-info (../ or absolute paths).
+            found = next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if candidate.resolve().is_relative_to(dist_info_root) and candidate.is_file()
+                ),
+                None,
+            )
+            if found is None:
+                log(f"  {dist_info.name}: declared License-File {license_path} not readable")
+                complete = False
+                break
+            text = found.read_text(encoding="utf-8", errors="backslashreplace").strip()
+            sections.append((license_path, text))
+        # Partial set: keep pip-licenses' text rather than risk dropping the file it found.
+        if not complete or not sections:
+            continue
+        if len(sections) == 1:
+            joined = sections[0][1]
+        else:
+            joined = "\n\n".join(
+                f"── {license_path} ──\n\n{text}" for license_path, text in sections
+            )
+        texts[distribution_key(metadata)] = joined
     return texts
 
 
-def scan_service_venv(svc_dir: Path) -> list[dict] | None:
-    """Ensure venv exists, install pip-licenses, scan, uninstall.
-    Returns raw pip-licenses JSON entries -- empty for a service that ships no
-    third-party packages -- or None when the service could not be scanned."""
-    venv_dir = bootstrap_venv(svc_dir)
-    if venv_dir is None:
-        return None
+def declared_project_urls(venv_dir: Path) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """Read every `Project-URL: <label>, <url>` header, keyed by (normalized_name, version)."""
+    project_urls: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for _dist_info, metadata in installed_distributions(venv_dir):
+        pairs = []
+        for header in metadata.get_all("Project-URL") or []:
+            label, separator, url = header.partition(",")
+            if separator and url.strip():
+                pairs.append((label.strip(), url.strip()))
+        project_urls[distribution_key(metadata)] = pairs
+    return project_urls
 
+
+def scan_venv(venv_dir: Path, label: str) -> list[dict] | None:
+    """Install pip-licenses into the venv, scan it, uninstall pip-licenses.
+
+    Returns raw pip-licenses JSON entries, each with its METADATA Project-URLs
+    under "ProjectURLs" and, where the METADATA declares licence files, their
+    full text under "LicenseText". Empty for a venv with no third-party
+    packages; None when the venv could not be scanned.
+    """
     py = venv_python(venv_dir)
 
-    log(f"  installing pip-licenses into {svc_dir.name}/.venv")
+    log(f"  installing pip-licenses into the {label} venv")
     try:
         # `uv pip install --python`, not `python -m pip install`: uv-managed
         # venvs are not seeded with pip by default, so the target venv's own
@@ -435,22 +511,23 @@ def scan_service_venv(svc_dir: Path) -> list[dict] | None:
         # pip-licenses 6 turned "Author" from a string into a list.
         run(["uv", "pip", "install", "--python", str(py), "pip-licenses==5.5.5"], check=True)
     except subprocess.CalledProcessError as exc:
-        log(f"  pip-licenses install failed for {svc_dir.name}: {exc.stderr.strip()[:300]}")
+        log(f"  pip-licenses install failed for {label}: {exc.stderr.strip()[:300]}")
         return None
 
     try:
         entries = run_pip_licenses(py)
-        log(f"  {svc_dir.name}: found {len(entries)} packages")
+        log(f"  {label}: found {len(entries)} packages")
         declared_texts = declared_license_texts(venv_dir)
+        project_urls = declared_project_urls(venv_dir)
         for entry in entries:
-            declared_text = declared_texts.get(
-                (normalize_name(entry.get("Name") or ""), entry.get("Version") or "")
-            )
+            key = (normalize_name(entry.get("Name") or ""), entry.get("Version") or "")
+            declared_text = declared_texts.get(key)
             if declared_text:
                 entry["LicenseText"] = declared_text
+            entry["ProjectURLs"] = project_urls.get(key, [])
         return entries
     except subprocess.CalledProcessError as exc:
-        log(f"  pip-licenses failed for {svc_dir.name}: {exc.stderr.strip()[:300]}")
+        log(f"  pip-licenses failed for {label}: {exc.stderr.strip()[:300]}")
         return None
     finally:
         # Best-effort cleanup: it must never mask the scan's own result or error.
@@ -470,6 +547,55 @@ def scan_service_venv(svc_dir: Path) -> list[dict] | None:
             )
 
 
+def scan_service_venv(svc_dir: Path) -> list[dict] | None:
+    """Sync the service's .venv to its production groups and scan it.
+
+    Returns None when the service could not be synced or scanned.
+    """
+    venv_dir = bootstrap_venv(svc_dir)
+    if venv_dir is None:
+        return None
+    return scan_venv(venv_dir, f"{svc_dir.name}/.venv")
+
+
+def scan_requirements_lock(lock_rel: str) -> list[dict] | None:
+    """Install a hash-pinned requirements lockfile into a throwaway venv and scan it.
+
+    The install mirrors the image build: wheels only, no dependency resolution,
+    hashes required. uv evaluates each pin's environment markers for this Linux
+    interpreter, so pins for other platforms (win32, emscripten) drop out just as
+    they do in the image. The venv lives in a temporary directory outside the
+    repository and is removed afterwards.
+
+    Returns None when the lockfile could not be installed or scanned.
+    """
+    lock_path = REPO_ROOT / lock_rel
+    with tempfile.TemporaryDirectory(prefix="python-notices-") as temporary_directory:
+        venv_dir = Path(temporary_directory) / "venv"
+        try:
+            run(["uv", "venv", "--no-config", "--python", "3.12", str(venv_dir)])
+            run(
+                [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--no-config",
+                    "--no-deps",
+                    "--require-hashes",
+                    "--only-binary",
+                    ":all:",
+                    "--python",
+                    str(venv_python(venv_dir)),
+                    "-r",
+                    str(lock_path),
+                ]
+            )
+        except subprocess.CalledProcessError as exc:
+            log(f"  {lock_rel}: install failed: {exc.stderr.strip()[:400]}")
+            return None
+        return scan_venv(venv_dir, lock_rel)
+
+
 def is_internal_placeholder_package(version: str, entry: dict) -> bool:
     """Secondary safety net for a first-party root/path package that isn't
     caught by name (FIRST_PARTY_NAMES / a service's own project_name) or
@@ -485,10 +611,69 @@ def is_internal_placeholder_package(version: str, entry: dict) -> bool:
     return spdx.upper() == "UNKNOWN" and license_text.upper() == "UNKNOWN"
 
 
+def add_entries(
+    packages: dict[tuple[str, str], dict],
+    entries: list[dict],
+    first_party_root_names: set[str],
+) -> None:
+    """Normalise raw pip-licenses entries into `packages`, keyed by (normalized_name, version).
+
+    Drops bootstrap tooling and first-party packages; the first source to report
+    a name + version wins, so a package shared by several venvs is listed once.
+    """
+    for entry in entries:
+        name = entry.get("Name") or ""
+        version = entry.get("Version") or ""
+        if not name or normalize_name(name) in BOOTSTRAP_PACKAGES:
+            continue
+        if normalize_name(name) in FIRST_PARTY_NAMES:
+            log(f"  skipping first-party package: {name}")
+            continue
+        if normalize_name(name) in first_party_root_names:
+            log(f"  skipping first-party package (service root package): {name}")
+            continue
+        author_raw = (entry.get("Author") or "").strip().lower()
+        if any(domain in author_raw for domain in FIRST_PARTY_AUTHOR_DOMAINS):
+            log(f"  skipping first-party package (author domain): {name}")
+            continue
+        if is_internal_placeholder_package(version, entry):
+            log(
+                f"  skipping first-party package (unversioned internal, no license): {name}@{version}"
+            )
+            continue
+        key = (normalize_name(name), version)
+        if key in packages:
+            continue
+        license_raw = (entry.get("LicenseText") or "").strip()
+        notice_raw = (entry.get("NoticeText") or "").strip()
+        spdx_raw = (entry.get("License") or "UNKNOWN").strip() or "UNKNOWN"
+        spdx = spdx_raw.splitlines()[0].strip() if "\n" in spdx_raw else spdx_raw
+        if len(spdx) > 120:
+            spdx = spdx[:117] + "..."
+        # C6 — apply known SPDX overrides
+        spdx = SPDX_OVERRIDES.get(
+            f"{normalize_name(name)}@{version}", SPDX_OVERRIDES.get(normalize_name(name), spdx)
+        )
+        packages[key] = {
+            "name": name,
+            "version": version,
+            "license": spdx,
+            "license_text": "" if license_raw == "UNKNOWN" else license_raw,
+            "license_text_missing": license_raw == "UNKNOWN",
+            "notice_text": "" if notice_raw == "UNKNOWN" else notice_raw,
+            "notice_text_missing": notice_raw == "UNKNOWN",
+            "author": (entry.get("Author") or "").strip(),
+            "url": (entry.get("URL") or "").strip(),
+            "project_urls": entry.get("ProjectURLs") or [],
+        }
+
+
 def collect_packages() -> tuple[dict[tuple[str, str], dict], list[str]]:
-    """Scan each service's .venv with pip-licenses and return a deduplicated
-    dict keyed by (normalized_name, version), plus the services that could
-    not be scanned."""
+    """Scan every service venv and requirements lockfile with pip-licenses.
+
+    Returns a deduplicated dict keyed by (normalized_name, version), plus the
+    services and lockfiles that could not be scanned.
+    """
     packages: dict[tuple[str, str], dict] = {}
     skipped: list[str] = []
 
@@ -503,59 +688,122 @@ def collect_packages() -> tuple[dict[tuple[str, str], dict], list[str]]:
     }
 
     for svc_rel in SERVICES:
-        svc = REPO_ROOT / svc_rel
         log(f"scanning {svc_rel}")
-        entries = scan_service_venv(svc)
+        entries = scan_service_venv(REPO_ROOT / svc_rel)
         if entries is None:
             skipped.append(svc_rel)
             continue
-        for entry in entries:
-            name = entry.get("Name") or ""
-            version = entry.get("Version") or ""
-            if not name or normalize_name(name) in BOOTSTRAP_PACKAGES:
-                continue
-            if normalize_name(name) in FIRST_PARTY_NAMES:
-                log(f"  skipping first-party package: {name}")
-                continue
-            if normalize_name(name) in first_party_root_names:
-                log(f"  skipping first-party package (service root package): {name}")
-                continue
-            author_raw = (entry.get("Author") or "").strip().lower()
-            if any(domain in author_raw for domain in FIRST_PARTY_AUTHOR_DOMAINS):
-                log(f"  skipping first-party package (author domain): {name}")
-                continue
-            if is_internal_placeholder_package(version, entry):
-                log(
-                    f"  skipping first-party package (unversioned internal, no license): "
-                    f"{name}@{version}"
-                )
-                continue
-            key = (normalize_name(name), version)
-            if key in packages:
-                continue
-            license_raw = (entry.get("LicenseText") or "").strip()
-            notice_raw = (entry.get("NoticeText") or "").strip()
-            spdx_raw = (entry.get("License") or "UNKNOWN").strip() or "UNKNOWN"
-            spdx = spdx_raw.splitlines()[0].strip() if "\n" in spdx_raw else spdx_raw
-            if len(spdx) > 120:
-                spdx = spdx[:117] + "..."
-            # C6 — apply known SPDX overrides
-            spdx = SPDX_OVERRIDES.get(
-                f"{normalize_name(name)}@{version}", SPDX_OVERRIDES.get(normalize_name(name), spdx)
-            )
-            packages[key] = {
-                "name": name,
-                "version": version,
-                "license": spdx,
-                "license_text": "" if license_raw == "UNKNOWN" else license_raw,
-                "license_text_missing": license_raw == "UNKNOWN",
-                "notice_text": "" if notice_raw == "UNKNOWN" else notice_raw,
-                "notice_text_missing": notice_raw == "UNKNOWN",
-                "author": (entry.get("Author") or "").strip(),
-                "url": (entry.get("URL") or "").strip(),
-            }
+        add_entries(packages, entries, first_party_root_names)
+
+    for lock in REQUIREMENTS_LOCKS:
+        lock_rel = Path(lock).as_posix()
+        log(f"scanning {lock_rel}")
+        entries = scan_requirements_lock(lock_rel)
+        if entries is None:
+            skipped.append(lock_rel)
+            continue
+        add_entries(packages, entries, first_party_root_names)
 
     return packages, skipped
+
+
+def is_weak_copyleft(license_expression: str) -> bool:
+    return bool(WEAK_COPYLEFT_PATTERN.search(license_expression))
+
+
+def pypi_sdist_url(name: str, version: str) -> str | None:
+    """Return the URL of the sdist PyPI publishes for this exact release, or None for a wheel-only release.
+
+    Raises:
+        SourceLinkError: PyPI could not be reached, or has no such release.
+    """
+    release_url = PYPI_RELEASE_URL.format(name=name, version=version)
+    try:
+        with urllib.request.urlopen(release_url, timeout=LOOKUP_TIMEOUT_SECONDS) as response:
+            release = json.load(response)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise SourceLinkError(f"{name}@{version}: PyPI lookup {release_url} failed: {exc}") from exc
+    return next(
+        (file["url"] for file in release.get("urls", []) if file.get("packagetype") == "sdist"),
+        None,
+    )
+
+
+def url_resolves(url: str) -> bool:
+    """Return whether a HEAD request to the URL succeeds; False when the URL is a 404.
+
+    Raises:
+        SourceLinkError: The host could not be reached, or answered with any
+            HTTP error status other than 404.
+    """
+    request = urllib.request.Request(url, method="HEAD")
+    try:
+        with urllib.request.urlopen(request, timeout=LOOKUP_TIMEOUT_SECONDS):
+            return True
+    except urllib.error.HTTPError as exc:
+        if exc.code == HTTPStatus.NOT_FOUND:
+            return False
+        raise SourceLinkError(f"lookup {url} failed: {exc}") from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise SourceLinkError(f"lookup {url} failed: {exc}") from exc
+
+
+def repository_release_url(repository: str, version: str) -> str | None:
+    """Return the repository's tree at the tag of this release, or None when no tag matches.
+
+    Projects tag releases either as the bare version or with a "v" prefix; the
+    first one that resolves wins.
+    """
+    repository = repository.rstrip("/").removesuffix(".git")
+    for tag in (version, f"v{version}"):
+        candidate = f"{repository}/tree/{tag}"
+        if url_resolves(candidate):
+            return candidate
+    return None
+
+
+def source_url(name: str, version: str, project_urls: list[tuple[str, str]]) -> str | None:
+    """Return where the source code of this exact release is published.
+
+    The sdist on PyPI comes first. A wheel-only release falls back to the code
+    repository its METADATA names, at the tag of that release. None when there
+    is neither.
+    """
+    sdist = pypi_sdist_url(name, version)
+    if sdist:
+        return sdist
+    for label, url in project_urls:
+        if re.sub(r"[^a-z0-9]", "", label.lower()) in SOURCE_PROJECT_URL_LABELS:
+            try:
+                release_url = repository_release_url(url, version)
+            except SourceLinkError as exc:
+                raise SourceLinkError(f"{name}@{version}: {exc}") from exc
+            if release_url:
+                return release_url
+    return None
+
+
+def attach_source_links(packages: dict[tuple[str, str], dict]) -> None:
+    """Set "source" on every LGPL or MPL package.
+
+    Raises:
+        SourceLinkError: A package has no source location, naming every such package.
+    """
+    missing = []
+    for package in packages.values():
+        if not is_weak_copyleft(package["license"]):
+            continue
+        url = source_url(package["name"], package["version"], package["project_urls"])
+        if url is None:
+            missing.append(f"{package['name']}@{package['version']} ({package['license']})")
+        else:
+            package["source"] = url
+    if missing:
+        raise SourceLinkError(
+            "no source location for "
+            + ", ".join(missing)
+            + ": neither an sdist on PyPI nor a Source/Code/Repository Project-URL with a tag for that version"
+        )
 
 
 def derive_copyright(pkg: dict) -> str:
@@ -568,6 +816,20 @@ def derive_copyright(pkg: dict) -> str:
     if author and author.lower() not in ("unknown", "none"):
         return f"Copyright (c) {author}"
     return ""
+
+
+def backend_intro() -> str:
+    """Describe what the backend region covers, naming the scanned services and lockfiles."""
+    services = ", ".join(f"`{service}`" for service in SERVICES)
+    intro = f"This section lists third-party Python packages bundled into EpicStaff backend microservices ({services})"
+    if REQUIREMENTS_LOCKS:
+        locks = ", ".join(f"`{Path(lock).as_posix()}`" for lock in REQUIREMENTS_LOCKS)
+        intro += f", and the wheels the sandbox image ships from the lockfiles {locks}"
+    return (
+        intro + ". Dev / test dependencies are excluded. "
+        "Packages present in several services or lockfiles are deduplicated by `name + version`. "
+        "Every LGPL or MPL package names where its source code is published."
+    )
 
 
 def build_markdown(packages: dict[tuple[str, str], dict], provenance: dict[str, str]) -> str:
@@ -585,12 +847,7 @@ def build_markdown(packages: dict[tuple[str, str], dict], provenance: dict[str, 
     lines.append("")
     lines.append("## Backend (Python)")
     lines.append("")
-    lines.append(
-        "This section lists third-party Python packages bundled into EpicStaff backend microservices "
-        "(`src/django_app`, `src/crew`, `src/agent`, `src/manager`, `src/knowledge`, `src/realtime`, "
-        "`src/sandbox`, `src/webhook`, `src/auditor`). Dev / test dependencies are excluded. "
-        "Packages present in multiple services are deduplicated by `name + version`."
-    )
+    lines.append(backend_intro())
     lines.append("")
 
     lines.append("### Python license summary")
@@ -610,20 +867,6 @@ def build_markdown(packages: dict[tuple[str, str], dict], provenance: dict[str, 
         cp = derive_copyright(pkg).replace("|", "\\|")
         lic = (pkg["license"] or "UNKNOWN").replace("|", "\\|")
         lines.append(f"| `{pkg['name']}` | {pkg['version']} | {lic} | {cp} |")
-    lines.append("")
-
-    lines.append("### Vendored Libraries")
-    lines.append("")
-    lines.append("| Package | Version | License | Note |")
-    lines.append("|---|---|---|---|")
-    for v in VENDORED:
-        lines.append(f"| `{v['name']}` | {v['version']} | {v['license']} | {v['note']} |")
-    lines.append("")
-    lines.append(
-        "Vendored libraries live inside the repository tree (not pulled from PyPI at install time). "
-        "Their upstream copyright notices and licenses are preserved in the corresponding source "
-        "directories; the entries above record the SPDX identifier and upstream attribution."
-    )
     lines.append("")
 
     lines.append("---")
@@ -646,6 +889,8 @@ def build_markdown(packages: dict[tuple[str, str], dict], provenance: dict[str, 
             lines.append(f"- **Author:** {pkg['author']}")
         if pkg.get("url"):
             lines.append(f"- **URL:** {pkg['url']}")
+        if pkg.get("source"):
+            lines.append(f"- **Source:** {pkg['source']}")
         lines.append("")
         license_text = pkg.get("license_text", "")
         notice_text = pkg.get("notice_text", "")
@@ -686,17 +931,6 @@ def build_markdown(packages: dict[tuple[str, str], dict], provenance: dict[str, 
         elif notice_text_missing:
             lines.append("> No NOTICE file shipped by upstream.")
             lines.append("")
-
-    lines.append("### Vendored library notices")
-    lines.append("")
-    for v in VENDORED:
-        lines.append(f"#### {v['name']} ({v['version']})")
-        lines.append("")
-        lines.append(f"- **License:** {v['license']}")
-        lines.append(f"- **Copyright:** {v['copyright']}")
-        lines.append(f"- **Source:** {v['source']}")
-        lines.append(f"- **Note:** {v['note']}")
-        lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
 
@@ -751,12 +985,22 @@ def splice_backend_region(document: str, body: str) -> str:
 
 
 def current_lock_hashes() -> str:
-    return ", ".join(f"{Path(svc).name}:{lock_hash(REPO_ROOT / svc)}" for svc in SERVICES)
+    """Stamp every input whose change must regenerate the notices.
+
+    Services as `<name>:<uv.lock hash>`, requirements lockfiles as
+    `<path relative to src>:<hash>`, so --check fails when either changes.
+    """
+    service_hashes = [f"{Path(svc).name}:{lock_hash(REPO_ROOT / svc)}" for svc in SERVICES]
+    requirements_hashes = [
+        f"{Path(lock).relative_to('src').as_posix()}:{file_hash(REPO_ROOT / lock)}"
+        for lock in REQUIREMENTS_LOCKS
+    ]
+    return ", ".join(service_hashes + requirements_hashes)
 
 
 def check() -> int:
     """CI guard: compare the lock hashes stamped in the backend header with
-    the current uv.lock files. Needs no venvs and no network."""
+    the current uv.lock and requirements lockfiles. Needs no venvs and no network."""
     stamp = "<!-- lock-hashes: "
     document = NOTICES_FILE.read_text(encoding="utf-8")
     stamped = next(
@@ -774,7 +1018,7 @@ def check() -> int:
     log(
         "THIRD-PARTY-NOTICES.md backend region is stale.\n\n"
         f"  header records  {stamped}\n"
-        f"  uv.lock files   {actual}\n\n"
+        f"  lockfiles       {actual}\n\n"
         "Regenerate and commit the result:\n\n"
         "  python scripts/generate-python-notices.py\n"
     )
@@ -791,10 +1035,16 @@ def main() -> int:
     log(f"provenance: commit={sha[:12]}, date={date}")
 
     packages, skipped = collect_packages()
-    # Every entry in SERVICES has a pyproject.toml, so a skipped service failed
-    # to sync or scan: notices without its packages would under-report what ships.
+    # Every entry in SERVICES has a pyproject.toml and every REQUIREMENTS_LOCKS
+    # file is tracked, so a skipped one failed to sync, install or scan: notices
+    # without its packages would under-report what ships.
     if skipped:
         log(f"error: could not scan {', '.join(skipped)} -- THIRD-PARTY-NOTICES.md was not changed")
+        return 1
+    try:
+        attach_source_links(packages)
+    except SourceLinkError as exc:
+        log(f"error: {exc} -- THIRD-PARTY-NOTICES.md was not changed")
         return 1
     body = build_markdown(packages, provenance)
 
