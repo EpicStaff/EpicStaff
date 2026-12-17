@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from domain.enums import DocumentStatusEnum, FileExtensionEnum
+from domain.enums import DocumentStatusEnum, FileExtensionEnum, IndexStatusEnum
 from domain.errors import DocumentNotFoundError
 from domain.models import (
     Document,
@@ -34,7 +34,7 @@ from infrastructure.database.models import (
 )
 from infrastructure.database.models import EmbeddingConfig as ORMEmbeddingConfig
 from infrastructure.database.repositories.base import BaseSQLAlchemyRepositoryMixin
-from sqlalchemy import delete, exists, select, update
+from sqlalchemy import case, delete, exists, func, or_, select, update
 from sqlalchemy.orm import joinedload, selectinload
 
 
@@ -53,6 +53,36 @@ class NaiveRagSQLAlchemyRepository(BaseSQLAlchemyRepositoryMixin, AbstractNaiveR
             update(NaiveRag)
             .where(NaiveRag.naive_rag_id == rag.id)
             .values(**naive_rag_update_values(rag))
+        )
+
+    async def get_interrupted_rags(self) -> list[Rag]:
+        result = await self._session.execute(
+            select(NaiveRag)
+            .where(
+                or_(
+                    NaiveRag.rag_status == IndexStatusEnum.PROCESSING,
+                    func.cardinality(NaiveRag.indexing_document_config_ids) > 0,
+                )
+            )
+            .order_by(NaiveRag.naive_rag_id)
+            .with_for_update()
+        )
+        return [naive_rag_orm_to_rag(orm_rag) for orm_rag in result.scalars().all()]
+
+    async def reset_processing_documents(self) -> None:
+        await self._session.execute(
+            update(NaiveRagDocumentConfig)
+            .where(NaiveRagDocumentConfig.status == DocumentStatusEnum.PROCESSING)
+            .values(
+                status=case(
+                    (
+                        NaiveRagDocumentConfig.indexed_chunk_size.is_(None),
+                        DocumentStatusEnum.NEW,
+                    ),
+                    else_=DocumentStatusEnum.OUTDATED,
+                )
+            )
+            .execution_options(synchronize_session=False)
         )
 
     async def add_indexing_usage(self, rag_id: int, run: IndexingRunUsage):

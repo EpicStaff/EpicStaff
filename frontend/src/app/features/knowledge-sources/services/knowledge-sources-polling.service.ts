@@ -147,9 +147,9 @@ export class KnowledgeSourcesPollingService {
                     this.naiveRagDocumentsStorage.updateDocumentsFromConfigs(configsResponse.configs);
                     this.notifyCompletedIndexing(configsResponse.configs);
                 }
-                if (graphDocsResponse) {
+                if (graphRagId && graphDocsResponse) {
                     this.graphRagDocumentsStorage.updateDocuments(graphDocsResponse.documents);
-                    this.notifyGraphRagCompletedIndexing(graphDocsResponse.documents);
+                    this.notifyGraphRagCompletedIndexing(graphRagId, graphDocsResponse.documents);
                 }
             })
         );
@@ -186,8 +186,11 @@ export class KnowledgeSourcesPollingService {
         }
     }
 
-    private notifyGraphRagCompletedIndexing(documents: GraphRagDocument[]): void {
+    // A run that fails as a whole (e.g. the knowledge service restarted) or is cancelled leaves its documents'
+    // statuses as they were, so the RAG's status tells how the run ended.
+    private notifyGraphRagCompletedIndexing(ragId: number, documents: GraphRagDocument[]): void {
         const processing = this.collectionsStorage.processingConfigIds();
+        const ragStatus = this.collectionsStorage.getRagStatus(ragId, 'graph');
 
         for (const doc of documents) {
             const id = doc.graph_rag_document_id;
@@ -201,9 +204,11 @@ export class KnowledgeSourcesPollingService {
             if (!wasTracked) continue;
             this.trackedGraphProcessing.delete(id);
 
-            if (doc.status === 'failed') {
+            if (ragStatus === 'cancelled') continue;
+
+            if (ragStatus === 'failed' || doc.status === 'failed') {
                 this.toastService.error(`Indexing ${doc.file_name} failed`);
-            } else {
+            } else if (ragStatus === 'completed' || doc.status === 'completed') {
                 this.toastService.success(`Indexed: ${doc.file_name}`);
             }
         }
