@@ -235,7 +235,7 @@ from tables.services.graph_bulk_save_service import GraphBulkSaveService
 from tables.services.graph_bulk_save_service.registry import TRIGGER_NODE_LIST_KEYS
 from tables.services.import_export_service import (
     ViewSetImportExportService,
-    read_sync_import_envelope,
+    opened_sync_import,
 )
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
@@ -448,15 +448,21 @@ class PythonCodeToolViewSet(
     def perform_update(self, serializer):
         """Save the tool, unless new variables break connections the caller didn't confirm.
 
+        Only the active org's connections are checked and listed: a connection in
+        another org is never named to the caller. A built-in tool never gets here with
+        new variables, because `PythonCodeToolSerializer.validate` refuses that first.
+
         Raises:
             ToolUpdateBreaksConnectionsError: The new variables make a setting required
-                that some allowed connections don't set, and the request lacks
-                `?confirm_broken_connections=true`.
+                that some allowed connections in the active org don't set, and the
+                request lacks `?confirm_broken_connections=true`.
         """
         confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
         if "variables" in serializer.validated_data and confirmed != "true":
             broken = ToolConnectionImpactService.find_broken_connections(
-                serializer.instance, serializer.validated_data["variables"]
+                serializer.instance,
+                serializer.validated_data["variables"],
+                org_id=self.get_active_org_id(),
             )
             if broken:
                 raise ToolUpdateBreaksConnectionsError(broken)
@@ -812,20 +818,21 @@ class GraphViewSet(
         file_serializer.is_valid(raise_exception=True)
 
         graph = self.get_object()
-        data = read_sync_import_envelope(file_serializer.validated_data["file"])
-        if not isinstance(data, dict):
-            raise DRFValidationError("Invalid import file: expected a JSON object")
-        org_id = self.get_active_org_id()
-        effective_permissions = PermissionResolver().resolve(user=request.user, org_id=org_id)
-        partial_import_service = PartialImportService(entity_registry)
-        result = partial_import_service.import_data(
-            export_data=data,
-            graph=graph,
-            org_id=org_id,
-            user=request.user,
-            effective_permissions=effective_permissions,
-            serializer_context=self.get_serializer_context(),
-        )
+        with opened_sync_import(file_serializer.validated_data["file"]) as (data, archive):
+            if not isinstance(data, dict):
+                raise DRFValidationError("Invalid import file: expected a JSON object")
+            org_id = self.get_active_org_id()
+            effective_permissions = PermissionResolver().resolve(user=request.user, org_id=org_id)
+            partial_import_service = PartialImportService(entity_registry)
+            result = partial_import_service.import_data(
+                export_data=data,
+                graph=graph,
+                org_id=org_id,
+                user=request.user,
+                effective_permissions=effective_permissions,
+                serializer_context=self.get_serializer_context(),
+                archive=archive,
+            )
         return Response(
             {
                 "content": result.content,

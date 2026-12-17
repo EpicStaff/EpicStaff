@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -440,12 +441,20 @@ async def test_document_failure_marks_document_and_rag_failed(
     assert repo.saved_indexed_chunks == []
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
     assert rag.failure == IndexingFailure(code=KnowledgeErrorCode.ALL_DOCUMENTS_FAILED)
+    # The document's `processed_at` records the moment the last run touched it, success
+    # or failure: UI shows it for failed documents too, and migration 0324 backfilled the
+    # old `failed_at` into it for the same reason.
+    assert document.processed_at is not None
+    # The RAG itself never stamped: an all-failed run leaves no new index to search.
+    assert rag.processed_at is None
 
 
 async def test_one_failing_document_does_not_stop_the_others(embedding_api):
     good_document = _document(1)
     bad_document = _broken_json_document(2)
-    repo = FakeNaiveRagRepo(documents=[good_document, bad_document], rag=_new_rag())
+    rag = _new_rag()
+    repo = FakeNaiveRagRepo(documents=[good_document, bad_document], rag=rag)
+    started = datetime.now(UTC)
 
     await _index(repo, 1, 2)
 
@@ -453,6 +462,9 @@ async def test_one_failing_document_does_not_stop_the_others(embedding_api):
     assert bad_document.status == DocumentStatusEnum.FAILED
     assert repo.saved_indexed_chunks == [(1, _indexed("alpha", "beta"))]
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.PARTIAL]
+    # PARTIAL means one document was freshly indexed: the RAG has a new index to search,
+    # so `processed_at` advances just like on a fully COMPLETED run.
+    assert rag.processed_at is not None and started <= rag.processed_at <= datetime.now(UTC)
 
 
 @pytest.mark.parametrize(

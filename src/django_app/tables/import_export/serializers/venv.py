@@ -2,7 +2,8 @@
 
 The environment itself lives in the sandbox service and only its binding lives
 here, so there is no model to serialize against. `libs` is carried in the shape
-the sandbox's own create schema takes, which is what the import posts back to it.
+the sandbox's own create schema takes, which is what the import posts back to it,
+`is_custom` included: it says the name is a custom library of the organization.
 No installed `version`: that field holds the author's pin and the build's own
 result at once, so an export resolves a pin into `specification` instead.
 
@@ -31,6 +32,9 @@ class VenvLibraryImportSerializer(serializers.Serializer):
     specification = serializers.CharField(
         required=False, allow_blank=True, default="", trim_whitespace=False
     )
+    # Left out of the payload when the file leaves it out, so an ordinary library is
+    # posted in the shape it always had.
+    is_custom = serializers.BooleanField(required=False)
 
 
 class VenvImportSerializer(serializers.Serializer):

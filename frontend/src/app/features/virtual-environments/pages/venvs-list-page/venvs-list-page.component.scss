@@ -199,26 +199,6 @@
         margin: 0 auto;
     }
 
-    &__selection-bar {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 8px 16px;
-        border: 1px solid var(--color-input-border);
-        border-radius: 10px;
-        color: var(--color-text-primary);
-    }
-
-    &__selection-count {
-        color: var(--color-ks-transparent-text-60);
-    }
-
-    &__selection-actions {
-        display: flex;
-        gap: 8px;
-        margin-left: auto;
-    }
-
     &__skeleton {
         display: flex;
         flex-direction: column;

@@ -5,7 +5,7 @@ was stored, so a crash, a database outage or a Redis reconnect only delays messa
 The store makes a repeated batch harmless.
 
 NOTE: exactly one consumer is assumed (the ``cache_redis`` process of the single
-django_app container). The consumer is named after the host, so a restarted process
+django_jobs container). The consumer is named after the host, so a restarted process
 resumes its own pending entries at once. Entries a consumer under another name left
 pending (a container recreated with a new hostname) are taken over once idle, by a check
 that runs at start and then every ``STALE_ENTRY_IDLE_MILLISECONDS``; the same check

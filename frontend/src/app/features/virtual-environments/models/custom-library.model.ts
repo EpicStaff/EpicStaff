@@ -44,6 +44,8 @@ export interface CustomLibrary {
     error: string | null;
     created_at: string;
     updated_at: string;
+    /** Whether the user asking marked it as a favorite; the mark is personal. */
+    is_favorite: boolean;
 }
 
 // Like the venv list envelope, this one passes through sandbox_new and uses `result` (singular),

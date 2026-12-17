@@ -267,12 +267,12 @@ class SessionCredentialService:
         Not best-effort: any failure here -- minting or persisting -- raises
         `TemporaryCredentialIssueError`, and the caller's own execution does not
         proceed. A service account that did mint before a DB-write failure has no row,
-        so it is revoked at once (`_revoke_unpersisted`); if that revoke fails too, a
-        positive TTL still ends it, while with `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0`
-        nothing tracks it any more. When one of several concurrent mints fails, the ones
-        that succeeded are revoked at once. A persisted account is revoked when its run
-        ends (`revoke_for_*`) or when its owner is deleted (`revoke_access_key`, from the
-        `pre_delete` receiver in `storage_credentials.signals`).
+        so it is revoked at once (`_revoke_unpersisted`); if that revoke fails too, the
+        backend still ends it after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`. When one of
+        several concurrent mints fails, the ones that succeeded are revoked at once. A
+        persisted account is revoked when its run ends (`revoke_for_*`) or when its owner
+        is deleted (`revoke_access_key`, from the `pre_delete` receiver in
+        `storage_credentials.signals`).
 
         `allowed_paths` are namespaced under the prefix of the org named by
         `org_id` -- the org whose credentials do the minting -- never under a
@@ -342,8 +342,7 @@ class SessionCredentialService:
             )
             raise TemporaryCredentialIssueError() from error
 
-        ttl_hours = settings.STORAGE_TEMP_CREDENTIALS_TTL_HOURS
-        expiration = timedelta(hours=ttl_hours) if ttl_hours > 0 else None
+        expiration = timedelta(hours=settings.STORAGE_TEMP_CREDENTIALS_TTL_HOURS)
         try:
             minted = asyncio.run(
                 self._mint_temporary_service_accounts(
@@ -409,7 +408,7 @@ class SessionCredentialService:
     def _revoke_unpersisted(self, org_id, org_creds, minted, persisted_keys: set[str]) -> None:
         """Revoke the minted accounts that have no row, which nothing else would ever revoke.
 
-        Best-effort: a failure is logged, and with a TTL the account expires on its own.
+        Best-effort: a failure is logged, and the account expires on its own.
         """
         orphaned = [access_key for access_key, _ in minted if access_key not in persisted_keys]
         if not orphaned:
@@ -431,7 +430,7 @@ class SessionCredentialService:
         return sorted(folder.removeprefix(org_prefix) for folder in scoped_folders)
 
     async def _mint_temporary_service_accounts(
-        self, org_creds, policies: list[dict], expiration: timedelta | None
+        self, org_creds, policies: list[dict], expiration: timedelta
     ) -> list[tuple[str, str]]:
         """Mint one account per policy concurrently; returns (access key, secret key) in order.
 
@@ -456,12 +455,9 @@ class SessionCredentialService:
         return list(results)
 
     async def _mint_temporary_service_account(
-        self, org_creds, policy: dict, expiration: timedelta | None
+        self, org_creds, policy: dict, expiration: timedelta
     ) -> tuple[str, str]:
-        """Async helper to mint a temporary service account.
-
-        A `None` expiration mints a non-expiring account, which only
-        `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` produces.
+        """Mint one temporary service account; the backend expires it after `expiration`.
 
         Raises:
             TemporaryCredentialIssueError: If the storage backend rejects the request.
@@ -574,8 +570,8 @@ class SessionCredentialService:
         """Delete a service account in the storage backend whose row is already gone.
 
         For an account deleted together with its owner (a session, test run or realtime
-        chat): with no row left, nothing else would ever revoke it, and with
-        `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` it never expires. Writes nothing to the
+        chat): with no row left, nothing else would ever revoke it, and it would live until
+        it expires after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`. Writes nothing to the
         database, and does not reconcile the run's folders into the file index: the run
         is being deleted, not finished.
 
@@ -618,7 +614,7 @@ class SessionCredentialService:
         if access_key not in revoked_keys:
             logger.error(
                 "Temporary storage account {} of org {} was not revoked after its owner "
-                "was deleted, and no row is left to retry it",
+                "was deleted; it stays usable until it expires",
                 access_key,
                 org_id,
             )
@@ -645,9 +641,9 @@ class SessionCredentialService:
         of one organization are revoked together, with one credential lookup and one
         gateway. Deletes the `TemporaryStorageAccount` rows, in one query, only for the
         accounts the backend confirms are gone; the others are still revoked. A failed
-        revocation leaves its row, but nothing retries it: the manager's daily cleanup job
-        deletes rows of finished owners without calling the storage backend, so with
-        `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` that account outlives its row.
+        revocation leaves its row and is not retried: the backend ends the account when it
+        expires after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`, and the manager's daily cleanup
+        job deletes the rows of finished owners without calling the storage backend.
 
         `org_id_path` is an ORM lookup from `TemporaryStorageAccount` to the owning
         organization. It is resolved in the same query as the row via `F()`, so a

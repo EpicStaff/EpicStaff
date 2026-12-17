@@ -47,6 +47,8 @@ class TransferJob(OrgScopedModel, TimestampMixin):
         SESSION = EntityType.SESSION.value
         CLASSIFICATION_DECISION_TABLE_NODE = EntityType.CLASSIFICATION_DECISION_TABLE_NODE.value
         AGENT_DEFINITION = EntityType.AGENT_DEFINITION.value
+        VENV = EntityType.VENV.value
+        CUSTOM_LIBRARY = EntityType.CUSTOM_LIBRARY.value
         # Nodes exported from the flow editor (a partial export of one flow).
         FLOW_NODES = "FlowNodes"
 

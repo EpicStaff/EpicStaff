@@ -9,6 +9,7 @@ loop behaviour without touching any real I/O.
 from __future__ import annotations
 
 import asyncio
+import copy
 import inspect
 import json
 from collections.abc import AsyncIterator, Callable
@@ -53,7 +54,8 @@ class FakeLLMClient(LLMClient):
     Set ``chat_raises`` to an exception instance to make the next ``chat()``
     call raise instead of yielding chunks. A scripted response may itself be an
     exception: it is raised on iteration, the way the real client's generator does.
-    Records the model_config passed to each ``chat()`` call in ``received_configs``.
+    Records the model_config passed to each ``chat()`` call in ``received_configs``,
+    and a copy of the messages it was given in ``received_messages``.
     """
 
     def __init__(
@@ -64,6 +66,7 @@ class FakeLLMClient(LLMClient):
         self.received_configs: list[dict] = []
         self.received_tools: list[list] = []
         self.received_streams: list[bool] = []
+        self.received_messages: list[list[dict]] = []
 
     async def _iter_chunks(self, chunks: list[LLMChunk] | Exception) -> AsyncIterator[LLMChunk]:
         if isinstance(chunks, Exception):
@@ -82,6 +85,7 @@ class FakeLLMClient(LLMClient):
         runtime_config: dict | None = None,
     ) -> AsyncIterator[LLMChunk]:
         self.received_configs.append(dict(model_config))
+        self.received_messages.append(copy.deepcopy(messages))
         self.received_tools.append(list(tools))
         self.received_streams.append(stream)
 
@@ -2016,3 +2020,301 @@ async def test_no_payload_log_lines_are_emitted_below_debug_level():
         for message in messages
         if message.startswith(("loop iter=", "tool call ", "tool result "))
     ]
+
+
+# ---------------------------------------------------------------------------
+# Tests: the prompts sent to the model and its replies reach the audit trail
+# ---------------------------------------------------------------------------
+#
+# Every LLM call publishes `agent.llm_request` with the prompt messages it adds
+# (never the tool results `agent.tool_result` already carries) and every reply an
+# `agent.llm_reply`. Crew writes both to the session audit only.
+
+
+def published_payloads(stream: RecordingStream, event_type: str) -> list[dict]:
+    return [
+        json.loads(fields["payload"]) for fields in stream.published if fields["type"] == event_type
+    ]
+
+
+def requested_messages(stream: RecordingStream) -> list[tuple[str, str]]:
+    """(role, content) of every prompt message published, in the order they were sent."""
+    return [
+        (message["role"], message["content"])
+        for payload in published_payloads(stream, "agent.llm_request")
+        for message in payload["messages"]
+    ]
+
+
+def live_emitter(stream: RecordingStream) -> RedisStreamToolEventEmitter:
+    return RedisStreamToolEventEmitter(stream, "agent.results", "test-corr", result_stream_ttl_s=60)
+
+
+async def test_each_model_reply_is_published_in_order_after_the_prompt():
+    stream = RecordingStream()
+    context = make_context(
+        messages=[
+            {"role": "system", "content": "You are a weather bot."},
+            {"role": "user", "content": "What is the weather in Kyiv?"},
+        ]
+    )
+    llm = FakeLLMClient(
+        [
+            tool_chunks("call_1", "fetch", '{"api_key": "sk-live-1", "city": "Kyiv"}'),
+            text_chunks("done"),
+        ]
+    )
+
+    await DefaultAgentLoop(llm, agent_cryptographer()).run(
+        context,
+        StubToolRegistry({"fetch": lambda args: "sunny"}),
+        live_emitter(stream),
+        MaxIterAndNoToolCalls(max_iter=5),
+    )
+
+    audit_types = [
+        fields["type"]
+        for fields in stream.published
+        if fields["type"] in ("agent.llm_request", "agent.llm_reply")
+    ]
+    assert audit_types[0] == "agent.llm_request"
+    replies = published_payloads(stream, "agent.llm_reply")
+    assert [reply["llm_call"] for reply in replies] == [1, 2]
+    (tool_call,) = replies[0]["message"]["tool_calls"]
+    assert tool_call["function"]["name"] == "fetch"
+    assert json.loads(tool_call["function"]["arguments"]) == {"api_key": "***", "city": "Kyiv"}
+    assert replies[1]["message"]["content"] == "done"
+    # The tool result reached the model as a message, but `agent.tool_result` records it.
+    assert requested_messages(stream) == [
+        ("system", "You are a weather bot."),
+        ("user", "What is the weather in Kyiv?"),
+    ]
+
+
+async def test_finalize_prompt_and_its_summary_are_published_after_the_failure_limit():
+    stream = RecordingStream()
+    context = make_context(
+        messages=[{"role": "user", "content": "Look it up."}], max_consecutive_failures=1
+    )
+
+    def broken(args):
+        raise RuntimeError("boom")
+
+    llm = FakeLLMClient([tool_chunks("c1", "lookup", "{}"), text_chunks("I could not look it up.")])
+
+    result = await DefaultAgentLoop(llm, agent_cryptographer()).run(
+        context, StubToolRegistry({"lookup": broken}), live_emitter(stream), MaxIterAndNoToolCalls(max_iter=5)
+    )
+
+    assert result.stop_reason == "max_consecutive_failures"
+    finalize_prompt = llm.received_messages[-1][-1]
+    assert finalize_prompt["role"] == "user"
+    assert requested_messages(stream) == [
+        ("user", "Look it up."),
+        ("user", finalize_prompt["content"]),
+    ]
+    replies = published_payloads(stream, "agent.llm_reply")
+    assert [reply["message"].get("content") for reply in replies] == [None, "I could not look it up."]
+    # Each request carries the LLM call number of the reply that answers it.
+    requests = published_payloads(stream, "agent.llm_request")
+    assert [request["llm_call"] for request in requests] == [1, 2]
+    assert [reply["llm_call"] for reply in replies] == [1, 2]
+
+
+async def test_a_fallback_retry_does_not_publish_the_prompt_twice():
+    stream = RecordingStream()
+    context = _context_with_fallback()
+    context.append_message({"role": "system", "content": "You are a test assistant."})
+    context.append_message({"role": "user", "content": "Say hi."})
+    llm = FakeLLMClient([_provider_error(litellm.RateLimitError), text_chunks("hi")])
+
+    await _run(llm, context, live_emitter(stream))
+
+    assert requested_messages(stream) == [
+        ("system", "You are a test assistant."),
+        ("user", "Say hi."),
+    ]
+    (request,) = published_payloads(stream, "agent.llm_request")
+    (reply,) = published_payloads(stream, "agent.llm_reply")
+    assert reply["message"]["content"] == "hi"
+    # The fallback answers the same LLM call, so it keeps the request's number.
+    assert (request["llm_call"], reply["llm_call"]) == (1, 1)
+
+
+def _context_with_sealed_key(messages: list[dict]) -> AgentContext:
+    agent = AgentSpec(
+        id=1,
+        name="a",
+        instructions="i",
+        llm=LLMData(
+            provider="openai",
+            config=LLMConfigData(model="fake-model", api_key=seal("sk-live-key")),
+        ),
+    )
+    return AgentContext(
+        agent=agent,
+        attachments=[],
+        correlation_id="c",
+        messages=messages,
+        is_cancelled=never_cancelled,
+    )
+
+
+async def test_audit_never_gets_the_secrets_in_prompts_and_replies_while_the_llm_gets_them():
+    stream = RecordingStream()
+    prompt = [
+        {"role": "system", "content": "Your name is a.\nUse the key sk-live-key carefully."},
+        {"role": "system", "content": "[context source: notes]\nbackup key sk-live-key"},
+        {"role": "user", "content": "Call the API with api_key=sk-other-123 and report."},
+    ]
+    context = _context_with_sealed_key([dict(message) for message in prompt])
+    llm = FakeLLMClient(
+        [
+            tool_chunks("call_1", "echo", '{"api_key": "abc", "note": "sk-live-key"}'),
+            text_chunks("Used sk-live-key with api_key=sk-other-123 ok"),
+        ]
+    )
+
+    await DefaultAgentLoop(llm, agent_cryptographer()).run(
+        context,
+        StubToolRegistry({"echo": lambda args: "ok"}),
+        live_emitter(stream),
+        MaxIterAndNoToolCalls(max_iter=5),
+    )
+
+    assert requested_messages(stream) == [
+        ("system", "Your name is a.\nUse the key [REDACTED] carefully."),
+        ("system", "[context source: notes]\nbackup key [REDACTED]"),
+        ("user", "Call the API with api_key=*** and report."),
+    ]
+    tool_reply, text_reply = published_payloads(stream, "agent.llm_reply")
+    (tool_call,) = tool_reply["message"]["tool_calls"]
+    assert json.loads(tool_call["function"]["arguments"]) == {"api_key": "***", "note": "[REDACTED]"}
+    assert text_reply["message"]["content"] == "Used [REDACTED] with api_key=*** ok"
+    # The model is still given the prompt and its own replies as they are.
+    assert llm.received_messages[0] == prompt
+    assert llm.received_messages[1][3]["tool_calls"][0]["function"]["arguments"] == (
+        '{"api_key": "abc", "note": "sk-live-key"}'
+    )
+
+
+@pytest.mark.parametrize(
+    ("long_prompt", "expected_content"),
+    [
+        # Masked before the cut: no prefix of the key survives at the edge.
+        ("a" * 31_995 + "sk-live-key" + "b" * 100, "a" * 31_995 + "[REDA"),
+        # The cap counts UTF-8 bytes: two-byte letters keep half as many characters.
+        ("\u044f" * 16_001, "\u044f" * 16_000),
+        # A letter the cut splits in half is dropped, never left broken.
+        ("a" + "\u044f" * 16_000, "a" + "\u044f" * 15_999),
+    ],
+    ids=["masked-before-cut", "multi-byte", "split-character"],
+)
+async def test_long_prompts_and_replies_are_cut_at_the_byte_cap_after_masking(
+    long_prompt, expected_content
+):
+    stream = RecordingStream()
+    context = _context_with_sealed_key(
+        [{"role": "system", "content": "short"}, {"role": "user", "content": long_prompt}]
+    )
+    llm = FakeLLMClient([text_chunks("c" * 32_050)])
+
+    await DefaultAgentLoop(llm, agent_cryptographer()).run(
+        context, StubToolRegistry({}), live_emitter(stream), MaxIterAndNoToolCalls(max_iter=5)
+    )
+
+    (request,) = published_payloads(stream, "agent.llm_request")
+    short, long = request["messages"]
+    assert (short["content"], short["truncated"]) == ("short", False)
+    assert (long["content"], long["truncated"]) == (expected_content, True)
+    (reply,) = published_payloads(stream, "agent.llm_reply")
+    assert (reply["message"]["content"], reply["message"]["truncated"]) == ("c" * 32_000, True)
+    assert llm.received_messages[0][1]["content"] == long_prompt
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected_arguments", "expected_truncated", "expected_live_arguments"),
+    [
+        # Past the live event's 2,000 characters, still whole in the audit.
+        (
+            "a" * 5_000,
+            '{"answer": "' + "a" * 5_000 + '"}',
+            False,
+            '{"answer": "' + "a" * 1_988,
+        ),
+        # The audit cap counts UTF-8 bytes: 12 bytes of JSON, then 15,994 two-byte letters.
+        (
+            "\u044f" * 16_000,
+            '{"answer": "' + "\u044f" * 15_994,
+            True,
+            '{"answer": "' + "\u044f" * 1_988,
+        ),
+        # Masked before the cut: no prefix of the key survives at the edge.
+        (
+            "a" * 31_983 + "sk-live-key" + "b" * 10,
+            '{"answer": "' + "a" * 31_983 + "[REDA",
+            True,
+            '{"answer": "' + "a" * 1_988,
+        ),
+    ],
+    ids=["longer-than-live-cap", "multi-byte-over-audit-cap", "masked-before-cut"],
+)
+async def test_tool_call_arguments_in_a_reply_get_the_audit_byte_cap_not_the_live_one(
+    answer, expected_arguments, expected_truncated, expected_live_arguments
+):
+    stream = RecordingStream()
+    context = _context_with_sealed_key([{"role": "user", "content": "Answer."}])
+    arguments = json.dumps({"answer": answer}, ensure_ascii=False)
+    llm = FakeLLMClient([tool_chunks("call_1", "echo", arguments), text_chunks("done")])
+
+    await DefaultAgentLoop(llm, agent_cryptographer()).run(
+        context,
+        StubToolRegistry({"echo": lambda args: "ok"}),
+        live_emitter(stream),
+        MaxIterAndNoToolCalls(max_iter=5),
+    )
+
+    tool_reply, _ = published_payloads(stream, "agent.llm_reply")
+    (tool_call,) = tool_reply["message"]["tool_calls"]
+    assert tool_call["function"]["arguments"] == expected_arguments
+    assert tool_reply["message"]["truncated"] is expected_truncated
+    (live_call,) = published_payloads(stream, "agent.tool_call")
+    assert (live_call["arguments"], live_call["truncated"]) == (expected_live_arguments, True)
+    assert llm.received_messages[1][1]["tool_calls"][0]["function"]["arguments"] == arguments
+
+
+async def test_prompt_given_as_content_parts_is_published_as_masked_json_text():
+    stream = RecordingStream()
+    parts = [
+        {"type": "text", "text": "Use sk-live-key and api_key=sk-other-123 now."},
+        {"type": "image_url", "image_url": {"url": "https://img.test/a.png?api_key=sk-other-456"}},
+        {"type": "text", "text": "Describe it.", "api_key": "sk-other-789"},
+    ]
+    context = _context_with_sealed_key([{"role": "user", "content": copy.deepcopy(parts)}])
+    llm = FakeLLMClient([text_chunks("done")])
+
+    await DefaultAgentLoop(llm, agent_cryptographer()).run(
+        context, StubToolRegistry({}), live_emitter(stream), MaxIterAndNoToolCalls(max_iter=5)
+    )
+
+    (request,) = published_payloads(stream, "agent.llm_request")
+    (message,) = request["messages"]
+    assert (message["role"], message["truncated"]) == ("user", False)
+    assert json.loads(message["content"]) == [
+        {"type": "text", "text": "Use [REDACTED] and api_key=*** now."},
+        {"type": "image_url", "image_url": {"url": "https://img.test/a.png?api_key=***"}},
+        {"type": "text", "text": "Describe it.", "api_key": "***"},
+    ]
+    assert llm.received_messages[0][0]["content"] == parts
+
+
+async def test_prompt_content_that_cannot_be_serialized_is_hidden_without_failing_the_hook():
+    stream = RecordingStream()
+    circular_parts: list = [{"type": "text", "text": "hi"}]
+    circular_parts.append(circular_parts)
+
+    await live_emitter(stream).on_llm_request([{"role": "user", "content": circular_parts}], 1)
+
+    (request,) = published_payloads(stream, "agent.llm_request")
+    (message,) = request["messages"]
+    assert message["content"] == "<hidden: could not be serialized, list>"

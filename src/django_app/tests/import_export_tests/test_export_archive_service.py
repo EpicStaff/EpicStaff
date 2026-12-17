@@ -150,7 +150,7 @@ def test_import_archive_refuses_files_older_than_archives(
             main_entity=EntityType.GRAPH,
         )
 
-    assert raised.value.detail["code"] == code
+    assert raised.value.get_codes() == [code]
 
 
 @pytest.mark.django_db

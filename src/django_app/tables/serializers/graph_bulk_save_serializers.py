@@ -19,6 +19,9 @@ from tables.serializers.model_serializers import (
     TelegramTriggerNodeSerializer,
     WebhookTriggerNodeSerializer,
 )
+from tables.serializers.model_serializers.node_serializers.flow_control_serializers import (
+    ClassificationConditionGroupSectionSerializer,
+)
 
 
 class BulkSaveEntityMixin:
@@ -112,6 +115,21 @@ class ClassificationDecisionTableNodeBulkSerializer(
     pass
 
 
+class ClassificationConditionGroupSectionBulkSerializer(
+    ClassificationConditionGroupSectionSerializer
+):
+    """
+    Validates one section of a classification decision table in a bulk save.
+
+    The client always sends the section id: bulk save upserts sections by it. Declaring
+    `id` here also drops the UniqueValidator the model serializer adds for it, which
+    would reject re-saving every stored section. An id that belongs to another node is
+    refused at write time by SectionIdConflictError.
+    """
+
+    id = StrictUUIDField()
+
+
 class DecisionTableNodeBulkSerializer(BulkSaveNodeMixin, DecisionTableNodeSerializer):
     pass
 
@@ -159,8 +177,9 @@ class EdgeBulkSerializer(BulkSaveEntityMixin, EdgeSerializer):
         # UniqueTogetherValidator (generated from Edge's UniqueConstraint) calls
         # enforce_required_fields(), which forces required=True on start_node_id /
         # end_node_id even though they're declared optional here (temp_id may be used
-        # instead). The DB unique constraint still enforces correctness inside the
-        # atomic transaction, so we can safely drop these DRF-level validators.
+        # instead). A repeated (start, end) pair is reported by GraphBulkSaveService,
+        # which can compare the final ends including temp ids; the DB constraint
+        # remains the last line of defence.
         from rest_framework.validators import UniqueTogetherValidator
 
         return [v for v in super().get_validators() if not isinstance(v, UniqueTogetherValidator)]

@@ -6,6 +6,7 @@ the flow and its subflows at once, so a query per collection or per RAG would gr
 """
 
 import pytest
+from django.utils import timezone
 
 from tables.models.knowledge_models.collection_models import BaseRagType, SourceCollection
 from tables.models.knowledge_models.graphrag_models import GraphRag
@@ -51,3 +52,42 @@ def test_lookup_of_many_collections_is_one_query(
         )
 
     assert set(lookup.searchable) == {collection.pk for collection in collections}
+
+
+def _graph_rag_with(collection, *, rag_status, processed_at):
+    """A graph RAG on `collection` with the given status and `processed_at`."""
+    base = BaseRagType.objects.create(
+        source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
+    )
+    rag = GraphRag.objects.create(base_rag_type=base, rag_status=rag_status)
+    if processed_at is not None:
+        GraphRag.objects.filter(pk=rag.pk).update(processed_at=processed_at)
+    return rag
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("rag_status", ["failed", "cancelled"])
+def test_graph_rag_with_processed_at_is_searchable_regardless_of_status(acme, rag_status):
+    collection = SourceCollection.objects.create(
+        org=acme, collection_name=f"{rag_status.title()} with index"
+    )
+    rag = _graph_rag_with(collection, rag_status=rag_status, processed_at=timezone.now())
+
+    lookup = RagLookupService.lookup_rags(GraphRag, [collection.pk], "graph_rag_id")
+
+    assert lookup.searchable == {collection.pk: rag}
+    assert lookup.skipped == {}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("rag_status", ["failed", "cancelled"])
+def test_graph_rag_without_processed_at_is_skipped_regardless_of_status(acme, rag_status):
+    collection = SourceCollection.objects.create(
+        org=acme, collection_name=f"{rag_status.title()} no index"
+    )
+    rag = _graph_rag_with(collection, rag_status=rag_status, processed_at=None)
+
+    lookup = RagLookupService.lookup_rags(GraphRag, [collection.pk], "graph_rag_id")
+
+    assert lookup.searchable == {}
+    assert lookup.skipped == {collection.pk: rag}

@@ -107,7 +107,8 @@ def test_a_favorite_belongs_to_the_user_who_set_it(
     auth_client, teammate_client, binding, sandbox_client
 ):
     favorite(auth_client, binding)
-    sandbox_client.list.return_value = upstream_page(binding)
+    # A fresh page per call: the gateway takes `result` off the page it is handed.
+    sandbox_client.list.side_effect = lambda **kwargs: upstream_page(binding)
 
     mine = auth_client.get("/api/venvs/")
     theirs = teammate_client.get("/api/venvs/")

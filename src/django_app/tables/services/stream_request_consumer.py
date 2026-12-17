@@ -1,6 +1,6 @@
 """Reading a Redis stream of requests through one consumer group.
 
-Every django_app container reads the stream through the same group, so an entry
+Every consumer reads the stream through the same group, so an entry
 reaches exactly one of them. A subclass says which stream and group, and what
 to do with a batch of entries; it must acknowledge every entry it was handed.
 
@@ -40,7 +40,7 @@ class StreamRequestConsumer(ABC):
     # How the consumer names itself in log messages.
     description: str
     # Entries read per XREADGROUP; None lets Redis return everything new. A consumer
-    # whose entries take long sets 1, so the others are left for other containers.
+    # whose entries take long sets 1, so the others are left for other consumers.
     read_count: int | None = None
 
     def __init__(

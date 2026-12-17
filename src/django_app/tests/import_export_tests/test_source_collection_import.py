@@ -247,7 +247,7 @@ def test_graph_index_is_restored_with_the_new_graph_document_ids(
     assert id_mapper.get("GraphRag", source_graph.graph_rag_id) == graph.graph_rag_id
     assert (graph.slot, graph.rag_status) == (GraphRag.Slot.A, GraphRag.GraphRagStatus.COMPLETED)
     # The index came over in the file, so the RAG has a graph to show before any run.
-    assert graph.indexed_at is not None
+    assert graph.processed_at is not None
     assert LLMConfig.objects.get(pk=graph.llm_id).org_id == target_org.id
     assert graph.index_config.chunk_size == 800
     new_links = {
@@ -291,7 +291,7 @@ def test_graph_without_index_data_starts_over_and_never_calls_the_service(
         base_rag_type__source_collection=_imported(id_mapper, collection)
     )
     assert imported_graph.rag_status == GraphRag.GraphRagStatus.NEW
-    assert imported_graph.indexed_at is None
+    assert imported_graph.processed_at is None
     assert list(
         GraphRagDocument.objects.filter(graph_rag=imported_graph).values_list("status", flat=True)
     ) == [GraphRagDocument.Status.NEW]
@@ -394,7 +394,7 @@ def test_vectors_of_different_lengths_in_one_rag_are_refused(
     with pytest.raises(ValidationError) as raised:
         _import(archive_of(collection), target_org)
 
-    assert raised.value.detail["code"] == "invalid_archive"
+    assert raised.value.get_codes() == ["invalid_archive"]
     _assert_nothing_written(target_org)
     # The documents' files were written before the chunks failed; the rollback removed them.
     assert not [key for key in knowledge_bucket.files if key.startswith(f"documents/org_{target_org.pk}/")]
@@ -423,7 +423,7 @@ def test_a_collection_without_an_archive_is_refused(collection, target_org, arch
             export_data, main_entity=EntityType.SOURCE_COLLECTION, org_id=target_org.id
         )
 
-    assert raised.value.detail["code"] == "archive_required"
+    assert raised.value.get_codes() == ["archive_required"]
     _assert_nothing_written(target_org)
 
 

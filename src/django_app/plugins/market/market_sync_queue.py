@@ -13,7 +13,7 @@ from tables.services.redis_service import RedisService
 def enqueue_market_sync(
     source_id: int, requested_by: int | None, redis_client: redis.Redis | None = None
 ) -> None:
-    """Ask a django_app container to sync the source.
+    """Ask django_jobs to sync the source.
 
     Call it once the source is marked queued (`MarketSyncSchedule`), from
     `transaction.on_commit`: the worker claims only a source it finds queued.

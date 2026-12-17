@@ -266,6 +266,13 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             if not has_outdated:
                 rag.outdated_reasons.clear()
 
+            # COMPLETED and PARTIAL both leave at least one freshly indexed document a run
+            # can search; NEW (every indexed doc removed) and FAILED (every submitted doc
+            # failed) leave no new index, so the earlier stamp, if any, stays. FAILED /
+            # CANCELLED runs that trip before this block are handled by on_error / on_cancel.
+            if rag.status in (IndexStatusEnum.COMPLETED, IndexStatusEnum.PARTIAL):
+                rag.processed_at = utcnow()
+
             await self.uow.naive_rag_repo.update_rag(rag=rag)
             await self.uow.commit()
             # The run is finished: a cancel or error from here on (closing the unit of
