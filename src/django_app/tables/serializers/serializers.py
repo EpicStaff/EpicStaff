@@ -350,9 +350,7 @@ class GraphNodesPartialExportSerializer(serializers.Serializer):
 
 class SessionExportAllSerializer(serializers.Serializer):
     graph_id = serializers.IntegerField(required=False, min_value=1)
-    graph_name = serializers.ListField(
-        child=serializers.CharField(), required=False, min_length=1
-    )
+    graph_name = serializers.ListField(child=serializers.CharField(), required=False, min_length=1)
     status = serializers.ListField(
         child=serializers.ChoiceField(choices=Session.SessionStatus.choices),
         required=False,
