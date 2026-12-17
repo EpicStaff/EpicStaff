@@ -9,6 +9,7 @@ import { NodeModel } from '../../core/models/node.model';
 import { PythonNode } from '../../core/models/python-node.model';
 import { GetWebhookTriggerNodeRequest } from '../../core/models/webhook-trigger';
 import { FlowService } from '../../services/flow.service';
+import { SavedFlowStateService } from '../../services/saved-flow-state.service';
 import { UndoRedoService } from '../../services/undo-redo.service';
 import { mapAudioToTextNodeToModel } from '../load/nodes/audio-to-text-node.mapper';
 import { mapClassificationDecisionTableNodeToModel } from '../load/nodes/classification-decision-table-node.mapper';
@@ -106,6 +107,12 @@ const HIDDEN_ROW: FlowFilePermission = {
     reference_names: { storage_file: 'payroll.xlsx' },
 };
 
+/** Rows of every visible file the nodes below pick: the server refuses a pick of a file that is not a row. */
+const PICKED_FILE_ROWS: FlowFilePermission[] = [5, 6, 12, 15].map((storageFile) => ({
+    storage_file: storageFile,
+    actions: ['read'],
+}));
+
 function flow(nodes: NodeModel[], storageFilePermissions: FlowFilePermission[] = []): FlowModel {
     return { nodes, connections: [], storageFilePermissions };
 }
@@ -125,7 +132,10 @@ function savePayload(saved: FlowModel, current: FlowModel): Record<string, unkno
 
 /** The one item a save sends in `list` when `saved` is edited into `current`. */
 function savedItem(list: string, saved: NodeModel, current: NodeModel): Record<string, unknown> {
-    const items = savePayload(flow([saved]), flow([current]))[list] as Record<string, unknown>[];
+    const items = savePayload(flow([saved], PICKED_FILE_ROWS), flow([current], PICKED_FILE_ROWS))[list] as Record<
+        string,
+        unknown
+    >[];
     expect(items).toHaveLength(1);
     return items[0];
 }
@@ -225,21 +235,63 @@ describe('saving flow files and node picks', () => {
         expect(item['graph_storage_file_permissions']).toEqual([5, null, 6]);
     });
 
+    // The server refuses a pick of a file that is not a row of the flow, so such a pick would fail the whole save.
+    it('sends no pick of a file the flow no longer has a row of; a hidden pick goes back as read', () => {
+        const python = mapPythonNodeToModel({ ...PYTHON_DTO, graph_storage_file_permissions: [5, 31, null] });
+        const table = mapClassificationDecisionTableNodeToModel({
+            ...CDT_DTO,
+            pre_graph_storage_file_permissions: [31],
+            post_graph_storage_file_permissions: [5, 31],
+        });
+        const saved = flow([python, table], [REPORTS_ROW, { storage_file: 31, actions: ['read'] }, HIDDEN_ROW]);
+        const rowRemovedAndNodesRenamed = flow(
+            [
+                { ...python, node_name: 'Renamed' },
+                { ...table, node_name: 'Renamed table' },
+            ],
+            [REPORTS_ROW, HIDDEN_ROW]
+        );
+
+        const payload = savePayload(saved, rowRemovedAndNodesRenamed);
+
+        expect(payload['python_node_list']).toEqual([
+            expect.objectContaining({ graph_storage_file_permissions: [5, null] }),
+        ]);
+        expect(payload['classification_decision_table_node_list']).toEqual([
+            expect.objectContaining({
+                pre_graph_storage_file_permissions: [],
+                post_graph_storage_file_permissions: [5],
+            }),
+        ]);
+    });
+
+    it('the same flow files in another order are no unsaved change', () => {
+        const savedFlowState = TestBed.inject(SavedFlowStateService);
+        const node = mapPythonNodeToModel(PYTHON_DTO);
+        savedFlowState.setSavedFlow(flow([node], [REPORTS_ROW, HIDDEN_ROW]));
+
+        TestBed.inject(FlowService).setFlow(flow([node], [HIDDEN_ROW, REPORTS_ROW]));
+
+        expect(savedFlowState.hasUnsavedChanges()).toBe(false);
+    });
+
     it('the same picks in another order are not a change; one more hidden pick is', () => {
         // The server keeps picks as a link set and returns them in no kept order.
         const loaded = mapPythonNodeToModel({ ...PYTHON_DTO, graph_storage_file_permissions: [12, 15, null] });
-        const saved = flow([loaded]);
-        const reordered = flow([{ ...loaded, graphStorageFilePermissions: [15, null, 12] }]);
+        const saved = flow([loaded], PICKED_FILE_ROWS);
+        const reordered = flow([{ ...loaded, graphStorageFilePermissions: [15, null, 12] }], PICKED_FILE_ROWS);
 
         expect(savePayload(saved, reordered)['python_node_list']).toEqual([]);
         expect(toDirtyComparableFlowState(reordered)).toEqual(toDirtyComparableFlowState(saved));
 
         const twoHidden = mapPythonNodeToModel({ ...PYTHON_DTO, graph_storage_file_permissions: [12, null] });
-        const threeHidden = flow([{ ...twoHidden, graphStorageFilePermissions: [12, null, null] }]);
+        const threeHidden = flow([{ ...twoHidden, graphStorageFilePermissions: [12, null, null] }], PICKED_FILE_ROWS);
 
-        expect(savePayload(flow([twoHidden]), threeHidden)['python_node_list']).toEqual([
+        expect(savePayload(flow([twoHidden], PICKED_FILE_ROWS), threeHidden)['python_node_list']).toEqual([
             expect.objectContaining({ graph_storage_file_permissions: [12, null, null] }),
         ]);
-        expect(toDirtyComparableFlowState(threeHidden)).not.toEqual(toDirtyComparableFlowState(flow([twoHidden])));
+        expect(toDirtyComparableFlowState(threeHidden)).not.toEqual(
+            toDirtyComparableFlowState(flow([twoHidden], PICKED_FILE_ROWS))
+        );
     });
 });

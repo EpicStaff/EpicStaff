@@ -1,3 +1,4 @@
+import { _IdGenerator } from '@angular/cdk/a11y';
 import { Component, computed, ElementRef, forwardRef, inject, input, signal, viewChild } from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -6,13 +7,16 @@ import { TooltipOnOverflowDirective } from '@shared/directives';
 import { HIDDEN_FILE_NAME } from '@shared/models';
 
 import { missingPickAction } from '../../../../core/helpers/node-storage-access.util';
-import { FLOW_FILE_ACTION_LABEL, FlowFilePermission } from '../../../../core/models/flow-files.model';
+import {
+    FLOW_FILE_ACTION_LABEL,
+    FlowFilePermission,
+    VisibleFlowFilePermission,
+} from '../../../../core/models/flow-files.model';
 import { FlowService } from '../../../../services/flow.service';
 import { FlowFileAccessStore } from '../../../../services/flow-file-access.store';
 import { FlowFilesDialogService } from '../../../../services/flow-files-dialog.service';
 
 type NodeFlowFilePicks = (number | null)[];
-type VisibleFlowFilePermission = FlowFilePermission & { storage_file: number };
 
 /** The list value of a hidden row, followed by its index among the hidden rows: it has no storage file id. */
 const HIDDEN_ROW_VALUE_PREFIX = 'hidden-row-';
@@ -56,6 +60,10 @@ export class NodeFlowFilesFieldComponent implements ControlValueAccessor {
     /** The dropdown is as wide as the trigger, measured on the last open. */
     private readonly measuredWidth = signal<string | null>(null);
     protected readonly panelWidth = computed(() => this.measuredWidth() ?? '390px');
+
+    /** The trigger is named by the "Files" label and the picked files it shows. */
+    protected readonly labelId = inject(_IdGenerator).getId('node-flow-files-label-');
+    protected readonly valueId = inject(_IdGenerator).getId('node-flow-files-value-');
 
     private readonly flowService = inject(FlowService);
     private readonly fileAccess = inject(FlowFileAccessStore);
@@ -167,6 +175,8 @@ export class NodeFlowFilesFieldComponent implements ControlValueAccessor {
     protected openPicker(): void {
         const element = this.trigger()?.nativeElement;
         if (!element) return;
+        // Without the summary every row reads as one the reader may not pick.
+        this.fileAccess.reloadIfMissing();
         const width = element.getBoundingClientRect().width;
         if (width > 0) this.measuredWidth.set(`${width}px`);
         this.multiSelect().openAt(element, this.tickedValues());

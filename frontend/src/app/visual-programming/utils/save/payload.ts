@@ -4,7 +4,7 @@ import { DEFAULT_KEY_VALUE_MODE, MISSING_END_OUTPUT_MAP } from '../../core/const
 import { visibleSecretIds } from '../../core/helpers/code-secret-ids.util';
 import { slugifyPortName } from '../../core/helpers/helpers';
 import { isNumberedNodeType } from '../../core/helpers/node-number.util';
-import { storageFilePicksPayload } from '../../core/helpers/node-storage-access.util';
+import { storageFilePicksPayload, withPicksOfFlowFileRows } from '../../core/helpers/node-storage-access.util';
 import { AgentNodeTaskUi, AgentNodeTaskWrite } from '../../core/models/agent-node.model';
 import { CdtSection, normalizeCdtSectionColor } from '../../core/models/cdt-section.model';
 import {
@@ -17,7 +17,7 @@ import {
     CreateDecisionTableNodeRequest,
 } from '../../core/models/decision-table-node.model';
 import { FlowModel } from '../../core/models/flow.model';
-import { FlowFilePermission } from '../../core/models/flow-files.model';
+import { canonicalStorageFilePermissions, FlowFilePermission } from '../../core/models/flow-files.model';
 import {
     ClassificationDecisionTableNodeModel,
     DecisionTableNodeModel,
@@ -329,7 +329,7 @@ function toStorageFilePermissionsWrite(rows: FlowFilePermission[]): FlowFilePerm
 
 /** The rows compared whatever their order and the order of their actions: the server keeps neither. */
 export function storageFilePermissionsKey(rows: readonly FlowFilePermission[]): string {
-    return JSON.stringify(rows.map((row) => JSON.stringify([row.storage_file, [...row.actions].sort()])).sort());
+    return JSON.stringify(canonicalStorageFilePermissions(rows));
 }
 
 /**
@@ -357,10 +357,14 @@ export function buildBulkSavePayload(
     saveVersion: number,
     savedFlow: FlowModel
 ): Record<string, unknown> {
-    const nodeItems = <T extends NodeModel>(diff: NodeDiff<T>, mapPayload: (node: T) => Record<string, unknown>) => [
-        ...diff.toCreate.map((node) => ({ ...createdNodeItemKeys(node), ...mapPayload(node) })),
-        ...diff.toUpdate.map(({ current: node }) => ({ id: node.backendId, ...mapPayload(node) })),
-    ];
+    // A node is sent with only the picks of rows of the flow being saved (`withPicksOfFlowFileRows`).
+    const nodeItems = <T extends NodeModel>(diff: NodeDiff<T>, mapPayload: (node: T) => Record<string, unknown>) => {
+        const payloadOf = (node: T) => mapPayload(withPicksOfFlowFileRows(node, current.storageFilePermissions));
+        return [
+            ...diff.toCreate.map((node) => ({ ...createdNodeItemKeys(node), ...payloadOf(node) })),
+            ...diff.toUpdate.map(({ current: node }) => ({ id: node.backendId, ...payloadOf(node) })),
+        ];
+    };
 
     const edgeList = connectionDiff.toCreate.map((conn: ConnectionModel) => {
         const startNodeId = idMap.get(conn.sourceNodeId);

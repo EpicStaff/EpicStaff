@@ -1,6 +1,11 @@
 import { NodeType } from '@shared/models';
 
-import { FlowFileAction, FlowFilePermission, FlowFilePicksWireKey } from '../models/flow-files.model';
+import {
+    FlowFileAction,
+    FlowFilePermission,
+    FlowFilePicksWireKey,
+    VisibleFlowFilePermission,
+} from '../models/flow-files.model';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../models/node.model';
 import { FlowFileAccess } from './flow-file-access.util';
 
@@ -51,6 +56,20 @@ export function picksStorageFile(node: NodeModel, storageFileId: number): boolea
     return PICK_FIELDS.some((field) => picks[field]?.includes(storageFileId) ?? false);
 }
 
+/**
+ * The node with only the picks of files `rows` hold; the node itself when it holds no other. The server drops a pick
+ * with its row and refuses a pick of a file that is no row of the flow. A hidden pick (`null`) is kept: its row is one
+ * the reader can't see, and the server keeps both.
+ */
+export function withPicksOfFlowFileRows<T extends NodeModel>(node: T, rows: readonly FlowFilePermission[]): T {
+    const rowIds = new Set(rows.map((row) => row.storage_file));
+    const isHeld = (pick: number | null): boolean => pick === null || rowIds.has(pick);
+    const picks = node as NodeStorageFilePicks;
+    const fields = PICK_FIELDS.filter((field) => picks[field]?.some((pick) => !isHeld(pick)));
+    if (fields.length === 0) return node;
+    return { ...node, ...Object.fromEntries(fields.map((field) => [field, picks[field]!.filter(isHeld)])) };
+}
+
 /** `wireKey` with the picks for a save, a hidden pick (`null`) as it is; nothing when the node holds none (the server keeps its own). */
 export function storageFilePicksPayload(
     picks: (number | null)[] | undefined,
@@ -96,7 +115,7 @@ export function storageFilePicksOf(node: NodeModel): (number | null)[] {
  * in this session: the Flow files dialog let the reader tick only what they hold.
  */
 export function missingPickAction(
-    row: FlowFilePermission & { storage_file: number },
+    row: VisibleFlowFilePermission,
     viewOnly: boolean,
     access: Pick<FlowFileAccess, 'isLoaded' | 'heldActions'>
 ): FlowFileAction | null {
@@ -118,7 +137,7 @@ export function withFlowFilePicksHonoured<T extends NodeModel>(
     access: Pick<FlowFileAccess, 'isLoaded' | 'heldActions'>
 ): { node: T; droppedPicks: boolean } {
     const rowByStorageFileId = new Map(
-        rows.flatMap((row): [number, FlowFilePermission & { storage_file: number }][] =>
+        rows.flatMap((row): [number, VisibleFlowFilePermission][] =>
             row.storage_file === null ? [] : [[row.storage_file, { ...row, storage_file: row.storage_file }]]
         )
     );

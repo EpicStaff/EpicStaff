@@ -31,6 +31,7 @@ import {
     toFileAccessAction,
     toFlowFileAction,
 } from '../../core/models/flow-files.model';
+import { FlowStorageAccessSummaryNodeReference } from '../../core/models/flow-storage-access-summary.model';
 import { NodeModel } from '../../core/models/node.model';
 import { FlowService } from '../../services/flow.service';
 import { FlowFileAccessStore } from '../../services/flow-file-access.store';
@@ -79,6 +80,9 @@ const FOLDER_EDIT_HINT =
 
 const AGENT_AND_TASK_TYPES: ReadonlySet<NodeType> = new Set([NodeType.AGENT, NodeType.TASK]);
 
+/** The id of the dialog's title, which names the dialog (`ariaLabelledBy`). Only one Flow files dialog is open at a time. */
+export const FLOW_FILES_DIALOG_TITLE_ID = 'flow-files-dialog-title';
+
 /**
  * The flow's Flow files: the files and folders its nodes may use, each with List / View / Edit / Delete. Edits change
  * the unsaved flow (one undo step each); the flow page saves them. A cell the reader does not hold is frozen; widening
@@ -120,13 +124,20 @@ export class FlowFilesDialogComponent {
             )
     );
 
+    /**
+     * What the agent and task nodes still on the canvas ask for (as of the last save) that the visible rows give nothing
+     * on. A hidden row gives nothing here: the reader can't tell what it covers.
+     */
     protected readonly notGivenRequests = computed<NotGivenRequest[]>(() => {
         const flowFiles = this.flowService
             .storageFilePermissions()
+            .filter((row) => row.storage_file !== null)
             .map((row) => ({ path: this.pathOf(row), actions: row.actions }));
         const byStorageFileId = new Map<number, NotGivenRequest & { actions: Set<FlowFileAction> }>();
-        for (const node of this.fileAccess.nodes()) {
-            for (const request of node.surface_file_requests) {
+        for (const summaryNode of this.fileAccess.nodes()) {
+            const node = this.canvasNodeOf(summaryNode);
+            if (!node) continue;
+            for (const request of summaryNode.surface_file_requests) {
                 let entry = byStorageFileId.get(request.storage_file);
                 if (!entry) {
                     entry = {
@@ -166,6 +177,7 @@ export class FlowFilesDialogComponent {
     protected readonly refusal = this.saveErrors.flowRefusal;
     protected readonly fileTree = this.storageTree.asReadonly();
     protected readonly usagePositions = USAGE_POSITIONS;
+    protected readonly titleId = FLOW_FILES_DIALOG_TITLE_ID;
     /** For the matrix: why the reader may not change a cell, or null. */
     protected readonly frozenCellReason = (row: MachineFileAccessRow, action: FileAccessAction): string | null =>
         row.storage_file === null ? null : this.frozenReason(row.storage_file, action);
@@ -183,6 +195,8 @@ export class FlowFilesDialogComponent {
 
     constructor() {
         this.loadStorageTree();
+        // Without the summary every saved row's cells are frozen as if the reader lacked the action.
+        this.fileAccess.reloadIfMissing();
     }
 
     protected onRowsChange(matrixRows: MachineFileAccessRow[]): void {
@@ -305,18 +319,24 @@ export class FlowFilesDialogComponent {
      * unsaved flow that pick it, then the agent and task nodes the summary says it reaches, still on the canvas.
      */
     private usersOf(storageFileId: number): string[] {
-        const nodes = this.flowService.nodes();
-        const pickers = nodes.filter((node) => picksStorageFile(node, storageFileId));
+        const pickers = this.flowService.nodes().filter((node) => picksStorageFile(node, storageFileId));
         const agentsAndTasks = this.fileAccess.nodesUsing(storageFileId).flatMap((reference) => {
-            const node = nodes.find(
+            const node = this.canvasNodeOf(reference);
+            return node ? [node] : [];
+        });
+        return [...new Set<NodeModel>([...pickers, ...agentsAndTasks])].map((node) => node.node_name);
+    }
+
+    /** The agent or task node on the canvas that the summary's `reference` is; undefined when it is no longer there. */
+    private canvasNodeOf(reference: FlowStorageAccessSummaryNodeReference): NodeModel | undefined {
+        return this.flowService
+            .nodes()
+            .find(
                 (candidate) =>
                     AGENT_AND_TASK_TYPES.has(candidate.type) &&
                     candidate.backendId != null &&
                     this.fileAccess.isSummaryNodeOf(reference, candidate.type, candidate.backendId)
             );
-            return node ? [node] : [];
-        });
-        return [...new Set<NodeModel>([...pickers, ...agentsAndTasks])].map((node) => node.node_name);
     }
 
     /** One confirmation per row that nodes use and the change removes or gives more actions on. */
@@ -373,8 +393,8 @@ export class FlowFilesDialogComponent {
 
     /**
      * The flow's row of a visible matrix row: the one shown when the matrix left it as it was. A row new to the flow
-     * (`savedIds` are the rows before the change) starts only with actions the reader holds by `readerHolds`, the same
-     * rule that freezes its cells, so it never starts with a ticked frozen cell.
+     * (its file is not in `rowIdsBefore`, the rows before the change) starts only with actions the reader holds by
+     * `readerHolds`, the same rule that freezes its cells, so it never starts with a ticked frozen cell.
      */
     private toFlowFilePermission(
         matrixRow: MachineFileAccessRow,

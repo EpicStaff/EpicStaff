@@ -8,6 +8,7 @@ export {
     patchCdtPromptBackendIds,
     patchFlowStateWithBackendIds,
     patchLiveFlowWithBackendIds,
+    withPicksOfItsFlowFiles,
     withSavedStorageFilePermissions,
 } from './patch';
 export { buildBulkSavePayload } from './payload';

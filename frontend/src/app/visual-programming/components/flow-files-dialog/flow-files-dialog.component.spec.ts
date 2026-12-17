@@ -366,17 +366,29 @@ describe('FlowFilesDialogComponent', { timeout: DIALOG_TEST_TIMEOUT_MS }, () => 
         expect(cell('reports', 'Edit').getAttribute('aria-label')).toBe('reports, Edit: unset');
     });
 
-    it.each([
-        { case: 'two requests', requests: TWO_REQUESTS, heading: 'Asked by agents, not given by this flow (2)' },
-        { case: 'no request', requests: NO_REQUESTS, heading: null },
-    ])('counts in the collapsed section only the requests the summary returns: $case', ({ requests, heading }) => {
-        open(requests);
+    it('lists what agents on the canvas ask for and the visible rows do not give; a hidden row gives nothing', () => {
+        // `Accountant` asks for `invoices/` and for a `salaries.xlsx` the hidden row shares a name with; the task node
+        // `Write summary` the summary still lists is no longer on the canvas.
+        open({
+            agent: [
+                ...TWO_REQUESTS.agent,
+                {
+                    storage_file: 33,
+                    reference_names: { storage_file: 'salaries.xlsx' },
+                    requested_actions: ['read'],
+                    given_actions: [],
+                },
+            ],
+            task: TWO_REQUESTS.task,
+        });
 
-        if (heading) {
-            expect(text(root())).toContain(heading);
-        } else {
-            expect(text(root())).not.toContain('Asked by agents, not given by this flow');
-        }
+        const section = text(root().querySelector('details'));
+        expect(section).toContain('Asked by agents, not given by this flow (2)');
+        expect(section).toContain('invoices/');
+        expect(section).toContain('salaries.xlsx');
+        expect(section).toContain('Accountant');
+        expect(section).not.toContain('archive/');
+        expect(section).not.toContain('Write summary');
     });
 
     it('shows the refusal of a save of the flow', () => {

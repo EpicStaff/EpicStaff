@@ -1,5 +1,9 @@
 <div class="flow-files-field">
-    <label class="flow-files-field__label text-body">Files</label>
+    <label
+        class="flow-files-field__label text-body"
+        [id]="labelId"
+        >Files</label
+    >
     @if (hasNoRows()) {
         <p class="flow-files-field__empty text-body">
             This flow has no files yet.
@@ -17,11 +21,14 @@
             type="button"
             class="flow-files-trigger text-body"
             aria-haspopup="dialog"
+            [attr.aria-labelledby]="labelId + ' ' + valueId"
+            [attr.aria-expanded]="multiSelect().isOpen()"
             data-testid="node-flow-files-picker"
             (click)="openPicker()"
         >
             <span
                 class="flow-files-trigger__text"
+                [id]="valueId"
                 [class.flow-files-trigger__text--placeholder]="!pickedNames()"
                 appTooltipOnOverflow
                 [matTooltip]="pickedNames()"

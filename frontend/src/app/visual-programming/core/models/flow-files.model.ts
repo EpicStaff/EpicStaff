@@ -14,6 +14,23 @@ export interface FlowFilePermission {
     reference_names?: { storage_file?: string | null };
 }
 
+/** A row of a file the reader can see. */
+export type VisibleFlowFilePermission = FlowFilePermission & { storage_file: number };
+
+/**
+ * The rows as the server keeps them: each its file and its actions, the actions and the rows in one fixed order (the
+ * server stores neither order). `reference_names` is left out: it is read only.
+ */
+export function canonicalStorageFilePermissions(rows: readonly FlowFilePermission[]): FlowFilePermission[] {
+    return rows
+        .map(({ storage_file, actions }) => {
+            const row: FlowFilePermission = { storage_file, actions: [...actions].sort() };
+            return { row, key: JSON.stringify(row) };
+        })
+        .sort((left, right) => left.key.localeCompare(right.key))
+        .map(({ row }) => row);
+}
+
 /** Every action, in the order of the action matrix's columns. */
 export const FLOW_FILE_ACTIONS: readonly FlowFileAction[] = ['list', 'read', 'update', 'delete'];
 

@@ -57,6 +57,14 @@ export class FlowFileAccessStore {
         });
     }
 
+    /**
+     * Loads the summary of the open flow again when it is not held and no load is under way: its last load failed.
+     * Called when a view that judges by it opens (the Flow files dialog, a node's Files picker).
+     */
+    public reloadIfMissing(): void {
+        if (this.loadedFlowId !== null && !this.isLoaded() && !this.isLoading()) this.load(this.loadedFlowId);
+    }
+
     /** The editor left the flow. */
     public clear(): void {
         this.loading?.unsubscribe();

@@ -8,7 +8,7 @@ import {
     picksForViewOnly,
     storageFilePicksOf,
 } from '../core/helpers/node-storage-access.util';
-import { FlowFilePermission } from '../core/models/flow-files.model';
+import { FlowFilePermission, VisibleFlowFilePermission } from '../core/models/flow-files.model';
 import { NodeModel } from '../core/models/node.model';
 
 /** Why a move of nodes between flows (extract to a subflow, unpack a subflow) was refused as a whole. */
@@ -23,8 +23,6 @@ export interface FlowFilesOfFlow {
 
 /** A flow made by the move (extract to a subflow): no rows yet, so nothing of it needs knowing. */
 export const NEW_FLOW_FILES: FlowFilesOfFlow = { rows: [], access: FlowFileAccess.empty() };
-
-type VisibleFlowFilePermission = FlowFilePermission & { storage_file: number };
 
 /** A source row a moved node uses: picked (`pickedViewOnly` says whether the node only Views it), or reached by its surfaces (null). */
 interface FlowFileUse {

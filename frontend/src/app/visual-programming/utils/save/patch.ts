@@ -3,6 +3,7 @@ import { deepEqual } from '@shared/utils';
 
 import { SurfacePythonTool } from '../../../features/agent-definitions/models/surface.model';
 import { GraphDto } from '../../../features/flows/models/graph.model';
+import { withPicksOfFlowFileRows } from '../../core/helpers/node-storage-access.util';
 import { AgentNode, AgentNodeTaskUi } from '../../core/models/agent-node.model';
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
 import { GetClassificationDecisionTableNodeRequest } from '../../core/models/classification-decision-table-node.model';
@@ -556,13 +557,28 @@ export function buildCdtSavedBaseline(flow: FlowModel, responseGraph: GraphDto):
 /**
  * `flow` with the Flow files the server holds after a save (`responseGraph`), which keeps the rows the saver could not
  * change or remove whatever was sent. Rows edited since `sentRows` were sent stay as `flow` holds them: still unsaved.
+ * Either way the nodes keep only the picks of its rows (`withPicksOfItsFlowFiles`).
  */
 export function withSavedStorageFilePermissions(
     flow: FlowModel,
     sentRows: readonly FlowFilePermission[],
     responseGraph: GraphDto
 ): FlowModel {
-    if (storageFilePermissionsKey(flow.storageFilePermissions) !== storageFilePermissionsKey(sentRows)) return flow;
+    if (storageFilePermissionsKey(flow.storageFilePermissions) !== storageFilePermissionsKey(sentRows)) {
+        return withPicksOfItsFlowFiles(flow);
+    }
     // A response without the rows says nothing of them: the sent ones stay, never none (the next save would remove them).
-    return { ...flow, storageFilePermissions: responseGraph.storage_file_permissions ?? [...sentRows] };
+    return withPicksOfItsFlowFiles({
+        ...flow,
+        storageFilePermissions: responseGraph.storage_file_permissions ?? [...sentRows],
+    });
+}
+
+/**
+ * `flow` with each node keeping only the picks of its rows (`withPicksOfFlowFileRows`): the server dropped a pick
+ * together with its row, so a pick kept here would be sent with the next save and refuse it.
+ */
+export function withPicksOfItsFlowFiles(flow: FlowModel): FlowModel {
+    const nodes = flow.nodes.map((node) => withPicksOfFlowFileRows(node, flow.storageFilePermissions));
+    return nodes.every((node, index) => node === flow.nodes[index]) ? flow : { ...flow, nodes };
 }

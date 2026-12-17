@@ -65,6 +65,7 @@ import {
 import { GetClassificationDecisionTableNodeRequest } from '../../../../visual-programming/core/models/classification-decision-table-node.model';
 import { FlowModel } from '../../../../visual-programming/core/models/flow.model';
 import { FlowFilePermission } from '../../../../visual-programming/core/models/flow-files.model';
+import { FlowStorageAccessSummary } from '../../../../visual-programming/core/models/flow-storage-access-summary.model';
 import { FlowViewport } from '../../../../visual-programming/core/models/flow-viewport.model';
 import {
     AgentNodeModel,
@@ -95,6 +96,7 @@ import { NodeSaveErrorsStore } from '../../../../visual-programming/services/nod
 import { ScheduleTriggerRuntimeService } from '../../../../visual-programming/services/schedule-trigger-runtime.service';
 import { SidePanelService } from '../../../../visual-programming/services/side-panel.service';
 import { UndoRedoService } from '../../../../visual-programming/services/undo-redo.service';
+import { mapAgentNodeToModel } from '../../../../visual-programming/utils/load/nodes/agent-node.mapper';
 import { mapClassificationDecisionTableNodeToModel } from '../../../../visual-programming/utils/load/nodes/classification-decision-table-node.mapper';
 import { mapGraphNoteToModel } from '../../../../visual-programming/utils/load/nodes/graph-note.mapper';
 import { mapWebhookTriggerNodeToModel } from '../../../../visual-programming/utils/load/nodes/webhook-trigger-node.mapper';
@@ -1751,6 +1753,177 @@ describe('FlowVisualProgrammingComponent', () => {
             TestBed.inject(SidePanelService).requestSaveNode({ ...canvasPython(), node_name: 'Renamed' });
 
             expect(sentPayload()).not.toHaveProperty('storage_file_permissions');
+        });
+    });
+
+    // The server drops a pick with its row; a pick the editor kept would be sent with the next save and refuse it.
+    describe('a node pick of a flow file a save removed', () => {
+        const REPORTS_ROW: FlowFilePermission = { storage_file: 5, actions: ['list', 'read'] };
+        const INVOICES_ROW: FlowFilePermission = { storage_file: 31, actions: ['read'] };
+
+        const canvasPython = () => flowService.nodes().find((node) => node.backendId === livePython.id)!;
+
+        beforeEach(() => {
+            flowsApi['getGraphById'].mockReturnValue(
+                of(
+                    graphDto({
+                        start_node_list: [liveStart],
+                        python_node_list: [{ ...livePython, graph_storage_file_permissions: [5, 31] }],
+                        storage_file_permissions: [REPORTS_ROW, INVOICES_ROW],
+                    })
+                )
+            );
+            component.refreshCurrentFlow();
+        });
+
+        it('is dropped from the canvas and the saved baseline, so the next save never sends it', () => {
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                of(
+                    graphDto({
+                        save_version: 2,
+                        start_node_list: [liveStart],
+                        python_node_list: [{ ...livePython, graph_storage_file_permissions: [5] }],
+                        storage_file_permissions: [REPORTS_ROW],
+                    })
+                )
+            );
+            flowService.setStorageFilePermissions([REPORTS_ROW]);
+
+            component.onGraphSave(flowService.getFlowState());
+
+            expect((canvasPython() as PythonNodeModel).graphStorageFilePermissions).toEqual([5]);
+            expect(component.hasUnsavedChanges()).toBe(false);
+
+            flowsApi['bulkSaveGraph'].mockReturnValue(of(graphDto({ save_version: 3 })));
+            makeLiveFlowDirty();
+            component.onGraphSave(flowService.getFlowState());
+
+            const nextSave = flowsApi['bulkSaveGraph'].mock.calls[1][1] as Record<string, Record<string, unknown>[]>;
+            const sentPicks = (nextSave['python_node_list'] ?? []).flatMap(
+                (item) => (item['graph_storage_file_permissions'] as number[] | undefined) ?? []
+            );
+            expect(sentPicks).not.toContain(31);
+        });
+    });
+
+    // Extracting moves nodes into a new flow; the rows their surfaces use go with them, or the move is refused.
+    describe('extract to subflow of an agent node not saved yet', () => {
+        const SUMMARY_URL = '/api/graphs/1/storage-access-summary/';
+        const FINANCE_ROW: FlowFilePermission = {
+            storage_file: 60,
+            actions: ['read'],
+            reference_names: { storage_file: 'finance/' },
+        };
+        const SUBFLOW = graphDto({ id: 5, uuid: 'subflow-uuid', name: 'Finance', save_version: 1 });
+        /** The agent node `Accountant` as the parent's save creates it: a surface asking for `finance/`. */
+        const SAVED_ACCOUNTANT: AgentNode = {
+            ...UNEDITED_NODE,
+            uuid: '00000000-0000-4000-8000-000000000061',
+            id: 61,
+            graph: 1,
+            metadata: {},
+            node_number: 1,
+            node_name: 'Accountant',
+            input_map: {},
+            output_variable_path: null,
+            agent_definition: 3,
+            surface_list: [51],
+            inline_surface: null,
+            tasks: [
+                {
+                    id: 610,
+                    name: 'Reconcile',
+                    order: 0,
+                    instructions: 'Reconcile the books',
+                    output_schema: {},
+                    context_tasks: [],
+                },
+            ],
+        };
+
+        /** `GET graphs/1/storage-access-summary/`: the reader holds View on `finance/`; each listed agent node asks for it or not. */
+        function summary(agentNodes: { id: number; requested: boolean }[]): FlowStorageAccessSummary {
+            return {
+                storage_file_permissions: [
+                    {
+                        storage_file: 60,
+                        reference_names: { storage_file: 'finance/' },
+                        actions: ['read'],
+                        entity_actions_allowed: ['read'],
+                        used_by: [],
+                    },
+                ],
+                nodes: agentNodes.map(({ id, requested }) => ({
+                    node_type: 'agent_node',
+                    id,
+                    node_name: 'Accountant',
+                    is_file_access_locked: false,
+                    surface_file_requests: requested
+                        ? [
+                              {
+                                  storage_file: 60,
+                                  reference_names: { storage_file: 'finance/' },
+                                  requested_actions: ['read'],
+                                  given_actions: ['read'],
+                              },
+                          ]
+                        : [],
+                })),
+            };
+        }
+
+        function answerSummaryRequests(answer: FlowStorageAccessSummary): void {
+            for (const request of TestBed.inject(HttpTestingController).match(SUMMARY_URL)) {
+                if (!request.cancelled) request.flush(answer);
+            }
+        }
+
+        beforeEach(() => {
+            flowsApi['getGraphById'].mockReturnValue(of(graphDto({ storage_file_permissions: [FINANCE_ROW] })));
+            component.refreshCurrentFlow();
+            // As of the last save the flow has no agent node.
+            answerSummaryRequests(summary([]));
+            vi.spyOn(TestBed.inject(CdkDialog), 'open').mockReturnValue({
+                closed: of(SUBFLOW),
+            } as unknown as DialogRef<unknown, unknown>);
+            flowsApi['bulkSaveGraph'].mockImplementation((graphId: number) =>
+                of(
+                    graphId === SUBFLOW.id
+                        ? { ...SUBFLOW, save_version: 2 }
+                        : graphDto({
+                              save_version: 2,
+                              agent_node_list: [SAVED_ACCOUNTANT],
+                              storage_file_permissions: [FINANCE_ROW],
+                          })
+                )
+            );
+        });
+
+        it('judges the node on what its surfaces ask for once the parent save created it: the row goes with it', () => {
+            const accountant = mapAgentNodeToModel(SAVED_ACCOUNTANT);
+            const unsavedTasks = accountant.data.tasks.map((task) => ({ ...task, id: undefined }));
+            flowService.setFlow({
+                ...flowService.getFlowState(),
+                nodes: [
+                    {
+                        ...accountant,
+                        id: 'new-accountant',
+                        backendId: null,
+                        data: { ...accountant.data, tasks: unsavedTasks },
+                    },
+                ],
+            });
+
+            component.onExtractToSubflow(new Set(['new-accountant']));
+            // The summary of the saved parent: the agent node created by step 1 asks for `finance/`.
+            answerSummaryRequests(summary([{ id: SAVED_ACCOUNTANT.id, requested: true }]));
+
+            const subflowSave = flowsApi['bulkSaveGraph'].mock.calls.find(([graphId]) => graphId === SUBFLOW.id);
+            expect(subflowSave?.[1]).toEqual(
+                expect.objectContaining({
+                    storage_file_permissions: [expect.objectContaining({ storage_file: 60, actions: ['read'] })],
+                })
+            );
         });
     });
 

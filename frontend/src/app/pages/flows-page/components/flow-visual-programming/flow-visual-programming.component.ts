@@ -194,6 +194,7 @@ import {
     patchCdtPromptBackendIds,
     patchFlowStateWithBackendIds,
     patchLiveFlowWithBackendIds,
+    withPicksOfItsFlowFiles,
     withSavedStorageFilePermissions,
 } from '../../../../visual-programming/utils/save';
 import { withGraphScheduleTriggerRuntimeState } from '../../../../visual-programming/utils/save/schedule-trigger-runtime-state';
@@ -675,34 +676,30 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
         const graphId = this.graph.id;
 
-        // The Flow files the moved nodes take along, judged once, before anything is saved or created: a refused move
-        // leaves no flow behind. The canvas judged the same selection on the same state before it asked for this.
-        const subflowFlowFiles = flowFilesAfterMove(
-            this.flowService.nodes().filter((node) => selectedNodeIds.has(node.id)),
-            { rows: this.flowService.storageFilePermissions(), access: this.flowFileAccess.access() },
-            NEW_FLOW_FILES
-        );
-        if (subflowFlowFiles === null) {
-            this.toastService.warning(FLOW_FILES_MOVE_REFUSED_MESSAGE, 6000, 'bottom-right');
-            return;
-        }
-
         // Step 1: Save current parent graph to establish a clean baseline.
         this.saveFlowState(false)
             .pipe(
                 takeUntilDestroyed(this.destroyRef),
-                // Step 2: Open the Create Flow dialog so the user names the new subflow.
-                switchMap(() => {
+                // Step 2: The Flow files the moved nodes take along, judged on the saved parent: a node created or
+                // changed by step 1 is known to the server only now. Judged before the new flow is created, so a
+                // refused move leaves no flow behind.
+                switchMap(() => this.subflowFlowFilesAfterExtract(graphId, selectedNodeIds)),
+                filter((subflowFlowFiles): subflowFlowFiles is FlowFilePermission[] => subflowFlowFiles !== null),
+                // Step 3: Open the Create Flow dialog so the user names the new subflow.
+                switchMap((subflowFlowFiles) => {
                     const dialogRef = this.dialog.open<GraphDto | undefined>(CreateFlowDialogComponent, {
                         width: '500px',
                         providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
                     });
-                    return dialogRef.closed;
+                    return dialogRef.closed.pipe(map((newGraphDto) => ({ newGraphDto, subflowFlowFiles })));
                 }),
                 // If the user cancelled the dialog, stop.
-                filter((newGraphDto): newGraphDto is GraphDto => newGraphDto != null),
-                // Steps 3-6 run as one queued save, so no other save lands between them.
-                switchMap((newGraphDto) =>
+                filter(
+                    (created): created is { newGraphDto: GraphDto; subflowFlowFiles: FlowFilePermission[] } =>
+                        created.newGraphDto != null
+                ),
+                // Steps 4-7 run as one queued save, so no other save lands between them.
+                switchMap(({ newGraphDto, subflowFlowFiles }) =>
                     this.queueFullSave(() =>
                         this.extractAndSave(graphId, selectedNodeIds, newGraphDto, subflowFlowFiles)
                     )
@@ -751,9 +748,11 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 filter((subflowFlowModel) => !this.refuseUnpackOfTriggerNodes(subflowFlowModel)),
                 filter((subflowFlowModel) => !this.refuseUnpackOfLockedNodes(subflowFlowModel)),
                 switchMap((subflowFlowModel) =>
-                    this.subflowFlowFiles(subgraphId, subflowFlowModel).pipe(
-                        map((subflowFiles) => ({ subflowFlowModel, subflowFiles }))
-                    )
+                    this.savedFlowFilesForMove(
+                        subgraphId,
+                        subflowFlowModel.nodes,
+                        subflowFlowModel.storageFilePermissions
+                    ).pipe(map((subflowFiles) => ({ subflowFlowModel, subflowFiles })))
                 ),
                 filter(
                     ({ subflowFlowModel, subflowFiles }) =>
@@ -886,15 +885,40 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     }
 
     /**
-     * The subflow's Flow files and the user's access in it. Its summary is fetched only when its nodes use files
-     * (`moveNeedsFlowFileAccess`); a failed fetch leaves the access unknown, so a move that needs it is refused.
+     * The Flow files `rows` of the saved flow `graphId` and the user's access in it, freshly fetched, to judge a move of
+     * `movedNodes` out of it. The summary is fetched only when they use files (`moveNeedsFlowFileAccess`); a failed
+     * fetch leaves the access unknown, so a move that needs it is refused.
      */
-    private subflowFlowFiles(subgraphId: number, subflowFlowModel: FlowModel): Observable<FlowFilesOfFlow> {
-        const rows = subflowFlowModel.storageFilePermissions;
-        if (!moveNeedsFlowFileAccess(subflowFlowModel.nodes)) return of({ rows, access: FlowFileAccess.empty() });
-        return this.flowStorageAccessSummaryApi.getSummary(subgraphId).pipe(
+    private savedFlowFilesForMove(
+        graphId: number,
+        movedNodes: readonly NodeModel[],
+        rows: readonly FlowFilePermission[]
+    ): Observable<FlowFilesOfFlow> {
+        if (!moveNeedsFlowFileAccess(movedNodes)) return of({ rows, access: FlowFileAccess.empty() });
+        return this.flowStorageAccessSummaryApi.getSummary(graphId).pipe(
             map((summary) => ({ rows, access: new FlowFileAccess(summary) })),
             catchError(() => of({ rows, access: new FlowFileAccess(null) }))
+        );
+    }
+
+    /**
+     * The new subflow's Flow files (`flowFilesAfterMove`) when the selection moves out of the just-saved parent
+     * `graphId`; null, after telling the user why, when the move is refused as a whole.
+     */
+    private subflowFlowFilesAfterExtract(
+        graphId: number,
+        selectedNodeIds: ReadonlySet<string>
+    ): Observable<FlowFilePermission[] | null> {
+        if (!this.isCurrentGraph(graphId)) return EMPTY;
+        const movedNodes = this.flowService.nodes().filter((node) => selectedNodeIds.has(node.id));
+        return this.savedFlowFilesForMove(graphId, movedNodes, this.flowService.storageFilePermissions()).pipe(
+            map((parentFlowFiles) => {
+                const subflowFlowFiles = flowFilesAfterMove(movedNodes, parentFlowFiles, NEW_FLOW_FILES);
+                if (subflowFlowFiles === null) {
+                    this.toastService.warning(FLOW_FILES_MOVE_REFUSED_MESSAGE, 6000, 'bottom-right');
+                }
+                return subflowFlowFiles;
+            })
         );
     }
 
@@ -920,7 +944,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     }
 
     /**
-     * Steps 3-6 of an extraction: moves the selection into the new subflow, saves the subflow, then
+     * Steps 4-7 of an extraction: moves the selection into the new subflow, saves the subflow, then
      * the parent. Runs inside `saveQueue` as one task: the canvas is read when its turn comes, and an
      * explanation save waiting behind it runs only once the selection has left the parent, so it
      * finds those nodes gone and sends nothing for them. Emits the subflow's name once both saved.
@@ -934,7 +958,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     ): Observable<string> {
         if (!this.isCurrentGraph(graphId)) return EMPTY;
 
-        // Step 3: Run the extraction utility; the subflow gets the Flow files judged before the parent was saved.
+        // Step 4: Run the extraction utility; the subflow gets the Flow files judged on the saved parent.
         const flowBeforeExtraction = this.currentFlowState();
         const { subflowModel, parentModel } = extractToSubflow(
             flowBeforeExtraction,
@@ -945,7 +969,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             subflowFlowFiles
         );
 
-        // Step 4: Build the subflow save payload (empty previous = all creates).
+        // Step 5: Build the subflow save payload (empty previous = all creates).
         const emptyFlow: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
         const subflowNodeDiff = getNodeDiff(emptyFlow, subflowModel);
         const subflowIdMap = buildUuidToBackendIdMap(subflowModel.nodes);
@@ -960,7 +984,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             emptyFlow
         );
 
-        // Step 5: Bulk-save the subflow nodes to the server. If this save or the parent's fails, the new flow is
+        // Step 6: Bulk-save the subflow nodes to the server. If this save or the parent's fails, the new flow is
         // deleted, or it would be left unused in the flows list. A parent save that ends silently after another flow
         // loaded may have succeeded, so then nothing is undone.
         return this.flowApiService.bulkSaveGraph(newGraphDto.id, subflowPayload).pipe(
@@ -970,7 +994,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     throwError(() => saveError)
                 )
             ),
-            // Step 6: Update the parent flow with the extraction result and save it.
+            // Step 7: Update the parent flow with the extraction result and save it.
             switchMap(() => {
                 // Another flow opened while the subflow saved: its canvas is not the parent's to
                 // replace. The subflow exists now, with copies of the nodes; the parent still has them.
@@ -1675,14 +1699,15 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     const nextNodes = exists
                         ? prev.nodes.map((n) => (n.id === node.id ? savedNode : n))
                         : [...prev.nodes, savedNode];
+                    // The nodes not sent keep only the picks of the saved rows too (`withPicksOfItsFlowFiles`).
                     this.savedFlowStateService.setSavedFlow(
                         cloneFlowState(
                             withNodeNumbers(
-                                {
+                                withPicksOfItsFlowFiles({
                                     nodes: nextNodes,
                                     connections: prev.connections,
                                     storageFilePermissions: sentFlow.storageFilePermissions,
-                                },
+                                }),
                                 movedNumbers
                             )
                         )

@@ -1,9 +1,12 @@
 import { HIDDEN_FILE_NAME } from '@shared/models';
 
-import { FLOW_FILE_ACTION_LABEL, FLOW_FILE_ACTIONS, FlowFilePermission } from '../../core/models/flow-files.model';
+import {
+    FLOW_FILE_ACTION_LABEL,
+    FLOW_FILE_ACTIONS,
+    FlowFilePermission,
+    VisibleFlowFilePermission,
+} from '../../core/models/flow-files.model';
 import { FieldChangeStatus, FlowFileDiffEntry } from './types';
-
-type VisibleFlowFilePermission = FlowFilePermission & { storage_file: number };
 
 /**
  * The Flow files of both sides of a diff, by storage file. A row of a file the reader can't view has no storage file:
