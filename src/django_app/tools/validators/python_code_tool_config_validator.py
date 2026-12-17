@@ -1,5 +1,6 @@
 from tables.exceptions import PythonCodeToolConfigSerializerError
-from tables.models.python_models import PythonCodeTool
+
+from tools.models import PythonCodeTool
 
 _USER_INPUT_TYPES = ("user_input", "mixed")
 _AGENT_INPUT_TYPE = "agent_input"

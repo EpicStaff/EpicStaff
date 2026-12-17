@@ -14,7 +14,6 @@ from tables.models import (
     AgentTag,
     Graph,
     GraphTag,
-    McpTool,
     RealtimeModel,
     RealtimeTranscriptionModel,
     WebhookTrigger,
@@ -50,6 +49,7 @@ from tables.import_export.strategies.llm_models import LLMModelStrategy
 from tables.import_export.utils import nest_owned_surface_entries
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import McpTool
 
 
 @pytest.fixture

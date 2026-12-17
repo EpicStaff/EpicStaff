@@ -44,12 +44,13 @@ from tables.models.knowledge_models.collection_models import (
 )
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tables.services.redis_service import RedisService
 from tests.error_envelope import error_codes, error_text
 from tests.fixtures import *  # noqa: F401,F403
 from tests.knowledge_index import index_graph_rag, index_naive_rag
+from tools.models import PythonCodeTool
 
 
 # ---------------------------------------------------------------------------

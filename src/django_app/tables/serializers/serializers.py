@@ -7,8 +7,6 @@ from tables.import_export.services.partial_export_service import (
     LIST_KEY_TO_ENTITY_TYPE,
 )
 from tables.models import PythonCode
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeTool, PythonCodeToolConfig
 from tables.models.session_models import Session, SessionTrigger
 from tables.serializers.naive_rag_serializers import DocumentConfigEstimateOverrideSerializer
 from tables.serializers.utils.bulk_ids import BULK_DELETE_MAX_IDS, BulkIdListField
@@ -17,6 +15,7 @@ from tables.services.code_run_targets import CODE_RUN_TARGETS
 from tables.services.delete_services.usage import SkipReason
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.validators.trigger_payload_validator import validate_trigger_payload
+from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
 from utils.dry_run import DryRunQuerySerializer
 
 
@@ -130,7 +129,7 @@ class BaseToolSerializer(serializers.Serializer):
     data = serializers.DictField(required=True)
 
     def to_representation(self, instance):  # instance is a Tool instance
-        from tables.serializers.model_serializers import (
+        from tools.serializers import (
             McpToolSerializer,
             PythonCodeToolConfigSerializer,
             PythonCodeToolSerializer,

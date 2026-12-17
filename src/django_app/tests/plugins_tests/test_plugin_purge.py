@@ -30,8 +30,9 @@ from plugins.models import (
 )
 from plugins.packages.spa_publisher import SpaPublisher
 from proxies.sandbox.models import SandboxVenvBinding
-from tables.models import PythonCode, PythonCodeTool
+from tables.models import PythonCode
 from tables.services.session_manager_service import SessionManagerService
+from tools.models import PythonCodeTool
 
 from tests.plugins_tests.conftest import mark_running, upload_file
 from tests.plugins_tests.package_builder import backend_manifest, build_package

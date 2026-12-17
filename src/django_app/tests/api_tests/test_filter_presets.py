@@ -9,9 +9,9 @@ from django.urls import reverse
 
 from rbac.models import OrganizationUser
 from tables.models.flow_filter_preset_models import FlowFilterPreset
-from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import details_by_attr, error_codes, error_text
+from tools.models import ToolFilterPreset
 
 
 PRESET_CONFIGS = {

@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 
 from agents.models import AgentDefinition
 from ai_models.models import DefaultModels, EmbeddingConfig, LLMConfig
-from tables.models.python_models import PythonCode, PythonCodeResult, PythonCodeTool
+from tables.models.python_models import PythonCode, PythonCodeResult
 from realtime.models import (
     ConversationRecording,
     RealtimeAgentChat,
@@ -18,6 +18,7 @@ from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tests.services_tests.test_run_code_storage_credentials import gateway  # noqa: F401
 from tests.voice_recording_files import wav_upload
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture

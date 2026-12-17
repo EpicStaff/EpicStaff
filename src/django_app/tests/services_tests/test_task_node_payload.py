@@ -46,8 +46,7 @@ from tables.models.knowledge_models.collection_models import (
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from ai_models.models import LLMConfig
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models.session_models import Session
@@ -61,6 +60,7 @@ from src.shared.models import (
     GraphData,
     SessionData,
 )
+from tools.models import McpTool, PythonCodeTool
 
 
 @pytest.fixture

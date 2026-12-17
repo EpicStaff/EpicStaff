@@ -7,7 +7,7 @@ from ai_models.models.llm_models import LLMModel
 class LLMModelFavorite(models.Model):
     """Per-user favorite marker for an `LLMModel`, a catalog model or a custom one.
 
-    Deliberately NOT org-scoped, as `tables.PythonCodeToolFavorite`: favoriting is a
+    Deliberately NOT org-scoped, as `tools.PythonCodeToolFavorite`: favoriting is a
     personal preference keyed off the user, not the org. Cross-org visibility of the
     model is still enforced where favorites are read and written
     (`ai_models.services.model_favorites`): only rows the active organization sees count.

@@ -7,11 +7,12 @@ from proxies.sandbox.models import SandboxVenvBinding
 from proxies.sandbox.services import VenvService
 from rbac.authorship import record_last_edit, resolve_author
 from tables.models import Label
-from tables.models.python_models import PythonCodeTool
 from tables.serializers.utils.description_sanitizer import sanitize_description
 from tables.services.copy_services.base_copy_service import BaseCopyService
 from tables.services.copy_services.helpers import copy_python_code, next_copy_name
 from tables.services.secrets.secret_use_service import SecretActor
+
+from tools.models import PythonCodeTool
 
 # A venv name holds only these characters (the sandbox's Venv.name pattern).
 _VENV_NAME_FORBIDDEN = re.compile(r"[^A-Za-z0-9 _-]+")

@@ -49,11 +49,11 @@ MINIMUM_DISCOVERED_SECRET_FIELD_COUNT = 12
 
 
 def _discover_secret_fk_fields() -> set[tuple[type, str]]:
-    """Every (model, field_name) in the tables, ai_models and realtime apps with a forward FK/O2O/M2M to Secret."""
+    """Every (model, field_name) in the tables, tools, ai_models and realtime apps with a forward FK/O2O/M2M to Secret."""
     pairs = set()
     models = [
         model
-        for app_label in ("tables", "ai_models", "realtime")
+        for app_label in ("tables", "tools", "ai_models", "realtime")
         for model in apps.get_app_config(app_label=app_label).get_models()
     ]
     for model in models:

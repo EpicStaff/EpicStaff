@@ -13,9 +13,9 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.models import Graph
 from tables.models.graph_models import GraphNote
-from tables.models.mcp_models import McpTool
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import McpTool
 
 
 @pytest.fixture

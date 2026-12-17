@@ -25,12 +25,12 @@ from tables.models import (
     GraphStorageFile,
     PythonCode,
     PythonCodeResult,
-    PythonCodeTool,
     PythonNode,
     StorageFile,
 )
 from tables.services.redis_pubsub import RedisPubSub
 from tables.services.run_python_code_service import RunPythonCodeService
+from tools.models import PythonCodeTool
 
 GATEWAY_PATH = "storage_credentials.services.session_credential_service.StorageAdminGateway"
 ORG_CREDENTIALS_PATH = "storage_credentials.services.session_credential_service.org_credential_store.get"

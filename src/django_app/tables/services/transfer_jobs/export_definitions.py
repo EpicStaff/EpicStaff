@@ -53,8 +53,6 @@ from tables.models import (
     AuditFilterPreset,
     ClassificationDecisionTableNode,
     Graph,
-    McpTool,
-    PythonCodeTool,
     Session,
     SourceCollection,
     TransferJob,
@@ -62,6 +60,7 @@ from tables.models import (
 from tables.models.audit_filter_preset_models import AUDIT_PRESET_DOMAIN_RESOURCE_TYPES
 from tables.models.user import User
 from tables.utils.helpers import generate_file_name
+from tools.models import McpTool, PythonCodeTool
 
 SESSIONS_JSON_MEMBER = "sessions.json"
 SESSIONS_CSV_MEMBER = "sessions.csv"

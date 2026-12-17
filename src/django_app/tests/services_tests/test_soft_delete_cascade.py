@@ -57,7 +57,6 @@ from tables.models import (
     WebhookTriggerNode,
 )
 from tables.models import Agent, AgentNode, AgentNodeTask, Edge, SubGraphNode
-from tables.models.favorite_models import PythonCodeToolFavorite
 from tables.models.knowledge_models.graphrag_models import (
     KnowledgeNodeGraphRagBasicSearchConfig,
     KnowledgeNodeGraphRagDriftSearchConfig,
@@ -88,6 +87,7 @@ from tables.models import Crew, CrewNode
 from tables.services import cascade_org_guard
 from tests.rbac_cross_org_fixtures import acme, beta  # noqa: F401  -- fixtures
 from tests.knowledge_content import stored_document_content
+from tools.models import PythonCodeToolFavorite
 
 
 @pytest.mark.django_db

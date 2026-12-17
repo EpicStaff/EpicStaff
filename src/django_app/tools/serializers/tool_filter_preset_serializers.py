@@ -1,7 +1,8 @@
 from rbac.scoping.fields import resolve_active_org_id
 from rest_framework import serializers
-from tables.models.tool_filter_preset_models import ToolFilterPreset
-from tables.validators.tool_filter_body_validator import validate_tool_filter_body_shape
+
+from tools.models import ToolFilterPreset
+from tools.validators.tool_filter_body_validator import validate_tool_filter_body_shape
 
 
 class ToolFilterPresetSerializer(serializers.ModelSerializer):

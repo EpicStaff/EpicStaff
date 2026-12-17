@@ -7,9 +7,10 @@ they import, and fail with "No module named ...".
 
 import pytest
 
-from tables.models import PythonCode, PythonCodeTool, PythonCodeToolConfig
+from tables.models import PythonCode
 from tables.services.converter_service import ConverterService
 from tables.services.run_python_code_service import RunPythonCodeService
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 from .test_run_code_storage_credentials import gateway  # noqa: F401
 

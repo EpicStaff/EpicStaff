@@ -8,10 +8,6 @@ import httpx
 import pytest
 from django.core.management import call_command
 from django.core.cache import cache
-from tables.validators.python_code_tool_config_validator import (
-    PythonCodeToolConfigValidator,
-)
-from tables.models.python_models import PythonCodeToolConfig
 from realtime.models import OpenAIRealtimeConfig
 from tables.models.crew_models import (
     DefaultAgentConfig,
@@ -24,9 +20,11 @@ from tables.services.trigger_spec import TriggerSpec
 from rbac.models import Organization
 from storage_credentials.services.org_credential_store import org_credential_store
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import Agent, Session, Graph, StartNode, PythonCodeTool, PythonCode, Secret
+from tables.models import Agent, Session, Graph, StartNode, PythonCode, Secret
 from ai_models.models import LLMConfig, EmbeddingConfig, EmbeddingModel, LLMModel, Provider
 from tables.services.secrets import secret_encryption
+from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.validators.python_code_tool_config_validator import PythonCodeToolConfigValidator
 
 from tests.helpers import data_to_json_file
 

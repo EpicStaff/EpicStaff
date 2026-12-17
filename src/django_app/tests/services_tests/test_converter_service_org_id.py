@@ -12,9 +12,10 @@ table, and never from agent input) so it can be injected into the sandbox as
 
 import pytest
 
-from tables.models import Graph, PythonCode, PythonCodeTool, PythonCodeToolConfig, PythonNode
+from tables.models import Graph, PythonCode, PythonNode
 from rbac.models import Organization
 from tables.services.converter_service import ConverterService
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 
 @pytest.fixture

@@ -5,8 +5,8 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 from tables.models import Graph
 from ai_models.models import LLMModel, Provider
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
+from tools.models import McpTool, PythonCodeTool
 
 from tests.error_envelope import error_codes, error_text
 from tests.plugins_tests.conftest import service_account_client

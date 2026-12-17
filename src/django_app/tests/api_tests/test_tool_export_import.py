@@ -4,8 +4,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from tables.models.label_models import Label
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
@@ -13,6 +12,7 @@ from tables.models import TransferJob
 from tables.services.secrets import secret_service
 from tests.transfer_job_helpers import FinishedExport, export_via_job
 from tests.error_envelope import error_text
+from tools.models import McpTool, PythonCodeTool
 
 
 # ---- fixtures ----

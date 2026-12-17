@@ -1,5 +1,6 @@
 from django.db.models import Q
 from rbac.authorship import resolve_author
+from tools.models import McpTool
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
@@ -13,7 +14,7 @@ from tables.import_export.utils import (
     filter_by_name_or_renamed_copy,
     import_values,
 )
-from tables.models import Label, McpTool
+from tables.models import Label
 
 # Scalar fields compared for reuse, next to the rename-aware name match. An
 # explicit allowlist, not every exported key: legacy files carry

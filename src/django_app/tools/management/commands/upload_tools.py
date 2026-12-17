@@ -9,8 +9,10 @@ from loguru import logger
 from src.shared.models import (
     args_schema_to_variables as _shared_args_schema_to_variables,
 )
-from tables.models import PythonCode, PythonCodeTool
+from tables.models import PythonCode
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
+
+from tools.models import PythonCodeTool
 
 
 @dataclass

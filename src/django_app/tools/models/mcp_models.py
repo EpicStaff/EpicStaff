@@ -2,7 +2,6 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
-
 from tables.models.base_models import (
     SoftDeleteMixin,
     TimestampMixin,
@@ -38,7 +37,7 @@ class McpTool(OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMi
         help_text="Request timeout in seconds. Recommended to set.",
     )
     auth_secret = models.ForeignKey(
-        "Secret",
+        "tables.Secret",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
@@ -49,15 +48,16 @@ class McpTool(OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMi
         validators=[validate_finite_number, MinValueValidator(1), MaxValueValidator(120)],
         help_text="Timeout for session initialization. Optional, default is 10 seconds.",
     )
-    labels = models.ManyToManyField("Label", blank=True, related_name="mcp_tools")
+    labels = models.ManyToManyField("tables.Label", blank=True, related_name="mcp_tools")
 
     class Meta(OrgScopedModel.Meta):
+        db_table = "tables_mcptool"
         verbose_name = "MCP Tool Data"
         verbose_name_plural = "MCP Tool Data"
         default_manager_name = "objects"
         base_manager_name = "all_objects"
         constraints = [
-            soft_delete_consistency_constraint(),
+            soft_delete_consistency_constraint("tables_mcptool_soft_delete_consistency"),
             models.UniqueConstraint(
                 fields=["org", "name"],
                 condition=models.Q(active=True),

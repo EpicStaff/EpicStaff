@@ -37,8 +37,8 @@ from storage_credentials.resource_names import org_storage_prefix
 from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
-from tables.models.python_models import PythonCodeTool
 from tables.services.rag_lookup_service import RagLookupService
+from tools.models import PythonCodeTool
 
 if TYPE_CHECKING:
     from tables.services.converter_service import ConverterService

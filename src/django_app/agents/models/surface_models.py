@@ -74,7 +74,7 @@ class BaseSurfacePythonTool(models.Model):
 
     soft_delete_reference_fields = ("python_tool",)
     python_tool = models.ForeignKey(
-        "tables.PythonCodeTool",
+        "tools.PythonCodeTool",
         on_delete=models.CASCADE,
         related_name="%(app_label)s_%(class)s_set",
         help_text="PythonCodeTool being allowed or denied on this surface.",
@@ -127,7 +127,7 @@ class SurfacePythonTool(BaseSurfacePythonTool, SoftDeleteFields):
 class BaseSurfaceMcpTool(models.Model):
     soft_delete_reference_fields = ("mcp_tool",)
     mcp_tool = models.ForeignKey(
-        "tables.McpTool",
+        "tools.McpTool",
         on_delete=models.CASCADE,
         related_name="+",
         help_text="McpTool being allowed or denied on this surface.",

@@ -1,10 +1,6 @@
 import pytest
 
-from tables.models import (
-    Graph,
-    McpTool,
-    PythonCodeTool,
-)
+from tables.models import Graph
 from ai_models.models import LLMConfig
 from agents.models import AgentDefinition
 from tables.models.label_models import Label
@@ -15,6 +11,7 @@ from tables.import_export.registry import entity_registry
 from tables.import_export.services.import_service import ImportService
 from tables.import_export.schemas import ImportSettings
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tools.models import McpTool, PythonCodeTool
 
 
 @pytest.fixture

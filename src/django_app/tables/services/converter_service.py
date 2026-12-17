@@ -60,7 +60,7 @@ from tables.exceptions import (
     ConfigProviderMissingError,
     ModelNotAllowedError,
 )
-from tables.models import PythonCode, PythonCodeTool, Secret
+from tables.models import PythonCode, Secret
 from tables.models.graph_models import (
     AudioTranscriptionNode,
     ClassificationDecisionTableNode,
@@ -81,8 +81,6 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.llm_models import SystemOneConfig
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeToolConfig
 from tables.models.webhook_models import (
     WebhookTrigger,
     WebhookTriggerAuth,
@@ -98,6 +96,7 @@ from tables.services.secrets.declaration_validator import binned_secret_names
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 from tables.services.storage_grants.flags import storage_grant_of
 from tables.services.webhook_allowed_senders import published_allowed_senders
+from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
 from utils.graph_utils import (
     SINGLE_LOOKUP_RESOLVER,
     NodeNameResolver,

@@ -16,9 +16,10 @@ from agents.models.surface_models import (
 )
 from agents.services.surface_combine_service import SurfaceCombineService
 from tables.models.knowledge_models.collection_models import BaseRagType, SourceCollection
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tools.models import PythonCodeTool
 
 
 def surface(instructions="", python_tools=(), mcp_tools=(), storage_items=(), knowledge=()):

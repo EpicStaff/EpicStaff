@@ -40,7 +40,7 @@ from tables.exceptions import GraphNotFoundError
 from tables.import_export.export_tabular_projections.session import (
     SessionTabularProjection,
 )
-from tables.models import McpTool, StorageFile
+from tables.models import StorageFile
 from ai_models.models import LLMConfig, LLMModel, LLMModelFavorite, Provider
 from tables.models.graph_models import Graph, GraphSessionMessage
 from tables.models.session_models import Session, SessionPrincipal
@@ -57,6 +57,7 @@ from tables.services.trigger_spec import TriggerSpec
 from tables.signals import rows_bulk_created
 from tables.throttles import TransferJobCreateThrottle
 from tables.views.storage_bin_purge_access import StorageBinPurgeAccess
+from tools.models import McpTool
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import error_codes

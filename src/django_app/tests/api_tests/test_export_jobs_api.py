@@ -23,9 +23,7 @@ from rest_framework_simplejwt.tokens import AccessToken
 from tables.models import (
     ClassificationDecisionTableNode,
     Graph,
-    McpTool,
     PythonCode,
-    PythonCodeTool,
     PythonNode,
     Session,
     TransferJob,
@@ -40,6 +38,7 @@ from tables.views import transfer_job_views
 from tests.helpers import streamed_body
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
+from tools.models import McpTool, PythonCodeTool
 
 pytestmark = pytest.mark.django_db
 

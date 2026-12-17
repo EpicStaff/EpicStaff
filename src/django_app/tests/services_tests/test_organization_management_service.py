@@ -176,7 +176,8 @@ def test_org_report_names_filter_presets_venvs_and_custom_libraries(
     actor, populated_org, _surviving_org
 ):
     from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
-    from tables.models import FlowFilterPreset, ToolFilterPreset
+    from tables.models import FlowFilterPreset
+    from tools.models import ToolFilterPreset
 
     FlowFilterPreset.objects.create(org=populated_org, created_by=actor, name="Mine")
     ToolFilterPreset.objects.create(org=populated_org, created_by=actor, name="Mine")

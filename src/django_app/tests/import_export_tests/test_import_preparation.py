@@ -17,7 +17,8 @@ from agents.models import AgentDefinition, Surface
 from tables.import_export.constants import IMPORT_VERSION, OWNED_SURFACE_ENTRIES_KEY
 from tables.import_export.enums import EntityType
 from tables.import_export.preparation import prepare_import_data
-from tables.models import Graph, McpTool, PythonCodeTool
+from tables.models import Graph
+from tools.models import McpTool, PythonCodeTool
 
 
 def _surface(**overrides):

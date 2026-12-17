@@ -1,7 +1,6 @@
 from django.conf import settings
 from django.db import models
 from rbac.models.org_scoped import OrgScopedModel
-
 from tables.models.base_models import TimestampMixin
 
 
@@ -17,6 +16,7 @@ class ToolFilterPreset(OrgScopedModel, TimestampMixin):
     filter_body = models.JSONField(default=dict)
 
     class Meta(OrgScopedModel.Meta):
+        db_table = "tables_toolfilterpreset"
         constraints = [
             models.UniqueConstraint(
                 fields=["org", "created_by", "name"],

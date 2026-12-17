@@ -29,7 +29,6 @@ from tables.models import (
     Graph,
     GraphSessionMessage,
     PythonCode,
-    PythonCodeTool,
     PythonNode,
     Session,
     TransferJob,
@@ -52,6 +51,7 @@ from tests.import_export_tests.venv_fakes import (
     upstream_wheel,
 )
 from tests.transfer_job_helpers import run_job
+from tools.models import PythonCodeTool
 
 pytestmark = pytest.mark.django_db
 

@@ -10,12 +10,9 @@ from drf_spectacular.utils import (
     inline_serializer,
 )
 from rest_framework import serializers as drf_serializers
+from tools.serializers import McpToolSerializer, PythonCodeToolSerializer
 
 from tables.exceptions import BuiltInToolCopyRequiresVenvCreateError
-from tables.serializers.model_serializers import (
-    McpToolSerializer,
-    PythonCodeToolSerializer,
-)
 from tables.serializers.serializers import BulkIdsSerializer
 from tables.serializers.utils.bulk_ids import BULK_DELETE_MAX_IDS
 from tables.swagger_schemas.common_schemas import (

@@ -2,11 +2,10 @@
 
 import pytest
 
-from tables.models import PythonCode, PythonCodeTool, PythonCodeToolConfig
-from tables.services.copy_services.python_code_tool_copy_service import (
-    PythonCodeToolCopyService,
-)
+from tables.models import PythonCode
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.services.copy_services.python_code_tool_copy_service import PythonCodeToolCopyService
 
 
 @pytest.fixture

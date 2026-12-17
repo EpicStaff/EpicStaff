@@ -3,9 +3,8 @@
 import pytest
 
 from agents.models import Surface, SurfaceMcpTool, ToolMode
-from tables.models.favorite_models import McpToolFavorite
-from tables.models.mcp_models import McpTool
 from tables.services.recycle_bin.restore_service import RestoreService
+from tools.models import McpTool, McpToolFavorite
 
 
 def _mcp_tool(org, name="Search") -> McpTool:

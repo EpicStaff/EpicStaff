@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tables.models.python_models import normalize_tool_variables
+from tools.models.python_code_tool_models import normalize_tool_variables
 
 from agents.models.surface_models import (
     AgentInlineSurfacePythonTool,

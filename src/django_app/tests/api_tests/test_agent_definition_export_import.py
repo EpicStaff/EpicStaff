@@ -39,8 +39,7 @@ from tables.models import AgentNode, Graph
 from tables.models.label_models import Label
 from tables.models import TransferJob
 from tables.models.knowledge_models import DocumentMetadata, SourceCollection
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.models.user import User
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.services.transfer_jobs.job_service import TransferJobService
@@ -53,6 +52,7 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
 from tests.transfer_job_helpers import FinishedExport, export_via_job
 from tests.knowledge_content import stored_document_bytes
+from tools.models import McpTool, PythonCodeTool
 
 URL = "/api/agent-definitions/"
 EXPORT_JOBS_URL = f"{URL}export-jobs/"

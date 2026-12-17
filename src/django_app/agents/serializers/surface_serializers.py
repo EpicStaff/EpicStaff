@@ -49,10 +49,9 @@ from tables.constants.knowledge_constants import (
 from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.label_models import Label
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeTool
 from tables.validators.finite_number_validator import validate_finite_number
 from tables.validators.search_config_validator import validate_proportion_sum
+from tools.models import McpTool, PythonCodeTool
 
 from agents.models.agent_models import SurfacePlace
 from agents.models.surface_models import (

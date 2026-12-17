@@ -21,7 +21,7 @@ from storage_credentials.resource_names import org_storage_prefix
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.clients import SandboxExecutionClient
 from tables.exceptions import CodeRunTargetNotFoundError
-from tables.models import PythonCode, PythonCodeResult, PythonCodeTool
+from tables.models import PythonCode, PythonCodeResult
 from tables.services.code_run_targets import CODE_RUN_TARGETS, storage_path_for_test_run
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
 from tables.services.secrets import (
@@ -33,6 +33,7 @@ from tables.services.secrets.declaration_validator import (
     binned_secret_names,
     describe_unreadable_secrets,
 )
+from tools.models import PythonCodeTool
 from utils.singleton_meta import SingletonMeta
 
 MAX_STORED_RESULTS = 200

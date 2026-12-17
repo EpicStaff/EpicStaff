@@ -1,9 +1,9 @@
 import pytest
 
-from tables.models.mcp_models import McpTool
 from tables.services.secrets import secret_service
 from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import McpTool
 
 MCP_TOOLS_URL = "/api/mcp-tools/"
 

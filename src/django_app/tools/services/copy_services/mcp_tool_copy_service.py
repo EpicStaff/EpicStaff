@@ -1,9 +1,10 @@
 from django.db import transaction
 from rbac.authorship import record_last_edit, resolve_author
 from tables.models import Label
-from tables.models.mcp_models import McpTool
 from tables.services.copy_services.base_copy_service import BaseCopyService
 from tables.services.copy_services.helpers import next_copy_name
+
+from tools.models import McpTool
 
 
 class McpToolCopyService(BaseCopyService):

@@ -17,10 +17,11 @@ from agents.models import AgentDefinition, Surface
 from agents.models.agent_models import AgentDefaultSurface, SurfacePlace
 from agents.models.surface_models import SurfacePythonTool, SurfaceStorageItem, ToolMode
 from tables.models.graph_models import StorageFile
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization
 from tables.services.converter_service import ConverterService
 from realtime.services.realtime_surface_service import RealtimeSurfaceService
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture

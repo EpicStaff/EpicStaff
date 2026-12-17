@@ -41,7 +41,7 @@ from agents.models import (
     ToolMode,
 )
 from django.db.models import Q
-from tables.models import McpTool, PythonCodeTool
+from tools.models import McpTool, PythonCodeTool
 
 
 @dataclass(frozen=True)

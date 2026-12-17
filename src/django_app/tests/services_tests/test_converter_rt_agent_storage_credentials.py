@@ -16,11 +16,7 @@ from agents.models.agent_models import AgentDefaultSurface, SurfacePlace
 from agents.models.surface_models import SurfacePythonTool, SurfaceStorageItem, ToolMode
 from rbac.models import Organization
 from storage_credentials.models import TemporaryStorageAccount
-from tables.models import (
-    PythonCode,
-    PythonCodeTool,
-    Secret,
-)
+from tables.models import PythonCode, Secret
 from realtime.models import (
     OpenAIRealtimeConfig,
     RealtimeAgentChat,
@@ -29,6 +25,7 @@ from realtime.models import (
 from tables.models.graph_models import StorageFile
 from tables.services.converter_service import ConverterService
 from realtime.services.chat_converter import RealtimeChatConverter
+from tools.models import PythonCodeTool
 
 from .test_run_code_storage_credentials import GATEWAY_PATH, ORG_CREDENTIALS_PATH, FakeStorageGateway
 

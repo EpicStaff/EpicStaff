@@ -28,7 +28,7 @@ from tables.models.audit_filter_preset_models import (
     AuditPresetDomain,
 )
 from tables.models.flow_filter_preset_models import FlowFilterPreset
-from tables.models.tool_filter_preset_models import ToolFilterPreset
+from tools.models import ToolFilterPreset
 
 # The model's code field is unbounded; this caps what every profile response carries.
 _PYTHON_TEMPLATE_MAX_LENGTH = 20_000

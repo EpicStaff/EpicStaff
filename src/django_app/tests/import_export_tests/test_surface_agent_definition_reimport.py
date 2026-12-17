@@ -34,15 +34,9 @@ from tables.import_export.services.partial_export_service import (
     NodeRef,
 )
 from tables.import_export.services.partial_import_service import PartialImportService
-from tables.models import (
-    AgentNode,
-    Graph,
-    McpTool,
-    PythonCode,
-    PythonCodeTool,
-    StartNode,
-)
+from tables.models import AgentNode, Graph, PythonCode, StartNode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tools.models import McpTool, PythonCodeTool
 
 
 @pytest.fixture

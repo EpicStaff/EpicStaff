@@ -17,7 +17,8 @@ from rbac.models.enums import BuiltInRole
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from tables.models import PythonCode, PythonCodeTool
+from tables.models import PythonCode
+from tools.models import PythonCodeTool
 
 @pytest.fixture
 def org(db):
