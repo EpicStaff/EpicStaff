@@ -133,7 +133,7 @@ def test_an_unsafe_archive_is_refused_before_any_member_is_read(tmp_path, member
     with pytest.raises(InvalidArchiveError) as raised:
         ImportArchive.open(path)
 
-    assert raised.value.detail["code"] == "invalid_archive"
+    assert raised.value.get_codes() == ["invalid_archive"]
     # Refusing closes the file again, or the import could not delete its upload.
     os.unlink(path)
 
@@ -213,7 +213,7 @@ def test_a_member_the_archive_lacks_raises_member_missing(tmp_path):
         with pytest.raises(ArchiveMemberMissingError) as raised:
             archive.open_member("knowledge/documents/404")
 
-    assert raised.value.detail["code"] == "archive_member_missing"
+    assert raised.value.get_codes() == ["archive_member_missing"]
 
 
 def test_reading_stops_once_the_whole_archive_passes_the_size_cap(tmp_path):
@@ -242,7 +242,7 @@ def test_export_json_past_its_own_cap_is_refused_at_open(
     if refused:
         with pytest.raises(InvalidArchiveError) as raised:
             ImportArchive.open(path)
-        assert raised.value.detail["code"] == "invalid_archive"
+        assert raised.value.get_codes() == ["invalid_archive"]
     else:
         with ImportArchive.open(path) as archive:
             assert archive.envelope() == json.loads(envelope)
@@ -257,5 +257,5 @@ def test_reading_export_json_stops_at_its_cap(tmp_path, settings):
             archive.envelope()
 
     # Refused for its size, not because the first 100 bytes are not whole JSON.
-    assert raised.value.detail["code"] == "invalid_archive"
-    assert "100 bytes" in raised.value.detail["detail"]
+    assert raised.value.get_codes() == ["invalid_archive"]
+    assert "100 bytes" in raised.value.detail[0]

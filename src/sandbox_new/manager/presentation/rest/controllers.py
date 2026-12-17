@@ -559,7 +559,10 @@ class WheelController(Controller):
         response_description="The wheel.",
         responses=error_responses(
             not_found="No version with this id in this library.",
-            conflict="This version has no wheel file; its status says why.",
+            conflict=(
+                "This version has no wheel file: its status says why, or the file is "
+                "missing from storage."
+            ),
         ),
     )
     async def download(
@@ -574,6 +577,7 @@ class WheelController(Controller):
         Raises:
             WheelNotFoundError: No version with this id in this library, rendered as 404.
             WheelNotBuiltError: This version has no wheel file, rendered as 409.
+            WheelFileMissingError: Its file is gone from storage, rendered as 409.
         """
         orchestrator = WheelCRUDOrchestrator(uow, file_storage)
         content, filename = await orchestrator.download_wheel(library_id, id)

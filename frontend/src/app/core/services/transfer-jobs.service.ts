@@ -73,6 +73,8 @@ export interface ExportJobRequests {
     /** One node at a time. */
     classificationDecisionTables: { ids: [number]; export_format: ExportFormat };
     agentDefinitions: { ids: number[]; include_knowledge: boolean };
+    venvs: { ids: number[] };
+    customLibraries: { ids: number[] };
 }
 
 export type ExportJobTarget = keyof ExportJobRequests;
@@ -86,6 +88,8 @@ const EXPORT_PATHS: Record<ExportJobTarget, string> = {
     sessions: 'sessions/export-jobs/',
     classificationDecisionTables: 'classification-decision-table-node/export-jobs/',
     agentDefinitions: 'agent-definitions/export-jobs/',
+    venvs: 'venvs/export-jobs/',
+    customLibraries: 'custom-libraries/export-jobs/',
 };
 
 const TIMEOUT_MESSAGES: Record<TransferJobKind, string> = {

@@ -23,8 +23,15 @@
             <app-custom-library-card
                 [library]="library"
                 [canDelete]="canDelete()"
+                [canExport]="canExport()"
+                [canSelect]="canExport()"
+                [selectionMode]="selectionMode()"
+                [selected]="selectedIds().has(library.id)"
                 (openRequested)="onOpen(library)"
                 (deleteRequested)="onDelete(library)"
+                (exportRequested)="exportOne(library)"
+                (favoriteChange)="onFavoriteChange(library, $event)"
+                (selectedChange)="onSelectedChange(library, $event)"
             />
         }
     </div>

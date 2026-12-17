@@ -80,8 +80,14 @@ describe('VenvCardComponent updates and selection', () => {
         ).toBeNull();
     });
 
-    it('selects instead of opening the venv while the list picks venvs', () => {
-        const fixture = render(VENV, { canEdit: true, selectionMode: true, selected: false });
+    it('shows no checkbox until the list picks venvs', () => {
+        const fixture = render(VENV, { canEdit: true, canSelect: true });
+
+        expect((fixture.nativeElement as HTMLElement).querySelector('[data-test="venv-card-select"]')).toBeNull();
+    });
+
+    it('picks instead of opening the venv while the list picks venvs', () => {
+        const fixture = render(VENV, { canEdit: true, canSelect: true, selectionMode: true, selected: false });
         const edits = vi.fn();
         const selections = vi.fn();
         fixture.componentInstance.editRequested.subscribe(edits);
@@ -90,7 +96,40 @@ describe('VenvCardComponent updates and selection', () => {
         (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.venv-card')!.click();
 
         expect(edits).not.toHaveBeenCalled();
-        expect(selections).toHaveBeenCalledWith(true);
+        expect(selections.mock.calls).toEqual([[true]]);
+    });
+
+    it('picks itself from Select in its menu', () => {
+        const fixture = render(VENV, { canSelect: true });
+        const selections = vi.fn();
+        fixture.componentInstance.selectedChange.subscribe(selections);
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLElement>('[data-test="actions-menu-trigger"]')!
+            .click();
+        fixture.detectChanges();
+        document.querySelector<HTMLElement>('[data-test="actions-menu-select"]')!.click();
+
+        expect(selections.mock.calls).toEqual([[true]]);
+    });
+
+    it.each([
+        { canSelect: true, canExport: true, canDelete: true, items: ['Select', 'Export', 'Delete'] },
+        { canSelect: false, canExport: true, canDelete: true, items: ['Export', 'Delete'] },
+        { canSelect: false, canExport: true, canDelete: false, items: ['Export'] },
+        { canSelect: false, canExport: false, canDelete: false, items: [] },
+    ])('offers $items in its menu', ({ canSelect, canExport, canDelete, items }) => {
+        const fixture = render(VENV, { canSelect, canExport, canDelete });
+        const trigger = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
+            '[data-test="actions-menu-trigger"]'
+        );
+
+        trigger?.click();
+        fixture.detectChanges();
+
+        expect(
+            Array.from(document.querySelectorAll('.actions-menu__item')).map((item) => item.textContent!.trim())
+        ).toEqual(items);
     });
 
     it('selects once from its own checkbox', () => {

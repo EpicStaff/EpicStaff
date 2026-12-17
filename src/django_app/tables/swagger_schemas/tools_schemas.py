@@ -340,6 +340,10 @@ PYTHON_CODE_TOOL_IMPORT_POST = _import_post_schema(model_name="PythonCodeTool")
 
 MCP_TOOL_IMPORT_POST = _import_post_schema(model_name="McpTool")
 
+VENV_IMPORT_POST = _import_post_schema(model_name="Venv")
+
+CUSTOM_LIBRARY_IMPORT_POST = _import_post_schema(model_name="CustomLibrary")
+
 AGENT_DEFINITION_IMPORT_POST = _import_post_schema(model_name="AgentDefinition")
 
 AGENT_DEFINITION_COPY_POST = {

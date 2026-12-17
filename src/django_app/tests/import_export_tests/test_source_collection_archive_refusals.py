@@ -105,9 +105,9 @@ def _entry(envelope: dict) -> dict:
 def _assert_refused(tmp_path, target_org, envelope, members, *, field: str | None = None):
     with pytest.raises(ValidationError) as raised:
         _import(tmp_path, target_org, envelope, members)
-    assert raised.value.detail["code"] == "invalid_archive"
+    assert raised.value.get_codes() == ["invalid_archive"]
     if field is not None:
-        assert field in str(raised.value.detail["detail"])
+        assert field in str(raised.value.detail[0])
     assert not SourceCollection.objects.filter(org=target_org).exists()
 
 
@@ -578,7 +578,7 @@ def test_an_export_refuses_files_its_entry_names_but_that_changed(indexed_collec
         with ExportArchiveWriter() as writer:
             strategy.write_archive_members(entry, writer)
 
-    assert raised.value.detail["code"] == "collection_changed"
+    assert raised.value.get_codes() == ["collection_changed"]
     # A failed write leaves no temporary archive behind.
     assert not os.path.exists(writer.path)
 
