@@ -552,9 +552,14 @@ async def _voice_stream_handler(
     read the `start` event, and validate immediately — closing before any
     Django `init-realtime` call, provider connection, or audio processing
     happens if the token is missing/invalid. This is a strictly later gate
-    than the pre-accept ideal, but it still fully preserves the security
-    intent: an unauthenticated caller never reaches a live media bridge or
-    causes any side effect. The `stream_token` query param (if a caller
+    than the pre-accept ideal. What an unauthenticated caller does get: an
+    accepted socket, info/warning log lines, and a wait of up to 5 s for each
+    of the first two messages (`connected`, then the `start` event), after which the
+    socket is closed with 1008. What it never gets: a media bridge, a Django
+    `init-realtime` call, or a provider connection. The pending-session caps
+    in `ConnectionRepository` count only sessions Django has initialized, so
+    a socket still waiting for its `start` event is not counted against
+    them. The `stream_token` query param (if a caller
     happens to send one — e.g. direct test tooling) is still honoured as a
     fallback source.
     """
