@@ -121,17 +121,21 @@ class RunPythonCodeService(metaclass=SingletonMeta):
             python_code=python_code,
         )
 
-        storage_credentials, ok = self._mint_storage_credentials(
-            execution_id=execution_id,
-            use_storage=use_storage,
-            python_code_result=python_code_result,
-            storage_allowed_paths=storage_allowed_paths,
-            org_id=organization_id,
-            own_paths=storage_allowed_paths or [],
-            shared_actions=frozenset(),
-        )
-        if not ok:
-            return execution_id
+        try:
+            storage_credentials = self._issue_storage_credentials_if_needed(
+                use_storage=use_storage,
+                python_code_result=python_code_result,
+                storage_allowed_paths=storage_allowed_paths,
+                org_id=organization_id,
+                own_paths=storage_allowed_paths or [],
+                shared_actions=frozenset(),
+            )
+        except StorageCredentialError as error:
+            # Whether the tool touches files is unknown here, so it runs without storage:
+            # only code that does use files fails, in its own storage call.
+            logger.warning(self._CREDENTIAL_ISSUE_LOG, execution_id, error)
+            use_storage = False
+            storage_org_prefix = storage_allowed_paths = storage_credentials = None
 
         try:
             code_task_data = CodeTaskData(

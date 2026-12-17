@@ -228,6 +228,10 @@ def _field_errors(label: str, entry: dict) -> list[str]:
     for field_name in _REFERENCE_FIELDS:
         if isinstance(entry.get(field_name), (dict, list)):
             errors.append(f"{label}: {field_name} must not be an object or a list.")
+    if "labels" in entry:
+        label_ids = entry["labels"]
+        if not isinstance(label_ids, list) or not all(_is_int(label_id) for label_id in label_ids):
+            errors.append(f"{label}: labels must be a list of whole numbers.")
     return errors
 
 

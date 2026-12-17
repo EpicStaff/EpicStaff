@@ -8,7 +8,7 @@ API is the external boundary, replaced by FakeStorageGateway.
 
 import json
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -18,6 +18,7 @@ from agents.models import Surface
 from agents.models.surface_models import SurfacePythonTool, SurfaceStorageItem, ToolMode
 from rbac.models import Organization
 from src.shared.models import CodeResultData
+from storage_credentials.exceptions import OrgStorageCredentialMissingError
 from storage_credentials.models import TemporaryStorageAccount
 from tables.models import (
     Graph,
@@ -147,6 +148,37 @@ def test_run_of_code_that_is_no_tool_of_the_org_mints_nothing(
     assert gateway.created == []
     assert not _temporary_accounts(execution_id).exists()
     assert PythonCodeResult.objects.filter(execution_id=execution_id).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "storage_failure",
+    [
+        lambda gateway: patch(ORG_CREDENTIALS_PATH, side_effect=OrgStorageCredentialMissingError()),
+        lambda gateway: patch.object(
+            gateway, "create_service_account", AsyncMock(side_effect=ConnectionError("storage is down"))
+        ),
+    ],
+    ids=["org-has-no-storage", "storage-server-down"],
+)
+def test_a_tool_runs_without_storage_when_its_credentials_cannot_be_issued(
+    gateway, org, user, python_code, sandbox_intake, storage_failure
+):
+    """Most tools never touch a file, so missing storage must not stop their test run."""
+    PythonCodeTool.objects.create(python_code=python_code, org_id=org.id)
+
+    with storage_failure(gateway):
+        execution_id, submitted = _run(python_code, org, user, sandbox_intake)
+
+    (task,) = submitted
+    assert task["code"] == "def main(**kw): return kw"
+    assert (
+        task["use_storage"],
+        task["storage_credentials"],
+        task["storage_org_prefix"],
+        task["storage_allowed_paths"],
+    ) == (False, None, None, [])
+    assert PythonCodeResult.objects.get(execution_id=execution_id).status == PythonCodeResult.Status.PENDING
 
 
 def _validation_error() -> ValidationError:

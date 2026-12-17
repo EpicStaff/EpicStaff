@@ -5,14 +5,19 @@ The boundary step both import services run (prepare_import_data).
 import json
 
 import pytest
+from django.urls import reverse
 from rest_framework.exceptions import ValidationError
 
 from tests.fixtures import *  # noqa: F401,F403
+from tests.helpers import data_to_json_file
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
-from tables.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
+from agents.models import AgentDefinition, Surface
+
+from tables.import_export.constants import IMPORT_VERSION, OWNED_SURFACE_ENTRIES_KEY
 from tables.import_export.enums import EntityType
 from tables.import_export.preparation import prepare_import_data
-from tables.models import McpTool, PythonCodeTool
+from tables.models import Graph, McpTool, PythonCodeTool
 
 
 def _surface(**overrides):
@@ -459,3 +464,47 @@ def test_malformed_tool_file_writes_nothing(import_service, default_org):
         import_service.import_data(json.loads(json.dumps(data)), EntityType.GRAPH)
 
     assert (PythonCodeTool.objects.count(), McpTool.objects.count()) == tools_before
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("entity_type", "entry_name", "labels"),
+    [
+        (EntityType.AGENT_DEFINITION, "AgentDefinition 10", ["abc"]),
+        (EntityType.SURFACE, "Surface 1", ["abc"]),
+        (EntityType.PYTHON_CODE_TOOL, "PythonCodeTool 7", ["abc"]),
+        (EntityType.MCP_TOOL, "MCPTool 8", ["abc"]),
+        (EntityType.GRAPH, "Flow 20", ["abc"]),
+        (EntityType.GRAPH, "Flow 20", [{}]),
+        (EntityType.GRAPH, "Flow 20", None),
+    ],
+)
+def test_labels_that_are_not_a_list_of_ids_are_refused_and_nothing_is_written(
+    client_as, admin_acme, acme, entity_type, entry_name, labels
+):
+    data = {
+        "version": IMPORT_VERSION,
+        "main_entity": EntityType.GRAPH,
+        EntityType.AGENT_DEFINITION: [_agent(labels=[])],
+        EntityType.SURFACE: [_surface(labels=[])],
+        EntityType.PYTHON_CODE_TOOL: [_python_tool()],
+        EntityType.MCP_TOOL: [_mcp_tool()],
+        EntityType.GRAPH: [
+            {"id": 20, "name": "flow", "metadata": {}, "nodes": [], "labels": []}
+        ],
+    }
+    data[entity_type][0]["labels"] = labels
+
+    response = client_as(admin_acme).post(
+        reverse("graphs-import-entity"),
+        {"file": data_to_json_file(data=data, filename="export.json")},
+        format="multipart",
+        HTTP_X_ORGANIZATION_ID=str(acme.id),
+    )
+
+    assert response.status_code == 400, response.content
+    [error] = response.json()["errors"]
+    assert entry_name in error["detail"]
+    assert "labels" in error["detail"]
+    for model in (AgentDefinition, Surface, PythonCodeTool, McpTool, Graph):
+        assert not model.objects.filter(org=acme).exists(), model
