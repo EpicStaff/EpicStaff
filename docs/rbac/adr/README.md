@@ -7,7 +7,7 @@ Decisions behind item rules on flows, agents, tools, knowledge sources, secrets,
 | [0001](0001-item-rule-replaces-default-actions.md) | An item rule replaces the role's Default Actions for that one item; every action needs View. |
 | [0002](0002-new-items-and-the-apply-default-actions-setting.md) | A per-role "Apply to new …" setting; rules with no actions are written when an item is created. |
 | [0003](0003-file-rules-inherit-down-the-folder-tree.md) | File rules inherit down the folder tree; pass-through folders and drop boxes. |
-| [0004](0004-hidden-items-answer-404-and-show-only-their-names.md) | A hidden item answers 404 and `id: null`; references show its name through `reference_names`. |
+| [0004](0004-hidden-items-answer-404-and-show-only-their-names.md) | A hidden item answers 404 and `id: null`; references show its name through `reference_names`; the dashboard is organization-wide, so the Dashboard permission shows every flow's name and numbers. |
 | [0005](0005-one-refusal-owner-and-the-refusal-body.md) | One refusal owner; `denied_entities` (at most 20 items), `more_denied_count` ("… and N more."), `hidden_denied_count` ("It also affects N items you can't see."). |
 | [0006](0006-per-item-checks-on-references.md) | Adding a reference needs View on the target (secret: Use; subflow: Run), checked at save. |
 | [0007](0007-escalation-ceiling-per-item.md) | The escalation ceiling compares per item: a role save checks what it adds, an assignment the whole role. |

@@ -1349,6 +1349,14 @@ each key's own organization, not the `X-Organization-Id` header. See
 write in org A cannot attach org B's tool (`tool_ids`), knowledge collection, rag, or LLM/embedding
 config.
 
+**The dashboard is organization-wide.** The `/api/dashboard/` endpoints need `dashboard:read`
+and apply no item rule. A role that holds the Dashboard permission sees every flow of the
+organization by name, with its run numbers, and the organization's totals: how many knowledge
+sources, agents, tools and files it has, and what indexing its knowledge sources used. This
+includes items the role cannot view. For example, a role with View on one flow only, and the
+Dashboard permission, still sees every flow's name and run numbers on the dashboard. Give the
+Dashboard permission only to roles that may see all of that.
+
 **Deprecated / deferred (not gated):** `/api/tools/`, `/api/tool-configs/`, `*-tags`,
 `template-agents`, `environment/config` (deprecating); `memory`, `realtime-session-items`,
 `python-code-result` (opaque runtime — pending a denormalized org); and the run/voice/trigger
