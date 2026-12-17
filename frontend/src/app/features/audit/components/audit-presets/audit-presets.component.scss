@@ -279,7 +279,7 @@
     height: 16px;
     padding: 0;
     border: none;
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     background: none;
     color: var(--color-text-secondary);
     font-size: 10px;

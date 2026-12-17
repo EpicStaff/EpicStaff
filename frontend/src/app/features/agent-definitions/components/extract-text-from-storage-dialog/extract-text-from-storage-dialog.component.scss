@@ -28,11 +28,11 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 32px;
-        height: 32px;
+        width: 28px;
+        height: 28px;
         padding: 0;
         border: none;
-        border-radius: 50%;
+        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--color-text-secondary);
         cursor: pointer;

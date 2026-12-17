@@ -115,7 +115,7 @@
     &__action {
         width: 28px;
         height: 28px;
-        border-radius: 50%;
+        border-radius: var(--radius-sm);
         border: 1px solid var(--purple-alpha-40);
         background: transparent;
         color: var(--accent-color);

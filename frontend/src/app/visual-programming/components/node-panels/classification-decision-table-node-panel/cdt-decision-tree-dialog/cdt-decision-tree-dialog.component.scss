@@ -54,7 +54,7 @@
     color: var(--color-text-primary);
 }
 
-// The app's default dialog close: the `close` glyph inside an accent ring, as
+// The app's default dialog close: the `close` glyph inside an accent frame, as
 // the Settings dialog draws it. A real button rather than a clickable icon, so it
 // keeps its place in the tab order and answers Enter and Space.
 .cdt-tree__close {
@@ -69,7 +69,7 @@
     cursor: pointer;
     background: transparent;
     border: 1px solid var(--accent-color);
-    border-radius: 20px;
+    border-radius: var(--radius-lg);
 
     &:is(:hover, :focus-visible) {
         background: color-mix(in srgb, var(--accent-color) 12%, transparent);
