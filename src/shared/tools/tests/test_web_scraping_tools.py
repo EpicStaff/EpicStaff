@@ -1,11 +1,13 @@
-"""How the scrape-element tool fetches an agent-supplied URL.
+"""How the scrape-element tool fetches an agent-supplied URL, and what it says when
+there is nothing to return.
 
 The tool is uploaded as standalone source, so it carries its own copy of the SSRF
 guard (kept in sync by test_ssrf_guard_drift.py) and its own redirect-following
-fetch; this file checks both through the tool's main().
+fetch; this file checks them through the tool's main().
 """
 
 import pytest
+import requests
 from conftest import FakeResponse, load_tool_main, make_fake_requests_get
 
 PAGE = "http://example.com/page"
@@ -66,3 +68,40 @@ def test_redirect_loop_stops_at_the_hop_cap(module, monkeypatch):
 
     assert "exceeded max redirects" in result
     assert str(module.MAX_REDIRECTS) in result
+
+
+@pytest.mark.parametrize("status_code", [404, 503])
+def test_http_error_status_is_reported(module, monkeypatch, status_code):
+    monkeypatch.setattr(module.requests, "get", make_fake_requests_get({
+        PAGE: FakeResponse(status_code=status_code, text="<p>error page</p>"),
+    }))
+
+    result = _scrape(module, PAGE)
+
+    assert result.startswith("Error:") and str(status_code) in result
+    assert "error page" not in result
+
+
+@pytest.mark.parametrize("error", [requests.ConnectionError("refused"), requests.Timeout("too slow")])
+def test_failed_request_is_reported(module, monkeypatch, error):
+    def failing_get(url, **kwargs):
+        raise error
+
+    monkeypatch.setattr(module.requests, "get", failing_get)
+
+    result = _scrape(module, PAGE)
+
+    assert result.startswith("Error:") and PAGE in result
+
+
+@pytest.mark.parametrize(
+    ("css_element", "expected_start"),
+    [("p[", "Error:"), ("p::text", "Error:"), ("", "Error:"), ("table", "No elements match")],
+    ids=["malformed", "pseudo-element", "blank", "no-match"],
+)
+def test_selector_that_selects_nothing_is_reported(module, monkeypatch, css_element, expected_start):
+    monkeypatch.setattr(module.requests, "get", make_fake_requests_get({PAGE: FakeResponse(text="<p>Hello</p>")}))
+
+    result = module.main(website_url=PAGE, css_element=css_element)
+
+    assert result.startswith(expected_start) and f"'{css_element}'" in result

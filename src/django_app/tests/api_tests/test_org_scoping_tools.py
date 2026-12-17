@@ -90,6 +90,18 @@ def test_list_shows_only_the_active_orgs_rows(client_a, org_a, org_b, resource):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("resource", ["mcp-tools", "custom-python-code-tools"])
+def test_tools_are_listed_newest_first(client_a, org_a, resource):
+    url, make = STRICTLY_SCOPED_LISTS[resource]
+    for name in ("b-first", "c-second", "a-third"):
+        make(org_a, name)
+
+    names = [row["name"] for row in _results(client_a.get(url))]
+
+    assert names == ["a-third", "c-second", "b-first"]
+
+
+@pytest.mark.django_db
 def test_mcptool_detail_cross_org_404(client_a, org_b):
     other = McpTool.objects.create(
         name="theirs", transport="t", tool_name="x", org=org_b

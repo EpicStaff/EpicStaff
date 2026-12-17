@@ -4,11 +4,11 @@
   "properties": {
     "image_path_url": {
       "type": "string",
-      "description": "Public http:// or https:// URL of the image."
+      "description": "Public http:// or https:// URL of the image, or the storage path of a .png, .jpg, .jpeg, .webp or .gif file."
     },
     "question": {
       "type": "string",
-      "description": "What to ask about the image.",
+      "description": "What to ask about the image, for example to read all text in it.",
       "default": "What's in this image?"
     },
     "openai_api_key": {

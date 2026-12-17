@@ -4,8 +4,9 @@ Each credential is declared `"input_type": "user_input"` in args_schema.json, so
 the agent never sees it, and main() reads it from the module globals the
 sandbox seeds from the configuration. A value the agent passes as a stray
 kwarg is ignored, a missing one is reported as an error string, and a provider
-error never echoes the secret back to the agent. What the qdrant tool returns and
-what the vision tool asks are covered here too, on the same fakes.
+error never echoes the secret back to the agent. What the qdrant and scrapfly tools
+return, what the vision tool asks and what the mongodb tool embeds are covered here
+too, on the same fakes.
 
 The providers' SDKs are replaced by fakes that record the credentials they are
 built with. Several SDKs are not installed in the test environment (built-in tools
@@ -41,6 +42,8 @@ class ProviderCalls:
     def __init__(self):
         self.credentials: list[tuple] = []
         self.chat_messages: list[dict] = []
+        self.embedding_requests: list[dict] = []
+        self.scrape_result: dict = {"content": "page content"}
         self.qdrant_points = [SimpleNamespace(payload={"text": "found"}, score=0.9)]
         self.fail = False
 
@@ -72,9 +75,13 @@ def _fake_openai(monkeypatch, calls: ProviderCalls):
             calls.chat_messages.extend(messages)
             return calls.operation(content)
 
+        def create_embedding(**kwargs):
+            calls.embedding_requests.append(kwargs)
+            return calls.operation(embedding)
+
         return SimpleNamespace(
             chat=SimpleNamespace(completions=SimpleNamespace(create=create_chat_completion)),
-            embeddings=SimpleNamespace(create=lambda **kwargs: calls.operation(embedding)),
+            embeddings=SimpleNamespace(create=create_embedding),
         )
 
     monkeypatch.setattr(openai, "OpenAI", client)
@@ -87,7 +94,7 @@ def _fake_scrapfly(monkeypatch, calls: ProviderCalls):
             calls.record("scrapfly", key)
 
         def scrape(self, config):
-            return calls.operation(SimpleNamespace(scrape_result={"content": "page content"}))
+            return calls.operation(SimpleNamespace(scrape_result=calls.scrape_result))
 
     _module(monkeypatch, "scrapfly", ScrapflyClient=ScrapflyClient, ScrapeConfig=lambda url, **kwargs: url)
 
@@ -149,13 +156,6 @@ CASES = [
         _fake_scrapfly,
         lambda tool: tool.main(url="https://example.com", api_key=AGENT_VALUE),
         [("scrapfly", SECRET)],
-    ),
-    CredentialCase(
-        "crewai_ocr_tool",
-        {"openai_api_key": SECRET},
-        _fake_openai,
-        lambda tool: tool.main(image_path_url="https://example.com/a.png", openai_api_key=AGENT_VALUE),
-        [("openai", SECRET)],
     ),
     CredentialCase(
         "crewai_vision_tool",
@@ -290,3 +290,55 @@ def test_vision_question_is_an_optional_argument_the_agent_can_set():
     [question] = [variable for variable in args_schema_to_variables(schema) if variable["name"] == "question"]
 
     assert (question["input_type"], question["required"]) == ("agent_input", False)
+
+
+@pytest.mark.parametrize(
+    ("embedding_model", "expected_size"),
+    [
+        ("text-embedding-3-large", {"dimensions": 256}),
+        ("text-embedding-3-small", {"dimensions": 256}),
+        ("text-embedding-ada-002", {}),
+    ],
+)
+def test_mongodb_sends_the_vector_size_only_to_models_that_take_one(embedding_model, expected_size, monkeypatch):
+    case = CASE_BY_TOOL["crewai_mongodb_vector_search_tool"]
+    tool, calls = _load(case, monkeypatch, case.config)
+
+    result = tool.main(
+        query="vectors", database_name="db", collection_name="docs", embedding_model=embedding_model, dimensions=256
+    )
+
+    assert "found" in result
+    assert calls.embedding_requests == [{"input": ["vectors"], "model": embedding_model, **expected_size}]
+
+
+@pytest.mark.parametrize("scrape_result", [{"content": ""}, {"content": None}, {}], ids=["blank", "null", "absent"])
+def test_scrapfly_says_so_when_the_page_has_no_content(scrape_result, monkeypatch):
+    case = CASE_BY_TOOL["crewai_scrapfly_scrape_website_tool"]
+    tool, calls = _load(case, monkeypatch, case.config)
+    calls.scrape_result = scrape_result
+
+    assert "https://example.com" in tool.main(url="https://example.com")
+
+
+def test_scrapfly_failure_is_reported_even_if_the_removed_ignore_flag_is_still_sent(monkeypatch):
+    case = CASE_BY_TOOL["crewai_scrapfly_scrape_website_tool"]
+    tool, calls = _load(case, monkeypatch, case.config)
+    calls.fail = True
+
+    result = tool.main(url="https://example.com", ignore_scrape_failures=True)
+
+    assert result.startswith("Error scraping https://example.com")
+
+
+@pytest.mark.parametrize(
+    ("tool_dir", "removed_argument"),
+    [
+        ("crewai_mongodb_vector_search_tool", "text_key"),
+        ("crewai_scrapfly_scrape_website_tool", "ignore_scrape_failures"),
+    ],
+)
+def test_removed_argument_is_not_offered_to_the_agent(tool_dir, removed_argument):
+    schema = json.loads((TOOLS_ROOT / tool_dir / "args_schema.json").read_text())
+
+    assert removed_argument not in {variable["name"] for variable in args_schema_to_variables(schema)}

@@ -1,5 +1,5 @@
 tool-data:
-  name: "Qdrant Vector Search Tool DEVELOPER"
+  name: "Qdrant Vector Search Tool"
   description: "Standalone tool for vector similarity search in Qdrant using OpenAI embeddings."
   args-schema: "args_schema.json"
   code-file: "main.py"
