@@ -122,7 +122,12 @@
                                     [showAdd]="true"
                                     [resource]="ResourceCode.Tools"
                                     [showMenu]="true"
-                                    [menuActions]="[ActionCode.Update, ActionCode.Delete]"
+                                    [menuActions]="[
+                                        ActionCode.Create,
+                                        ActionCode.Update,
+                                        ActionCode.Delete,
+                                        ActionCode.Export,
+                                    ]"
                                     (toggleSection)="store.toggleSection('tools')"
                                     (add)="onToolsAdd($event)"
                                     (menu)="onSectionMenu('tools', $event)"

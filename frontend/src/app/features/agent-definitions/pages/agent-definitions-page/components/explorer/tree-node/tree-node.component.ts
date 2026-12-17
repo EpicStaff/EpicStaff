@@ -9,7 +9,7 @@ import { ExplorerSelection } from '../../../../../models/explorer.model';
 import { BranchGroupNode, BranchToolNode, BranchTreeNode, nodeKey } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
 import { ExplorerToolActionsService } from '../../../../../services/explorer-tool-actions.service';
-import { ExplorerToolsStore } from '../../../../../services/explorer-tools-store.service';
+import { ExplorerToolsStore, toolKey } from '../../../../../services/explorer-tools-store.service';
 import { SurfaceDragService } from '../../../../../services/surface-drag.service';
 import { ToolDragService } from '../../../../../services/tool-drag.service';
 import { ExplorerMultiSelection } from '../../../../../utils/explorer-multi-selection';
@@ -189,16 +189,23 @@ export class TreeNodeComponent implements OnInit {
         this.expanded.set(!this.expanded());
     }
 
-    readonly showExportCheckbox = computed(() => this.node().kind === 'agent' && this.store.agentExportMode());
+    /** In its section's export mode; a built-in tool cannot be ticked. */
+    readonly showExportCheckbox = computed(() => {
+        const n = this.node();
+        if (n.kind === 'tool') return !n.builtIn && this.toolsStore.exportMode();
+        return n.kind === 'agent' && this.store.agentExportMode();
+    });
 
     readonly isExportChecked = computed(() => {
         const n = this.node();
+        if (n.kind === 'tool') return this.toolsStore.exportTicks.has(toolKey(n.toolKind, n.toolId));
         return n.kind === 'agent' && this.store.selectedAgentIds().has(n.agentId);
     });
 
     onExportCheckboxChange(): void {
         const n = this.node();
         if (n.kind === 'agent') this.store.toggleAgentSelection(n.agentId);
+        else if (n.kind === 'tool') this.toolsStore.exportTicks.toggle(toolKey(n.toolKind, n.toolId));
     }
 
     /**
@@ -332,10 +339,15 @@ export class TreeNodeComponent implements OnInit {
     /**
      * Ctrl/Cmd + click toggles the tool in the multi-selection and Shift + click selects the range from the last
      * clicked tool, like the storage tree; neither opens a view. A plain click clears the selection and opens the tool.
+     * In export mode any click only ticks the tool, and a built-in one ignores it.
      */
     onToolRowClick(event: MouseEvent): void {
         const n = this.node();
         if (n.kind !== 'tool') return;
+        if (this.toolsStore.exportMode()) {
+            if (!n.builtIn) this.onExportCheckboxChange();
+            return;
+        }
         if (event.ctrlKey || event.metaKey) {
             this.toolsStore.toggleMultiSelected(n.toolKind, n.toolId);
             return;

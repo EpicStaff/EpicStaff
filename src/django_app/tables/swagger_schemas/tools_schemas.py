@@ -282,6 +282,19 @@ PYTHON_CODE_TOOL_IMPORT_POST = _import_post_schema(model_name="PythonCodeTool")
 
 MCP_TOOL_IMPORT_POST = _import_post_schema(model_name="McpTool")
 
+TOOLS_IMPORT_POST = {
+    **_import_post_schema(model_name="tool"),
+    "description": (
+        "Imports the tools of any tools export into the active org (multipart form "
+        "upload): one of Python-code tools, of MCP tools, or of both together, as the "
+        "`.zip` an export job produced or the plain `.json` of an older export. "
+        "`import_labels` controls whether labels included in the bundle are also "
+        "created/attached (defaults to `true`). The response is an import summary: a "
+        "dict keyed by entity type name, each with `total`/`created`/`reused` counts "
+        "and previews. A file exporting anything else is a 400."
+    ),
+}
+
 VENV_IMPORT_POST = _import_post_schema(model_name="Venv")
 
 CUSTOM_LIBRARY_IMPORT_POST = _import_post_schema(model_name="CustomLibrary")

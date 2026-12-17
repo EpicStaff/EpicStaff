@@ -115,6 +115,26 @@ export class ExplorerToolsStore {
         return this.tools().filter((tool) => keys.has(toolKey(tool.kind, tool.id)));
     });
 
+    /** The rows show checkboxes to tick for export; a tick stays while a filter or the search hides its tool. */
+    readonly exportMode = signal<boolean>(false);
+    /** The tools ticked for export, by `toolKey`; apart from the multi-selection. */
+    readonly exportTicks = new ExplorerMultiSelection(() => this.visibleToolKeys());
+    /** The ticked tools that still exist, hidden ones included. */
+    readonly toolsToExport = computed<ExplorerTool[]>(() =>
+        this.tools().filter((tool) => this.exportTicks.has(toolKey(tool.kind, tool.id)))
+    );
+    readonly hasExportableTools = computed<boolean>(() => this.tools().some((tool) => !tool.builtIn));
+    /** The tools now shown that can be ticked. */
+    private readonly visibleExportKeys = computed<string[]>(() =>
+        this.visibleTools()
+            .filter((tool) => !tool.builtIn)
+            .map((tool) => toolKey(tool.kind, tool.id))
+    );
+    readonly allVisibleTicked = computed<boolean>(() => {
+        const keys = this.visibleExportKeys();
+        return keys.length > 0 && keys.every((key) => this.exportTicks.has(key));
+    });
+
     private readonly requested = signal<boolean>(false);
     private readonly customPort = inject(CustomToolsPort);
     private readonly mcpPort = inject(McpToolsPort);
@@ -436,6 +456,28 @@ export class ExplorerToolsStore {
         this.multiSelection.clear(
             anchorKind !== undefined && anchorId !== undefined ? toolKey(anchorKind, anchorId) : undefined
         );
+    }
+
+    // ---- export mode: ticking tools to export together ----
+
+    /** Opens the section too, as its header's ⋮ also works while it is collapsed. */
+    startExport(): void {
+        this.exportTicks.clear();
+        // Else "Delete selected" would still act on highlighted rows other than the ticked ones.
+        this.multiSelection.clear();
+        this.exportMode.set(true);
+        if (!this.pageStore.isSectionExpanded('tools')) this.pageStore.toggleSection('tools');
+    }
+
+    cancelExport(): void {
+        this.exportMode.set(false);
+        this.exportTicks.clear();
+    }
+
+    /** Adds the tools now shown to the ticked ones; with all of them ticked, unticks everything. */
+    toggleTickAll(): void {
+        if (this.allVisibleTicked()) this.exportTicks.clear();
+        else this.exportTicks.selectAll([...this.exportTicks.keys(), ...this.visibleExportKeys()]);
     }
 
     /** What dragging this tool drags: the whole selection when the tool is in it, else the tool alone. */

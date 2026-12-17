@@ -225,15 +225,16 @@ export class ExplorerComponent {
     /** The Shared Surfaces or Tools header's ⋮: "Labels…", "Delete selected" and, for tools, the list actions. */
     onSectionMenu(section: 'surfaces' | 'tools', event: MouseEvent): void {
         const count = section === 'tools' ? this.tools.actionTools().length : this.store.actionSurfaceIds().length;
+        const listItems = toolsSectionListItems(this.tools.hasExportableTools());
         this.onTreeMenuOpen({
             node: { kind: 'section-header', section },
             items:
                 section === 'tools'
                     ? [
                           sectionLabelsMenuItem(ResourceCode.Tools, count),
-                          ...toolsSectionListItems().before,
+                          ...listItems.before,
                           deleteSelectedMenuItem(ResourceCode.Tools, count),
-                          ...toolsSectionListItems().after,
+                          ...listItems.after,
                       ]
                     : [
                           sectionLabelsMenuItem(ResourceCode.Surfaces, count),

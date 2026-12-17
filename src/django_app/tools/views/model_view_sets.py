@@ -36,15 +36,11 @@ from tables.exceptions import (
     ToolUpdateBreaksConnectionsError,
 )
 from tables.import_export.enums import EntityType
-from tables.import_export.services.import_service import ImportSettings
 from tables.models import (
     TransferJob,
 )
 from tables.models.python_models import linked_secrets_prefetch
-from tables.serializers.serializers import (
-    BulkIdsSerializer,
-    ImportRequestSerializer,
-)
+from tables.serializers.serializers import BulkIdsSerializer
 from tables.serializers.transfer_job_serializers import (
     ExportJobCreateSerializer,
 )
@@ -109,10 +105,12 @@ from tools.serializers import (
     ToolFilterPresetSerializer,
 )
 from tools.services.copy_services import McpToolCopyService, PythonCodeToolCopyService
+from tools.views.mixins import ToolImportActionMixin
 
 
 @extend_schema_view(
     copy=extend_schema(**PYTHON_CODE_TOOL_COPY_POST),
+    import_entity=extend_schema(**PYTHON_CODE_TOOL_IMPORT_POST),
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
 class PythonCodeToolViewSet(
@@ -121,6 +119,7 @@ class PythonCodeToolViewSet(
     CopyActionMixin,
     ExportJobActionMixin,
     InspectActionMixin,
+    ToolImportActionMixin,
     ToolUsageActionsMixin,
     RecycleBinActionsMixin,
     viewsets.ModelViewSet,
@@ -253,20 +252,6 @@ class PythonCodeToolViewSet(
     def usage_detail(self, request, pk=None):
         return self._usage_detail_response(pk, get_python_code_tool_usage_detail, "PythonCodeTool")
 
-    @extend_schema(**PYTHON_CODE_TOOL_IMPORT_POST)
-    @action(detail=False, methods=["post"], url_path="import")
-    def import_entity(self, request):
-        file_serializer = ImportRequestSerializer(data=request.data)
-        file_serializer.is_valid(raise_exception=True)
-        vd = file_serializer.validated_data
-        data = self.import_export_service.import_entity(
-            vd["file"],
-            user=request.user,
-            settings=ImportSettings(import_labels=vd["import_labels"]),
-            org_id=self.get_active_org_id(),
-        )
-        return Response(data, status=status.HTTP_200_OK)
-
 
 class PythonCodeToolConfigViewSet(
     SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, viewsets.ModelViewSet
@@ -285,6 +270,7 @@ class PythonCodeToolConfigViewSet(
 
 @extend_schema_view(
     copy=extend_schema(**MCP_TOOL_COPY_POST),
+    import_entity=extend_schema(**MCP_TOOL_IMPORT_POST),
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
 class McpToolViewSet(
@@ -293,6 +279,7 @@ class McpToolViewSet(
     CopyActionMixin,
     ExportJobActionMixin,
     InspectActionMixin,
+    ToolImportActionMixin,
     ToolUsageActionsMixin,
     RecycleBinActionsMixin,
     viewsets.ModelViewSet,
@@ -386,20 +373,6 @@ class McpToolViewSet(
     @action(detail=True, methods=["get"], url_path="usage-detail")
     def usage_detail(self, request, pk=None):
         return self._usage_detail_response(pk, get_mcp_tool_usage_detail, "McpTool")
-
-    @extend_schema(**MCP_TOOL_IMPORT_POST)
-    @action(detail=False, methods=["post"], url_path="import")
-    def import_entity(self, request):
-        file_serializer = ImportRequestSerializer(data=request.data)
-        file_serializer.is_valid(raise_exception=True)
-        vd = file_serializer.validated_data
-        data = self.import_export_service.import_entity(
-            vd["file"],
-            user=request.user,
-            settings=ImportSettings(import_labels=vd["import_labels"]),
-            org_id=self.get_active_org_id(),
-        )
-        return Response(data, status=status.HTTP_200_OK)
 
 
 class ToolFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):

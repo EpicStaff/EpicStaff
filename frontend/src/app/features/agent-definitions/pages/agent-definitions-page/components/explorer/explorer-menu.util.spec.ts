@@ -2,7 +2,7 @@ import { ActionCode, ResourceCode } from '@shared/models';
 
 import { Surface } from '../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../models/tree-node.model';
-import { canDuplicateAgent, LABELS_MENU_ACTION, treeNodeMenuItems } from './explorer-menu.util';
+import { canDuplicateAgent, LABELS_MENU_ACTION, toolsSectionListItems, treeNodeMenuItems } from './explorer-menu.util';
 
 // Only agents and shared surfaces carry labels; the server refuses labels on an owned surface.
 describe('treeNodeMenuItems "Labels…"', () => {
@@ -59,5 +59,18 @@ describe('canDuplicateAgent', () => {
         ],
     ])('%s', (_description, surfaces, granted, expected) => {
         expect(canDuplicateAgent(READER, surfaces, userWith(...granted))).toBe(expected);
+    });
+});
+
+describe('toolsSectionListItems', () => {
+    it.each([
+        { hasExportableTools: true, disabled: [] },
+        { hasExportableTools: false, disabled: ['tool-export'] },
+    ])('with exportable tools: $hasExportableTools, disables $disabled', ({ hasExportableTools, disabled }) => {
+        const { before, after } = toolsSectionListItems(hasExportableTools);
+
+        expect(before.map((item) => item.id)).toEqual(['tool-select-all', 'tool-import', 'tool-export']);
+        expect(after.map((item) => item.id)).toEqual(['tool-delete-unused']);
+        expect([...before, ...after].filter((item) => item.disabled).map((item) => item.id)).toEqual(disabled);
     });
 });

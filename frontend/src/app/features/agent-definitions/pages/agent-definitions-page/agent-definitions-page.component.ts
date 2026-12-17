@@ -643,10 +643,10 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         else if (action === TOOLS_SECTION_MENU_ACTION.newMcpTool) this.tools.beginCreateTool('mcp');
         else if (action === TOOLS_SECTION_MENU_ACTION.selectAll) {
             this.tools.selectAllVisible();
-        } else if (action === TOOLS_SECTION_MENU_ACTION.importPython) {
-            this.toolActions.importTools('custom');
-        } else if (action === TOOLS_SECTION_MENU_ACTION.importMcp) {
-            this.toolActions.importTools('mcp');
+        } else if (action === TOOLS_SECTION_MENU_ACTION.import) {
+            this.toolActions.importTools();
+        } else if (action === TOOLS_SECTION_MENU_ACTION.export) {
+            this.tools.startExport();
         } else if (action === TOOLS_SECTION_MENU_ACTION.deleteUnused) {
             this.toolActions.deleteUnused(this.tools.visibleTools());
         }

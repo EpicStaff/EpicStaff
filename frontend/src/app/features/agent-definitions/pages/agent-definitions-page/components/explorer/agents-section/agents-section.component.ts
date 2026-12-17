@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, Component, inject, output } from '@angular/core';
-import { ButtonComponent, FetchErrorStateComponent } from '@shared/components';
+import { FetchErrorStateComponent } from '@shared/components';
 
 import { LabelPickerComponent } from '../../../../../components/labels/label-picker.component';
 import { BranchTreeNode, nodeKey } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
+import { ExportBarComponent } from '../export-bar/export-bar.component';
 import {
     ExplorerTreeAttachSurfaceEvent,
     ExplorerTreeMenuEvent,
@@ -14,7 +15,7 @@ import {
 /** The explorer's Agents section: one row per agent, narrowed by the label filter and the search. */
 @Component({
     selector: 'app-agents-section',
-    imports: [TreeNodeComponent, FetchErrorStateComponent, ButtonComponent, LabelPickerComponent],
+    imports: [TreeNodeComponent, FetchErrorStateComponent, ExportBarComponent, LabelPickerComponent],
     templateUrl: './agents-section.component.html',
     styleUrls: ['./agents-section.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

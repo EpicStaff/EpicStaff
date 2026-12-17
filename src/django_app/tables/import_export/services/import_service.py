@@ -13,7 +13,11 @@ from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
 
 from tables.import_export.archive import ImportArchive, InvalidArchiveError
-from tables.import_export.constants import DEPENDENCY_ORDER
+from tables.import_export.constants import (
+    DEPENDENCY_ORDER,
+    TOOL_ENTITY_TYPES,
+    TOOLS_MAIN_ENTITY,
+)
 from tables.import_export.default_model_choices import resolve_default_model_choices
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
@@ -47,6 +51,8 @@ class ImportService:
     ):
         """Import `export_data` into `org_id`, `main_entity` being the file's main type.
 
+        In a tools export (`TOOLS_MAIN_ENTITY`) every tool type is a main type.
+
         `effective_permissions=None` means a trusted internal caller: both permission
         checks (CREATE on each new resource, and USE for trigger nodes) are skipped.
         `strategy_kwargs` reach every strategy's `import_entity` as keyword arguments.
@@ -66,6 +72,11 @@ class ImportService:
         if settings is None:
             settings = ImportSettings()
         mark_request_handled()
+        main_types = (
+            tuple(TOOL_ENTITY_TYPES.values())
+            if main_entity == TOOLS_MAIN_ENTITY
+            else (main_entity,)
+        )
 
         id_mapper = IDMapper()
         denied_resources = set()
@@ -115,7 +126,7 @@ class ImportService:
                             entity_type,
                             strategy,
                             id_mapper,
-                            entity_type == main_entity,
+                            entity_type in main_types,
                             settings=settings,
                             org_id=org_id,
                             user=user,

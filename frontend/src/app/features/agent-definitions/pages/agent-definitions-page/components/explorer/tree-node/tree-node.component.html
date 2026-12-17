@@ -257,6 +257,18 @@
             (mouseleave)="onMouseLeave()"
         >
             <span class="row__chevron-spacer"></span>
+            @if (showExportCheckbox()) {
+                <span
+                    class="row__check"
+                    (click)="$event.stopPropagation()"
+                >
+                    <app-checkbox
+                        [ariaLabel]="'Select ' + n.label"
+                        [checked]="isExportChecked()"
+                        (changed)="onExportCheckboxChange()"
+                    />
+                </span>
+            }
             <app-svg-icon
                 class="row__icon"
                 [icon]="toolIcons[n.toolKind]"
@@ -267,6 +279,7 @@
                 type="button"
                 class="row__label row__label--surface row__name"
                 [attr.aria-current]="isSelected() ? 'true' : null"
+                [attr.aria-disabled]="n.builtIn && toolsStore.exportMode() ? 'true' : null"
                 appTooltipOnOverflow
                 [matTooltip]="n.label"
                 matTooltipPosition="above"

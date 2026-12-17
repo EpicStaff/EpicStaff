@@ -1,3 +1,13 @@
+@if (tools.exportMode()) {
+    <app-export-bar
+        [count]="tools.toolsToExport().length"
+        [allSelected]="tools.allVisibleTicked()"
+        (cancelled)="tools.cancelExport()"
+        (toggleAll)="tools.toggleTickAll()"
+        (confirmed)="toolActions.exportTicked()"
+    />
+}
+
 @if (tools.failed()) {
     <app-fetch-error-state
         mod="small"

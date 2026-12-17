@@ -24,13 +24,16 @@ export const TOOLS_SECTION_MENU_ACTION = {
     newPythonTool: 'new-python-tool',
     newMcpTool: 'new-mcp-tool',
     selectAll: 'tool-select-all',
-    importPython: 'tool-import-python',
-    importMcp: 'tool-import-mcp',
+    import: 'tool-import',
+    export: 'tool-export',
     deleteUnused: 'tool-delete-unused',
 } as const;
 
-/** The Tools section ⋮'s list actions, as the Tools page offers them (select, import, delete unused). */
-export function toolsSectionListItems(): { before: ExplorerMenuItem[]; after: ExplorerMenuItem[] } {
+/** The Tools section ⋮'s list actions, (select, import, export, delete unused). Built-in tools are not exportable. */
+export function toolsSectionListItems(hasExportableTools: boolean): {
+    before: ExplorerMenuItem[];
+    after: ExplorerMenuItem[];
+} {
     return {
         before: [
             {
@@ -40,16 +43,17 @@ export function toolsSectionListItems(): { before: ExplorerMenuItem[]; after: Ex
                 action: ActionCode.Read,
             },
             {
-                id: TOOLS_SECTION_MENU_ACTION.importPython,
-                label: 'Import Python tools',
+                id: TOOLS_SECTION_MENU_ACTION.import,
+                label: 'Import',
                 resource: ResourceCode.Tools,
                 action: ActionCode.Create,
             },
             {
-                id: TOOLS_SECTION_MENU_ACTION.importMcp,
-                label: 'Import MCP tools',
+                id: TOOLS_SECTION_MENU_ACTION.export,
+                label: 'Export…',
                 resource: ResourceCode.Tools,
-                action: ActionCode.Create,
+                action: ActionCode.Export,
+                disabled: !hasExportableTools,
             },
         ],
         after: [

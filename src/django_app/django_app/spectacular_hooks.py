@@ -52,6 +52,7 @@ TAG_MAP = [
     ("api/system-one-configs", "Models & Configs"),
     ("api/execution-timeout-limits", "Models & Configs"),
     ("api/default-", "Models & Configs"),
+    ("api/tools", "Tools & Code"),
     ("api/mcp-tools", "Tools & Code"),
     ("api/python-code-tool-configs", "Tools & Code"),
     ("api/python-code-tool", "Tools & Code"),

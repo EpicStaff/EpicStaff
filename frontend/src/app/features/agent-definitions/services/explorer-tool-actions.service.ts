@@ -6,9 +6,10 @@ import { AuthorshipDetailsDialogService, AuthorshipDetailsSource, ConfirmationDi
 import { GetMcpToolRequest, GetPythonCodeToolRequest } from '@shared/models';
 import { extractServerMessage, movedToRecycleBinMessage } from '@shared/utils';
 import { forkJoin, Observable, of } from 'rxjs';
-import { catchError, map, switchMap } from 'rxjs/operators';
+import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
 import { TransferExportService } from '../../../core/services/transfer-export.service';
+import { StartedTransferJob, TransferJobsService } from '../../../core/services/transfer-jobs.service';
 import { ToastService } from '../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../services/recycle-bin';
 import { ImportWithReviewService } from '../../flows/components/import-review-dialog/import-with-review.service';
@@ -18,6 +19,7 @@ import { ToolCardMenuAction, ToolKind } from '../../tools/pages/tools-list-page/
 import { CustomToolsPort } from '../../tools/pages/tools-list-page/components/tools-list/custom-tools.port';
 import { McpToolsPort } from '../../tools/pages/tools-list-page/components/tools-list/mcp-tools.port';
 import { ToolsListPort } from '../../tools/pages/tools-list-page/components/tools-list/tools-list-port';
+import { ToolsImportApiService } from '../../tools/services/tools-import-api.service';
 import { ToolsLabelsStorageService } from '../../tools/services/tools-labels-storage.service';
 import {
     buildBulkSelectedDeleteDialog,
@@ -61,6 +63,11 @@ export class ExplorerToolActionsService {
     private readonly destroyRef = inject(DestroyRef);
     private readonly importWithReview = inject(ImportWithReviewService);
     private readonly labelsStorage = inject(ToolsLabelsStorageService);
+    private readonly transferJobs = inject(TransferJobsService);
+    private readonly importApi = inject(ToolsImportApiService);
+
+    /** The server has not answered the last export start yet: a second click would only repeat the job. */
+    private exportStarting = false;
 
     /** Why this user cannot copy the tool (a custom tool reading secrets they may not use); null when they can. */
     copyBlockedReason(kind: ToolKind, tool: ExplorerToolDto): string | null {
@@ -248,21 +255,51 @@ export class ExplorerToolActionsService {
             });
     }
 
-    /** The Tools page's import (file pick, review, import) for one kind; afterwards the explorer reloads. */
-    importTools(kind: ToolKind): void {
-        const port = kind === 'mcp' ? this.mcpPort : this.customPort;
+    /**
+     * Exports the ticked tools as one job: tools of one kind through that kind's own export, whose files older
+     * versions can import too. Leaves export mode once the server has accepted the job; a refused start keeps the
+     * ticks to try again, and one for a tool that is gone (404) reloads the list.
+     */
+    exportTicked(): void {
+        const tools = this.tools.toolsToExport();
+        if (this.exportStarting || tools.length === 0) return;
+        const idsOf = (kind: ToolKind) => tools.filter((tool) => tool.kind === kind).map((tool) => tool.id);
+        const customIds = idsOf('custom');
+        const mcpIds = idsOf('mcp');
+        let start$: Observable<StartedTransferJob>;
+        if (mcpIds.length === 0) start$ = this.customPort.startExport(customIds);
+        else if (customIds.length === 0) start$ = this.mcpPort.startExport(mcpIds);
+        else start$ = this.transferJobs.startExport('tools', { python_code_tools: customIds, mcp_tools: mcpIds });
+
+        this.exportStarting = true;
+        this.transferExport
+            .export(
+                start$.pipe(
+                    tap({
+                        next: () => this.tools.cancelExport(),
+                        error: (error: unknown) => {
+                            if (error instanceof HttpErrorResponse && error.status === 404) this.tools.reload();
+                        },
+                    }),
+                    finalize(() => (this.exportStarting = false))
+                )
+            )
+            .subscribe();
+    }
+
+    /** Imports a file of Python tools, MCP tools or both (file pick, review, import); afterwards the explorer reloads. */
+    importTools(): void {
         this.importWithReview
             .pickAndImport({
-                entityLabel: port.entityLabel,
-                entityLabelPlural: port.entityLabelPlural,
-                inspect: (file) => port.inspectFile(file),
-                importFile: (file) => port.importFile(file),
+                entityLabel: 'tool',
+                entityLabelPlural: 'tools',
+                inspect: (file) => this.importApi.inspectImport(file),
+                importFile: (file) => this.importApi.importTools(file),
                 accept: '.json,.zip',
             })
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(() => {
-                const plural = port.entityLabelPlural;
-                this.toast.success(`${plural.charAt(0).toUpperCase()}${plural.slice(1)} imported successfully.`);
+                this.toast.success('Tools imported successfully.');
                 this.labelsStorage.loadLabels(true).subscribe();
                 this.tools.afterToolChanged();
             });
