@@ -183,11 +183,12 @@ class PartialImportService:
         for list_key, field in graph_fields.items():
             if not isinstance(field, serializers.ListSerializer):
                 continue
+            related_rows = getattr(graph, field.source)
             # The flow's other lists (its Flow files) are not content: their ids are not
-            # node ids.
-            if not issubclass(field.child.Meta.model, (BaseGlobalNode, Edge)):
+            # node ids. Told by the related rows' model, not by the list's serializer,
+            # which need not be a model serializer (a schedule trigger node's is not).
+            if not issubclass(related_rows.model, (BaseGlobalNode, Edge)):
                 continue
-            related_rows = getattr(graph, field.source).all()
             if list_key == "edge_list":
                 rows = related_rows.filter(
                     start_node_id__in=new_node_ids, end_node_id__in=new_node_ids
