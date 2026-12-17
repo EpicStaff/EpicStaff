@@ -2145,18 +2145,18 @@ if expect_valid "PLUGINS_DEV_MODE=false with the development compose file's mark
     fail "PLUGINS_DEV_MODE=false with the marker renders the development API listener"
   fi
 fi
-# The compose files as committed: the development one sets the marker to "true" on both services
-# that check it, and the main one never names it, so .env cannot reach either container with it.
+# The compose files as committed: the development one sets the marker to "true" on every service
+# that checks it, and the main one never names it, so .env cannot reach any of them with it.
 dev_compose_file="$nginx_dir/../docker-compose.plugins-dev.yaml"
 marked_services=$(awk '/^  [A-Za-z0-9_-]+:$/ { service = substr($1, 1, length($1) - 1) }
   /^      PLUGINS_DEV_LOOPBACK_ONLY: "true"$/ { print service }' "$dev_compose_file" \
   | LC_ALL=C sort | paste -sd ' ' -)
-if [ "$marked_services" != "django_app epicstaff-nginx" ]; then
-  fail "docker-compose.plugins-dev.yaml sets PLUGINS_DEV_LOOPBACK_ONLY: \"true\" for [$marked_services], not django_app and epicstaff-nginx"
+if [ "$marked_services" != "django_app django_jobs epicstaff-nginx" ]; then
+  fail "docker-compose.plugins-dev.yaml sets PLUGINS_DEV_LOOPBACK_ONLY: \"true\" for [$marked_services], not django_app, django_jobs and epicstaff-nginx"
 elif grep -v '^[[:space:]]*#' "$compose_file" | grep -q PLUGINS_DEV_LOOPBACK_ONLY; then
   fail "docker-compose.yaml names PLUGINS_DEV_LOOPBACK_ONLY: only docker-compose.plugins-dev.yaml may set it"
 else
-  pass "only docker-compose.plugins-dev.yaml sets PLUGINS_DEV_LOOPBACK_ONLY, to true, for django_app and epicstaff-nginx"
+  pass "only docker-compose.plugins-dev.yaml sets PLUGINS_DEV_LOOPBACK_ONLY, to true, for django_app, django_jobs and epicstaff-nginx"
 fi
 
 # With the flag off the plugin values are never read, so they cannot stop nginx.
