@@ -302,11 +302,17 @@ export class GlobalSessionsListComponent {
         this.isExporting.set(true);
         const activeStatuses = this.statusFilter().filter((s) => s !== 'all');
         const selectedFlowNames = this.flowFilter();
-        const selectedFlow =
-            selectedFlowNames.length === 1 ? this.availableFlows().find((f) => f.name === selectedFlowNames[0]) : null;
         const request = sessionExportRequest(
             this.selectedIds(),
-            { graphId: selectedFlow?.id, statuses: activeStatuses, errorCauseOnly: this.isErrorCauseFilter() },
+            {
+                graphNames: selectedFlowNames,
+                statuses: activeStatuses,
+                triggerTypes: this.triggerFilter(),
+                runTypes: this.runTypeFilter(),
+                errorCauseOnly: this.isErrorCauseFilter(),
+                durationFilter: this.durationFilter(),
+                dateFilter: this.dateFilter(),
+            },
             format
         );
         const start = this.transferJobs
