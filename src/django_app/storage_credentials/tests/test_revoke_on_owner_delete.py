@@ -2,8 +2,8 @@
 
 The account rows cascade away with their owner, and every `revoke_for_*` path finds
 accounts through the owner row, so without this nothing ever asks the storage backend to
-delete the service account. With `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` that account
-never expires, so the key would keep working with no row left to track it.
+delete the service account. The key would keep working until its TTL ends, with no row
+left to track it.
 
 The storage backend is the external side effect, so the gateway is the one thing
 replaced. The revoke runs after the deleting transaction commits, hence
@@ -60,12 +60,6 @@ def no_stop_session_publish():
     """Deleting an open session schedules a stop over Redis; that is not under test here."""
     with patch.object(RedisService, "publish_stop_session", autospec=True, return_value=1):
         yield
-
-
-@pytest.fixture(autouse=True)
-def keys_never_expire(settings):
-    """The case the ticket is about: an account that would never expire by itself."""
-    settings.STORAGE_TEMP_CREDENTIALS_TTL_HOURS = 0
 
 
 def _revoked_keys(backend) -> list[str]:
