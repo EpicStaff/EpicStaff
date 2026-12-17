@@ -2,20 +2,25 @@ import gc
 import socket
 
 import redis
-from dashboard.services.build_request_consumer import DashboardBuildRequestConsumer
 from django.conf import settings
 from django.core.management import get_commands, load_command_class
 from django.core.management.base import BaseCommand
 from django.db import connections
-from plugins.market.market_sync_consumer import MarketSyncConsumer
+from src.shared.redis_streams import (
+    DASHBOARD_BUILD_CONSUMER_GROUP,
+    DASHBOARD_BUILD_STREAM,
+    PLUGIN_MARKET_SYNC_CONSUMER_GROUP,
+    PLUGIN_MARKET_SYNC_STREAM,
+    RECYCLE_BIN_PURGE_CONSUMER_GROUP,
+    RECYCLE_BIN_PURGE_STREAM,
+    TRANSFER_JOB_CONSUMER_GROUP,
+    TRANSFER_JOB_LIGHT_CONSUMER_GROUP,
+    TRANSFER_JOB_LIGHT_STREAM,
+    TRANSFER_JOB_STREAM,
+)
 from tables.services.background_job_launcher import (
     BackgroundJobLauncher,
     move_pending_entries,
-)
-from tables.services.recycle_bin.purge_request_consumer import RecycleBinPurgeRequestConsumer
-from tables.services.transfer_jobs.consumer import (
-    HeavyTransferJobConsumer,
-    LightTransferJobConsumer,
 )
 
 BACKGROUND_COMMANDS = (
@@ -35,14 +40,14 @@ BACKGROUND_COMMANDS = (
 # their streams under before they moved out of it.
 PREVIOUS_CONSUMER_NAME = "django_app"
 
-# The stream request consumers among the background commands. The graph message consumer
-# of cache_redis takes over abandoned entries itself.
-REQUEST_CONSUMERS = (
-    HeavyTransferJobConsumer,
-    LightTransferJobConsumer,
-    RecycleBinPurgeRequestConsumer,
-    DashboardBuildRequestConsumer,
-    MarketSyncConsumer,
+# The streams and consumer groups the stream request consumers among the background commands
+# read. The graph message consumer of cache_redis takes over abandoned entries itself.
+REQUEST_STREAMS = (
+    (TRANSFER_JOB_STREAM, TRANSFER_JOB_CONSUMER_GROUP),
+    (TRANSFER_JOB_LIGHT_STREAM, TRANSFER_JOB_LIGHT_CONSUMER_GROUP),
+    (RECYCLE_BIN_PURGE_STREAM, RECYCLE_BIN_PURGE_CONSUMER_GROUP),
+    (DASHBOARD_BUILD_STREAM, DASHBOARD_BUILD_CONSUMER_GROUP),
+    (PLUGIN_MARKET_SYNC_STREAM, PLUGIN_MARKET_SYNC_CONSUMER_GROUP),
 )
 
 
@@ -68,7 +73,7 @@ class Command(BaseCommand):
         ) as redis_client:
             move_pending_entries(
                 redis_client,
-                [(consumer.stream, consumer.group) for consumer in REQUEST_CONSUMERS],
+                REQUEST_STREAMS,
                 from_consumer=PREVIOUS_CONSUMER_NAME,
                 to_consumer=socket.gethostname(),
             )
