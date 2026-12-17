@@ -96,7 +96,7 @@ class GraphRag(BaseModel):
     slot = Column(String(1), server_default="a")
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
-    indexed_at = Column(DateTime, nullable=True)
+    processed_at = Column(DateTime, nullable=True)
 
     base_rag_type_id = Column(Integer, ForeignKey("tables_baseragtype.rag_type_id"), nullable=False)
     embedder_id = Column(Integer, ForeignKey("tables_embeddingconfig.id"), nullable=True)

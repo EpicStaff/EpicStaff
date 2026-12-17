@@ -13,7 +13,10 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
 )
 from tables.services.knowledge_services.naive_rag_service import NaiveRagService
-from tables.exceptions import InvalidChunkParametersException
+from tables.exceptions import (
+    EmbeddingIndexingInProgressException,
+    InvalidChunkParametersException,
+)
 
 from .conftest import make_naive_rag_config
 from tests.knowledge_content import stored_document_content
@@ -91,25 +94,38 @@ def test_rag_status_follows_its_document_configs(
 # ---------------------------------------------------------------------------
 
 
+# An embedder swap outdates the RAG whenever the new config produces other vectors.
+EMBEDDERS_WITH_OTHER_VECTORS = pytest.mark.parametrize(
+    "new_embedder_fixture",
+    [
+        "other_provider_embedding_config",
+        "same_provider_other_model_embedding_config",
+        "other_dimensions_embedding_config",
+    ],
+    ids=["other-provider", "same-provider-other-model", "same-model-other-dimensions"],
+)
+
+
 class TestCreateOrUpdateNaiveRag:
-    def test_update_with_different_provider_outdates_rag_and_configs(
-        self, empty_collection, test_embedding_config, other_provider_embedding_config
+    @EMBEDDERS_WITH_OTHER_VECTORS
+    def test_swap_to_an_embedder_with_other_vectors_outdates_rag_and_configs(
+        self, request, empty_collection, test_embedding_config, new_embedder_fixture
     ):
+        new_embedder = request.getfixturevalue(new_embedder_fixture)
         rag = NaiveRagService.create_or_update_naive_rag(
             collection_id=empty_collection.collection_id,
             embedder_id=test_embedding_config.pk,
         )
-        # Add a COMPLETED config
         doc = _make_doc(empty_collection, "_upd1")
         config = make_naive_rag_config(rag, doc, S.COMPLETED)
 
-        # Update with a DIFFERENT-provider embedder
         updated_rag = NaiveRagService.create_or_update_naive_rag(
             collection_id=empty_collection.collection_id,
-            embedder_id=other_provider_embedding_config.pk,
+            embedder_id=new_embedder.pk,
         )
 
         updated_rag.refresh_from_db()
+        assert updated_rag.embedder_id == new_embedder.pk
         assert updated_rag.rag_status == NaiveRag.NaiveRagStatus.OUTDATED
         assert "changed_embedding_config" in updated_rag.outdated_reasons
 
@@ -134,10 +150,99 @@ class TestCreateOrUpdateNaiveRag:
         updated_rag.refresh_from_db()
         # Embedder is swapped
         assert updated_rag.embedder_id == same_provider_embedding_config.pk
-        # Status is NOT outdated (no provider change)
+        # Same model and dimensions, only task_type differs: the vectors stay valid
         assert updated_rag.rag_status != NaiveRag.NaiveRagStatus.OUTDATED
         config.refresh_from_db()
         assert config.status == S.COMPLETED
+
+    @pytest.mark.parametrize(
+        ("document_status", "rag_status"),
+        [(S.NEW, R.NEW), (S.FAILED, R.FAILED)],
+        ids=["never-indexed", "every-document-failed"],
+    )
+    def test_swap_of_a_rag_holding_no_vectors_changes_only_the_embedder(
+        self,
+        empty_collection,
+        test_embedding_config,
+        other_provider_embedding_config,
+        document_status,
+        rag_status,
+    ):
+        rag = NaiveRagService.create_or_update_naive_rag(
+            collection_id=empty_collection.collection_id,
+            embedder_id=test_embedding_config.pk,
+        )
+        config = make_naive_rag_config(rag, _make_doc(empty_collection, "_empty"), document_status)
+        rag.rag_status = rag_status
+        rag.save(update_fields=["rag_status"])
+
+        NaiveRagService.create_or_update_naive_rag(
+            collection_id=empty_collection.collection_id,
+            embedder_id=other_provider_embedding_config.pk,
+        )
+
+        rag.refresh_from_db()
+        config.refresh_from_db()
+        assert (rag.embedder_id, rag.rag_status, rag.outdated_reasons, config.status) == (
+            other_provider_embedding_config.pk,
+            rag_status,
+            {},
+            document_status,
+        )
+
+    def test_swap_to_other_vectors_is_refused_while_the_rag_is_indexing(
+        self, empty_collection, test_embedding_config, other_provider_embedding_config
+    ):
+        rag = NaiveRagService.create_or_update_naive_rag(
+            collection_id=empty_collection.collection_id,
+            embedder_id=test_embedding_config.pk,
+        )
+        config = make_naive_rag_config(rag, _make_doc(empty_collection, "_busy"), S.COMPLETED)
+        rag.rag_status = R.PROCESSING
+        rag.indexing_document_config_ids = [config.naive_rag_document_id]
+        rag.save(update_fields=["rag_status", "indexing_document_config_ids"])
+
+        with pytest.raises(EmbeddingIndexingInProgressException) as refusal:
+            NaiveRagService.create_or_update_naive_rag(
+                collection_id=empty_collection.collection_id,
+                embedder_id=other_provider_embedding_config.pk,
+            )
+
+        assert refusal.value.default_code == "embedding_indexing_in_progress"
+        rag.refresh_from_db()
+        config.refresh_from_db()
+        assert (rag.embedder_id, rag.rag_status, rag.outdated_reasons, config.status) == (
+            test_embedding_config.pk,
+            R.PROCESSING,
+            {},
+            S.COMPLETED,
+        )
+
+    def test_swap_to_the_same_vectors_succeeds_while_the_rag_is_indexing(
+        self, empty_collection, test_embedding_config, same_provider_embedding_config
+    ):
+        rag = NaiveRagService.create_or_update_naive_rag(
+            collection_id=empty_collection.collection_id,
+            embedder_id=test_embedding_config.pk,
+        )
+        config = make_naive_rag_config(rag, _make_doc(empty_collection, "_busy"), S.COMPLETED)
+        rag.rag_status = R.PROCESSING
+        rag.indexing_document_config_ids = [config.naive_rag_document_id]
+        rag.save(update_fields=["rag_status", "indexing_document_config_ids"])
+
+        NaiveRagService.create_or_update_naive_rag(
+            collection_id=empty_collection.collection_id,
+            embedder_id=same_provider_embedding_config.pk,
+        )
+
+        rag.refresh_from_db()
+        config.refresh_from_db()
+        assert (rag.embedder_id, rag.rag_status, rag.outdated_reasons, config.status) == (
+            same_provider_embedding_config.pk,
+            R.PROCESSING,
+            {},
+            S.COMPLETED,
+        )
 
 
 # ---------------------------------------------------------------------------

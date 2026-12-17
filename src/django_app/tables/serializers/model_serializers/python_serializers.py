@@ -211,6 +211,20 @@ class PythonCodeToolSerializer(
         """See validate_tool_description: this text reaches the LLM tool schema verbatim."""
         return validate_tool_description(value)
 
+    def validate(self, attrs):
+        """Refuse any change to a built-in tool other than its labels.
+
+        Runs in `is_valid()`, before the view's `perform_update`, so a refused request
+        never reaches the connection-impact check. A built-in tool is shared by every
+        org, so that check would otherwise run against a row no org owns.
+        """
+        attrs = super().validate(attrs)
+        if self.instance is not None and self.instance.built_in and attrs.keys() - {"labels"}:
+            raise BuiltInToolModificationError(
+                "Built-in tools cannot be modified, except for labels"
+            )
+        return attrs
+
     def to_representation(self, instance):
         """Scope the serialized `labels` to the active org.
 
@@ -237,11 +251,6 @@ class PythonCodeToolSerializer(
     def update(self, instance, validated_data):
         labels = validated_data.pop("labels", None)
         python_code_data = validated_data.pop("python_code", None)
-
-        if instance.built_in and (validated_data or python_code_data):
-            raise BuiltInToolModificationError(
-                "Built-in tools cannot be modified, except for labels"
-            )
 
         with transaction.atomic():
             if python_code_data:

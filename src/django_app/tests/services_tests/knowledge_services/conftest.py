@@ -146,12 +146,47 @@ def other_provider_embedding_config(other_provider_embedding_model, default_org)
 
 @pytest.fixture
 def same_provider_embedding_config(test_embedding_model, default_org):
-    """EmbeddingConfig with a different pk but SAME provider as test_embedding_config."""
+    """EmbeddingConfig with the same model and dimensions as test_embedding_config.
+
+    Only `task_type` differs, so it produces the same vectors.
+    """
     config, _ = EmbeddingConfig.objects.get_or_create(
         custom_name="Same Provider Alt Embedder Config Svc",
         defaults={
             "model": test_embedding_model,
             "parameters": {"task_type": "retrieval_query"},
+            "org": default_org,
+        },
+    )
+    return config
+
+
+@pytest.fixture
+def same_provider_other_model_embedding_config(embedding_provider, default_org):
+    """EmbeddingConfig on another model of the SAME provider as test_embedding_config."""
+    model, _ = EmbeddingModel.objects.get_or_create(
+        name="text-embedding-3-large-svc",
+        defaults={"embedding_provider": embedding_provider},
+    )
+    config, _ = EmbeddingConfig.objects.get_or_create(
+        custom_name="Same Provider Other Model Embedder Config Svc",
+        defaults={
+            "model": model,
+            "parameters": {"task_type": "retrieval_document"},
+            "org": default_org,
+        },
+    )
+    return config
+
+
+@pytest.fixture
+def other_dimensions_embedding_config(test_embedding_model, default_org):
+    """EmbeddingConfig on the same model as test_embedding_config, but shortened vectors."""
+    config, _ = EmbeddingConfig.objects.get_or_create(
+        custom_name="Other Dimensions Embedder Config Svc",
+        defaults={
+            "model": test_embedding_model,
+            "parameters": {"task_type": "retrieval_document", "dimensions": 256},
             "org": default_org,
         },
     )

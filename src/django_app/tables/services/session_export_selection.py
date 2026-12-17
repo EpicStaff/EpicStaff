@@ -1,11 +1,15 @@
 """Choosing the sessions a filtered session export carries."""
 
-from django.db.models import Exists, OuterRef
+from datetime import date, datetime
+
+from django.http import QueryDict
 from rest_framework.exceptions import NotFound
 from tables.exceptions import TooManySessionsToExportError
-from tables.filters import filter_sessions_by_id_search
+from tables.filters import SessionFilter
 from tables.models import Graph, Session
-from tables.models.graph_models import GraphSessionMessage
+
+# Export-serializer keys that `SessionFilter`'s `CharInFilter` reads as comma-separated.
+_MULTI_VALUE_KEYS = frozenset({"graph_name", "trigger_type", "status"})
 
 
 def select_sessions_to_export(org_id: int, filters: dict, *, limit: int) -> list[int]:
@@ -26,38 +30,24 @@ def select_sessions_to_export(org_id: int, filters: dict, *, limit: int) -> list
     ):
         raise NotFound(f"Graph {filters['graph_id']} not found")
 
-    sessions = Session.objects.visible_in_org(org_id).filter(parent_session_id=None)
-    if "graph_id" in filters:
-        sessions = sessions.filter(graph_id=filters["graph_id"])
-    if "graph_name" in filters:
-        sessions = sessions.filter(graph__name__iexact=filters["graph_name"])
-    if "status" in filters:
-        sessions = sessions.filter(status__in=filters["status"])
-    if "created_at_after" in filters:
-        sessions = sessions.filter(created_at__gte=filters["created_at_after"])
-    if "created_at_before" in filters:
-        sessions = sessions.filter(created_at__lte=filters["created_at_before"])
-    if "finished_at_after" in filters:
-        sessions = sessions.filter(finished_at__gte=filters["finished_at_after"])
-    if "finished_at_before" in filters:
-        sessions = sessions.filter(finished_at__lte=filters["finished_at_before"])
-    if "id_search" in filters:
-        sessions = filter_sessions_by_id_search(sessions, filters["id_search"])
+    base_qs = Session.objects.visible_in_org(org_id).filter(parent_session_id=None)
 
-    node_name = filters.get("node_name")
-    if node_name:
-        sessions = sessions.filter(graphsessionmessage__name=node_name).distinct()
+    query = QueryDict(mutable=True)
+    for key, value in filters.items():
+        if key in _MULTI_VALUE_KEYS:
+            # CharInFilter splits on comma — same wire format the list query uses.
+            query[key] = ",".join(str(item) for item in value)
+        elif isinstance(value, bool):
+            query[key] = "true" if value else "false"
+        elif isinstance(value, (datetime, date)):
+            query[key] = value.isoformat()
+        else:
+            query[key] = str(value)
 
-    if filters.get("is_error_cause"):
-        error_messages = GraphSessionMessage.objects.filter(
-            session=OuterRef("pk"), message_data__message_type="error"
-        )
-        if node_name:
-            error_messages = error_messages.filter(name=node_name)
-        sessions = sessions.filter(Exists(error_messages)).distinct()
+    filtered = SessionFilter(data=query, queryset=base_qs, request=None).qs
 
     # One past the limit tells "too many" apart without counting every match.
-    session_ids = list(sessions.order_by("id").values_list("id", flat=True)[: limit + 1])
+    session_ids = list(filtered.order_by("id").values_list("id", flat=True)[: limit + 1])
     if not session_ids:
         raise NotFound("No sessions match the given filters")
     if len(session_ids) > limit:

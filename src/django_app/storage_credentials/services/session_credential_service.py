@@ -11,6 +11,8 @@ synchronously via `_mint_and_persist`, keyed to its own
 point per owner type, each resolving the owning organization through its own
 FK path and then sharing `_revoke_and_delete`, which is the single place that
 talks to the storage backend to delete a service account and drop its row.
+Deleting an owner instead cascades its rows away; `storage_credentials.signals` then
+revokes each of those accounts after commit through `revoke_access_key`.
 
 Python code writes to storage without telling django, so each account records the
 folders its policy grants, and a revocation that ends a run first reconciles them into
@@ -264,11 +266,13 @@ class SessionCredentialService:
 
         Not best-effort: any failure here -- minting or persisting -- raises
         `TemporaryCredentialIssueError`, and the caller's own execution does not
-        proceed. A service account that did mint before a DB-write failure is
-        never rolled back; with a positive TTL it stops authenticating on its own
-        regardless of the missing row, and with `STORAGE_TEMP_CREDENTIALS_TTL_HOURS
-        <= 0` it is left to the revocation path and the manager's cleanup job. When one
-        of several concurrent mints fails, the ones that succeeded are revoked at once.
+        proceed. A service account that did mint before a DB-write failure has no row,
+        so it is revoked at once (`_revoke_unpersisted`); if that revoke fails too, a
+        positive TTL still ends it, while with `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0`
+        nothing tracks it any more. When one of several concurrent mints fails, the ones
+        that succeeded are revoked at once. A persisted account is revoked when its run
+        ends (`revoke_for_*`) or when its owner is deleted (`revoke_access_key`, from the
+        `pre_delete` receiver in `storage_credentials.signals`).
 
         `allowed_paths` are namespaced under the prefix of the org named by
         `org_id` -- the org whose credentials do the minting -- never under a
@@ -553,6 +557,78 @@ class SessionCredentialService:
         finally:
             await gateway.close()
 
+    def org_id_of_account(self, account_pk: int) -> int | None:
+        """The organization that owns an account's run, or None when its owner reaches none.
+
+        Must be read while the owner row still exists: the org comes through it. A session
+        with no graph, or a chat whose agent definition is gone, reaches no organization.
+        """
+        return (
+            TemporaryStorageAccount.objects.filter(pk=account_pk)
+            .annotate(owner_org_id=self._owner_org_id())
+            .values_list("owner_org_id", flat=True)
+            .first()
+        )
+
+    def revoke_access_key(self, org_id: int, access_key: str) -> None:
+        """Delete a service account in the storage backend whose row is already gone.
+
+        For an account deleted together with its owner (a session, test run or realtime
+        chat): with no row left, nothing else would ever revoke it, and with
+        `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` it never expires. Writes nothing to the
+        database, and does not reconcile the run's folders into the file index: the run
+        is being deleted, not finished.
+
+        One account per call, on purpose: the `pre_delete` receiver registers one
+        after-commit callback per account, so a rolled-back savepoint drops exactly its
+        own revokes. Each call therefore does its own credential lookup and opens its
+        own gateway.
+
+        Best-effort: every failure is logged, never raised, so it cannot fail the delete
+        that came before it.
+
+        Args:
+            org_id: The organization that minted the account.
+            access_key: The access key of the account to revoke.
+        """
+        try:
+            org_creds = org_credential_store.get(org_id=org_id)
+            revoked_keys = asyncio.run(
+                self._delete_service_accounts(org_creds=org_creds, access_keys=[access_key])
+            )
+        except OrgStorageCredentialMissingError:
+            # The organization's storage user is deprovisioned, or is being deprovisioned
+            # by an organization delete, and that removes every account it minted.
+            logger.warning(
+                "Not revoking temporary storage account {} of org {}: the org has no "
+                "storage user left, and its accounts go with it",
+                access_key,
+                org_id,
+            )
+            return
+        except Exception as error:
+            logger.error(
+                "Failed to revoke temporary storage account {} of org {} after its owner "
+                "was deleted: {}",
+                access_key,
+                org_id,
+                error,
+            )
+            return
+        if access_key not in revoked_keys:
+            logger.error(
+                "Temporary storage account {} of org {} was not revoked after its owner "
+                "was deleted, and no row is left to retry it",
+                access_key,
+                org_id,
+            )
+            return
+        logger.info(
+            "Revoked temporary storage account {} of org {} deleted with its owner",
+            access_key,
+            org_id,
+        )
+
     @staticmethod
     def _owner_org_id():
         return Coalesce(
@@ -568,8 +644,10 @@ class SessionCredentialService:
         carry different storage grants or live in flows with different files. The accounts
         of one organization are revoked together, with one credential lookup and one
         gateway. Deletes the `TemporaryStorageAccount` rows, in one query, only for the
-        accounts the backend confirms are gone, so a failed revocation leaves that row for
-        the manager's cleanup job to retry; the others are still revoked.
+        accounts the backend confirms are gone; the others are still revoked. A failed
+        revocation leaves its row, but nothing retries it: the manager's daily cleanup job
+        deletes rows of finished owners without calling the storage backend, so with
+        `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` that account outlives its row.
 
         `org_id_path` is an ORM lookup from `TemporaryStorageAccount` to the owning
         organization. It is resolved in the same query as the row via `F()`, so a

@@ -74,7 +74,7 @@ class NaiveRag(SoftDeleteFields, models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    indexed_at = models.DateTimeField(null=True, blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
 
     def add_outdated_reason(self, code: str, detail: str):
         self.outdated_reasons.setdefault(code, detail)
@@ -191,7 +191,6 @@ class NaiveRagDocumentConfig(SoftDeleteFields, models.Model):
         max_length=32, choices=DocumentErrorCode.choices, default=DocumentErrorCode.NONE
     )
     error_message = models.TextField(null=True, blank=True)
-    failed_at = models.DateTimeField(null=True, blank=True)
 
     indexed_chunk_strategy = models.CharField(
         max_length=20, choices=ChunkStrategy.choices, null=True, blank=True

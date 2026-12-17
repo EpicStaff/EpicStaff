@@ -239,7 +239,7 @@ SOURCE_COLLECTION_COPY_POST = {
 
 SOURCE_COLLECTION_AVAILABLE_RAGS_GET = {
     "summary": "Get available RAG configurations for a collection.",
-    "description": "Get all RAG configurations available for this collection.\n\nURL: GET /source-collections/{id}/available-rags/\n\nQuery params:\n- status: Filter by status (comma-separated). Example: ?status=completed,warning\n  If not provided, defaults to 'completed,warning,new'",
+    "description": "Get all RAG configurations available for this collection.\n\nURL: GET /source-collections/{id}/available-rags/\n\nQuery params:\n- status: Filter by status (comma-separated). Example: ?status=completed,partial\n  If not provided, defaults to 'completed,new'",
     "responses": {
         200: OpenApiResponse(
             response=OpenApiTypes.STR,
@@ -259,7 +259,7 @@ SOURCE_COLLECTION_AVAILABLE_RAGS_GET = {
                         {
                             "rag_id": 12,
                             "rag_type": "graph",
-                            "rag_status": "warning",
+                            "rag_status": "outdated",
                             "collection_id": 29,
                             "created_at": "2025-12-18T09:00:00Z",
                             "updated_at": "2025-12-18T10:00:00Z",

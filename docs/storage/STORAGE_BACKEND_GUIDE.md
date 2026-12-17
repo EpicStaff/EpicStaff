@@ -432,11 +432,30 @@ natural end-of-life signal for its owner:
 
 Each looks up the row by its owner's id, calls
 `StorageAdminGateway.delete_service_account()`, and deletes the
-`TemporaryStorageAccount` row only after a successful revoke — a failed
-revoke leaves the row in place for the manager's daily cleanup job
-(`src/manager/services/storage_account_cleanup_service.py`) to retry later.
+`TemporaryStorageAccount` row only after a successful revoke. A failed
+revoke leaves the row in place, but nothing retries it: the manager's daily
+cleanup job (`src/manager/services/storage_account_cleanup_service.py`) and
+its session retention delete remove rows of finished owners without calling
+the storage backend, so with `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` that
+service account outlives its row.
 Revocation failure is logged and swallowed: it never blocks the caller's own
 completion (status update, result persistence, or chat teardown).
+
+Deleting an owner also revokes its accounts. Its `TemporaryStorageAccount` rows
+cascade away with it (a session bulk delete, a flow purge, a test-run eviction,
+a voice chat delete), and the `pre_delete` receiver in
+`storage_credentials/signals.py` reads each row's organization while the owner
+still exists. After the delete commits, `session_credential_service.revoke_access_key()`
+deletes each of those service accounts; a delete that rolls back revokes nothing. This
+revoke is also best-effort and never fails the delete, but with the row gone a
+failure is not retried: it is logged with the access key, and only a positive
+`STORAGE_TEMP_CREDENTIALS_TTL_HOURS` ends that account. An owner that reaches no
+organization (a session without a graph) is logged and not revoked. In an
+organization delete the org's storage credential goes in the same transaction, so
+nothing is revoked one by one: deprovisioning the org's storage user after commit
+removes every account it minted. The receiver
+skips deletes that start at `TemporaryStorageAccount` itself — that is the
+revoke-then-drop-the-row path above, which already revoked the account.
 
 ### Deny Statement Verification
 

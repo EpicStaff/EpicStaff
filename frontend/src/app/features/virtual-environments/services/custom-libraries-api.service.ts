@@ -4,6 +4,8 @@ import { ActionCode, ResourceCode } from '@shared/models';
 import { map, Observable } from 'rxjs';
 
 import { withPermission } from '../../../core/http/permission-context';
+import { ImportResult } from '../../../core/models/import-result.model';
+import { InspectResult } from '../../../core/models/review-item.model';
 import { ConfigService } from '../../../services/config';
 import { CustomLibrary, CustomLibraryListResponse, Wheel } from '../models/custom-library.model';
 
@@ -49,8 +51,27 @@ export class CustomLibrariesApiService {
         return this.http.post<CustomLibrary>(this.customLibrariesUrl, body);
     }
 
+    /** Mark the library as this user's favorite, or take the mark off again. */
+    setFavorite(id: number, favorite: boolean): Observable<void> {
+        const url = `${this.customLibrariesUrl}${id}/favorite/`;
+        return favorite ? this.http.post<void>(url, null) : this.http.delete<void>(url);
+    }
+
     deleteCustomLibrary(id: number): Observable<void> {
         return this.http.delete<void>(`${this.customLibrariesUrl}${id}/`);
+    }
+
+    /** Imports a `.zip` export of custom libraries, with the custom libraries it carries. */
+    importCustomLibrary(file: File): Observable<ImportResult> {
+        const form = new FormData();
+        form.append('file', file);
+        return this.http.post<ImportResult>(`${this.customLibrariesUrl}import/`, form);
+    }
+
+    inspectCustomLibrary(file: File): Observable<InspectResult> {
+        const form = new FormData();
+        form.append('file', file);
+        return this.http.post<InspectResult>(`${this.customLibrariesUrl}import/inspect/`, form);
     }
 
     /** Every version of one library, newest build state included: the list is not paged. */

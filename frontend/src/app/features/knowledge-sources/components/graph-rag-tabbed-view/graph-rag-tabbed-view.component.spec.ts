@@ -24,7 +24,7 @@ const GRAPH_RAG: CollectionDetailsGraphRag = {
     status: 'completed',
     processing_document_ids: [],
     indexing_usage: {},
-    indexed_at: null,
+    processed_at: null,
     created_at: '2026-03-12T13:28:23Z',
     updated_at: '2026-03-12T13:28:23Z',
 };
@@ -54,11 +54,11 @@ const FAILED_RUN_USAGE: IndexingUsage = {
     total: { embedding_tokens: 120, llm_input_tokens: 900, llm_output_tokens: 0, cost_usd: 0.01 },
 };
 
-function renderWithGraphRag(indexedAt: string | null, indexingUsage: IndexingUsage) {
+function renderWithGraphRag(processedAt: string | null, indexingUsage: IndexingUsage) {
     TestBed.configureTestingModule({ providers: [{ provide: CollectionsApiService, useValue: {} }] });
     TestBed.inject(CollectionsStorageService).updateOrCreateCollectionInCache({
         ...COLLECTION,
-        rag_configurations: [{ ...GRAPH_RAG, indexed_at: indexedAt, indexing_usage: indexingUsage }],
+        rag_configurations: [{ ...GRAPH_RAG, processed_at: processedAt, indexing_usage: indexingUsage }],
     });
     const fixture = TestBed.createComponent(GraphRagTabbedViewComponent);
     fixture.componentRef.setInput('ragId', RAG_ID);
@@ -71,8 +71,8 @@ describe('GraphRagTabbedViewComponent', () => {
         ['an imported RAG: indexed, no usage recorded', '2026-03-12T14:00:00Z', {}, true],
         ['a RAG never indexed', null, {}, false],
         ['a RAG whose run failed before producing a graph', null, FAILED_RUN_USAGE, false],
-    ])('opens the graph tabs only for an indexed RAG: %s', (_case, indexedAt, indexingUsage, tabsEnabled) => {
-        const fixture = renderWithGraphRag(indexedAt, indexingUsage);
+    ])('opens the graph tabs only for an indexed RAG: %s', (_case, processedAt, indexingUsage, tabsEnabled) => {
+        const fixture = renderWithGraphRag(processedAt, indexingUsage);
 
         for (const tab of ['graph-rag-tab-visualization', 'graph-rag-tab-data-tables']) {
             const tabElement = fixture.debugElement.query(By.css(`[data-test="${tab}"]`));

@@ -1,7 +1,7 @@
 """Give a test RAG the stored index a flow run needs before it searches the RAG.
 
 A run searches a naive RAG only when the RAG has a live embedding with a vector, and a graph
-RAG only when `indexed_at` is set (and it is neither new nor being indexed); its status alone
+RAG only when `processed_at` is set (and it is neither new nor being indexed); its status alone
 does not decide it. These builders store that index the way the knowledge service leaves it.
 """
 
@@ -54,6 +54,6 @@ def index_naive_rag(
 
 def index_graph_rag(graph_rag: GraphRag) -> GraphRag:
     """Mark the graph RAG as holding a finished index, as a completed graph build leaves it."""
-    graph_rag.indexed_at = timezone.now()
-    GraphRag.objects.filter(pk=graph_rag.pk).update(indexed_at=graph_rag.indexed_at)
+    graph_rag.processed_at = timezone.now()
+    GraphRag.objects.filter(pk=graph_rag.pk).update(processed_at=graph_rag.processed_at)
     return graph_rag

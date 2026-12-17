@@ -105,6 +105,12 @@ CASES = [
         {"wheel_id": ID, "status": "processing"},
     ),
     Case(
+        lambda: errors.WheelFileMissingError(wheel_id=ID, key=f"{OTHER_ID}/{ID}/wheel/{NAME}.whl"),
+        409,
+        "wheel_file_missing",
+        {"wheel_id": ID, "key": f"{OTHER_ID}/{ID}/wheel/{NAME}.whl"},
+    ),
+    Case(
         lambda: errors.UnsupportedUploadError(filename=f"{NAME}.bin"),
         400,
         "unsupported_upload",

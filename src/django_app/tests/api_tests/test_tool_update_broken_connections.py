@@ -115,6 +115,47 @@ class TestToolUpdateBreaksConnections:
 
         assert response.status_code == 200, response.json()
 
+    def test_broken_connections_list_only_the_active_org_connections(
+        self, client, beta, tool, connections
+    ):
+        # Another org cannot connect acme's custom tool through the API; rows like these
+        # are what a leak would expose, so they are written straight to the database.
+        beta_surface = Surface.objects.create(org=beta, name="beta-surface")
+        beta_surface.python_tools.create(
+            python_tool=tool, mode="allow", name="beta-connection", settings={"db_uri": "x"}
+        )
+        beta_graph = Graph.objects.create(org=beta, name="beta-flow")
+        beta_task = TaskNode.objects.create(graph=beta_graph, node_name="beta-task")
+        InlineSurface.objects.create(task_node=beta_task).python_tools.create(
+            python_tool=tool, mode="allow", name="beta-inline", settings={"db_uri": "x"}
+        )
+        beta_agent = AgentNode.objects.create(graph=beta_graph, node_name="beta-agent")
+        AgentInlineSurface.objects.create(agent_node=beta_agent).python_tools.create(
+            python_tool=tool, mode="allow", name="beta-agent-inline", settings={"db_uri": "x"}
+        )
+
+        response = _patch(client, tool, [_variable("db_uri"), _variable("token")])
+
+        assert response.status_code == 409, response.content
+        (error,) = response.json()["errors"]
+        assert error["context"]["broken_connections"] == [
+            {
+                "surface": "impact-surface",
+                "flow": None,
+                "node": None,
+                "connection": "unset_token",
+                "missing_settings": ["token"],
+            },
+            {
+                "surface": None,
+                "flow": "impact-flow",
+                "node": "impact-task",
+                "connection": "impact-tool",
+                "missing_settings": ["token"],
+            },
+        ]
+        assert b"beta-" not in response.content
+
     def test_a_setting_required_before_is_not_reported_again(self, client, acme, tool):
         surface = Surface.objects.create(org=acme, name="legacy-surface")
         surface.python_tools.create(python_tool=tool, mode="allow", settings={})
@@ -122,6 +163,44 @@ class TestToolUpdateBreaksConnections:
         response = _patch(client, tool, [_variable("db_uri", default_value=None)])
 
         assert response.status_code == 200, response.json()
+
+
+@pytest.fixture
+def built_in_tool(acme, beta):
+    """A built-in tool connected in two orgs, neither connection setting `token`."""
+    tool = PythonCodeTool.objects.create(
+        org=None,
+        built_in=True,
+        name="impact-built-in",
+        description="test",
+        python_code=PythonCode.objects.create(code="def main(): pass"),
+        variables=[_variable("db_uri")],
+    )
+    Surface.objects.create(org=acme, name="acme-built-in-surface").python_tools.create(
+        python_tool=tool, mode="allow", name="acme-built-in-connection", settings={"db_uri": "a"}
+    )
+    Surface.objects.create(org=beta, name="beta-built-in-surface").python_tools.create(
+        python_tool=tool, mode="allow", name="beta-built-in-connection", settings={"db_uri": "b"}
+    )
+    return tool
+
+
+@pytest.mark.django_db
+class TestBuiltInToolVariablesUpdate:
+    @pytest.mark.parametrize("confirm", [False, True], ids=["unconfirmed", "confirmed"])
+    def test_a_variables_update_on_a_built_in_tool_is_refused_without_listing_connections(
+        self, client, built_in_tool, confirm
+    ):
+        response = _patch(
+            client, built_in_tool, [_variable("db_uri"), _variable("token")], confirm=confirm
+        )
+
+        # The built-in refusal (400), not the broken-connections conflict (409).
+        assert response.status_code == 400, response.content
+        assert b"broken_connections" not in response.content
+        assert b"beta-built-in" not in response.content
+        built_in_tool.refresh_from_db()
+        assert [variable["name"] for variable in built_in_tool.variables] == ["db_uri"]
 
 
 # The shape some tools hold instead of a list of variables: an args JSON schema, from an

@@ -139,7 +139,7 @@ class GraphRagSerializer(serializers.ModelSerializer):
             "error_message",
             "created_at",
             "updated_at",
-            "indexed_at",
+            "processed_at",
         ]
         read_only_fields = fields
 
@@ -209,7 +209,7 @@ class GraphRagDetailSerializer(serializers.ModelSerializer):
             "error_message",
             "created_at",
             "updated_at",
-            "indexed_at",
+            "processed_at",
         ]
         read_only_fields = fields
 
@@ -317,7 +317,7 @@ class GraphRagLightSerializer(serializers.ModelSerializer):
             "rag_status",
             "collection_id",
             "created_at",
-            "indexed_at",
+            "processed_at",
         ]
         read_only_fields = fields
 

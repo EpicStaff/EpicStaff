@@ -1,12 +1,16 @@
 import asyncio
+import hashlib
+import html
 import os
 import re
 import tempfile
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from loguru import logger
-from packaging.utils import canonicalize_name
+from packaging.utils import canonicalize_name, parse_wheel_filename
 
 from manager.application.ports import AbstractUVProvider
 from manager.application.ports.errors import (
@@ -66,6 +70,58 @@ def _read_pins(lock_file: Path) -> dict[str, str]:
         if match is not None:
             pins[canonicalize_name(match["name"])] = match["version"]
     return pins
+
+
+def _write_wheelhouse_index(wheelhouse: Path, index_root: Path) -> None:
+    """Lay the wheels of `wheelhouse` out as a PEP 503 package index under `index_root`.
+
+    A wheel's file name is uploaded by a user and only has to parse, so it is
+    percent-encoded into the link target and escaped in the link text.
+
+    Raises:
+        InvalidWheelFilename: A wheel's name does not parse. Leaving that wheel out would
+            let its name be looked up in the public index instead.
+    """
+    links_by_project: dict[str, list[str]] = defaultdict(list)
+    for wheel in sorted(wheelhouse.glob("*.whl")):
+        name, *_ = parse_wheel_filename(wheel.name)
+        with wheel.open("rb") as wheel_file:
+            digest = hashlib.file_digest(wheel_file, "sha256").hexdigest()
+        href = html.escape(f"{wheel.resolve().as_uri()}#sha256={digest}", quote=True)
+        text = html.escape(wheel.name, quote=True)
+        links_by_project[name].append(f'<a href="{href}">{text}</a>')
+    for name, links in links_by_project.items():
+        project_dir = index_root / name
+        project_dir.mkdir()
+        page = "\n".join(links)
+        (project_dir / "index.html").write_text(
+            f"<!DOCTYPE html><html><body>\n{page}\n</body></html>\n", encoding="utf-8"
+        )
+
+
+@asynccontextmanager
+async def _package_sources(
+    wheelhouse: Path | None, offline: bool = False
+) -> AsyncIterator[tuple[str, ...]]:
+    """Yield the uv options that say where packages come from, for as long as they hold.
+
+    A wheelhouse is offered as an index of its own, not as `--find-links`: uv merges
+    `--find-links` with the public index, so a public package of the same name and a
+    higher version (or a better-fitting platform wheel) would replace the organization's
+    wheel. With `first-index`, a name found in the first index is never looked up in
+    the next, which prevents dependency confusion. The index is temporary and lives
+    until the caller's block ends, so it must cover every uv command that reads the lock.
+    """
+    if offline:
+        local_wheels = () if wheelhouse is None else ("--find-links", str(wheelhouse))
+        yield ("--offline", "--no-index", *local_wheels)
+    elif wheelhouse is None:
+        yield ()
+    else:
+        with tempfile.TemporaryDirectory() as directory:
+            index_root = Path(directory)
+            await asyncio.to_thread(_write_wheelhouse_index, wheelhouse, index_root)
+            yield ("--index", index_root.as_uri(), "--index-strategy", "first-index")
 
 
 def _normalize(stderr: str) -> str:
@@ -179,37 +235,34 @@ class UVProvider(AbstractUVProvider):
         python_binary = cls.get_python_binary(venv_path)
         lock_file = cls.get_lock_file(venv_path)
         # On both commands below, not only the compile: the lock pins a version that
-        # only this directory holds, so the sync reading that lock needs it as well.
-        package_sources = () if wheelhouse is None else ("--find-links", str(wheelhouse))
-        if offline:
-            package_sources = ("--offline", "--no-index", *package_sources)
-
-        await cls.run(
-            "pip",
-            "compile",
-            "--no-config",
-            "--no-progress",
-            "--generate-hashes",
-            "--no-header",
-            "--no-annotate",
-            *package_sources,
-            "--python",
-            str(python_binary),
-            "--output-file",
-            str(lock_file),
-            "-",
-            input="\n".join(libs),
-        )
-        await cls.run(
-            "pip",
-            "sync",
-            "--no-config",
-            "--no-progress",
-            *package_sources,
-            "--python",
-            str(python_binary),
-            str(lock_file),
-        )
+        # only the wheelhouse holds, so the sync reading that lock needs it as well.
+        async with _package_sources(wheelhouse, offline) as package_sources:
+            await cls.run(
+                "pip",
+                "compile",
+                "--no-config",
+                "--no-progress",
+                "--generate-hashes",
+                "--no-header",
+                "--no-annotate",
+                *package_sources,
+                "--python",
+                str(python_binary),
+                "--output-file",
+                str(lock_file),
+                "-",
+                input="\n".join(libs),
+            )
+            await cls.run(
+                "pip",
+                "sync",
+                "--no-config",
+                "--no-progress",
+                *package_sources,
+                "--python",
+                str(python_binary),
+                str(lock_file),
+            )
 
     @classmethod
     async def resolve(
@@ -220,25 +273,25 @@ class UVProvider(AbstractUVProvider):
     ) -> dict[str, str]:
         if not venv_path.exists():
             raise ValueError(f"Venv is not initialized yet. Path: {venv_path}")
-        package_sources = () if wheelhouse is None else ("--find-links", str(wheelhouse))
         # Written beside, never over, the venv's own lock: that one says what is installed.
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "resolution.txt"
-            await cls.run(
-                "pip",
-                "compile",
-                "--no-config",
-                "--no-progress",
-                "--no-header",
-                "--no-annotate",
-                *package_sources,
-                "--python",
-                str(cls.get_python_binary(venv_path)),
-                "--output-file",
-                str(output),
-                "-",
-                input="\n".join(libs),
-            )
+            async with _package_sources(wheelhouse) as package_sources:
+                await cls.run(
+                    "pip",
+                    "compile",
+                    "--no-config",
+                    "--no-progress",
+                    "--no-header",
+                    "--no-annotate",
+                    *package_sources,
+                    "--python",
+                    str(cls.get_python_binary(venv_path)),
+                    "--output-file",
+                    str(output),
+                    "-",
+                    input="\n".join(libs),
+                )
             return _read_pins(output)
 
     @classmethod

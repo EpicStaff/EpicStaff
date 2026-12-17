@@ -228,6 +228,20 @@ def test_download_answers_409_for_a_version_that_has_no_wheel_yet(client, path):
     assert response.json()["errors"][0]["code"] == "wheel_not_built"
 
 
+def test_download_answers_409_for_a_version_whose_file_is_gone(client, path, file_storage):
+    created = client.post(path, files=upload(WHEEL_NAME, wheel_bytes())).json()
+    file_storage.objects.clear()
+
+    response = client.get(f"{path}/{created['id']}/file")
+
+    assert response.status_code == status_codes.HTTP_409_CONFLICT
+    [error] = response.json()["errors"]
+    assert error["code"] == "wheel_file_missing"
+    assert error["detail"] == (
+        "This version's wheel file is missing from storage, so it can't be downloaded."
+    )
+
+
 def test_remove_answers_204_and_the_version_stops_answering(client, path):
     created = client.post(path, files=upload(WHEEL_NAME, wheel_bytes())).json()
 

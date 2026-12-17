@@ -28,6 +28,7 @@ function library(): CustomLibrary {
         error: null,
         created_at: '2026-01-02T03:04:05Z',
         updated_at: '2026-01-02T03:04:05Z',
+        is_favorite: false,
     };
 }
 

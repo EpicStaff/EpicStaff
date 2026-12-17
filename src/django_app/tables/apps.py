@@ -32,6 +32,7 @@ class TablesConfig(AppConfig):
             agent_definition,
             audit_filter_preset,
             configs,
+            custom_library,
             graph,
             label,
             llm_models,
@@ -126,6 +127,7 @@ class TablesConfig(AppConfig):
         entity_registry.register(configs.LLMConfigStrategy())
         entity_registry.register(configs.EmbeddingConfigStrategy())
         entity_registry.register(configs.SystemOneConfigStrategy())
+        entity_registry.register(custom_library.CustomLibraryStrategy())
         entity_registry.register(venv.VenvStrategy())
         entity_registry.register(python_tools.PythonCodeToolStrategy())
         entity_registry.register(mcp_tools.McpToolStrategy())

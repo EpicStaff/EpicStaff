@@ -30,6 +30,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.enums.knowledge_new import RAGStrategy
@@ -140,6 +141,7 @@ from tables.swagger_schemas.sessions_schema import (
 from tables.swagger_schemas.telegram_schemas import (
     TELEGRAM_TRIGGER_AVAILABLE_FIELDS_GET,
 )
+from tables.throttles import RunPythonCodeThrottle
 from tables.utils.telegram_fields import load_telegram_trigger_fields
 from tables.views.mixins import ExportJobActionMixin
 from user_audit.context import mark_request_handled
@@ -535,6 +537,9 @@ class StopSession(APIView):
 
 class RunPythonCodeAPIView(APIView):
     _org_context = OrgContextService()
+    # Extends the defaults rather than replacing them, so a default throttle
+    # (such as the per-plugin request rate) still applies here.
+    throttle_classes = [*api_settings.DEFAULT_THROTTLE_CLASSES, RunPythonCodeThrottle]
 
     @extend_schema(**RUN_PYTHON_CODE_POST)
     @not_a_user_change

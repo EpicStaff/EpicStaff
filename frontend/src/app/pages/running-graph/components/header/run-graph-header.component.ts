@@ -20,7 +20,7 @@ import { DATE_TIME_FORMAT_24H } from '@shared/constants';
 import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
-import { Subject, takeUntil } from 'rxjs';
+import { forkJoin, Subject, Subscription, switchMap, takeUntil, tap } from 'rxjs';
 
 import { FlowSessionsListComponent } from '../../../../features/flows/components/flow-sessions-dialog/flow-sessions-list.component';
 import {
@@ -79,15 +79,15 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
 
     public showMemoriesSidebar = false;
     public sessions: GraphSessionLight[] = [];
+    public currentSession: GraphSessionLight | null = null;
+    public previousSessionId: number | null = null;
+    public nextSessionId: number | null = null;
 
     private readonly destroy$ = new Subject<void>();
+    private currentSessionSubscription: Subscription | null = null;
 
     get canStop(): boolean {
         return this.sessionStatus !== null && !isTerminalSessionStatus(this.sessionStatus);
-    }
-
-    get currentSession(): GraphSessionLight | null {
-        return this.sessions.find((s) => s.id.toString() === this.sessionId) ?? null;
     }
 
     get triggerDisplay(): TriggerDisplay {
@@ -120,6 +120,9 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
         if (graphIdChanged || sessionIdChanged) {
             this.loadSessions();
         }
+        if (changes['sessionId']) {
+            this.loadCurrentSession();
+        }
     }
 
     public ngOnDestroy(): void {
@@ -142,6 +145,32 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
                     this.sessions = (response.results as GraphSessionLight[]).sort(
                         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
                     );
+                },
+            });
+    }
+
+    private loadCurrentSession(): void {
+        this.currentSessionSubscription?.unsubscribe();
+        this.currentSession = null;
+        this.previousSessionId = null;
+        this.nextSessionId = null;
+        if (!this.sessionId) return;
+        this.currentSessionSubscription = this.graphSessionService
+            .getSessionLightById(this.sessionId)
+            .pipe(
+                tap((session) => (this.currentSession = session)),
+                switchMap((session) =>
+                    forkJoin([
+                        this.graphSessionService.getAdjacentSessionId(session, 'older'),
+                        this.graphSessionService.getAdjacentSessionId(session, 'newer'),
+                    ])
+                ),
+                takeUntil(this.destroy$)
+            )
+            .subscribe({
+                next: ([previousSessionId, nextSessionId]) => {
+                    this.previousSessionId = previousSessionId;
+                    this.nextSessionId = nextSessionId;
                 },
             });
     }
