@@ -43,9 +43,9 @@ def surface(db, org):
     return Surface.objects.create(org=org, name="realtime-surface-storage-surface", instructions="")
 
 
-def _python_tool(name: str) -> PythonCodeTool:
+def _python_tool(org, name: str) -> PythonCodeTool:
     code = PythonCode.objects.create(code="def main(**kw): return kw")
-    return PythonCodeTool.objects.create(name=name, description="test", python_code=code)
+    return PythonCodeTool.objects.create(org=org, name=name, description="test", python_code=code)
 
 
 def _resolve(agent_definition, surface, tool):
@@ -79,7 +79,7 @@ def test_a_tool_gets_storage_only_on_the_files_the_surface_allows(agent_definiti
             org=foreign_org if grant.get("foreign") else org, name=grant["path"].rsplit("/", 1)[-1], path=grant["path"]
         )
         SurfaceStorageItem.objects.create(surface=surface, storage_file=storage_file, **flags)
-    tool = _python_tool("realtime-surface-storage-py-tool")
+    tool = _python_tool(org, "realtime-surface-storage-py-tool")
 
     (resolved,) = _resolve(agent_definition, surface, tool).tools
     python_code = resolved.data.python_code

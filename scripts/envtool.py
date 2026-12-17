@@ -213,8 +213,9 @@ SERVER_SIZES = {
     "large": "Large: 8 or more CPUs (Django as in the defaults)",
 }
 # crewdb has ~197 usable connections (max_connections=200 in docker-compose.yaml, less 3 for
-# superusers) and the other services take ~50; django_app holds up to DJANGO_SGI_WORKERS x
-# DJANGO_DB_POOL_MAX_SIZE + 8, so at pool 15 it fits 9 workers (test_envtool.py checks every size).
+# superusers), the other services take ~50 and django_jobs up to 16; django_app holds up to
+# DJANGO_SGI_WORKERS x DJANGO_DB_POOL_MAX_SIZE, so at pool 15 it fits 8 workers (test_envtool.py
+# checks every size).
 # chatdb is a separate Postgres with the default max_connections of 100 (6 workers max).
 # Under a burst each session costs Django ~0.11 CPU-seconds and the sandbox ~0.13, so Django
 # needs about 40% of the cores: 3 servers on 4-7 cores leave the sandbox, Postgres and crew room.
@@ -238,6 +239,7 @@ class MemoryLimit(NamedTuple):
 MEMORY_LIMITS = (
     MemoryLimit("CREW_MEMORY", ("crew",), 2048, 384, None),
     MemoryLimit("CREWDB_MEMORY", ("crewdb",), 2048, 384, None),
+    MemoryLimit("DJANGO_JOBS_MEMORY", ("django_jobs",), 2048, 768, None),
     MemoryLimit("SANDBOX_MEMORY", ("sandbox_new",), 1024, 256, None),
     MemoryLimit("SANDBOX_WORKER_MEMORY", ("sandbox_worker",), 2048, 512, None),
     MemoryLimit("KNOWLEDGE_MEMORY", ("knowledge_new",), 2048, 512, None),
@@ -249,7 +251,7 @@ MEMORY_LIMITS = (
 # Limit variable -> (worker variable, MiB per worker, base MiB, profile). Never scaled down:
 # below this the workers themselves run out of memory.
 WORKER_MEMORY = {
-    "DJANGO_MEMORY": ("DJANGO_SGI_WORKERS", 512, 1024, None),
+    "DJANGO_MEMORY": ("DJANGO_SGI_WORKERS", 512, 512, None),
     "CHAT_MEMORY": ("CHAT_WORKERS", 256, 512, "chat"),
 }
 # Compose service -> (memory MiB, pids, profile). Written in docker-compose.yaml, not in `.env`.

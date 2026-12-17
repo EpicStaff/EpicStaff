@@ -235,6 +235,25 @@ python manage.py reset_password <email> [--generate | --password <pw>]
 
 Unknown email → non-zero exit with `CommandError`.
 
+### Lifting the login cap
+
+A new password does not get the user past the per-account login cap
+(`DJANGO_LOGIN_ACCOUNT_THROTTLE_RATE`, see
+[auth_endpoints.md](auth_endpoints.md)): anyone can fill it with wrong
+passwords for that email, and it lasts until its window ends. To lift it
+early, run inside the `django_app` container:
+
+```
+python manage.py unlock_login <email>
+```
+
+* The email is lowercased and stripped, as at login.
+* Clears only that email's counter. The `<ip>|<email>` and `<ip>` buckets
+  are untouched.
+* Exits 0 whether or not the email has a counter or an account.
+* The cap keeps counting afterwards, so a caller who keeps sending wrong
+  passwords fills it again.
+
 ## Configuration
 
 All env vars land in `src/.env` and are forwarded through
