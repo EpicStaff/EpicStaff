@@ -17,13 +17,19 @@ def validate_image_path_url(image_path_url: str) -> str:
     return image_path_url
 
 
-def main(image_path_url: str, model: str = "gpt-4o-mini", **kwargs) -> str:
+def main(
+    image_path_url: str,
+    model: str = "gpt-4o-mini",
+    question: str = "What's in this image?",
+    **kwargs,
+) -> str:
     """
     Analyze an image using OpenAI Vision API.
 
     Args:
         image_path_url: Public http(s) URL of the image
         model: OpenAI model identifier (default: gpt-4o-mini)
+        question: What to ask about the image
 
     Returns:
         str: Description of the image or error message
@@ -41,7 +47,7 @@ def main(image_path_url: str, model: str = "gpt-4o-mini", **kwargs) -> str:
                 {
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": "What's in this image?"},
+                        {"type": "text", "text": question},
                         {"type": "image_url", "image_url": {"url": image_data}},
                     ],
                 }

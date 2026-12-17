@@ -6,6 +6,11 @@
       "type": "string",
       "description": "Public http:// or https:// URL of the image."
     },
+    "question": {
+      "type": "string",
+      "description": "What to ask about the image.",
+      "default": "What's in this image?"
+    },
     "openai_api_key": {
       "type": "string",
       "description": "OpenAI API key used for Vision API access. Set this in the tool configuration, not by the agent — the agent never sees or sets this value.",

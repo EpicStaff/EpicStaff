@@ -4,7 +4,8 @@ Each credential is declared `"input_type": "user_input"` in args_schema.json, so
 the agent never sees it, and main() reads it from the module globals the
 sandbox seeds from the configuration. A value the agent passes as a stray
 kwarg is ignored, a missing one is reported as an error string, and a provider
-error never echoes the secret back to the agent.
+error never echoes the secret back to the agent. What the qdrant tool returns and
+what the vision tool asks are covered here too, on the same fakes.
 
 The providers' SDKs are replaced by fakes that record the credentials they are
 built with. Several SDKs are not installed in the test environment (built-in tools
@@ -39,6 +40,8 @@ class ProviderCalls:
 
     def __init__(self):
         self.credentials: list[tuple] = []
+        self.chat_messages: list[dict] = []
+        self.qdrant_points = [SimpleNamespace(payload={"text": "found"}, score=0.9)]
         self.fail = False
 
     def record(self, *credentials):
@@ -64,8 +67,13 @@ def _fake_openai(monkeypatch, calls: ProviderCalls):
         calls.record("openai", api_key)
         content = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="described"))])
         embedding = SimpleNamespace(data=[SimpleNamespace(embedding=[0.1, 0.2])])
+
+        def create_chat_completion(messages, **kwargs):
+            calls.chat_messages.extend(messages)
+            return calls.operation(content)
+
         return SimpleNamespace(
-            chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs: calls.operation(content))),
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create_chat_completion)),
             embeddings=SimpleNamespace(create=lambda **kwargs: calls.operation(embedding)),
         )
 
@@ -92,8 +100,8 @@ def _fake_qdrant(monkeypatch, calls: ProviderCalls):
             calls.record("qdrant", url, api_key)
 
         def query_points(self, **kwargs):
-            point = SimpleNamespace(payload={"text": "found"}, score=0.9)
-            return calls.operation([("points", [point])])
+            # The real client answers with a QueryResponse, whose hits are in `.points`.
+            return calls.operation(SimpleNamespace(points=calls.qdrant_points))
 
     _module(monkeypatch, "qdrant_client", QdrantClient=QdrantClient)
     _module(monkeypatch, "qdrant_client.http")
@@ -224,3 +232,61 @@ def test_provider_errors_do_not_echo_the_credentials(case, monkeypatch):
 
     assert result is not None
     assert SECRET not in str(result)
+
+
+CASE_BY_TOOL = {case.tool_dir: case for case in CASES}
+
+
+@pytest.mark.parametrize(
+    ("points", "expected"),
+    [
+        (
+            [
+                SimpleNamespace(payload={"text": "first", "metadata": {"page": 1}}, score=0.9),
+                SimpleNamespace(payload={"text": "second", "metadata": {"page": 2}}, score=0.7),
+                SimpleNamespace(payload=None, score=0.5),
+            ],
+            [
+                {"metadata": {"page": 1}, "context": "first", "score": 0.9},
+                {"metadata": {"page": 2}, "context": "second", "score": 0.7},
+                {"metadata": {}, "context": "", "score": 0.5},
+            ],
+        ),
+        ([], []),
+    ],
+    ids=["several-hits", "no-hits"],
+)
+def test_qdrant_search_returns_every_hit_in_order(points, expected, monkeypatch):
+    case = CASE_BY_TOOL["crewai_qdrant_search_tool"]
+    tool, calls = _load(case, monkeypatch, case.config)
+    calls.qdrant_points = points
+
+    result = tool.main(query="vectors", collection_name="docs")
+
+    assert json.loads(result) == expected
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected_text"),
+    [
+        ({"question": "How many cats are there?"}, "How many cats are there?"),
+        ({}, "What's in this image?"),
+    ],
+    ids=["own-question", "default-question"],
+)
+def test_vision_tool_asks_the_agents_question_about_the_image(arguments, expected_text, monkeypatch):
+    case = CASE_BY_TOOL["crewai_vision_tool"]
+    tool, calls = _load(case, monkeypatch, case.config)
+
+    tool.main(image_path_url="https://example.com/a.png", **arguments)
+
+    [message] = calls.chat_messages
+    assert [part["text"] for part in message["content"] if part["type"] == "text"] == [expected_text]
+
+
+def test_vision_question_is_an_optional_argument_the_agent_can_set():
+    schema = json.loads((TOOLS_ROOT / "crewai_vision_tool" / "args_schema.json").read_text())
+
+    [question] = [variable for variable in args_schema_to_variables(schema) if variable["name"] == "question"]
+
+    assert (question["input_type"], question["required"]) == ("agent_input", False)
