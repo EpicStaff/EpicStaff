@@ -157,7 +157,12 @@ export class StorageTreeComponent {
         return Array.isArray(nodes) ? nodes : [];
     }
 
+    /**
+     * Selects the row. A plain click on a folder opens it too; a click on the open folder that is the only one
+     * selected closes it. With Ctrl, Cmd or Shift it only selects.
+     */
     onItemClick(event: MouseEvent, item: StorageItem): void {
+        const wasOnlySelected = this.selectedPaths().size === 1 && this.isItemSelected(item);
         this.updateSelection(event, item);
         this.selectedItem.set(item);
         const hasModifier = event.ctrlKey || event.metaKey || event.shiftKey;
@@ -167,6 +172,10 @@ export class StorageTreeComponent {
         if (item.type === 'file') {
             this.fileSelected.emit(item);
         } else {
+            // Before the selection: the page clears its preview when a folder is toggled.
+            if (!item.is_empty && (wasOnlySelected || !item.isExpanded)) {
+                this.toggleFolder(item);
+            }
             this.folderSelected.emit(item);
         }
     }
@@ -174,6 +183,10 @@ export class StorageTreeComponent {
     onFolderChevronClick(event: MouseEvent, item: StorageItem): void {
         event.preventDefault();
         event.stopPropagation();
+        this.toggleFolder(item);
+    }
+
+    private toggleFolder(item: StorageItem): void {
         item.isExpanded = !item.isExpanded;
         this.folderToggled.emit(item);
     }
