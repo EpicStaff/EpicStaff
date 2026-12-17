@@ -448,15 +448,21 @@ class PythonCodeToolViewSet(
     def perform_update(self, serializer):
         """Save the tool, unless new variables break connections the caller didn't confirm.
 
+        Only the active org's connections are checked and listed: a connection in
+        another org is never named to the caller. A built-in tool never gets here with
+        new variables, because `PythonCodeToolSerializer.validate` refuses that first.
+
         Raises:
             ToolUpdateBreaksConnectionsError: The new variables make a setting required
-                that some allowed connections don't set, and the request lacks
-                `?confirm_broken_connections=true`.
+                that some allowed connections in the active org don't set, and the
+                request lacks `?confirm_broken_connections=true`.
         """
         confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
         if "variables" in serializer.validated_data and confirmed != "true":
             broken = ToolConnectionImpactService.find_broken_connections(
-                serializer.instance, serializer.validated_data["variables"]
+                serializer.instance,
+                serializer.validated_data["variables"],
+                org_id=self.get_active_org_id(),
             )
             if broken:
                 raise ToolUpdateBreaksConnectionsError(broken)
