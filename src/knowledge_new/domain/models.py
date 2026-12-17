@@ -129,6 +129,17 @@ class Rag(Entity):
         self.status = IndexStatusEnum.CANCELLED
         self._clear_failure()
 
+    def mark_as_interrupted(self):
+        """End a run that a service restart cut short.
+
+        The run's claimed documents are released in every case. Only a PROCESSING RAG
+        becomes failed: a django_app edit can mark the RAG outdated during a run, and
+        that status must survive.
+        """
+        self.indexing_document_ids.clear()
+        if self.status == IndexStatusEnum.PROCESSING:
+            self.mark_as_failed(IndexingFailure(code=KnowledgeErrorCode.INDEXING_INTERRUPTED))
+
     def _clear_failure(self):
         self.failure = None
         self.error_message = None

@@ -4,7 +4,8 @@ from importlib import import_module
 from importlib.metadata import distributions
 from typing import Literal
 
-from bootstrap.di import close_spend_redis
+from application.interrupted_indexing import InterruptedIndexingRecovery
+from bootstrap.di import close_spend_redis, uow
 from infrastructure.naive.chunkers.strategies.token_chunker import load_token_encoding
 from infrastructure.processing_run import (
     create_process_pool,
@@ -81,6 +82,18 @@ def log_lancedb_build():
         logger.info("LanceDB build: {}", ", ".join(builds) or "none")
     except Exception as error:
         logger.warning("LanceDB build lookup failed: {}", error)
+
+
+@on_startup
+async def recover_interrupted_indexing():
+    """End the index runs a restart cut short, so their RAGs can be indexed or deleted.
+
+    Runs before requests are accepted, so it cannot touch a new run. Errors abort
+    startup: the container restarts until the database answers, as otherwise the RAGs
+    would stay stuck. Assumes one knowledge_new process (compose pins one container with
+    one worker): a second one starting would fail the first one's runs.
+    """
+    await InterruptedIndexingRecovery(uow()).execute()
 
 
 # The warm-up hooks below only move first-request latency to startup. The catch is
