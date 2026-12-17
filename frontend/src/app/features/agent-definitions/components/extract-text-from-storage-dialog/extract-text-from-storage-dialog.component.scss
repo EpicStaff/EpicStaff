@@ -25,22 +25,7 @@
     }
 
     &__close {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 32px;
-        height: 32px;
-        padding: 0;
-        border: none;
-        border-radius: 50%;
-        background: transparent;
-        color: var(--color-text-secondary);
-        cursor: pointer;
-        transition: background-color 0.15s ease;
-
-        &:is(:hover, :focus-visible) {
-            background-color: var(--color-ghost-btn-hover);
-        }
+        --icon-button-icon-color: var(--color-text-secondary);
     }
 
     &__toolbar {

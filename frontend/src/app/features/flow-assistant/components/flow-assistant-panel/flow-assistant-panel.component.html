@@ -251,13 +251,14 @@
                 @if (displayChips().length > 0) {
                     <div class="prompt-chips">
                         @for (chip of displayChips(); track $index) {
-                            <button
-                                type="button"
-                                class="prompt-chip"
+                            <app-button
+                                type="outline-secondary"
+                                mod="small"
+                                [tooltip]="chip.text"
                                 (click)="assistantService.executeAction(chip)"
                             >
-                                {{ chip.text }}
-                            </button>
+                                <span class="prompt-chip-text">{{ chip.text }}</span>
+                            </app-button>
                         }
                     </div>
                 }

@@ -337,7 +337,7 @@ $node-title-lift: calc((#{$node-number-gap} + var(--text-body-small-size) * var(
     top: -35px;
     background: var(--graphite-990-alpha-85);
     border: 1px solid var(--white-alpha-20);
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     width: 30px;
     height: 30px;
     display: flex;

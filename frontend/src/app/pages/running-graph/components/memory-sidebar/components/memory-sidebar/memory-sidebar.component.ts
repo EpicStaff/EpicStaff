@@ -221,7 +221,7 @@ import { MemoryItemComponent } from './memory-item/memory-item.component';
                 .filter-chip {
                     background-color: var(--gray-800);
                     border: none;
-                    border-radius: 16px;
+                    border-radius: var(--radius-sm);
                     padding: 6px 12px;
                     font-size: 0.8125rem;
                     color: var(--gray-300);

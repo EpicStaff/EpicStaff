@@ -34,7 +34,7 @@
             cursor: pointer;
             padding: 4px;
             background: none;
-            border-radius: 50%;
+            border-radius: var(--radius-sm);
             border: 1px solid var(--accent-color);
             color: var(--accent-color);
             transition: opacity 0.3s ease;

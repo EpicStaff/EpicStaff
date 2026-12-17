@@ -189,7 +189,7 @@
         border: none;
         background: transparent;
         font-family: inherit;
-        border-radius: 50%;
+        border-radius: var(--radius-sm);
         font-size: 0.8125rem;
         font-weight: 400;
         cursor: pointer;

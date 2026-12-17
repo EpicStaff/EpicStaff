@@ -82,7 +82,7 @@
             margin-right: 0.25rem;
             height: 40px;
             width: 40px;
-            border-radius: 50%;
+            border-radius: var(--radius-lg);
             transition: all 0.2s ease;
 
             &:is(:hover, :focus-visible) {

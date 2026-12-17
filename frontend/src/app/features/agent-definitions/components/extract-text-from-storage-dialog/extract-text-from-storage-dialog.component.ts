@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnIni
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, IconButtonComponent } from '@shared/components';
 
 import { StorageItem } from '../../../files/models/storage.models';
 import { StorageApiService } from '../../../files/services/storage-api.service';
@@ -36,7 +36,7 @@ interface TreeNode {
  */
 @Component({
     selector: 'app-extract-text-from-storage-dialog',
-    imports: [FormsModule, MatTooltip, AppSvgIconComponent],
+    imports: [FormsModule, MatTooltip, AppSvgIconComponent, IconButtonComponent],
     templateUrl: './extract-text-from-storage-dialog.component.html',
     styleUrls: ['./extract-text-from-storage-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

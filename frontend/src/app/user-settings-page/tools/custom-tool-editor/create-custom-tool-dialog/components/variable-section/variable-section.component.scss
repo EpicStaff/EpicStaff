@@ -43,7 +43,7 @@
     height: 28px;
     padding: 0;
     border: 1px solid var(--accent-color);
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--accent-color);
     cursor: pointer;

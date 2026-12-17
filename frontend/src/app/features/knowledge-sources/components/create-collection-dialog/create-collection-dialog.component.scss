@@ -51,7 +51,7 @@
             height: 40px;
             margin-left: 0.5rem;
             padding: 0;
-            border-radius: 50%;
+            border-radius: var(--radius-lg);
             border: 1px solid var(--accent-color);
             background: transparent;
             color: var(--accent-color);
