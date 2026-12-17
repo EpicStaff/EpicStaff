@@ -1,4 +1,5 @@
 from botocore.config import Config
+from loguru import logger
 
 from django_app.settings import env
 
@@ -15,9 +16,21 @@ STORAGE_BUCKET_NAME = env.str("STORAGE_BUCKET")
 KNOWLEDGE_STORAGE_BUCKET = env.str("KNOWLEDGE_STORAGE_BUCKET")
 AVATAR_URL_SIGNING_SECRET = env.secret("AVATAR_URL_SIGNING_SECRET")
 
-# TTL for temporary session storage credentials (hours). 0 means no expiration.
-# Do not set to 0 in production — credentials will never expire if revocation fails.
-STORAGE_TEMP_CREDENTIALS_TTL_HOURS = env.int("STORAGE_TEMP_CREDENTIALS_TTL_HOURS", default=24)
+# Lifetime of a per-run storage account (hours). The backend expires the account itself,
+# which is what ends a key whose revoke failed, so every account minted from now on gets
+# an expiration. Accounts minted earlier while the value was <= 0 have none.
+_FALLBACK_TEMP_CREDENTIALS_TTL_HOURS = 24
+STORAGE_TEMP_CREDENTIALS_TTL_HOURS = env.int(
+    "STORAGE_TEMP_CREDENTIALS_TTL_HOURS", default=_FALLBACK_TEMP_CREDENTIALS_TTL_HOURS
+)
+if STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0:
+    logger.warning(
+        "STORAGE_TEMP_CREDENTIALS_TTL_HOURS={} is not supported: a storage key whose revoke "
+        "failed would never expire. Using {} hours instead.",
+        STORAGE_TEMP_CREDENTIALS_TTL_HOURS,
+        _FALLBACK_TEMP_CREDENTIALS_TTL_HOURS,
+    )
+    STORAGE_TEMP_CREDENTIALS_TTL_HOURS = _FALLBACK_TEMP_CREDENTIALS_TTL_HOURS
 
 # The storage backend (RustFS) rejects a service-account policy larger than 4096 bytes of
 # compact JSON, so django refuses to mint one that big instead of letting the backend fail.
