@@ -15,6 +15,7 @@ is locked without anyone listing it, and a field sent as it is stored is no chan
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 
 from django.db.models import Model
 from rbac.authorship.last_edit import (
@@ -242,12 +243,12 @@ class NodeFileAccessLock:
         """Raise the lock's refusal of changing these locked nodes.
 
         Judged on all the access the nodes have; told only of what the person may be told
-        they have (`_told_rows`).
+        they have (`_told_rows`, read only for the refusal).
         """
         nodes = list(nodes)
         self._ceiling.assert_may_change_node(
             [row for node in nodes for row in self._rows_by_node[_key(node)]],
-            told_rows=self._told_rows(nodes),
+            told_rows=partial(self._told_rows, nodes),
         )
 
     def _told_rows(self, nodes: list[Model]) -> list[FileAccessRow]:

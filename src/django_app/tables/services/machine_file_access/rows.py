@@ -1,6 +1,6 @@
 """File access rows as the ceiling reads them: stored, about to be saved, or of surfaces."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 
 from agents.models.surface_models import (
     AgentInlineSurfacePythonTool,
@@ -153,6 +153,42 @@ def surfaces_shown_to(resolver: EntityPermissionResolver) -> QuerySet | None:
     if not resolver.passes_resource_type_gate(ResourceType.SURFACES, Permission.READ):
         return None
     return Surface.objects.filter(shown_surfaces_filter(resolver))
+
+
+def shown_row_sets[Key: Hashable](
+    shown_surfaces: QuerySet | None,
+    surfaces_by_key: Mapping[Key, tuple[Iterable[int], Sequence[FileAccessRow]]],
+    rows_of_surface: Callable[[int], Sequence[FileAccessRow]],
+) -> dict[Key, list[Sequence[FileAccessRow]]]:
+    """The rows of each surface of task or agent nodes that a person is shown, by node.
+
+    A node's own surface is shown whenever any surface content is; a listed one when it
+    is among `shown_surfaces` (`surfaces_shown_to`). One query for all the nodes; none
+    when they list no surface. No entry at all when no surface content is shown.
+
+    Args:
+        surfaces_by_key: Each node's listed surface ids and own surface rows.
+        rows_of_surface: The rows of a listed surface, by id.
+    """
+    if shown_surfaces is None:
+        return {}
+    listed_surface_ids = set().union(*(set(ids) for ids, _ in surfaces_by_key.values()))
+    shown_surface_ids = (
+        set(shown_surfaces.filter(pk__in=listed_surface_ids).values_list("pk", flat=True))
+        if listed_surface_ids
+        else set()
+    )
+    return {
+        key: [
+            *(
+                rows_of_surface(surface_id)
+                for surface_id in surface_ids
+                if surface_id in shown_surface_ids
+            ),
+            own_rows,
+        ]
+        for key, (surface_ids, own_rows) in surfaces_by_key.items()
+    }
 
 
 def _assert_fits(rows: list[FileAccessRow]) -> None:

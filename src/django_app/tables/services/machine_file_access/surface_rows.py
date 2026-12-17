@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from agents.models.agent_models import AgentDefaultSurface
 from agents.models.surface_models import StorageAccess, SurfaceStorageItem
 from django.db.models import Model
-from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling, reached_in
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.default_surfaces import (
     _assert_new_owner_may_get,
@@ -28,6 +28,7 @@ from tables.services.machine_file_access.rows import (
     _storage_tools_by_surface,
     _storage_tools_of_data,
     _surface_rows,
+    shown_row_sets,
 )
 from tables.services.machine_file_access.stored_rows import _StoredNodeRows
 from tables.services.machine_file_access.tool_lock import _rows_of_machines_using_surface
@@ -124,7 +125,8 @@ def _assert_node_surfaces_may_change(
     A change that gives the same needs nothing. Otherwise the node's own rows must fit
     one credential, and the saver must hold every action the node gets in its flow after
     the change (`effective_rows`), judged as one whole. The rows of the surfaces and of
-    the flow are read only for a change.
+    the flow are read only for a change. A refusal tells only what the surfaces the saver
+    is shown give the node (`shown_row_sets`); the rest only as existing.
 
     Args:
         rows_by_surface: Reads the rows of each of these surfaces, by surface id.
@@ -138,15 +140,26 @@ def _assert_node_surfaces_may_change(
         return
     _assert_fits(list(after.own_rows))
     surface_rows = rows_by_surface(after.surface_ids)
-    ceiling.assert_may_give_through_surfaces(
-        effective_rows(
-            [
-                *(surface_rows.get(surface_id, ()) for surface_id in after.surface_ids),
-                list(after.own_rows),
-            ],
-            flow_rows(),
-        )
+    flow = flow_rows()
+    rows = effective_rows(
+        [
+            *(surface_rows.get(surface_id, ()) for surface_id in after.surface_ids),
+            list(after.own_rows),
+        ],
+        flow,
     )
+
+    def told_rows() -> list[FileAccessRow]:
+        # What the surfaces the saver is shown give the node: a version restore may bring
+        # back a surface they are not shown, and its content is never told.
+        shown = shown_row_sets(
+            ceiling.shown_surfaces(),
+            {None: (after.surface_ids, list(after.own_rows))},
+            lambda surface_id: surface_rows.get(surface_id, ()),
+        )
+        return reached_in(effective_rows(shown.get(None, []), flow), rows)
+
+    ceiling.assert_may_give_through_surfaces(rows, told_rows=told_rows)
 
 
 def _assert_surface_rows_may_be_set(

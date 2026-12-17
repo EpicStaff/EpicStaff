@@ -12,6 +12,7 @@ the actions its creator holds.
 import uuid
 
 import pytest
+from agents.models import AgentDefinition, Surface, SurfaceStorageItem
 from agents.models.surface_models import InlineSurface, InlineSurfaceStorageItem, StorageAccess
 from django.utils import timezone
 from rest_framework import status
@@ -34,7 +35,12 @@ from tables.models.graph_models import (
     TaskNode,
 )
 from tables.services.storage_service.db_sync import StorageFileSync
-from tests.api_tests.test_machine_file_access_ceiling import finance  # noqa: F401  -- fixture
+from tests.api_tests.test_machine_file_access_ceiling import (  # noqa: F401  -- fixtures
+    finance,
+    viewer,
+    viewer_client,
+    viewer_role,
+)
 from tests.api_tests.graph_version_api_fixtures import save_version
 from tests.api_tests.test_flow_file_picks import CODE, PICKS, _python_node
 from tests.api_tests.test_node_file_access_lock import (
@@ -51,7 +57,7 @@ from tests.api_tests.test_flow_files_save import (  # noqa: F401  -- fixtures
     reports,
 )
 from tests.entity_permission_fixtures import give_rule, store
-from tests.error_envelope import error_codes
+from tests.error_envelope import error_codes, error_context
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 LIST, READ, CREATE, UPDATE = (
@@ -427,6 +433,54 @@ def test_a_restore_leaves_a_hidden_row_of_a_nodes_own_surface_as_it_is_now(
     ).exists() is hidden_row_added_since_the_version
     assert "salaries" not in response.content.decode()
     assert response.json()["warnings"] == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "surface_shown",
+    [
+        pytest.param(True, id="surface-the-restorer-is-shown"),
+        pytest.param(False, id="surface-owned-by-an-agent-hidden-from-the-restorer"),
+    ],
+)
+def test_a_restore_refused_by_a_surface_hidden_from_the_restorer_names_no_file(
+    viewer_client, acme, flow, finance, surface_shown
+):
+    # "Files viewer" (Surfaces Read, Files View, no Agents permission) restores a version
+    # holding an agent node deleted since. Its surface alone gives Delete on
+    # "finance/salaries.csv", which the restorer may view but not delete, so the restore is
+    # refused. When the surface is owned by an agent hidden from the restorer, the refusal
+    # must not tell them what that surface gives.
+    owner_agent = None if surface_shown else AgentDefinition.objects.create(org=acme, name="Clerk")
+    surface = Surface.objects.create(org=acme, name="Clerk files", owner_agent=owner_agent)
+    SurfaceStorageItem.objects.create(
+        surface=surface,
+        storage_file=finance.salaries,
+        can_view=StorageAccess.ALLOW,
+        can_delete=StorageAccess.ALLOW,
+    )
+    _row(flow, finance.folder, READ | Permission.DELETE)
+    node = AgentNode.objects.create(graph=flow, node_name="analyst")
+    node.surface_list.set([surface])
+    version_id = save_version(client=viewer_client, graph=flow)
+    node.delete()
+
+    response = _restore(viewer_client, version_id, flow)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert error_codes(response.json()) == ["entity_permission_denied"]
+    assert not AgentNode.objects.filter(graph=flow).exists()
+    context = error_context(response.json())
+    named_files = [entity["id"] for entity in context["denied_entities"]]
+    detail = response.json()["errors"][0]["detail"]
+    if surface_shown:
+        assert named_files == [finance.salaries.pk]
+        assert 'Delete on the file "finance/salaries.csv"' in detail
+    else:
+        assert "Delete" not in detail
+        assert finance.salaries.pk not in named_files
+        assert context["has_hidden_denied_entities"] is True
+        assert "salaries.csv" not in response.content.decode()
 
 
 @pytest.mark.django_db

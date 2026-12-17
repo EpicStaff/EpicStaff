@@ -93,6 +93,9 @@ class _Shortfall:
 
 # Builds the refusal of rows a saver may not hand out, from the ceiling's refusal and, by
 # path, what the rows allow and what the saver lacks on each path they can view.
+# Reads the rows a refusal may tell of (`MachineFileAccessCeiling.assert_may_change_node`).
+_ToldRows = Callable[[], Iterable[FileAccessRow]]
+
 _RefusalBuilder = Callable[
     [MachineFileAccessDeniedError, Mapping[str, tuple[_Granted, _Shortfall]]],
     MachineFileAccessDeniedError,
@@ -232,13 +235,20 @@ class MachineFileAccessCeiling:
         """
         self._assert_holds_every_allowed(rows, _refused_picks)
 
-    def assert_may_give_through_surfaces(self, rows: list[FileAccessRow]) -> None:
+    def assert_may_give_through_surfaces(
+        self, rows: list[FileAccessRow], *, told_rows: _ToldRows | None = None
+    ) -> None:
         """Require the saver to hold every action an agent or task node gets in its flow.
 
         The rows are the node's whole access after the save (`effective_rows`), judged as
         one whole: an action the node already had needs the saver as much as a new one.
         Each allowed action needs what giving it to any machine needs (the class
         docstring); a denied one needs nothing.
+
+        Args:
+            told_rows: Reads what the saver may be told the node gets, when that is less
+                than `rows` (surfaces they are not shown), as `assert_may_change_node`
+                takes it.
 
         Raises:
             NodeSurfacesDeniedError: The saver lacks what an allowed action needs. The
@@ -252,10 +262,11 @@ class MachineFileAccessCeiling:
                 NodeSurfacesDeniedError,
                 RefusedFileActionOpening.GIVEN_THROUGH_SURFACES,
             ),
+            told_rows=told_rows,
         )
 
     def assert_may_change_node(
-        self, rows: list[FileAccessRow], *, told_rows: list[FileAccessRow] | None = None
+        self, rows: list[FileAccessRow], *, told_rows: _ToldRows | None = None
     ) -> None:
         """Require the saver to hold every action a node has: else the node is locked for them.
 
@@ -264,11 +275,11 @@ class MachineFileAccessCeiling:
         docstring).
 
         Args:
-            told_rows: What the saver may be told the node has, when that is less than
-                `rows` (an agent or task node's surfaces they are not shown), each a part
-                of what `rows` give (`reached_in`); None: all of `rows`. Only refused
-                actions these rows give are told; the others only as existing
-                (`has_hidden_denied_entities`).
+            told_rows: Reads what the saver may be told the node has, when that is less
+                than `rows` (an agent or task node's surfaces they are not shown), each a
+                part of what `rows` give (`reached_in`); read only once the saver is
+                refused. None: all of `rows`. Only refused actions these rows give are
+                told; the others only as existing (`has_hidden_denied_entities`).
 
         Raises:
             NodeLockedError: The saver lacks what an allowed action needs. The body is
@@ -293,7 +304,7 @@ class MachineFileAccessCeiling:
         rows: Iterable[FileAccessRow],
         refused: _RefusalBuilder,
         *,
-        told_rows: Iterable[FileAccessRow] | None = None,
+        told_rows: _ToldRows | None = None,
     ) -> None:
         """Raise what `refused` builds when the saver lacks what an action the rows allow needs.
 
@@ -301,8 +312,8 @@ class MachineFileAccessCeiling:
         what the saver lacks, for each path the saver can view.
 
         Args:
-            told_rows: The rows the refusal may tell of, each a part of what `rows` give
-                (`reached_in`); None: all of `rows`. An action they allow is told when
+            told_rows: Reads the rows the refusal may tell of, each a part of what `rows`
+                give (`reached_in`), once the saver is refused; None: all of `rows`. An action they allow is told when
                 the saver lacks what it needs. A refused action of `rows` that no told
                 refused action reaches (on its path or on a folder around it) is told
                 only as existing.
@@ -314,7 +325,7 @@ class MachineFileAccessCeiling:
         untold = False
         if told_rows is not None:
             refused_by_flag = _paths_by_flag_of(granted, shortfalls)
-            granted = _granted_by_path(told_rows)
+            granted = _granted_by_path(told_rows())
             shortfalls = self._shortfalls(granted)
             told_by_flag = _paths_by_flag_of(granted, shortfalls)
             untold = any(
