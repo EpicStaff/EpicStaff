@@ -53,7 +53,6 @@ class DocumentStatusEnum(StrEnum):
     CHUNKED = "chunked"  # deprecated
     INDEXING = "indexing"  # deprecated
     COMPLETED = "completed"
-    WARNING = "warning"  # deprecated
     FAILED = "failed"
     OUTDATED = "outdated"
 

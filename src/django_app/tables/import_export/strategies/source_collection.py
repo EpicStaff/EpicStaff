@@ -734,8 +734,7 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
             llm_id=id_mapper.get_or_none(EntityType.LLM_CONFIG, entry["llm"]),
             index_config=index_config,
             slot=GraphRag.Slot.A,
-            # The index comes over in the file, so the RAG has a graph to show before any run.
-            indexed_at=timezone.now() if has_index else None,
+            processed_at=timezone.now() if has_index else None,
         )
 
         links = []

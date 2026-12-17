@@ -36,7 +36,10 @@ export class KnowledgeSourcesPollingService {
     // shared tick keeps refreshing its full details/document configs regardless of
     // the opener's own "selected collection" state.
     private activeCollectionId: number | null = null;
-    private trackedProcessing = new Map<number, { processedAt: string | null; failedAt: string | null }>();
+    private trackedProcessing = new Map<
+        number,
+        { processedAt: string | null; status: NaiveRagDocumentConfig['status'] }
+    >();
     private trackedGraphProcessing = new Set<number>();
 
     // timer + repeat: the next 5s countdown starts only after the previous refresh fully finished.
@@ -166,7 +169,7 @@ export class KnowledgeSourcesPollingService {
                 if (!tracked) {
                     this.trackedProcessing.set(id, {
                         processedAt: config.processed_at,
-                        failedAt: config.failed_at,
+                        status: config.status,
                     });
                 }
                 continue;
@@ -175,7 +178,7 @@ export class KnowledgeSourcesPollingService {
             if (!tracked) continue;
             this.trackedProcessing.delete(id);
 
-            const cancelled = tracked.processedAt === config.processed_at && tracked.failedAt === config.failed_at;
+            const cancelled = tracked.processedAt === config.processed_at && tracked.status === config.status;
             if (cancelled) continue;
 
             if (config.status === 'failed') {
