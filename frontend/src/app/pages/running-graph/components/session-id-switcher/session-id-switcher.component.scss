@@ -125,7 +125,8 @@
 
     &__input {
         width: 100%;
-        padding: 6px 8px;
+        height: var(--control-height-sm);
+        padding: 0 8px;
         border: 1px solid var(--graphite-650);
         border-radius: 4px;
         background: transparent;

@@ -25,7 +25,9 @@
         border: none;
         color: var(--color-text-secondary);
         cursor: pointer;
-        padding: 4px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        padding: 0;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -71,7 +73,7 @@
             padding: 0.625rem 0.75rem;
             background-color: var(--color-input-background);
             border: 1px solid var(--color-input-border);
-            border-radius: 6px;
+            border-radius: var(--radius-lg);
             color: var(--color-text-primary);
             font-size: 0.875rem;
             transition: border-color 0.2s;
@@ -91,6 +93,11 @@
             &--error {
                 border-color: var(--color-error);
             }
+        }
+
+        input.form-control {
+            height: var(--control-height-md);
+            padding-block: 0;
         }
 
         .error-message {

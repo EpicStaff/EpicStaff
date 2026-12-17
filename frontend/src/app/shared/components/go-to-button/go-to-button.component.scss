@@ -51,7 +51,8 @@
 
 // full
 .go-to-button.full {
-    height: 36px;
+    height: var(--control-height-md);
+    border-radius: var(--radius-lg);
     padding: 0 8px;
     gap: 10px;
 }

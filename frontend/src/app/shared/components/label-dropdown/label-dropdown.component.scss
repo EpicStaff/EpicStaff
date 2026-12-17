@@ -8,10 +8,11 @@
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    padding: 0.525rem 0.625rem;
+    height: var(--control-height-md);
+    padding: 0 0.625rem;
     background-color: var(--color-input-background);
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     font-size: 0.875rem;
     cursor: pointer;
@@ -81,12 +82,12 @@
     gap: 0.25rem;
     background: var(--accent-color);
     border: none;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     color: var(--color-text-primary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 0.5rem;
     white-space: nowrap;
     flex-shrink: 0;
@@ -106,10 +107,10 @@
         padding: 0.25rem 1rem;
         font-size: 0.85rem;
         width: 100%;
-        height: 40px;
+        height: var(--control-height-md);
         background: var(--color-input-background);
         border: 1px solid var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         color: var(--color-text-primary);
         outline: none;
 
@@ -190,10 +191,10 @@
     color: var(--color-text-primary);
     font-size: 0.875rem;
     position: relative;
-    height: 40px;
+    height: var(--control-height-md);
     background: var(--color-input-background);
     border: 1px solid var(--fog-alpha-16);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     flex-shrink: 0;
     transition: border-color 0.15s;
     min-width: max-content;
@@ -268,10 +269,10 @@
     align-items: center;
     justify-content: center;
     padding: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     flex-shrink: 0;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     opacity: 0;
     transition:
         opacity 0.1s ease,
@@ -302,9 +303,11 @@
     .label-input {
         flex: 1;
         min-width: 100px;
+        height: var(--control-height-sm);
+        box-sizing: border-box;
         background: var(--color-input-background);
         border: 1px solid var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         color: var(--color-text-primary);
         padding: 0.25rem 0.5rem;
         font-size: 0.85rem;
@@ -333,10 +336,10 @@
         align-items: center;
         justify-content: center;
         padding: 0.2rem;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         flex-shrink: 0;
-        width: 26px;
-        height: 26px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
 
         &:is(:hover, :focus-visible) {
             background: var(--accent-color-hover, var(--accent-color));
@@ -352,10 +355,10 @@
         align-items: center;
         justify-content: center;
         padding: 0.2rem;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         flex-shrink: 0;
-        width: 26px;
-        height: 26px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
 
         &:is(:hover, :focus-visible) {
             background: var(--color-ghost-btn-hover);
@@ -367,19 +370,22 @@
     padding-inline: 1.25rem;
 
     .label-input {
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0.25rem 1rem;
+        border-radius: var(--radius-lg);
     }
 
     .confirm-btn,
     .cancel-btn-icon {
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
+        border-radius: var(--radius-lg);
     }
 
     app-label-color-picker ::ng-deep .color-trigger-btn {
-        height: 40px;
+        height: var(--control-height-md);
         border-color: var(--accent-color);
+        border-radius: var(--radius-lg);
     }
 
     + .label-error {

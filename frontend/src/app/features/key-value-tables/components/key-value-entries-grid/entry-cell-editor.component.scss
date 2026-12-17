@@ -27,15 +27,16 @@
     max-width: 80vw;
 }
 
-// The app's standard text input (app-custom-input): same surface, border, radius and accent focus border. The
-// horizontal padding keeps the text where it sat in the cell (its padding, less the cell's and the input's border).
+// The app's standard text input (app-custom-input) in its compact table-row form: same surface, border and accent
+// focus border, with the small radius. The horizontal padding keeps the text where it sat in the cell (its padding,
+// less the cell's and the input's border).
 .entry-editor__input {
     width: 100%;
     height: 100%;
     box-sizing: border-box;
     padding: 0 calc(var(--ag-cell-horizontal-padding, 16px) - 2px);
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     outline: none;
     background-color: var(--color-input-background);
     color: var(--color-text-primary);
@@ -58,7 +59,7 @@
 
 // The key input inside its error popup.
 .entry-editor--popup > .entry-editor__input {
-    height: 32px;
+    height: var(--control-height-sm);
     padding: 0 12px;
 }
 

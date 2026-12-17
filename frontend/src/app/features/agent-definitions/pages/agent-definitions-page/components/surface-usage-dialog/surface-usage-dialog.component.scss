@@ -35,12 +35,12 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     padding: 0;
     background: transparent;
     border: 1px solid var(--accent-color);
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     color: var(--accent-color);
     cursor: pointer;
 
@@ -206,7 +206,7 @@
     padding: 0;
     background: transparent;
     border: 1px solid var(--accent-color);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     color: var(--accent-color);
     cursor: pointer;
     flex-shrink: 0;

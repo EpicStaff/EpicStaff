@@ -62,7 +62,7 @@ form {
 .provider-buttons {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     overflow: hidden;
 }
 
@@ -71,7 +71,8 @@ form {
     background: var(--graphite-750);
     border: none;
     border-right: 1px solid var(--color-line);
-    padding: 0.625rem 1rem;
+    height: var(--control-height-md);
+    padding: 0 1rem;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
     line-height: var(--text-body-line-height);

@@ -500,10 +500,10 @@
         bottom: 16px;
         align-self: flex-end;
         margin-right: 16px;
-        width: 36px;
-        height: 36px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         flex-shrink: 0;
-        border-radius: 6px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--white-alpha-10);
         background-color: var(--graphite-700);
         color: var(--fog-alpha-60);

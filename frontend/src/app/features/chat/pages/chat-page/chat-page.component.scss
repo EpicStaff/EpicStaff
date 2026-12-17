@@ -99,7 +99,7 @@
     }
 
     .header-action {
-        @include header-action-buttons.button;
+        @include header-action-buttons.button(sm);
 
         &.btn--icon-only {
             flex-shrink: 0;
@@ -109,9 +109,8 @@
             @include header-action-buttons.ghost;
         }
 
-        // Smaller type than its neighbours, 8px from its icon; 28px tall, centred in the 60px toolbar.
+        // Smaller type than its neighbours, 8px from its icon.
         &--snippet {
-            height: 28px;
             font-size: var(--text-body-small-large-size);
             font-weight: var(--text-body-small-large-weight);
             line-height: var(--text-body-small-large-line-height);

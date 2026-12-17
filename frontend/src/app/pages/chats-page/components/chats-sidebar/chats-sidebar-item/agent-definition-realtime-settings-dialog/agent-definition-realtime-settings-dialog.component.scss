@@ -37,11 +37,13 @@
             border: none;
             color: var(--white-alpha-60);
             cursor: pointer;
-            padding: 8px;
+            width: var(--control-height-sm);
+            height: var(--control-height-sm);
+            padding: 0;
             display: flex;
             align-items: center;
             justify-content: center;
-            border-radius: 6px;
+            border-radius: var(--radius-sm);
             margin-left: 10px;
 
             &:is(:hover, :focus-visible) {
@@ -106,7 +108,7 @@
                     padding: 10px 12px;
                     background-color: var(--color-backdrop);
                     border: 1px solid var(--white-alpha-10);
-                    border-radius: 6px;
+                    border-radius: var(--radius-lg);
                     color: var(--white);
                     font-size: 0.875rem;
                     transition: border-color 0.2s ease;
@@ -118,6 +120,11 @@
                     &:focus {
                         outline: none;
                         border-color: var(--accent-color);
+                    }
+
+                    &:not(.textarea) {
+                        height: var(--control-height-md);
+                        padding-block: 0;
                     }
 
                     &.textarea {
@@ -137,8 +144,9 @@
         gap: 12px;
 
         .btn {
-            padding: 8px 16px;
-            border-radius: 6px;
+            height: var(--control-height-md);
+            padding: 0 16px;
+            border-radius: var(--radius-lg);
             font-size: var(--text-body-medium-size);
             font-weight: var(--text-body-medium-weight);
             cursor: pointer;

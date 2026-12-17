@@ -306,8 +306,8 @@
 .import-group {
     display: inline-flex;
     align-items: stretch;
-    height: 40px;
-    border-radius: 7px;
+    height: var(--control-height-md);
+    border-radius: var(--radius-lg);
     overflow: hidden;
     border: 1px solid var(--color-divider-subtle);
 
@@ -377,8 +377,8 @@
 .export-group {
     display: inline-flex;
     align-items: stretch;
-    height: 40px;
-    border-radius: 7px;
+    height: var(--control-height-md);
+    border-radius: var(--radius-lg);
     overflow: hidden;
     border: 1px solid var(--color-divider-subtle);
 

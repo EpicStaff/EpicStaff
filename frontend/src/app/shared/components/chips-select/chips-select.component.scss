@@ -4,8 +4,9 @@
 
 .chips {
     position: relative;
+    min-height: var(--control-height-md);
     border: 1px solid var(--color-divider-subtle);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     padding: 0.5rem;
     display: flex;
     flex-wrap: wrap;

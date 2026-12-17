@@ -26,13 +26,13 @@
     }
 
     &__close {
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         display: flex;
         align-items: center;
         justify-content: center;
         border: none;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         background: transparent;
         color: var(--color-text-primary);
         cursor: pointer;

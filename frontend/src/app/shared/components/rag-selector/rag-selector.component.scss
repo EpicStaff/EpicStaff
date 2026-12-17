@@ -15,9 +15,9 @@
         align-items: center;
         gap: 0.5rem;
         justify-content: space-between;
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0.5rem 0.75rem 0.5rem 1rem;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--color-input-border);
         background-color: var(--color-input-background);
         color: var(--color-text-primary);

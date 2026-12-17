@@ -56,11 +56,6 @@
         min-width: 0;
     }
 
-    // The input's height follows its line-height, while app-select's trigger is a fixed 40px.
-    &__name ::ng-deep .text-input {
-        height: 40px;
-    }
-
     app-delete-button {
         grid-column: 3;
         align-self: start;

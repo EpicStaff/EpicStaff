@@ -26,9 +26,9 @@
     }
 
     &__form-input {
-        height: 2.5rem;
+        height: var(--control-height-md);
         padding: 0 1rem;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--color-input-border);
         background-color: var(--color-input-background);
         color: var(--color-text-primary);

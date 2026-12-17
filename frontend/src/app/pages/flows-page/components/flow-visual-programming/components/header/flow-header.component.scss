@@ -158,7 +158,7 @@
             display: flex;
             align-items: stretch;
             border: 1px solid var(--accent-color);
-            border-radius: 6px;
+            border-radius: var(--radius-lg);
             overflow: hidden;
             max-width: 100%;
             flex: 0 1 auto;
@@ -186,7 +186,7 @@
                 align-items: center;
                 gap: 0.5rem;
                 padding: 0 0.75rem;
-                height: 36px;
+                height: calc(var(--control-height-md) - 2px);
                 background: transparent;
                 color: var(--accent-color);
                 border: none;
@@ -204,7 +204,7 @@
                 display: flex;
                 align-items: center;
                 padding: 0 0.4rem;
-                height: 36px;
+                height: calc(var(--control-height-md) - 2px);
                 background: transparent;
                 color: var(--accent-color);
                 border: none;

@@ -37,7 +37,7 @@
         overflow: hidden;
         background: var(--color-background-body, #212325);
         border: 1px solid var(--color-divider-subtle);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
 
         // The value input draws no border of its own, so the box shows its focus.
         &:focus-within {
@@ -272,14 +272,15 @@
             margin-bottom: 0.5rem;
         }
 
+        // The value box stays a 28px control; only the slider and the box's width get smaller.
         &__controls {
-            height: 24px;
+            height: var(--control-height-sm);
             width: 100px;
         }
 
         &__btn {
-            width: 24px;
-            height: 24px;
+            width: var(--control-height-sm);
+            height: var(--control-height-sm);
         }
 
         &__track-wrapper {

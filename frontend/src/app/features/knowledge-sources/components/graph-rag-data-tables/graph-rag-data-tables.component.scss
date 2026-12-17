@@ -287,10 +287,10 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0 12px;
         border: 1px solid var(--accent-color);
-        border-radius: 6px;
+        border-radius: var(--radius-lg);
         background: transparent;
         color: var(--accent-color);
         font-size: var(--text-body-small-size);

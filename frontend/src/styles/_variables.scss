@@ -504,6 +504,14 @@
     --radius-full: 999px;
 
     // ------------------------------------------------------------------
+    // PRIMITIVES — control heights (buttons, inputs, selects, pickers)
+    // A control is one of these two heights; its radius follows it:
+    // md → --radius-lg, sm → --radius-sm.
+    // ------------------------------------------------------------------
+    --control-height-md: 40px;
+    --control-height-sm: 28px;
+
+    // ------------------------------------------------------------------
     // PRIMITIVES — spacing (gap, padding, margin)
     // ------------------------------------------------------------------
     --space-3xs: 2px;

@@ -114,11 +114,11 @@ interface NextNodeEditorParams extends ICellEditorParams {
                 align-items: center;
                 justify-content: center;
                 align-self: flex-start;
-                padding: 4px 12px;
-                height: 28px;
+                padding: 0 12px;
+                height: var(--control-height-sm);
                 background: transparent;
                 border: 1px solid var(--accent-color);
-                border-radius: 6px;
+                border-radius: var(--radius-sm);
                 color: var(--accent-color);
                 font-size: 0.8125rem;
                 cursor: pointer;

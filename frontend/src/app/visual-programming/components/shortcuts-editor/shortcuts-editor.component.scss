@@ -378,7 +378,6 @@ $page-row-padding-inline: 12px;
 
     // Drawn as a key cap, as the page's other reset buttons.
     .shortcuts__reset-key ::ng-deep .activate-btn {
-        border-radius: var(--radius-lg);
         @include settings.key-cap-button;
     }
 

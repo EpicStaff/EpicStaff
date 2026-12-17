@@ -182,8 +182,10 @@ export interface DomainDialogData {
                 border: none;
                 color: var(--color-text-secondary, #aaa);
                 cursor: pointer;
-                padding: 0.5rem;
-                border-radius: 4px;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
+                padding: 0;
+                border-radius: var(--radius-sm);
                 transition: all 0.2s ease;
                 display: flex;
                 align-items: center;

@@ -89,14 +89,12 @@
             @if (ownHeaderActions()) {
                 <app-icon-button
                     icon="copy"
-                    size="2rem"
                     ariaLabel="Copy code"
                     (onClick)="copyCode()"
                 ></app-icon-button>
                 @if (allowExpand()) {
                     <app-icon-button
                         icon="editor-expand"
-                        size="2rem"
                         [ariaLabel]="expandLabel()"
                         (onClick)="onExpand()"
                     ></app-icon-button>

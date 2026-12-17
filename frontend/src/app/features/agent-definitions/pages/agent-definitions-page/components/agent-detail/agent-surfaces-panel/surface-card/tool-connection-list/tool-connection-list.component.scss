@@ -67,7 +67,9 @@
     gap: 4px;
     align-self: flex-start;
     margin: 6px 12px 8px 24px;
-    padding: 4px 8px;
+    height: var(--control-height-sm);
+    box-sizing: border-box;
+    padding: 0 8px;
     background: transparent;
     border: 1px solid var(--color-input-border);
     border-radius: 4px;

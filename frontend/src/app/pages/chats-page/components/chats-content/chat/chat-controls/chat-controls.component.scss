@@ -36,7 +36,7 @@
         position: relative;
         margin-bottom: 0.5rem;
         background-color: var(--gray-800);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         padding: 0.5rem;
         margin-inline: 0.5rem;
         display: flex;
@@ -115,8 +115,8 @@
         align-items: stretch;
         flex: 0 1 auto;
         min-width: 0;
-        height: 44px;
-        border-radius: var(--radius-xl);
+        height: var(--control-height-md);
+        border-radius: var(--radius-lg);
         overflow: hidden;
     }
 
@@ -168,7 +168,7 @@
 
         &--only-icon {
             flex: 0 0 auto;
-            width: 44px;
+            width: var(--control-height-md);
             padding: 0;
             gap: 0;
 
@@ -184,13 +184,13 @@
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
-        width: 44px;
-        height: 44px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         padding: 0;
         background-color: transparent;
         color: var(--color-text-primary);
         border: 1px solid var(--color-control-outline);
-        border-radius: var(--radius-xl);
+        border-radius: var(--radius-lg);
         cursor: pointer;
         transition: background-color 0.2s ease;
 
@@ -218,7 +218,7 @@
         padding: 4px;
         gap: 4px;
         // As tall as the Start Speaking button, so the bar keeps its height when the conversation starts.
-        height: 44px;
+        height: var(--control-height-md);
         border: 1px solid var(--gray-750);
 
         .control-btn {
@@ -228,9 +228,9 @@
             background-color: transparent;
             color: var(--gray-300);
             border: none;
-            border-radius: 6px;
-            width: 32px;
-            height: 32px;
+            border-radius: var(--radius-sm);
+            width: var(--control-height-sm);
+            height: var(--control-height-sm);
             cursor: pointer;
             transition: all 0.2s ease;
 
@@ -267,7 +267,7 @@
 
             &.generate-btn {
                 width: auto;
-                border-radius: 6px;
+                border-radius: var(--radius-sm);
                 padding: 0 12px 0 10px;
                 display: flex;
                 align-items: center;

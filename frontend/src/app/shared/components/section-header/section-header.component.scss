@@ -79,7 +79,7 @@
         height: 28px;
         background: transparent;
         border: none;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         color: var(--color-text-secondary);
         cursor: pointer;
 

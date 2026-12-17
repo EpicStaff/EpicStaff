@@ -39,7 +39,9 @@
     cursor: pointer;
     color: var(--color-text-secondary);
     border-radius: 4px;
-    padding: 0.2rem;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    padding: 0;
     transition:
         color 0.15s ease,
         background-color 0.15s ease;
@@ -71,7 +73,8 @@
 
 .form-select {
     width: 100%;
-    padding: 4px 8px;
+    height: var(--control-height-sm);
+    padding: 0 8px;
     border: 1px solid var(--ep-color-border);
     border-radius: var(--ep-radius-sm);
     background-color: var(--ep-color-surface);

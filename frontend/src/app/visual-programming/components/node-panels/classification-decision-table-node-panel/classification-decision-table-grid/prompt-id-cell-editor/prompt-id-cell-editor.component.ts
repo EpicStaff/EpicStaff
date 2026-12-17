@@ -145,11 +145,11 @@ interface PromptIdEditorParams extends ICellEditorParams {
             }
             .pe-search-input {
                 flex: 1;
-                height: 40px;
+                height: var(--control-height-md);
                 background: #2b2d30;
                 color: var(--color-text-primary);
                 border: 1px solid rgba(217, 217, 222, 0.16);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 padding: 0 16px;
                 font-size: 0.875rem;
                 line-height: 1.3;
@@ -190,10 +190,10 @@ interface PromptIdEditorParams extends ICellEditorParams {
                 overflow-y: auto;
             }
             .pe-item {
-                height: 40px;
+                height: var(--control-height-md);
                 background: #2b2d30;
                 border: 1px solid rgba(217, 217, 222, 0.16);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 padding: 0 8px 0 16px;
                 display: flex;
                 align-items: center;
@@ -299,11 +299,11 @@ interface PromptIdEditorParams extends ICellEditorParams {
                 align-items: center;
                 justify-content: center;
                 align-self: flex-start;
-                padding: 6px 16px;
-                height: 32px;
+                padding: 0 16px;
+                height: var(--control-height-md);
                 background: transparent;
                 border: 1px solid var(--accent-color);
-                border-radius: 6px;
+                border-radius: var(--radius-lg);
                 color: var(--accent-color);
                 font-size: var(--text-body-size);
                 font-weight: var(--text-body-weight);

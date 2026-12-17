@@ -45,7 +45,7 @@
     justify-content: center;
     cursor: pointer;
     color: var(--white-alpha-60);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     transition: background 0.15s;
 
     &:is(:hover, :focus-visible) {

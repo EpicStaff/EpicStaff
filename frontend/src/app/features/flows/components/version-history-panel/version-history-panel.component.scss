@@ -167,11 +167,12 @@
 
 .restore-version-btn {
     width: 100%;
-    padding: 0.75rem;
+    height: var(--control-height-md);
+    padding: 0 0.75rem;
     background: var(--accent-color);
     color: var(--white);
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
     cursor: pointer;

@@ -32,8 +32,9 @@
     flex-direction: column;
 
     .editor-header {
-        border-top-left-radius: 4px;
-        border-top-right-radius: 4px;
+        // A multi-line editor takes the 40px controls' radius.
+        border-top-left-radius: var(--radius-lg);
+        border-top-right-radius: var(--radius-lg);
         @include editor-header.editor-header();
 
         .left-section {

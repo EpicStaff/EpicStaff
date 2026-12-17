@@ -153,7 +153,7 @@ export interface NoteEditDialogData {
                 width: 100%;
                 background-color: var(--color-input-background, #2a2a2a);
                 border: 1px solid var(--color-input-border, #444);
-                border-radius: 6px;
+                border-radius: var(--radius-lg);
                 padding: 0.75rem;
                 color: #fff;
                 font-size: 0.9375rem;

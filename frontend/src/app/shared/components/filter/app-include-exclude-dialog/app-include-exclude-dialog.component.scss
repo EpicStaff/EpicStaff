@@ -25,12 +25,15 @@
     }
 }
 
+// A 40px segmented control; the active tab is a pill inset 4px inside it.
 .tab-switch {
     display: flex;
     gap: 0.5rem;
+    box-sizing: border-box;
+    height: var(--control-height-md);
     background: var(--color-input-background);
     padding: 0.25rem;
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     margin-bottom: 10px;
 
     .tab-btn {
@@ -39,10 +42,10 @@
         justify-content: center;
         gap: 0.5rem;
         flex: 1;
-        padding: 0.55rem 0.75rem;
+        padding: 0 0.75rem;
         background: transparent;
         border: none;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         color: var(--color-text-secondary);
         font-size: 0.875rem;
         cursor: pointer;
@@ -81,10 +84,11 @@
 
 .search-input {
     width: 100%;
-    padding: 0.6rem 0.75rem;
+    height: var(--control-height-md);
+    padding: 0 0.75rem;
     background: var(--color-input-background);
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     font-size: 0.875rem;
     margin-bottom: 0.75rem;
@@ -136,11 +140,12 @@
     display: flex;
     align-items: center;
     gap: 0.625rem;
-    min-height: 2.85rem;
-    padding: 0.5rem 1rem;
+    height: var(--control-height-md);
+    flex-shrink: 0;
+    padding: 0 1rem;
     background: var(--color-input-background);
     border: 1px solid var(--fog-alpha-16);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     cursor: pointer;
     font-size: 0.875rem;
     transition: border-color 0.15s;

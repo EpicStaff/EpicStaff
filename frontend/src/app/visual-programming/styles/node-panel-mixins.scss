@@ -1,3 +1,6 @@
+// Mixins only. A rule at the top level of this file would be copied into the CSS of every component
+// that @uses it, whether or not its template has that class.
+
 @mixin panel-footer {
     padding: 1rem;
     border-top: 1px solid var(--color-divider-subtle);
@@ -10,9 +13,13 @@
 }
 
 @mixin primary-button {
-    padding: 0.5rem 1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--control-height-md);
+    padding: 0 1rem;
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
     cursor: pointer;
@@ -39,9 +46,13 @@
 }
 
 @mixin secondary-button {
-    padding: 0.5rem 1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--control-height-md);
+    padding: 0 1rem;
     border: 1px solid var(--color-divider-subtle);
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     font-size: 0.875rem;
     cursor: pointer;
     transition: all 0.2s ease;
@@ -61,9 +72,13 @@
 }
 
 @mixin danger-button {
-    padding: 0.5rem 1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--control-height-md);
+    padding: 0 1rem;
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
     cursor: pointer;
@@ -90,9 +105,9 @@
 }
 
 @mixin icon-button {
-    width: 32px;
-    height: 32px;
-    border-radius: 6px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    border-radius: var(--radius-sm);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -181,36 +196,4 @@
     ::ng-deep .field-isolated .validation-errors {
         margin: 4px 0 0 !important;
     }
-}
-
-.panel-footer {
-    @include panel-footer;
-}
-
-.panel-content {
-    @include panel-content;
-}
-
-.section-header {
-    @include section-header;
-}
-
-.form-container {
-    @include form-container;
-}
-
-.btn-primary {
-    @include primary-button;
-}
-
-.btn-secondary {
-    @include secondary-button;
-}
-
-.btn-danger {
-    @include danger-button;
-}
-
-.btn-icon {
-    @include icon-button;
 }

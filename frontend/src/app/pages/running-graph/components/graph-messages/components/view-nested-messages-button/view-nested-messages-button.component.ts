@@ -52,7 +52,7 @@ import { AppSvgIconComponent } from '../../../../../../shared/components/app-svg
                 height: 28px;
                 border: 2px solid
                     color-mix(in srgb, var(--message-accent-color, var(--color-nodes-flow-link)) 40%, transparent);
-                border-radius: 6px;
+                border-radius: var(--radius-sm);
                 padding: 0.125rem 0.5rem;
                 font-size: var(--text-body-medium-size);
                 font-weight: var(--text-body-medium-weight);

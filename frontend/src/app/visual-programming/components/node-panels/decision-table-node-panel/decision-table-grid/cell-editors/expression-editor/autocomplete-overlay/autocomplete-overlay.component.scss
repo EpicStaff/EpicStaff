@@ -49,9 +49,9 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 22px;
-        height: 22px;
-        border-radius: 4px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        border-radius: var(--radius-sm);
         background: var(--purple-alpha-15);
         color: var(--accent-color);
         cursor: pointer;
@@ -172,9 +172,9 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            width: 24px;
-            height: 24px;
-            border-radius: 4px;
+            width: var(--control-height-sm);
+            height: var(--control-height-sm);
+            border-radius: var(--radius-sm);
             background: var(--white-alpha-8);
             color: var(--gray-540);
             cursor: pointer;

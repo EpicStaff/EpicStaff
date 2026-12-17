@@ -6,13 +6,13 @@
 .grouped-picker {
     &__trigger {
         width: 100%;
-        height: 40px;
+        height: var(--control-height-md);
         display: flex;
         align-items: center;
         gap: 0.5rem;
         padding: 0.5rem 2rem 0.5rem 0.75rem;
         position: relative;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--color-input-border);
         background-color: var(--color-input-background);
         color: var(--color-text-primary);
@@ -98,11 +98,11 @@
 
     &__search-input {
         width: 100%;
-        height: 2.5rem;
+        height: var(--control-height-md);
         padding: 0 1rem;
         background: var(--color-ks-line);
         border: 1px solid var(--fog-alpha-16);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         font-size: 0.875rem;
         color: var(--color-text-primary);
         outline: none;
@@ -239,11 +239,11 @@
         align-items: center;
         gap: 0.75rem;
         width: 100%;
-        height: 2.5rem;
+        height: var(--control-height-md);
         padding: 0 1rem;
         background: var(--color-ks-line);
         border: 1px solid var(--fog-alpha-16);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         overflow: hidden;
         transition: all 0.2s ease;
 

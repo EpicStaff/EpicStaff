@@ -8,9 +8,13 @@
         width: 100%;
         display: inline-flex;
         align-items: center;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         overflow: hidden;
         border: 1px solid var(--color-input-border);
+
+        &--small {
+            border-radius: var(--radius-sm);
+        }
 
         // The input draws no border of its own, so the wrapper shows its focus.
         &:focus-within {
@@ -89,14 +93,15 @@
         color: var(--color-input-text-placeholder);
     }
 
+    // The wrapper's 1px border on each side makes up the rest of the control height.
     &--mod-default {
-        height: 40px;
+        height: calc(var(--control-height-md) - 2px);
         padding: 0 2.5rem;
         font-size: 0.875rem;
     }
 
     &--mod-small {
-        height: 26px;
+        height: calc(var(--control-height-sm) - 2px);
         padding: 0.25rem 0.5rem;
         font-size: 12px;
     }

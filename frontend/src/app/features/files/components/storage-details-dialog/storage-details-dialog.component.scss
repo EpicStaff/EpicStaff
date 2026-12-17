@@ -27,8 +27,8 @@
     }
 
     &__close {
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -36,7 +36,7 @@
         background: transparent;
         color: var(--color-text-primary);
         cursor: pointer;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
 
         &:is(:hover, :focus-visible) {
             background: var(--fog-alpha-8);
@@ -109,8 +109,8 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        padding: 6px 8px;
-        border-radius: 4px;
+        padding: 0 8px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--fog-alpha-22);
         background: var(--white-alpha-3-flat);
     }
@@ -127,8 +127,8 @@
     }
 
     &__copy-btn {
-        width: 24px;
-        height: 24px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         border: none;
         background: transparent;
         color: var(--color-text-primary);
@@ -136,7 +136,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
 
         &:is(:hover, :focus-visible) {
             background: var(--fog-alpha-8);

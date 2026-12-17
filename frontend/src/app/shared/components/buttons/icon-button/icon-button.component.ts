@@ -10,8 +10,7 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
         <button
             type="button"
             class="icon-button"
-            [style.width]="size"
-            [style.height]="size"
+            [class.icon-button--small]="mod() === 'small'"
             (click)="onButtonClick()"
             [disabled]="disabled"
             [attr.aria-label]="ariaLabel() || tooltip() || null"
@@ -19,7 +18,7 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
         >
             <app-svg-icon
                 [icon]="icon"
-                [size]="iconSize"
+                [size]="iconSize()"
             />
         </button>
     `,
@@ -30,12 +29,20 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
+                width: var(--control-height-md);
+                height: var(--control-height-md);
                 border: none;
                 background: transparent;
                 cursor: pointer;
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 transition: background-color 0.2s ease;
                 padding: 0;
+
+                &--small {
+                    width: var(--control-height-sm);
+                    height: var(--control-height-sm);
+                    border-radius: var(--radius-sm);
+                }
 
                 &:is(:hover, :focus-visible):not(:disabled) {
                     background-color: var(--white-alpha-10);
@@ -60,7 +67,8 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
 })
 export class IconButtonComponent {
     @Input() icon: string = '';
-    @Input() size: string = '1.5rem';
+    /** `small` (28px, the default): inline, toolbar and dialog-header icons. `default` (40px): beside form controls. */
+    readonly mod = input<'default' | 'small'>('small');
     readonly ariaLabel = input('');
     /** Shown on hover and keyboard focus; falls back to `ariaLabel`, so each one alone names the button. */
     readonly tooltip = input('');
@@ -68,12 +76,7 @@ export class IconButtonComponent {
     @Output() onClick = new EventEmitter<void>();
 
     protected readonly tooltipText = computed(() => this.tooltip() || this.ariaLabel());
-
-    get iconSize(): string {
-        const sizeValue = parseFloat(this.size);
-        const unit = this.size.replace(/[\d.]/g, '');
-        return `${sizeValue * 0.6}${unit}`;
-    }
+    protected readonly iconSize = computed(() => (this.mod() === 'small' ? '16px' : '24px'));
 
     onButtonClick(): void {
         if (!this.disabled) {

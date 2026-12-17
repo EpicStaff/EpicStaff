@@ -180,11 +180,11 @@
 .dropdown-toggle--field {
     min-width: 0;
     width: 278px;
-    height: 2.5rem;
+    height: var(--control-height-md);
     gap: 1rem;
     padding: 0 1rem;
     border-color: var(--color-input-border);
-    border-radius: 10px;
+    border-radius: var(--radius-lg);
     background: var(--color-input-background);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
@@ -275,11 +275,12 @@
 .clear-filter-btn {
     background: none;
     border: 1px solid var(--accent-color);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     color: var(--accent-color);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    padding: 6.5px 12px;
+    height: var(--control-height-sm);
+    padding: 0 12px;
     cursor: pointer;
     transition: background 0.15s;
 
@@ -299,11 +300,12 @@
 .cancel-btn {
     background: none;
     border: 1px solid var(--accent-color);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     color: var(--accent-color);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    padding: 6.5px 12px;
+    height: var(--control-height-sm);
+    padding: 0 12px;
     cursor: pointer;
     transition: background 0.15s;
 
@@ -315,10 +317,11 @@
 .save-btn {
     background: var(--accent-color);
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     color: var(--white);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    padding: 6.5px 12px;
+    height: var(--control-height-sm);
+    padding: 0 12px;
     cursor: pointer;
 }

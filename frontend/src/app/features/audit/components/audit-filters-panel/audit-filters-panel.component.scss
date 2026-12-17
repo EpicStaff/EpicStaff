@@ -123,10 +123,10 @@
 
 .filters-panel__btn {
     flex: none;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 10px;
     border: 1px solid var(--color-input-border);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background-color: transparent;
     color: var(--color-text-primary);
     font-size: 12px;
@@ -178,7 +178,8 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 4px 8px;
+    height: var(--control-height-sm);
+    padding: 0 8px;
     border: none;
     border-radius: 4px;
     background-color: var(--color-secondary-btn-background);
@@ -227,7 +228,7 @@
     min-height: 88px;
     padding: 6px 8px;
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     background-color: var(--color-background-body);
     color: var(--color-text-primary);
     font-family: monospace;

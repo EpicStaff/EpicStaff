@@ -49,17 +49,17 @@
     position: static;
     flex-shrink: 0;
     opacity: 1;
-    --copy-btn-size: 32px;
+    --copy-btn-size: var(--control-height-sm);
 }
 
 .audit-value-viewer__close {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     border: none;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--color-text-primary);
     cursor: pointer;

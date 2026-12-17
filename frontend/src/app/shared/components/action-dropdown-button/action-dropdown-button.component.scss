@@ -5,7 +5,8 @@
 
 .adb {
     display: inline-flex;
-    border-radius: 6px;
+    height: var(--control-height-md);
+    border-radius: var(--radius-lg);
     overflow: hidden;
 
     &--disabled {
@@ -75,7 +76,8 @@
     display: inline-flex;
 
     .adb {
-        height: 28px;
+        height: var(--control-height-sm);
+        border-radius: var(--radius-sm);
     }
 
     .adb__main {

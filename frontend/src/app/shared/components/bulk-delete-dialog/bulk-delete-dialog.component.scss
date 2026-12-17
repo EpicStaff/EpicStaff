@@ -47,9 +47,10 @@
     overflow-wrap: anywhere;
 }
 
+// Pulls the 28px button's 6px inner space out, so the icon lines up with the content edges.
 .close-button {
-    margin-top: -8px;
-    margin-right: -8px;
+    margin-top: -6px;
+    margin-right: -6px;
 }
 
 // Takes what the 90vh container leaves after header and actions, and scrolls past that. Each list also

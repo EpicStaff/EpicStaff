@@ -120,7 +120,7 @@
 }
 
 // Add Model is a native button, as a menu trigger has to be the focusable element: app-button's primary look in its
-// toolbar appearance (40px tall, 10px radius, the icon 16px in and 8px before the label; alone, a 40px square).
+// toolbar appearance (40px tall, 8px radius, the icon 16px in and 8px before the label; alone, a 40px square).
 .add-button {
     display: flex;
     align-items: center;
@@ -129,7 +129,7 @@
     height: 40px;
     padding: 0 1rem;
     border: 1px solid transparent;
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     background: var(--accent-color);
     white-space: nowrap;

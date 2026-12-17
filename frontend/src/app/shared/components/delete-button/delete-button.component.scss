@@ -5,7 +5,7 @@
     width: 28px;
     height: 28px;
     border: 1px solid var(--red);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--red);
     opacity: 1;

@@ -243,12 +243,13 @@
             align-items: center;
             justify-content: center;
             pointer-events: all;
-            transform: translate(-30px, -8px);
+            // Offsets keep the 28px button centred where the former 24px one sat.
+            transform: translate(-32px, -10px);
 
             .icon-button {
-                width: 24px;
-                height: 24px;
-                border-radius: 4px;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
+                border-radius: var(--radius-sm);
                 display: flex;
                 align-items: center;
                 justify-content: center;
@@ -578,20 +579,15 @@ app-nodes-search {
     pointer-events: auto;
 }
 
-.shortcuts-wrapper {
-    position: relative;
-    display: inline-block;
-}
-
 .domain-button {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    padding: 0.4rem 1rem;
+    padding: 0 0.75rem;
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1.5px solid var(--color-divider-subtle);
     background: var(--color-surface-card);
     color: var(--color-text-primary);
@@ -600,7 +596,7 @@ app-nodes-search {
         background 0.15s,
         color 0.15s,
         border 0.15s;
-    height: 36px;
+    height: var(--control-height-sm);
 
     &:is(:hover, :focus-visible) {
         background: var(--graphite-822);
@@ -649,54 +645,17 @@ app-nodes-search {
     }
 }
 
-.show-inputs-btn {
-    padding: 0.5rem 1.25rem;
-    font-size: 0.75rem;
-    border-radius: 4px;
-    border: 1.5px solid var(--color-divider-subtle);
-    background: var(--color-surface-card);
-    color: var(--color-text-primary);
-    cursor: pointer;
-    transition:
-        background 0.15s,
-        color 0.15s,
-        border 0.15s;
-    height: 36px;
-    white-space: nowrap;
-}
-.show-inputs-btn:is(:hover, :focus-visible) {
-    background: var(--graphite-822);
-    color: var(--white);
-}
-.show-inputs-btn.active {
-    background: var(--graphite-822);
-    border-color: var(--gray-540);
-    color: var(--white);
-    font-weight: 500;
-    box-shadow: 0 0 0 2px var(--graphite-822) inset;
-}
-
-.routing-toggle-block {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.4rem 1rem;
-    background: var(--color-surface-card);
-    border: 1.5px solid var(--color-divider-subtle);
-    border-radius: 4px;
-}
-
 .arrange-btn {
     --arrange-icon-left: var(--fog-alpha-60);
     --arrange-icon-right: var(--fog-200);
 
-    width: 38px;
-    height: 38px;
-    min-width: 38px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    min-width: var(--control-height-sm);
     padding: 1px;
     background-color: var(--gray-800);
     border: 1px solid var(--gray-750);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     display: flex;
     align-items: center;
     justify-content: center;

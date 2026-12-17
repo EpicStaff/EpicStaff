@@ -285,8 +285,8 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 24px;
-        height: 24px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         background: transparent;
         border: 1px solid var(--accent-color);
         cursor: pointer;
@@ -294,7 +294,7 @@
         flex-shrink: 0;
         margin-left: auto;
         color: var(--accent-color);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         visibility: hidden;
 
         &:is(:hover, :focus-visible) {

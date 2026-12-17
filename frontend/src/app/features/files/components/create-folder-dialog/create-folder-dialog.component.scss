@@ -332,7 +332,7 @@
         padding: 6.5px 10px;
         background: transparent;
         border: 1px solid var(--accent-color);
-        border-radius: 0.375rem;
+        border-radius: var(--radius-sm);
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
         color: var(--accent-color);
@@ -403,7 +403,7 @@
         overflow: hidden;
         background-color: var(--color-input-background);
         border: 1px solid var(--color-divider-regular);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         color: inherit;
         text-align: left;
         cursor: pointer;
@@ -608,9 +608,11 @@
 
     // Input
     &__input {
-        padding: 0.5rem 0.75rem;
+        height: var(--control-height-md);
+        box-sizing: border-box;
+        padding: 0 0.75rem;
         border: 1px solid var(--color-divider-regular);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         background-color: var(--color-input-background);
         color: var(--color-text-primary);
         font-size: 0.875rem;
