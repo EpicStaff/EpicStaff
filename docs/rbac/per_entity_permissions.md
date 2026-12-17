@@ -15,7 +15,7 @@ For the API, see [roles_and_permissions.md](roles_and_permissions.md). For the d
 6. [What you see for an item you cannot View](#6-what-you-see-for-an-item-you-cannot-view)
 7. [Refusal messages](#7-refusal-messages)
 8. [Attaching an agent, a tool or a file](#8-attaching-an-agent-a-tool-or-a-file)
-9. [Machine file access](#9-machine-file-access)
+9. [Flow files](#9-flow-files)
 10. [Who can run a flow](#10-who-can-run-a-flow)
 11. [Changing a secret or a trigger key](#11-changing-a-secret-or-a-trigger-key)
 12. [Copy, import, restore, recycle bin and versions](#12-copy-import-restore-recycle-bin-and-versions)
@@ -39,10 +39,12 @@ For the API, see [roles_and_permissions.md](roles_and_permissions.md). For the d
 | **Reference** | One item uses another. | the flow Refund bot uses the agent Accountant |
 | **Trigger node** | A node that starts its flow by itself: on a webhook call, a Telegram message or a schedule. | the Telegram trigger of Refund bot |
 | **Machine** | Something that works on files while a flow runs, with no person at the keyboard: an agent, a code node, a File Extractor node or an Audio node. | the agent Accountant reads invoices |
-| **File access list** | The list of files and folders a machine may touch, and how (List, View, Edit, Delete). | the Python node "Export CSV" may Edit `/reports/` |
-| **Surface** | An agent's settings page for what it may use: tools, knowledge sources and its file access list. | the surface of Accountant allows View on `/finance/` |
-| **Node's own surface** | The extra surface of one agent or task node in one flow. Its rows apply only to that node, for example a deny that narrows the agent in this flow. | in Refund bot, the Accountant node denies `/finance/payroll/` |
-| **"You cannot give more than you have"** | You can only give a role, or a machine, actions you hold yourself on that item. | you can let Accountant read `/finance/` only if you can View `/finance/` and everything inside it |
+| **Flow files** | The one list of files and folders a flow may use, each with the actions its machines may use there (List, View, Edit, Delete). Nothing in the flow reaches more. | the flow Monthly report has `reports/` with View and Edit |
+| **Row** | One file or folder in Flow files, with its actions. | `reports/` with View and Edit |
+| **Pick** | A code, File Extractor or Audio node choosing a row of its flow's Flow files. The node gets that row's actions. | the Python node Build report picks `reports/` |
+| **Surface** | An agent's settings for what it may use: tools, knowledge sources and files (each action allow, deny or not set). In a flow the agent gets only what both its surfaces and the Flow files give. | the surface of Accountant allows View on `finance/` |
+| **Node's own surface** | The extra surface of one agent or task node in one flow. Its rows apply only to that node. | in Refund bot, the Accountant node denies View on `finance/payroll/` |
+| **"You cannot give more than you have"** | You can only give a role, a flow or a machine actions you hold yourself on that item. | you can give the flow Monthly report View on `finance/` only if you can View `finance/` and everything inside it |
 | **Drop box** | A folder where a role may upload but not look. | the role Applicants may upload into `/cv/` but sees nothing there |
 
 ## 1. What an item rule is
@@ -155,7 +157,7 @@ Built-in roles always behave as if the setting is on. Files and folders have no 
 
 An item you cannot View behaves as if it does not exist:
 
-- It is not in any list or search.
+- It is not in any list or search. The one exception is the dashboard: it is organization-wide, and whoever holds the Dashboard permission sees every flow there by name, with its run numbers.
 - Opening it gives "not found", the same as for an item that never existed.
 
 You still see the **name** of an item you cannot View when something you can see uses it. For example, you can open the flow Refund bot, which uses the agent Accountant that you cannot see:
@@ -177,16 +179,16 @@ If you can see an item but lack the action, the request is refused with a messag
 
 Messages about Run on flows say **Use**, because that is the column name: `You can't use the flow "Refund bot": your role does not have Use on it.` It means you lack Run on that flow.
 
-A refusal names **at most 20** items you can see, whether you named the items (a bulk delete) or the action reached them (everything inside a folder, every flow that uses a trigger). The rest are counted at the end:
+A refusal names **at most 20** items you can see, whether you named the items (a bulk delete) or the action reached them (everything inside a folder, every flow that uses a trigger). The rest are told at the end:
 
 - "… and 3 more." — 3 more items you can see.
-- "It also affects 2 items you can't see." — 2 items you cannot see. They are only counted, never named. If nothing could be named, the sentence is "You can't do this: it affects 2 items you can't see."
+- "It also affects some items you don't have access to." — items you don't have access to are never named and never counted. If nothing could be named, the sentence is "You can't do this: it affects some items you don't have access to."
 
 Example: 25 flows use a webhook trigger. You can see 23 of them and you have Run on none. Changing the trigger is refused with:
 
-> Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows. You can't use 20 flows: "Billing bot", "Intake", *(18 more names)*. … and 3 more. It also affects 2 items you can't see.
+> Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows. You can't use 20 flows: "Billing bot", "Intake", *(18 more names)*. … and 3 more. It also affects some items you don't have access to.
 
-Some refusals have a message of their own, for example `Can't edit 'CSV parser': it runs with file access you don't have`. The app then adds the items after "Not allowed:", ending with " … and N more" and ", and N you can't see" (or " … and N you can't see" when there is no "more" part).
+Some refusals have a message of their own, for example `Can't edit 'CSV parser': it runs with file access you don't have`. The app then adds the items after "Not allowed:", ending with " … and N more" and ", and some you don't have access to" (or " … and some you don't have access to" when there is no "more" part). When it can name no item, it adds "Not allowed: some items you don't have access to."
 
 The request is all or nothing: if one item is refused, nothing is done. **What to do:** ask an admin to give your role the missing action on the named items, or leave those items out of the request.
 
@@ -214,58 +216,101 @@ Example: the role Support has View on the agent Accountant. A Support member can
 
 **What to do:** to let a role build flows with an agent, tool, knowledge source or file, give the role View on that item (or Use, for a secret; Run, for a flow used as a subflow). To stop new flows from using an item, take that action away; flows that already use it keep working.
 
-## 9. Machine file access
+## 9. Flow files
 
 A **machine** is something that works on files while a flow runs, with no person at the keyboard:
 
-- an agent;
-- a code node: a Python node, the code of a webhook trigger, the code before or after a decision table;
+- an agent (in an agent node or a task node);
+- a code node: a Python node, the code of a Webhook Trigger node, the code before or after a Classification Decision Table;
 - a File Extractor node or an Audio node.
 
-Each machine has **one file access list**: the files and folders it may touch. Each row is a file or a folder with four switches:
+### The flow's list
 
-| Switch | The machine may |
+**Flow files** are the one list of files and folders a flow may use, and how. Open it with the **Flow files** button in the flow editor's toolbar. Nodes of a flow can use only the files and folders listed there. Each row is a file or a folder with four actions:
+
+| Action | Machines of the flow may |
 |---|---|
 | List | see the names inside a folder |
 | View | read the file |
-| Edit | change or add files |
+| Edit | change files; on a folder also add new ones |
 | Delete | delete files |
 
-Each switch is **allow**, **deny** or not set. A folder row covers everything inside. **Deny wins** over allow.
+Each action is ticked or not. There is no deny in Flow files.
 
-**Known limit: a deny on a folder hides its content, not its file names in a deep listing.** Example: the agent Accountant may List and View `/contracts/`, and its list denies View on `/contracts/hr/`. When Accountant lists `/contracts/` with all its subfolders, it still sees the name `hr/salaries.pdf`, but it cannot open the file. A plain listing of `/contracts/hr/` is refused. The storage server's permission format causes this. **What to do:** if the file names themselves are sensitive, move the folder outside the folders the machine may list.
+- A folder row covers everything inside it, also files added later. Example: the flow *Monthly report* has the folder `inbox/` with View. A file uploaded to `inbox/` next week can be read by the flow at once.
+- A file or folder is in the list once.
+- Changes to Flow files are saved with the flow, so they need Edit on the flow.
+- A subflow uses its own Flow files, not those of the flow that calls it.
 
-Where you find the list:
+### Who may tick what
 
-- **Agent**: on its **surface** (the agent's settings page for what it may use). The agent gets these files in every flow that uses it.
-- **Agent or task node in a flow**: on the node's own surface. Use it to narrow the agent for this one flow. Example: the agent Accountant may View `/finance/`. In the flow Refund bot, the Accountant node denies View on `/finance/payroll/`. In Refund bot, Accountant reads `/finance/` but not the payroll folder.
-- **Code node, File Extractor node, Audio node**: in the node's panel. File Extractor and Audio nodes have View only.
-- Files are no longer attached to a flow. The editor's **Files** button shows a read-only summary of every file and folder the flow's nodes use, and what each node may do.
+**You cannot give a flow more than you have.** To tick or untick an action you need:
 
-**You cannot give a machine more than you have.** To allow a switch, you need:
-
-| Switch | You need on the file or folder |
+| Action | You need on the file, or on the folder and everything inside it |
 |---|---|
 | List, View | View |
 | Edit | Edit (and Create, on a folder) |
 | Delete | Delete |
 
-- On a folder, you need that action on **everything inside it**. If one file inside is hidden from you, you cannot allow the folder.
-- Deny and "not set" are always allowed. Removing a deny counts as allowing.
-- A switch you cannot allow is greyed, with a note that names the missing action.
-- This is checked when you save. It is also checked when you change the code of a node that has file access, when you attach a surface to a node, and when you allow a Python tool that uses storage.
+- Who ticked an action before does not matter: unticking needs the same as ticking. Example: in the flow *Monthly report*, Anna ticked Edit on `reports/`. Ben has only View on `reports/`. For Ben the Edit box is frozen both ways, and its hover says: "Your role lacks Edit on this folder or on something inside it."
+- On a folder you need the action on **everything inside it**. Example: you have Edit on `reports/`, but the file `reports/salaries.xlsx` inside it is hidden from you. You cannot tick Edit on `reports/`.
+- Removing a row needs every action ticked on it. Example: the row `reports/` has View and Edit. To remove it from *Monthly report* you need View and Edit (and Create) on `reports/` and everything inside it.
+- A row of a file you cannot View shows its name with a lock. You cannot change it, remove it or pick it, and your saves leave it as it is.
+- A wider row reaches every node that uses it, at once. The editor asks first and names those nodes, for example: "**Give more access to 3 nodes?** These nodes use "reports/" and will get Edit on it: Build report, Clean up, Accountant." Removing a row asks too.
 
-Why: a machine runs for everyone who can run the flow. If you could give it Edit on `/hr/`, anyone with Run on the flow could change `/hr/` through it.
+A refusal names the row and the missing action, for example:
 
-Example: you have View on `/finance/`, but the folder `/finance/payroll/` inside it is hidden from you. You cannot allow View on `/finance/` for the agent Accountant: the machine would read files you cannot see. You can allow View on `/finance/reports/`, which you can see in full.
+> You can't give this flow Edit on the folder "reports/": your role lacks Edit on something inside it.
 
-**What to do** when a switch is greyed or the save is refused:
+### Code, File Extractor and Audio nodes
 
-- Allow a smaller folder, or single files, that you can see in full.
-- Or ask an admin who holds the action to set the switch.
+In the panel of such a node, the field **Files** picks rows of the flow's Flow files. A node gets nothing else, apart from its run's own folder (below).
+
+- A code node gets exactly the actions of the row it picks. Example: the flow *Monthly report* has the folder `reports/` with View and Edit. Its Python node *Build report* picks `reports/` and can read and write there.
+- The code before and the code after a Classification Decision Table pick their rows each on its own.
+- A File Extractor or Audio node only reads: it gets View of the row it picks, nothing more. Example: the Audio node *Transcribe calls* in *Monthly report* picks `reports/`. It can read the files there, but not change them.
+- A node picks a row, not a path inside it. Example: to let *Build report* use only `reports/2026/summary.csv`, add that file to Flow files as a row of its own and pick it.
+- **Picking is a grant.** To pick a row you need every action the node gets from it: for a code node every action ticked on the row, for a File Extractor or Audio node View. A row you may not pick is greyed, and its hover says why, for example: `Your role lacks Edit on "reports/" or on something inside it.` A save that picks it anyway is refused: `You can't use "reports/" in this node: your role lacks Edit on it or on something inside it.`
+- Every run also has its own folder `sessions/<run id>/`, with every action, for the files it makes.
+
+### Agent and task nodes
+
+An agent's files come from its **surfaces**: the general surfaces it uses (set on the agent page) and the node's own surface (set in the flow). In a surface each action on a file is **allow**, **deny** or not set, and **deny wins** over allow.
+
+In a flow, an agent gets only what **both** its surfaces and the flow's Flow files give, file by file and action by action. Examples:
+
+- Flow files give `rep.txt` View. The agent's surfaces allow View, Edit and Delete on it. The agent may only View `rep.txt`.
+- Flow files give `rep.txt` every action. No surface of the agent names it. The agent gets nothing on `rep.txt`.
+- The surface Finance allows View and Edit on `finance/` and denies View on `finance/hr/`. Flow files have `finance/2026/` with View. The agent gets View on `finance/2026/`, and the deny on `finance/hr/` stays in force.
+
+- When the flow gives an agent less than its surfaces ask, the run goes on with what the flow gives. The editor shows it on the node. When a file the agent asks for is given nothing at all, the node has a badge ("Some files this agent asks for are not in the flow files.") and its panel says, for example: "This flow gives the agent no access to "finance/". The surface Finance asks for View, Edit." When the flow gives something but less, the panel says, for example: "In this flow the agent gets less than its surfaces ask. "finance/": asks View, Edit; gets View."
+- To attach a surface to an agent or task node, remove one, or change the node's own surface, you need every action the node gets **in this flow** after the save. Example: the flow *Refund bot* has `finance/2026/` with View. Attaching the surface Finance gives the Accountant node View on `finance/2026/`, so you need View on `finance/2026/` and everything inside it; Edit on `finance/` is not needed, because the flow does not give it. A surface that gives nothing in this flow needs nothing.
+- Outside a flow, for example in an agent's voice chat, the agent gets what its surfaces give.
+
+**Known limit: a deny on a folder hides its content, not its file names in a deep listing.** Example: the agent Accountant may List and View `contracts/`, and its surface denies View on `contracts/hr/`. When Accountant lists `contracts/` with all its subfolders, it still sees the name `hr/salaries.pdf`, but it cannot open the file. A plain listing of `contracts/hr/` is refused. The storage server's permission format causes this. **What to do:** if the file names themselves are sensitive, keep them out of the folders the agent may list.
+
+### The node lock
+
+A node that uses files you do not fully hold is **read-only** for you. "Uses" means its picked rows (code, File Extractor and Audio nodes) or what it gets in the flow (agent and task nodes). The panel shows:
+
+> You can't edit this node: it uses files your role doesn't have full access to.
+
+- You can still move the node on the canvas, connect it to other nodes and delete it. Every other change is refused, renaming included: `You can't change this node: it uses files your role doesn't have full access to.`, followed by what your role lacks on the files you can see.
+- Example: in *Monthly report*, the Python node *Build report* picks `reports/` with View and Edit. Ben has only View on `reports/`, so *Build report* is locked for Ben. He can move it or delete it, but not change its code.
+- A row is judged on its own. Ben may remove or untick a row he holds even when a node that picked it is locked for him through another row: the node only loses access.
+- A copy Ben makes keeps only what he holds ([section 12](#12-copy-import-restore-recycle-bin-and-versions)).
+
+### Why, and what to do
+
+Why: a machine runs for everyone who can run the flow. If you could give it Edit on `hr/`, anyone with Run on the flow could change `hr/` through it.
+
+**What to do** when a box is frozen, a row is greyed, a node is locked or the save is refused:
+
+- Use a smaller folder, or single files, that you can see in full.
+- Or ask an admin who holds the action to make the change.
 - Or ask an admin to give your role the missing action on the named files.
 
-**Size limit.** The list is turned into one storage permission, and the storage server accepts at most 4096 bytes for it. **Each single file takes space; a folder takes about as much as one file, however many files are inside.** About 40 single files fit. A longer list is refused when you save: "Too many single files — grant their folder instead". **What to do:** put the files in a folder and allow the folder.
+**Size limit.** What one machine gets is turned into one storage permission, and the storage server accepts at most 4096 bytes for it. **Each single file takes space; a folder takes about as much as one file, however many files are inside.** About 40 single files fit. A node that picks more, or a node's own surface that lists more, is refused when you save: "Too many single files — grant their folder instead". **What to do:** put the files in a folder and use the folder.
 
 **Python tools.** A Python tool runs with the file access of every agent that allows it. To change its code or libraries, you need the file actions of all those agents. Otherwise: `Can't edit 'CSV parser': it runs with file access you don't have`. You can still rename it, or copy it and edit the copy.
 
@@ -284,7 +329,7 @@ Example: you have View on `/finance/`, but the folder `/finance/payroll/` inside
 
 Shared variables are values a flow keeps from one run to the next. Without Edit, the run still starts, but values you send for those variables are ignored: the run uses the stored values.
 
-A flow runs **the same for everyone** who can run it. The runner's own file access does not matter: the flow uses the file access saved on its machines. So a runner may see file content in the run output that they cannot open in Files.
+A flow runs **the same for everyone** who can run it. The runner's own file access does not matter: the flow uses the file access saved in it, that is its Flow files, its nodes' picks and its agents' surfaces ([section 9](#9-flow-files)). Example: Ben can run *Monthly report* but cannot View `reports/`. The node *Build report* still reads and writes `reports/` in his run. So a runner may see file content in the run output that they cannot open in Files.
 
 ## 11. Changing a secret or a trigger key
 
@@ -301,9 +346,9 @@ Example: the secret Telegram bot key is used by the trigger of the flow Refund b
 
 > Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows. You can't use the flow "Refund bot": your role does not have Use on it.
 
-"Use" here is the Run column. Flows you cannot see are only counted.
+"Use" here is the Run column. Flows you don't have access to are never named or counted: the message only says that it also affects some items you don't have access to.
 
-**What to do:** ask someone with Run on every flow named (and on the ones you cannot see) to make the change, or ask an admin to give your role Run on those flows.
+**What to do:** ask someone with Run on every flow named (and on the ones you don't have access to) to make the change, or ask an admin to give your role Run on those flows.
 
 ## 12. Copy, import, restore, recycle bin and versions
 
@@ -320,10 +365,17 @@ Example: the secret Telegram bot key is used by the trigger of the flow Refund b
 
 - A copy is a **new item**. The original's item rules are not copied. The "Apply to new …" setting applies.
 - If the copy would use an agent, tool, knowledge source, secret or subflow that you cannot use, the copy is refused: `Can't copy: this flow uses the agent "Accountant", which you can't access.`
-- File access you do not hold is **dropped from the copy**, with a warning, for example `Dropped view on 'reports/q1.csv' in 'Python node' — you do not hold it`.
-- Restoring a version is refused if it would give a machine file access you do not hold. File access to files that no longer exist is dropped, with a warning.
 - Export leaves out bundled items you cannot export, and lists them by name.
 - Import reuses only items you can View. Otherwise it creates a copy.
+
+**Flow files in copies, moves, exports and versions.**
+
+- **Copy of a flow**, and a **new flow from a version**: each row of Flow files keeps only the actions you hold; a row left with no action is dropped. Picks follow the rows that stay. Agents in the copy get nothing you lack, because the rows are already lowered. Each drop is reported as a warning. Example: you copy *Monthly report*; its row `reports/q1.csv` has View and Edit, and you have only View there. The copy's row has View, and you see `Dropped edit on 'reports/q1.csv' in the flow files — you do not hold it`. Files you cannot View are reported together, without names: `Dropped actions on some files you don't have access to in the flow files`.
+- **Copy of an agent** on the agent page: its surfaces keep only the actions you hold. A copy that would attach a shared surface giving actions you lack is refused: `Can't copy: the surface "Finance" gives file access you don't hold.`
+- **Paste of a node into another flow**: a pick stays only when the target flow has a row for the same file and you may pick it. Otherwise it is dropped and the editor says: "Some file picks were not pasted: this flow doesn't have those files or you can't use them." Example: you copy *Build report* from *Monthly report* and paste it into *Weekly report*, which has no row `reports/`. The pasted node picks nothing.
+- **Moving nodes between flows** (extract to a subflow, unpack a subflow): the rows the moved nodes use travel with them. A file the target flow lacks gets a row with the same actions; a file it already has keeps the target's row. The move is refused as a whole when the target's row has fewer actions (the nodes would lose access), when you lack an action of a row that would be added or picked, or when a moved node is locked for you: "Can't move: the nodes would lose file access, or you don't hold the file access they need." Example: you extract *Build report* into a new subflow; the subflow gets the row `reports/` with View and Edit, if you hold both.
+- **Export** carries no Flow files and no picks. **Import** creates none: add the rows and picks again in the imported flow.
+- **A version** keeps the flow's Flow files and each node's picks. **Restoring a version** is a save of the flow by you: it is refused when it ticks or unticks an action, removes a row, adds a pick or changes a locked node that you may not. Rows of files you cannot View stay exactly as they are now, whatever the version holds. Rows of files that no longer exist are dropped, with a warning. Example: a version of *Monthly report* has `reports/` with Edit; today the row has only View, and you lack Edit on `reports/`. Restoring that version is refused.
 
 **What to do** when a copy is refused because it uses an item you cannot access: ask an admin for View (Use, for a secret; Run, for a subflow) on that item, or ask someone who has it to make the copy. When a copy drops file access, set the file access of the new copy again, or ask someone who holds those file actions.
 
@@ -333,6 +385,8 @@ Example: the secret Telegram bot key is used by the trigger of the flow Refund b
 - Restoring needs that View and Create for the type. Restoring a flow with trigger nodes also needs Run on it.
 - Item rules stay with a deleted item. When it is restored, they apply again.
 - When an item is purged, its rules are deleted. When a role is deleted, its rules are deleted.
+- Moving a **file or folder** to the recycle bin removes its rows from the Flow files of every flow, and the picks of those rows with them. Restoring the file does not bring them back. Example: you delete `reports/q1.csv`; the flow *Monthly report* loses its row `reports/q1.csv`, and *Build report* loses its pick of it. To use the restored file, add it to Flow files again and pick it.
+- A **flow** in the recycle bin keeps its Flow files and picks, and has them again when it is restored. A new flow made from a version of a deleted flow follows the copy rule above.
 
 ## 13. Editing a role
 
@@ -351,7 +405,7 @@ A resource type with items has three kinds of rows. Each does one job:
 - **Reset to default** on an item gives it the Default Actions again (a file or folder: what its folder gives). For a folder with rules inside, the icon opens a small menu: "Reset this folder" or "Reset folder and N rules inside"; the second also resets rules you cannot see, and the rules of items in the recycle bin that would come back into that folder.
 - **Reset all to default** resets every item of the type that you can see. For files it resets each top-level folder with the rules inside it; rules of top-level items you cannot see stay.
 - The search box filters the items; the Default Actions row always stays. For files it searches the whole tree by name and shows the matches with the folders above them. A matched folder opens to everything inside it. Only the first 50 matches are shown.
-- Nothing is saved until you press Save. A summary then shows what changes, for example "Removed Export from 12 flows and from some you can't see.", or "Existing flows keep their actions." when only the Default Actions changed. Items you cannot see are never counted.
+- Nothing is saved until you press Save. A summary then shows what changes, for example "Removed Export from 12 flows and from some you don't have access to.", or "Existing flows keep their actions." when only the Default Actions changed. Items you don't have access to are never counted.
 
 **You cannot give more than you have.**
 
@@ -370,13 +424,13 @@ A cell you cannot turn on is greyed.
 
 | Limit | Value |
 |---|---|
-| Items named in one refusal (when an action reaches many items) | 20; the rest are counted |
+| Items named in one refusal (when an action reaches many items) | 20; the rest of the items you can see are counted ("… and N more."), items you cannot see never are |
 | Item rule changes in one role save | 5000 |
 | Item rules per role | no limit |
-| Single files in one machine's file access list | about 40, because the storage server accepts at most 4096 bytes of permissions per machine. Each single file counts; a folder counts about as one file and covers everything inside. A longer list is refused when saved: "Too many single files — grant their folder instead". |
+| Single files one node picks from Flow files (each code slot on its own), or one node's own surface lists | about 40, because the storage server accepts at most 4096 bytes of permissions per machine. Each single file counts; a folder counts about as one file and covers everything inside. More is refused when saved: "Too many single files — grant their folder instead". |
 | Wait for another save in the organization | 10 seconds, then "Another save in this organization is in progress. Try again in a moment." |
 
-If an agent node combines several lists that are each fine but too long together, the run is refused when it starts, with the same message.
+An agent or task node combines its surfaces, capped by the Flow files. If that is too long together, although each surface fits, the run is refused when it starts, with the same message.
 
 ## 15. What changed after the upgrade
 
@@ -397,14 +451,16 @@ If an agent node combines several lists that are each fine but too long together
 
 **Files and machines.**
 
-- Files are no longer attached to flows, and code nodes no longer have Read / Write / Delete boxes. Each machine has a file access list, filled from the old attachments.
-- Where the old setup could not be copied exactly, the machine got more, not less. This is logged.
-- A file added to an agent's surface now reaches every flow that uses that agent.
-- Python tools no longer get every file action by default. Tools that had it keep it, through a new row in the node's own surface. For an agent's chat, through a new surface named "Migrated file access (agent <id>)".
-- A deny now also applies to Python tools.
-- **Breaking:** a tool that read **another** node's files straight from storage stops working.
-- Old attachments to files that were already in the recycle bin were not converted.
-- A machine's file access list holds about 40 single files.
+- Files attached to a flow became that flow's **Flow files**. Each row got the actions the flow's machines used on it: List and View when a node read the files, Edit when a code node could write, Delete when one could delete, and what the flow's agents could reach there. A file nothing used got List and View.
+- The Read / Write / Delete boxes of code nodes became picks: every code node with a box, and every File Extractor and Audio node, picks every row of its flow.
+- Where the old setup could not be copied exactly, the machine got more, not less. Example: in a flow where the Python node *Build report* had only Read and the Python node *Clean up* had Write, both now pick rows with List, View and Edit. This is written to the server log as a warning starting with `Flow files over-grant:`.
+- Python tools of agents keep every file action they had, through a new row in the node's own surface. For an agent's voice chat, through a new surface named "Migrated file access (agent <id>)".
+- Saved versions of a flow got Flow files and picks too, so restoring an old version never gives a node less than it had.
+- Three changes take something away. Each is written to the server log as a warning starting with `Flow files, kept loss:`.
+  - A deny on an agent's surface also applies to its Python tools.
+  - **Breaking:** a Python tool reaches only its own node's files. A tool that read **another** node's files straight from storage stops working.
+  - A file that was attached to a flow but already in the recycle bin gives nothing.
+- What one node picks holds about 40 single files ([section 14](#14-limits)).
 
 **Other changes.**
 

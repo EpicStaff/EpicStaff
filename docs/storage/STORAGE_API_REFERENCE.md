@@ -30,10 +30,13 @@ missing one.
 | `UPDATE` | rename, move (on the item) |
 | `DELETE` | delete |
 
-Files are not attached to flows. Each machine of a flow node (a code node slot, a File
-Extractor or Audio node) owns a file access list, and agents get files through their
-surfaces; both are saved with the node or surface. The files a flow's nodes may act on are
-listed by `GET /api/graphs/{id}/storage-access-summary/` (View on the flow).
+A flow uses files through its **Flow files**: the one list of files and folders the flow may
+use, each with List, View, Edit and Delete ticked or not. It is saved with the flow
+(`storage_file_permissions` in `POST /api/graphs/{id}/save/`, Edit on the flow). Code, File
+Extractor and Audio nodes pick its rows; agent and task nodes get what their surfaces give,
+capped by it. What the caller may do with each row, and which nodes use it, is given by
+`GET /api/graphs/{id}/storage-access-summary/` (View on the flow). The rules are in
+`rbac/per_entity_permissions.md` (section 9).
 
 `recycle-bin/purge` deletes for good, so only a superadmin may call it, and only from a
 signed-in session: every API key gets `403`.
@@ -240,8 +243,8 @@ Response is intentionally lean — no `size`/`modified`. Call `/api/storage/info
 
 **GET** `/api/storage/info/`
 
-Returns metadata for a file or folder and `graphs`: the live flows whose live nodes name it in
-a file access list, an inline surface or a listed surface. Every flow is named; the `id` of
+Returns metadata for a file or folder and `graphs`: the live flows that have it in their Flow
+files, or whose live agent or task nodes name it in an inline surface or a listed surface. Every flow is named; the `id` of
 one the caller cannot view is null.
 
 **Query Parameters:**
@@ -536,8 +539,9 @@ Deletes one or more files or folders. Folders are deleted recursively, all or no
 
 **Response:** `204 No Content`
 
-Deleting permanently removes the links pointing at the deleted files (rows of node file
-access lists and of surfaces, session outputs); restoring from the recycle bin does not bring them back.
+Deleting permanently removes the links pointing at the deleted files (rows of every flow's
+Flow files with the node picks of them, rows of surfaces, session outputs); restoring from the
+recycle bin does not bring them back.
 Call [Usage](#usage) first to warn about them.
 
 ---
@@ -569,8 +573,8 @@ contributes nothing.
 }
 ```
 
-Flows are those with a live node whose file access list, inline surface or listed surface
-names the files; agents are those running a node whose inline surface names them. `used` is true whenever a link exists,
+Flows are those that have the files in their Flow files, or with a live agent or task node
+whose inline surface or listed surface names them; agents are those running a node whose inline surface names them. `used` is true whenever a link exists,
 whatever the caller may read. For flows and agents, `items` lists every entry by name; the
 `id` of one the caller cannot view is null. For surfaces, `items` lists the entries only when
 the caller holds `READ` on surfaces; otherwise it is empty.

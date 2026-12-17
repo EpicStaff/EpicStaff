@@ -62,8 +62,7 @@ StorageAPIView (REST endpoints)
 | `tables/services/storage_service/db_sync.py` | `StorageFileSync` — keeps DB in sync with storage mutations |
 | `tables/services/storage_service/dataclasses.py` | Data classes: `FileListItem`, `FileInfo`, `FolderInfo`, `FileDownload`, etc. |
 | `tables/validators/file_upload_validator.py` | `FileValidator` — blocks executable uploads, scans archives |
-| `tables/models/graph_models.py` | `StorageFile`, `SessionStorageFile` models |
-| `tables/models/node_storage_access_models.py` | `NodeStorageAccessList`, `NodeStorageAccessItem` (a node machine's file access list) |
+| `tables/models/graph_models.py` | `StorageFile`, `SessionStorageFile` models; `GraphStorageFilePermission` (a flow's Flow files) and the node pick fields |
 | `tables/views/storage_views.py` | `StorageAPIView` REST endpoints |
 | `tables/swagger_schemas/storage_schema.py` | Swagger/OpenAPI schema definitions |
 | `tables/urls.py` | Router registration (`/api/storage/`) |
@@ -279,7 +278,7 @@ Live run logs progress per 1000-row batch: `[org=1] upserted 12000/142813`.
 
 Deletes `StorageFile` rows whose corresponding backend key no longer exists (orphans). Complements `backfill`: backfill fixes "DB missing rows"; prune fixes "DB has orphan rows".
 
-Cascading: deleting a `StorageFile` row also removes the rows that link it (`NodeStorageAccessItem`, surface storage items, `SessionStorageFile`) via FK `CASCADE`. Always run with `--dry-run` first on production.
+Cascading: deleting a `StorageFile` row also removes the rows that link it (`GraphStorageFilePermission` rows of Flow files and the node picks of them, surface storage items, `SessionStorageFile`) via FK `CASCADE`. Always run with `--dry-run` first on production.
 
 Use when:
 - Files were deleted directly in S3 (bypassing the API)
@@ -304,14 +303,24 @@ Memory: the command loads all S3 keys per org into a `set` (~20 MB at 200k keys)
 ## Node and Session File Tracking
 
 - `StorageFile` — core record per org-scoped path
-- `NodeStorageAccessList` / `NodeStorageAccessItem` — the file access list of one machine of a
-  flow node (code node slot, File Extractor, Audio): files and folders with list / view /
-  edit / delete, each allow / deny / unset. Agents get files through their surfaces'
-  storage items instead. Storage credentials are compiled from these lists only.
+- `GraphStorageFilePermission` — one row of a flow's **Flow files**: a file or folder and the
+  actions the flow may use on it (`permissions`, a bitmask of List, View, Edit, Delete). A file
+  is in a flow once; a folder row covers everything inside it. Saved with the flow
+  (`storage_file_permissions` in `POST /api/graphs/{id}/save/`).
+- Node picks — a code node slot (Python, Webhook Trigger, decision table pre / post code), a
+  File Extractor or an Audio node picks rows of its flow (`graph_storage_file_permissions`,
+  `pre_…` / `post_…`) and gets their actions (File Extractor and Audio: View only). An agent
+  or task node gets what its surfaces give, capped by the Flow files. Storage credentials are
+  built from Flow files, picks and surfaces only.
 - `SessionStorageFile` — tracks files created during flow execution sessions
 
-`GET /api/graphs/{id}/storage-access-summary/` lists every file a flow's nodes may act on,
-with each node and its actions.
+Moving a file to the recycle bin deletes its Flow files rows in every flow, and the picks with
+them (`db_sync.storage_file_link_models`); restoring the file does not bring them back.
+
+`GET /api/graphs/{id}/storage-access-summary/` (View on the flow) gives the flow editor, for
+the caller, each row of Flow files with the actions they hold on it and the nodes using it, and
+each node with file access with its lock state and, for agent and task nodes, what their
+surfaces ask and what the flow gives.
 
 ---
 
@@ -324,7 +333,7 @@ Base path: `/api/storage/`
 | GET | `/list/` | List files and folders | `path` (query) |
 | GET | `/tree/` | Recursive folder tree (one nested JSON response, up to 50 000 entries) | `path`, `max_depth` (query) |
 | GET | `/search/` | Substring search on filename (DB-backed) | `q`, `path`, `limit`, `offset` (query) |
-| GET | `/info/` | File/folder metadata + the flows whose nodes use it | `path` (query) |
+| GET | `/info/` | File/folder metadata + the flows using it (Flow files, or a surface of an agent or task node) | `path` (query) |
 | GET | `/download/` | Download a file | `path` (query) |
 | GET | `/upload-limits/` | Size limits, free quota and archive-name rules of the streaming upload | — |
 | POST | `/upload/stream` | Stream one file (raw body, no trailing slash) | `path`, `filename` (query) |
@@ -400,12 +409,13 @@ through the same `_mint_and_persist()`:
 Minting itself (`_mint_and_persist()`):
 
 - Builds an IAM policy (`build_temporary_policy`, `policies.py`) from the
-  run's compiled machine file access lists (`MachineFileAccessCompiler`): each
+  file access of the run's machines (`MachineFileAccessCompiler`: a code slot's picked
+  rows; an agent's surfaces capped by the flow's Flow files): each
   entry gets exactly the actions its rows allow, a denied action becomes an
   explicit Deny, and the run's own folders get every action. Every path is
   placed under `org_<id>/` there, and one that does not resolve to a key under
   it, or lies in the org's recycle bin, is refused. This is what stops a run
-  from ever being handed a credential wider than its machines' lists.
+  from ever being handed a credential wider than its machines' file access.
   `build_temporary_policy` also refuses any path containing `*`, `?` or `${`:
   IAM reads them as wildcards or a policy variable, so a folder named `*`
   would grant the whole org prefix. A bare `$` is allowed.

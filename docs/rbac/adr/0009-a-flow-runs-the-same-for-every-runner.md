@@ -29,7 +29,7 @@ Whose rights decide what a run may do?
 Chosen: **option 1** (binding).
 
 - A flow runs **identically for every user with Run on it**. The runner's own file rights never matter.
-- Every check of ADR-0006 (references) and ADR-0008 (file access) runs at save time on the saver. Credentials come from the saved lists only.
+- Every check of ADR-0006 (references) and ADR-0008 (file access) runs at save time on the saver. Credentials come only from what is saved: the flow's Flow files, its nodes' picks and its agents' surfaces.
 - No run-time re-check of saved references. A subflow is checked when it is chosen (View + Run on it); at run time the dispatch runs with the system key, not per runner.
 
 Who may do what with a flow's runs:

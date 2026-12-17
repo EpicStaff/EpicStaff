@@ -8,7 +8,7 @@ decision-makers: Artur Drohomeretskyi
 
 ## Context and Problem Statement
 
-This change ships in one PR with no feature flag. It moves several writes to other actions (content writes now need Edit on the root, references need View, copy needs View + Create), makes View strict for every action, and replaces flow attachments with machine file access lists. An exact conversion of every stored role and every machine is sometimes hard (for example, a surface folder row broader than an attachment inside it).
+This change ships in one PR with no feature flag. It moves several writes to other actions (content writes now need Edit on the root, references need View, copy needs View + Create), makes View strict for every action, and turns the files attached to a flow into the flow's Flow files: rows with their own actions that nodes pick and that cap agents (ADR-0008). An exact conversion of every stored role and every machine is sometimes hard (for example, a surface folder row broader than an attachment inside it).
 
 What does the upgrade do to existing roles and machines?
 
@@ -51,31 +51,54 @@ Chosen: **option 1**.
 
 `tables`:
 
+What the released version stores about files, and what is converted:
+
+- A flow has attached files and folders (`GraphStorageFile`; the editor's "Files" dialog and "Add to flow" on the Files page attach them).
+- Each code slot has Read / Write / Delete boxes that apply to every attachment of its flow: `storage_grant_read`, `storage_grant_write`, `storage_grant_delete` on Python and Webhook Trigger nodes, and the same with `pre_` and `post_` on Classification Decision Table nodes (twelve columns).
+- File Extractor and Audio nodes read every attachment.
+- An agent or task node reaches the rows of its surfaces (the general surfaces it lists and its own surface) that lie inside the attachments; a storage Python tool of such a node runs with every action on those rows.
+- Attachments are not stored in flow versions; the node boxes are.
+
+The migrations:
+
 - **0308** adds the indexes the access queries use.
-- **0309** adds `NodeStorageAccessList` / `NodeStorageAccessItem`.
-- **0310** converts attachments and node flags into file access lists:
-  - Code node slot: one row per file attached to its flow (read → list + view, write → edit, delete → delete). File Extractor and Audio nodes: list + view on every attachment.
-  - Task and agent nodes: each surface row wholly outside the flow's attachments gets a deny row in the node's own surface (reproduces the old silent cap). A surface folder row broader than an attachment inside it gets **no** deny row: the agent now reaches the whole folder in that flow (over-grant, logged per path).
-  - A python tool with `use_storage` keeps "every action" on the node's combined rows inside the attachments, written into the node's own surface (shared surfaces never change). In an agent's realtime chat the same rows go into one new agent-owned surface named `Migrated file access (agent <id>)` (`, 2` … on a clash), default for realtime only.
-  - Binned flows, nodes and surfaces are converted like live ones. Stored flow versions get the same lists per snapshot node, in batches; an unreadable snapshot or node is left as it is and logged.
-- **0311** drops `GraphStorageFile` and the node storage flags.
-- **0314** merges the migration graph with `developer`.
-- Old export files still import: a converter step drops the node storage flags. `IMPORT_VERSION` is unchanged.
+- **0323** renames `GraphStorageFile` to `GraphStorageFilePermission` in place, so every attachment stays as a row of its flow; adds the action bitmask `permissions`; adds the pick fields on the five node models with file access (six slots: `graph_storage_file_permissions`, and `pre_…` / `post_…` on the decision table). It also joins the migration graph with `developer`.
+- **0324** converts the attachments and boxes into Flow files and picks (`tables/migrations/_flow_files_conversion.py`):
+  - Each attachment becomes a row of its flow. Its actions are the union of: List + View when the flow has a File Extractor or Audio node, or a code slot with Read; Edit when a code slot has Write; Delete when a code slot has Delete; per action, what the combined surfaces of the flow's agent and task nodes allow on that path or inside it; every action when such a node runs a storage Python tool on rows inside the attachment.
+  - An attachment nothing used gets List + View.
+  - Every code slot that had a box picks every row of its flow. Every File Extractor and Audio node picks every row. A slot without a box picks nothing.
+  - An agent or task node that runs a storage Python tool gets, in its own surface (created when missing), every action on each of its rows inside the attachments. Without it the tool would lose actions. Shared surfaces never change.
+  - In an agent's voice chat a storage tool ran with every action on the chat's combined rows. Those files go, every action allowed, into one new surface owned by the agent, named `Migrated file access (agent <id>)` (`, 2` … on a clash), default for voice chats only.
+  - A stored flow version gets at its top level (`storage_file_permissions`) the flow's rows as converted, each **widened by what that version's own nodes needed of it**, so restoring an old version never gives a node less than it had. Each code slot picks from its stored boxes as above; a slot without a box stores an empty pick list. The boxes leave the snapshot, and its agent and task nodes get their storage tool's rows in their stored own surface. A snapshot or node that cannot be read is left as it is and logged.
+  - Binned flows, nodes and surfaces are converted like live ones, so a restore from the recycle bin gives back what they had.
+  - Re-runnable: actions, picks and own-surface rows are only added or raised, a surface is created only when missing, and a snapshot that already holds Flow files counts as converted.
+- **0325** removes the twelve `storage_grant_*` columns.
+- Old export files still import: the node boxes they carry reached nothing in the importing organization and are ignored. `IMPORT_VERSION` is unchanged.
+
+Over-grants of 0324, each logged as one count line (`Flow files over-grant: …`):
+
+- A slot that had only some boxes gets every action of the rows it picks: a slot with Read only also gets the Edit or Delete another slot of the flow needed.
+- An attachment no machine used becomes a row with List and View.
+- A surface folder broader than an attachment reached nothing and now reaches the attached part, as the flow caps it.
+- A storage Python tool's rows written into an own surface (or the voice-chat surface) give every action to the agent too.
 
 Deliberate exceptions, each decided by the owner and logged:
 
 - Copying an MCP tool that holds an auth secret now needs Use on that secret. No Use on secrets is granted to compensate, because Use on secrets is a security choice.
-- An explicit deny in a storage tool's surface combination now applies to the tool (it used to get every action), logged per path.
-- The run-wide shared storage account is closed: a tool that read another node's files straight from storage stops working (breaking change).
-- An attachment to a file already in the recycle bin gives no row.
 - Copy and create-from-version need View + Create, not Export; the built-in Member role keeps copy.
+
+Three file losses stay, each logged with a count for the release notes (`Flow files, kept loss: …`):
+
+- An explicit deny in a storage tool's surfaces now applies to the tool (it had every action).
+- The run-wide shared storage account is closed: a Python tool of an agent or task node reaches only its own node's files, not the paths of every agent and task node of the run. A tool that read another node's files straight from storage stops working (breaking change).
+- An attachment to a file already in the recycle bin gives nothing: its row has no action and no node picks it.
 
 ### Consequences
 
 - Good, because on release day nothing changes for anyone until an admin adds an item rule.
 - Bad, because the over-grants are wide. A custom role that could edit flows can now run every flow and view every agent, tool, knowledge source and file. A role that could only delete voice chats can now edit every agent. Admins narrow roles afterwards; the log names every widened role.
 - Bad, because the migration must be rehearsed on a real dump before release.
-- Neutral: every migration only adds; running it again changes nothing.
+- Neutral: every data migration only adds access; running it again changes nothing.
 
 ## Pros and Cons of the Options
 
