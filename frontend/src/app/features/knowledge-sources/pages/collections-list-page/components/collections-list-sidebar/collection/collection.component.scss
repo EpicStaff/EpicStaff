@@ -80,7 +80,7 @@
         gap: 0.5rem;
         min-width: 0;
         // As tall as the ⋮, so the card does not change height when it shows.
-        min-height: 1.5rem;
+        min-height: var(--control-height-sm);
     }
 
     // Shown while the card is hovered or holds the focus, and while its menu is open.

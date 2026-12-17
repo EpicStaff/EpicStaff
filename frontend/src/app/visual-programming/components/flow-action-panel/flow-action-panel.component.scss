@@ -10,13 +10,13 @@
         gap: 8px;
 
         .action-button {
-            width: var(--control-height-sm);
-            height: var(--control-height-sm);
-            min-width: var(--control-height-sm);
-            padding: 4px;
+            width: var(--control-height-md);
+            height: var(--control-height-md);
+            min-width: var(--control-height-md);
+            padding: 8px;
             background-color: var(--gray-800);
             border: 1px solid var(--gray-750);
-            border-radius: var(--radius-sm);
+            border-radius: var(--radius-lg);
             display: flex;
             align-items: center;
             justify-content: center;

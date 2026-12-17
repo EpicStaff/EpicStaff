@@ -85,7 +85,7 @@
         padding: 0 4px;
         background: var(--color-input-background);
         border: 1px solid var(--accent-color);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         outline: none;
         color: var(--color-text-primary);
         font-size: var(--text-body-medium-size);

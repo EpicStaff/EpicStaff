@@ -45,7 +45,7 @@
     border: none;
     cursor: pointer;
     color: var(--color-text-secondary);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     width: var(--control-height-sm);
     height: var(--control-height-sm);
     padding: 0;

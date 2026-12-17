@@ -98,7 +98,7 @@
         border: none;
         cursor: pointer;
         color: var(--color-text-muted);
-        border-radius: 0.25rem;
+        border-radius: var(--radius-sm);
 
         &:is(:hover, :focus-visible) {
             color: var(--color-text-primary);

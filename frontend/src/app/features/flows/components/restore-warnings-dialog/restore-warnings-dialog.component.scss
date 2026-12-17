@@ -41,7 +41,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
 
         &:is(:hover, :focus-visible) {
             background-color: var(--color-secondary-btn-background-hover);

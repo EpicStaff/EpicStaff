@@ -101,6 +101,7 @@ $reset-gap: 8px;
             ::ng-deep .activate-btn {
                 width: slider-stepper.$number-stepper-md-height;
                 height: slider-stepper.$number-stepper-md-height;
+                border-radius: var(--radius-lg);
             }
         }
     }

@@ -1,6 +1,6 @@
 .flow-shortcuts-btn {
-    width: var(--control-height-sm);
-    height: var(--control-height-sm);
+    width: var(--control-height-md);
+    height: var(--control-height-md);
 
     display: flex;
     align-items: center;
@@ -8,7 +8,7 @@
 
     background-color: var(--graphite-900);
     border: 1px solid var(--graphite-700);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-lg);
 
     cursor: pointer;
     padding: 0;

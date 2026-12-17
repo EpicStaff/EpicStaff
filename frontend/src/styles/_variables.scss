@@ -123,7 +123,7 @@
     --gray-210: #d1d1d1; // chat "awaiting connection" text
     --gray-400: #b4b4b4;
     --gray-450: #aaaaaa;
-    --gray-204: #cccccc; // node-panel-mixins secondary-button text
+    --gray-204: #cccccc; // flow-base-node and node-panel-shell text
     --gray-455: #acacac; // grouped-picker group names
     --gray-475: #b1b1b1; // agents-table action-icon
     --gray-490: #a0a0a0; // llm/tool selector popups secondary text
@@ -395,7 +395,6 @@
     --red-600: #dc5b60;
     --red-700: #b32b36;
     --crimson-600: #dc3545; // chat-controls end-call button, bootstrap "danger" red
-    --crimson-700: #c82333; // node-panel-mixins danger-button hover
     --crimson-600-alpha-20: rgba(220, 53, 69, 0.2);
     --red-alpha-6: rgba(245, 66, 66, 0.06);
     --red-alpha-8: rgba(245, 66, 66, 0.08);

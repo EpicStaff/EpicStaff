@@ -44,6 +44,7 @@
 ></span>
 <app-button
     type="outline-primary"
+    mod="small"
     leftIcon="download"
     [disabled]="!exportService.canExport()"
     (click)="exportService.export()"

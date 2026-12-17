@@ -78,10 +78,10 @@ interface NextNodeEditorParams extends ICellEditorParams {
                 overflow-y: auto;
             }
             .nne-item {
-                height: 36px;
+                height: var(--control-height-md);
                 background: #2b2d30;
                 border: 1px solid rgba(217, 217, 222, 0.16);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 padding: 0 12px;
                 display: flex;
                 align-items: center;

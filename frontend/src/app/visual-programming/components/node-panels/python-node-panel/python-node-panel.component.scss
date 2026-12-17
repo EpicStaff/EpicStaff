@@ -147,14 +147,6 @@
     }
 }
 
-.btn-primary {
-    @include mixins.primary-button;
-}
-
-.btn-secondary {
-    @include mixins.secondary-button;
-}
-
 .panel-header {
     display: flex;
     justify-content: flex-end;

@@ -25,10 +25,10 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: var(--control-height-sm);
-        height: var(--control-height-sm);
+        width: 36px;
+        height: 36px;
         padding: 0;
-        border-radius: var(--radius-sm);
+        border-radius: 50%;
         border: 1px solid var(--accent-color);
         background: transparent;
         color: var(--accent-color);

@@ -2,8 +2,8 @@
     position: absolute;
     top: 8px;
     right: 8px;
-    width: var(--copy-btn-size, 28px);
-    height: var(--copy-btn-size, 28px);
+    width: var(--copy-btn-size, var(--control-height-sm));
+    height: var(--copy-btn-size, var(--control-height-sm));
     display: flex;
     align-items: center;
     justify-content: center;

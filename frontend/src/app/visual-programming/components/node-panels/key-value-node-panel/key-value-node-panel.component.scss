@@ -142,7 +142,7 @@ $field-height: var(--control-height-md);
 // little outside it, inside the gap between rows and the panel's padding; the badge sticks out of its corner.
 .entry-row-mark {
     --diff-row-frame-offset: 4px;
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
 }
 
 .entry-row-mark--added {

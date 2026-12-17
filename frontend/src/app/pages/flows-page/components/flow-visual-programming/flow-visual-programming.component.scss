@@ -37,18 +37,20 @@ app-flow-header {
 
 .restore-warning-btn {
     position: absolute;
-    // Stacked above the canvas undo/redo panel (bottom/left 1rem, 38px high), aligned with its left edge.
-    bottom: calc(1rem + 38px + var(--space-sm));
+    // Stacked above the canvas undo/redo panel (bottom/left 1rem, one control high), aligned with its left edge.
+    bottom: calc(1rem + var(--control-height-md) + var(--space-sm));
     left: 1rem;
     z-index: 100;
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.5rem 1rem;
+    box-sizing: border-box;
+    height: var(--control-height-md);
+    padding: 0 1rem;
     background: var(--color-warning-background);
     color: var(--color-warning);
     border: 1px solid color-mix(in srgb, var(--color-warning) 50%, transparent);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     font-size: 0.85rem;
     font-weight: 500;
     cursor: pointer;

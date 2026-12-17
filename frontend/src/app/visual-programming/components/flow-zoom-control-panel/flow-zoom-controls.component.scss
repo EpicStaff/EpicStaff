@@ -6,13 +6,13 @@
     z-index: 10;
 
     .zoom-button {
-        width: var(--control-height-sm);
-        height: var(--control-height-sm);
-        min-width: var(--control-height-sm); /* Prevent shrinking */
-        padding: 4px;
+        width: 38px;
+        height: 38px;
+        min-width: 38px; /* Prevent shrinking */
+        padding: 8px;
         background-color: var(--gray-800);
         border: 1px solid var(--gray-750);
-        border-radius: var(--radius-sm);
+        border-radius: 6px;
         display: flex;
         align-items: center;
         justify-content: center;

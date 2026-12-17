@@ -30,7 +30,7 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            border-radius: 4px;
+            border-radius: var(--radius-sm);
             margin-left: 10px;
 
             &:is(:hover, :focus-visible) {

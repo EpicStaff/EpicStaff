@@ -149,11 +149,11 @@
     }
 }
 
-// Keeps the room the actions take over the top right of the apply button: three 24px buttons, 2px apart, 8px off.
+// Keeps the room the actions take over the top right of the apply button: three 28px buttons, 2px apart, 8px off.
 .preset-card__header {
     display: flex;
-    min-height: 24px;
-    padding-right: calc(3 * 24px + 2 * 2px + 8px);
+    min-height: var(--control-height-sm);
+    padding-right: calc(3 * var(--control-height-sm) + 2 * 2px + 8px);
 }
 
 .preset-card__name {
