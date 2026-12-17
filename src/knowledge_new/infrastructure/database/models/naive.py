@@ -30,7 +30,7 @@ class NaiveRag(BaseModel):
     indexing_usage = Column(JSON, nullable=False, server_default="{}")
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
-    indexed_at = Column(DateTime, nullable=True)
+    processed_at = Column(DateTime, nullable=True)
 
     base_rag_type_id = Column(Integer, ForeignKey("tables_baseragtype.rag_type_id"), nullable=False)
     embedder_id = Column(Integer, ForeignKey("tables_embeddingconfig.id"), nullable=True)
@@ -59,15 +59,12 @@ class NaiveRagDocumentConfig(BaseModel):
     additional_params = Column(JSON, default=dict)
     status = Column(String(20), default="new")
     created_at = Column(DateTime, default=utcnow)
-    completed_at = Column(
-        "processed_at", DateTime, nullable=True
-    )  # need to change this name in django models
+    processed_at = Column(DateTime, nullable=True)
 
     naive_rag_id = Column(Integer, ForeignKey("tables_naiverag.naive_rag_id"), nullable=False)
     document_id = Column(Integer, ForeignKey("tables_documentmetadata.document_id"), nullable=False)
     error_message = Column(Text, nullable=True)
     error_code = Column(String(32), nullable=False, default=DocumentErrorCode.NONE)
-    failed_at = Column(DateTime, nullable=True)
     indexed_chunk_strategy = Column(String(20), nullable=True)
     indexed_chunk_size = Column(Integer, nullable=True)
     indexed_chunk_overlap = Column(Integer, nullable=True)

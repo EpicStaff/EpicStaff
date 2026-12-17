@@ -17,7 +17,9 @@ export type TransferJobMainEntity =
     | 'Session'
     | 'ClassificationDecisionTableNode'
     | 'FlowNodes'
-    | 'AgentDefinition';
+    | 'AgentDefinition'
+    | 'Venv'
+    | 'CustomLibrary';
 
 /** The two formats an export of sessions or of a classification decision table can be written in. */
 export type ExportFormat = 'json' | 'csv';
@@ -110,6 +112,8 @@ export const TRANSFER_JOB_ENTITY_LABELS: Record<TransferJobMainEntity, string> =
     ClassificationDecisionTableNode: 'Classification decision table',
     FlowNodes: 'Flow nodes',
     AgentDefinition: 'Agents',
+    Venv: 'Virtual environments',
+    CustomLibrary: 'Custom libraries',
 };
 
 export function isUnfinishedTransferJob(job: TransferJob): boolean {

@@ -52,6 +52,7 @@ from manager.domain.errors import (
     SystemVenvProtectedError,
     UnsupportedUploadError,
     VenvNotFoundError,
+    WheelFileMissingError,
     WheelInUseError,
     WheelNameMismatchError,
     WheelNotBuiltError,
@@ -900,13 +901,19 @@ class WheelCRUDOrchestrator:
         Raises:
             WheelNotFoundError: No wheel with this id in this library. Rendered as 404.
             WheelNotBuiltError: There is no wheel file to return. Rendered as 409.
+            WheelFileMissingError: The wheel is built, but the object store no longer
+                holds its file. Rendered as 409.
         """
         async with self.uow:
             obj = await self._retrieve(library_id, id)
 
         if obj.status is not WheelStatus.COMPLETED or obj.wheel_key is None:
             raise WheelNotBuiltError(wheel_id=id, status=obj.status.value)
-        return await self.file_storage.get(obj.wheel_key), obj.wheel_filename
+        try:
+            content = await self.file_storage.get(obj.wheel_key)
+        except FileNotFoundError as error:
+            raise WheelFileMissingError(wheel_id=id, key=obj.wheel_key) from error
+        return content, obj.wheel_filename
 
     async def upload(self, library_id: int, file: UploadFile) -> Wheel:
         """Store an uploaded wheel or source archive as a new version of this library.

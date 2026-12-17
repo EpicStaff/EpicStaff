@@ -17,7 +17,6 @@ export interface NaiveRagDocumentConfig {
     status: NaiveRagDocumentStatus;
     outdated_reasons: Record<string, string> | null;
     error_message: string | null;
-    failed_at: string | null;
     total_chunks: number;
     total_embeddings: number;
     created_at: string;

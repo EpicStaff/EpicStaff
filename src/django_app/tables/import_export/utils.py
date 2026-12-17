@@ -15,6 +15,18 @@ from tables.import_export.id_mapper import IDMapper
 from tables.models.label_models import Label
 
 
+def raised_error_code(detail) -> str | None:
+    """The code a `ValidationError(message, code=...)` was raised with.
+
+    None for any other detail: field errors, several messages, or DRF's own `invalid`.
+    """
+    if isinstance(detail, list) and len(detail) == 1:
+        code = getattr(detail[0], "code", None)
+        if code and code != ValidationError.default_code:
+            return code
+    return None
+
+
 def flatten_error_detail(detail) -> str:
     """Render DRF's nested error detail as one line of text, for a transfer job's message.
 

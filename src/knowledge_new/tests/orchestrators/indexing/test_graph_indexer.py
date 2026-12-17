@@ -205,7 +205,7 @@ class FakeGraphRagRepo:
 
         self.rag_status_log: list[IndexStatusEnum] = []
         self.rag_slot_log: list[SlotEnum | None] = []
-        # (status, slot, indexed_at) of every RAG save, in order: the last one is what stays.
+        # (status, slot, processed_at) of every RAG save, in order: the last one is what stays.
         self.saved_rags: list[tuple[IndexStatusEnum, SlotEnum | None, datetime | None]] = []
         self.status_updates: list[tuple[frozenset[int], str]] = []
         self.indexed_content_hashes: dict[int, str | None] = {}
@@ -249,7 +249,7 @@ class FakeGraphRagRepo:
         if not self.rag_status_log or self.rag_status_log[-1] != rag.status:
             self.rag_status_log.append(rag.status)
         self.rag_slot_log.append(rag.slot)
-        self.saved_rags.append((rag.status, rag.slot, rag.indexed_at))
+        self.saved_rags.append((rag.status, rag.slot, rag.processed_at))
 
     async def update_status_of_documents(
         self,
@@ -635,7 +635,7 @@ async def test_successful_run_stamps_the_rag_as_indexed(monkeypatch):
         _make_request(frozenset({7}))
     )
 
-    assert started <= rag.indexed_at <= datetime.now(UTC)
+    assert started <= rag.processed_at <= datetime.now(UTC)
 
 
 EARLIER_INDEX = datetime(2026, 1, 15, 9, 30, tzinfo=UTC)
@@ -657,7 +657,7 @@ async def _cancelled_build_index(**kwargs):
     ],
     ids=["failed", "cancelled"],
 )
-async def test_unfinished_run_keeps_the_rag_indexed_at_of_the_earlier_index(
+async def test_unfinished_run_keeps_the_rag_processed_at_of_the_earlier_index(
     monkeypatch, build_index, raised
 ):
     """A run that adds a document and does not finish leaves the earlier index usable."""
@@ -665,7 +665,7 @@ async def test_unfinished_run_keeps_the_rag_indexed_at_of_the_earlier_index(
         id=1,
         status=IndexStatusEnum.COMPLETED,
         indexing_document_ids=set(),
-        indexed_at=EARLIER_INDEX,
+        processed_at=EARLIER_INDEX,
     )
     repo = FakeGraphRagRepo(rag=rag, config=_make_config(), documents=[_text_document(7)])
     monkeypatch.setattr(graph_indexer, "build_index", build_index)
@@ -675,7 +675,7 @@ async def test_unfinished_run_keeps_the_rag_indexed_at_of_the_earlier_index(
             _make_request(frozenset({7}))
         )
 
-    assert rag.indexed_at == EARLIER_INDEX
+    assert rag.processed_at == EARLIER_INDEX
 
 
 async def test_graph_rag_never_resolves_to_partial_when_failed_doc_exists(monkeypatch):
@@ -775,13 +775,13 @@ def _make_slot_monkeypatches(
 def _make_full_reindex_setup(*, rag_slot: SlotEnum = SlotEnum.A):
     """
     Return (rag, config, repo, uow, request) for a full-reindex scenario:
-    - rag is COMPLETED with an index (`indexed_at` set) in rag.slot = rag_slot
+    - rag is COMPLETED with an index (`processed_at` set) in rag.slot = rag_slot
     - request contains a single doc (id=10) whose status is 'completed'
     This combination triggers the full-reindex branch in on_execute.
     """
     rag = _completed_rag(rag_id=1)
     rag.slot = rag_slot
-    rag.indexed_at = EARLIER_INDEX
+    rag.processed_at = EARLIER_INDEX
     config = _make_config()
     completed_doc = _text_document(10, status="completed")
     extra_doc = _text_document(20, status="new")
@@ -811,7 +811,7 @@ def _slot_prefix(slot: SlotEnum) -> str:
 def _full_run_setup(
     status: IndexStatusEnum,
     *,
-    indexed_at: datetime | None,
+    processed_at: datetime | None,
     slot: SlotEnum | None = SlotEnum.A,
     submitted_status: str | None = None,
     config: object | None = None,
@@ -825,7 +825,7 @@ def _full_run_setup(
     if submitted_status is None:
         submitted_status = "completed" if status == IndexStatusEnum.COMPLETED else "new"
     rag = Rag(
-        id=1, status=status, indexing_document_ids=set(), slot=slot, indexed_at=indexed_at
+        id=1, status=status, indexing_document_ids=set(), slot=slot, processed_at=processed_at
     )
     repo = FakeGraphRagRepo(
         rag=rag,
@@ -885,7 +885,7 @@ def _build_index_logging_to(storage_log: list[str], outcome: str = "built"):
 async def test_full_run_with_a_live_index_builds_in_the_other_slot_then_switches_to_it(
     monkeypatch, status, live_slot, target_slot, built_document_ids
 ):
-    _rag, repo = _full_run_setup(status, indexed_at=EARLIER_INDEX, slot=live_slot)
+    _rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=live_slot)
     storage_log = _make_slot_monkeypatches(monkeypatch)
     build_index, captured = _build_index_logging_to(storage_log)
     monkeypatch.setattr(graph_indexer, "build_index", build_index)
@@ -900,9 +900,9 @@ async def test_full_run_with_a_live_index_builds_in_the_other_slot_then_switches
     assert set(captured["input_documents"]["id"]) == built_document_ids
     # The target is emptied before graphrag builds in it; the old slot only after the switch.
     assert storage_log == [_slot_prefix(target_slot), "build", _slot_prefix(live_slot)]
-    saved_status, saved_slot, saved_indexed_at = repo.saved_rags[-1]
+    saved_status, saved_slot, saved_processed_at = repo.saved_rags[-1]
     assert (saved_status, saved_slot) == (IndexStatusEnum.COMPLETED, target_slot)
-    assert started <= saved_indexed_at <= datetime.now(UTC)
+    assert started <= saved_processed_at <= datetime.now(UTC)
 
 
 @pytest.mark.parametrize("status", FULL_RUN_START_STATUSES, ids=lambda status: status.value)
@@ -922,7 +922,7 @@ async def test_full_run_with_a_live_index_builds_in_the_other_slot_then_switches
 async def test_unfinished_full_run_with_a_live_index_clears_only_its_target_and_keeps_the_index(
     monkeypatch, status, outcome, raised, final_status, document_status_updates
 ):
-    _rag, repo = _full_run_setup(status, indexed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    _rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
     storage_log = _make_slot_monkeypatches(monkeypatch)
     build_index, _captured = _build_index_logging_to(storage_log, outcome)
     monkeypatch.setattr(graph_indexer, "build_index", build_index)
@@ -939,7 +939,7 @@ async def test_unfinished_full_run_with_a_live_index_clears_only_its_target_and_
 
 
 @pytest.mark.parametrize(
-    ("status", "submitted_status", "indexed_at", "slot", "is_update_run", "built_document_ids"),
+    ("status", "submitted_status", "processed_at", "slot", "is_update_run", "built_document_ids"),
     [
         # Only new documents into a live index: graphrag adds them to the slot the RAG has.
         (IndexStatusEnum.COMPLETED, "new", EARLIER_INDEX, SlotEnum.A, True, {"10"}),
@@ -962,10 +962,10 @@ async def test_unfinished_full_run_with_a_live_index_clears_only_its_target_and_
     ],
 )
 async def test_run_without_a_slot_switch_builds_in_place_and_touches_no_slot_storage(
-    monkeypatch, status, submitted_status, indexed_at, slot, is_update_run, built_document_ids
+    monkeypatch, status, submitted_status, processed_at, slot, is_update_run, built_document_ids
 ):
     _rag, repo = _full_run_setup(
-        status, indexed_at=indexed_at, slot=slot, submitted_status=submitted_status
+        status, processed_at=processed_at, slot=slot, submitted_status=submitted_status
     )
     storage_log = _make_slot_monkeypatches(monkeypatch)
     build_index, captured = _build_index_logging_to(storage_log)
@@ -980,9 +980,9 @@ async def test_run_without_a_slot_switch_builds_in_place_and_touches_no_slot_sto
     assert captured["is_update_run"] is is_update_run
     assert set(captured["input_documents"]["id"]) == built_document_ids
     assert storage_log == ["build"]
-    saved_status, saved_slot, saved_indexed_at = repo.saved_rags[-1]
+    saved_status, saved_slot, saved_processed_at = repo.saved_rags[-1]
     assert (saved_status, saved_slot) == (IndexStatusEnum.COMPLETED, slot)
-    assert started <= saved_indexed_at <= datetime.now(UTC)
+    assert started <= saved_processed_at <= datetime.now(UTC)
 
 
 @pytest.mark.parametrize(
@@ -998,7 +998,7 @@ async def test_old_slot_that_fails_to_clear_after_the_switch_keeps_the_finished_
 ):
     """The switch is committed: a cancel while the old slot clears still ends the task
     cancelled, but the RAG stays as the finished run saved it."""
-    _rag, repo = _full_run_setup(status, indexed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    _rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
     storage_log = _make_slot_monkeypatches(
         monkeypatch, failing_prefix="graphrag/rag_1/a", clear_error=clear_error
     )
@@ -1013,9 +1013,9 @@ async def test_old_slot_that_fails_to_clear_after_the_switch_keeps_the_finished_
 
     # The new slot, which now holds the index, is never cleared after the build.
     assert storage_log == ["graphrag/rag_1/b", "build", "graphrag/rag_1/a"]
-    saved_status, saved_slot, saved_indexed_at = repo.saved_rags[-1]
+    saved_status, saved_slot, saved_processed_at = repo.saved_rags[-1]
     assert (saved_status, saved_slot) == (IndexStatusEnum.COMPLETED, SlotEnum.B)
-    assert started <= saved_indexed_at <= datetime.now(UTC)
+    assert started <= saved_processed_at <= datetime.now(UTC)
 
 
 class _UoWFailingAfterTheFinishingCommit(FakeUoW):
@@ -1053,7 +1053,7 @@ async def test_cancel_or_error_after_the_finishing_commit_leaves_the_rag_finishe
     monkeypatch, error
 ):
     _rag, repo = _full_run_setup(
-        IndexStatusEnum.COMPLETED, indexed_at=EARLIER_INDEX, slot=SlotEnum.A
+        IndexStatusEnum.COMPLETED, processed_at=EARLIER_INDEX, slot=SlotEnum.A
     )
     storage_log = _make_slot_monkeypatches(monkeypatch)
     build_index, _captured = _build_index_logging_to(storage_log)
@@ -1066,9 +1066,9 @@ async def test_cancel_or_error_after_the_finishing_commit_leaves_the_rag_finishe
         ).execute(_make_request(frozenset({10})))
 
     assert storage_log == ["graphrag/rag_1/b", "build"]
-    saved_status, saved_slot, saved_indexed_at = repo.saved_rags[-1]
+    saved_status, saved_slot, saved_processed_at = repo.saved_rags[-1]
     assert (saved_status, saved_slot) == (IndexStatusEnum.COMPLETED, SlotEnum.B)
-    assert started <= saved_indexed_at <= datetime.now(UTC)
+    assert started <= saved_processed_at <= datetime.now(UTC)
     assert repo.status_updates == [(frozenset({10}), DocumentStatusEnum.COMPLETED)]
 
 
@@ -1076,7 +1076,7 @@ async def test_cancel_or_error_after_the_finishing_commit_leaves_the_rag_finishe
     "status", [IndexStatusEnum.COMPLETED, IndexStatusEnum.OUTDATED], ids=lambda status: status.value
 )
 async def test_cancel_while_the_switch_is_saved_does_not_clear_the_new_slot(monkeypatch, status):
-    rag, repo = _full_run_setup(status, indexed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
     storage_log = _make_slot_monkeypatches(monkeypatch)
     build_index, _captured = _build_index_logging_to(storage_log)
     monkeypatch.setattr(graph_indexer, "build_index", build_index)
@@ -1102,7 +1102,7 @@ async def test_cancel_while_the_switch_is_saved_does_not_clear_the_new_slot(monk
 
 
 def _missing_file_setup(status: IndexStatusEnum) -> tuple[Rag, FakeGraphRagRepo, dict]:
-    rag, repo = _full_run_setup(status, indexed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
     for document in repo._documents:
         if document.id == 10:
             del _STORED_FILES[document.content_key]
@@ -1110,13 +1110,13 @@ def _missing_file_setup(status: IndexStatusEnum) -> tuple[Rag, FakeGraphRagRepo,
 
 
 def _missing_config_setup(status: IndexStatusEnum) -> tuple[Rag, FakeGraphRagRepo, dict]:
-    rag, repo = _full_run_setup(status, indexed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
     repo._config = None
     return rag, repo, {}
 
 
 def _undecryptable_secret_setup(status: IndexStatusEnum) -> tuple[Rag, FakeGraphRagRepo, dict]:
-    rag, repo = _full_run_setup(status, indexed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
     return rag, repo, {"llm_api_key": "sk-never-sealed"}
 
 
@@ -1125,7 +1125,7 @@ def _chunking_outside_limits_setup(
 ) -> tuple[Rag, FakeGraphRagRepo, dict]:
     rag, repo = _full_run_setup(
         status,
-        indexed_at=EARLIER_INDEX,
+        processed_at=EARLIER_INDEX,
         slot=SlotEnum.A,
         config=_make_config(chunk_size=10001, chunk_overlap=0),
     )
@@ -1148,7 +1148,7 @@ def _chunking_outside_limits_setup(
 async def test_run_that_fails_before_claiming_its_documents_keeps_the_live_index(
     monkeypatch, status, setup, raised
 ):
-    """The RAG keeps its slot and `indexed_at`, and the live slot is never cleared.
+    """The RAG keeps its slot and `processed_at`, and the live slot is never cleared.
 
     Clearing the other slot, which holds no index the RAG shows, is allowed either way.
     """

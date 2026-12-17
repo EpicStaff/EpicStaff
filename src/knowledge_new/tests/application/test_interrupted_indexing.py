@@ -127,12 +127,12 @@ async def test_a_processing_rag_is_failed_with_the_restart_text_and_holds_no_doc
     assert repo.error_messages[5] == INTERRUPTED_TEXT
 
 
-async def test_recovery_keeps_the_graph_slot_the_reasons_and_the_earlier_index_time():
-    indexed_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+async def test_recovery_keeps_the_graph_slot_the_reasons_and_the_earlier_processed_time():
+    processed_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     rag = _processing_rag(
         6,
         slot=SlotEnum.B,
-        indexed_at=indexed_at,
+        processed_at=processed_at,
         outdated_reasons={"chunk_size": "changed"},
     )
     uow = FakeUoW(graph=[rag])
@@ -140,9 +140,9 @@ async def test_recovery_keeps_the_graph_slot_the_reasons_and_the_earlier_index_t
     await _recovery(uow).execute()
 
     stored = uow.graph_rag_repo.committed[6]
-    assert (stored.slot, stored.indexed_at, stored.outdated_reasons) == (
+    assert (stored.slot, stored.processed_at, stored.outdated_reasons) == (
         SlotEnum.B,
-        indexed_at,
+        processed_at,
         {"chunk_size": "changed"},
     )
 

@@ -580,6 +580,7 @@ class CollectionManagementService:
             "chunks_count": chunks_count,
             "embeddings_count": embeddings_count,
             "indexing_document_config_ids": naive_rag.indexing_document_config_ids,
+            "processed_at": naive_rag.processed_at,
             "created_at": naive_rag.created_at,
             "updated_at": naive_rag.updated_at,
         }
@@ -620,7 +621,7 @@ class CollectionManagementService:
             "documents_count": documents_count,
             "processing_document_ids": list(graph_rag.indexing_document_config_ids),
             "message": graph_rag.error_message,
-            "indexed_at": graph_rag.indexed_at,
+            "processed_at": graph_rag.processed_at,
             "created_at": graph_rag.created_at,
             "updated_at": graph_rag.updated_at,
         }

@@ -2,9 +2,10 @@ import { Dialog } from '@angular/cdk/dialog';
 import { HttpRequest, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideRouter, Router, Routes } from '@angular/router';
 import { ConfirmationDialogService } from '@shared/components';
-import { ResourceCode } from '@shared/models';
+import { ActionCode, ResourceCode } from '@shared/models';
 import { NEVER, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -12,8 +13,14 @@ import { ProfileService } from '../../../../services/auth/profile.service';
 import { memberOf, ORGANIZATION_A } from '../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import {
+    ImportWithReviewConfig,
+    ImportWithReviewService,
+} from '../../../flows/components/import-review-dialog/import-with-review.service';
 import { VenvDialogComponent } from '../../components/venv-dialog/venv-dialog.component';
+import { CustomLibrary } from '../../models/custom-library.model';
 import { Venv, VenvStatus } from '../../models/venv.model';
+import { CustomLibrariesListPageComponent } from '../custom-libraries-list-page/custom-libraries-list-page.component';
 import { VenvsListPageComponent } from './venvs-list-page.component';
 
 const API_URL = 'http://api/';
@@ -29,6 +36,19 @@ function venv(id: number, name: string, status: VenvStatus = 'completed'): Venv 
         error: null,
         owner: null,
         created_at: null,
+        is_favorite: false,
+    };
+}
+
+function customLibrary(id: number, name: string): CustomLibrary {
+    return {
+        id,
+        name,
+        owner: null,
+        status: 'completed',
+        error: null,
+        created_at: '2026-01-02T03:04:05Z',
+        updated_at: '2026-01-02T03:04:05Z',
         is_favorite: false,
     };
 }
@@ -85,7 +105,7 @@ describe('VenvsListPageComponent', () => {
                 provideRouter([]),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
-                { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
+                { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() } },
             ],
         });
 
@@ -189,6 +209,36 @@ describe('VenvsListPageComponent', () => {
         fixture.detectChanges();
     }
 
+    /** Ticks the checkbox of the venv card at `index`. */
+    function tick(index: number): void {
+        host.querySelectorAll<HTMLInputElement>('[data-test="venv-card-select"] input').item(index).click();
+        fixture.detectChanges();
+    }
+
+    /** Opens a Bulk Actions or ⋮ menu inside `menuSelector`; its items render in the overlay, outside the host. */
+    function openMenu(menuSelector: string): HTMLElement[] {
+        host.querySelector<HTMLElement>(`${menuSelector} [data-test="actions-menu-trigger"]`)!.click();
+        fixture.detectChanges();
+        return Array.from(document.querySelectorAll<HTMLElement>('.actions-menu__item'));
+    }
+
+    /** Picks the venv card at `index` through Select in its ⋮ menu, which also starts the picking. */
+    function selectFromMenu(index: number): void {
+        host.querySelectorAll<HTMLElement>('[data-test="venv-card-menu"] [data-test="actions-menu-trigger"]')
+            .item(index)
+            .click();
+        fixture.detectChanges();
+        document.querySelector<HTMLElement>('[data-test="actions-menu-select"]')!.click();
+        fixture.detectChanges();
+    }
+
+    function bulk(action: string): void {
+        openMenu('[data-test="venvs-bulk-actions"]')
+            .find((item) => item.dataset['test'] === `actions-menu-${action}`)!
+            .click();
+        fixture.detectChanges();
+    }
+
     it('updates only the venvs I pick, then reloads the list', () => {
         vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(true));
         answerList([
@@ -197,19 +247,16 @@ describe('VenvsListPageComponent', () => {
             venvWithUpdate(3, 'gamma', 'six'),
         ]);
 
-        click('[data-test="venvs-select-button"]');
-        const cards = host.querySelectorAll<HTMLElement>('.venv-card');
-        cards[0].click();
-        cards[2].click();
-        fixture.detectChanges();
-        click('[data-test="venvs-update-libraries-button"] button');
+        selectFromMenu(0);
+        tick(2);
+        bulk('update-libraries');
 
         http.expectOne(`${API_URL}venvs/1/`).flush(venv(1, 'alpha', 'declared'));
         http.expectOne(`${API_URL}venvs/3/`).flush(venv(3, 'gamma', 'declared'));
         http.expectNone(`${API_URL}venvs/2/`);
         fixture.detectChanges();
         answerList([venv(1, 'alpha', 'declared'), venvWithUpdate(2, 'beta', 'numpy'), venv(3, 'gamma', 'declared')]);
-        expect(host.querySelector('[data-test="venvs-selection-bar"]')).toBeNull();
+        expect(host.querySelectorAll('.venv-card--selected')).toHaveLength(0);
     });
 
     function updatableVenv(): Venv {
@@ -309,9 +356,8 @@ describe('VenvsListPageComponent', () => {
     }
 
     function updateSelected(): void {
-        click('[data-test="venvs-select-button"]');
-        click('[data-test="venvs-select-all-button"] button');
-        click('[data-test="venvs-update-libraries-button"] button');
+        bulk('select-all');
+        bulk('update-libraries');
     }
 
     it('updates every picked venv that has updates, one rebuild each, and skips the others', () => {
@@ -365,25 +411,137 @@ describe('VenvsListPageComponent', () => {
         answerList([venv(1, 'alpha'), venv(2, 'beta', 'declared')]);
     });
 
-    it('offers no bulk update when no picked venv has one', () => {
+    it('says so and sends nothing when no picked venv has updates', () => {
         answerList([venv(1, 'alpha')]);
 
-        click('[data-test="venvs-select-button"]');
-        click('[data-test="venvs-select-all-button"] button');
+        updateSelected();
 
-        expect(
-            host.querySelector<HTMLButtonElement>('[data-test="venvs-update-libraries-button"] button')!.disabled
-        ).toBe(true);
+        expect(TestBed.inject(ToastService).info).toHaveBeenCalledWith(
+            'None of the selected virtual environments has library updates.'
+        );
+        expect(http.match((request) => request.method === 'PATCH')).toHaveLength(0);
     });
 
-    it('keeps Update libraries off until a venv is picked', () => {
+    it('offers only Select all in Bulk Actions until a venv is picked', () => {
         answerList([venvWithUpdate(1, 'alpha', 'pandas')]);
 
-        click('[data-test="venvs-select-button"]');
+        expect(openMenu('[data-test="venvs-bulk-actions"]').map((item) => item.textContent!.trim())).toEqual([
+            'Select all',
+        ]);
+    });
 
-        expect(
-            host.querySelector<HTMLButtonElement>('[data-test="venvs-update-libraries-button"] button')!.disabled
-        ).toBe(true);
+    it('shows the checkboxes only once I pick a venv, and hides them when I deselect all', () => {
+        answerList([venv(1, 'alpha'), venv(2, 'beta')]);
+        expect(host.querySelector('[data-test="venv-card-select"]')).toBeNull();
+
+        selectFromMenu(1);
+        expect(host.querySelectorAll('[data-test="venv-card-select"]')).toHaveLength(2);
+        expect(host.querySelectorAll('.venv-card--selected')).toHaveLength(1);
+
+        bulk('select-all');
+        bulk('deselect-all');
+        expect(host.querySelector('[data-test="venv-card-select"]')).toBeNull();
+    });
+
+    it('offers the actions on what I picked once a venv is picked', () => {
+        answerList([venvWithUpdate(1, 'alpha', 'pandas'), venv(2, 'beta')]);
+
+        selectFromMenu(0);
+
+        expect(openMenu('[data-test="venvs-bulk-actions"]').map((item) => item.textContent!.trim())).toEqual([
+            'Select all',
+            'Deselect all',
+            'Update libraries (1)',
+            'Export selected',
+        ]);
+    });
+
+    it('exports one venv from its card menu', () => {
+        answerList([venv(1, 'alpha'), venv(2, 'beta')]);
+
+        const cardMenus = host.querySelectorAll<HTMLElement>(
+            '[data-test="venv-card-menu"] [data-test="actions-menu-trigger"]'
+        );
+        cardMenus.item(1).click();
+        fixture.detectChanges();
+        document.querySelector<HTMLElement>('[data-test="actions-menu-export"]')!.click();
+        fixture.detectChanges();
+
+        const start = http.expectOne({ method: 'POST', url: `${API_URL}venvs/export-jobs/` });
+        expect(start.request.body).toEqual({ ids: [2] });
+    });
+
+    it('exports the venvs I pick after Export as one job, then leaves the picking', () => {
+        answerList([venv(1, 'alpha'), venv(2, 'beta'), venv(3, 'gamma')]);
+
+        click('[data-test="venvs-export-button"]');
+        tick(0);
+        tick(2);
+        expect(host.querySelector('[data-test="venvs-export-selected-button"]')!.textContent).toContain(
+            'Export 2 virtual environments'
+        );
+        click('[data-test="venvs-export-selected-button"]');
+
+        const start = http.expectOne({ method: 'POST', url: `${API_URL}venvs/export-jobs/` });
+        expect(start.request.body).toEqual({ ids: [1, 3] });
+        expect(host.querySelectorAll('.venv-card--selected')).toHaveLength(0);
+        expect(host.querySelector('[data-test="venvs-export-button"]')).not.toBeNull();
+    });
+
+    it('exports the custom libraries I pick from the header of their tab', () => {
+        answerList([]);
+        fixture.componentInstance.selectTab('custom-libraries');
+        fixture.detectChanges();
+        fixture.debugElement.query(By.directive(CustomLibrariesListPageComponent)).componentInstance.reload();
+        http.expectOne((request) => request.url === `${API_URL}custom-libraries/`).flush({
+            count: 2,
+            limit: 1000,
+            offset: 0,
+            next: null,
+            previous: null,
+            result: [customLibrary(1, 'acme-utils'), customLibrary(2, 'acme-ml')],
+        });
+        fixture.detectChanges();
+
+        click('[data-test="custom-libraries-export-button"]');
+        host.querySelectorAll<HTMLInputElement>('[data-test="custom-library-card-select"] input').item(1).click();
+        fixture.detectChanges();
+        expect(host.querySelector('[data-test="custom-libraries-export-selected-button"]')!.textContent).toContain(
+            'Export 1 custom libraries'
+        );
+        click('[data-test="custom-libraries-export-selected-button"]');
+
+        const start = http.expectOne({ method: 'POST', url: `${API_URL}custom-libraries/export-jobs/` });
+        expect(start.request.body).toEqual({ ids: [2] });
+        expect(host.querySelector('[data-test="custom-libraries-export-button"]')).not.toBeNull();
+    });
+
+    it('sends nothing when I cancel the export picking', () => {
+        answerList([venv(1, 'alpha')]);
+
+        click('[data-test="venvs-export-button"]');
+        tick(0);
+        click('[data-test="venvs-export-cancel-button"]');
+
+        expect(http.match((request) => request.url.includes('export-jobs'))).toHaveLength(0);
+        expect(host.querySelectorAll('.venv-card--selected')).toHaveLength(0);
+    });
+
+    it('imports a venv archive from the header, then reloads the venvs and the custom libraries it may carry', () => {
+        answerList([]);
+        let config: ImportWithReviewConfig | undefined;
+        vi.spyOn(TestBed.inject(ImportWithReviewService), 'pickAndImport').mockImplementation((given) => {
+            config = given;
+            return of({});
+        });
+
+        click('[data-test="venvs-import-button"]');
+
+        expect(config?.accept).toBe('.zip');
+        config!.importFile(new File(['zip'], 'venv.zip')).subscribe();
+        http.expectOne({ method: 'POST', url: `${API_URL}venvs/import/` });
+        expect(listRequests()).toHaveLength(1);
+        expect(http.match((request) => request.url === `${API_URL}custom-libraries/`)).toHaveLength(1);
     });
 });
 
@@ -410,7 +568,7 @@ describe('VenvsListPageComponent remembered sort', () => {
                     provide: PermissionsService,
                     useValue: { can: () => true, canAny: () => true, setSuperadmin: vi.fn() },
                 },
-                { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
+                { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() } },
             ],
         });
         http = TestBed.inject(HttpTestingController);
@@ -467,7 +625,10 @@ describe('VenvsListPageComponent permissions', () => {
     );
     afterEach(() => vi.unstubAllGlobals());
 
-    function configure(can: (resource: ResourceCode) => boolean, routes: Routes = []): ReturnType<typeof vi.fn> {
+    function configure(
+        can: (resource: ResourceCode, action?: ActionCode) => boolean,
+        routes: Routes = []
+    ): ReturnType<typeof vi.fn> {
         const openDialog = vi.fn(() => ({ closed: NEVER }));
         TestBed.configureTestingModule({
             providers: [
@@ -476,7 +637,7 @@ describe('VenvsListPageComponent permissions', () => {
                 provideRouter(routes),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 { provide: PermissionsService, useValue: { can, canAny: can } },
-                { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
+                { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() } },
                 { provide: Dialog, useValue: { open: openDialog } },
             ],
         });
@@ -505,6 +666,21 @@ describe('VenvsListPageComponent permissions', () => {
                 expect.objectContaining({ data: { venv: venvs[1] } })
             );
         }
+    });
+
+    it('offers neither Import nor Export to a caller who may only read venvs', () => {
+        configure((resource, action) => resource === ResourceCode.Venvs && action === ActionCode.Read);
+        const fixture = TestBed.createComponent(VenvsListPageComponent);
+        fixture.detectChanges();
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url === `${API_URL}venvs/`)
+            .flush(page([venv(1, 'alpha')]));
+        fixture.detectChanges();
+
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('.venv-card__name')).not.toBeNull();
+        expect(host.querySelector('[data-test="venvs-import-button"]')).toBeNull();
+        expect(host.querySelector('[data-test="venvs-export-button"]')).toBeNull();
     });
 
     it('neither shows nor fetches custom libraries for a caller who may not read them', () => {

@@ -696,12 +696,16 @@ class TestCollectionPool:
             ("naive", "completed", None, False),
             ("naive", "completed", "null-vector", False),
             ("naive", "completed", "binned", False),
-            # Graph: `indexed_at`, unless it is new or being indexed.
-            ("graph", "completed", "indexed_at", True),
-            ("graph", "failed", "indexed_at", True),
+            # Graph: `processed_at IS NOT NULL` is the sole marker of a usable index — it
+            # is stamped only when a run finishes successfully, and a failed or cancelled
+            # rebuild runs in the other slot so the earlier stamp (and its index) stay.
+            ("graph", "completed", "processed_at", True),
+            ("graph", "failed", "processed_at", True),
+            ("graph", "cancelled", "processed_at", True),
+            ("graph", "processing", "processed_at", True),
+            ("graph", "new", "processed_at", True),
             ("graph", "completed", None, False),
-            ("graph", "processing", "indexed_at", False),
-            ("graph", "new", "indexed_at", False),
+            ("graph", "failed", None, False),
         ],
     )
     def test_collection_is_searched_only_through_a_rag_with_a_usable_index(
@@ -793,7 +797,7 @@ def _rag_with_index(collection, rag_type: str, rag_status: str, index: str | Non
     rag = GraphRag.objects.create(
         base_rag_type=base_rag_type, embedder=embedder, rag_status=rag_status
     )
-    if index == "indexed_at":
+    if index == "processed_at":
         index_graph_rag(rag)
     return rag
 

@@ -72,7 +72,7 @@ class ArchiveMemberMissingError(InvalidArchiveError):
 
 def invalid_archive(reason: str) -> InvalidArchiveError:
     """The error for an archive the import refuses, with the reason the user sees."""
-    return InvalidArchiveError({"code": "invalid_archive", "detail": reason})
+    return InvalidArchiveError(reason, code="invalid_archive")
 
 
 _SIZE_UNITS = (("GB", 1024**3), ("MB", 1024**2), ("KB", 1024))
@@ -288,7 +288,7 @@ class ImportArchive:
             ArchiveMemberMissingError: The archive has no member with this name.
         """
         if member not in self._names:
-            raise ArchiveMemberMissingError({"code": "archive_member_missing", "detail": member})
+            raise ArchiveMemberMissingError(member, code="archive_member_missing")
         return self._zip.getinfo(member).file_size
 
     def open_member(self, member: str) -> GuardedMemberReader:
@@ -298,7 +298,7 @@ class ImportArchive:
             ArchiveMemberMissingError: The archive has no member with this name.
         """
         if member not in self._names:
-            raise ArchiveMemberMissingError({"code": "archive_member_missing", "detail": member})
+            raise ArchiveMemberMissingError(member, code="archive_member_missing")
         return GuardedMemberReader(self._zip.open(member), self._guard, member)
 
     def close(self) -> None:
