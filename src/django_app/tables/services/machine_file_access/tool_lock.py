@@ -25,7 +25,6 @@ from tables.services.machine_file_access.errors import (
     _RunsWithFileAccessDeniedError,
 )
 from tables.services.machine_file_access.flow_files import FLOW_FILE_ROW_COLUMNS, slot_running
-from tables.services.machine_file_access.node_lists import _python_code_changed
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _INLINE_TOOL_CONNECTIONS,
@@ -35,6 +34,10 @@ from tables.services.machine_file_access.rows import (
 )
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.secret_use_checks import installed_libraries
+
+# What a nested PythonCode changes about the run: its source, its entrypoint, the arguments
+# it is called with and the environment it runs in (which is where its libraries come from).
+PYTHON_CODE_STEERING_FIELDS: tuple[str, ...] = ("code", "entrypoint", "global_kwargs", "venv")
 
 _VENV_LIBRARIES_LOCKED = (
     "Code that runs in this virtual environment has file access you don't have. "
@@ -345,6 +348,21 @@ def _save_changes_what_tool_runs(tool: PythonCodeTool, validated_data: dict) -> 
     return "python_code" in validated_data and _python_code_changed(
         tool.python_code, validated_data["python_code"]
     )
+
+
+def _python_code_changed(current, incoming) -> bool:
+    """Whether the nested PythonCode data differs from the stored code in what it runs."""
+    if current is None or incoming is None:
+        return current is not incoming
+    for field_name in PYTHON_CODE_STEERING_FIELDS:
+        if field_name not in incoming:
+            continue
+        if field_name == "venv":
+            if getattr(incoming["venv"], "pk", incoming["venv"]) != current.venv_id:
+                return True
+        elif incoming[field_name] != getattr(current, field_name):
+            return True
+    return False
 
 
 def _tool_locked(tool: PythonCodeTool) -> str:

@@ -11,8 +11,6 @@ from tables.models import (
     FileExtractorNode,
     Graph,
     GraphStorageFilePermission,
-    NodeStorageAccessItem,
-    NodeStorageAccessList,
     Session,
     SessionStorageFile,
     StorageFile,
@@ -135,8 +133,8 @@ class TestOnSoftDelete:
         StorageFileSync.on_upload(org.id, "a.txt", size=1)
         row = StorageFile.objects.get(org=org, path="a.txt")
         graph = Graph.objects.create(org=org, name="Uses a file")
-        NodeStorageAccessItem.objects.create(
-            access_list=NodeStorageAccessList.objects.create(), storage_file=row
+        GraphStorageFilePermission.objects.create(
+            graph=graph, storage_file=row, permissions=Permission.READ
         )
         SessionStorageFile.objects.create(session=Session.objects.create(graph=graph), storage_file=row)
         surface = Surface.objects.create(org=org, name="Reads a file")
@@ -144,7 +142,7 @@ class TestOnSoftDelete:
 
         StorageFileSync.on_soft_delete(org.id, "a.txt", user=None)
 
-        assert not NodeStorageAccessItem.objects.filter(storage_file=row).exists()
+        assert not GraphStorageFilePermission.all_objects.filter(storage_file=row).exists()
         assert not SessionStorageFile.objects.filter(storage_file=row).exists()
         assert not SurfaceStorageItem.all_objects.filter(storage_file=row).exists()
 
@@ -168,8 +166,10 @@ class TestDeleteFailures:
         seed_file(manager._backend, org.id, "docs/a.txt", b"a")
         seed_file(manager._backend, org.id, "docs/b.txt", b"b")
         row = StorageFile.objects.get(org=org, path="docs/a.txt")
-        NodeStorageAccessItem.objects.create(
-            access_list=NodeStorageAccessList.objects.create(), storage_file=row
+        GraphStorageFilePermission.objects.create(
+            graph=Graph.objects.create(org=org, name="Uses a file"),
+            storage_file=row,
+            permissions=Permission.READ,
         )
         real_rename = manager._backend.rename
 
@@ -185,7 +185,7 @@ class TestDeleteFailures:
             manager.delete(org.id, "docs", user=None)
 
         assert StorageFile.objects.filter(org=org, path__startswith="docs/").count() == 3
-        assert NodeStorageAccessItem.objects.filter(storage_file=row).exists()
+        assert GraphStorageFilePermission.objects.filter(storage_file=row).exists()
         assert not any(".recycle-bin" in key for key in _objects(manager))
         assert _objects(manager)[f"org_{org.id}/docs/a.txt"][0] == b"a"
 

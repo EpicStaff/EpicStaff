@@ -66,7 +66,7 @@ class _RequestReferences:
 def _values_at(holder, hops: Sequence[str]) -> list:
     """The objects a serializer field renders for `holder`: each row of a related manager."""
     # Read as DRF reads a field's source: a mapping by key, a missing related row as None,
-    # which ends the path (a node without a file access list has no rows).
+    # which ends the path.
     value = holder
     for hop in hops:
         value = get_attribute(value, [hop])

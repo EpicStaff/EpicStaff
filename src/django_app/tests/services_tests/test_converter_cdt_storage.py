@@ -1,18 +1,18 @@
 """Storage a classification decision table's pre and post code slots get from the converter.
 
-Both slots always get the session's storage scope; what each may reach is the file
-access list of its own slot.
+Both slots always get the session's storage scope; what each may reach is the rows of
+its flow's Flow files that slot picks.
 """
 
 import pytest
 
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from rbac.models import Organization
+from rbac.models.enums import Permission
 from tables.models import (
     ClassificationDecisionTableNode,
     Graph,
-    NodeStorageAccessItem,
-    NodeStorageAccessList,
+    GraphStorageFilePermission,
     PythonCode,
     StorageFile,
 )
@@ -35,18 +35,18 @@ def _convert(node, graph_id, session_id):
 
 
 @pytest.mark.django_db
-def test_each_slot_gets_the_session_scope_and_its_own_list():
+def test_each_slot_gets_the_session_scope_and_its_own_picks():
     org = Organization.objects.create(name="Org CDT A")
     graph = Graph.objects.create(name="cdt-g1", org=org)
-    pre_list = NodeStorageAccessList.objects.create()
-    NodeStorageAccessItem.objects.create(
-        access_list=pre_list,
+    row = GraphStorageFilePermission.objects.create(
+        graph=graph,
         storage_file=StorageFile.objects.create(org=org, name="in.csv", path="in.csv"),
-        can_view="allow",
+        permissions=int(Permission.READ),
     )
     node = ClassificationDecisionTableNode.objects.create(
-        graph=graph, pre_python_code=_code(), post_python_code=_code(), pre_storage_access_list=pre_list
+        graph=graph, pre_python_code=_code(), post_python_code=_code()
     )
+    node.pre_graph_storage_file_permissions.add(row)
 
     data = _convert(node, graph.pk, session_id=7)
 

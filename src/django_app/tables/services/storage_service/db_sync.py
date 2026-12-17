@@ -500,12 +500,11 @@ def storage_file_link_models() -> tuple[type, ...]:
         InlineSurfaceStorageItem,
         SurfaceStorageItem,
     )
-    from tables.models import GraphStorageFilePermission, NodeStorageAccessItem, SessionStorageFile
+    from tables.models import GraphStorageFilePermission, SessionStorageFile
 
     return (
         SessionStorageFile,
         GraphStorageFilePermission,
-        NodeStorageAccessItem,
         SurfaceStorageItem,
         InlineSurfaceStorageItem,
         AgentInlineSurfaceStorageItem,

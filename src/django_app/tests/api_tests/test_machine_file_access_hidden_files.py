@@ -1,10 +1,10 @@
-"""A file the reader cannot view reads as `storage_file: null` on every file access row.
+"""A file the reader cannot view reads as `storage_file: null` on every surface row.
 
 The custom role "Flow builder" edits flows and surfaces and views every file except
 "payroll.csv", which its own rule hides; "report.csv" it may view. Its path still shows
-in `reference_names` (spec 6.4). Sending a hidden row back as it was read keeps it as
-stored; a hidden id the row does not hold yet answers like a missing one. Exercised over
-HTTP with the real services.
+in `reference_names` (spec 6.4). Saving a node's own surface without its rows keeps the
+hidden ones. Exercised over HTTP with the real services. Rows and picks of Flow files are
+pinned by `test_flow_files_save.py` and `test_flow_file_picks.py`.
 """
 
 import pytest
@@ -21,18 +21,15 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.graph_versioning.services import GraphVersioningService
-from tables.models import Graph, PythonCode
-from tables.models.graph_models import AgentNode, PythonNode, StartNode, TaskNode
-from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
+from tables.models import Graph
+from tables.models.graph_models import AgentNode, StartNode, TaskNode
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 EVERY_ACTION = int(
     Permission.READ | Permission.CREATE | Permission.UPDATE | Permission.DELETE | Permission.USE
 )
-ALLOW, DENY, UNSET = "allow", "deny", "unset"
-MISSING_FILE_ID = 999_999
+ALLOW = "allow"
 
 
 @pytest.fixture
@@ -69,31 +66,6 @@ def flow(acme):
     return graph
 
 
-@pytest.fixture
-def code_node(flow, files):
-    """A python node whose list views "payroll.csv" (hidden) and "report.csv"."""
-    payroll, report, _ = files
-    access_list = NodeStorageAccessList.objects.create()
-    NodeStorageAccessItem.objects.create(
-        access_list=access_list, storage_file=payroll, can_view=ALLOW, can_edit=DENY
-    )
-    NodeStorageAccessItem.objects.create(access_list=access_list, storage_file=report, can_view=ALLOW)
-    return PythonNode.objects.create(
-        graph=flow,
-        node_name="code",
-        python_code=PythonCode.objects.create(code="def main(): return 1", entrypoint="main"),
-        storage_access_list=access_list,
-    )
-
-
-def _stored_rows(node):
-    return sorted(
-        node.storage_access_list.storage_items.values_list(
-            "storage_file__path", "can_list", "can_view", "can_edit", "can_delete"
-        )
-    )
-
-
 def _shown(rows):
     """Each row as (storage_file, the path it names, can_view), by path."""
     return sorted(
@@ -103,19 +75,6 @@ def _shown(rows):
         ),
         key=lambda row: row[1],
     )
-
-
-@pytest.mark.django_db
-def test_a_node_list_shows_a_hidden_file_as_null_with_its_path(builder_client, code_node, files):
-    _, report, _ = files
-
-    response = builder_client.get(f"/api/pythonnodes/{code_node.pk}/")
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert _shown(response.data["storage_access_list"]) == [
-        (None, "payroll.csv", ALLOW),
-        (report.pk, "report.csv", ALLOW),
-    ]
 
 
 @pytest.mark.django_db
@@ -189,60 +148,6 @@ def test_a_nodes_combined_surface_shows_a_hidden_file_as_null(
 
 
 @pytest.mark.django_db
-def test_a_version_preview_shows_a_hidden_file_as_null(builder_client, flow, code_node, files):
-    _, report, _ = files
-    version = GraphVersioningService().save_version(graph=flow, name="with files")
-
-    response = builder_client.get(reverse("graph-versions-preview", args=[version.pk]))
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    (node,) = [
-        node for node in response.data["snapshot"]["nodes"] if node["node_type"] == "PythonNode"
-    ]
-    shown_files = [row["storage_file"] for row in node["storage_access_list"]]
-    assert sorted(shown_files, key=lambda file_id: file_id or 0) == [None, report.pk]
-
-
-@pytest.mark.django_db
-def test_sending_a_hidden_row_back_as_null_keeps_it_as_stored(builder_client, code_node, files):
-    _, report, _ = files
-
-    response = builder_client.patch(
-        f"/api/pythonnodes/{code_node.pk}/",
-        {
-            "storage_access_list": [
-                # Read as null; the flags sent do not change a row the caller cannot view.
-                {"storage_file": None, "can_view": UNSET, "can_edit": ALLOW},
-                {"storage_file": report.pk, "can_view": ALLOW, "can_list": ALLOW},
-            ]
-        },
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    code_node.refresh_from_db()
-    assert _stored_rows(code_node) == [
-        ("payroll.csv", UNSET, ALLOW, DENY, UNSET),
-        ("report.csv", ALLOW, ALLOW, UNSET, UNSET),
-    ]
-
-
-@pytest.mark.django_db
-def test_leaving_a_hidden_row_out_keeps_it(builder_client, code_node, files):
-    _, report, _ = files
-
-    response = builder_client.patch(
-        f"/api/pythonnodes/{code_node.pk}/",
-        {"storage_access_list": [{"storage_file": report.pk, "can_view": ALLOW}]},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    code_node.refresh_from_db()
-    assert [path for path, *_ in _stored_rows(code_node)] == ["payroll.csv", "report.csv"]
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("route", ["tasknodes", "agentnodes"])
 def test_an_own_surface_saved_without_its_rows_keeps_the_hidden_ones(
     route, builder_client, flow, files
@@ -270,20 +175,3 @@ def test_an_own_surface_saved_without_its_rows_keeps_the_hidden_ones(
     assert item_model.objects.filter(
         **own_surface, storage_file=payroll, can_view=ALLOW
     ).exists()
-
-
-@pytest.mark.django_db
-def test_a_new_hidden_file_answers_like_a_missing_one(builder_client, code_node, files):
-    _, _, salaries = files
-
-    def add(file_id):
-        response = builder_client.patch(
-            f"/api/pythonnodes/{code_node.pk}/",
-            {"storage_access_list": [{"storage_file": file_id, "can_view": ALLOW}]},
-            format="json",
-        )
-        code_node.refresh_from_db()
-        return response.status_code, _stored_rows(code_node)
-
-    assert add(salaries.pk) == add(MISSING_FILE_ID)
-    assert "salaries.csv" not in [path for path, *_ in _stored_rows(code_node)]

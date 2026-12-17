@@ -23,9 +23,8 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, PythonCode
+from tables.models import Graph, GraphStorageFilePermission, PythonCode
 from tables.models.graph_models import AgentNode, PythonNode, TaskNode
-from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from tables.services.copy_services.graph_copy_service import GraphCopyService
 from tables.services.machine_file_access.ceiling import _ceiling_for_user
 from tests.entity_permission_fixtures import client_of, make_role, store
@@ -95,7 +94,7 @@ def test_a_folder_row_costs_the_same_for_ten_or_a_thousand_items_the_saver_holds
     for count, folder in folders.items():
         ceiling = _ceiling_for_user(files_editor, acme.id)
         with _machine_file_access_reads() as statements:
-            ceiling.assert_holds_all([(folder.path, "folder", ALLOW, ALLOW, ALLOW, ALLOW)])
+            ceiling.assert_may_pick([(folder.path, "folder", ALLOW, ALLOW, ALLOW, ALLOW)])
         cost[count] = (len(statements), sum(rows for _, rows, _ in statements))
 
     assert cost[10] == cost[1000]
@@ -124,15 +123,20 @@ def _agent_node(flow, surface, report, index):
     return node
 
 
-def _python_node(flow, report, index):
-    access_list = NodeStorageAccessList.objects.create()
-    NodeStorageAccessItem.objects.create(access_list=access_list, storage_file=report, can_view=ALLOW)
-    return PythonNode.objects.create(
-        graph=flow,
-        node_name=f"code-{index}",
-        python_code=PythonCode.objects.create(**CODE),
-        storage_access_list=access_list,
+def _flow_row(flow, report):
+    """The row of the flow's Flow files viewing `report`, added on first use."""
+    row, _ = GraphStorageFilePermission.objects.get_or_create(
+        graph=flow, storage_file=report, defaults={"permissions": int(Permission.READ)}
     )
+    return row
+
+
+def _python_node(flow, report, index):
+    node = PythonNode.objects.create(
+        graph=flow, node_name=f"code-{index}", python_code=PythonCode.objects.create(**CODE)
+    )
+    node.graph_storage_file_permissions.add(_flow_row(flow, report))
+    return node
 
 
 def _surface_node_item(node, surface, report):
@@ -151,7 +155,7 @@ def _python_node_item(node, report):
         "graph": node.graph_id,
         "node_name": f"{node.node_name}-renamed",
         "python_code": CODE,
-        "storage_access_list": [{"storage_file": report.pk, "can_view": ALLOW}],
+        "graph_storage_file_permissions": [report.pk],
     }
 
 

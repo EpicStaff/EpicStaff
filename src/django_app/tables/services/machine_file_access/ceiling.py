@@ -164,14 +164,6 @@ class MachineFileAccessCeiling:
         shortfalls = self._shortfalls(granted)
         return self._denial(shortfalls) if shortfalls else None
 
-    def assert_holds_all(self, rows: Iterable[FileAccessRow]) -> None:
-        """Require the saver to hold every flag the rows allow: the code running under them changes.
-
-        Raises:
-            MachineFileAccessDeniedError: As `assert_may_set`.
-        """
-        self.assert_may_set(before=(), after=rows)
-
     def _assert_may_change(
         self,
         *,
@@ -447,7 +439,7 @@ class MachineFileAccessCeiling:
     ) -> set[Key]:
         """Return the keys whose rows allow a flag the saver may not hand out.
 
-        As `assert_holds_all` judges each key's rows, but in the ceiling's queries once
+        As `assert_may_set` judges each key's rows without a before, but in the ceiling's queries once
         for every key, and without the refusal's wording: for a page telling which of its
         items are locked. Whether a flag is held on a path depends on that flag alone, so
         judging every key's flags together answers each key as judging it alone would.
@@ -700,7 +692,7 @@ def _judged_change(
 
     Code runs anew with the rows when it changes under them, and when a tool using
     storage is newly allowed on the machine: either may read every row, so every allowed
-    flag of `after` needs the saver's action (`assert_holds_all`, spec 8.2).
+    flag of `after` needs the saver's action (spec 8.2).
     """
     return ((), after) if code_runs_anew else (before, after)
 
@@ -726,7 +718,7 @@ def _newly_granted(
 
     Denies of `after` are read only against `before`'s denies, never to hide an allow of
     `after`: rows merged from several machines (a python tool's) are never under-checked.
-    With no `before`, every allowed flag is new, as `assert_holds_all` needs.
+    With no `before`, every allowed flag is new.
 
     With `meets_unseen_allows` (a shared surface, whose machines combine it with lists
     this change does not see), every deny of `before` that no deny of `after` still

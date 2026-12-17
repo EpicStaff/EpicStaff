@@ -12,8 +12,9 @@ point per owner type, each resolving the owning organization through its own
 FK path and then sharing `_revoke_and_delete`, which is the single place that
 talks to the storage backend to delete a service account and drop its row.
 
-Credentials come from the compiled file access lists of the machines and nothing
-else: nothing here reads who started the run.
+Credentials come from the compiled file access of the machines and nothing else (the
+Flow files rows a code slot picks; an agent's surfaces, in a flow capped by its Flow files):
+nothing here reads who started the run.
 
 Python code writes to storage without telling django, so each account records the
 folders its policy grants, and a revocation that ends a run first reconciles them into
@@ -31,7 +32,6 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from loguru import logger
 from rbac.models import Organization
-from realtime.models import RealtimeAgentChat
 from src.shared.models.sessions import SessionData
 from src.shared.models.storage_scope import StorageAction, StorageCredentials
 from tables.models import PythonCodeResult, Session
@@ -40,6 +40,7 @@ from tables.services.machine_file_access.errors import MachineFileAccessTooLarge
 from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.reconciler import StorageReconciler
 
+from realtime.models import RealtimeAgentChat
 from storage_credentials.clients.minio_admin_client import StorageAdminGateway
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,

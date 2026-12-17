@@ -10,7 +10,7 @@ caused the model to over-generalise a single denial example to unrelated
 paths and operations.
 
 Each line states what the run's storage credentials enforce on that path, the
-way the storage policy applies the file access list: a folder's flags reach
+way the storage policy applies the file access entries: a folder's flags reach
 everything inside it, a deny wins over any allow, viewing a folder also lists
 it, and a file has no "list" of its own (it is listed through its folder).
 Permission verbs mean different things for a folder than for a file, so the

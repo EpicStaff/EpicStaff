@@ -22,6 +22,5 @@ class PythonNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serializers.Model
             "created_at",
             "updated_at",
             "created_by",
-            "storage_access_list",
             "graph_storage_file_permissions",
         ]

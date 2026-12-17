@@ -92,7 +92,6 @@ from .knowledge_models.collection_models import (
 from .label_models import Label
 from .llm_models import SystemOneConfig
 from .mcp_models import McpTool
-from .node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from .organization_spend_models import OrganizationSpend
 from .python_models import (
     PythonCode,
@@ -190,8 +189,6 @@ __all__ = [
     "MessageType",
     "MetadataMixin",
     "NextVal",
-    "NodeStorageAccessItem",
-    "NodeStorageAccessList",
     "OrganizationSpend",
     "Process",
     "PythonCode",

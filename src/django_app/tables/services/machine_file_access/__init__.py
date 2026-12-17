@@ -22,8 +22,6 @@ and nothing else:
   (`FlowFilePickSave`).
 - `node_lock`: a node is read-only, but for its position and connections, for a person
   who lacks an action of the file access it has (`NodeFileAccessLock`).
-- `node_lists`: the node models owning a file access list, and what changes the code a
-  nested PythonCode runs.
 - `surface_rows`: the rows surfaces give agents: a surface's own rows, the surfaces a
   copy or an import attaches, and a node save judged on what the node gets in its flow.
 - `default_surfaces`: the rows an agent's realtime chat gets from its default and
@@ -32,7 +30,8 @@ and nothing else:
 - `versions`: the file access a flow version keeps, and what restoring it or making a
   flow from it brings back.
 - `tool_lock`: what changing a python tool's code or a venv's libraries requires: every
-  file action of the machines that code runs with (`PythonToolCodeLock`).
+  file action of the machines that code runs with (`PythonToolCodeLock`), and what
+  changes the code a nested PythonCode runs (`PYTHON_CODE_STEERING_FIELDS`).
 - `rows`: reading rows, stored or about to be saved, and the storage tools surfaces
   allow, for all of the above.
 - `errors`: the errors of this package.

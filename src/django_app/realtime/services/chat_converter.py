@@ -37,7 +37,8 @@ class RealtimeChatConverter:
         """Build the session data the `realtime` service runs the chat on.
 
         Mints temporary storage credentials when a tool of the agent uses storage, from the
-        machine file access lists of the agent's surfaces only.
+        file rows of the agent's surfaces only: a voice chat runs outside any flow, so no
+        Flow files cap them.
 
         Raises:
             ValidationError: The chat's snapshot has no provider config with an API key.

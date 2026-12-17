@@ -16,13 +16,12 @@ from rest_framework import status
 
 from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, PythonCode
+from tables.models import Graph, GraphStorageFilePermission, PythonCode
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     PythonNode,
     WebhookTriggerNode,
 )
-from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from tests.entity_permission_fixtures import store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -36,8 +35,6 @@ LOCKED = (
     "Code that runs in this virtual environment has file access you don't have. "
     "You can rename it, but not change its libraries."
 )
-DELETE_ROW = {"can_delete": "allow"}
-EDIT_ROW = {"can_edit": "allow"}
 
 
 @pytest.fixture
@@ -54,6 +51,11 @@ def flow(acme):
 @pytest.fixture
 def report(acme):
     return store(acme, "report.csv")[0]
+
+
+@pytest.fixture
+def summary(acme):
+    return store(acme, "summary.csv")[0]
 
 
 @pytest.fixture
@@ -112,21 +114,18 @@ def _python_code(venv):
     return PythonCode.objects.create(code="def main(): return 1", entrypoint="main", venv=venv)
 
 
-def _access_list(storage_file, flags):
-    access_list = NodeStorageAccessList.objects.create()
-    NodeStorageAccessItem.objects.create(
-        access_list=access_list, storage_file=storage_file, **flags
+def _picking(node, storage_file, permissions, pick_field="graph_storage_file_permissions"):
+    """`node` picks a new row of its flow's Flow files on `storage_file` with `permissions`."""
+    row = GraphStorageFilePermission.objects.create(
+        graph=node.graph, storage_file=storage_file, permissions=int(permissions)
     )
-    return access_list
+    getattr(node, pick_field).add(row)
+    return node
 
 
-def _run_python_node_in(flow, venv, storage_file, flags, *, name="py"):
-    return PythonNode.objects.create(
-        graph=flow,
-        node_name=name,
-        python_code=_python_code(venv),
-        storage_access_list=_access_list(storage_file, flags),
-    )
+def _run_python_node_in(flow, venv, storage_file, permissions, *, name="py"):
+    node = PythonNode.objects.create(graph=flow, node_name=name, python_code=_python_code(venv))
+    return _picking(node, storage_file, permissions)
 
 
 def _client(client_as, user, org):
@@ -136,11 +135,11 @@ def _client(client_as, user, org):
 
 
 @pytest.fixture
-def locked_and_free(acme, flow, report):
+def locked_and_free(acme, flow, report, summary):
     locked = _venv(acme, 7001)
     free = _venv(acme, 7002)
-    _run_python_node_in(flow, locked, report, DELETE_ROW)
-    _run_python_node_in(flow, free, report, {"can_delete": "deny"}, name="py-denied")
+    _run_python_node_in(flow, locked, report, Permission.DELETE)
+    _run_python_node_in(flow, free, summary, Permission.READ, name="py-view-only")
     return locked, free
 
 
@@ -185,22 +184,25 @@ def test_a_caller_holding_the_actions_gets_null(
 
 @pytest.mark.django_db
 def test_rows_of_every_code_slot_in_the_venv_are_combined(
-    client_as, no_delete_user, acme, flow, report, sandbox_client
+    client_as, no_delete_user, acme, flow, report, summary, sandbox_client
 ):
     venv = _venv(acme, 7201)
     # Webhook code may edit, which the caller holds; the classification table's post slot
     # may delete, which they lack.
-    WebhookTriggerNode.objects.create(
-        graph=flow,
-        node_name="hook",
-        python_code=_python_code(venv),
-        storage_access_list=_access_list(report, EDIT_ROW),
+    _picking(
+        WebhookTriggerNode.objects.create(
+            graph=flow, node_name="hook", python_code=_python_code(venv)
+        ),
+        report,
+        Permission.UPDATE,
     )
-    ClassificationDecisionTableNode.objects.create(
-        graph=flow,
-        node_name="cdt",
-        post_python_code=_python_code(venv),
-        post_storage_access_list=_access_list(report, DELETE_ROW),
+    _picking(
+        ClassificationDecisionTableNode.objects.create(
+            graph=flow, node_name="cdt", post_python_code=_python_code(venv)
+        ),
+        summary,
+        Permission.DELETE,
+        "post_graph_storage_file_permissions",
     )
     sandbox_client.retrieve.return_value = _upstream_venv(venv)
 
@@ -214,12 +216,16 @@ def test_a_slot_locks_only_the_venv_its_own_code_runs_in(
     client_as, no_delete_user, acme, flow, report, sandbox_client
 ):
     venv = _venv(acme, 7202)
-    ClassificationDecisionTableNode.objects.create(
-        graph=flow,
-        node_name="cdt",
-        pre_python_code=PythonCode.objects.create(code="x"),
-        post_python_code=_python_code(venv),
-        pre_storage_access_list=_access_list(report, DELETE_ROW),
+    _picking(
+        ClassificationDecisionTableNode.objects.create(
+            graph=flow,
+            node_name="cdt",
+            pre_python_code=PythonCode.objects.create(code="x"),
+            post_python_code=_python_code(venv),
+        ),
+        report,
+        Permission.DELETE,
+        "pre_graph_storage_file_permissions",
     )
     sandbox_client.retrieve.return_value = _upstream_venv(venv)
 
@@ -234,7 +240,7 @@ def test_code_of_a_node_in_the_recycle_bin_still_locks_the_venv(
 ):
     # Restoring the node would run its code with the new libraries and its rows again.
     venv = _venv(acme, 7203)
-    node = _run_python_node_in(flow, venv, report, DELETE_ROW)
+    node = _run_python_node_in(flow, venv, report, Permission.DELETE)
     PythonNode.all_objects.filter(pk=node.pk).update(active=False, soft_deleted_at=timezone.now())
     sandbox_client.retrieve.return_value = _upstream_venv(venv)
 
@@ -249,7 +255,7 @@ def test_code_in_another_org_does_not_lock_the_venv(
 ):
     venv = _venv(acme, 7301)
     foreign_flow = Graph.objects.create(name="foreign", org=beta)
-    _run_python_node_in(foreign_flow, venv, store(beta, "foreign.csv")[0], DELETE_ROW)
+    _run_python_node_in(foreign_flow, venv, store(beta, "foreign.csv")[0], Permission.DELETE)
     sandbox_client.retrieve.return_value = _upstream_venv(venv)
 
     response = _client(client_as, no_delete_user, acme).get(f"/api/venvs/{venv.pk}/")

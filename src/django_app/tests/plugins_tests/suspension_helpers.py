@@ -10,13 +10,13 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Model
 from django.utils import timezone
 from plugins.models import GrantState, PluginGrant, PluginOwnedResource
+from rbac.models.enums import Permission
 from tables.models import (
     BaseRagType,
     Graph,
     KeyValueTable,
+    GraphStorageFilePermission,
     McpTool,
-    NodeStorageAccessItem,
-    NodeStorageAccessList,
     PythonCode,
     PythonCodeTool,
     Secret,
@@ -235,28 +235,27 @@ def _mcp_tool_auth_secret(organization) -> Reach:
     return Reach(agent_node_flow(organization, _unique("Digest"), agent(organization, _unique("writer")), [surface]), secret)
 
 
-def _node_listing(graph, storage_file) -> None:
-    """A python node of `graph` whose file access list may view `storage_file`."""
-    access_list = NodeStorageAccessList.objects.create()
-    NodeStorageAccessItem.objects.create(access_list=access_list, storage_file=storage_file, can_view="allow")
+def _node_picking(graph, storage_file) -> None:
+    """A python node of `graph` picking the row of its Flow files that may view `storage_file`."""
+    row = GraphStorageFilePermission.objects.create(graph=graph, storage_file=storage_file, permissions=int(Permission.READ))
     code = PythonCode.objects.create(code="def main(**kwargs):\n    return 1\n", entrypoint="main")
-    PythonNode.objects.create(graph=graph, python_code=code, storage_access_list=access_list)
+    PythonNode.objects.create(graph=graph, python_code=code).graph_storage_file_permissions.add(row)
 
 
-def _listed_file(organization) -> Reach:
+def _picked_file(organization) -> Reach:
     graph = flow(organization, _unique("Digest"))
     folder_path = f"weather-{next(_numbers)}/"
     readme = StorageFile.objects.create(org=organization, path=f"{folder_path}README.md", name="README.md", parent_path=folder_path)
-    _node_listing(graph, readme)
+    _node_picking(graph, readme)
     return Reach(graph, readme)
 
 
-def _file_in_listed_folder(organization) -> Reach:
+def _file_in_picked_folder(organization) -> Reach:
     graph = flow(organization, _unique("Digest"))
     folder_path = f"weather-{next(_numbers)}/"
     folder = StorageFile.objects.create(org=organization, path=folder_path, name="weather", item_type="folder")
     readme = StorageFile.objects.create(org=organization, path=f"{folder_path}README.md", name="README.md", parent_path=folder_path)
-    _node_listing(graph, folder)
+    _node_picking(graph, folder)
     return Reach(graph, readme)
 
 
@@ -341,8 +340,8 @@ REACHES: dict[str, Callable[[object], Reach]] = {
     "python tool": _python_tool,
     "mcp tool": _mcp_tool,
     "mcp tool's auth secret": _mcp_tool_auth_secret,
-    "file a node's file access list names": _listed_file,
-    "file inside a folder a node's file access list names": _file_in_listed_folder,
+    "file a node picks from its flow files": _picked_file,
+    "file inside a folder a node picks from its flow files": _file_in_picked_folder,
     "webhook trigger": _webhook_trigger,
     "telegram bot secret": _telegram_bot_secret,
     "decision table default llm config": _decision_table_default_llm_config,

@@ -300,7 +300,7 @@ class ClassificationDecisionTableNodeSubgraph:
             python_code_data=python_code,
             inputs=inputs,
             stop_event=self.stop_event,
-            # Each code slot runs with the account of its own file access list.
+            # Each code slot runs with the account of the Flow files rows it picks.
             storage_credentials=pick_storage_credentials(
                 python_code.storage_access_key, self.storage_credentials_by_access_key
             ),

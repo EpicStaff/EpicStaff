@@ -31,7 +31,6 @@ from urllib.parse import urlencode
 
 import pytest
 from agents.models import Surface
-from agents.models.surface_models import StorageAccess
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -53,8 +52,7 @@ from tables.import_export.services.partial_export_service import (
     NodeRef,
 )
 from tables.models import (
-    NodeStorageAccessItem,
-    NodeStorageAccessList,
+    GraphStorageFilePermission,
     PythonCode,
     PythonNode,
     StorageFile,
@@ -992,7 +990,8 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "recycle-bin-settings", "recycle-bin-empty", "graph-rag-table-link-pairs",
         "telegram-trigger-available-fields", "flow-assistant-audit-conversations",
     ),
-    "organization-wide dashboard lists; no item is addressed": (
+    "the dashboard is organization-wide by decision and is shown to whoever holds the "
+    "Dashboard permission; no item is addressed": (
         "dashboard-report", "dashboard-stats", "dashboard-live", "dashboard-active-triggers",
         "dashboard-flows", "dashboard-sources",
     ),
@@ -1100,18 +1099,19 @@ def world(django_db_setup, django_db_blocker):
             binned[kind] = SimpleNamespace(
                 visible=_bin(kind, pair["visible"][1]), hidden=_bin(kind, pair["hidden"][1])
             )
-        # A node of a flow may view both reports: the usage of a file says something.
-        access_list = NodeStorageAccessList.objects.create()
-        for path in ("open/report.csv", "payroll/report.csv"):
-            NodeStorageAccessItem.objects.create(
-                access_list=access_list,
-                storage_file=StorageFile.objects.get(org=org, path=path),
-                can_view=StorageAccess.ALLOW,
-            )
+        # A node of a flow picks rows viewing both reports: the usage of a file says something.
         PythonNode.objects.create(
             graph=roots["flow"].visible,
             python_code=PythonCode.objects.create(code="def main(): pass"),
-            storage_access_list=access_list,
+        ).graph_storage_file_permissions.add(
+            *(
+                GraphStorageFilePermission.objects.create(
+                    graph=roots["flow"].visible,
+                    storage_file=StorageFile.objects.get(org=org, path=path),
+                    permissions=int(Permission.READ),
+                )
+                for path in ("open/report.csv", "payroll/report.csv")
+            )
         )
         client = client_of(user, org)
         # A view that fails answers 500 here instead of raising: a control may fail on

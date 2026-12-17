@@ -302,9 +302,6 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("tables.Session", "graph"): "A run's own record.",
         ("tables.KeyValueTableEntry", "table"): "The table's data.",
         ("tables.SessionStorageFile", "storage_file"): "Run outputs.",
-        ("tables.NodeStorageAccessItem", "storage_file"): (
-            "A node's own file access list, which no run reads."
-        ),
         ("tables.DocumentMetadata", "source_collection"): "The collection's indexed documents.",
         ("tables.NaiveRagDocumentConfig", "naive_rag"): "Index data of the RAG.",
         ("tables.GraphRagDocument", "graph_rag"): "Index data of the RAG.",

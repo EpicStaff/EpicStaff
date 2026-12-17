@@ -104,7 +104,7 @@ class RunPythonCodeService(metaclass=SingletonMeta):
         # tenant's tool marked use_storage=True must never be able to flip
         # storage on for this org's Test run.
         #
-        # Bare code has no machine and so no file access list: it gets only its own
+        # Bare code has no machine and so picks no Flow files: it gets only its own
         # folder, scoped to this one execution.
         use_storage = PythonCodeTool.objects.filter(
             python_code=python_code, use_storage=True, org_id=organization_id
@@ -234,7 +234,7 @@ class RunPythonCodeService(metaclass=SingletonMeta):
             execution_id=execution_id,
             use_storage=resolved.use_storage,
             python_code_result=python_code_result,
-            # The slot's saved file access list, exactly as a real run gets it.
+            # The rows of Flow files the slot picks, exactly as a real run gets them.
             access=CompiledFileAccess(
                 entries=tuple(storage_access_by_key[python_code_data.storage_access_key])
             ),

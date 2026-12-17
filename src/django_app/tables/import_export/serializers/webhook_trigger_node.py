@@ -30,7 +30,6 @@ class WebhookTriggerNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serialize
             "created_at",
             "updated_at",
             "created_by",
-            "storage_access_list",
             "graph_storage_file_permissions",
         ]
         extra_kwargs = {"test_payload": {"validators": [validate_trigger_payload]}}

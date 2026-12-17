@@ -101,7 +101,7 @@ class ClassificationDecisionTableNodeService:
         )
 
         # After every validation, so a malformed payload reports its own errors first. The
-        # node's file access lists are checked as the serializer saves them.
+        # node's picks of Flow files are checked as the serializer saves them.
         check_cdt_node_write(actor_from_request(request), instance, serializer.validated_data)
 
         node = serializer.save()

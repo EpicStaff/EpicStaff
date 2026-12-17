@@ -270,7 +270,7 @@ def _without_denies_on_own_folders(
 ) -> dict[str, frozenset[str]]:
     """Return the denies with the run's own folders taken out of them; may narrow `allowed_on`.
 
-    The own folders are the run's workspace: no deny of a file access list narrows them.
+    The own folders are the run's workspace: no deny of the machine's file access narrows them.
     A deny inside one is dropped. Storage applies an explicit Deny over every Allow and
     cannot except a folder from it, so a deny on a folder above an own folder is dropped
     too, and each Allow it covers, other than an own folder's, loses the denied actions

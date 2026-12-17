@@ -35,17 +35,6 @@ from tables.models.knowledge_models.graphrag_models import AgentGraphRag
 from tables.models.label_models import Label
 
 
-def _storage_access_list_field(machine: str) -> models.OneToOneField:
-    return models.OneToOneField(
-        "NodeStorageAccessList",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-        help_text=f"The files and folders {machine} may reach. None: no files.",
-    )
-
-
 def _graph_storage_file_permissions_field(machine: str) -> models.ManyToManyField:
     return models.ManyToManyField(
         "GraphStorageFilePermission",
@@ -220,7 +209,6 @@ class PythonNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFields
     graph = models.ForeignKey("Graph", on_delete=models.CASCADE, related_name="python_node_list")
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE)
     test_input = models.JSONField(default=dict, blank=True)
-    storage_access_list = _storage_access_list_field("this node's code")
     graph_storage_file_permissions = _graph_storage_file_permissions_field("this node's code")
 
     class Meta:
@@ -306,7 +294,6 @@ class FileExtractorNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDelet
     graph = models.ForeignKey(
         "Graph", on_delete=models.CASCADE, related_name="file_extractor_node_list"
     )
-    storage_access_list = _storage_access_list_field("this node")
     graph_storage_file_permissions = _graph_storage_file_permissions_field("this node")
 
     class Meta:
@@ -350,7 +337,6 @@ class AudioTranscriptionNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, Soft
     graph = models.ForeignKey(
         "Graph", on_delete=models.CASCADE, related_name="audio_transcription_node_list"
     )
-    storage_access_list = _storage_access_list_field("this node")
     graph_storage_file_permissions = _graph_storage_file_permissions_field("this node")
 
     class Meta:
@@ -714,7 +700,6 @@ class WebhookTriggerNode(
         related_name="webhook_trigger_nodes",
     )
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE)
-    storage_access_list = _storage_access_list_field("this node's code")
     graph_storage_file_permissions = _graph_storage_file_permissions_field("this node's code")
 
     class Meta:
@@ -952,8 +937,6 @@ class ClassificationDecisionTableNode(
     post_output_variable_path = models.CharField(
         max_length=512, null=True, default=None, blank=True
     )
-    pre_storage_access_list = _storage_access_list_field("this node's pre code")
-    post_storage_access_list = _storage_access_list_field("this node's post code")
     pre_graph_storage_file_permissions = _graph_storage_file_permissions_field(
         "this node's pre code"
     )

@@ -87,8 +87,6 @@ class ClassificationDecisionTableNodeImportSerializer(
             "updated_at",
             "created_by",
             "prompts",
-            "pre_storage_access_list",
-            "post_storage_access_list",
             "pre_graph_storage_file_permissions",
             "post_graph_storage_file_permissions",
         ]
