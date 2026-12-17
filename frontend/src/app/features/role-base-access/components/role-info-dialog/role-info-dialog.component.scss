@@ -32,7 +32,11 @@
         .close-btn {
             display: inline-flex;
             cursor: pointer;
-            padding: 4px;
+            align-items: center;
+            justify-content: center;
+            width: 28px;
+            height: 28px;
+            padding: 0;
             background: none;
             border-radius: var(--radius-sm);
             border: 1px solid var(--accent-color);

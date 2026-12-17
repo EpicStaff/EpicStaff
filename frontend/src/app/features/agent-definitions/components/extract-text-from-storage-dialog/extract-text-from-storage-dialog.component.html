@@ -1,14 +1,18 @@
 <div class="picker">
     <div class="picker__header">
         <h2 class="picker__title">Extract Text from Storage</h2>
-        <app-icon-button
+        <button
+            type="button"
             class="picker__close"
-            icon="x-fill"
-            size="2rem"
-            ariaLabel="Cancel"
-            tooltip="Cancel"
-            (onClick)="onCancel()"
-        />
+            aria-label="Cancel"
+            matTooltip="Cancel"
+            (click)="onCancel()"
+        >
+            <app-svg-icon
+                icon="x-fill"
+                size="16px"
+            />
+        </button>
     </div>
 
     <div class="picker__toolbar">

@@ -482,8 +482,9 @@
     padding: 0.5rem 1rem 0;
 }
 
-// Chip text comes from the assistant, so its length is unknown: cut it with an ellipsis; the tooltip shows it whole.
+// Chip text comes from the assistant, so its length is unknown: cut it with an ellipsis; the tooltip shows it whole, only when it is cut.
 .prompt-chip-text {
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

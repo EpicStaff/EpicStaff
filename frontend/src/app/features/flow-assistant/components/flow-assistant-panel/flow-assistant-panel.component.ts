@@ -15,6 +15,7 @@ import {
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { TooltipOnOverflowDirective } from '@shared/directives';
 import { chatSendKeyLabel, isChatSendKeydown } from '@shared/utils';
 import { MarkdownComponent } from 'ngx-markdown';
 
@@ -47,6 +48,7 @@ type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
         OverlayModule,
         CdkTrapFocus,
         MatTooltip,
+        TooltipOnOverflowDirective,
         AppSvgIconComponent,
         ButtonComponent,
         FlowAssistantSettingsComponent,

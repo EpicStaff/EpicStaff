@@ -254,10 +254,14 @@
                             <app-button
                                 type="outline-secondary"
                                 mod="small"
-                                [tooltip]="chip.text"
                                 (click)="assistantService.executeAction(chip)"
                             >
-                                <span class="prompt-chip-text">{{ chip.text }}</span>
+                                <span
+                                    class="prompt-chip-text"
+                                    appTooltipOnOverflow
+                                    [matTooltip]="chip.text"
+                                    >{{ chip.text }}</span
+                                >
                             </app-button>
                         }
                     </div>

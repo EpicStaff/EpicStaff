@@ -123,6 +123,11 @@
         font-weight: 500;
     }
 
+    &--selected:focus-visible {
+        outline: 2px solid var(--white);
+        outline-offset: 2px;
+    }
+
     // Same look as a disabled toggle switch: faded, and no hover or click.
     &:disabled {
         opacity: 0.45;
