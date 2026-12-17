@@ -1,5 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
-import { OverlayContainer, OverlayModule } from '@angular/cdk/overlay';
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import {
@@ -157,14 +156,7 @@ function render(
     // Only the editor header is under test: the explorer and editor panes stay unrendered custom elements.
     TestBed.overrideComponent(AgentDefinitionsPageComponent, {
         set: {
-            imports: [
-                DetailHeaderComponent,
-                AppSvgIconComponent,
-                OverlayModule,
-                CdkTrapFocus,
-                HasPermissionDirective,
-                SidebarSlideComponent,
-            ],
+            imports: [DetailHeaderComponent, AppSvgIconComponent, HasPermissionDirective, SidebarSlideComponent],
             providers: [
                 { provide: AgentsPageStore, useValue: agentSelectedStore() },
                 { provide: SurfaceCatalogsStore, useValue: {} },
@@ -178,24 +170,6 @@ function render(
     fixture.detectChanges();
     const overlay = TestBed.inject(OverlayContainer).getContainerElement();
     return { fixture, host: fixture.nativeElement as HTMLElement, overlay };
-}
-
-function moreButton(host: HTMLElement): HTMLButtonElement | null {
-    return host.querySelector<HTMLButtonElement>('.detail-header__kebab');
-}
-
-// Focused first, as a real click or Enter leaves it: the menu's focus trap hands the focus back to whatever had it
-// when the menu opened, and a test must not depend on what an earlier spec left focused.
-function openMenu(fixture: ComponentFixture<AgentDefinitionsPageComponent>): void {
-    moreButton(fixture.nativeElement)!.focus();
-    moreButton(fixture.nativeElement)!.click();
-    fixture.detectChanges();
-}
-
-function menuItemLabels(overlay: HTMLElement): string[] {
-    return Array.from(overlay.querySelectorAll('.detail-header__menu-item')).map(
-        (item) => item.textContent?.trim() ?? ''
-    );
 }
 
 /** Raises an output of the agent editor, as the editor itself would. */
@@ -241,47 +215,8 @@ describe('AgentDefinitionsPageComponent ?agentId= deep link', () => {
     });
 });
 
-describe('AgentDefinitionsPageComponent agent header menu items', () => {
-    const OWNED_SURFACE = {
-        id: 20,
-        name: 'Reader inbox',
-        labels: [],
-        owner_agent: AGENT.id,
-    } as Partial<Surface> as Surface;
-
-    const allButSurfaceCreate: Grants = (resource, action) =>
-        !(resource === ResourceCode.Surfaces && action === ActionCode.Create);
-
-    it.each([
-        { user: 'who may do everything', grants: true, surfaces: [], items: ['Duplicate', 'View details', 'Delete'] },
-        { user: 'who can only read agents', grants: false, surfaces: [], items: ['View details'] },
-        {
-            user: 'who cannot create surfaces, on an agent owning one, since the copy clones it',
-            grants: allButSurfaceCreate,
-            surfaces: [OWNED_SURFACE],
-            items: ['View details', 'Delete'],
-        },
-        {
-            user: 'who can create surfaces, on an agent owning one',
-            grants: true,
-            surfaces: [OWNED_SURFACE],
-            items: ['Duplicate', 'View details', 'Delete'],
-        },
-    ])('lists $items for a user $user', ({ grants, surfaces, items }) => {
-        const { fixture, overlay } = render(grants);
-        const store = fixture.debugElement.injector.get(AgentsPageStore);
-        (store.surfaces as WritableSignal<Surface[]>).set(surfaces);
-        fixture.detectChanges();
-
-        openMenu(fixture);
-
-        expect(menuItemLabels(overlay)).toEqual(items);
-    });
-});
-
-// "Labels…" edits the picked rows when it comes from the section's ⋮ or from a picked row, and only that row
-// otherwise. The section's pick falls back to the item open (the store's action ids).
-describe('AgentDefinitionsPageComponent "Labels…" from a menu', () => {
+// The section's pick falls back to the item open (the store's action ids).
+describe('AgentDefinitionsPageComponent "Labels…" from a section\'s ⋮', () => {
     const PICKED_AGENTS = [3, 4];
     const PICKED_SURFACES = [30, 31];
 
@@ -293,8 +228,6 @@ describe('AgentDefinitionsPageComponent "Labels…" from a menu', () => {
             surfaceLabels: { openPicker: vi.fn() },
             actionAgentIds: () => PICKED_AGENTS,
             actionSurfaceIds: () => PICKED_SURFACES,
-            agentMultiSelection: { has: (key: string) => PICKED_AGENTS.some((id) => key === `agent:${id}`) },
-            surfaceMultiSelection: { has: (key: string) => PICKED_SURFACES.some((id) => key === `surface:${id}`) },
         });
         const trigger = document.createElement('button');
 
@@ -307,38 +240,16 @@ describe('AgentDefinitionsPageComponent "Labels…" from a menu', () => {
         };
     }
 
-    const agentRow = (agentId: number) =>
-        ({ kind: 'agent', agentId, label: 'Agent', children: [] }) as ExplorerMenuSubject;
-    const surfaceRow = (surfaceId: number) =>
-        ({ kind: 'surface', surfaceId, label: 'Surface', locked: false }) as ExplorerMenuSubject;
-
     it.each<[string, ExplorerMenuSubject, { agentKeys: unknown; surfaceKeys: unknown }]>([
-        ['an agent row outside the pick edits that agent', agentRow(9), { agentKeys: ['9'], surfaceKeys: null }],
-        ['a picked agent row edits the whole pick', agentRow(4), { agentKeys: ['3', '4'], surfaceKeys: null }],
         [
             "the Agents section's ⋮ edits the pick",
             { kind: 'section-header', section: 'agents' } as ExplorerMenuSubject,
             { agentKeys: ['3', '4'], surfaceKeys: null },
         ],
         [
-            'a shared surface outside the pick edits that surface',
-            surfaceRow(50),
-            { agentKeys: null, surfaceKeys: ['50'] },
-        ],
-        [
-            'a picked shared surface edits the whole pick',
-            surfaceRow(31),
-            { agentKeys: null, surfaceKeys: ['30', '31'] },
-        ],
-        [
             "the Shared Surfaces section's ⋮ edits the pick",
             { kind: 'section-header', section: 'surfaces' } as ExplorerMenuSubject,
             { agentKeys: null, surfaceKeys: ['30', '31'] },
-        ],
-        [
-            'an owned surface has no labels to edit',
-            { kind: 'surface', surfaceId: 60, ownerAgentId: 3, label: 'Owned', locked: true } as ExplorerMenuSubject,
-            { agentKeys: null, surfaceKeys: null },
         ],
     ])('%s', (_case, node, expected) => {
         expect(openLabels(node)).toEqual(expected);
@@ -548,8 +459,6 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
                     AgentDetailComponent,
                     DetailHeaderComponent,
                     AppSvgIconComponent,
-                    OverlayModule,
-                    CdkTrapFocus,
                     HasPermissionDirective,
                     MatTooltip,
                 ],

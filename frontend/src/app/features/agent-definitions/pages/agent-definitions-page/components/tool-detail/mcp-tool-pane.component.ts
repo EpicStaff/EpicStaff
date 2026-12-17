@@ -33,7 +33,6 @@ import { LabelsFieldComponent } from '../../../../components/labels/labels-field
 import { ExplorerToolsStore, toolKey } from '../../../../services/explorer-tools-store.service';
 import { ToolAutosave } from '../../../../utils/tool-autosave';
 import { DetailCrumb, DetailHeaderComponent } from '../detail-header/detail-header.component';
-import { ToolPaneMenuComponent } from './tool-pane-menu.component';
 import { ToolSaveStatusComponent } from './tool-save-status.component';
 
 /** The secret and the timeouts save after this pause; text fields save on blur. */
@@ -56,7 +55,6 @@ const CHANGE_DEBOUNCE_MS = 500;
         HintMessageComponent,
         SelectComponent,
         LabelsFieldComponent,
-        ToolPaneMenuComponent,
         ToolSaveStatusComponent,
         ValidationErrorsComponent,
     ],
@@ -83,12 +81,10 @@ export class McpToolPaneComponent extends McpToolEditorBase implements OnInit {
     protected override readonly quietSaves = true;
 
     private readonly tools = inject(ExplorerToolsStore);
-    /** The tool as last loaded for the tree: its labels follow edits made from the ⋮ menu. */
-    protected readonly menuTool = computed(() => this.tools.selectedTool()?.tool.mcpTool ?? null);
     /** The Labels field: the tool's labels in the tool label tree (`null` key while the tool is a draft). */
     protected readonly labelScope = this.tools.labels;
     protected readonly labelKey = computed<string | null>(() => {
-        const tool = this.menuTool();
+        const tool = this.tools.selectedTool()?.tool.mcpTool;
         return tool ? toolKey('mcp', tool.id) : null;
     });
     protected readonly canEditLabels = inject(PermissionsService).can(ResourceCode.Tools, ActionCode.Update);

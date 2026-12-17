@@ -119,13 +119,23 @@
                             [crumbs]="toolCrumbs()"
                             [showSidebar]="store.showSidebar()"
                             (toggleSidebar)="store.toggleSidebar()"
-                        />
+                        >
+                            <app-detail-menu
+                                [items]="openItemMenuItems()"
+                                (action)="onOpenItemMenu($event)"
+                            />
+                        </app-mcp-tool-pane>
                     } @else {
                         <app-custom-tool-pane
                             [crumbs]="toolCrumbs()"
                             [showSidebar]="store.showSidebar()"
                             (toggleSidebar)="store.toggleSidebar()"
-                        />
+                        >
+                            <app-detail-menu
+                                [items]="openItemMenuItems()"
+                                (action)="onOpenItemMenu($event)"
+                            />
+                        </app-custom-tool-pane>
                     }
                 }
             } @else {
@@ -135,74 +145,11 @@
                     (toggleSidebar)="store.toggleSidebar()"
                     (navAgent)="onOpenAgent($event)"
                 >
-                    @if ((store.selectedAgent() || store.selectedSurface()) && canOpenHeaderMenu()) {
-                        <button
-                            #headerMenuTrigger="cdkOverlayOrigin"
-                            cdkOverlayOrigin
-                            type="button"
-                            class="detail-header__kebab"
-                            aria-label="More actions"
-                            aria-haspopup="menu"
-                            matTooltip="More actions"
-                            [attr.aria-expanded]="headerMenuOpen()"
-                            [disabled]="store.saving()"
-                            (click)="toggleHeaderMenu($event)"
-                        >
-                            <app-svg-icon
-                                icon="dots-vertical"
-                                size="1rem"
-                            />
-                        </button>
-                        <ng-template
-                            cdkConnectedOverlay
-                            [cdkConnectedOverlayOrigin]="headerMenuTrigger"
-                            [cdkConnectedOverlayOpen]="headerMenuOpen()"
-                            [cdkConnectedOverlayPositions]="headerMenuPositions"
-                            [cdkConnectedOverlayFlexibleDimensions]="true"
-                            (overlayOutsideClick)="closeHeaderMenu()"
-                            (detach)="closeHeaderMenu()"
-                        >
-                            <!-- Takes the focus on opening and hands it back to the ⋮ button when it closes (Escape closes the overlay). -->
-                            <div
-                                class="detail-header__menu"
-                                role="menu"
-                                cdkTrapFocus
-                                [cdkTrapFocusAutoCapture]="true"
-                            >
-                                @if (canDuplicateSelected()) {
-                                    <button
-                                        type="button"
-                                        class="detail-header__menu-item"
-                                        role="menuitem"
-                                        (click)="onHeaderDuplicate()"
-                                    >
-                                        Duplicate
-                                    </button>
-                                }
-                                @if (canViewSelectedDetails()) {
-                                    <!-- Read-only: anyone who sees the agent may see who authored it. -->
-                                    <button
-                                        type="button"
-                                        class="detail-header__menu-item"
-                                        role="menuitem"
-                                        (click)="onHeaderViewDetails()"
-                                    >
-                                        View details
-                                    </button>
-                                }
-                                @if (canDeleteSelected()) {
-                                    <button
-                                        type="button"
-                                        class="detail-header__menu-item detail-header__menu-item--danger"
-                                        role="menuitem"
-                                        (click)="onHeaderDelete()"
-                                    >
-                                        Delete
-                                    </button>
-                                }
-                            </div>
-                        </ng-template>
-                    }
+                    <app-detail-menu
+                        [items]="openItemMenuItems()"
+                        [disabled]="store.saving()"
+                        (action)="onOpenItemMenu($event)"
+                    />
                 </app-detail-header>
 
                 <div class="detail-body">

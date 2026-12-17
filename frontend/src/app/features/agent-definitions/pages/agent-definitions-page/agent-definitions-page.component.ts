@@ -1,6 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
-import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
 import {
     afterNextRender,
     ChangeDetectionStrategy,
@@ -8,7 +6,6 @@ import {
     computed,
     DestroyRef,
     effect,
-    ElementRef,
     HostListener,
     inject,
     Injector,
@@ -41,6 +38,7 @@ import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../create-agent-tour/create-agent-tour-anchors';
+import { ToolCardMenuAction } from '../../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
 import { CustomToolsPort } from '../../../tools/pages/tools-list-page/components/tools-list/custom-tools.port';
 import { McpToolsPort } from '../../../tools/pages/tools-list-page/components/tools-list/mcp-tools.port';
 import { LabelsFieldComponent } from '../../components/labels/labels-field.component';
@@ -57,7 +55,7 @@ import {
 import { BranchTreeNode } from '../../models/tree-node.model';
 import { AgentSaveResult, AgentsPageStore } from '../../services/agents-page-store.service';
 import { ExplorerToolActionsService } from '../../services/explorer-tool-actions.service';
-import { ExplorerToolsStore, toolKey } from '../../services/explorer-tools-store.service';
+import { ExplorerToolsStore } from '../../services/explorer-tools-store.service';
 import { SurfaceCatalogsStore } from '../../services/surface-catalogs-store.service';
 import {
     buildDeleteAgentDialog,
@@ -67,16 +65,17 @@ import {
 import { AgentDetailComponent, AgentSavePayload } from './components/agent-detail/agent-detail.component';
 import { AgentDocPreviewComponent } from './components/agent-doc-preview/agent-doc-preview.component';
 import { DetailCrumb, DetailHeaderComponent } from './components/detail-header/detail-header.component';
+import { DetailMenuComponent } from './components/detail-menu/detail-menu.component';
 import { EmptyDetailComponent } from './components/empty-detail/empty-detail.component';
 import { ExplorerComponent } from './components/explorer/explorer.component';
-import { ExplorerMenuSubject } from './components/explorer/explorer-context-menu/explorer-menu.model';
+import { ExplorerMenuItem, ExplorerMenuSubject } from './components/explorer/explorer-context-menu/explorer-menu.model';
 import {
     AGENTS_SECTION_MENU_ACTION,
-    canDuplicateAgent,
     DELETE_SELECTED_ACTION,
+    isTreeNodeMenuItemAllowed,
     LABELS_MENU_ACTION,
-    TOOL_MENU_ACTION,
     TOOLS_SECTION_MENU_ACTION,
+    treeNodeMenuItems,
 } from './components/explorer/explorer-menu.util';
 import { ExplorerSelectionClearingDirective } from './components/explorer/explorer-selection-clearing.directive';
 import {
@@ -107,12 +106,11 @@ import { McpToolPaneComponent } from './components/tool-detail/mcp-tool-pane.com
         EmptyDetailComponent,
         AgentDocPreviewComponent,
         DetailHeaderComponent,
+        DetailMenuComponent,
         CustomToolPaneComponent,
         McpToolPaneComponent,
         LabelsFieldComponent,
         AppSvgIconComponent,
-        OverlayModule,
-        CdkTrapFocus,
         MatTooltip,
     ],
     templateUrl: './agent-definitions-page.component.html',
@@ -153,38 +151,25 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         return !this.permissions.canAny(ResourceCode.Agents, [ActionCode.Create, ActionCode.Update, ActionCode.Delete]);
     });
 
-    /** Can the selected item (agent or surface) be duplicated in the active org? */
-    protected readonly canDuplicateSelected = computed<boolean>(() => {
-        this.permissions.active();
+    /** The open agent or tool as its explorer row, so the ⋮ at its top offers and does what the row's ⋮ does. */
+    private readonly openItemNode = computed<BranchTreeNode | null>(() => {
         const agent = this.store.selectedAgent();
-        if (agent) return canDuplicateAgent(agent.id, this.store.surfaces(), this.permissions);
-        if (this.store.selectedSurface()) return this.permissions.can(ResourceCode.Surfaces, ActionCode.Create);
-        return false;
+        if (agent) return { kind: 'agent', agentId: agent.id, label: agent.name, children: [] };
+        const tool = this.tools.selectedTool()?.tool;
+        return tool ? this.tools.toNode(tool) : null;
     });
-
-    /** Can the selected item (agent or surface) be deleted in the active org? */
-    protected readonly canDeleteSelected = computed<boolean>(() => {
+    protected readonly openItemMenuItems = computed<ExplorerMenuItem[]>(() => {
         this.permissions.active();
-        if (this.store.selectedAgent()) return this.permissions.can(ResourceCode.Agents, ActionCode.Delete);
-        if (this.store.selectedSurface()) return this.permissions.can(ResourceCode.Surfaces, ActionCode.Delete);
-        return false;
+        const node = this.openItemNode();
+        if (!node) return [];
+        if (node.kind === 'tool') return this.toolActions.menuItems(node.toolKind, node.toolId);
+        const surfaces = this.store.surfaces();
+        return treeNodeMenuItems(node).filter((item) =>
+            isTreeNodeMenuItemAllowed(node, item, surfaces, this.permissions)
+        );
     });
-
-    /**
-     * Authorship is read-only, so anyone who can see the agent may view it — no permission gate.
-     * Only agents: a selected surface renders the surface view, whose card menu has its own entry.
-     */
-    protected readonly canViewSelectedDetails = computed<boolean>(() => this.store.selectedAgent() !== null);
-
-    /** Kebab is worth showing only if at least one action is permitted. */
-    protected readonly canOpenHeaderMenu = computed<boolean>(
-        () => this.canDuplicateSelected() || this.canViewSelectedDetails() || this.canDeleteSelected()
-    );
 
     private readonly agentDetail = viewChild(AgentDetailComponent);
-    private readonly headerMenuTrigger = viewChild<string, ElementRef<HTMLButtonElement>>('headerMenuTrigger', {
-        read: ElementRef,
-    });
 
     // Surfaces whose delete confirmation is being prepared or shown: a repeat click must not stack a second one.
     private readonly surfaceDeletesInFlight = new Set<number>();
@@ -539,56 +524,6 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         });
     }
 
-    onDeleteSelected(): void {
-        const a = this.store.selectedAgent();
-        if (a) {
-            this.onDeleteAgent(a);
-            return;
-        }
-        const s = this.store.selectedSurface();
-        if (s) this.onDeleteSurface(s.id);
-    }
-
-    readonly headerMenuOpen = signal(false);
-    readonly headerMenuPositions: ConnectedPosition[] = [
-        { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 4 },
-        { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -4 },
-    ];
-
-    toggleHeaderMenu(event: MouseEvent): void {
-        event.stopPropagation();
-        this.headerMenuOpen.update((open) => !open);
-    }
-
-    closeHeaderMenu(): void {
-        this.headerMenuOpen.set(false);
-    }
-
-    onHeaderDuplicate(): void {
-        this.closeHeaderMenuToTrigger();
-        const a = this.store.selectedAgent();
-        if (a) {
-            this.store.duplicateAgent(a.id);
-            return;
-        }
-        const s = this.store.selectedSurface();
-        if (s) this.store.duplicateSurface(s.id);
-    }
-
-    protected onHeaderViewDetails(): void {
-        const agent = this.store.selectedAgent();
-        this.closeHeaderMenu();
-        if (agent) {
-            this.authorshipDetailsDialog.open('Agent Details', agent, this.headerMenuTrigger()?.nativeElement);
-        }
-    }
-
-    onHeaderDelete(): void {
-        this.closeHeaderMenuToTrigger();
-        this.onDeleteSelected();
-    }
-
-    /** Off the menu item first: a dialog the action opens returns the focus to what had it, and the item goes away. */
     private openUsageDialog(usage: ResourceRef<SurfaceUsage | undefined>, onClosed?: () => void): void {
         this.dialog
             .open<number | undefined, SurfaceUsageDialogData>(SurfaceUsageDialogComponent, {
@@ -606,24 +541,24 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
             });
     }
 
-    private closeHeaderMenuToTrigger(): void {
-        this.headerMenuTrigger()?.nativeElement.focus();
-        this.closeHeaderMenu();
+    protected onOpenItemMenu(event: { action: string; trigger: HTMLElement }): void {
+        const node = this.openItemNode();
+        if (node) this.onExplorerTreeMenu({ node, ...event });
     }
 
     onExplorerTreeMenu(event: ExplorerTreeMenuEvent): void {
         // Labels change in place, so no unsaved-changes prompt.
         if (event.action === LABELS_MENU_ACTION) {
-            this.openLabelPicker(event.node, event.trigger);
+            if (event.node.kind === 'section-header') this.openLabelPicker(event.node.section, event.trigger);
             return;
         }
         if (event.node.kind === 'tool') {
-            this.applyToolRowMenuAction(event);
+            this.applyToolMenuAction(event);
             return;
         }
         // Read-only: it neither changes the selection nor discards edits, so no unsaved-changes prompt.
         if (event.action === 'view-details') {
-            this.openExplorerAgentDetails(event);
+            this.openExplorerDetails(event);
             return;
         }
         if (event.action === 'export' && event.node.kind === 'agent') {
@@ -653,50 +588,23 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         return true;
     }
 
-    /**
-     * "Labels…": the label popover at the ⋮ it came from. A section's ⋮, or a row in the multi-selection, edits the
-     * multi-selection (or else the item open); any other row edits that row alone.
-     */
-    private openLabelPicker(node: ExplorerMenuSubject, trigger: HTMLElement): void {
-        const agentKeys = () => this.store.actionAgentIds().map(String);
-        const surfaceKeys = () => this.store.actionSurfaceIds().map(String);
-        if (node.kind === 'section-header') {
-            if (node.section === 'agents') this.store.agentLabels.openPicker(agentKeys(), trigger);
-            else if (node.section === 'surfaces') this.store.surfaceLabels.openPicker(surfaceKeys(), trigger);
-            else if (node.section === 'tools') this.tools.labels.openPicker(this.tools.actionToolKeys(), trigger);
-        } else if (node.kind === 'agent') {
-            const inSelection = this.store.agentMultiSelection.has(`agent:${node.agentId}`);
-            this.store.agentLabels.openPicker(inSelection ? agentKeys() : [String(node.agentId)], trigger);
-        } else if (node.kind === 'surface' && node.ownerAgentId == null) {
-            const inSelection = this.store.surfaceMultiSelection.has(`surface:${node.surfaceId}`);
-            this.store.surfaceLabels.openPicker(inSelection ? surfaceKeys() : [String(node.surfaceId)], trigger);
-        } else if (node.kind === 'tool') {
-            const inSelection = this.tools.isMultiSelected(node.toolKind, node.toolId);
-            this.tools.labels.openPicker(
-                inSelection ? this.tools.actionToolKeys() : [toolKey(node.toolKind, node.toolId)],
-                trigger
-            );
-        }
+    /** "Labels…" in a section's ⋮: the label popover at it, for the multi-selection or else the item open. */
+    private openLabelPicker(section: ExplorerSectionId, trigger: HTMLElement): void {
+        if (section === 'agents') this.store.agentLabels.openPicker(this.store.actionAgentIds().map(String), trigger);
+        else if (section === 'surfaces') {
+            this.store.surfaceLabels.openPicker(this.store.actionSurfaceIds().map(String), trigger);
+        } else this.tools.labels.openPicker(this.tools.actionToolKeys(), trigger);
     }
 
-    /**
-     * A tool row's ⋮: the Tools page's actions through `ExplorerToolActionsService` (shared with the tool pane's ⋮).
-     * Only a copy changes the selection.
-     */
-    private applyToolRowMenuAction({ node, action, trigger }: ExplorerTreeMenuEvent): void {
+    /** A tool's ⋮: the Tools page's actions through `ExplorerToolActionsService`. Only a copy changes the selection. */
+    private applyToolMenuAction({ node, action, trigger }: ExplorerTreeMenuEvent): void {
         if (node.kind !== 'tool') return;
         const tool = this.tools.findTool(node.toolKind, node.toolId);
         const dto = tool?.pythonTool ?? tool?.mcpTool;
         if (!tool || !dto) return;
-        if (action === TOOL_MENU_ACTION.duplicate) {
-            this.guardUnsaved(() => this.toolActions.run(tool.kind, dto, 'duplicate', trigger));
-        } else if (action === TOOL_MENU_ACTION.viewDetails) {
-            this.toolActions.run(tool.kind, dto, 'view_details', trigger);
-        } else if (action === TOOL_MENU_ACTION.export) {
-            this.toolActions.run(tool.kind, dto, 'export', trigger);
-        } else if (action === TOOL_MENU_ACTION.delete) {
-            this.toolActions.run(tool.kind, dto, 'delete', trigger);
-        }
+        const run = () => this.toolActions.run(tool.kind, dto, action as ToolCardMenuAction, trigger);
+        if (action === 'duplicate') this.guardUnsaved(run);
+        else run();
     }
 
     /**
@@ -970,9 +878,13 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         });
     }
 
-    private openExplorerAgentDetails({ node, trigger }: ExplorerTreeMenuEvent): void {
-        if (node.kind !== 'agent') return;
-        const agent = this.store.agents().find((candidate) => candidate.id === node.agentId);
-        if (agent) this.authorshipDetailsDialog.open('Agent Details', agent, trigger);
+    private openExplorerDetails({ node, trigger }: ExplorerTreeMenuEvent): void {
+        if (node.kind === 'agent') {
+            const agent = this.store.agents().find((candidate) => candidate.id === node.agentId);
+            if (agent) this.authorshipDetailsDialog.open('Agent Details', agent, trigger);
+        } else if (node.kind === 'surface') {
+            const surface = this.store.surfaces().find((candidate) => candidate.id === node.surfaceId);
+            if (surface) this.authorshipDetailsDialog.open('Surface Details', surface, trigger);
+        }
     }
 }

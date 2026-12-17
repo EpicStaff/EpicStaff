@@ -6,7 +6,7 @@ import { DragHoverDirective, TooltipOnOverflowDirective } from '@shared/directiv
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { ToolCardIcon } from '../../../../../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
 import { ExplorerSelection } from '../../../../../models/explorer.model';
-import { BranchGroupNode, BranchToolNode, BranchTreeNode, nodeKey } from '../../../../../models/tree-node.model';
+import { BranchGroupNode, BranchTreeNode, nodeKey } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
 import { ExplorerToolActionsService } from '../../../../../services/explorer-tool-actions.service';
 import { ExplorerToolsStore, toolKey } from '../../../../../services/explorer-tools-store.service';
@@ -18,12 +18,7 @@ import {
     ExplorerMenuPosition,
     ExplorerMenuSubject,
 } from '../explorer-context-menu/explorer-menu.model';
-import {
-    isTreeNodeMenuItemAllowed,
-    menuPositionFromClick,
-    toolRowMenuItems,
-    treeNodeMenuItems,
-} from '../explorer-menu.util';
+import { isTreeNodeMenuItemAllowed, menuPositionFromClick, treeNodeMenuItems } from '../explorer-menu.util';
 
 export interface ExplorerTreeMenuEvent {
     node: ExplorerMenuSubject;
@@ -175,7 +170,9 @@ export class TreeNodeComponent implements OnInit {
 
     private readonly hoverMenuItems = computed(() => {
         const node = this.node();
-        if (node.kind === 'tool') return this.toolsStore.readOnly() ? [] : this.toolMenuItems(node);
+        if (node.kind === 'tool') {
+            return this.toolsStore.readOnly() ? [] : this.toolActions.menuItems(node.toolKind, node.toolId);
+        }
 
         const surfaces = this.store.surfaces();
         return treeNodeMenuItems(node).filter((item) =>
@@ -390,16 +387,6 @@ export class TreeNodeComponent implements OnInit {
             return { selection: this.store.surfaceMultiSelection, key: `surface:${n.surfaceId}` };
         }
         return null;
-    }
-
-    private toolMenuItems(n: BranchToolNode): ExplorerMenuItem[] {
-        const tool = this.toolsStore.findTool(n.toolKind, n.toolId);
-        if (!tool) return [];
-        const dto = tool.pythonTool ?? tool.mcpTool;
-        const copyBlocked = dto ? this.toolActions.copyBlockedReason(n.toolKind, dto) !== null : false;
-        return toolRowMenuItems({ builtIn: tool.builtIn, copyBlocked }).filter((item) =>
-            this.permissionService.can(item.resource, item.action)
-        );
     }
 
     onChildAttachSurface(event: ExplorerTreeAttachSurfaceEvent): void {

@@ -534,7 +534,7 @@ export class ExplorerToolsStore {
         return this.toolsByKey().get(toolKey(kind, id)) ?? null;
     }
 
-    private toNode(tool: ExplorerTool): BranchToolNode {
+    toNode(tool: ExplorerTool): BranchToolNode {
         return {
             kind: 'tool',
             toolKind: tool.kind,

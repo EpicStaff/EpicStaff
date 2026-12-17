@@ -8,6 +8,8 @@ export interface ExplorerMenuItem {
     resource: ResourceCode;
     action: ActionCode;
     disabled?: boolean;
+    /** Disables the item and shows as its tooltip; the item stays focusable so the reason can be read. */
+    disabledReason?: string;
     danger?: boolean;
     /** The item only expands these; picking one of them is the action. */
     children?: ExplorerMenuItem[];

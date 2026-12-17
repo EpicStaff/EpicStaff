@@ -28,6 +28,11 @@
         &--danger {
             color: var(--color-ks-status-failed);
         }
+
+        // Disabled with a reason: hoverable for its tooltip, but it does nothing.
+        &--disabled:hover:not(:disabled) {
+            background-color: transparent;
+        }
     }
 
     &__label {

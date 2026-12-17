@@ -7,12 +7,7 @@
         [status]="autosave.status()"
         [error]="backendErrorMessage"
     />
-    @if (menuTool(); as tool) {
-        <app-tool-pane-menu
-            kind="mcp"
-            [tool]="tool"
-        />
-    }
+    <ng-content />
 </app-detail-header>
 
 <div

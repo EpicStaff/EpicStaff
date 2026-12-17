@@ -7,14 +7,7 @@
         [status]="autosave.status()"
         [error]="saveError()"
     />
-    @if (menuTool(); as tool) {
-        <app-tool-pane-menu
-            kind="custom"
-            [tool]="tool"
-            [builtIn]="isBuiltIn()"
-            [copyBlockedReason]="copyBlockedReason()"
-        />
-    }
+    <ng-content />
 </app-detail-header>
 
 <div

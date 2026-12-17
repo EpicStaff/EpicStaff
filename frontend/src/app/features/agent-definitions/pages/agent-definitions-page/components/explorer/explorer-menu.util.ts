@@ -1,11 +1,12 @@
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
+import { ToolCardMenuAction } from '../../../../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
 import { Surface } from '../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../models/tree-node.model';
 import { ExplorerMenuItem } from './explorer-context-menu/explorer-menu.model';
 
-/** "Labels…" on an agent, shared surface or tool row, and in a section's ⋮: the label picker. */
+/** "Labels…" in a section's ⋮: the label picker. */
 export const LABELS_MENU_ACTION = 'labels';
 
 /** "Labels…" in a section's ⋮: the label picker for the multi-selected items (or the one open). */
@@ -29,43 +30,38 @@ export const TOOLS_SECTION_MENU_ACTION = {
     deleteUnused: 'tool-delete-unused',
 } as const;
 
-/** The Tools section ⋮'s list actions, (select, import, export, delete unused). Built-in tools are not exportable. */
-export function toolsSectionListItems(hasExportableTools: boolean): {
-    before: ExplorerMenuItem[];
-    after: ExplorerMenuItem[];
-} {
-    return {
-        before: [
-            {
-                id: TOOLS_SECTION_MENU_ACTION.selectAll,
-                label: 'Select all',
-                resource: ResourceCode.Tools,
-                action: ActionCode.Read,
-            },
-            {
-                id: TOOLS_SECTION_MENU_ACTION.import,
-                label: 'Import',
-                resource: ResourceCode.Tools,
-                action: ActionCode.Create,
-            },
-            {
-                id: TOOLS_SECTION_MENU_ACTION.export,
-                label: 'Export…',
-                resource: ResourceCode.Tools,
-                action: ActionCode.Export,
-                disabled: !hasExportableTools,
-            },
-        ],
-        after: [
-            {
-                id: TOOLS_SECTION_MENU_ACTION.deleteUnused,
-                label: 'Delete all unused',
-                resource: ResourceCode.Tools,
-                action: ActionCode.Delete,
-                danger: true,
-            },
-        ],
-    };
+/** The Tools section header's ⋮. Built-in tools are not exportable. */
+export function toolsSectionMenuItems(selectedCount: number, hasExportableTools: boolean): ExplorerMenuItem[] {
+    return [
+        {
+            id: TOOLS_SECTION_MENU_ACTION.import,
+            label: 'Import',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Create,
+        },
+        {
+            id: TOOLS_SECTION_MENU_ACTION.export,
+            label: 'Export…',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Export,
+            disabled: !hasExportableTools,
+        },
+        {
+            id: TOOLS_SECTION_MENU_ACTION.selectAll,
+            label: 'Select all',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Read,
+        },
+        sectionLabelsMenuItem(ResourceCode.Tools, selectedCount),
+        deleteSelectedMenuItem(ResourceCode.Tools, selectedCount),
+        {
+            id: TOOLS_SECTION_MENU_ACTION.deleteUnused,
+            label: 'Delete all unused',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Delete,
+            danger: true,
+        },
+    ];
 }
 
 export function toolsSectionAddMenuItems(): ExplorerMenuItem[] {
@@ -104,51 +100,24 @@ export function deleteSelectedMenuItem(resource: ResourceCode, selectedCount: nu
     };
 }
 
-/** A tool row's ⋮: its labels, then the Tools page's actions (a built-in tool can only be copied and exported). */
-export const TOOL_MENU_ACTION = {
-    labels: LABELS_MENU_ACTION,
-    duplicate: 'duplicate',
-    viewDetails: 'view-details',
-    export: 'export',
-    delete: 'delete',
-} as const;
-
-export function toolRowMenuItems(tool: { builtIn: boolean; copyBlocked: boolean }): ExplorerMenuItem[] {
-    const items: ExplorerMenuItem[] = [
-        { id: TOOL_MENU_ACTION.labels, label: 'Labels…', resource: ResourceCode.Tools, action: ActionCode.Update },
+/** A tool's ⋮, on its row and on its open page. `copyBlockedReason`: why this user cannot copy it, if they cannot. */
+export function toolMenuItems(builtIn: boolean, copyBlockedReason: string | null): ExplorerMenuItem[] {
+    const items: (ExplorerMenuItem & { id: ToolCardMenuAction })[] = [
         {
-            id: TOOL_MENU_ACTION.duplicate,
-            label: tool.builtIn ? 'Create editable copy' : 'Duplicate',
+            id: 'duplicate',
+            label: builtIn ? 'Create editable copy' : 'Duplicate',
             resource: ResourceCode.Tools,
             action: ActionCode.Create,
-            disabled: tool.copyBlocked,
+            disabledReason: copyBlockedReason ?? undefined,
         },
+        // Read-only: anyone who sees the tool may see who authored it.
+        { id: 'view_details', label: 'View details', resource: ResourceCode.Tools, action: ActionCode.Read },
+        { id: 'show_used_places', label: 'Show used places', resource: ResourceCode.Tools, action: ActionCode.Read },
+        { id: 'export', label: 'Export', resource: ResourceCode.Tools, action: ActionCode.Export },
+        { id: 'delete', label: 'Delete', resource: ResourceCode.Tools, action: ActionCode.Delete, danger: true },
     ];
-    if (!tool.builtIn) {
-        // Read-only: anyone who sees the tool may see who authored it. Built-in tools have no author.
-        items.push({
-            id: TOOL_MENU_ACTION.viewDetails,
-            label: 'View details',
-            resource: ResourceCode.Tools,
-            action: ActionCode.Read,
-        });
-    }
-    items.push({
-        id: TOOL_MENU_ACTION.export,
-        label: 'Export',
-        resource: ResourceCode.Tools,
-        action: ActionCode.Export,
-    });
-    if (!tool.builtIn) {
-        items.push({
-            id: TOOL_MENU_ACTION.delete,
-            label: 'Delete',
-            resource: ResourceCode.Tools,
-            action: ActionCode.Delete,
-            danger: true,
-        });
-    }
-    return items;
+    // A built-in tool has no author and cannot be deleted.
+    return builtIn ? items.filter((item) => item.id !== 'view_details' && item.id !== 'delete') : items;
 }
 
 export function agentsSectionMenuItems(selectedCount: number): ExplorerMenuItem[] {
@@ -199,30 +168,35 @@ export function treeNodeMenuItems(node: BranchTreeNode): ExplorerMenuItem[] {
     switch (node.kind) {
         case 'agent':
             return [
-                { id: LABELS_MENU_ACTION, label: 'Labels…', resource: ResourceCode.Agents, action: ActionCode.Update },
                 { id: 'duplicate', label: 'Duplicate', resource: ResourceCode.Agents, action: ActionCode.Create },
                 // Authorship is read-only, so seeing the agent is enough to see who created and edited it.
                 { id: 'view-details', label: 'View details', resource: ResourceCode.Agents, action: ActionCode.Read },
                 { id: 'export', label: 'Export', resource: ResourceCode.Agents, action: ActionCode.Export },
-                { id: 'delete', label: 'Delete', resource: ResourceCode.Agents, action: ActionCode.Delete },
+                {
+                    id: 'delete',
+                    label: 'Delete',
+                    resource: ResourceCode.Agents,
+                    action: ActionCode.Delete,
+                    danger: true,
+                },
             ];
         case 'surface':
-            if (node.ownerAgentId == null) {
+            if (node.ownerAgentId == null || node.locked) {
                 return [
+                    { id: 'duplicate', label: 'Duplicate', resource: ResourceCode.Surfaces, action: ActionCode.Create },
                     {
-                        id: LABELS_MENU_ACTION,
-                        label: 'Labels…',
+                        id: 'view-details',
+                        label: 'View details',
                         resource: ResourceCode.Surfaces,
-                        action: ActionCode.Update,
+                        action: ActionCode.Read,
                     },
-                    { id: 'duplicate', label: 'Duplicate', resource: ResourceCode.Surfaces, action: ActionCode.Create },
-                    { id: 'delete', label: 'Delete', resource: ResourceCode.Surfaces, action: ActionCode.Delete },
-                ];
-            }
-            if (node.locked) {
-                return [
-                    { id: 'duplicate', label: 'Duplicate', resource: ResourceCode.Surfaces, action: ActionCode.Create },
-                    { id: 'delete', label: 'Delete', resource: ResourceCode.Surfaces, action: ActionCode.Delete },
+                    {
+                        id: 'delete',
+                        label: 'Delete',
+                        resource: ResourceCode.Surfaces,
+                        action: ActionCode.Delete,
+                        danger: true,
+                    },
                 ];
             }
             return [

@@ -10,6 +10,7 @@ import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
 import { TransferExportService } from '../../../core/services/transfer-export.service';
 import { StartedTransferJob, TransferJobsService } from '../../../core/services/transfer-jobs.service';
+import { PermissionsService } from '../../../services/auth/permissions.service';
 import { ToastService } from '../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../services/recycle-bin';
 import { ImportWithReviewService } from '../../flows/components/import-review-dialog/import-with-review.service';
@@ -26,6 +27,8 @@ import {
     buildSingleDeleteWithUsageDialog,
     buildUnusedDeleteDialog,
 } from '../../tools/utils/bulk-tool-op.util';
+import { ExplorerMenuItem } from '../pages/agent-definitions-page/components/explorer/explorer-context-menu/explorer-menu.model';
+import { toolMenuItems } from '../pages/agent-definitions-page/components/explorer/explorer-menu.util';
 import { ExplorerTool, ExplorerToolsStore } from './explorer-tools-store.service';
 
 export type ExplorerToolDto = GetPythonCodeToolRequest | GetMcpToolRequest;
@@ -37,7 +40,6 @@ type ToolPort = Pick<
     | 'entityLabelPlural'
     | 'copy'
     | 'startExport'
-    | 'patchLabels'
     | 'delete'
     | 'bulkDelete'
     | 'getBulkUsage'
@@ -45,7 +47,7 @@ type ToolPort = Pick<
 >;
 
 /**
- * The Tools page's tool actions (copy, export, usage, details, labels, delete), run through its ports for the Agents
+ * The Tools page's tool actions (copy, export, usage, details, delete), run through its ports for the Agents
  * page: the tool pane's ⋮, a tool row's ⋮ in the explorer, and the Tools section's "Delete selected". Afterwards the
  * explorer tree is reloaded. Page-scoped: needs `CustomToolsPort` and `McpToolsPort` provided beside it.
  */
@@ -54,6 +56,7 @@ export class ExplorerToolActionsService {
     private readonly customPort = inject(CustomToolsPort);
     private readonly mcpPort = inject(McpToolsPort);
     private readonly tools = inject(ExplorerToolsStore);
+    private readonly permissions = inject(PermissionsService);
     private readonly dialog = inject(Dialog);
     private readonly toast = inject(ToastService);
     private readonly confirmationDialog = inject(ConfirmationDialogService);
@@ -69,8 +72,18 @@ export class ExplorerToolActionsService {
     /** The server has not answered the last export start yet: a second click would only repeat the job. */
     private exportStarting = false;
 
+    /** The tool's ⋮ menu, on its row and on its open page: the items this user may pick. */
+    menuItems(kind: ToolKind, id: number): ExplorerMenuItem[] {
+        const tool = this.tools.findTool(kind, id);
+        const dto = tool?.pythonTool ?? tool?.mcpTool;
+        if (!tool || !dto) return [];
+        return toolMenuItems(tool.builtIn, this.copyBlockedReason(kind, dto)).filter((item) =>
+            this.permissions.can(item.resource, item.action)
+        );
+    }
+
     /** Why this user cannot copy the tool (a custom tool reading secrets they may not use); null when they can. */
-    copyBlockedReason(kind: ToolKind, tool: ExplorerToolDto): string | null {
+    private copyBlockedReason(kind: ToolKind, tool: ExplorerToolDto): string | null {
         return kind === 'custom' ? (this.customPort.copyBlockedReason(tool as GetPythonCodeToolRequest) ?? null) : null;
     }
 
@@ -105,21 +118,6 @@ export class ExplorerToolActionsService {
                 this.moveToRecycleBin(kind, tool);
                 return;
         }
-    }
-
-    patchLabels(kind: ToolKind, tool: ExplorerToolDto, labelIds: number[]): void {
-        this.tools.setLabelOverride(kind, tool.id, labelIds);
-        this.port(kind)
-            .patchLabels(tool.id, labelIds)
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({
-                next: () => this.tools.afterToolChanged(),
-                error: (err: HttpErrorResponse) => {
-                    this.toast.error(extractServerMessage(err) ?? `Failed to update labels for "${tool.name}".`);
-                    // Back to what the server holds.
-                    this.tools.reload();
-                },
-            });
     }
 
     /**

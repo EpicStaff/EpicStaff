@@ -41,7 +41,6 @@ import { LabelsFieldComponent } from '../../../../components/labels/labels-field
 import { ExplorerToolsStore, toolKey } from '../../../../services/explorer-tools-store.service';
 import { ToolAutosave } from '../../../../utils/tool-autosave';
 import { DetailCrumb, DetailHeaderComponent } from '../detail-header/detail-header.component';
-import { ToolPaneMenuComponent } from './tool-pane-menu.component';
 import { ToolSaveStatusComponent } from './tool-save-status.component';
 
 /** Selects, toggles, secrets and parameters save after this pause. */
@@ -73,7 +72,6 @@ const CODE_DEBOUNCE_MS = 1500;
         ParametersTableViewComponent,
         NodeSecretsFieldComponent,
         LabelsFieldComponent,
-        ToolPaneMenuComponent,
         ToolSaveStatusComponent,
         ValidationErrorsComponent,
     ],
@@ -118,12 +116,10 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
     private readonly tools = inject(ExplorerToolsStore);
     /** The labels a new tool gets once created (the label filters ticked when it was started). */
     protected readonly draftLabelIds = untracked(() => this.tools.draftTool()?.labelIds ?? []);
-    /** The tool as last loaded for the tree: its labels follow edits made from the ⋮ menu. */
-    protected readonly menuTool = computed(() => this.tools.selectedTool()?.tool.pythonTool ?? null);
     /** The Labels field: the tool's labels in the tool label tree (`null` key while the tool is a draft). */
     protected readonly labelScope = this.tools.labels;
     protected readonly labelKey = computed<string | null>(() => {
-        const tool = this.menuTool();
+        const tool = this.tools.selectedTool()?.tool.pythonTool;
         return tool ? toolKey('custom', tool.id) : null;
     });
     /** Labels go on any tool, built-in ones too, for whoever may update tools. */

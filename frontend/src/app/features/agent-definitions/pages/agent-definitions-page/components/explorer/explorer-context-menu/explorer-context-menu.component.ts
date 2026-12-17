@@ -14,6 +14,7 @@ import {
     viewChild,
     viewChildren,
 } from '@angular/core';
+import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
 
 import { ExplorerMenuItem, ExplorerMenuPosition } from './explorer-menu.model';
@@ -22,7 +23,7 @@ const VIEWPORT_MARGIN = 8;
 
 @Component({
     selector: 'app-explorer-context-menu',
-    imports: [AppSvgIconComponent],
+    imports: [AppSvgIconComponent, MatTooltip],
     templateUrl: './explorer-context-menu.component.html',
     styleUrls: ['./explorer-context-menu.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -98,7 +99,7 @@ export class ExplorerContextMenuComponent {
             this.expandedId.update((current) => (current === item.id ? null : item.id));
             return;
         }
-        this.onAction(item.id, item.disabled);
+        this.onAction(item.id, item.disabled || !!item.disabledReason);
     }
 
     protected onMenuKeydown(event: KeyboardEvent): void {
