@@ -184,7 +184,7 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
                 height: var(--control-height-sm);
                 padding: 0 8px;
                 border: 0;
-                border-radius: 4px;
+                border-radius: var(--radius-sm);
                 background: transparent;
                 color: var(--accent-color);
                 cursor: pointer;

@@ -50,8 +50,8 @@
         align-items: center;
         justify-content: center;
         box-sizing: border-box;
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         flex-shrink: 0;
         padding: 0;
         background: var(--color-ks-line, #2b2d30);

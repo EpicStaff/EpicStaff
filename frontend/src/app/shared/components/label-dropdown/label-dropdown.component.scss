@@ -422,12 +422,12 @@
 // Single-select mode: no title, only "+ New" on the right.
 .labels-section-header--single {
     justify-content: flex-end;
-    min-height: calc(28px + 2rem);
+    min-height: calc(var(--control-height-sm) + 2rem);
 }
 
 // Single-select mode: the new label row takes the header's place, aligned with the list below.
 .add-label-row--single {
-    min-height: calc(28px + 2rem);
+    min-height: calc(var(--control-height-sm) + 2rem);
     padding: 1.25rem 1.25rem 0.75rem;
 
     + .label-error {

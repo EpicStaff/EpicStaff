@@ -206,13 +206,13 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     flex-shrink: 0;
     border: none;
     background: transparent;
     color: var(--white-alpha-80);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     transition:
         color 0.15s ease,

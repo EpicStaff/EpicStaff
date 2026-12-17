@@ -102,10 +102,10 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         border: none;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--color-text-secondary);
         cursor: pointer;

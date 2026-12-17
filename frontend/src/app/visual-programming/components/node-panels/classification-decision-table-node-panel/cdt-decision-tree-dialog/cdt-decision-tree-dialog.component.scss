@@ -65,8 +65,8 @@
     gap: 8px;
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
+    width: var(--control-height-md);
+    height: var(--control-height-md);
     margin-left: auto;
     color: var(--accent-color);
     cursor: pointer;

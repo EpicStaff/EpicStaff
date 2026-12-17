@@ -38,8 +38,8 @@
 
 .close-btn {
     all: unset;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     display: inline-flex;
     align-items: center;
     justify-content: center;

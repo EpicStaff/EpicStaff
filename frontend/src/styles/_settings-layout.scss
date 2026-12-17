@@ -6,7 +6,7 @@
 // $reset-button-size` wide (352px).
 $control-width: 400px;
 // Room for a 40px control (a picker, the segmented choice), so a toggle row is as tall as a picker row.
-$control-min-height: 40px;
+$control-min-height: var(--control-height-md);
 // A number field's reset button: as tall as the field, and square, after a small gap.
 $reset-button-size: $control-min-height;
 $reset-button-gap: 8px;

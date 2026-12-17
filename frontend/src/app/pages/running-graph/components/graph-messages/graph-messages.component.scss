@@ -309,9 +309,9 @@
         }
 
         .breadcrumbs-arrow {
-            width: 40px;
-            height: 40px;
-            border-radius: 8px;
+            width: var(--control-height-md);
+            height: var(--control-height-md);
+            border-radius: var(--radius-lg);
             border: none;
             font-size: 1.4375rem;
             background-color: var(--color-nodes-background);
@@ -334,9 +334,9 @@
             display: inline-flex;
             align-items: center;
             gap: 0.35rem;
-            height: 40px;
-            width: 40px;
-            border-radius: 8px;
+            height: var(--control-height-md);
+            width: var(--control-height-md);
+            border-radius: var(--radius-lg);
             border: 1px solid var(--teal-460);
             background-color: var(--white-alpha-4);
             color: var(--gray-300);
@@ -354,8 +354,8 @@
         }
 
         .breadcrumbs-search-button {
-            width: 40px;
-            height: 40px;
+            width: calc(var(--control-height-md) - 2px);
+            height: calc(var(--control-height-md) - 2px);
             border: none;
             background: transparent;
             color: var(--teal-460);

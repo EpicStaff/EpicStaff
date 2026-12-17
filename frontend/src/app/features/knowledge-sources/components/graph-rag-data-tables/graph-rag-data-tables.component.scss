@@ -311,7 +311,7 @@
         }
 
         &--nav {
-            min-width: 40px;
+            min-width: var(--control-height-md);
             font-size: 1.25rem; // glyph size for the ‹ › arrows, not a text style
             font-weight: 700;
             line-height: 1;

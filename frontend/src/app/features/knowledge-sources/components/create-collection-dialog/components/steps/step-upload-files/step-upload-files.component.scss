@@ -47,7 +47,7 @@
 
     &__form-textarea {
         height: auto;
-        min-height: 2.5rem;
+        min-height: var(--control-height-md);
         max-height: 128px;
         padding: 0.625rem 1rem;
         line-height: 1.4;

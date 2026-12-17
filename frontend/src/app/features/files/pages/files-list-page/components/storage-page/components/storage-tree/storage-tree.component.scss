@@ -38,14 +38,14 @@ $name-available-width: max($name-min-width, calc(100cqi - #{$row-indent} - #{$ro
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         padding: 0;
         background: transparent;
         border: none;
         cursor: pointer;
         color: var(--color-text-secondary);
-        border-radius: 0.25rem;
+        border-radius: var(--radius-sm);
 
         &:is(:hover, :focus-visible) {
             color: var(--color-text-primary);
@@ -72,14 +72,14 @@ $name-available-width: max($name-min-width, calc(100cqi - #{$row-indent} - #{$ro
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         padding: 0;
         background: transparent;
         border: none;
         cursor: pointer;
         color: var(--color-text-secondary);
-        border-radius: 0.25rem;
+        border-radius: var(--radius-sm);
 
         &:is(:hover, :focus-visible) {
             color: var(--color-text-primary);
@@ -323,8 +323,8 @@ $name-available-width: max($name-min-width, calc(100cqi - #{$row-indent} - #{$ro
     }
 
     &__rename-btn {
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         display: inline-flex;
         align-items: center;
         justify-content: center;

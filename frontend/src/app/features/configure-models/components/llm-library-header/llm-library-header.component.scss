@@ -126,7 +126,7 @@
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    height: 40px;
+    height: var(--control-height-md);
     padding: 0 1rem;
     border: 1px solid transparent;
     border-radius: var(--radius-lg);
@@ -145,7 +145,7 @@
     }
 
     &--icon-only {
-        width: 40px;
+        width: var(--control-height-md);
         padding: 0;
     }
 }

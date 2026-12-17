@@ -38,12 +38,12 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         padding: 0 12px;
         background: var(--color-input-background);
         border: none;
-        border-radius: 8px;
+        border-radius: var(--radius-lg);
         color: var(--text-secondary-60);
         cursor: pointer;
         transition: background 0.2s ease;

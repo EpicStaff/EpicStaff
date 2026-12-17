@@ -45,7 +45,7 @@
     }
 
     &__chevron {
-        flex: 0 0 40px;
+        flex: 0 0 var(--control-height-md);
         background: var(--accent-color, #5e9eff);
         color: var(--white);
         border: none;
@@ -90,7 +90,7 @@
     }
 
     .adb__chevron {
-        flex-basis: 28px;
+        flex-basis: var(--control-height-sm);
         padding: 0;
     }
 }

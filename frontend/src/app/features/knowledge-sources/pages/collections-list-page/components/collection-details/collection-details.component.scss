@@ -38,8 +38,8 @@
         }
 
         &--medium {
-            width: 1.75rem;
-            height: 1.75rem;
+            width: var(--control-height-sm);
+            height: var(--control-height-sm);
         }
     }
 

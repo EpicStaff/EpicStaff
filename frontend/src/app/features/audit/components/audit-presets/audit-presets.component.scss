@@ -222,7 +222,7 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 28px;
+    width: var(--control-height-sm);
     height: var(--control-height-sm);
     margin: 4px 4px 0 0;
     padding: 0;

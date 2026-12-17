@@ -56,7 +56,7 @@
             resize: none;
             padding: 0.5rem;
             max-height: 120px;
-            min-height: 40px;
+            min-height: var(--control-height-md);
             overflow-y: auto;
             font-size: 0.875rem;
             line-height: 1.5;
@@ -80,8 +80,8 @@
             cursor: pointer;
             padding: 0.5rem;
             margin-right: 0.25rem;
-            height: 40px;
-            width: 40px;
+            height: var(--control-height-md);
+            width: var(--control-height-md);
             border-radius: 50%;
             transition: all 0.2s ease;
 

@@ -16,7 +16,7 @@
     &__trigger {
         cursor: pointer;
         width: 100%;
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0 32px 0 12px;
         display: flex;
         align-items: center;

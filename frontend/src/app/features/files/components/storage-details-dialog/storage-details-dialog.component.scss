@@ -104,7 +104,7 @@
     }
 
     &__path-box {
-        height: 40px;
+        height: var(--control-height-md);
         display: flex;
         align-items: center;
         justify-content: space-between;

@@ -40,8 +40,8 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         padding: 0;
         border-radius: 50%;
         border: 1px solid var(--accent-color);

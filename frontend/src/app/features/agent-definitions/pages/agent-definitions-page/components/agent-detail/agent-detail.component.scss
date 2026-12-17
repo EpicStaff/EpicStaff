@@ -176,18 +176,18 @@ $section-gutter: 22px;
     }
 
     &--name-llm .text-input {
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0 0.75rem;
     }
 
     &--name-llm app-llm-model-selector {
         display: block;
-        height: 40px;
+        height: var(--control-height-md);
 
         ::ng-deep .llm-selector-container,
         ::ng-deep .selected-model {
-            height: 40px;
-            min-height: 40px;
+            height: var(--control-height-md);
+            min-height: var(--control-height-md);
             box-sizing: border-box;
         }
 
@@ -269,7 +269,7 @@ $section-gutter: 22px;
     height: auto;
 
     &--about {
-        min-height: 40px;
+        min-height: var(--control-height-md);
         max-height: 360px;
         padding: 9px 12px;
         line-height: 20px;

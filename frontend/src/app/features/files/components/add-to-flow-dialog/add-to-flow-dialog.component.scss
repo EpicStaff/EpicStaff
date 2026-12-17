@@ -68,7 +68,7 @@
         align-items: center;
         justify-content: space-between;
         padding: 0 0.75rem;
-        height: 40px;
+        height: var(--control-height-md);
         background-color: var(--graphite-750);
         border: 1px solid var(--fog-alpha-16);
         border-radius: var(--radius-lg);
@@ -130,7 +130,7 @@
         align-items: center;
         gap: 0.5rem;
         padding: 0 0.75rem;
-        height: 40px;
+        height: var(--control-height-md);
         border-bottom: 1px solid var(--graphite-750);
         flex-shrink: 0;
 
@@ -248,9 +248,9 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0 1.75rem;
-        border-radius: 8px;
+        border-radius: var(--radius-lg);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
         cursor: pointer;

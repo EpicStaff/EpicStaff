@@ -38,11 +38,11 @@
     align-items: center;
     justify-content: flex-start;
     min-width: 0;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 8px;
     background: var(--color-flow-card-bg);
     border: none;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     font-family: inherit;
     cursor: pointer;
     flex-shrink: 0;

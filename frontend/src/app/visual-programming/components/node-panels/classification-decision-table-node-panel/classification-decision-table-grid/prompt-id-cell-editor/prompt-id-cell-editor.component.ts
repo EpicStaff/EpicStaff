@@ -163,12 +163,12 @@ interface PromptIdEditorParams extends ICellEditorParams {
                 border-color: rgba(104, 95, 255, 0.5);
             }
             .pe-add-btn {
-                width: 40px;
-                height: 40px;
+                width: var(--control-height-md);
+                height: var(--control-height-md);
                 flex-shrink: 0;
                 background: var(--accent-color);
                 border: none;
-                border-radius: 8px;
+                border-radius: var(--radius-lg);
                 color: #fff;
                 font-size: 1.125rem;
                 display: flex;
@@ -255,12 +255,12 @@ interface PromptIdEditorParams extends ICellEditorParams {
                 display: none;
                 align-items: center;
                 justify-content: center;
-                width: 28px;
-                height: 28px;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
                 flex-shrink: 0;
                 background: transparent;
                 border: 1px solid var(--accent-color);
-                border-radius: 4px;
+                border-radius: var(--radius-sm);
                 box-shadow: none;
                 cursor: pointer;
                 padding: 0;

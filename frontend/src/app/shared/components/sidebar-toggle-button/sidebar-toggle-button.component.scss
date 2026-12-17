@@ -8,12 +8,12 @@
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    width: 2.5rem;
-    height: 2.5rem;
+    width: var(--control-height-md);
+    height: var(--control-height-md);
     padding: 0;
     background: transparent;
     border: 1px solid var(--graphite-750);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     color: var(--accent-color);
     // In the icon's 13-unit viewBox drawn at 16px: 1.3 units render as a 1.6px stroke.
     --expand-sidebar-stroke-width: 1.3;

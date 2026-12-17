@@ -35,8 +35,8 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         padding: 0;
         border-radius: 50%;
         cursor: pointer;
@@ -107,12 +107,12 @@
         display: flex;
         align-items: center;
         gap: 0.5rem;
-        height: 28px;
+        height: var(--control-height-sm);
         width: 280px;
         padding: 0 0.75rem;
         background-color: var(--color-input-background);
         border: 1px solid var(--color-divider-regular);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         transition: border-color 0.15s ease;
 
         &:focus-within {
