@@ -116,6 +116,7 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
                 pythonNode('python-2', { x: 600, y: 300 }),
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         fixture.componentRef.setInput('currentFlowId', FLOW_ID);
         fixture.detectChanges();
