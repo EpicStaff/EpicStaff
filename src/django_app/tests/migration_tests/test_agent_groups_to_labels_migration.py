@@ -13,8 +13,11 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-BEFORE = [("agents", "0024_agentdefinition_surface_labels")]
-AFTER = [("agents", "0025_move_groups_to_labels")]
+# A parallel branch of the agents app stays applied while these tests move ours, so every
+# target names it too: the historical models must match the columns the database has.
+PARALLEL_BRANCH = ("agents", "0025_remove_agentdefinition_prompt_caching_enabled")
+BEFORE = [("agents", "0024_agentdefinition_surface_labels"), PARALLEL_BRANCH]
+AFTER = [("agents", "0025_move_groups_to_labels"), PARALLEL_BRANCH]
 BINNED_AT = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 
 

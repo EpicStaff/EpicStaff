@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -52,6 +53,19 @@ UNSATISFIED_RANGE_PATTERN = re.compile(
     rf"\bis available and you require (?P<name>{PACKAGE_NAME_RE}){EXTRAS_RE}{SPECIFICATION_RE}"
 )
 CONFLICT_PATTERN = re.compile(rf"\b(?P<name>{PACKAGE_NAME_RE}){EXTRAS_RE}\S* depends on ")
+
+
+def _read_pins(lock_file: Path) -> dict[str, str]:
+    """Return the version each pin of a compiled requirements file names, keyed by
+    canonical name; a file that is not there pins nothing."""
+    if not lock_file.is_file():
+        return {}
+    pins: dict[str, str] = {}
+    for line in lock_file.read_text().splitlines():
+        match = PIN_PATTERN.match(line.strip())
+        if match is not None:
+            pins[canonicalize_name(match["name"])] = match["version"]
+    return pins
 
 
 def _normalize(stderr: str) -> str:
@@ -198,17 +212,38 @@ class UVProvider(AbstractUVProvider):
         )
 
     @classmethod
-    def read_resolved_versions(cls, venv_path: Path) -> dict[str, str]:
-        lock_file = cls.get_lock_file(venv_path)
-        if not lock_file.is_file():
-            return {}
+    async def resolve(
+        cls,
+        venv_path: Path,
+        *libs: LibraryString,
+        wheelhouse: Path | None = None,
+    ) -> dict[str, str]:
+        if not venv_path.exists():
+            raise ValueError(f"Venv is not initialized yet. Path: {venv_path}")
+        package_sources = () if wheelhouse is None else ("--find-links", str(wheelhouse))
+        # Written beside, never over, the venv's own lock: that one says what is installed.
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "resolution.txt"
+            await cls.run(
+                "pip",
+                "compile",
+                "--no-config",
+                "--no-progress",
+                "--no-header",
+                "--no-annotate",
+                *package_sources,
+                "--python",
+                str(cls.get_python_binary(venv_path)),
+                "--output-file",
+                str(output),
+                "-",
+                input="\n".join(libs),
+            )
+            return _read_pins(output)
 
-        resolved: dict[str, str] = {}
-        for line in lock_file.read_text().splitlines():
-            match = PIN_PATTERN.match(line.strip())
-            if match is not None:
-                resolved[canonicalize_name(match["name"])] = match["version"]
-        return resolved
+    @classmethod
+    def read_resolved_versions(cls, venv_path: Path) -> dict[str, str]:
+        return _read_pins(cls.get_lock_file(venv_path))
 
     @classmethod
     async def install_local(cls, venv_path: Path, *packages: str, wheelhouse: Path):

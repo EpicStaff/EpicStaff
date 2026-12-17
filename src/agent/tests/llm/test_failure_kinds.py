@@ -7,7 +7,8 @@ import litellm
 import pytest
 
 from app.exceptions import FallbackLLMFailedError, SecretDecryptionError
-from app.llm.failure_kinds import LlmFailureKind, classify_llm_failure
+from app.llm.failure_kinds import LlmFailureKind, classify_llm_failure, failure_cause
+from shared.litellm_environment_references import EnvironmentReferenceError
 
 
 def provider_error(error_type: type[Exception], message: str = "provider said no") -> Exception:
@@ -70,11 +71,39 @@ def test_a_sealed_secret_that_didnt_open_is_its_own_kind():
     [
         (provider_error(litellm.AuthenticationError), LlmFailureKind.AUTH),
         (RuntimeError("bug"), LlmFailureKind.UNKNOWN),
+        (EnvironmentReferenceError("api_key", "os.environ/"), LlmFailureKind.ENVIRONMENT_REFERENCE),
     ],
-    ids=["llm-cause", "non-llm-cause"],
+    ids=["llm-cause", "non-llm-cause", "environment-reference-cause"],
 )
 def test_a_failed_fallback_is_classified_by_the_fallbacks_own_error(cause, expected):
     try:
         raise FallbackLLMFailedError("both LLMs failed") from cause
     except FallbackLLMFailedError as error:
         assert classify_llm_failure(error) is expected
+
+
+def _raised_from(error: Exception, cause: Exception | None) -> Exception:
+    """Return `error` as it is after `raise error from cause`."""
+    try:
+        raise error from cause
+    except Exception as raised:
+        return raised
+
+
+CAUSE = EnvironmentReferenceError("api_key", "os.environ/")
+FALLBACK_WITH_CAUSE = _raised_from(FallbackLLMFailedError("both LLMs failed"), CAUSE)
+FALLBACK_WITHOUT_CAUSE = FallbackLLMFailedError("both LLMs failed")
+OTHER_ERROR_WITH_CAUSE = _raised_from(RuntimeError("wrapped"), CAUSE)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (FALLBACK_WITH_CAUSE, CAUSE),
+        (FALLBACK_WITHOUT_CAUSE, FALLBACK_WITHOUT_CAUSE),
+        (OTHER_ERROR_WITH_CAUSE, OTHER_ERROR_WITH_CAUSE),
+    ],
+    ids=["fallback-with-cause", "fallback-without-cause", "other-error-with-cause"],
+)
+def test_only_a_failed_fallback_with_a_cause_is_read_from_its_cause(error, expected):
+    assert failure_cause(error) is expected

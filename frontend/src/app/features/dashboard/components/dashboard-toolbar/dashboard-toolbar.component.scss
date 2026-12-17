@@ -11,10 +11,15 @@
     background: var(--color-divider-subtle);
 }
 
-.dashboard-toolbar__period {
+.dashboard-toolbar__period,
+.dashboard-toolbar__dates {
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+.dashboard-toolbar__dates {
+    position: relative;
 }
 
 .dashboard-toolbar__label {
@@ -31,6 +36,33 @@
         height: 2rem;
         gap: 2px;
         padding: 0 6px;
+    }
+
+    // Stays red under the cursor and in focus: the message has one place, so only the border shows which date is wrong.
+    .dashboard-toolbar__date
+        .date-picker
+        .date-picker__trigger.date-picker__trigger--error:is(:hover, :focus-within, .date-picker__trigger--open) {
+        border-color: var(--crimson-500);
+    }
+
+    // The limits error floats under both fields, at the left edge of the first one, so it stays in one place
+    // whichever date is wrong and neither widens nor wraps the toolbar row.
+    .date-picker__error {
+        position: absolute;
+        top: 100%;
+        left: 0;
+        z-index: 10;
+        width: max-content;
+        max-width: 280px;
+        padding: 4px 8px;
+        border-radius: 4px;
+        border: 1px solid var(--crimson-500);
+        background-color: var(--color-input-background);
+    }
+
+    // Both fields have the same limits and the same place for the message, so one is enough.
+    .dashboard-toolbar__date:has(.date-picker__error) ~ .dashboard-toolbar__date .date-picker__error {
+        display: none;
     }
 
     .date-picker .date-picker__input {

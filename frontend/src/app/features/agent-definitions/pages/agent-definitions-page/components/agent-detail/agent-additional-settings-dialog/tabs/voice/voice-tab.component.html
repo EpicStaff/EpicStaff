@@ -57,11 +57,26 @@
             } @else {
                 <app-voice-selector
                     label="Voice"
-                    tooltipText="Select the voice for the AI agent. For ElevenLabs enter your custom Voice ID."
+                    tooltipText="Select the voice that the AI agent will use when speaking. Different voices have different characteristics and accents."
                     [voices]="availableVoices()"
-                    [selectedVoice]="form().get('voice')?.value ?? 'alloy'"
+                    [selectedVoice]="form().get('voice')?.value"
                     (voiceChange)="onVoiceChange($event)"
                 ></app-voice-selector>
+                @if (voicesError()) {
+                    <p class="voice-note text-body-small">
+                        Voices could not be loaded. Close and reopen the settings to try again.
+                    </p>
+                }
+                @if (unofferedVoiceMessage(); as message) {
+                    <p
+                        class="voice-note text-body-small"
+                        [class.voice-note--error]="unofferedVoiceBlocksSave()"
+                        [class.voice-note--warning]="!unofferedVoiceBlocksSave()"
+                        [attr.role]="unofferedVoiceBlocksSave() ? 'alert' : 'status'"
+                    >
+                        {{ message }}
+                    </p>
+                }
             }
         </div>
     </div>

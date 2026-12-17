@@ -1,11 +1,14 @@
 """The `.esplugin` package format: fixed paths, caps, `CONTENTS.json`, and the archive reader.
 
-One implementation of every package rule. `epicstaff-plugin validate` and `pack` use it, and
+One implementation of every package rule. `epicstaff-store validate` and `pack` use it, and
 EpicStaff reads every upload through `read_package` (passing its own extraction guard).
 
 A package is a zip holding `manifest.json`, `CONTENTS.json`, an optional
 `CONTENTS.json.minisig`, the icon the manifest names, the menu icons `spa.navigation` names
 (under `icons/`), and -- per manifest section -- `spa/`, `backend/` and `database/migrations/`.
+A package with an `spa` section may also hold the single-page app's `package-lock.json` at
+`locks/spa/package-lock.json` (`SPA_LOCK_PATH`): a market scans it, and EpicStaff never serves
+it, since only `spa/` is published.
 `CONTENTS.json` lists every other file with its size and SHA-256, so signing that one file
 covers the whole package.
 """
@@ -42,6 +45,7 @@ from epicstaff_plugin.problems import (
     CONTENTS_LOC,
     MANIFEST_LOC,
     PACKAGE_LOC,
+    PROBLEM_SECRET_FOUND,
     SIGNATURE_LOC,
     PackageProblemsError,
     Problem,
@@ -64,6 +68,8 @@ _ICON_MEDIA_TYPES_BY_EXTENSION = {".svg": "image/svg+xml", ".png": "image/png"}
 
 NAVIGATION_ICONS_DIRECTORY = "icons/"
 SPA_DIRECTORY = "spa/"
+LOCKS_DIRECTORY = "locks/"
+SPA_LOCK_PATH = "locks/spa/package-lock.json"
 BACKEND_DIRECTORY = "backend/"
 BACKEND_SOURCE_DIRECTORY = "backend/src/"
 BACKEND_WHEELS_DIRECTORY = "backend/wheels/"
@@ -92,6 +98,8 @@ MAX_COMPRESSION_RATIO = 100
 MIN_RATIO_CHECKED_BYTES = 1024 * 1024
 MAX_SPA_FILES = 2000
 MAX_SPA_BYTES = 50 * 1024 * 1024
+# A market's cap on the SPA lock it scans; the lock does not count against the `spa/` caps.
+MAX_SPA_LOCK_BYTES = 32 * 1024 * 1024
 # The plugin node holds a package's migrations in memory while it runs them.
 MAX_MIGRATIONS_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ICON_BYTES = 64 * 1024
@@ -154,6 +162,43 @@ _CSS_ANIMATION = re.compile(
 _SVG_ANIMATION_ELEMENTS = frozenset(
     {"animate", "animatecolor", "animatemotion", "animatetransform", "discard", "set"}
 )
+# The SVG 2 elements an icon may hold, by their exact (case-sensitive) name in the SVG namespace.
+# Any other element is refused: an element of another namespace, such as an XHTML <iframe
+# srcdoc>, <img srcset> or <meta http-equiv=refresh>, runs script or loads a page or image when
+# the file is opened as a document. <script>, <foreignObject> and the animation elements are
+# refused before this list is read, with their own messages.
+_SVG_ELEMENTS = frozenset(
+    {
+        "a", "circle", "clipPath", "defs", "desc", "ellipse", "feBlend", "feColorMatrix",
+        "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting",
+        "feDisplacementMap", "feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB",
+        "feFuncG", "feFuncR", "feGaussianBlur", "feImage", "feMerge", "feMergeNode",
+        "feMorphology", "feOffset", "fePointLight", "feSpecularLighting", "feSpotLight", "feTile",
+        "feTurbulence", "filter", "g", "image", "line", "linearGradient", "marker", "mask",
+        "metadata", "mpath", "path", "pattern", "polygon", "polyline", "radialGradient", "rect",
+        "stop", "style", "svg", "switch", "symbol", "text", "textPath", "title", "tspan", "use",
+        "view",
+    }
+)  # fmt: skip
+_XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
+# Attributes that name or hold a document, page or image to load, refused whatever their value.
+# Keyed by the attribute's local name in lower case (`xml:base` by its namespace).
+_LOADING_ATTRIBUTE_PROBLEMS = MappingProxyType(
+    {
+        "srcdoc": "has a srcdoc attribute",
+        "srcset": "has a srcset attribute",
+        "data": "has a data attribute",
+        "poster": "has a poster attribute",
+        "action": "has an action attribute",
+        "formaction": "has a formaction attribute",
+        "ping": "has a ping attribute",
+    }
+)
+_XML_BASE = f"{{{_XML_NAMESPACE}}}base"
+_XML_BASE_PROBLEM = "has an xml:base attribute"
+# CSS functions that load a resource without `url(`: `image-set("https://…" 1x)` (also matching
+# the prefixed `-webkit-image-set(`) and `src("https://…")`.
+_CSS_LOADING_FUNCTIONS = ("image-set(", "src(")
 # A <use> draws a copy of its target, so a chain of them multiplies what one file draws.
 MAX_SVG_USE_ELEMENTS = 32
 # Errors zipfile raises for a damaged, encrypted or oddly compressed archive.
@@ -410,6 +455,10 @@ def layout_problems(
     problems.extend(_navigation_icon_problems(manifest, files, navigation_icons))
     if manifest.spa is not None and check_spa:
         problems.extend(_spa_problems(manifest, files))
+    if (lock := files.get(SPA_LOCK_PATH)) is not None and lock.size > MAX_SPA_LOCK_BYTES:
+        problems.append(
+            Problem(archive_file_loc(SPA_LOCK_PATH), f"is larger than {MAX_SPA_LOCK_BYTES} bytes")
+        )
     if manifest.backend is not None:
         problems.extend(_backend_problems(manifest, files))
         if requirements_lock is not None:
@@ -453,7 +502,7 @@ def secret_problem(path: str, head: bytes, *, complete: bool) -> Problem | None:
     if not is_scanned_for_secrets(path):
         return None
     if _SERVICE_ACCOUNT_KEY.search(head) or (complete and _is_runtime_file_document(head)):
-        return Problem(archive_file_loc(path), SECRET_PROBLEM)
+        return Problem(archive_file_loc(path), SECRET_PROBLEM, PROBLEM_SECRET_FOUND)
     return None
 
 
@@ -503,6 +552,14 @@ def _placement_problem(path: str, manifest: PluginManifest) -> str | None:
             None
             if manifest.spa is not None
             else "is under spa/, but the manifest has no spa section"
+        )
+    if path.startswith(LOCKS_DIRECTORY):
+        if path != SPA_LOCK_PATH:
+            return "is not a file a plugin package may hold"
+        return (
+            None
+            if manifest.spa is not None
+            else "is under locks/, but the manifest has no spa section"
         )
     if path.startswith(BACKEND_DIRECTORY):
         if manifest.backend is None:
@@ -626,8 +683,9 @@ def _migration_set_problems(sizes: Mapping[str, int]) -> list[Problem]:
 def icon_problem(path: str, data: bytes, max_bytes: int) -> str | None:
     """Return why an icon may not be used, or None.
 
-    An SVG must be inert when rendered and still: no script, no outside reference, no SMIL or
-    CSS animation or transition, at most `MAX_SVG_USE_ELEMENTS` `<use>` elements and none
+    An SVG must be inert when rendered and still: only SVG elements, no script, no outside
+    reference or attribute that loads a document or image, no SMIL or CSS animation or
+    transition, at most `MAX_SVG_USE_ELEMENTS` `<use>` elements and none
     whose target is or holds a `<use>`. `path` is the plugin's icon or a menu icon; its
     extension (`.png` or `.svg`, which the manifest guarantees) says which format `data` must
     be.
@@ -672,9 +730,17 @@ def _svg_problem(data: bytes) -> str | None:
             return f"contains a <{_local_name(element.tag)}> element"
         if tag in _SVG_ANIMATION_ELEMENTS:
             return f"contains an animation element (<{_local_name(element.tag)}>)"
+        namespace, _, local_name = element.tag.rpartition("}")
+        if namespace != f"{{{_SVG_NAMESPACE}":
+            return f"contains an element outside the SVG namespace (<{local_name}>)"
+        if local_name not in _SVG_ELEMENTS:
+            return f"contains an unknown SVG element (<{local_name}>)"
         if tag == "style":
-            # All of the element's text, also the text after a child element.
-            css = "".join(element.itertext())
+            # A browser reads only a style's own text, so a child element could split a word
+            # this check reads (`ur<desc>z</desc>l(`) and the browser would join it again.
+            if len(element):
+                return "has a style with a child element"
+            css = element.text or ""
             if _references_outside(css):
                 return "has a style that references an outside resource"
             if _animates(css):
@@ -687,6 +753,10 @@ def _svg_problem(data: bytes) -> str | None:
                 return f"has an event handler attribute ({_local_name(attribute)})"
             if name in ("href", "src") and not value.strip().startswith("#"):
                 return f"references an outside resource ({_local_name(attribute)})"
+            if problem := _LOADING_ATTRIBUTE_PROBLEMS.get(name):
+                return problem
+            if attribute == _XML_BASE:
+                return _XML_BASE_PROBLEM
             if _references_outside(value):
                 return f"references an outside resource ({_local_name(attribute)})"
             if name == "style" and _animates(value):
@@ -744,7 +814,7 @@ def _decoded_css_escape(match: re.Match[str]) -> str:
 
 def _references_outside(css: str) -> bool:
     css = _decoded_css(css)
-    if "@import" in css:
+    if "@import" in css or any(function in css for function in _CSS_LOADING_FUNCTIONS):
         return True
     return any(not target.startswith("#") for target in _CSS_URL.findall(css))
 

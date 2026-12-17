@@ -52,7 +52,8 @@ class OrganizationConfigSerializer(serializers.ModelSerializer):
     The `*_effective_days` fields are the data retention actually applied
     (0 = unlimited), named as in the /retention/ endpoint. They are computed
     from the loaded config row and settings.RETENTION_POLICY, so they add no
-    queries.
+    queries. `retention_timezone` is the zone of the nightly purge, null for the
+    instance timezone.
     """
 
     sessions_effective_days = serializers.SerializerMethodField()
@@ -66,6 +67,7 @@ class OrganizationConfigSerializer(serializers.ModelSerializer):
             "sessions_effective_days",
             "conversations_effective_days",
             "audit_effective_days",
+            "retention_timezone",
         ]
         read_only_fields = fields
 

@@ -1,8 +1,6 @@
-import os
-
 from rbac.authorship import LastEditFieldsSerializerMixin
 from rest_framework import serializers
-from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
+from src.shared.epicstaff_storage.path_safety import effective_extension, sanitize_storage_path
 from tables.serializers.recycle_bin_serializers import RecycleBinEntrySerializer
 from tables.services.storage_service.path_utils import (
     TRASH_DIRECTORY,
@@ -99,10 +97,17 @@ class StorageUsageResponseSerializer(serializers.Serializer):
     agents = StorageUsageKindSerializer()
 
 
+MAX_DOWNLOAD_ZIP_PATHS = 1000
+
+
 class StorageDownloadZipSerializer(serializers.Serializer):
     paths = serializers.ListField(
         child=serializers.CharField(),
         allow_empty=False,
+        max_length=MAX_DOWNLOAD_ZIP_PATHS,
+        error_messages={
+            "max_length": f"Select at most {MAX_DOWNLOAD_ZIP_PATHS} paths per download."
+        },
         help_text="List of file paths to include in the zip",
     )
 
@@ -120,7 +125,7 @@ class StorageRenameSerializer(serializers.Serializer):
     def validate_to_path(self, value: str) -> str:
         value = _normalize_path(value)
         if FileValidator().is_executable_filename(value):
-            ext = os.path.splitext(value)[1].lower()
+            ext = effective_extension(value)
             raise serializers.ValidationError(
                 f"Renaming to '{ext}' is not allowed: blocked executable extension."
             )
@@ -304,6 +309,13 @@ class StorageMkdirResponseSerializer(serializers.Serializer):
 class StorageUploadLimitsResponseSerializer(serializers.Serializer):
     max_file_size = serializers.IntegerField(
         allow_null=True, help_text="Max bytes of one file; null = unlimited"
+    )
+    max_knowledge_file_size = serializers.IntegerField(
+        allow_null=True,
+        help_text=(
+            "Max bytes of one knowledge-document upload (source-collections upload path); "
+            "null = unlimited"
+        ),
     )
     max_archive_size = serializers.IntegerField(help_text="Max compressed bytes of one archive")
     free_bytes = serializers.IntegerField(

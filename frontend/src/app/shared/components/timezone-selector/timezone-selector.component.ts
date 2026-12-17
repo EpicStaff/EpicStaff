@@ -21,7 +21,7 @@ import { nextListIndex } from '../../utils/list-navigation.util';
 import { browserTimeZone, IANA_ALIASES, normalizeIana } from '../../utils/timezone.util';
 
 interface TimezoneOption {
-    /** What picking the option writes to the control: an IANA name, or `null` for the browser's zone. */
+    /** What picking the option writes to the control: an IANA name, or `null` for the first option of a list that offers one. */
     value: string | null;
     /** The option's main line in the list. */
     label: string;
@@ -90,6 +90,10 @@ function buildTimezoneOptions(): TimezoneOption[] {
 
 const ALL_TIMEZONE_OPTIONS: TimezoneOption[] = buildTimezoneOptions();
 
+function buildEmptyValueOption(label: string, offsetLabel: string): TimezoneOption {
+    return { value: null, label, offsetLabel, displayLabel: label, searchText: label.toLowerCase() };
+}
+
 let nextSelectorId = 0;
 
 @Component({
@@ -103,6 +107,13 @@ let nextSelectorId = 0;
 export class TimezoneSelectorComponent implements ControlValueAccessor {
     /** Readonly mode: renders the current timezone as plain text (no dropdown). */
     readonly = input<boolean>(false);
+    /** Id of the element that labels the trigger button. */
+    readonly ariaLabelledby = input<string | null>(null);
+    /**
+     * Offers a first option with this label. It writes `null` to the control, like `offerBrowserZone`, for a field whose
+     * empty value means a default other than the browser's zone; it wins when both are set.
+     */
+    readonly defaultOptionLabel = input<string | null>(null);
     /**
      * Offers "Use browser timezone" as the first option. It writes `null` to the control, and a `null` value shows it
      * as picked rather than as the placeholder. Off by default: a field that must hold a zone leaves it out.
@@ -119,23 +130,18 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
     readonly activeIndex = signal(-1);
     protected readonly listId = `tz-selector-list-${nextSelectorId++}`;
 
-    /** "Use browser timezone", the option that stands for an empty value, if the list offers it. */
-    private readonly browserZoneOption = computed<TimezoneOption | null>(() => {
+    /** The first option, which stands for an empty value, if the list offers one. */
+    private readonly emptyValueOption = computed<TimezoneOption | null>(() => {
+        const defaultLabel = this.defaultOptionLabel();
+        if (defaultLabel) return buildEmptyValueOption(defaultLabel, '');
         if (!this.offerBrowserZone()) return null;
         const browserZone = browserTimeZone();
-        const label = `Use browser timezone (${browserZone})`;
-        return {
-            value: null,
-            label,
-            offsetLabel: getUtcOffsetLabel(browserZone),
-            displayLabel: label,
-            searchText: label.toLowerCase(),
-        };
+        return buildEmptyValueOption(`Use browser timezone (${browserZone})`, getUtcOffsetLabel(browserZone));
     });
 
     readonly allOptions = computed(() => {
-        const browserZoneOption = this.browserZoneOption();
-        return browserZoneOption ? [browserZoneOption, ...ALL_TIMEZONE_OPTIONS] : ALL_TIMEZONE_OPTIONS;
+        const emptyValueOption = this.emptyValueOption();
+        return emptyValueOption ? [emptyValueOption, ...ALL_TIMEZONE_OPTIONS] : ALL_TIMEZONE_OPTIONS;
     });
 
     filteredOptions = computed(() => {

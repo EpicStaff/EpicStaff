@@ -15,9 +15,8 @@ import pytest
 from packaging.requirements import Requirement
 
 from asgi_client import request
-from conftest import REPO_ROOT
+from plugin_fixtures import REPO_ROOT
 from epicstaff_plugin.client import EpicStaffClient
-from epicstaff_plugin.package_source import collect_source
 from epicstaff_plugin.requirements_lock import parse_requirements_lock
 from epicstaff_plugin.runtime import RuntimeConfig
 from epicstaff_plugin.serve import build_app
@@ -275,51 +274,6 @@ def test_settings_shows_the_units_and_never_the_secret(weather, signer):
 def test_the_sample_has_no_generated_api_pages(weather, signer):
     for path in ("/docs", "/openapi.json"):
         assert request(weather, "GET", path, signer.headers("GET", path)).status == 404
-
-
-def test_the_sample_source_is_a_valid_backend_plugin():
-    source = collect_source(SAMPLE, None)
-    contents = source.describe()
-
-    assert source.problems(contents, require_sdk_pin=False) == []
-    assert source.manifest.version == "0.7.0"
-    hooks = source.manifest.hooks
-    assert (hooks.install, hooks.upgrade, hooks.org_removed) == (True, True, True)
-    assert source.manifest.hooks.timeouts_seconds is None
-    assert source.manifest.database is not None
-    assert [path for path in contents if path.startswith("database/")] == [
-        "database/migrations/001_weather.sql",
-        "database/migrations/002_retention.sql",
-        "database/migrations/003_place_conditions.sql",
-    ]
-    assert [(host.host, host.reason) for host in source.manifest.outbound_hosts] == [
-        ("geocoding-api.open-meteo.com", "Looks up places by name when someone adds a saved place."),
-        ("api.open-meteo.com", "Looks up the current temperature of saved places."),
-    ]
-    assert source.manifest.limits.model_dump(exclude_none=True) == {
-        "memory_mb": 256,
-        "db_connections": 3,
-        "statement_timeout_seconds": 10,
-    }
-    assert {declaration.resource_type: declaration.actions for declaration in source.manifest.access} == {
-        "flows": ["read", "create", "update", "use"],
-        "files": ["read", "create"],
-        "secrets": ["read", "create", "use"],
-        "llm_configs": ["read", "create"],
-    }
-    assert source.manifest.user_permission_defaults("org_admin") == ["read", "update", "delete"]
-    assert source.manifest.user_permission_defaults("member") == ["read", "update"]
-    assert source.manifest.user_permission_defaults("viewer") == []
-    assert [public_path.model_dump(mode="json") for public_path in source.manifest.public_paths] == [
-        {"path": "/api/ping", "match": "exact", "methods": ["GET"], "rate_limit_per_minute": 60, "max_body_kb": 0},
-        {
-            "path": "/api/demo-provider",
-            "match": "exact",
-            "methods": ["GET"],
-            "rate_limit_per_minute": 30,
-            "max_body_kb": 0,
-        },
-    ]
 
 
 def test_the_sample_lock_pins_every_requirement_of_the_sdk():

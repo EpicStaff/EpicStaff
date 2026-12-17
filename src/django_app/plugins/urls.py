@@ -23,6 +23,14 @@ from plugins.views.admin_grant_lifecycle import (
     PluginGrantSuspendPreviewView,
     PluginGrantSuspendView,
 )
+from plugins.views.admin_market_sources import (
+    MarketSourceDetailView,
+    MarketSourceKeyConfirmView,
+    MarketSourceListView,
+    MarketSourcePreviewView,
+    MarketSourceReadTokenView,
+    MarketSourceSyncView,
+)
 from plugins.views.admin_org_removed_jobs import (
     OrgRemovedJobRetryView,
     OrgRemovedJobSkipView,
@@ -36,6 +44,7 @@ from plugins.views.admin_plugin_lifecycle import (
     PluginRetryRemovalView,
     PluginUninstallView,
 )
+from plugins.views.admin_plugin_store import PluginStoreInstallView
 from plugins.views.admin_plugins import (
     PluginDetailView,
     PluginGrantListView,
@@ -65,6 +74,19 @@ from plugins.views.node_api import (
     NodeReportView,
     RuntimeCredentialsView,
     UpgradeAdvanceView,
+)
+from plugins.views.organization_plugins import (
+    OrganizationPluginRemovalPreviewView,
+    OrganizationPluginRemoveView,
+    OrganizationPluginRequestView,
+    OrganizationPluginResumeView,
+    OrganizationPluginView,
+)
+from plugins.views.plugin_store import (
+    PluginStoreFacetsView,
+    PluginStoreListView,
+    PluginStoreMediaView,
+    PluginStorePluginView,
 )
 from plugins.views.public_config import (
     PluginIconView,
@@ -247,6 +269,53 @@ urlpatterns = [
         role_plugin_permissions,
         name="admin-plugin-role-permissions",
     ),
+    path(
+        "api/admin/plugin-market-sources/",
+        MarketSourceListView.as_view(),
+        name="admin-plugin-market-sources",
+    ),
+    path(
+        "api/admin/plugin-market-sources/preview/",
+        MarketSourcePreviewView.as_view(),
+        name="admin-plugin-market-source-preview",
+    ),
+    path(
+        "api/admin/plugin-market-sources/<int:source_id>/",
+        MarketSourceDetailView.as_view(),
+        name="admin-plugin-market-source-detail",
+    ),
+    path(
+        "api/admin/plugin-market-sources/<int:source_id>/sync/",
+        MarketSourceSyncView.as_view(),
+        name="admin-plugin-market-source-sync",
+    ),
+    path(
+        "api/admin/plugin-market-sources/<int:source_id>/keys/confirm/",
+        MarketSourceKeyConfirmView.as_view(),
+        name="admin-plugin-market-source-key-confirm",
+    ),
+    path(
+        "api/admin/plugin-market-sources/<int:source_id>/read-token/",
+        MarketSourceReadTokenView.as_view(),
+        name="admin-plugin-market-source-read-token",
+    ),
+    path(
+        "api/admin/plugin-store/install/",
+        PluginStoreInstallView.as_view(),
+        name="admin-plugin-store-install",
+    ),
+    path("api/plugin-store/", PluginStoreListView.as_view(), name="plugin-store"),
+    path("api/plugin-store/facets/", PluginStoreFacetsView.as_view(), name="plugin-store-facets"),
+    path(
+        "api/plugin-store/media/<str:sha256>/",
+        PluginStoreMediaView.as_view(),
+        name="plugin-store-media",
+    ),
+    path(
+        "api/plugin-store/<int:source_id>/<str:plugin_identifier>/",
+        PluginStorePluginView.as_view(),
+        name="plugin-store-plugin",
+    ),
     path("api/plugins/available/", AvailablePluginsView.as_view(), name="plugins-available"),
     path("api/plugins/activity/", plugin_activity_list, name="plugin-activity-list"),
     path(
@@ -258,6 +327,31 @@ urlpatterns = [
         "api/plugins/service-accounts/",
         organization_service_accounts,
         name="plugin-service-accounts",
+    ),
+    path(
+        "api/plugins/<str:identifier>/organization/",
+        OrganizationPluginView.as_view(),
+        name="plugin-organization",
+    ),
+    path(
+        "api/plugins/<str:identifier>/organization/resume/",
+        OrganizationPluginResumeView.as_view(),
+        name="plugin-organization-resume",
+    ),
+    path(
+        "api/plugins/<str:identifier>/organization/removal-preview/",
+        OrganizationPluginRemovalPreviewView.as_view(),
+        name="plugin-organization-removal-preview",
+    ),
+    path(
+        "api/plugins/<str:identifier>/organization/remove/",
+        OrganizationPluginRemoveView.as_view(),
+        name="plugin-organization-remove",
+    ),
+    path(
+        "api/plugins/<str:identifier>/organization/requests/",
+        OrganizationPluginRequestView.as_view(),
+        name="plugin-organization-requests",
     ),
     path(
         "api/plugins/<str:identifier>/login-organizations/",

@@ -1,5 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { hasModifierKey } from '@angular/cdk/keycodes';
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     ChangeDetectionStrategy,
@@ -23,6 +24,7 @@ import {
     SelectComponent,
     SelectItem,
     TimePickerComponent,
+    TimezoneSelectorComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
 import { EnterSubmitDirective, ServerErrorsDirective, ServerErrorsRef } from '@shared/directives';
@@ -39,6 +41,7 @@ import { catchError, EMPTY, filter, finalize, map, Observable, of, switchMap, ta
 
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ToastService } from '../../../../services/notifications';
+import { SystemInfoService } from '../../../about/services/system-info.service';
 import { AdminOrganizationsService } from '../../services/admin/organizations.service';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import {
@@ -49,6 +52,7 @@ import {
     DEFAULT_DASHBOARD_DAILY_AT,
     describeRetentionLowerings,
     findRetentionLowerings,
+    instanceDefaultTimezoneLabel,
     rbacErrorMessage,
     RetentionChoice,
     RetentionField,
@@ -95,12 +99,14 @@ const RETENTION_COLUMNS: RetentionColumnConfig[] = [
         CustomInputComponent,
         EnterSubmitDirective,
         LoadingSpinnerComponent,
+        NgTemplateOutlet,
         NumberStepperComponent,
         OrgMembersEditorComponent,
         ReactiveFormsModule,
         SelectComponent,
         ServerErrorsDirective,
         TimePickerComponent,
+        TimezoneSelectorComponent,
         ValidationErrorsComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -114,6 +120,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
     // retention is per-organization dialog state, not part of the organization list the storage caches
     private organizationsApi = inject(AdminOrganizationsService);
     private profileService = inject(ProfileService);
+    // loaded by the sidenav
+    private readonly systemInfo = inject(SystemInfoService).systemInfo;
     private dialogData = inject<GetOrganizationResponse>(DIALOG_DATA, { optional: true });
     private readonly retentionLabelIdPrefix = `organization-retention-label-${nextDialogId++}`;
 
@@ -139,6 +147,7 @@ export class CreateOrganizationDialogComponent implements OnInit {
     private readonly savedRetentionDays = this.dialogData?.config?.audit_retention_days ?? 0;
     readonly retentionUnit = signal<RetentionUnit>(splitRetentionDays(this.savedRetentionDays).unit);
     readonly retentionAmount = signal(splitRetentionDays(this.savedRetentionDays).amount);
+    protected readonly timezoneLabelId = `${this.retentionLabelIdPrefix}-timezone`;
     protected readonly auditVisibilityLabelId = `${this.retentionLabelIdPrefix}-audit-visibility`;
     protected readonly additionalSettingsId = `${this.retentionLabelIdPrefix}-additional-settings`;
     protected readonly isAdditionalSettingsExpanded = signal(false);
@@ -157,12 +166,15 @@ export class CreateOrganizationDialogComponent implements OnInit {
     );
 
     // Retention has its own endpoint and its policy can only be read through an existing organization,
-    // so the row is edit-only; a new organization starts on the instance defaults.
+    // so the retention days are edit-only; a new organization starts on the instance defaults.
     protected readonly retentionForm = new FormGroup<Record<RetentionField, FormControl<RetentionChoice>>>({
         sessions_days: new FormControl<RetentionChoice>(USE_DEFAULT_RETENTION, { nonNullable: true }),
         audit_days: new FormControl<RetentionChoice>(USE_DEFAULT_RETENTION, { nonNullable: true }),
         conversations_days: new FormControl<RetentionChoice>(USE_DEFAULT_RETENTION, { nonNullable: true }),
     });
+    // null is the instance default; kept out of retentionForm, which holds the per-type day choices
+    protected readonly timezoneControl = new FormControl<string | null>(null);
+    protected readonly timezoneForm = new FormGroup({ timezone: this.timezoneControl });
     protected readonly retentionErrorsRef = new ServerErrorsRef();
     protected readonly retention = signal<OrganizationRetention | null>(null);
     protected readonly isRetentionLoading = signal(false);
@@ -176,6 +188,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
             items: buildRetentionItems(retention, column.type),
         }));
     });
+
+    protected readonly timezoneDefaultLabel = computed(() => instanceDefaultTimezoneLabel(this.systemInfo()?.timezone));
 
     protected readonly scheduleLabelId = `${this.retentionLabelIdPrefix}-dashboard-schedule`;
     protected readonly scheduleForm = new FormGroup({
@@ -260,8 +274,10 @@ export class CreateOrganizationDialogComponent implements OnInit {
         }
 
         const retention = this.retention();
-        const retentionUpdate = retention ? buildRetentionUpdate(retention, this.retentionForm.getRawValue()) : null;
-        const lowerings = retention ? findRetentionLowerings(retention, retentionUpdate) : [];
+        const daysUpdate = retention ? buildRetentionUpdate(retention, this.retentionForm.getRawValue()) : null;
+        // a timezone change lowers nothing, so only the days go through the lowering check
+        const lowerings = retention ? findRetentionLowerings(retention, daysUpdate) : [];
+        const retentionUpdate = this.withTimezoneChange(daysUpdate);
         const scheduleUpdate = retention
             ? buildDashboardScheduleUpdate(retention, this.scheduleForm.getRawValue())
             : null;
@@ -305,17 +321,30 @@ export class CreateOrganizationDialogComponent implements OnInit {
 
         orgAction$
             .pipe(
-                switchMap((org) => this.saveRetention(org.id, retentionUpdate).pipe(map(() => org))),
+                switchMap((org) => {
+                    const isRetentionSaveFailed$ = this.isEditMode
+                        ? this.saveRetention(org.id, retentionUpdate).pipe(map(() => false))
+                        : this.saveNewOrganizationRetention(org.id, retentionUpdate);
+                    return isRetentionSaveFailed$.pipe(
+                        map((isRetentionSaveFailed) => ({ org, isRetentionSaveFailed }))
+                    );
+                }),
                 // before the members, like retention: a failure stops the chain while a retry is still safe
-                switchMap((org) => (this.allowedModelsSection()?.commit(org.id) ?? of(null)).pipe(map(() => org))),
-                switchMap((org) => this.membersEditor()?.commit(org.id) ?? of(0)),
-                switchMap((failures) => this.profileService.getCurrentUser().pipe(map(() => failures))),
+                switchMap((saved) =>
+                    (this.allowedModelsSection()?.commit(saved.org.id) ?? of(null)).pipe(map(() => saved))
+                ),
+                switchMap(({ org, isRetentionSaveFailed }) =>
+                    (this.membersEditor()?.commit(org.id) ?? of(0)).pipe(
+                        map((failures) => ({ failures, isRetentionSaveFailed }))
+                    )
+                ),
+                switchMap((result) => this.profileService.getCurrentUser().pipe(map(() => result))),
                 takeUntilDestroyed(this.destroyRef),
                 finalize(() => this.isSubmitting.set(false))
             )
             .subscribe({
-                next: (failures) => {
-                    if (failures === 0) {
+                next: ({ failures, isRetentionSaveFailed }) => {
+                    if (failures === 0 && !isRetentionSaveFailed) {
                         this.toast.success(
                             this.isEditMode
                                 ? 'Organization updated successfully.'
@@ -331,6 +360,7 @@ export class CreateOrganizationDialogComponent implements OnInit {
     // A failure stops the chain before the members are committed and keeps the dialog open, like a failed
     // organization update; saving again re-sends the same name, so it is safe to retry. Field errors are shown
     // inline only, like the other ServerErrorsDirective forms; the toast would repeat the raw backend message.
+    // The days and timezone errors share retentionErrorsRef; each directive shows the errors of its own controls.
     private saveRetention(
         organizationId: number,
         update: OrganizationRetentionUpdate | null
@@ -349,10 +379,14 @@ export class CreateOrganizationDialogComponent implements OnInit {
                 const scheduleErrors = fieldErrors.filter(
                     (error) => error.attr !== null && error.attr in this.scheduleForm.controls
                 );
+                const timezoneErrors = fieldErrors.filter(
+                    (error) => error.attr !== null && error.attr in this.timezoneForm.controls
+                );
                 const isShownInline =
-                    fieldErrors.length > 0 && retentionErrors.length + scheduleErrors.length === fieldErrors.length;
+                    fieldErrors.length > 0 &&
+                    retentionErrors.length + timezoneErrors.length + scheduleErrors.length === fieldErrors.length;
                 if (isShownInline) {
-                    this.retentionErrorsRef.setErrors(retentionErrors);
+                    this.retentionErrorsRef.setErrors([...retentionErrors, ...timezoneErrors]);
                     this.scheduleErrorsRef.setErrors(scheduleErrors);
                     // the errors sit in Additional settings, which the user may have collapsed
                     this.isAdditionalSettingsExpanded.set(true);
@@ -363,8 +397,33 @@ export class CreateOrganizationDialogComponent implements OnInit {
         );
     }
 
+    // Emits whether the save failed. The organization already exists, so a failed timezone must not keep
+    // the dialog open: saving again would create a second organization. The members are still committed
+    // and the dialog closes with the error toast.
+    private saveNewOrganizationRetention(
+        organizationId: number,
+        update: OrganizationRetentionUpdate | null
+    ): Observable<boolean> {
+        if (!update) return of(false);
+
+        return this.organizationsApi.updateRetention(organizationId, update).pipe(
+            map(() => false),
+            catchError(() => {
+                this.toast.error('Organization created, but its retention timezone could not be saved.');
+                return of(true);
+            })
+        );
+    }
+
+    private withTimezoneChange(daysUpdate: OrganizationRetentionUpdate | null): OrganizationRetentionUpdate | null {
+        const timezone = this.timezoneControl.value;
+        if (timezone === (this.retention()?.timezone ?? null)) return daysUpdate;
+        return { ...daysUpdate, timezone };
+    }
+
     private applyRetention(retention: OrganizationRetention): void {
         this.retention.set(retention);
+        this.timezoneControl.setValue(retention.timezone);
         const policy = retention.retention_policy;
         this.retentionForm.setValue({
             sessions_days: toRetentionChoice(retention.sessions_days, policy.sessions.default_days),

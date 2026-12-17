@@ -4,10 +4,10 @@ from django.db import transaction
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import record_last_edits, resolve_author
 from rbac.models.enums import Permission, ResourceType
+from realtime.models import RealtimeAgentDefinition
 from tables.import_export.utils import clean_base_name
 from tables.models.base_models import copied_field_values
 from tables.models.label_models import Label
-from tables.models.realtime_models import RealtimeAgentDefinition
 from tables.services.copy_services.base_copy_service import BaseCopyService
 from tables.services.copy_services.helpers import name_lock_key, next_copy_name
 
@@ -97,7 +97,6 @@ class AgentDefinitionCopyService(BaseCopyService):
             max_iter=agent.max_iter,
             max_rpm=agent.max_rpm,
             max_execution_time=agent.max_execution_time,
-            prompt_caching_enabled=agent.prompt_caching_enabled,
             max_retry_limit=agent.max_retry_limit,
             default_temperature=agent.default_temperature,
             max_tool_calls=agent.max_tool_calls,

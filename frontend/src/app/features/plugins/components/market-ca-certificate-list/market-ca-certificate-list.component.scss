@@ -1,0 +1,51 @@
+:host {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.certificates {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.certificates__item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.certificates__subject {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-primary);
+}
+
+.certificates__fingerprint {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--color-text-secondary);
+}
+
+.certificates__fingerprint-value {
+    color: var(--color-text-primary);
+}
+
+.certificates__expiry {
+    color: var(--color-text-secondary);
+
+    &--expiring {
+        color: var(--color-warning);
+    }
+
+    &--expired {
+        color: var(--color-status-error);
+    }
+}

@@ -7,6 +7,7 @@ import { HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { filter, finalize, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { RECYCLE_BIN_TABS } from '../../constants/recycle-bin-tabs.constants';
@@ -30,7 +31,10 @@ import { visibleRecycleBinTabs } from '../../utils/visible-recycle-bin-tabs.util
 })
 export class RecycleBinPageComponent {
     protected readonly visibleTabs = computed(() =>
-        visibleRecycleBinTabs((resource, action) => this.permissionsService.can(resource, action))
+        visibleRecycleBinTabs(
+            (resource, action) => this.permissionsService.can(resource, action),
+            this.configService.isRealtimeEnabled
+        )
     );
     /** The visible tabs, as the settings page shows its own (already filtered by permission). */
     protected readonly routeTabs = computed<RouteTab[]>(() =>
@@ -59,6 +63,7 @@ export class RecycleBinPageComponent {
     });
 
     private readonly permissionsService = inject(PermissionsService);
+    private readonly configService = inject(ConfigService);
     private readonly recycleBinSettings = inject(RecycleBinSettingsService);
     private readonly bulk = inject(RecycleBinBulkService);
     private readonly confirmationDialog = inject(ConfirmationDialogService);

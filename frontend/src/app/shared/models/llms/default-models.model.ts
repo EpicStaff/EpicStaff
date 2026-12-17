@@ -4,8 +4,6 @@ export interface GetDefaultModelsResponse {
     flow_assistant_llm_config: number | null;
     cdt_llm_config: number | null;
     embedding_config: number | null;
-    voice_llm_config: number | null;
-    transcription_llm_config: number | null;
 }
 
 export interface UpdateDefaultModelsRequest {
@@ -13,6 +11,4 @@ export interface UpdateDefaultModelsRequest {
     flow_assistant_llm_config?: number | null;
     cdt_llm_config?: number | null;
     embedding_config?: number | null;
-    voice_llm_config?: number | null;
-    transcription_llm_config?: number | null;
 }

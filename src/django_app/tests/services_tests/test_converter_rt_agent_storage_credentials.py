@@ -16,9 +16,19 @@ from agents.models.agent_models import AgentDefaultSurface, SurfacePlace
 from agents.models.surface_models import SurfacePythonTool, SurfaceStorageItem, ToolMode
 from rbac.models import Organization
 from storage_credentials.models import TemporaryStorageAccount
-from tables.models import OpenAIRealtimeConfig, PythonCode, PythonCodeTool, RealtimeAgentChat, RealtimeAgentDefinition, Secret
+from tables.models import (
+    PythonCode,
+    PythonCodeTool,
+    Secret,
+)
+from realtime.models import (
+    OpenAIRealtimeConfig,
+    RealtimeAgentChat,
+    RealtimeAgentDefinition,
+)
 from tables.models.graph_models import StorageFile
 from tables.services.converter_service import ConverterService
+from realtime.services.chat_converter import RealtimeChatConverter
 
 from .test_run_code_storage_credentials import GATEWAY_PATH, ORG_CREDENTIALS_PATH, FakeStorageGateway
 
@@ -74,7 +84,7 @@ def _allow_tools(surface, count: int) -> None:
 def test_a_tool_without_granted_files_starts_the_chat_without_an_account(gateway, surface, chat):
     _allow_tools(surface, 1)
 
-    chat_data = ConverterService().convert_rt_agent_definition_chat_to_pydantic(
+    chat_data = RealtimeChatConverter(ConverterService()).convert(
         chat
     )
 
@@ -96,7 +106,7 @@ def test_one_account_per_chat_only_when_a_tool_can_use_the_granted_files(
     grant = StorageFile.objects.create(org=org, name="report.txt", path="reports/report.txt")
     SurfaceStorageItem.objects.create(surface=surface, storage_file=grant, can_view="allow")
 
-    chat_data = ConverterService().convert_rt_agent_definition_chat_to_pydantic(
+    chat_data = RealtimeChatConverter(ConverterService()).convert(
         chat
     )
 

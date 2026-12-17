@@ -106,11 +106,11 @@ All three families attach the same shape of content. Fields shown below are for
 the catalog (`Surface*`) family; the Inline/AgentInline families mirror this
 exactly, with the parent FK renamed to `inline_surface` / `agent_inline_surface`
 respectively, and unique constraints renamed accordingly (e.g.
-`uniq_inline_surface_python_tool`, `uniq_agent_inline_surface_knowledge`).
+`uniq_inline_surface_mcp_tool`, `uniq_agent_inline_surface_knowledge`).
 
 | Model | Parent FK (catalog) | Other fields | Unique constraint |
 |---|---|---|---|
-| `SurfacePythonTool` | `surface` | `python_tool` (FK → `tables.PythonCodeTool`), `mode` (`ToolMode`) | `(surface, python_tool)` — `uniq_surface_python_tool` |
+| `SurfacePythonTool` | `surface` | `python_tool` (FK → `tables.PythonCodeTool`), `mode` (`ToolMode`), `name`, `description`, `settings` (the connection the agent sees) | none — a surface can connect the same tool several times |
 | `SurfaceMcpTool` | `surface` | `mcp_tool` (FK → `tables.McpTool`), `mode` (`ToolMode`) | `(surface, mcp_tool)` — `uniq_surface_mcp_tool` |
 | `SurfaceStorageItem` | `surface` | `storage_file` (FK → `tables.StorageFile`), `can_list`, `can_view`, `can_edit`, `can_delete` (each `StorageAccess`, default `UNSET`) | `(surface, storage_file)` — `uniq_surface_storage_item` |
 | `SurfaceKnowledge` | `surface` | `collection` (FK → `tables.SourceCollection`) | `(surface, collection)` — `uniq_surface_knowledge` |
@@ -215,28 +215,68 @@ Serializer split
 
 ## Write path
 
-1. **Validate** — `SurfaceService.validate_surface_data` builds a candidate
+1. **Check the organization of each id** — the write serializer fields check
+   every referenced id against the caller's active organization before any
+   validator runs
+   ([surface_serializers.py](../../src/django_app/agents/serializers/surface_serializers.py)):
+   - `python_tool` (`SurfacePythonToolWriteSerializer`) is an
+     `OrgVisiblePrimaryKeyRelatedField`. It accepts a tool of the active
+     organization and the shared built-in python tools. It rejects a tool of
+     another organization with the same 400 as an id that does not exist.
+   - `mcp_tool` (`SurfaceMcpToolWriteSerializer`) and `collection`
+     (`SurfaceKnowledgeWriteSerializer`) are `OrgScopedPrimaryKeyRelatedField`s.
+     They reject an id of another organization with the same 400 as an id that
+     does not exist.
+   - `storage_items` (`SurfaceStorageItemListSerializer`) removes each item whose
+     `storage_file` is not a live file of the caller's organization: a file of
+     another organization, a binned or purged file, or an unknown id. The API
+     shows no error for a removed item; the response simply does not list it.
+
+2. **Validate** — `SurfaceService.validate_surface_data` builds a candidate
    `Surface` instance and calls `full_clean()`; a `django.core.exceptions.ValidationError`
    (including the duplicate-name `IntegrityError` Django converts during
    `full_clean`) is re-raised as `SurfaceValidationError` (400). Then
-   `SurfaceValidator` checks, per content type:
-   - `validate_python_tools` / `validate_mcp_tools` — no duplicate tool ids.
-   - `validate_storage_items` — no duplicate `storage_file` ids; every
-     `storage_file` must belong to the request's organization.
+   `SurfaceValidator`
+   ([surface_validator.py](../../src/django_app/agents/validators/surface_validator.py))
+   checks, per content type:
+   - `validate_python_tools` — checks the connection rules of each python tool:
+     - a denied connection has no `name`, `description` or `settings`;
+     - a surface does not both connect and deny the same tool;
+     - an allowed connection sets only the tool's `user_input` and `mixed`
+       variables, and sets each required `user_input` variable that has no
+       default;
+     - two allowed connections do not give the agent the same tool name;
+     - a secret marker is only in a top-level string setting.
+
+     A surface can connect the same tool more than once, so the method does not
+     reject a repeated tool id.
+   - `validate_mcp_tools` — no duplicate `mcp_tool` ids.
+   - `validate_storage_items` — no duplicate `storage_file` ids.
    - `validate_knowledge` — no duplicate `collection` ids; a search config
-     (naive/graph-basic/graph-local) may only be attached if the collection has
-     a matching `rag_type` row in `BaseRagType`.
+     (naive/graph-basic/graph-local/graph-global/graph-drift) may only be attached
+     if the collection has a matching `rag_type` row in `BaseRagType`.
+
+   The per-content checks above do not check organizations: step 1 already did.
+   The persist step's `validate_storage_items_org` re-check is the only
+   exception.
 
    All validation failures raise `SurfaceValidationError` → DRF maps it to a
    400 response.
 
-2. **Persist** — `SurfaceContentService`
+3. **Persist** — `SurfaceContentService`
    ([surface_content_service.py](../../src/django_app/agents/services/surface_content_service.py))
-   does a **delete-all-and-recreate** of every content type on each write. It is
-   parameterized over the three families via a `SurfaceContentModels` dataclass
-   (`CATALOG_SURFACE_CONTENT`, `INLINE_SURFACE_CONTENT`,
-   `AGENT_INLINE_SURFACE_CONTENT`) so the same replace logic serves `Surface`,
-   `InlineSurface`, and `AgentInlineSurface` without duplication.
+   makes the stored content match the request: it deletes rows the request no
+   longer names, updates changed rows in place and creates new ones, so an
+   unchanged row keeps its id. A python tool connection is matched by its `id`
+   (sent for a connection the surface already has, left out for a new one); an
+   MCP tool, storage item or knowledge row is matched by its tool, file or
+   collection id. Before it saves storage items, the surface service of each
+   family checks once more that every file belongs to the surface's organization
+   (`validate_storage_items_org`). The service is parameterized over the three
+   families via a `SurfaceContentModels` dataclass (`CATALOG_SURFACE_CONTENT`,
+   `INLINE_SURFACE_CONTENT`, `AGENT_INLINE_SURFACE_CONTENT`) so the same logic
+   serves `Surface`, `InlineSurface`, and `AgentInlineSurface` without
+   duplication.
 
 ## Combine precedence
 
@@ -247,8 +287,13 @@ them into one combined dict:
 
 - **`instructions`** — every non-blank surface's `instructions` concatenated
   with `"\n\n"`, in surface order.
-- **`python_tools` / `mcp_tools`** — merged per tool id; `DENY` beats `ALLOW`
-  wherever the same tool id appears on multiple surfaces
+- **`python_tools`** — a tool denied on any surface loses every connection and
+  is listed once as denied. Allowed connections are all kept; identical ones
+  (same tool, name, description, settings) are listed once. Two different
+  connections that give the agent the same tool name raise
+  `SurfaceValidationError`.
+- **`mcp_tools`** — merged per tool id; `DENY` beats `ALLOW` wherever the same
+  tool id appears on multiple surfaces
   (`_TOOL_MODE_PRECEDENCE = {DENY: 2, ALLOW: 1}`).
 - **`storage_items`** — merged per `storage_file` id, independently *per flag*
   (`can_list`, `can_view`, `can_edit`, `can_delete`); precedence
@@ -296,7 +341,7 @@ the concrete runtime resource pools:
 ### Realtime (voice) sessions
 
 `RealtimeSurfaceService.resolve(agent_definition)`
-(`src/django_app/tables/services/realtime_surface_service.py`) does **not** use
+(`src/django_app/realtime/services/realtime_surface_service.py`) does **not** use
 `NodeSurfaceService` — there's no node in a realtime session, only an
 `AgentDefinition`. It builds the surface set directly from
 `AgentDefaultSurface` rows filtered to `place ∈ {ALL, REALTIME}`, plus the same
@@ -316,10 +361,13 @@ is present (a warning is logged).
   and all its content rows.
 - All content rows (`*PythonTool`, `*McpTool`, `*StorageItem`, `*Knowledge`, and
   the three search-config O2Os) `CASCADE` from their parent surface.
-- **Content editing is always a full replacement.** There is no incremental
-  add/remove of individual tool/storage/knowledge rows through the API —
-  `SurfaceContentService` deletes all existing rows for a content type and
-  recreates them from the submitted payload on every create/update.
+- **Content is replaced as a whole, not row by row.** Each content type is
+  replaced as a list: the request's list for a type becomes the stored set.
+  `SurfaceContentService` deletes the rows the list no longer names, updates
+  changed rows in place and creates new ones. A `PATCH /api/surfaces/{id}/`
+  that leaves a list out keeps that content type as it is; an inline surface
+  save without a list clears it. There is no endpoint that adds or removes one
+  row.
 
 ## Diagram
 

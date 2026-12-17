@@ -114,6 +114,7 @@ satisfied) — the node raised. `error` is the same item an HTTP error carries i
 | `llm_unavailable` | The provider isn't responding. |
 | `llm_failed` | Any other failed LLM request. |
 | `llm_secret_unreadable` | A sealed secret of the LLM config couldn't be opened; `detail` names the config and field, never the value. |
+| `llm_setting_not_accepted` | A setting of the LLM config holds a value that is not accepted; `detail` names the setting and the model, never the value. |
 | `agent_timeout` | The agent didn't finish within its time limit. |
 | `agent_failed` | The agent failed for a reason with no fact of its own; `detail` is "The agent failed." |
 | `agent_task_timeout` | The agent service didn't answer in time. |
@@ -140,9 +141,15 @@ kind of item in its status: `status_data.error`, code `flow_failed`, detail
 | value | meaning |
 |---|---|
 | `completed` | Normal completion — the agent returned a final answer and stopped calling tools. |
-| `schema_satisfied` | The task had an `output_schema`; `message` is a JSON string matching it. |
+| `schema_satisfied` | The task had an `output_schema` and the run ended on its own; `message` is a JSON string matching it. |
 | `max_iter_reached` | Hit the tool-turn cap (`max_iter`). Partial result. |
+| `max_tool_calls_reached` | Hit the tool-call budget (`max_tool_calls`). Agent produced a graceful summary. Partial result. |
 | `max_consecutive_failures` | Hit the consecutive tool-failure cap (`max_consecutive_failures`). Agent produced a graceful summary. Partial result. |
+
+With an `output_schema`, a run cut off by a limit keeps that limit's value, not
+`schema_satisfied`, even though its `message` (and `structured_output`) still
+match the schema. Read `structured_output` to know whether a schema-valid result
+exists; read `stop_reason` to know whether the work was finished.
 
 > ⚠️ `completed` **replaced the legacy value `no_tool_calls`**. Update any FE
 > code keyed on `no_tool_calls`.

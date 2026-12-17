@@ -39,11 +39,21 @@ _QUERY_ONLY_SCHEMA = {
 }
 
 
+def _clean_collection_text(text: str) -> str:
+    """Turn newlines and tabs into spaces, drop other C0 control chars, trim.
+
+    Applied to the user-chosen collection name and description before either is
+    put into a tool description the model reads.
+
+    The name is cleaned only here, never on save: it is unique per organization,
+    and rewriting stored names could make two of them equal.
+    """
+    return strip_control_chars(_WHITESPACE_CONTROL_CHARS_RE.sub(" ", text)).strip()
+
+
 def _with_collection_description(description: str, collection: CollectionSpec) -> str:
     # Django cleans on save the same way; this covers rows stored before that.
-    extra = strip_control_chars(
-        _WHITESPACE_CONTROL_CHARS_RE.sub(" ", collection.description or "")
-    ).strip()
+    extra = _clean_collection_text(collection.description or "")
     return f"{description} {extra}" if extra else description
 
 
@@ -258,7 +268,7 @@ class ToolRegistryBuilder:
         suffix = "_naive"
         candidate = self._make_candidate(collection.name, suffix, entry.rag_id)
         description = (
-            f"Fast semantic chunk search over '{collection.name}'. "
+            f"Fast semantic chunk search over '{_clean_collection_text(collection.name)}'. "
             "Best for direct factual lookups; returns most relevant passages."
         )
 
@@ -327,7 +337,7 @@ class ToolRegistryBuilder:
         default_method = "basic" if "basic" in targets else methods[0]
 
         description = (
-            f"Knowledge-graph search over '{collection.name}'. "
+            f"Knowledge-graph search over '{_clean_collection_text(collection.name)}'. "
             "Slower than semantic search; choose search_method: "
             "'basic' for broad questions needing synthesis across many documents, "
             "'local' for questions about specific entities and their relationships."

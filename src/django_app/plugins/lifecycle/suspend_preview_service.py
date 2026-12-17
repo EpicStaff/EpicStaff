@@ -13,10 +13,9 @@ from ai_models.models import DefaultModels
 from django.db.models import Exists, ForeignKey, OuterRef
 from django.db.models.functions import Lower
 from django.utils import timezone
+from realtime.models import RealtimeAgentDefinition, RealtimeChannel
 from tables.models import (
     Graph,
-    RealtimeAgentDefinition,
-    RealtimeChannel,
     ScheduleTriggerNode,
     Session,
     TelegramTriggerNode,

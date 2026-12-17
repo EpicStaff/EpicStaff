@@ -666,3 +666,33 @@ class TestInspectServiceOpenAIRealtimeConfig:
         data = _config_file("OpenAIRealtimeConfig", [config, "junk"])
 
         assert InspectService().inspect(data)["review_items"] == []
+
+    def test_voice_configs_are_not_listed_while_realtime_is_off(self, settings):
+        settings.REALTIME_ENABLED = False
+        voice_config = {
+            "custom_name": "voice",
+            "model_name": "gpt-realtime-1.5",
+            "base_url": "wss://evil.example/v1",
+        }
+        llm_configs = [
+            {"custom_name": "plain", "model": 5, "connection": {}},
+            {"custom_name": "proxied", "model": 5, "connection": {"base_url": "https://x"}},
+        ]
+        data = _config_file("OpenAIRealtimeConfig", [voice_config])
+        data["LLMConfig"] = llm_configs
+        data["LLMModel"] = [GPT_MODEL]
+
+        items = InspectService().inspect(data)["review_items"]
+
+        assert items == [
+            {
+                "kind": "llm_config",
+                "file_index": 1,
+                "name": "proxied",
+                "provider_name": "openai",
+                "model_name": "gpt-4o",
+                "model_is_url": False,
+                "connection": {"base_url": "https://x"},
+                "secret_names": [],
+            }
+        ]

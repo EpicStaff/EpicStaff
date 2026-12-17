@@ -126,6 +126,20 @@ class TestUpload:
         assert await _author_id_async(acme, "bundle/empty/") == admin_acme.id
         assert await _last_editor_id_async(acme, "bundle/empty/") == admin_acme.id
 
+    async def test_an_empty_folder_next_to_a_file_folder_with_a_longer_name_is_still_created(
+        self, admin_acme, acme
+    ):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive_file:
+            archive_file.writestr(zipfile.ZipInfo("docs/"), b"")
+            archive_file.writestr("docs-old/x.txt", b"x")
+        archive = buffer.getvalue()
+
+        response = await stream_upload(admin_acme, acme, "", "bundle.zip", archive)
+
+        assert response.status_code == 200, response.text
+        assert await _author_id_async(acme, "bundle/docs/") == admin_acme.id
+
     async def test_upload_with_the_system_api_key_has_no_author_and_a_null_editor(
         self, issue_api_key, acme
     ):

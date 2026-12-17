@@ -1,0 +1,14 @@
+@use '../plugin-dialog' as plugin-dialog;
+
+@include plugin-dialog.plugin-dialog(520px);
+
+.read-token__lead {
+    margin: 0;
+    color: var(--color-text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.read-token__current {
+    margin: 0;
+    color: var(--color-text-primary);
+}

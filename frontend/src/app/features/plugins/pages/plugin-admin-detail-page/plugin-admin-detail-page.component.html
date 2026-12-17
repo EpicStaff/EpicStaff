@@ -24,6 +24,25 @@
                         · version {{ current.current_version }}
                     }
                 </span>
+                @if (current.market_source; as source) {
+                    <span class="detail__muted detail__source text-body-small">
+                        Installed from
+                        @if (source.name) {
+                            <a
+                                class="detail__source-link"
+                                [routerLink]="marketSourcesRoute"
+                                >{{ source.name }}</a
+                            >
+                        } @else {
+                            {{ source.url }} · Source removed: updates unavailable
+                        }
+                    </span>
+                    @if (source.name && current.market_listed === false) {
+                        <span class="detail__muted detail__source text-body-small">
+                            No longer listed in {{ source.name }}; updates still arrive from it
+                        </span>
+                    }
+                }
             </div>
             <div class="detail__badges">
                 <app-plugin-badge
@@ -51,10 +70,155 @@
             }
         </header>
 
+        @if (current.market_revocation; as revocation) {
+            <app-plugin-revocation-banner
+                [revocation]="revocation"
+                [pluginName]="current.name"
+                [updateVersion]="marketUpdate()?.update.version ?? null"
+                [updateChannel]="marketUpdate()?.update.channel ?? 'stable'"
+                [updateBlockedBy]="marketUpdate()?.block ? updateBlockId : null"
+                [downloading]="isDownloadingUpdate()"
+                [canSuspend]="current.grant_count > 0"
+                [canUninstall]="canUninstall()"
+                [busy]="isActing()"
+                (reviewUpdate)="reviewMarketUpdate()"
+                (suspendInOrganizations)="showOrganizations()"
+                (uninstall)="runAction('uninstall')"
+            />
+        }
+
+        @if (current.market_deprecation; as deprecation) {
+            <app-plugin-deprecation-notice [deprecation]="deprecation" />
+        }
+
         <app-plugin-lifecycle-banner
             [plugin]="current"
             [pollError]="pollError()"
         />
+
+        @if (marketUpdate(); as offer) {
+            <section
+                class="update text-body"
+                aria-label="Update from the market source"
+            >
+                <div class="update__line">
+                    <span class="update__text">
+                        {{ offer.versionLabel }} {{ offer.update.version }} is available from {{ offer.sourceName }}
+                        <span class="update__released">
+                            · released {{ offer.update.released_at | date: 'mediumDate' }}</span
+                        >
+                        <!-- The plugin's page in the Store shows the changelog of every version. -->
+                        <span class="update__released"> · </span>
+                        <a
+                            class="detail__source-link"
+                            [routerLink]="[pluginStoreUrl, offer.sourceId, current.identifier]"
+                            >See what's new</a
+                        >
+                    </span>
+                    <div class="update__actions">
+                        <app-button
+                            type="primary"
+                            mod="small"
+                            [disabled]="offer.block !== null"
+                            [ariaDisabled]="isDownloadingUpdate()"
+                            [ariaDescribedby]="offer.block ? updateBlockId : null"
+                            (click)="reviewMarketUpdate()"
+                        >
+                            {{ downloadingVersion() === offer.update.version ? 'Downloading…' : 'Review update' }}
+                        </app-button>
+                        @if (offer.stableVersion; as stableVersion) {
+                            <app-button
+                                type="outline-primary"
+                                mod="small"
+                                [disabled]="offer.block !== null"
+                                [ariaDisabled]="isDownloadingUpdate()"
+                                [ariaDescribedby]="offer.block ? updateBlockId : null"
+                                (click)="reviewMarketUpdate(stableVersion)"
+                            >
+                                {{
+                                    downloadingVersion() === stableVersion
+                                        ? 'Downloading…'
+                                        : 'Review update to ' + stableVersion
+                                }}
+                            </app-button>
+                        }
+                    </div>
+                </div>
+                @if (offer.automatic; as automatic) {
+                    <p
+                        class="update__automatic text-body-small"
+                        [class.update__automatic--held]="automatic.tone === 'held'"
+                        [class.update__automatic--failed]="automatic.tone === 'failed'"
+                    >
+                        {{ automatic.text }}
+                        @if (automatic.detail; as detail) {
+                            <span class="update__automatic-detail">{{ detail }}</span>
+                        }
+                    </p>
+                    @if (automatic.reasons.length > 0) {
+                        <ul
+                            class="update__reasons"
+                            aria-label="What the version asks for"
+                        >
+                            @for (reason of automatic.reasons; track reason) {
+                                <li>
+                                    <app-plugin-badge
+                                        [label]="reason"
+                                        tone="warning"
+                                    />
+                                </li>
+                            }
+                        </ul>
+                    }
+                }
+                @if (offer.block; as block) {
+                    <p
+                        class="update__blocked text-body-small"
+                        [id]="updateBlockId"
+                    >
+                        {{ block.text }}
+                        @if (block.reason === 'index_expired') {
+                            <a
+                                class="detail__source-link"
+                                [routerLink]="marketSourcesRoute"
+                                >Go to market sources</a
+                            >
+                        }
+                    </p>
+                }
+                <!-- Always in the page, empty while nothing downloads, so its text is read out when it appears; the
+                     button shows the download to sighted users. -->
+                <span
+                    class="visually-hidden"
+                    role="status"
+                    >{{ updateStatus() }}</span
+                >
+            </section>
+        }
+
+        <!-- Outside the offer: the reload after a refusal (a revoked version, one not newer) can withdraw the offer, and
+             the reason must stay on screen. -->
+        @if (updateError(); as failure) {
+            <div
+                class="update__error"
+                role="alert"
+            >
+                <span>{{ failure.message }}</span>
+                @if (failure.items.length > 0) {
+                    <ul class="update__error-items">
+                        @for (item of failure.items; track $index) {
+                            <li>
+                                @if (item.attr) {
+                                    <code>{{ item.attr }}</code
+                                    >:
+                                }
+                                {{ item.detail }}
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        }
 
         <div
             class="detail__tabs"
@@ -132,6 +296,18 @@
                         </dd>
                         <dt>Active grants</dt>
                         <dd>{{ current.grant_count }}</dd>
+                        @if (current.last_upgrade; as last) {
+                            <dt>Last upgrade</dt>
+                            <dd class="detail__last-upgrade">
+                                {{ last.from_version }} → {{ last.to_version }} · {{ upgradeOutcomeLabel(last) }}
+                                @if (last.finished_at) {
+                                    {{ last.finished_at | date: 'mediumDate' }}
+                                }
+                                @if (last.automatic) {
+                                    · Started automatically
+                                }
+                            </dd>
+                        }
                     </dl>
                     @if (current.current_package; as approved) {
                         <app-plugin-review-panel [review]="approved" />
@@ -141,7 +317,13 @@
                 </div>
             }
             @case ('organizations') {
+                <!-- Focusable, so the revocation warning's "Suspend in organizations" can bring it into view and the
+                     next Tab reaches its rows. -->
                 <app-plugin-grants-table
+                    #grantsTable
+                    tabindex="-1"
+                    role="region"
+                    aria-label="Organizations"
                     [identifier]="current.identifier"
                     [pluginName]="current.name"
                     [canGrant]="canGrant()"

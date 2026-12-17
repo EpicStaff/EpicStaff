@@ -2,6 +2,7 @@ import { daysUntil, formatInZone } from '@shared/utils';
 
 import {
     PluginAction,
+    PluginAutomaticUpdateBlocker,
     PluginBackup,
     PluginBackupReason,
     PluginGrant,
@@ -9,6 +10,8 @@ import {
     PluginGrantState,
     PluginHookJobState,
     PluginLifecycleAction,
+    PluginMarketStableUpdate,
+    PluginMarketUpdate,
     PluginOrgRemovedJob,
     PluginOrgRemovedJobAction,
     PluginPendingPackage,
@@ -140,6 +143,78 @@ export function pluginUpgradeBadge(
     return { label: `Upgrading to ${upgrade.to_version}`, tone: 'neutral' };
 }
 
+/**
+ * The plugin list's badge for a newer version the bound market source offers: "Update available · 0.2.0", or "Beta
+ * update available · 1.1.0-beta.2" for a beta version, so it is known before it is downloaded; for an automatic source
+ * also that a coming sync installs it (when the server says so), that it needs review (it asks for something new), or
+ * that the automatic update failed. While the offer is a beta or a pre-release, which no automatic update installs, it
+ * says first what happens to the stable release a sync installs instead, then that the other is available.
+ */
+export function pluginMarketUpdateBadge(update: PluginMarketUpdate): { label: string; tone: PluginBadgeTone } {
+    const stable = update.automatic_stable;
+    if (stable) return automaticStableBadge(update, stable);
+    const available = `${update.channel === 'beta' ? 'Beta update' : 'Update'} available · ${update.version}`;
+    const outcome = update.automatic?.outcome;
+    if (outcome === 'held') return { label: `${available} — needs review`, tone: 'warning' };
+    if (outcome === 'failed') return { label: `Automatic update to ${update.version} failed`, tone: 'danger' };
+    if (update.will_install_automatically) {
+        return { label: `${available} — installs automatically on a coming sync`, tone: 'success' };
+    }
+    return { label: available, tone: 'success' };
+}
+
+/** "beta" for a beta offer; "pre-release" for one the market labelled stable, which no automatic update installs. */
+export function pluginMarketPreReleaseLabel(update: PluginMarketUpdate): string {
+    return update.channel === 'beta' ? 'beta' : 'pre-release';
+}
+
+function automaticStableBadge(
+    update: PluginMarketUpdate,
+    stable: PluginMarketStableUpdate
+): { label: string; tone: PluginBadgeTone } {
+    const alongside = `${pluginMarketPreReleaseLabel(update)} ${update.version} available`;
+    const outcome = stable.automatic?.outcome;
+    if (outcome === 'held') return { label: `Update ${stable.version} needs review · ${alongside}`, tone: 'warning' };
+    if (outcome === 'failed') {
+        return { label: `Automatic update to ${stable.version} failed · ${alongside}`, tone: 'danger' };
+    }
+    if (stable.will_install_automatically) {
+        return { label: `Update ${stable.version} installs automatically · ${alongside}`, tone: 'success' };
+    }
+    return { label: `Update available · ${stable.version} · ${alongside}`, tone: 'success' };
+}
+
+/** What a version asks for that kept it from updating automatically. */
+export const PLUGIN_AUTOMATIC_UPDATE_BLOCKER_LABELS: Readonly<Record<PluginAutomaticUpdateBlocker, string>> = {
+    access: 'New access',
+    outbound_hosts: 'New outbound hosts',
+    public_paths: 'New public addresses',
+    user_permissions: 'New user permissions',
+    user_permission_defaults: 'Permissions granted to more roles',
+    settings: 'New settings',
+    database: 'Adds a database',
+    backend: 'Adds a backend',
+    signer: 'Signer changed',
+    migrations: 'Database migrations',
+    upgrade_hook: 'Upgrade hook',
+    navigation: 'App menu changed',
+    name: 'Name changed',
+    description: 'Description changed',
+    publisher: 'Publisher changed',
+    icons: 'Icons changed',
+    texts: 'Texts reworded',
+    build_origin_changed: 'Now built by the developer',
+};
+
+/** A blocker's label; a code this page does not know as the server sent it. */
+export function pluginAutomaticUpdateBlockerLabel(code: string): string {
+    return isAutomaticUpdateBlocker(code) ? PLUGIN_AUTOMATIC_UPDATE_BLOCKER_LABELS[code] : code;
+}
+
+function isAutomaticUpdateBlocker(code: string): code is PluginAutomaticUpdateBlocker {
+    return Object.hasOwn(PLUGIN_AUTOMATIC_UPDATE_BLOCKER_LABELS, code);
+}
+
 /** A sentence's first letter lower-cased, so a label can follow "while". */
 export function lowerFirst(text: string): string {
     return text.charAt(0).toLowerCase() + text.slice(1);
@@ -155,9 +230,13 @@ export const PLUGIN_GRANT_STATE_LABELS: Readonly<Record<PluginGrantState, string
     purging: 'Deleting data',
 };
 
-/** The grant's state as the grants table names it; a grant suspended by an uninstall says so. */
+/**
+ * The grant's state as the grants table names it; a grant suspended by an uninstall, or removed by the organization
+ * from the Store, says so.
+ */
 export function pluginGrantStateLabel(grant: Pick<PluginGrant, 'state' | 'suspension_cause'>): string {
     if (grant.state === 'suspended' && grant.suspension_cause === 'uninstall') return 'Suspended (plugin uninstalled)';
+    if (grant.state === 'suspended' && grant.suspension_cause === 'organization') return 'Removed by the organization';
     return PLUGIN_GRANT_STATE_LABELS[grant.state];
 }
 
@@ -269,24 +348,13 @@ export const PLUGIN_PURGE_NODE_LABELS: Readonly<Record<PluginPurgeNodeState, str
     not_needed: null,
 };
 
-/** As the AI Models page's Default Models section names them; it does not show the voice ones. */
+/** As the AI Models page's Default Models section names them. */
 export const PLUGIN_DEFAULT_MODEL_SETTING_LABELS: Readonly<Record<PluginDefaultModelSetting, string>> = {
     agent_llm_config: 'Agent LLM',
     flow_assistant_llm_config: 'Flow Assistant LLM',
     cdt_llm_config: 'Classification Decision Table LLM',
     embedding_config: 'Embedding Model',
-    voice_llm_config: 'Voice LLM',
-    transcription_llm_config: 'Transcription LLM',
 };
-
-/** The settings the AI Models page's Default Models section shows and can change; the others have no page. */
-export const PLUGIN_DEFAULT_MODEL_SETTINGS_ON_SETTINGS_PAGE: ReadonlySet<PluginDefaultModelSetting> =
-    new Set<PluginDefaultModelSetting>([
-        'agent_llm_config',
-        'flow_assistant_llm_config',
-        'cdt_llm_config',
-        'embedding_config',
-    ]);
 
 /** As the session lists name these statuses. */
 export const PLUGIN_PREVIEW_SESSION_STATUS_LABELS: Readonly<Record<PluginPreviewSessionStatus, string>> = {

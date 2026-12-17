@@ -28,9 +28,9 @@ from plugins.ownership.ownership_recorder import ownable_models
 from tables.services.run_resources import (
     RUN_ORG_DEFAULTS,
     RUN_REFERENCE_EXEMPTIONS,
-    RUN_REFERENCES,
+    run_references,
     RUN_SECRET_MARKERS,
-    RUN_START_MODELS,
+    run_start_models,
     RUN_TRAVERSAL_STOPS,
     FollowChildren,
     FollowField,
@@ -115,7 +115,7 @@ def find_coverage_problems(
     for child_label, fk_name in sorted(follow_children & set(stops)):
         problems.append(f"{child_label}.{fk_name} is both followed and stopped")
 
-    starts = {GRAPH, *RUN_START_MODELS.values()}
+    starts = {GRAPH, *run_start_models().values()}
     walk_models = _walk_models(follow_fields, follow_children)
     for model_label, field_name in sorted(follow_fields):
         if model_label not in walk_models:
@@ -184,7 +184,7 @@ def _target_of(model_label: str, field_name: str) -> str:
 
 def _walk_models(follow_fields, follow_children) -> set[str]:
     """The walk's models: the flow and every start model, then whatever the rows reach."""
-    walk_models = {GRAPH, *RUN_START_MODELS.values()}
+    walk_models = {GRAPH, *run_start_models().values()}
     grew = True
     while grew:
         grew = False
@@ -228,7 +228,7 @@ def _ownable_labels() -> frozenset[str]:
 
 def test_the_walk_covers_every_reference_that_can_reach_an_owned_row():
     problems = find_coverage_problems(
-        RUN_REFERENCES, RUN_REFERENCE_EXEMPTIONS, RUN_TRAVERSAL_STOPS, _ownable_labels()
+        run_references(), RUN_REFERENCE_EXEMPTIONS, RUN_TRAVERSAL_STOPS, _ownable_labels()
     )
 
     assert problems == []
@@ -256,7 +256,7 @@ def _walk_models_of(references) -> set[str]:
 
 def test_every_marker_field_of_a_walk_model_has_its_markers_followed():
     # The resolver fills markers in every payload field whose name ends in one of its suffixes.
-    walk_models = _walk_models_of(RUN_REFERENCES)
+    walk_models = _walk_models_of(run_references())
     marker_fields = {
         (model._meta.label, field.name)
         for model in apps.get_models()
@@ -289,7 +289,7 @@ def test_every_marker_row_is_a_json_field_of_a_row_that_belongs_to_an_organizati
 def test_every_walk_model_that_can_run_on_an_organization_default_has_it_followed():
     # A row on its organization's default runs on whatever config the default holds when
     # the run starts, which no FK of the row names.
-    walk_models = _walk_models_of(RUN_REFERENCES)
+    walk_models = _walk_models_of(run_references())
     default_users = {
         model._meta.label
         for model in apps.get_models()

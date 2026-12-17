@@ -4,6 +4,15 @@
     cursor: pointer;
 }
 
+.venv-card--selected {
+    outline: 1px solid var(--accent-color);
+}
+
+.venv-card__select {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
 // The name button opens the venv, so the card shows its keyboard focus.
 .venv-card:has(.venv-card__name-button:focus-visible) {
     outline: 2px solid var(--accent-color);
@@ -155,6 +164,11 @@
 
     &__tooltip-header {
         grid-column: 1 / -1;
+    }
+
+    &__tooltip-hint {
+        grid-column: 1 / -1;
+        color: var(--color-ks-transparent-text-60);
     }
 
     &__tooltip-name {

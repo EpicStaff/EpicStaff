@@ -28,8 +28,9 @@ from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from rbac.models import Organization
 from tables.services.converter_service import ConverterService
-from tables.services.realtime_surface_service import RealtimeSurfaceService
+from realtime.services.realtime_surface_service import RealtimeSurfaceService
 from tables.services.secrets import secret_service
+from tests.knowledge_index import index_graph_rag, index_naive_rag
 
 
 @pytest.fixture
@@ -86,16 +87,20 @@ def test_resolve_reports_the_rag_embedder_and_llm_secret_ids(org, collection, ra
     llm_secret = secret_service.create(text="sk-llm", org=org, name="llm") if with_llm else None
     if rag_kind == "graph":
         base_rag = BaseRagType.objects.create(source_collection=collection, rag_type=BaseRagType.RagType.GRAPH)
-        GraphRag.objects.create(
-            base_rag_type=base_rag,
-            embedder=embedder,
-            llm=_llm_config(org=org, secret=llm_secret) if with_llm else None,
-            rag_status=GraphRag.GraphRagStatus.COMPLETED,
+        index_graph_rag(
+            GraphRag.objects.create(
+                base_rag_type=base_rag,
+                embedder=embedder,
+                llm=_llm_config(org=org, secret=llm_secret) if with_llm else None,
+                rag_status=GraphRag.GraphRagStatus.COMPLETED,
+            )
         )
     else:
         base_rag = BaseRagType.objects.create(source_collection=collection, rag_type=BaseRagType.RagType.NAIVE)
-        NaiveRag.objects.create(
-            base_rag_type=base_rag, embedder=embedder, rag_status=NaiveRag.NaiveRagStatus.COMPLETED
+        index_naive_rag(
+            NaiveRag.objects.create(
+                base_rag_type=base_rag, embedder=embedder, rag_status=NaiveRag.NaiveRagStatus.COMPLETED
+            )
         )
 
     result = _resolve_for_realtime(org, collection, rag_kind)

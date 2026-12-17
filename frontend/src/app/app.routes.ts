@@ -5,6 +5,7 @@ import { ActionCode, ResourceCode } from '@shared/models';
 import { authGuard } from './core/guards/auth.guard';
 import { bootstrapGuard } from './core/guards/bootstrap.guard';
 import { guestGuard } from './core/guards/guest.guard';
+import { realtimeEnabledGuard } from './core/guards/realtime-enabled.guard';
 import { onboardingGuard, resourceGuard, unassignedGuard } from './core/guards/resource.guard';
 import {
     pluginActivityPermissionGuard,
@@ -294,6 +295,7 @@ export const routes: Routes = [
                     },
                     {
                         path: 'chats',
+                        canActivate: [realtimeEnabledGuard],
                         loadComponent: () =>
                             import('./pages/chats-page/chats-page.component').then((m) => m.ChatsPageComponent),
                     },
@@ -400,7 +402,7 @@ export const routes: Routes = [
                                     import('./features/configure-models/components/voice-settings-section/voice-settings-section.component').then(
                                         (m) => m.VoiceSettingsSectionComponent
                                     ),
-                                canActivate: [permissionGuard],
+                                canActivate: [realtimeEnabledGuard, permissionGuard],
                                 data: { permission: [ResourceCode.Voice, ActionCode.Read] },
                             },
                             {
@@ -431,6 +433,27 @@ export const routes: Routes = [
                             import('./features/plugins/pages/plugin-host-page/plugin-host-page.component').then(
                                 (m) => m.PluginHostPageComponent
                             ),
+                    },
+                    {
+                        // The plugins the market sources list: anyone in an organization browses, a SuperAdmin installs.
+                        path: 'plugin-store',
+                        canActivate: [pluginsEnabledGuard],
+                        children: [
+                            {
+                                path: '',
+                                loadComponent: () =>
+                                    import('./features/plugins/pages/plugin-store-page/plugin-store-page.component').then(
+                                        (m) => m.PluginStorePageComponent
+                                    ),
+                            },
+                            {
+                                path: ':sourceId/:identifier',
+                                loadComponent: () =>
+                                    import('./features/plugins/pages/plugin-store-plugin-page/plugin-store-plugin-page.component').then(
+                                        (m) => m.PluginStorePluginPageComponent
+                                    ),
+                            },
+                        ],
                     },
                     {
                         path: 'workspace',
@@ -516,6 +539,27 @@ export const routes: Routes = [
                                         loadComponent: () =>
                                             import('./features/plugins/pages/plugin-admin-detail-page/plugin-admin-detail-page.component').then(
                                                 (m) => m.PluginAdminDetailPageComponent
+                                            ),
+                                    },
+                                ],
+                            },
+                            {
+                                // Not under `plugins/`: there a segment is a plugin identifier.
+                                path: 'plugin-market',
+                                canActivate: [pluginsEnabledGuard, superAdminGuard],
+                                loadComponent: () =>
+                                    import('./features/plugins/pages/plugin-market-page/plugin-market-page.component').then(
+                                        (m) => m.PluginMarketPageComponent
+                                    ),
+                                children: [
+                                    { path: '', redirectTo: 'sources', pathMatch: 'full' },
+                                    // The Store moved out of the administration, for everyone in an organization.
+                                    { path: 'store', redirectTo: '/plugin-store', pathMatch: 'full' },
+                                    {
+                                        path: 'sources',
+                                        loadComponent: () =>
+                                            import('./features/plugins/pages/market-sources-page/market-sources-page.component').then(
+                                                (m) => m.MarketSourcesPageComponent
                                             ),
                                     },
                                 ],

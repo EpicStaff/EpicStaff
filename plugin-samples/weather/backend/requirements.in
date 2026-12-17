@@ -8,7 +8,7 @@ fastapi
 uvicorn
 # Weather's own database (DATABASE_URL), with a connection pool.
 psycopg[binary,pool]
-# epicstaff-plugin itself is not on an index yet: `epicstaff-plugin pack --local-wheel` adds
+# epicstaff-plugin itself is not on an index yet: `epicstaff-store pack --local-wheel` adds
 # the SDK wheel to the packaged lock. Its own requirements are listed here so the lock pins
 # them; pack refuses a lock that misses one.
 cryptography>=50

@@ -111,7 +111,8 @@ class ActivityRecorder:
             _log_lost_request(scope, method, path)
 
     def package_approved(self, actor, *, identifier: str, version: str, trust: str) -> None:
-        _superadmin_event(
+        """Record a first install's approval; `actor` None is the platform."""
+        _actor_event(
             actor,
             identifier,
             None,
@@ -120,13 +121,15 @@ class ActivityRecorder:
         )
 
     def grant_created(self, actor, grant: PluginGrant) -> None:
-        _superadmin_event(
+        """Record a grant, made by a SuperAdmin or by someone acting in the organization."""
+        _person_event(
             actor, grant.plugin.identifier, grant.org_id, ActivityAction.GRANT_CREATED, {}
         )
 
     def grant_suspended(self, actor, grant: PluginGrant, previous_state: str, cause: str) -> None:
-        """Record a suspension; `cause` is `grant`, or `uninstall` when the plugin was uninstalled."""
-        _superadmin_event(
+        """Record a suspension; `cause` is `grant`, `organization`, or `uninstall` when the
+        plugin was uninstalled."""
+        _person_event(
             actor,
             grant.plugin.identifier,
             grant.org_id,
@@ -140,7 +143,7 @@ class ActivityRecorder:
 
     def grant_resumed(self, actor, grant: PluginGrant, cause: str | None) -> None:
         """Record a resume; `cause` is the one the suspension had."""
-        _superadmin_event(
+        _person_event(
             actor,
             grant.plugin.identifier,
             grant.org_id,
@@ -316,20 +319,22 @@ class ActivityRecorder:
         access_growth_acknowledged: bool,
         untrusted_acknowledged: bool,
         replaced_version: str | None,
+        automatic: bool = False,
+        market_source: str | None = None,
     ) -> None:
-        _superadmin_event(
-            actor,
-            identifier,
-            None,
-            ActivityAction.PLUGIN_UPGRADE_STARTED,
-            {
-                "from_version": from_version,
-                "to_version": to_version,
-                "access_growth_acknowledged": access_growth_acknowledged,
-                "untrusted_acknowledged": untrusted_acknowledged,
-                "replaced_version": replaced_version,
-            },
-        )
+        """Record an upgrade's start; `actor` None is the platform. An upgrade the market sync
+        started by itself (`automatic`) also names its market (`market_source`)."""
+        detail = {
+            "from_version": from_version,
+            "to_version": to_version,
+            "access_growth_acknowledged": access_growth_acknowledged,
+            "untrusted_acknowledged": untrusted_acknowledged,
+            "replaced_version": replaced_version,
+            "automatic": automatic,
+        }
+        if automatic:
+            detail["market_source"] = market_source
+        _actor_event(actor, identifier, None, ActivityAction.PLUGIN_UPGRADE_STARTED, detail)
 
     def plugin_maintenance_started(
         self, identifier: str, to_version: str, organizations: int
@@ -359,7 +364,8 @@ class ActivityRecorder:
         )
 
     def plugin_upgrade_cancelled(self, actor, identifier: str, to_version: str, stage: str) -> None:
-        _superadmin_event(
+        """Record a cancel; `actor` None is the platform undoing its own failed upgrade."""
+        _actor_event(
             actor,
             identifier,
             None,
@@ -555,10 +561,25 @@ def _target_from_created(scope: "PluginRequestScope") -> tuple[str, str | None] 
 def _superadmin_event(
     actor, identifier: str, organization_id: int | None, action: str, detail: dict
 ) -> None:
+    _write_person_event(ActorKind.SUPERADMIN, actor, identifier, organization_id, action, detail)
+
+
+def _person_event(
+    actor, identifier: str, organization_id: int | None, action: str, detail: dict
+) -> None:
+    """An event a person caused: a SuperAdmin, or someone acting in their organization. The
+    kind labels the event for its reader; no decision reads it."""
+    kind = ActorKind.SUPERADMIN if getattr(actor, "is_superadmin", False) else ActorKind.MEMBER
+    _write_person_event(kind, actor, identifier, organization_id, action, detail)
+
+
+def _write_person_event(
+    kind: str, actor, identifier: str, organization_id: int | None, action: str, detail: dict
+) -> None:
     PluginActivityEvent.objects.create(
         plugin_identifier=identifier,
         organization_id=organization_id,
-        actor_kind=ActorKind.SUPERADMIN,
+        actor_kind=kind,
         actor_user=actor,
         actor_label=actor.email,
         action=action,

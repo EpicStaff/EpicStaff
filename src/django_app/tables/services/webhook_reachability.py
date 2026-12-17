@@ -1,21 +1,16 @@
-"""Whether Telegram and Twilio can call this server: both need a public https address.
+"""Whether Telegram can call this server: it needs a public https address.
 
-Telegram calls a webhook trigger; Twilio calls a voice channel's `/voice/<token>` address.
-Both are on this server's `WEBHOOK_PUBLIC_BASE_URL`.
+Telegram calls a webhook trigger on this server's `WEBHOOK_PUBLIC_BASE_URL`. Voice channels
+apply the same test to their phone provider's calls.
 """
 
 import ipaddress
 from urllib.parse import urlsplit
 
-from django.conf import settings
 from tables.models.webhook_models import WebhookTrigger
 
 TELEGRAM_NEEDS_PUBLIC_HTTPS = (
     "Telegram needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this "
-    "server's https address."
-)
-TWILIO_NEEDS_PUBLIC_HTTPS = (
-    "Twilio needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this "
     "server's https address."
 )
 
@@ -49,10 +44,3 @@ def is_public_https_url(url: str | None) -> bool:
 def trigger_has_public_https_url(trigger: WebhookTrigger) -> bool:
     """Whether the trigger's address, this server's public address, is public https."""
     return is_public_https_url(trigger.get_webhook_url())
-
-
-def twilio_voice_url_error() -> str | None:
-    """Why Twilio cannot call this server's voice channels, or None when it can."""
-    if is_public_https_url(settings.WEBHOOK_PUBLIC_BASE_URL):
-        return None
-    return TWILIO_NEEDS_PUBLIC_HTTPS

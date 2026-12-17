@@ -67,3 +67,12 @@ class TranscriptionParameterDiscoveryStrategy(_RegistryFirstDiscoveryStrategy):
 
     def _litellm_names(self, provider: str) -> tuple[str, ...] | None:
         return self._adapter.transcription_parameters(provider)
+
+
+class DecisionParameterDiscoveryStrategy(BaseParameterDiscoveryStrategy):
+    """A decision call sends a state and questions; it has no settings."""
+
+    kind = ModelKind.DECISION
+
+    def _names(self, model: ModelSpec) -> tuple[str, ...]:
+        return ()

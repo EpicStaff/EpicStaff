@@ -137,6 +137,11 @@ class PiccoloVenvRepository(AbstractVenvRepository):
         )
         return VenvMapper.to_domain(VenvTable(**rows[0]))
 
+    async def retrieve_for_update(self, id: int) -> Venv | None:
+        # Raw SQL because Piccolo's query builder has no FOR UPDATE.
+        rows = await VenvTable.raw("SELECT * FROM venv WHERE id = {} FOR UPDATE", id)
+        return VenvMapper.to_domain(VenvTable(**rows[0])) if rows else None
+
     async def remove(self, obj: Venv) -> None:
         await VenvTable.delete().where(VenvTable.id == obj.id)
 

@@ -103,10 +103,10 @@ role's statement timeout still takes precedence.
 - Files `database/migrations/NNN_<name>.sql` in the package: `NNN` three digits, `<name>`
   lower-case letters, digits and `_`, each number once, and the file name at most 255
   characters (`epicstaff_plugin.package_layout.MAX_MIGRATION_NAME_LENGTH`). They run in name
-  order. `epicstaff-plugin validate` and `pack`, and EpicStaff's upload, refuse a longer name
+  order. `epicstaff-store validate` and `pack`, and EpicStaff's upload, refuse a longer name
   with `package.database/migrations/<file>: has a file name longer than 255 characters`.
 - At most 64 MiB of migrations in total (`epicstaff_plugin.package_layout.MAX_MIGRATIONS_TOTAL_BYTES`):
-  the node holds them in memory while it runs them. `epicstaff-plugin validate` and `pack`, and
+  the node holds them in memory while it runs them. `epicstaff-store validate` and `pack`, and
   EpicStaff's upload, refuse more at `package.database`.
 - Each file runs once, whole, in its own transaction, with the owner as the session user, with
   a statement timeout of 15 minutes and a lock timeout of 60 seconds. A file that fails is rolled

@@ -1,0 +1,112 @@
+@if (isShown()) {
+    <section
+        class="org-panel"
+        [attr.aria-labelledby]="titleId"
+    >
+        <div class="org-panel__head">
+            <h2
+                #heading
+                class="org-panel__title text-body-bold"
+                tabindex="-1"
+                [id]="titleId"
+            >
+                In {{ organizationName() }}
+            </h2>
+            @if (badgeLabel(); as label) {
+                <app-plugin-badge
+                    [label]="label"
+                    [tone]="badgeTone()"
+                />
+            }
+            @if (stateNote(); as note) {
+                <span class="org-panel__state text-body-small">{{ note }}</span>
+            }
+            @if (pendingNote(); as note) {
+                <span class="org-panel__pending text-body-small">{{ note }}</span>
+            }
+        </div>
+
+        @if (otherListing(); as other) {
+            <p class="org-panel__note text-body">
+                Installed from {{ other.sourceName }}.
+                <a
+                    class="org-panel__link"
+                    [routerLink]="other.link"
+                    >Open that listing</a
+                >
+                to add or request it for your organization.
+            </p>
+        }
+
+        @if (revocationNote(); as note) {
+            <p class="org-panel__note org-panel__note--danger text-body">{{ note }}</p>
+        }
+
+        @if (addBlockedNote(); as note) {
+            <p class="org-panel__note text-body">{{ note }}</p>
+        }
+
+        @if (ownRequest(); as request) {
+            <p class="org-panel__note text-body">
+                You asked on {{ request.requested_at | date: 'mediumDate' }}; you can ask again on
+                {{ request.next_request_at | date: 'mediumDate' }}.
+                @if (!request.notified) {
+                    Your organization's admins were already told about this plugin today.
+                }
+            </p>
+        }
+
+        @if (requestBlockedNote(); as note) {
+            <p class="org-panel__note text-body">{{ note }}</p>
+        }
+
+        @if (requestRefusal(); as refusal) {
+            <p
+                class="org-panel__error text-body"
+                role="alert"
+            >
+                {{ refusal }}
+            </p>
+        }
+
+        @if (isConfirmingRequest()) {
+            <div class="org-panel__confirm">
+                <p class="org-panel__note text-body">
+                    Email your organization's admins asking them to add {{ pluginName() }}? They'll see your name and
+                    email.
+                </p>
+                <div class="org-panel__actions">
+                    <app-button
+                        #sendRequestButton
+                        type="primary"
+                        mod="small"
+                        [disabled]="isRequesting()"
+                        (click)="sendRequest()"
+                    >
+                        {{ isRequesting() ? 'Sending…' : 'Send request' }}
+                    </app-button>
+                    <app-button
+                        type="outline-secondary"
+                        mod="small"
+                        [disabled]="isRequesting()"
+                        (click)="cancelRequest()"
+                    >
+                        Cancel
+                    </app-button>
+                </div>
+            </div>
+        } @else if (actionButtons().length > 0) {
+            <div class="org-panel__actions">
+                @for (button of actionButtons(); track button.action) {
+                    <app-button
+                        mod="small"
+                        [type]="button.type"
+                        (click)="runAction(button.action)"
+                    >
+                        {{ button.label }}
+                    </app-button>
+                }
+            </div>
+        }
+    </section>
+}

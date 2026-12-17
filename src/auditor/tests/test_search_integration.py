@@ -28,13 +28,20 @@ from app.filtering.query_language import parse_query
 from app.services.duration_filter import apply_duration_filter
 from src.shared.models import SessionAuditEvent, UserActionEvent
 from src.shared.retention import RETENTION_CHOICES
+from tests._auth import ORG_CREATED_AT
 
 _compiler = QueryCompiler(SESSIONS_FIELDS, DEFAULT_SCOPING)
 _DURATION_FIELD = SESSIONS_COMPUTED[0]
 
 
+def _scope(org_id, retention_days=0, org_created_at=ORG_CREATED_AT) -> BaseScopeArgs:
+    return BaseScopeArgs(
+        org_id=org_id, retention_days=retention_days, org_created_at=org_created_at
+    )
+
+
 def compile_filters(node, *, org_id, retention_days):
-    return _compiler.compile(node, org_id=org_id, retention_days=retention_days)
+    return _compiler.compile(node, scope=_scope(org_id, retention_days))
 
 
 def split_duration_filter(node):
@@ -167,7 +174,7 @@ async def test_duration_filter_includes_and_excludes_correctly(
         query,
         _DURATION_FIELD,
         duration_cond,
-        ScopedQueryBuilder(DEFAULT_SCOPING, BaseScopeArgs(org_id=ORG_A, retention_days=0)),
+        ScopedQueryBuilder(DEFAULT_SCOPING, _scope(ORG_A)),
         size=50,
         cursor=None,
     )
@@ -182,7 +189,7 @@ async def test_duration_filter_includes_and_excludes_correctly(
         query2,
         _DURATION_FIELD,
         duration_cond2,
-        ScopedQueryBuilder(DEFAULT_SCOPING, BaseScopeArgs(org_id=ORG_A, retention_days=0)),
+        ScopedQueryBuilder(DEFAULT_SCOPING, _scope(ORG_A)),
         size=50,
         cursor=None,
     )
@@ -474,7 +481,7 @@ async def test_distinct_values_are_scoped_sorted_non_empty_and_capped(opensearch
     await opensearch_client.indices.refresh(index=USER_ACTIONS_INDEX.read_pattern)
 
     def scope(retention_days):
-        return DEFAULT_SCOPING([], BaseScopeArgs(org_id=org_id, retention_days=retention_days))
+        return DEFAULT_SCOPING([], _scope(org_id, retention_days))
 
     assert await repository.distinct_values(scope(30), "target_type", 200) == [
         "agent", "flow", "python node",
@@ -483,3 +490,44 @@ async def test_distinct_values_are_scoped_sorted_non_empty_and_capped(opensearch
         "agent", "flow", "python node", "storage",
     ]
     assert await repository.distinct_values(scope(0), "target_type", 2) == ["agent", "flow"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_events_older_than_the_organization_are_not_read(opensearch_client):
+    """OpenSearch itself parses the lower bound the scope writes, to the millisecond.
+
+    `event_time` is stored in whole milliseconds and the bound is cut to its millisecond
+    too, so events from the organization's creation millisecond on are read: none of the
+    organization's own events is ever hidden, even one a fraction of a millisecond after
+    the creation time. An event earlier in that same millisecond is read as well, by
+    design; the deleted organization's events end at least a millisecond earlier."""
+    await ensure_ism_policies(opensearch_client, USER_ACTIONS_INDEX)
+    await ensure_index_template(opensearch_client, USER_ACTIONS_INDEX)
+    repository = OpenSearchAuditRepository(opensearch_client, USER_ACTIONS_INDEX, UserActionEvent)
+    org_id = uuid.uuid4().int % 10**12
+    # Sub-millisecond digits, so a bound that rounded up instead of truncating would hide
+    # the event in the same millisecond after it.
+    org_created = datetime.now(timezone.utc).replace(microsecond=250600) - timedelta(days=1)
+
+    def user_action(target_type, event_time):
+        return UserActionEvent(
+            id=str(uuid.uuid4()), org_id=org_id, event_time=event_time,
+            actor_user_id=1, actor_email="user@example.com", action="created",
+            target_type=target_type,
+        )
+
+    await repository.write_batch(
+        [
+            user_action("deleted-org", org_created - timedelta(milliseconds=1)),
+            user_action("at-creation", org_created),
+            user_action("same-millisecond-after", org_created + timedelta(microseconds=100)),
+            user_action("later", org_created + timedelta(hours=1)),
+        ]
+    )
+    await opensearch_client.indices.refresh(index=USER_ACTIONS_INDEX.read_pattern)
+
+    query = DEFAULT_SCOPING([], _scope(org_id, org_created_at=org_created.timestamp()))
+    assert await repository.distinct_values(query, "target_type", 200) == [
+        "at-creation", "later", "same-millisecond-after",
+    ]

@@ -52,8 +52,13 @@ class ActivityAction(models.TextChoices):
 
 
 class ActorKind(models.TextChoices):
+    """Who caused an event. `member`: a person acting in their organization who is not a
+    Superadmin, such as an Org Admin adding a plugin from the Store. A label for the reader;
+    no decision reads it."""
+
     PLUGIN = "plugin"
     SUPERADMIN = "superadmin"
+    MEMBER = "member"
     PLATFORM = "platform"
 
 

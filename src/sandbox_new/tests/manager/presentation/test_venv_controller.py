@@ -285,6 +285,7 @@ def test_create_carries_the_library_description_and_pinned_version(client, venv_
             "description": "dataframes",
             "specification": ">=2.0",
             "version": "2.1.0",
+            "available_version": None,
             "is_custom": False,
         }
     ]
@@ -300,6 +301,7 @@ def test_create_defaults_the_optional_library_fields(client, venv_repository):
             "description": None,
             "specification": "",
             "version": None,
+            "available_version": None,
             "is_custom": False,
         }
     ]
@@ -536,3 +538,32 @@ def test_update_moves_the_venv_to_a_scope(client, venv_repository):
 
     assert response.status_code == status_codes.HTTP_200_OK
     assert venv_repository.rows[stored.id].scope == "org-1"
+
+
+def updatable_pandas():
+    return make_library(
+        name="pandas", specification=">=2.0", version="2.1.0", available_version="2.2.0"
+    )
+
+
+def test_retrieve_shows_the_available_version(client, venv_repository):
+    stored = venv_repository.seed(
+        make_venv(name="data", status=VenvStatus.COMPLETED, libs=[updatable_pandas()])
+    )[0]
+
+    body = client.get(f"/venvs/{stored.id}").json()
+
+    assert body["libs"][0]["available_version"] == "2.2.0"
+
+
+def test_an_available_version_sent_by_a_client_is_not_stored(client, venv_repository):
+    stored = venv_repository.seed(make_venv(name="data", status=VenvStatus.COMPLETED))[0]
+
+    client.patch(
+        f"/venvs/{stored.id}",
+        json={
+            "libs": [{"name": "pandas", "specification": ">=2.0", "available_version": "9.0.0"}]
+        },
+    )
+
+    assert venv_repository.rows[stored.id].libs[0].available_version is None

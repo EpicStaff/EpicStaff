@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 from agents.models import AgentDefinition
 from ai_models.models import DefaultModels, EmbeddingConfig, LLMConfig
 from tables.models.python_models import PythonCode, PythonCodeResult, PythonCodeTool
-from tables.models.realtime_models import (
+from realtime.models import (
     ConversationRecording,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
@@ -118,7 +118,7 @@ def test_default_models_kept_separately_per_org(django_user_model, org_a, org_b)
     assert client_b.get("/api/default-models/").data["agent_llm_config"] == config_b.id
 
 
-# ---- RealtimeAgentChat: scoped via rt_agent -> agent -> org ----
+# ---- RealtimeAgentChat: scoped via rt_agent_definition -> agent_definition -> org ----
 
 
 def _chat(org):

@@ -20,7 +20,11 @@ from plugins.lifecycle.grant_service import PluginGrantService
 from plugins.lifecycle.hook_job_service import HookJobService
 from plugins.lifecycle.installation_service import PluginInstallationService, max_package_bytes
 from plugins.lifecycle.plugin_purge_service import PluginPurgeService
+from plugins.market.market_deprecation_notices import bound_listing_notices_for
+from plugins.market.market_revocation_notices import revocation_notices_for
+from plugins.market.market_updates import market_updates_for
 from plugins.models import Plugin, PluginGrant, PluginPackage
+from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
 from plugins.ownership.owned_resource_summary import with_owned_resource_counts
 from plugins.serializers.admin import (
     GrantCreateSerializer,
@@ -47,9 +51,13 @@ def _plugin_or_404(identifier: str) -> Plugin:
     return plugin
 
 
-def _package_for_review(package_id: int) -> PluginPackage:
+def package_for_review(package_id: int) -> PluginPackage:
+    """A package with what `PackageReviewSerializer` reads, after an upload or a Store install."""
     package = (
-        PluginPackage.objects.select_related("plugin", "uploaded_by", "approved_by")
+        PluginPackage.objects.select_related(
+            "plugin", "uploaded_by", "approved_by", "market_source"
+        )
+        .defer(*(f"market_source__{field}" for field in MARKET_SOURCE_DETAIL_FIELDS))
         .filter(pk=package_id)
         .first()
     )
@@ -99,7 +107,7 @@ class PluginPackageUploadView(APIView):
         uploaded = serializer.validated_data["file"]
         package = PluginInstallationService().upload(uploaded, uploaded.size, request.user)
         return Response(
-            PackageReviewSerializer(_package_for_review(package.pk)).data,
+            PackageReviewSerializer(package_for_review(package.pk)).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -111,7 +119,7 @@ class PluginPackageReviewView(APIView):
 
     @extend_schema(responses=PackageReviewSerializer)
     def get(self, request, package_id: int):
-        return Response(PackageReviewSerializer(_package_for_review(package_id)).data)
+        return Response(PackageReviewSerializer(package_for_review(package_id)).data)
 
 
 class PluginPackageApproveView(APIView):
@@ -163,9 +171,15 @@ class PluginListView(APIView):
     permission_classes = ADMIN_PERMISSIONS
     uses_organization_context = False
 
+    @extend_schema(responses=PluginSummarySerializer(many=True))
     def get(self, request):
-        plugins = Plugin.objects.with_summary().order_by(Lower("name"), "identifier")
-        return Response(PluginSummarySerializer(plugins, many=True).data)
+        plugins = list(Plugin.objects.with_summary().order_by(Lower("name"), "identifier"))
+        context = {
+            "market_updates": market_updates_for(plugins),
+            "market_revocations": revocation_notices_for(plugins),
+            "market_listing_notices": bound_listing_notices_for(plugins),
+        }
+        return Response(PluginSummarySerializer(plugins, many=True, context=context).data)
 
 
 class PluginDetailView(APIView):

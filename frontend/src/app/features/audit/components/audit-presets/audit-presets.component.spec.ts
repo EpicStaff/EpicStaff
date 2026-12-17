@@ -5,7 +5,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { ConfigService } from '../../../../services/config';
 import { AUDIT_FIELD_CATALOG } from '../../models/audit-domain.models';
-import { EMPTY_AUDIT_FILTER } from '../../models/audit-filter.models';
+import { AuditFilterState, EMPTY_AUDIT_FILTER } from '../../models/audit-filter.models';
+import { SESSION_FIELD_CATALOG } from '../../models/audit-filter-options';
 import { AuditPreset } from '../../models/audit-preset.models';
 import { USER_ACTION_FIELD_CATALOG } from '../../models/audit-user-action-filter-options';
 import { AuditPresetsStorageService } from '../../services/audit-presets-storage.service';
@@ -202,5 +203,60 @@ describe('AuditPresetsComponent save errors', () => {
         fixture.detectChanges();
 
         expect(shownError()).toBe('Could not save the preset.');
+    });
+});
+
+describe('AuditPresetsComponent with a malformed shared preset', () => {
+    afterEach(() => {
+        TestBed.inject(HttpTestingController).verify();
+        vi.unstubAllGlobals();
+    });
+
+    // The server only checks that the panel state is an object, so an API call or an import can save any value.
+    // Each catalog reads the malformed field when it describes the preset on its card.
+    it.each([
+        ['sessions', SESSION_FIELD_CATALOG, { flow: null }],
+        ['user actions', USER_ACTION_FIELD_CATALOG, { selections: { action: {} } }],
+    ])('still lists every shared %s preset', (_domain, catalog, malformed) => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        TestBed.configureTestingModule({
+            imports: [AuditPresetsComponent],
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: AUDIT_FIELD_CATALOG, useValue: catalog },
+                AuditPresetsStorageService,
+            ],
+        });
+        const malformedState = malformed as unknown as AuditFilterState;
+        const shared = (id: number, name: string, state: AuditFilterState): AuditPreset => ({
+            ...preset(id, name),
+            filter_body: { ui_state: { version: 1, state } },
+            is_shared: true,
+        });
+        TestBed.inject(AuditPresetsStorageService).load();
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url === PRESETS_URL)
+            .flush({
+                count: 2,
+                next: null,
+                previous: null,
+                results: [
+                    shared(1, 'Failures', { ...EMPTY_AUDIT_FILTER, kinds: ['event'] }),
+                    shared(2, 'Imported', malformedState),
+                ],
+            });
+
+        const fixture = TestBed.createComponent(AuditPresetsComponent);
+        fixture.componentRef.setInput('scope', 'shared');
+        fixture.componentRef.setInput('currentFilter', EMPTY_AUDIT_FILTER);
+        fixture.detectChanges();
+
+        const names = Array.from(
+            (fixture.nativeElement as HTMLElement).querySelectorAll('.preset-card__name'),
+            (name) => name.textContent?.trim()
+        );
+        expect(names).toEqual(['Failures', 'Imported']);
     });
 });

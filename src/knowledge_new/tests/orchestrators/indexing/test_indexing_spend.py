@@ -17,6 +17,7 @@ from domain.models import Document, EmbeddingConfig, Rag
 from foundation.cryptographer import AbstractCryptographer
 from infrastructure.database.mappers.stored_failure import stored_error_message
 from infrastructure.naive.embedders.strategies import litellm_embedder
+from infrastructure.task_register import TaskRegister
 from litestar import Litestar
 from litestar.di import Provide
 from presentation.rest.controllers.rag import RagController
@@ -51,15 +52,17 @@ class _UnitOfWork(FakeUoW, AbstractUnitOfWork):
     async def rollback(self): ...
 
 
-class _CapturingTaskRegister(AbstractTaskRegister):
+class _CapturingTaskRegister(TaskRegister):
+    """The service's register, keeping the runs it starts so the test can await them."""
+
     def __init__(self):
+        super().__init__()
         self.tasks: list[asyncio.Task] = []
 
-    def register(self, key: str, task: asyncio.Task):
+    def start(self, key, work):
+        task = super().start(key, work)
         self.tasks.append(task)
-
-    def cancel(self, key: str) -> bool:
-        return False
+        return task
 
 
 async def test_indexing_stops_at_the_limit_and_fails_the_rag_with_the_spend_already_recorded():

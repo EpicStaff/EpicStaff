@@ -137,3 +137,8 @@ export function describeRetentionLowerings(lowerings: RetentionLowering[]): stri
         .join(' and ');
     return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)} will be removed in the next nightly cleanup. This cannot be undone.`;
 }
+
+/** The label of an organization's unset timezone; `timezone` is the instance's own zone, left out while unknown. */
+export function instanceDefaultTimezoneLabel(timezone: string | undefined): string {
+    return timezone ? `Instance default (${timezone})` : 'Instance default';
+}

@@ -20,7 +20,7 @@ from tables.models.graph_models import StorageFile
 from tables.models.python_models import PythonCode, PythonCodeTool
 from rbac.models import Organization
 from tables.services.converter_service import ConverterService
-from tables.services.realtime_surface_service import RealtimeSurfaceService
+from realtime.services.realtime_surface_service import RealtimeSurfaceService
 
 
 @pytest.fixture

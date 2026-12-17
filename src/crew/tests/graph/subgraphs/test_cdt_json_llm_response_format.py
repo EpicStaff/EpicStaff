@@ -195,7 +195,7 @@ async def test_connection_arguments_and_the_main_secret_are_sent_to_the_provider
     llm = LLMData(
         provider="bedrock",
         config=LLMConfigData(
-            model="anthropic.claude-v2",
+            model="amazon.nova-pro-v1:0",
             api_key=TEST_SECRETS_CRYPTOGRAPHER.encrypt("bedrock-key"),
             connection={
                 "aws_region_name": "eu-west-1",
@@ -210,7 +210,7 @@ async def test_connection_arguments_and_the_main_secret_are_sent_to_the_provider
     await run_prompt(llm, {})
 
     call_kwargs = mock_completion.call_args.kwargs
-    assert call_kwargs["model"] == "bedrock/anthropic.claude-v2"
+    assert call_kwargs["model"] == "bedrock/amazon.nova-pro-v1:0"
     connection_keys = ("aws_region_name", "api_base", "aws_secret_access_key", "api_key")
     assert {key: call_kwargs.get(key) for key in connection_keys} == {
         "aws_region_name": "eu-west-1",

@@ -53,8 +53,8 @@ map $plugin_deny $plugin_gateway_deny {
 # through the internal API listener (plugins-internal-api-true.snippet); EpicStaff's own server
 # and the plugin hosts refuse it before choosing a location, so no location's error page can
 # turn the refusal into anything else. Also used by plugins-main-true.snippet. Keyed on the address
-# the connection comes from, so an address in a trusted proxy's X-Forwarded-For
-# (NGINX_REAL_IP_ENABLED) never makes a caller one of this network.
+# the connection comes from, so an address in a trusted proxy's X-Forwarded-For (the real-IP
+# lines of default.conf.template) never makes a caller one of this network.
 geo $realip_remote_addr $plugin_network_caller {
     default                    0;
     ${PLUGINS_NETWORK_SUBNET}  1;

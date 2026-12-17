@@ -11,7 +11,7 @@ The order of the three answers is the contract pinned here:
 
 import pytest
 from rbac.models.enums import Permission, ResourceType
-from tables.models.webhook_models import RealtimeChannel, TwilioChannel
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import secret_service
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401

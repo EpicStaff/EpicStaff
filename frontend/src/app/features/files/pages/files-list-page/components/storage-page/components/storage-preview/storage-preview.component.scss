@@ -208,6 +208,10 @@
         height: 100%;
         color: var(--color-text-secondary);
 
+        app-svg-icon {
+            color: var(--color-error);
+        }
+
         p {
             margin: 0;
         }

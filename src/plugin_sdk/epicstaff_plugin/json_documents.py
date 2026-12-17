@@ -43,6 +43,17 @@ def load_json_object(raw: bytes, loc: str, file_name: str) -> dict[str, Any]:
         raise PackageProblemsError(
             [Problem(loc, f"{file_name} is not valid JSON: {error}")]
         ) from None
+    except ValueError:
+        # Not a JSONDecodeError: Python refuses to turn a number of more than 4300 digits
+        # (`sys.int_info.default_max_str_digits`) into an int, to bound the time it takes.
+        raise PackageProblemsError(
+            [Problem(loc, f"{file_name} has a number with more digits than a JSON reader accepts")]
+        ) from None
+    except RecursionError:
+        # The parser recurses once per level of nesting; no document of ours nests this deep.
+        raise PackageProblemsError(
+            [Problem(loc, f"{file_name} nests values deeper than a JSON reader follows")]
+        ) from None
     if not isinstance(document, dict):
         raise PackageProblemsError([Problem(loc, f"{file_name} must hold a JSON object")])
     return document

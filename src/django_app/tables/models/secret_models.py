@@ -36,7 +36,7 @@ class Secret(OrgScopedModel, LastEditTrackedModel, TimestampMixin, MetadataMixin
     Infrastructure code that needs them reads `all_objects`.
 
     Several models FK to `Secret` (LLM/embedding config API keys, MCP,
-    realtime agent config, webhook triggers, etc.). Forward FK access on a
+    voice configs, webhook triggers, etc.). Forward FK access on a
     single related object (e.g. `some_config.api_key_secret`) resolves by
     direct pk lookup and bypasses both `objects` and `all_objects` — no
     manager filtering applies there. So the `system=False` protection is

@@ -59,6 +59,7 @@ export interface DashboardFlowsQuery {
     runType: DashboardRunType;
     ordering: string;
     graphIds: number[];
+    source?: { kind: string; ref: string };
     limit: number;
     offset: number;
 }
@@ -74,6 +75,7 @@ export interface DashboardSourcesQuery {
     range: DashboardRange;
     ordering: string;
     sourceKinds: string[];
+    graphIds?: number[];
     limit: number;
     offset: number;
 }

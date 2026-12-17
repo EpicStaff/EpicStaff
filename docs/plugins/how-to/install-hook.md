@@ -1,6 +1,7 @@
 # Write an install hook
 
-An install hook sets your plugin up in an organization when a SuperAdmin grants it: it creates
+An install hook sets your plugin up in an organization when it is added there, by a SuperAdmin
+in the Grants table or by the organization's admins from the Store: it creates
 the flows, files and other EpicStaff resources the plugin needs there, before anyone in the
 organization opens it. The [Hook API](../reference/hook-api.md) is the contract; this page
 builds one with the Python SDK, the way the Weather sample does
@@ -131,7 +132,7 @@ EpicStaff repository) do all three against an in-memory fake of the API.
 
 ## 5. Watch it run
 
-After the SuperAdmin grants the plugin, the organization's row in the plugin's Grants table
+After the plugin is added to an organization, the organization's row in the plugin's Grants table
 shows "Waiting for the plugin to start" until your process claims the hook, "Installing…" while
 it runs, and then "Active", or the hook's error with a "Retry install" button. The plugin's
 Activity tab lists every write the hook made and the hook's outcome.

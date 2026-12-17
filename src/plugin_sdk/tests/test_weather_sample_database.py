@@ -25,7 +25,7 @@ import pytest
 from psycopg import sql
 
 from asgi_client import send_request
-from conftest import REPO_ROOT
+from plugin_fixtures import REPO_ROOT
 from epicstaff_plugin.database import (
     ConnectionInTransactionError,
     NestedOrgTransactionError,

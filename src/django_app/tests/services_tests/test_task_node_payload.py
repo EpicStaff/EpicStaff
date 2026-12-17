@@ -53,8 +53,10 @@ from storage_credentials.services.session_credential_service import session_cred
 from tables.models.session_models import Session
 from agents.services.node_surface_service import NodeSurfaceService
 from tables.services.converter_service import ConverterService
+from tables.services.rag_lookup_service import RagLookupService
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.task_node_payload_service import TaskNodePayloadService
+from tests.knowledge_index import index_graph_rag, index_naive_rag
 from src.shared.models import (
     GraphData,
     SessionData,
@@ -203,7 +205,6 @@ class TestDefaultAgentDefinitionConfigSeededDefaults:
         assert agent_data.max_iter == 15
         assert agent_data.max_rpm == 30
         assert agent_data.max_execution_time == 600
-        assert agent_data.prompt_caching_enabled is False
         assert agent_data.max_retry_limit == 3
         assert agent_data.schema_max_retries == 2
         assert agent_data.max_tool_calls == 15
@@ -217,7 +218,6 @@ class TestDefaultAgentDefinitionConfigSeededDefaults:
         agent.max_iter = 42
         agent.max_rpm = 42
         agent.max_execution_time = 120
-        agent.prompt_caching_enabled = True
         agent.max_retry_limit = 7
         agent.default_temperature = 0.2
         agent.schema_max_retries = 9
@@ -235,7 +235,6 @@ class TestDefaultAgentDefinitionConfigSeededDefaults:
         assert agent_data.max_iter == 42
         assert agent_data.max_rpm == 42
         assert agent_data.max_execution_time == 120
-        assert agent_data.prompt_caching_enabled is True
         assert agent_data.max_retry_limit == 7
         assert agent_data.default_temperature == 0.2
         assert agent_data.schema_max_retries == 9
@@ -591,6 +590,7 @@ class TestCollectionPool:
             embedder=embedding_config,
             rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
         )
+        index_naive_rag(naive_rag)
         knowledge = SurfaceKnowledge.objects.create(
             surface=surface_a, collection=collection
         )
@@ -630,6 +630,7 @@ class TestCollectionPool:
             embedder=embedding_config,
             rag_status=GraphRag.GraphRagStatus.COMPLETED,
         )
+        index_graph_rag(graph_rag)
         knowledge = SurfaceKnowledge.objects.create(
             surface=surface_a, collection=collection
         )
@@ -654,22 +655,18 @@ class TestCollectionPool:
         assert search_methods == {"basic", "local"}
 
     @pytest.mark.django_db
-    def test_naive_rag_without_embedder_skipped_no_crash(
+    def test_indexed_naive_rag_without_embedder_is_left_out_of_the_payload(
         self, graph, task_node, surface_a, org
     ):
+        # Indexed, so only the missing embedder keeps the run from searching it.
         collection = SourceCollection.objects.create(
             org=org, collection_name="task-node-payload-no-embedder-collection"
         )
-        base_rag_type = BaseRagType.objects.create(
-            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
+        naive_rag = _rag_with_index(
+            collection, "naive", NaiveRag.NaiveRagStatus.COMPLETED, "vector", embedder=None
         )
-        NaiveRag.objects.create(base_rag_type=base_rag_type, embedder=None)
-        knowledge = SurfaceKnowledge.objects.create(
-            surface=surface_a, collection=collection
-        )
-        SurfaceNaiveSearchConfig.objects.create(
-            surface_knowledge=knowledge, search_limit=3, similarity_threshold="0.20"
-        )
+        assert RagLookupService.searchable_rag(NaiveRag, collection.pk, "naive_rag_id") == naive_rag
+        _search_collection(surface_a, collection, "naive")
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
 
@@ -679,40 +676,126 @@ class TestCollectionPool:
         assert task_data.collections == []
 
     @pytest.mark.django_db
-    def test_completed_rag_preferred_over_newer_non_completed(
-        self, graph, task_node, surface_a, embedding_config, org
+    @pytest.mark.parametrize(
+        ("rag_type", "rag_status", "index", "is_searched"),
+        [
+            # Naive: a live embedding with a vector is the index, whatever the status.
+            ("naive", "completed", "vector", True),
+            ("naive", "failed", "vector", True),
+            ("naive", "outdated", "vector", True),
+            ("naive", "completed", None, False),
+            ("naive", "completed", "null-vector", False),
+            ("naive", "completed", "binned", False),
+            # Graph: `indexed_at`, unless it is new or being indexed.
+            ("graph", "completed", "indexed_at", True),
+            ("graph", "failed", "indexed_at", True),
+            ("graph", "completed", None, False),
+            ("graph", "processing", "indexed_at", False),
+            ("graph", "new", "indexed_at", False),
+        ],
+    )
+    def test_collection_is_searched_only_through_a_rag_with_a_usable_index(
+        self,
+        graph,
+        task_node,
+        surface_a,
+        embedding_config,
+        org,
+        rag_type,
+        rag_status,
+        index,
+        is_searched,
     ):
         collection = SourceCollection.objects.create(
-            org=org,
-            collection_name="task-node-payload-completed-preference-collection",
+            org=org, collection_name="task-node-payload-index-collection"
         )
-        base_rag_type = BaseRagType.objects.create(
-            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
-        )
-        completed_rag = NaiveRag.objects.create(
-            base_rag_type=base_rag_type,
-            embedder=embedding_config,
-            rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
-        )
-        NaiveRag.objects.create(
-            base_rag_type=base_rag_type,
-            embedder=embedding_config,
-            rag_status=NaiveRag.NaiveRagStatus.PROCESSING,
-        )
-        knowledge = SurfaceKnowledge.objects.create(
-            surface=surface_a, collection=collection
-        )
-        SurfaceNaiveSearchConfig.objects.create(
-            surface_knowledge=knowledge, search_limit=3, similarity_threshold="0.20"
-        )
+        rag = _rag_with_index(collection, rag_type, rag_status, index, embedder=embedding_config)
+        _search_collection(surface_a, collection, rag_type)
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
 
         graph_data = graph_data_for_run(graph)
 
-        task_data = graph_data.task_node_list[0]
-        entry = task_data.collections[0].search_configs[0]
-        assert entry.rag_id == completed_rag.naive_rag_id
+        searched_rag_ids = {
+            entry.rag_id
+            for collection_spec in graph_data.task_node_list[0].collections
+            for entry in collection_spec.search_configs
+        }
+        assert searched_rag_ids == ({rag.pk} if is_searched else set())
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        ("older", "newer", "searched"),
+        [
+            # Among RAGs with a usable index a completed one wins, then the newest.
+            (("completed", "vector"), ("processing", "vector"), "older"),
+            (("failed", "vector"), ("outdated", "vector"), "newer"),
+            # A usable index wins over a completed status.
+            (("failed", "vector"), ("completed", None), "older"),
+            (("completed", None), ("failed", "vector"), "newer"),
+            # No RAG with a usable index: the collection is not searched.
+            (("failed", None), ("processing", None), None),
+        ],
+    )
+    def test_collection_with_two_rags_is_searched_through_the_best_indexed_one(
+        self, graph, task_node, surface_a, embedding_config, org, older, newer, searched
+    ):
+        collection = SourceCollection.objects.create(
+            org=org, collection_name="task-node-payload-two-rags-collection"
+        )
+        rags = {
+            "older": _rag_with_index(collection, "naive", *older, embedder=embedding_config),
+            "newer": _rag_with_index(collection, "naive", *newer, embedder=embedding_config),
+        }
+        _search_collection(surface_a, collection, "naive")
+        task_node.surface_list.set([surface_a])
+        wire_entrypoint(graph, task_node)
+
+        graph_data = graph_data_for_run(graph)
+
+        searched_rag_ids = [
+            entry.rag_id
+            for collection_spec in graph_data.task_node_list[0].collections
+            for entry in collection_spec.search_configs
+        ]
+        assert searched_rag_ids == ([rags[searched].pk] if searched else [])
+
+
+def _rag_with_index(collection, rag_type: str, rag_status: str, index: str | None, *, embedder):
+    """A RAG of the collection with the given kind of stored index (None: no index)."""
+    if rag_type == "naive":
+        base_rag_type = BaseRagType.objects.create(
+            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
+        )
+        rag = NaiveRag.objects.create(
+            base_rag_type=base_rag_type, embedder=embedder, rag_status=rag_status
+        )
+        if index == "vector":
+            index_naive_rag(rag)
+        elif index == "null-vector":
+            index_naive_rag(rag, vector=None)
+        elif index == "binned":
+            index_naive_rag(rag, binned=True)
+        return rag
+    base_rag_type = BaseRagType.objects.create(
+        rag_type=BaseRagType.RagType.GRAPH, source_collection=collection
+    )
+    rag = GraphRag.objects.create(
+        base_rag_type=base_rag_type, embedder=embedder, rag_status=rag_status
+    )
+    if index == "indexed_at":
+        index_graph_rag(rag)
+    return rag
+
+
+def _search_collection(surface, collection, rag_type: str) -> None:
+    knowledge = SurfaceKnowledge.objects.create(surface=surface, collection=collection)
+    if rag_type == "naive":
+        SurfaceNaiveSearchConfig.objects.create(
+            surface_knowledge=knowledge, search_limit=3, similarity_threshold="0.20"
+        )
+    else:
+        SurfaceGraphBasicSearchConfig.objects.create(surface_knowledge=knowledge)
 
 
 class TestToolStorageNeedsASurfaceGrant:

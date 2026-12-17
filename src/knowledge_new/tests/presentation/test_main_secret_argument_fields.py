@@ -29,7 +29,7 @@ class _RecordingOrchestrator:
         self.commands = []
 
     def execute(self, command):
-        # Recorded on the call: index runs the coroutine in a background task nobody awaits.
+        # Recorded on the call: index hands the coroutine to the task register, a mock here.
         self.commands.append(command)
         return self._answer()
 

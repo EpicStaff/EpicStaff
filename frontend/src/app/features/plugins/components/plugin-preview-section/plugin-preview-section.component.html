@@ -4,7 +4,9 @@
 >
     <h3 class="section__heading text-body-bold">{{ heading() }}</h3>
 
-    @if (isEmpty()) {
+    @if (hiddenCount() > 0) {
+        <p class="section__hidden text-body">{{ hiddenCount() }} in all; {{ hiddenText() }}</p>
+    } @else if (isEmpty()) {
         @if (emptyText(); as text) {
             <p class="section__empty text-body">{{ text }}</p>
         }

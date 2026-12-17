@@ -5,9 +5,12 @@ import { Observable, of, Subject, throwError } from 'rxjs';
 
 import { PluginGrant } from '../../models/plugin-admin.model';
 import { PluginSuspendPreview } from '../../models/plugin-suspend-preview.model';
-import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { buildPluginGrant, buildSuspendPreview } from '../../testing/plugin-fixtures';
-import { PluginSuspendDialogComponent, PluginSuspendDialogData } from './plugin-suspend-dialog.component';
+import {
+    PluginSuspendDialogComponent,
+    PluginSuspendDialogData,
+    PluginSuspendDialogKind,
+} from './plugin-suspend-dialog.component';
 
 class ResizeObserverStub {
     observe(): void {}
@@ -25,18 +28,28 @@ const SUSPENDED: PluginGrant = {
 };
 
 describe('PluginSuspendDialogComponent', () => {
-    function render(preview: Observable<PluginSuspendPreview>, answer: Observable<PluginGrant>) {
+    function render(
+        preview: Observable<PluginSuspendPreview>,
+        answer: Observable<PluginGrant>,
+        kind: PluginSuspendDialogKind = 'suspend'
+    ) {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        // The requests the caller hands the dialog: the admin grants table's, or the Store panel's.
         const storage = {
             getSuspendPreview: vi.fn(() => preview),
             suspendGrant: vi.fn(() => answer),
         };
         const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
-        const data: PluginSuspendDialogData = { identifier: 'weather', pluginName: 'Weather', grant: GRANT };
+        const data: PluginSuspendDialogData<PluginGrant> = {
+            kind,
+            pluginName: 'Weather',
+            organizationName: 'Acme',
+            loadPreview: storage.getSuspendPreview,
+            suspend: storage.suspendGrant,
+        };
         TestBed.configureTestingModule({
             imports: [PluginSuspendDialogComponent],
             providers: [
-                { provide: PluginsAdminStorageService, useValue: storage },
                 { provide: DIALOG_DATA, useValue: data },
                 { provide: DialogRef, useValue: dialogRef },
             ],
@@ -44,11 +57,12 @@ describe('PluginSuspendDialogComponent', () => {
         const fixture = TestBed.createComponent(PluginSuspendDialogComponent);
         const element = fixture.nativeElement as HTMLElement;
         fixture.detectChanges();
-        const suspendButton = (): HTMLButtonElement =>
+        const button = (label: string): HTMLButtonElement =>
             Array.from(element.querySelectorAll<HTMLButtonElement>('button')).find(
-                (candidate) => candidate.textContent?.trim() === 'Suspend'
+                (candidate) => candidate.textContent?.trim() === label
             )!;
-        return { fixture, element, storage, dialogRef, suspendButton };
+        const suspendButton = (): HTMLButtonElement => button('Suspend');
+        return { fixture, element, storage, dialogRef, button, suspendButton };
     }
 
     afterEach(() => vi.unstubAllGlobals());
@@ -62,7 +76,6 @@ describe('PluginSuspendDialogComponent', () => {
         suspendButton().click();
 
         expect(storage.suspendGrant).toHaveBeenCalledTimes(1);
-        expect(storage.suspendGrant).toHaveBeenCalledWith('weather', GRANT.id);
         expect(dialogRef.close).not.toHaveBeenCalled();
 
         answer.next(SUSPENDED);
@@ -78,7 +91,7 @@ describe('PluginSuspendDialogComponent', () => {
 
         suspendButton().click();
 
-        expect(storage.suspendGrant).toHaveBeenCalledWith('weather', GRANT.id);
+        expect(storage.suspendGrant).toHaveBeenCalledTimes(1);
         expect(dialogRef.close).toHaveBeenCalledWith(SUSPENDED);
     });
 
@@ -103,5 +116,29 @@ describe('PluginSuspendDialogComponent', () => {
         expect(dialogRef.close).not.toHaveBeenCalled();
         expect(element.querySelector('.dialog__error')).not.toBeNull();
         expect(suspendButton().disabled).toBe(false);
+    });
+
+    it("counts the organization's flows the caller's role may not read, instead of saying none stops", () => {
+        const preview = buildSuspendPreview({
+            flows: { organization: { total: 3, items: [] }, plugin: { total: 0, items: [] } },
+        });
+        const { element } = render(of(preview), of(SUSPENDED));
+
+        const organizationFlows = Array.from(element.querySelectorAll('app-plugin-preview-section')).find((section) =>
+            section.querySelector('h3')?.textContent?.includes('Flows of this organization that will stop')
+        );
+        expect(organizationFlows?.querySelector('.section__hidden')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+            "3 in all; names hidden: your role can't read flows"
+        );
+        expect(organizationFlows?.querySelector('.section__empty')).toBeNull();
+    });
+
+    it('removes the plugin from the organization through the Store wording, and closes with what the removal answered', () => {
+        const { storage, dialogRef, button } = render(of(buildSuspendPreview()), of(SUSPENDED), 'remove');
+
+        button('Remove from organization').click();
+
+        expect(storage.suspendGrant).toHaveBeenCalledTimes(1);
+        expect(dialogRef.close).toHaveBeenCalledWith(SUSPENDED);
     });
 });

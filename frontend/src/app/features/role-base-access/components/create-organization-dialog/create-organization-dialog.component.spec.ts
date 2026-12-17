@@ -12,6 +12,8 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { SystemInfo } from '../../../about/models/system-info.model';
+import { SystemInfoService } from '../../../about/services/system-info.service';
 import { OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AdminUserService } from '../../services/admin/admin-user.service';
 import { RolesService } from '../../services/admin/roles.service';
@@ -57,6 +59,7 @@ const ORGANIZATION: GetOrganizationResponse = {
         sessions_effective_days: 90,
         conversations_effective_days: 90,
         audit_effective_days: 90,
+        retention_timezone: null,
     },
 };
 
@@ -69,6 +72,7 @@ const RETENTION: OrganizationRetention = {
     conversations_effective_days: 90,
     audit_days: null,
     audit_effective_days: 90,
+    timezone: null,
     updated_at: null,
     updated_by: null,
     retention_policy: {
@@ -100,6 +104,57 @@ const MEMBER: AdminCreateUserResponse = {
     updated_at: '2026-01-01T00:00:00Z',
 };
 
+function configureDialog(
+    dialogData: GetOrganizationResponse | null,
+    dialogRef: { close: Mock; keydownEvents: typeof EMPTY },
+    toast: { success: Mock; error: Mock },
+    confirmation: Subject<ConfirmationResult>
+): void {
+    TestBed.configureTestingModule({
+        imports: [CreateOrganizationDialogComponent],
+        providers: [
+            provideHttpClient(),
+            provideHttpClientTesting(),
+            { provide: ConfigService, useValue: { apiUrl: API_URL } },
+            { provide: DialogRef, useValue: dialogRef },
+            { provide: DIALOG_DATA, useValue: dialogData },
+            { provide: ToastService, useValue: toast },
+            { provide: ConfirmationDialogService, useValue: { confirm: () => confirmation } },
+            { provide: PermissionsService, useValue: { isSuperadmin: true, canInOrg: () => true } },
+            {
+                provide: ProfileService,
+                useValue: { currentUserSignal: signal({ id: SELF_ID }), getCurrentUser: () => of({}) },
+            },
+            {
+                provide: AdminUserService,
+                useValue: { getUsers: () => of({ count: 1, next: null, previous: null, results: [MEMBER] }) },
+            },
+            {
+                provide: RolesService,
+                useValue: {
+                    loadAssignableRoles: () =>
+                        of({ built_in_roles: [], results: [], count: 0, next: null, previous: null }),
+                },
+            },
+        ],
+    });
+}
+
+/** Loads the installation's system info, as the sidenav does, with the given timezone. */
+function loadSystemInfo(http: HttpTestingController, timezone: string): void {
+    TestBed.inject(SystemInfoService).load();
+    http.match((request) => !request.url.endsWith('system-info/')).forEach((request) => request.flush(null));
+    http.expectOne((request) => request.url.endsWith('system-info/')).flush({
+        version: null,
+        git_ref: null,
+        git_sha: null,
+        commit_date: null,
+        import_version: 6,
+        timezone,
+        features: { chats: true, plugins: false, session_audit: true, user_audit: false },
+    } satisfies SystemInfo);
+}
+
 describe('CreateOrganizationDialogComponent saving an organization', () => {
     let fixture: ComponentFixture<CreateOrganizationDialogComponent>;
     let element: HTMLElement;
@@ -114,34 +169,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         toast = { success: vi.fn(), error: vi.fn() };
         confirmation = new Subject<ConfirmationResult>();
 
-        TestBed.configureTestingModule({
-            imports: [CreateOrganizationDialogComponent],
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: API_URL } },
-                { provide: DialogRef, useValue: dialogRef },
-                { provide: DIALOG_DATA, useValue: ORGANIZATION },
-                { provide: ToastService, useValue: toast },
-                { provide: ConfirmationDialogService, useValue: { confirm: () => confirmation } },
-                { provide: PermissionsService, useValue: { isSuperadmin: true, canInOrg: () => true } },
-                {
-                    provide: ProfileService,
-                    useValue: { currentUserSignal: signal({ id: SELF_ID }), getCurrentUser: () => of({}) },
-                },
-                {
-                    provide: AdminUserService,
-                    useValue: { getUsers: () => of({ count: 1, next: null, previous: null, results: [MEMBER] }) },
-                },
-                {
-                    provide: RolesService,
-                    useValue: {
-                        loadAssignableRoles: () =>
-                            of({ built_in_roles: [], results: [], count: 0, next: null, previous: null }),
-                    },
-                },
-            ],
-        });
+        configureDialog(ORGANIZATION, dialogRef, toast, confirmation);
         http = TestBed.inject(HttpTestingController);
         fixture = TestBed.createComponent(CreateOrganizationDialogComponent);
         element = fixture.nativeElement as HTMLElement;
@@ -335,6 +363,95 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         http.verify();
         expect(dialogRef.close).toHaveBeenCalledWith(true);
     });
+    function timezoneSelector(): HTMLElement {
+        return element.querySelector<HTMLElement>('app-timezone-selector')!;
+    }
+
+    function chooseTimezone(optionText: string): void {
+        timezoneSelector().querySelector<HTMLButtonElement>('.tz-selector__btn')!.click();
+        settle();
+        const option = Array.from(document.querySelectorAll<HTMLElement>('.tz-selector__option')).find((candidate) =>
+            candidate.textContent?.includes(optionText)
+        )!;
+        option.click();
+        settle();
+    }
+
+    it('sends no timezone key when only the retention days change', () => {
+        chooseRetention('Sessions', '1 year');
+
+        clickSave();
+        flushOrganizationUpdate();
+        const retentionRequest = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
+        retentionRequest.flush({ ...RETENTION, sessions_days: 365, sessions_effective_days: 365 });
+        settle();
+
+        expect(retentionRequest.request.body).toEqual({ sessions_days: 365 });
+    });
+
+    it('names the installation timezone on the instance default option once system info is loaded', () => {
+        loadSystemInfo(http, 'Europe/Kyiv');
+        settle();
+
+        expect(timezoneSelector().querySelector('.tz-selector__text')!.textContent!.trim()).toBe(
+            'Instance default (Europe/Kyiv)'
+        );
+    });
+
+    it('sends only a changed timezone, without the lowering confirmation', () => {
+        chooseTimezone('Europe/Kyiv');
+
+        clickSave();
+        flushOrganizationUpdate();
+        const retentionRequest = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
+        retentionRequest.flush({ ...RETENTION, timezone: 'Europe/Kyiv' });
+        settle();
+
+        expect(retentionRequest.request.body).toEqual({ timezone: 'Europe/Kyiv' });
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('sends null when the stored zone is switched back to the instance default', () => {
+        http.verify();
+        TestBed.resetTestingModule();
+        configureDialog(ORGANIZATION, dialogRef, toast, confirmation);
+        http = TestBed.inject(HttpTestingController);
+        fixture = TestBed.createComponent(CreateOrganizationDialogComponent);
+        element = fixture.nativeElement as HTMLElement;
+        settle();
+        http.expectOne({ method: 'GET', url: RETENTION_URL }).flush({
+            ...RETENTION,
+            timezone: 'Europe/Kyiv',
+        });
+        settle();
+
+        chooseTimezone('Instance default');
+        clickSave();
+        flushOrganizationUpdate();
+        const retentionRequest = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
+        retentionRequest.flush(RETENTION);
+        settle();
+
+        expect(retentionRequest.request.body).toEqual({ timezone: null });
+    });
+
+    it('shows a rejected timezone inline and keeps the dialog open', () => {
+        chooseTimezone('Europe/Kyiv');
+
+        clickSave();
+        flushOrganizationUpdate();
+        http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
+            {
+                type: 'validation_error',
+                errors: [{ code: 'invalid', detail: 'Server rejected this zone', attr: 'timezone', context: null }],
+            },
+            { status: 400, statusText: 'Bad Request' }
+        );
+        settle();
+
+        expect(element.textContent).toContain('Server rejected this zone');
+        expect(dialogRef.close).not.toHaveBeenCalled();
+    });
 
     it('saves a pressed custom-models switch after the retention and before the members', () => {
         chooseRetention('Sessions', '1 year');
@@ -415,7 +532,49 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         expect(dialogRef.close).toHaveBeenCalledWith(true);
     });
 
-    it('shows a dashboard schedule error inline, without a toast', () => {
+    it('sends days, timezone and dashboard schedule changed together in one retention request', () => {
+        chooseRetention('Sessions', '1 year');
+        chooseTimezone('Europe/Kyiv');
+        chooseScheduleMode('Every N minutes');
+
+        clickSave();
+        flushOrganizationUpdate();
+        const request = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
+        request.flush({ ...RETENTION, sessions_days: 365, timezone: 'Europe/Kyiv', dashboard_refresh_minutes: 60 });
+        settle();
+
+        expect(request.request.body).toEqual({
+            sessions_days: 365,
+            timezone: 'Europe/Kyiv',
+            dashboard_refresh_minutes: 60,
+            dashboard_refresh_daily_at: null,
+        });
+        http.verify();
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('asks to confirm a lowering once and then sends the timezone in the same single request', () => {
+        chooseRetention('Sessions', '30 days');
+        chooseTimezone('Europe/Kyiv');
+
+        clickSave();
+        http.verify();
+
+        confirmation.next(true);
+        confirmation.complete();
+        settle();
+        flushOrganizationUpdate();
+        const request = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
+        request.flush({ ...RETENTION, sessions_days: 30, timezone: 'Europe/Kyiv' });
+        settle();
+
+        expect(request.request.body).toEqual({ sessions_days: 30, timezone: 'Europe/Kyiv' });
+        http.verify();
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('shows each rejected field inline under its own field, without a toast, and keeps the dialog open', () => {
+        chooseTimezone('Europe/Kyiv');
         chooseScheduleMode('Every N minutes');
 
         clickSave();
@@ -424,6 +583,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
             {
                 type: 'validation_error',
                 errors: [
+                    { code: 'invalid', detail: 'Zone rejected by server', attr: 'timezone', context: null },
                     {
                         code: 'invalid',
                         detail: 'Must be a whole number from 15 to 1440, or null for the default.',
@@ -436,8 +596,138 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         );
         settle();
 
-        expect(element.textContent).toContain('Must be a whole number from 15 to 1440');
+        const timezoneField = element.querySelector('.data-retention__timezone')!;
+        expect(timezoneField.textContent).toContain('Zone rejected by server');
+        expect(timezoneField.textContent).not.toContain('Must be a whole number');
+        const schedule = element.querySelector('.dashboard-schedule__mode')!.closest('.control')!;
+        expect(schedule.textContent).toContain('Must be a whole number from 15 to 1440');
+        expect(schedule.textContent).not.toContain('Zone rejected by server');
         expect(toast.error).not.toHaveBeenCalled();
         expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+
+    it('shows an error toast when a 400 also carries an error that belongs to no field', () => {
+        chooseTimezone('Europe/Kyiv');
+
+        clickSave();
+        flushOrganizationUpdate();
+        http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
+            {
+                type: 'validation_error',
+                errors: [
+                    { code: 'invalid', detail: 'Zone rejected by server', attr: 'timezone', context: null },
+                    { code: 'invalid', detail: 'Whole request rejected', attr: null, context: null },
+                ],
+            },
+            { status: 400, statusText: 'Bad Request' }
+        );
+        settle();
+
+        expect(toast.error).toHaveBeenCalledTimes(1);
+        expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+});
+
+describe('CreateOrganizationDialogComponent creating an organization', () => {
+    const CREATED: GetOrganizationResponse = { ...ORGANIZATION, id: 21, name: 'Fresh Org' };
+    const CREATE_URL = `${API_URL}admin/organizations/`;
+    const CREATED_RETENTION_URL = `${CREATE_URL}${CREATED.id}/retention/`;
+
+    let fixture: ComponentFixture<CreateOrganizationDialogComponent>;
+    let element: HTMLElement;
+    let http: HttpTestingController;
+    let dialogRef: { close: Mock; keydownEvents: typeof EMPTY };
+    let toast: { success: Mock; error: Mock };
+
+    beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        dialogRef = { close: vi.fn(), keydownEvents: EMPTY };
+        toast = { success: vi.fn(), error: vi.fn() };
+        configureDialog(null, dialogRef, toast, new Subject<ConfirmationResult>());
+        http = TestBed.inject(HttpTestingController);
+        fixture = TestBed.createComponent(CreateOrganizationDialogComponent);
+        element = fixture.nativeElement as HTMLElement;
+        settle();
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        document.querySelectorAll('.cdk-overlay-container').forEach((overlay) => overlay.remove());
+    });
+
+    function settle(): void {
+        fixture.detectChanges();
+        TestBed.tick();
+        fixture.detectChanges();
+    }
+
+    function nameInput(): HTMLInputElement {
+        return element.querySelector<HTMLInputElement>('[data-test="organization-dialog-name-input"] input')!;
+    }
+
+    function createOrganization(): void {
+        nameInput().value = CREATED.name;
+        nameInput().dispatchEvent(new Event('input'));
+        settle();
+        element.querySelector<HTMLButtonElement>('.header app-button[type="primary"] button')!.click();
+        settle();
+        http.expectOne({ method: 'POST', url: CREATE_URL }).flush(CREATED);
+        settle();
+    }
+
+    function chooseTimezone(optionText: string): void {
+        element.querySelector<HTMLButtonElement>('app-timezone-selector .tz-selector__btn')!.click();
+        settle();
+        const option = Array.from(document.querySelectorAll<HTMLElement>('.tz-selector__option')).find((candidate) =>
+            candidate.textContent?.includes(optionText)
+        )!;
+        option.click();
+        settle();
+    }
+
+    it('offers the plain instance default and sends no retention request when no zone is picked', () => {
+        expect(element.querySelector('app-timezone-selector .tz-selector__text')!.textContent!.trim()).toBe(
+            'Instance default'
+        );
+
+        createOrganization();
+
+        http.expectNone((request) => request.url.endsWith('/retention/'));
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('names the installation timezone on the instance default option once system info is loaded', () => {
+        loadSystemInfo(http, 'Europe/Kyiv');
+        settle();
+
+        expect(element.querySelector('app-timezone-selector .tz-selector__text')!.textContent!.trim()).toBe(
+            'Instance default (Europe/Kyiv)'
+        );
+    });
+
+    it('saves a picked zone for the new organization after it is created', () => {
+        chooseTimezone('Europe/Kyiv');
+
+        createOrganization();
+        const retentionRequest = http.expectOne({ method: 'PATCH', url: CREATED_RETENTION_URL });
+        retentionRequest.flush({ ...RETENTION, org_id: CREATED.id, timezone: 'Europe/Kyiv' });
+        settle();
+
+        expect(retentionRequest.request.body).toEqual({ timezone: 'Europe/Kyiv' });
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('closes with an error toast when the zone cannot be saved after the organization was created', () => {
+        chooseTimezone('Europe/Kyiv');
+
+        createOrganization();
+        http.expectOne({ method: 'PATCH', url: CREATED_RETENTION_URL }).flush(
+            { type: 'server_error', errors: [{ code: 'unknown', detail: 'Server error', attr: null, context: null }] },
+            { status: 500, statusText: 'Internal Server Error' }
+        );
+        settle();
+
+        expect(dialogRef.close).toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalledTimes(1);
     });
 });

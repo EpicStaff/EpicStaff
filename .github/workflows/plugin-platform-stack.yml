@@ -16,6 +16,7 @@ on:
       - "src/django_app/rbac/**"
       - "src/django_app/django_app/settings/plugins.py"
       - "src/plugin_sdk/**"
+      - "src/store_cli/**"
       - "src/es_plugins/**"
       - "src/plugins_db/**"
       - "src/plugins_egress/**"

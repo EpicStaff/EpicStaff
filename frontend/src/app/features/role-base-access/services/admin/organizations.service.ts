@@ -13,12 +13,9 @@ import {
 import { EMPTY, expand, map, Observable, reduce } from 'rxjs';
 
 import { withCrossOrgPermission } from '../../../../core/http/permission-context';
-import { ApiGetRequest } from '../../../../core/models/api-request.model';
+import { ApiGetRequest, LIST_ALL_PAGE_SIZE } from '../../../../core/models/api-request.model';
 import { ConfigService } from '../../../../services/config';
 import { ModelPolicyKind, ModelPolicyProvider, OrganizationModelPolicy } from '../../models/model-policy.model';
-
-/** The backend's `max_page_size` for admin lists: the fewest requests for the whole list. */
-const LIST_ALL_PAGE_SIZE = 200;
 
 export interface ListOrganizationsParams {
     is_active?: boolean[];

@@ -1,4 +1,3 @@
-import math
 import uuid
 from dataclasses import asdict
 
@@ -31,7 +30,6 @@ from rbac.access.gates import (
     DenyPluginCredential,
     HasOrgPermission,
     IsPerson,
-    IsSystemApiKeyAuthenticated,
 )
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import (
@@ -43,9 +41,7 @@ from rbac.authorship import (
     resolve_author,
 )
 from rbac.models.enums import Permission, ResourceType
-from rbac.scoping.fields import resolve_active_org_id
 from rbac.scoping.mixins import (
-    BuiltInWriteProtectedMixin,
     OrgScopedChildViewSetMixin,
     OrgScopedHybridViewSetMixin,
     OrgScopedViewSetMixin,
@@ -54,7 +50,6 @@ from rest_framework import (
     filters as drf_filters,
 )
 from rest_framework import (
-    generics,
     mixins,
     serializers,
     status,
@@ -67,12 +62,10 @@ from rest_framework.exceptions import (
 from rest_framework.exceptions import (
     ValidationError as DRFValidationError,
 )
-from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 from src.shared.models import UserAction
-from storage_credentials.services.session_credential_service import session_credential_service
 from tables.constants.decision_table_constants import (
     CONDITION_GROUP_INPUT_FIELDS,
     CONDITION_INPUT_FIELDS,
@@ -119,7 +112,6 @@ from tables.models import (
     PythonCodeResult,
     PythonCodeTool,
     PythonNode,
-    RealtimeModel,
     Secret,
     Session,
     StartNode,
@@ -149,27 +141,11 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.label_models import Label
-from tables.models.llm_models import (
-    RealtimeConfig,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-    SystemOneConfig,
-)
+from tables.models.llm_models import SystemOneConfig
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCodeToolConfig, linked_secrets_prefetch
-from tables.models.realtime_models import (
-    ConversationRecording,
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
-    OpenAIRealtimeConfig,
-    RealtimeAgentChat,
-    RealtimeAgentDefinition,
-    RealtimeSessionItem,
-)
 from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tables.models.webhook_models import (
-    RealtimeChannel,
-    TwilioChannel,
     WebhookTrigger,
 )
 from tables.serializers.base_serializers import WebhookTriggerNestedSerializer
@@ -188,14 +164,11 @@ from tables.serializers.model_serializers import (
     AuditFilterPresetImportFileSerializer,
     AuditFilterPresetSerializer,
     ClassificationDecisionTableNodeSerializer,
-    ConversationRecordingSerializer,
     DecisionTableNodeSerializer,
     EdgeSerializer,
-    ElevenLabsRealtimeConfigSerializer,
     EndNodeSerializer,
     FileExtractorNodeSerializer,
     FlowFilterPresetSerializer,
-    GeminiRealtimeConfigSerializer,
     GraphLightSerializer,
     GraphNoteSerializer,
     GraphOrganizationSerializer,
@@ -206,20 +179,10 @@ from tables.serializers.model_serializers import (
     KnowledgeNodeWriteSerializer,
     LabelSerializer,
     McpToolSerializer,
-    OpenAIRealtimeConfigSerializer,
     PythonCodeResultSerializer,
     PythonCodeToolConfigSerializer,
     PythonCodeToolSerializer,
     PythonNodeSerializer,
-    RealtimeAgentChatSerializer,
-    RealtimeAgentDefinitionSerializer,
-    RealtimeChannelInternalSerializer,
-    RealtimeChannelSerializer,
-    RealtimeConfigSerializer,
-    RealtimeModelSerializer,
-    RealtimeSessionItemSerializer,
-    RealtimeTranscriptionConfigSerializer,
-    RealtimeTranscriptionModelSerializer,
     ScheduleTriggerNodeSerializer,
     SecretSerializer,
     SecretValueSerializer,
@@ -230,7 +193,6 @@ from tables.serializers.model_serializers import (
     TelegramTriggerNodeSerializer,
     TelegramWebhookInfoSerializer,
     ToolFilterPresetSerializer,
-    TwilioChannelSerializer,
     WebhookTriggerFlowsSerializer,
     WebhookTriggerNodeReadSerializer,
     WebhookTriggerNodeSerializer,
@@ -242,9 +204,6 @@ from tables.serializers.model_serializers.key_value_serializers import (
     KeyValueTableSerializer,
 )
 from tables.serializers.model_serializers.llm_serializers import SystemOneConfigSerializer
-from tables.serializers.model_serializers.realtime_serializers import (
-    TwilioAuthTokenSecretSerializer,
-)
 from tables.serializers.serializers import (
     BulkIdsSerializer,
     GraphNodesPartialExportSerializer,
@@ -268,11 +227,8 @@ from tables.services.copy_services import (
     PythonCodeToolCopyService,
 )
 from tables.services.delete_services import (
-    ElevenLabsRealtimeConfigDeleteService,
-    GeminiRealtimeConfigDeleteService,
     GraphDeleteService,
     GraphVersionDeleteService,
-    OpenAIRealtimeConfigDeleteService,
     SystemOneConfigDeleteService,
 )
 from tables.services.graph_bulk_save_service import GraphBulkSaveService
@@ -285,8 +241,7 @@ from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
-from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
-from tables.services.secrets import secret_resolver, secret_service, secret_usage_service
+from tables.services.secrets import secret_service, secret_usage_service
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_code_inspector import (
     SecretCodeInspector,
@@ -294,19 +249,13 @@ from tables.services.secrets.secret_code_inspector import (
 )
 from tables.services.secrets.secret_use_checks import (
     check_agent_node_write,
-    check_elevenlabs_realtime_config_write,
-    check_gemini_realtime_config_write,
     check_mcp_tool_write,
-    check_openai_realtime_config_write,
     check_python_code_tool_config_write,
     check_python_code_tool_write,
     check_python_node_write,
-    check_realtime_config_write,
-    check_realtime_transcription_config_write,
     check_system_one_config_write,
     check_task_node_write,
     check_telegram_trigger_node_write,
-    check_twilio_channel_write,
     check_webhook_trigger_node_write,
     check_webhook_trigger_write,
 )
@@ -317,7 +266,6 @@ from tables.services.tools_usage_service import (
 )
 from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
-from tables.services.twilio_service import TwilioService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tables.swagger_schemas.audit_filter_preset_schemas import (
     AUDIT_FILTER_PRESET_COPY,
@@ -326,11 +274,8 @@ from tables.swagger_schemas.audit_filter_preset_schemas import (
     AUDIT_FILTER_PRESET_IMPORT,
 )
 from tables.swagger_schemas.bulk_delete_schemas import (
-    ELEVENLABS_REALTIME_CONFIG_BULK_DELETE_POST,
-    GEMINI_REALTIME_CONFIG_BULK_DELETE_POST,
     GRAPH_BULK_DELETE_POST,
     GRAPH_VERSION_BULK_DELETE_POST,
-    OPENAI_REALTIME_CONFIG_BULK_DELETE_POST,
     SYSTEM_ONE_CONFIG_BULK_DELETE_POST,
 )
 from tables.swagger_schemas.common_schemas import (
@@ -365,11 +310,6 @@ from tables.swagger_schemas.tools_usage_schemas import (
     MCP_TOOL_USAGE_POST,
     PYTHON_CODE_TOOL_USAGE_DETAIL_GET,
     PYTHON_CODE_TOOL_USAGE_POST,
-)
-from tables.swagger_schemas.twilio_schemas import (
-    REALTIME_CHANNEL_LOOKUP_BY_TOKEN_GET,
-    TWILIO_CHANNEL_PHONE_NUMBERS_GET,
-    TWILIO_CONFIGURE_WEBHOOK_POST,
 )
 from tables.swagger_schemas.webhook_schemas import (
     SCHEDULE_TRIGGER_NODE_WRITE,
@@ -406,10 +346,9 @@ from tables.views.secret_use import (
 )
 from tables.views.storage_grants import StorageGrantCheckedViewSetMixin
 from user_audit.context import mark_request_handled
-from user_audit.read_only import not_a_user_change, reads_only
+from user_audit.read_only import reads_only
 from user_audit.recorder import record_copy, record_user_action
 from user_audit.targets import fields_to_describe
-from utils.logger import logger
 from utils.pagination import DefaultLimitOffsetPagination
 
 redis_service = RedisService()
@@ -1537,448 +1476,6 @@ class GraphSessionMessageReadOnlyViewSet(OrgScopedChildViewSetMixin, ReadOnlyMod
         return qs
 
 
-class RealtimeModelViewSet(
-    OrgScopedHybridViewSetMixin, BuiltInWriteProtectedMixin, viewsets.ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
-    global_visibility_q = Q(is_custom=False)
-    custom_create_values = {"is_custom": True}
-    queryset = RealtimeModel.objects.prefetch_related(*authorship_prefetches(last_edit=False))
-    serializer_class = RealtimeModelSerializer
-
-
-class RealtimeConfigModelViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, viewsets.ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
-    secret_use_check = check_realtime_config_write
-
-    class RealtimeConfigFilter(filters.FilterSet):
-        model_provider_id = filters.CharFilter(
-            field_name="realtime_model__provider__id", lookup_expr="icontains"
-        )
-
-        class Meta:
-            model = RealtimeConfig
-            fields = [
-                "custom_name",
-                "realtime_model",
-            ]
-
-    queryset = RealtimeConfig.objects.select_related("api_key_secret").prefetch_related(
-        *authorship_prefetches(last_edit=False)
-    )
-    serializer_class = RealtimeConfigSerializer
-
-    filter_backends = [DjangoFilterBackend]
-    filterset_class = RealtimeConfigFilter
-
-
-class RealtimeTranscriptionModelViewSet(
-    OrgScopedHybridViewSetMixin, BuiltInWriteProtectedMixin, viewsets.ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
-    global_visibility_q = Q(is_custom=False)
-    custom_create_values = {"is_custom": True}
-    queryset = RealtimeTranscriptionModel.objects.prefetch_related(
-        *authorship_prefetches(last_edit=False)
-    )
-    serializer_class = RealtimeTranscriptionModelSerializer
-
-
-class RealtimeTranscriptionConfigModelViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, viewsets.ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
-    secret_use_check = check_realtime_transcription_config_write
-
-    class RealtimeTranscriptionConfigFilter(filters.FilterSet):
-        model_provider_id = filters.CharFilter(
-            field_name="realtime_transcription_model__provider__id",
-            lookup_expr="icontains",
-        )
-
-        class Meta:
-            model = RealtimeTranscriptionConfig
-            fields = [
-                "custom_name",
-                "realtime_transcription_model",
-            ]
-
-    queryset = RealtimeTranscriptionConfig.objects.select_related(
-        "api_key_secret"
-    ).prefetch_related(*authorship_prefetches(last_edit=False))
-    serializer_class = RealtimeTranscriptionConfigSerializer
-    filter_backends = [DjangoFilterBackend]
-    filterset_class = RealtimeTranscriptionConfigFilter
-
-
-class RealtimeSessionItemViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
-    # Realtime session items hold conversation payloads (incl. base64 audio).
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.VOICE
-    queryset = RealtimeSessionItem.objects.prefetch_related(*authorship_prefetches(last_edit=False))
-    serializer_class = RealtimeSessionItemSerializer
-
-
-class RealtimeAgentDefinitionViewSet(OrgScopedChildViewSetMixin, viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.AGENTS
-    org_filter_path = "agent_definition__org_id"
-    queryset = RealtimeAgentDefinition.objects.all()
-    serializer_class = RealtimeAgentDefinitionSerializer
-
-
-class RealtimeAgentChatViewSet(OrgScopedChildViewSetMixin, ReadOnlyModelViewSet):
-    """
-    ViewSet for reading and deleting RealtimeAgentChat instances.
-
-    Scoped through the chat's realtime agent definition to its agent
-    definition's org. Chats whose rt_agent_definition is NULL (orphaned) are
-    not visible — acceptable for chat history.
-    """
-
-    rbac_resource_type = ResourceType.VOICE
-    org_filter_path = "rt_agent_definition__agent_definition__org_id"
-    queryset = RealtimeAgentChat.objects.all()
-    serializer_class = RealtimeAgentChatSerializer
-    filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["rt_agent_definition"]
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        instance.delete()
-        return Response({"detail": "Deleted successfully"}, status=status.HTTP_204_NO_CONTENT)
-
-    @action(
-        detail=False,
-        methods=["post"],
-        url_path="end",
-        permission_classes=[IsSystemApiKeyAuthenticated],
-        uses_organization_context=False,
-    )
-    @not_a_user_change
-    def end(self, request):
-        """Mark a RealtimeAgentChat as ended.
-
-        Called server-to-server by the `realtime` service
-        (`AgentChatEndClient.end_chat`) once a call or browser chat ends. That caller
-        has no logged-in user/org context and identifies the target chat by
-        its opaque `connection_key` alone, so this action cannot be scoped
-        through `self.get_queryset()` (which requires an active org via
-        `OrgContextService`/`X-Organization-Id`) the way `destroy`/`retrieve`
-        are.
-        """
-        from django.utils import timezone
-
-        connection_key = request.data.get("connection_key")
-        if not connection_key:
-            raise DRFValidationError(
-                {"connection_key": ["This field is required."]}, code="required"
-            )
-
-        try:
-            chat = RealtimeAgentChat.objects.get(connection_key=connection_key)
-        except RealtimeAgentChat.DoesNotExist as error:
-            raise NotFound() from error
-
-        # The first end wins: a repeated call must not overwrite the earlier, more
-        # accurate duration and reason. Revoking again stays harmless and retries an
-        # account whose first revocation failed.
-        # The conditional UPDATE makes the check atomic across concurrent calls.
-        end_reason = request.data.get("end_reason", RealtimeAgentChat.EndReason.COMPLETED)
-        if end_reason not in RealtimeAgentChat.EndReason.values:
-            logger.warning(
-                "Unknown end_reason {!r} for realtime chat {}; storing 'error'",
-                end_reason,
-                chat.id,
-            )
-            end_reason = RealtimeAgentChat.EndReason.ERROR
-
-        try:
-            duration_seconds = float(request.data.get("duration_seconds"))
-            if not math.isfinite(duration_seconds):
-                duration_seconds = None
-        except (TypeError, ValueError):
-            duration_seconds = None
-
-        try:
-            RealtimeAgentChat.objects.filter(pk=chat.pk, ended_at__isnull=True).update(
-                ended_at=timezone.now(),
-                duration_seconds=duration_seconds,
-                end_reason=end_reason,
-            )
-        except Exception:
-            # Revoking the storage account matters more than the metadata.
-            logger.exception("Failed to record the end of realtime chat {}", chat.id)
-        finally:
-            session_credential_service.revoke_for_realtime_chat(chat.id)
-
-        return Response({"detail": "Updated"})
-
-
-@extend_schema_view(bulk_delete=extend_schema(**OPENAI_REALTIME_CONFIG_BULK_DELETE_POST))
-class OpenAIRealtimeConfigViewSet(
-    SecretUseCheckedViewSetMixin,
-    OrgScopedViewSetMixin,
-    BulkDeleteActionMixin,
-    viewsets.ModelViewSet,
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
-    delete_service_class = OpenAIRealtimeConfigDeleteService
-    secret_use_check = check_openai_realtime_config_write
-    queryset = OpenAIRealtimeConfig.objects.prefetch_related(*authorship_prefetches())
-    serializer_class = OpenAIRealtimeConfigSerializer
-
-
-@extend_schema_view(bulk_delete=extend_schema(**ELEVENLABS_REALTIME_CONFIG_BULK_DELETE_POST))
-class ElevenLabsRealtimeConfigViewSet(
-    SecretUseCheckedViewSetMixin,
-    OrgScopedViewSetMixin,
-    BulkDeleteActionMixin,
-    viewsets.ModelViewSet,
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
-    delete_service_class = ElevenLabsRealtimeConfigDeleteService
-    secret_use_check = check_elevenlabs_realtime_config_write
-    queryset = ElevenLabsRealtimeConfig.objects.prefetch_related(*authorship_prefetches())
-    serializer_class = ElevenLabsRealtimeConfigSerializer
-
-
-@extend_schema_view(bulk_delete=extend_schema(**GEMINI_REALTIME_CONFIG_BULK_DELETE_POST))
-class GeminiRealtimeConfigViewSet(
-    SecretUseCheckedViewSetMixin,
-    OrgScopedViewSetMixin,
-    BulkDeleteActionMixin,
-    viewsets.ModelViewSet,
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
-    delete_service_class = GeminiRealtimeConfigDeleteService
-    secret_use_check = check_gemini_realtime_config_write
-    queryset = GeminiRealtimeConfig.objects.prefetch_related(*authorship_prefetches())
-    serializer_class = GeminiRealtimeConfigSerializer
-
-
-class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-
-    rbac_resource_type = ResourceType.VOICE
-    rbac_action_map = {**DEFAULT_ACTION_MAP, **RECYCLE_BIN_ACTION_MAP}
-    recycle_bin_resource_key = RecycleBinSource.REALTIME_CHANNEL
-
-    queryset = RealtimeChannel.objects.select_related("twilio").prefetch_related(
-        *authorship_prefetches()
-    )
-    serializer_class = RealtimeChannelSerializer
-    filter_backends = [DjangoFilterBackend]
-    filterset_fields = [
-        # realtime_agent is read-only for writes (serializer), but stays
-        # filterable so a stranded legacy row can still be located, and so an
-        # existing `?realtime_agent=` caller keeps getting a filtered result
-        # instead of the whole org's channels.
-        "realtime_agent",
-        "realtime_agent_definition",
-        "channel_type",
-        "is_enabled",
-        "token",
-    ]
-
-    @extend_schema(**REALTIME_CHANNEL_LOOKUP_BY_TOKEN_GET)
-    @action(
-        detail=False,
-        methods=["get"],
-        url_path="lookup-by-token",
-        permission_classes=[IsSystemApiKeyAuthenticated],
-        uses_organization_context=False,
-    )
-    def lookup_by_token(self, request):
-        """Resolve a channel by its unique `token`, unscoped by org.
-
-        Used only by the `realtime` service to route an inbound
-        Twilio call (POST /voice/{token}) to the right agent — that caller has
-        no logged-in user and cannot supply `X-Organization-Id`. The token
-        itself (an unguessable UUID) is the lookup/authorization key, so the
-        normal `HasOrgPermission` + `OrgScopedViewSetMixin.get_queryset` org
-        filter is deliberately bypassed here.
-
-        A found channel still passes run admission in its own organization: a
-        refused call answers 409, which the realtime service treats as no
-        channel and drops.
-        """
-        raw_token = request.query_params.get("token")
-        if not raw_token:
-            raise DRFValidationError({"token": ["This field is required."]}, code="required")
-        try:
-            token = uuid.UUID(str(raw_token))
-        except (ValueError, AttributeError, TypeError) as error:
-            raise NotFound() from error
-
-        channel = (
-            RealtimeChannel.enabled_objects.select_related("twilio").filter(token=token).first()
-        )
-        if channel is None:
-            raise NotFound()
-        assert_run_admitted(RunSubject(RunKind.VOICE_CHANNEL, channel.pk, channel.org_id))
-        return Response(RealtimeChannelInternalSerializer(channel).data)
-
-
-class TwilioChannelViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedChildViewSetMixin, viewsets.ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    org_filter_path = "channel__org_id"
-    secret_use_check = check_twilio_channel_write
-    queryset = TwilioChannel.objects.select_related("channel")
-    rbac_resource_type = ResourceType.VOICE
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "phone_numbers": Permission.READ}
-    serializer_class = TwilioChannelSerializer
-
-    def create(self, request, *args, **kwargs):
-        channel_id = request.data.get("channel")
-        instance = TwilioChannel.objects.filter(channel_id=channel_id).first()
-        if instance:
-            serializer = self.get_serializer(instance, data=request.data)
-            serializer.is_valid(raise_exception=True)
-            # The row was found without org scoping: another org's channel must be a
-            # 404 before the secret check can answer with anything else.
-            self._assert_parent_in_active_org(serializer)
-            # Overwriting an existing channel on POST is an update in disguise; the
-            # action map only gates CREATE for this view's "create" action.
-            assert_org_permission(
-                request.user,
-                self.get_active_org_id(),
-                self.rbac_resource_type,
-                Permission.UPDATE,
-            )
-            self.run_secret_use_check(instance, serializer.validated_data)
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_200_OK)
-        return super().create(request, *args, **kwargs)
-
-    @extend_schema(**TWILIO_CHANNEL_PHONE_NUMBERS_GET)
-    @action(detail=False, methods=["get"], url_path="phone-numbers")
-    def phone_numbers(self, request, pk=None):
-        """Return the incoming phone numbers of the Twilio account named by `sid`."""
-
-        sid = request.query_params.get("sid")
-        auth_token_secret_id = request.query_params.get("auth_token_secret_id")
-
-        missing = [
-            name
-            for name, value in (("sid", sid), ("auth_token_secret_id", auth_token_secret_id))
-            if not value
-        ]
-        if missing:
-            raise DRFValidationError(
-                {name: ["This query parameter is required."] for name in missing}, code="required"
-            )
-
-        TwilioService().validate_account_sid(sid)
-
-        # The id is client input: validate it against the active org first, so a
-        # foreign or unknown id is a 400 rather than a failed stored-reference
-        # resolution (500).
-        secret_input = TwilioAuthTokenSecretSerializer(
-            data={"auth_token_secret_id": auth_token_secret_id},
-            context={"request": request},
-        )
-        secret_input.is_valid(raise_exception=True)
-
-        auth_token = secret_resolver.resolve(
-            secret_id=secret_input.validated_data["auth_token_secret_id"].pk,
-            org_id=resolve_active_org_id(request),
-            context="TwilioChannel.auth_token",
-        )
-        numbers = TwilioService().get_phone_numbers(sid, auth_token)
-
-        return Response({"results": numbers})
-
-
-class ConversationRecordingViewSet(
-    OrgScopedChildViewSetMixin,
-    mixins.CreateModelMixin,
-    mixins.ListModelMixin,
-    mixins.RetrieveModelMixin,
-    mixins.DestroyModelMixin,
-    viewsets.GenericViewSet,
-):
-    """
-    Scoped through the recording's chat -> realtime agent to its agent's org
-    (mirrors RealtimeAgentChatViewSet's scoping). Recordings whose chat has no
-    rt_agent (orphaned) are not visible — same accepted trade-off as chat history.
-
-    `create` is reserved for the `realtime` service
-    (`voice_call_service._post_recording`), authenticated with a `key_type=SYSTEM`
-    API key, once a call ends; any other caller gets 403. That caller has no
-    `X-Organization-Id` and identifies its target purely by the opaque
-    `connection_key`, so the SYSTEM key itself is the authorization check — same
-    trust model as `RealtimeAgentChatViewSet.end`. The serializer resolves the
-    chat and checks the file.
-    """
-
-    queryset = ConversationRecording.objects.all()
-    serializer_class = ConversationRecordingSerializer
-    parser_classes = [MultiPartParser, FormParser]
-    filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["rt_agent_chat", "recording_type"]
-    rbac_resource_type = ResourceType.VOICE
-    org_filter_path = "rt_agent_chat__rt_agent_definition__agent_definition__org_id"
-
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-
-    def get_permissions(self):
-        # Alone, as IsSystemApiKeyAuthenticated requires: HasOrgPermission needs an
-        # active org the realtime service never sends.
-        if self.action == "create":
-            return [IsSystemApiKeyAuthenticated()]
-        return super().get_permissions()
-
-    def perform_create(self, serializer):
-        # Skips the mixin's parent-org check: the SYSTEM key has no active org.
-        file = serializer.validated_data["file"]
-        serializer.save(file_size=file.size, audio_format="wav")
-
-
-def _load_realtime_voices() -> dict:
-    import json
-    from pathlib import Path
-
-    path = Path(__file__).parent.parent / "static" / "realtime_voices.json"
-    with path.open(encoding="utf-8") as f:
-        return json.load(f)
-
-
-_REALTIME_VOICES = _load_realtime_voices()
-
-
-class RealtimeVoicesView(generics.GenericAPIView):
-    """Return static list of available voices per realtime provider."""
-
-    # Response body is a static constant (loaded from realtime_voices.json
-    # at import time) — no DB access, no queryset to scope.
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.VOICE
-    action = "retrieve"
-
-    def get(self, request, *args, **kwargs):
-        return Response(_REALTIME_VOICES)
-
-
 class StartNodeModelViewSet(
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -2907,7 +2404,8 @@ class ToolFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
     """Saved tool-list filter presets, private to the author.
 
     Gated on TOOLS:read — presets are a convenience over tool browsing,
-    so every action maps to READ.
+    so every action maps to READ. A person's own: refused to a plugin's service
+    account, which is not a user and so can author none.
     """
 
     # Presets belong to a person: a plugin service account or the system key never reaches them.
@@ -2932,7 +2430,8 @@ class FlowFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
     """Saved flow-list filter presets, private to the author.
 
     Gated on FLOWS:read — presets are a convenience over flow browsing,
-    so every action maps to READ.
+    so every action maps to READ. A person's own: refused to a plugin's service
+    account, which is not a user and so can author none.
     """
 
     # Presets belong to a person: a plugin service account or the system key never reaches them.
@@ -3055,42 +2554,3 @@ class KeyValueTableEntryViewSet(
         # queryset's annotations from before the save, so clear them for the response.
         entry = serializer.save(updated_by_session=None)
         entry.updated_by_graph_id = entry.updated_by_graph_name = None
-
-
-class TwilioConfigureWebhookView(generics.GenericAPIView):
-    """Set the VoiceUrl on a Twilio phone number to the configured voice stream URL.
-
-    Credentials and the target channel are org-owned (RealtimeChannel is an
-    OrgScopedModel) — org isolation is enforced in two
-    layers here: `HasOrgPermission` checks that the caller's role has
-    VOICE:UPDATE permission in their active org (a generic role-bit check,
-    with no knowledge of this specific channel), and the manual
-    `channel.org_id != active_org_id` check below verifies that the
-    *specific* channel resolved by `channel_token` actually belongs to the
-    caller's active org. The manual check is not a superadmin gate and must
-    stay: a channel belonging to another org (or no channel at all) is
-    rejected exactly like a missing token, via the same 404 "Channel not
-    found" response, so existence never leaks.
-    """
-
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.VOICE
-    # Plain GenericAPIView (not router-registered), so DRF never populates
-    # view.action — HasOrgPermission needs it declared explicitly. This is a
-    # POST-only endpoint that mutates the Twilio webhook config of an
-    # existing channel, so it maps to "update" (Permission.UPDATE) in
-    # DEFAULT_ACTION_MAP, not "create" (no new resource is created).
-    action = "update"
-
-    @extend_schema(**TWILIO_CONFIGURE_WEBHOOK_POST)
-    def post(self, request):
-        phone_sid = request.data.get("phone_sid")
-        channel_token = request.data.get("channel_token")
-
-        webhook_url = TwilioService().configure_webhook(
-            phone_sid=phone_sid,
-            channel_token=channel_token,
-            org_id=resolve_active_org_id(request),
-        )
-
-        return Response({"webhook_url": webhook_url})

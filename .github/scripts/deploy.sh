@@ -64,9 +64,9 @@ else
   echo ">> Skipping .env regeneration."
 fi
 
-# deploy.env stays last so the server's overrides win. envtool.py --dev turns the chat service
-# and the audit trail on (COMPOSE_PROFILES=dev,chat,auditor, CHAT_ENABLED=true,
-# SESSION_AUDIT_TRAIL_ENABLED=true, USER_AUDIT_TRAIL_ENABLED=true); override the profile and its flag in deploy.env to turn one off.
+# deploy.env stays last so the server's overrides win. envtool.py --dev turns the chat service,
+# the audit trail and voice on (COMPOSE_PROFILES=dev,chat,auditor,realtime, CHAT_ENABLED=true,
+# SESSION_AUDIT_TRAIL_ENABLED=true, USER_AUDIT_TRAIL_ENABLED=true, REALTIME_ENABLED=true); override the profile and its flag in deploy.env to turn one off.
 # With chat on, set CHAT_PUBLIC_BASE_URL in deploy.env too: its dev default is http://localhost.
 DC="docker compose --env-file .env --env-file deploy.env -f $COMPOSE_FILE"
 

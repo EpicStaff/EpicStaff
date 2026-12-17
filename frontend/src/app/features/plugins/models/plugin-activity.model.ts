@@ -48,8 +48,11 @@ export type PluginActivityAction =
 /** Why a deletion began (`detail.reason` of `grant_purge_started` and `plugin_purge_started`). */
 export type PluginPurgeReason = 'requested' | 'grace_period_over' | 'plugin_deleted';
 
-/** `plugin`: its service account; `superadmin`: a SuperAdmin on the admin pages; `platform`: EpicStaff itself. */
-export type PluginActivityActorKind = 'plugin' | 'superadmin' | 'platform';
+/**
+ * `plugin`: its service account; `superadmin`: a SuperAdmin; `member`: a person acting in their organization (adding
+ * or removing the plugin from the Store); `platform`: EpicStaff itself.
+ */
+export type PluginActivityActorKind = 'plugin' | 'superadmin' | 'member' | 'platform';
 
 export type PluginActivityDetailValue = string | number | boolean | null | string[];
 
@@ -60,7 +63,7 @@ export interface PluginActivityEvent {
     plugin: { identifier: string; name: string | null };
     /** `null` for an event of the whole deployment; `name` is `null` once the organization is gone. */
     organization: { id: number; name: string | null } | null;
-    /** `label`: the plugin's "<name> (plugin)", or the SuperAdmin's email when the event happened. */
+    /** `label`: the plugin's "<name> (plugin)", or the person's email when the event happened. */
     actor: { kind: PluginActivityActorKind; label: string };
     /** The person a plugin acted for; `label` is their email when the event happened. */
     on_behalf_of: { user_id: number | null; label: string } | null;
@@ -75,7 +78,8 @@ export interface PluginActivityEvent {
      * `grant_purge_started` and `plugin_purge_started`: `reason`; the upgrade events: `from_version`, `to_version`
      * and the like; `development_target_set`: `backend_port` and `spa_port`; `development_target_cleared`:
      * `revoked_keys`; `development_runtime_file_issued`: `organizations` (a count); an `api_request` made with a
-     * development key: `development: true`.
+     * development key: `development: true`; what an automatic update from the market source did (by the platform):
+     * `automatic: true`.
      */
     detail: Record<string, PluginActivityDetailValue>;
 }

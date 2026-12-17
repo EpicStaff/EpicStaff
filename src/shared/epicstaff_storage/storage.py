@@ -8,7 +8,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from .blocked_extensions import BLOCKED_EXTENSIONS
-from .path_safety import sanitize_storage_path
+from .path_safety import effective_extension, sanitize_storage_path
 
 
 class StoragePermissionError(PermissionError):
@@ -207,7 +207,7 @@ def check_storage_permission(operation: str, path: str) -> None:
         )
     __check_allowed_actions(operation, path, normalized)
     if operation in _WRITE_TARGET_OPERATIONS:
-        extension = os.path.splitext(normalized)[1].lower()
+        extension = effective_extension(normalized)
         if extension in BLOCKED_EXTENSIONS:
             raise StoragePermissionError(
                 f"Access denied: {operation} on '{path}' is refused: files with the "

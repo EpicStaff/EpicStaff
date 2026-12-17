@@ -1,7 +1,7 @@
 """Default models of an organization: `GET` / `PUT /api/default-models/`.
 
 Each organization has one row of default model configs (agent LLM, Flow Assistant LLM,
-Classification Decision Table LLM, embedding, voice and transcription). Any member reads it;
+Classification Decision Table LLM and embedding). Any member reads it;
 writing needs `llm_configs:update`. A config of another organization cannot be set (400
 `does_not_exist`, like a missing id),
 and deleting a config that is a default clears that default (the foreign key is SET_NULL).
@@ -24,8 +24,6 @@ CONFIG_FIELDS = (
     "flow_assistant_llm_config",
     "cdt_llm_config",
     "embedding_config",
-    "voice_llm_config",
-    "transcription_llm_config",
 )
 
 

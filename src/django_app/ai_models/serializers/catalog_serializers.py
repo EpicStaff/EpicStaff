@@ -4,7 +4,10 @@ from ai_models.domain.specs import ModelKind
 
 
 class CatalogKindQuerySerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=[kind.value for kind in ModelKind])
+    # No config can use a decision model from the catalog yet, so the pickers do not offer them.
+    kind = serializers.ChoiceField(
+        choices=[kind.value for kind in ModelKind if kind is not ModelKind.DECISION]
+    )
 
 
 class CatalogModelsQuerySerializer(CatalogKindQuerySerializer):

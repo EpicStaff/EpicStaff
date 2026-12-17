@@ -66,14 +66,19 @@ def _blocked_or_done(other: Side) -> bool:
     return waiting > 0 or not other.is_alive()
 
 
+def wait_until_blocked_or_done(other: Side, timeout: float = 10) -> None:
+    """Wait until `other` waits on a lock or has finished, at most `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while not _blocked_or_done(other) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
 def run_pair(first: Side, second: Side, paused: Paused) -> None:
     """Run `first` until it reaches `paused`, then `second`; both must finish without an error."""
     first.start()
     assert paused.reached.wait(15), "the first side never reached its pause"
     second.start()
-    deadline = time.monotonic() + 10
-    while not _blocked_or_done(second) and time.monotonic() < deadline:
-        time.sleep(0.05)
+    wait_until_blocked_or_done(second)
     paused.release()
     first.join(40)
     second.join(40)

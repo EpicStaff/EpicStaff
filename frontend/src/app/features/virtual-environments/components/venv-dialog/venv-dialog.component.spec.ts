@@ -142,10 +142,14 @@ describe('VenvDialogComponent library rows', () => {
 
     it('sends a stored specifier set back unchanged when nothing in the row was edited', () => {
         const specification = '!=1.2,>=1.0,<=1.8';
+        // Failed, so the unchanged libraries are still sent: saving is how its build is tried again.
         open({
-            venv: storedVenv([
-                { name: 'requests', version: '1.5', specification, description: null, is_custom: false },
-            ]),
+            venv: {
+                ...storedVenv([
+                    { name: 'requests', version: '1.5', specification, description: null, is_custom: false },
+                ]),
+                status: 'failed',
+            },
         });
 
         save();
@@ -268,5 +272,98 @@ describe('VenvDialogComponent library rows', () => {
         expect(cell(0, 'Version').disabled).toBe(false);
         expect(host.querySelector<HTMLInputElement>('input[aria-label="Custom library"]')?.disabled).toBe(false);
         expect(host.querySelector<HTMLButtonElement>('.venv-dialog__add-lib')?.hidden).toBe(false);
+    });
+
+    function updatableLibs(): VenvLib[] {
+        return [
+            {
+                name: 'pandas',
+                version: '2.1.0',
+                specification: '>=2.0',
+                available_version: '2.2.0',
+                description: null,
+                is_custom: false,
+            },
+            {
+                name: 'requests',
+                version: '2.31.0',
+                specification: '>=2.0',
+                available_version: '2.33.0',
+                description: null,
+                is_custom: false,
+            },
+            { name: 'numpy', version: '2.0.0', specification: '>=1.0', description: null, is_custom: false },
+        ];
+    }
+
+    function updateButtons(): HTMLButtonElement[] {
+        return Array.from(
+            (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>(
+                '[data-test="venv-dialog-update-button"]'
+            )
+        );
+    }
+
+    it('sets one library to its available version, and sends it with the save', () => {
+        open({ venv: storedVenv(updatableLibs()) });
+        expect(updateButtons()).toHaveLength(2);
+
+        updateButtons()[0].click();
+        fixture.detectChanges();
+        save();
+
+        const request = httpMock.expectOne(`${VENVS_URL}7/`);
+        expect((request.request.body as CreateVenvRequest).libs.map((lib) => lib.version)).toEqual([
+            '2.2.0',
+            '2.31.0',
+            '2.0.0',
+        ]);
+        request.flush(storedVenv(updatableLibs()));
+    });
+
+    it('sets every library with an update to its available version at once', () => {
+        open({ venv: storedVenv(updatableLibs()) });
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('[data-test="venv-dialog-update-all-button"] button')!
+            .click();
+        fixture.detectChanges();
+
+        expect(updateButtons()).toEqual([]);
+        expect(cell(0, 'Version').value).toBe('2.2.0');
+        expect(cell(1, 'Version').value).toBe('2.33.0');
+        expect(cell(2, 'Version').value).toBe('2.0.0');
+    });
+
+    it('offers no update while the libraries are locked', () => {
+        open({ venv: { ...storedVenv(updatableLibs()), libs_lock: 'Locked by a grant.' } });
+
+        expect(updateButtons()).toEqual([]);
+    });
+
+    it('sends no libraries when a built venv is saved without changing them, so it is not rebuilt', () => {
+        open({ venv: storedVenv(updatableLibs()) });
+        nameVenv('ml renamed');
+
+        save();
+
+        const request = httpMock.expectOne(`${VENVS_URL}7/`);
+        expect(request.request.body).toEqual({ name: 'ml renamed' });
+        request.flush({ ...storedVenv(updatableLibs()), name: 'ml renamed' });
+    });
+
+    it('sends the libraries once a row was changed', () => {
+        open({ venv: storedVenv(updatableLibs()) });
+        type(2, 'Specification', '>=1.0,<3');
+
+        save();
+
+        const request = httpMock.expectOne(`${VENVS_URL}7/`);
+        expect((request.request.body as CreateVenvRequest).libs?.map((lib) => lib.specification)).toEqual([
+            '>=2.0',
+            '>=2.0',
+            '>=1.0,<3',
+        ]);
+        request.flush(storedVenv(updatableLibs()));
     });
 });

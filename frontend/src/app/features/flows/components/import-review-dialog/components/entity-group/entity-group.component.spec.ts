@@ -38,7 +38,10 @@ describe('EntityGroupComponent', () => {
         store.init(reviewItems, flowNodes);
         fixture = TestBed.createComponent(EntityGroupComponent);
         fixture.componentRef.setInput('entityType', entityType);
-        fixture.componentRef.setInput('result', buildPreviewImportResult(fileData)[entityType]);
+        fixture.componentRef.setInput(
+            'result',
+            buildPreviewImportResult(fileData, { isRealtimeEnabled: true })[entityType]
+        );
         fixture.componentRef.setInput('nodeTypeLabels', {});
         fixture.detectChanges();
     }

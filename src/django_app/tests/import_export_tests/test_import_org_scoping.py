@@ -9,7 +9,7 @@ from ai_models.models import LLMConfig
 from agents.models import AgentDefinition
 from tables.models.label_models import Label
 from rbac.models import Organization
-from tables.models.realtime_models import OpenAIRealtimeConfig
+from realtime.models import OpenAIRealtimeConfig
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.import_service import ImportService
@@ -203,11 +203,9 @@ class TestHybridCrossOrg:
 
 
 @pytest.mark.django_db
-@pytest.mark.usefixtures("openai_realtime_builtin_model")
 class TestProviderRealtimeConfigCrossOrg:
     """Provider realtime configs are created in the importing org, never reused
-    across orgs. `openai_realtime_builtin_model` seeds the model registry the
-    strategy validates model_name against."""
+    across orgs."""
 
     def test_created_in_active_org_not_reused_cross_org(self, default_org, org_b):
         OpenAIRealtimeConfig.objects.create(

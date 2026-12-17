@@ -125,11 +125,6 @@ class GetUpdatesSerializer(serializers.Serializer):
     session_id = serializers.IntegerField(required=True)
 
 
-class InitRealtimeSerializer(serializers.Serializer):
-    agent_definition_id = serializers.IntegerField(required=True)
-    config = serializers.DictField(required=False, default=dict)
-
-
 class BaseToolSerializer(serializers.Serializer):
     unique_name = serializers.CharField(required=True)  # type + id
     data = serializers.DictField(required=True)

@@ -1,7 +1,7 @@
-import { GetDefaultModelsResponse, ModelTypes } from '@shared/models';
+import { GetDefaultModelsResponse, ProviderModelType } from '@shared/models';
 
 /** The config kinds a default-model card picks from: the ones the shared model selector and config dialog handle. */
-export type DefaultLlmsCardConfigType = ModelTypes.LLM | ModelTypes.EMBEDDING;
+export type DefaultLlmsCardConfigType = ProviderModelType;
 
 export interface DefaultLlmsCard {
     id: string;

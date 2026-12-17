@@ -8,6 +8,7 @@ import websockets
 from application.tool_manager_service import ToolManagerService
 from domain.models.realtime_tool import RealtimeTool
 from loguru import logger
+from src.shared.realtime_voices import voice_ids
 from src.shared.untrusted_content import wrap_untrusted_tool_result
 from utils.openai_endpoints import derive_realtime_ws_url
 
@@ -23,6 +24,10 @@ from infrastructure.providers.openai.event_handlers.agent_server_event_handler i
     HIDDEN_ITEM_ID_SUFFIX_LENGTH,
     ServerEventHandler,
 )
+from infrastructure.transcription.transcription_model import DEFAULT_TRANSCRIPTION_MODEL
+
+# Read at import, so an image missing the catalog fails at start, not on the first call.
+_OPENAI_VOICE_IDS = voice_ids("openai")
 
 
 class TurnDetectionMode(Enum):
@@ -43,7 +48,7 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
         tool_manager_service: ToolManagerService = None,
         rt_tools: list[RealtimeTool] | None = None,
         model: str = "gpt-realtime-1.5",
-        voice: str = "alloy",
+        voice: str = "",
         instructions: str = "You are a helpful assistant",
         turn_detection_mode: TurnDetectionMode = TurnDetectionMode.SERVER_VAD,
         input_audio_format: str = "pcm16",
@@ -51,6 +56,7 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
         org_id: int | None = None,
         user_id: int | None = None,
         base_url: str | None = None,
+        transcription_model: str = DEFAULT_TRANSCRIPTION_MODEL,
     ):
         super().__init__(
             api_key=api_key,
@@ -62,12 +68,20 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
 
         self.tool_manager_service = tool_manager_service
         self.model = model
-        self.voice = voice or "alloy"
+        # Empty means OpenAI's default voice: the session config then has no voice.
+        # Definitions saved before the voice was checked may hold a voice OpenAI would
+        # refuse (a Gemini voice, or one OpenAI retired); those get the default too.
+        self.voice = voice if voice in _OPENAI_VOICE_IDS else ""
+        if voice and not self.voice:
+            logger.warning(
+                "OpenAI: voice {!r} is not in the catalog, using the default voice", voice
+            )
         self.instructions = instructions
         self.base_url = derive_realtime_ws_url(base_url)
         self.turn_detection_mode = turn_detection_mode
         self.input_audio_format = input_audio_format
         self.output_audio_format = output_audio_format
+        self.transcription_model = transcription_model
 
         self.server_event_handler = ServerEventHandler(self)
         self.client_event_handler = ClientEventHandler(self)
@@ -125,15 +139,14 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
         return {"type": "audio/pcm", "rate": 24000}
 
     async def update_session(self, config: dict[str, Any]) -> None:
-        """
-        Update session configuration using the GA `session` object shape.
+        """Update session configuration using the GA `session` object shape.
+
+        The input transcription model is always the configured one: a `config` cannot
+        replace it, so a browser `session.update` never overrides the voice configuration.
         """
         voice = config.get("voice") or self.voice
         turn_detection = config.get("turn_detection")
         tool_choice = config.get("tool_choice", "auto")
-        input_audio_transcription = config.get(
-            "input_audio_transcription", {"model": "gpt-4o-mini-transcribe"}
-        )
         raw_modalities = config.get("output_modalities", config.get("modalities", ["audio"]))
         # GA only supports ['text'] or ['audio'], not both combined
         output_modalities = ["audio"] if "audio" in raw_modalities else raw_modalities
@@ -149,7 +162,7 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
                 "input": {
                     "format": self._ga_audio_format(input_audio_format),
                     "turn_detection": turn_detection,
-                    "transcription": input_audio_transcription,
+                    "transcription": {"model": self.transcription_model},
                     **(
                         {}
                         if input_audio_format in ("g711_ulaw", "g711_alaw")
@@ -158,7 +171,7 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
                 },
                 "output": {
                     "format": self._ga_audio_format(output_audio_format),
-                    "voice": voice,
+                    **({"voice": voice} if voice else {}),
                 },
             },
             "include": ["item.input_audio_transcription.logprobs"],

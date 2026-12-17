@@ -13,7 +13,7 @@ import pytest
 from agents.models import AgentDefinition
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,

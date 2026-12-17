@@ -9,6 +9,7 @@ from dashboard.serializers import (
     DashboardSourcesQuerySerializer,
     DashboardStatsQuerySerializer,
 )
+from dashboard.services.stats import MAX_PERIODS
 
 DASHBOARD_REPORT_GET = {
     "summary": "Get the dashboard summary",
@@ -59,7 +60,8 @@ FLOW_EXAMPLE = {
 DASHBOARD_STATS_GET = {
     "summary": "Get dashboard statistics for a period",
     "description": (
-        "Finished sessions of the active organization from 'from' to 'to' (UTC). "
+        "Finished sessions of the active organization from 'from' to 'to' (UTC). The range "
+        f"may have at most {MAX_PERIODS} periods of the chosen 'group'. "
         "'run_type' keeps all sessions, only live ones, or only test runs started from a "
         "trigger node. 'periods': sessions by status and tokens for each day, month or year; "
         "periods without sessions have zeros. 'flows': the 8 flows with the most runs, with "
@@ -103,7 +105,10 @@ DASHBOARD_STATS_GET = {
         ),
         400: OpenApiResponse(
             response=OpenApiTypes.OBJECT,
-            description="'from', 'to', 'group' or 'run_type' is invalid.",
+            description=(
+                "'from', 'to', 'group' or 'run_type' is invalid, or the range has more than "
+                f"{MAX_PERIODS} periods of the chosen group."
+            ),
         ),
         401: UNAUTHORIZED_401_RESPONSE,
         403: DASHBOARD_REPORT_GET["responses"][403],
@@ -160,7 +165,9 @@ DASHBOARD_FLOWS_GET = {
         "Runs, success rate, average and p95 duration, and tokens of each flow with finished "
         "sessions from 'from' to 'to' (UTC). 'ordering' sorts by runs, success_rate, "
         "avg_seconds, total or cost_usd; a leading '-' sorts from high to low. Repeat 'graph_id' to show several "
-        "flows. 'flows' lists every flow of the period for a flow filter, and "
+        "flows. 'source_kind' with 'source_ref' counts only sessions of one starter, as /dashboard/sources/ "
+        "returns it (for a trigger, 'source_ref' is the trigger type). 'flows' lists every flow of the period "
+        "for a flow filter, and "
         "'max_avg_seconds' is the longest average duration among them."
     ),
     "parameters": [DashboardFlowsQuerySerializer],
@@ -196,7 +203,8 @@ DASHBOARD_SOURCES_GET = {
         "Sessions and tokens of each starter (user, API key, plugin, or trigger type) from "
         "'from' to 'to' (UTC). Sessions started by a trigger are grouped by trigger type. "
         "'ordering' sorts by sessions, total or cost_usd; a leading '-' sorts from high to "
-        "low. Repeat 'source_kind' to show several kinds."
+        "low. Repeat 'source_kind' to show several kinds. Repeat 'graph_id' to count only "
+        "sessions of these flows."
     ),
     "parameters": [DashboardSourcesQuerySerializer],
     "responses": {
