@@ -622,6 +622,14 @@ class BaseGraphEntity(TimestampMixin, MetadataMixin, ContentHashMixin):
     class Meta:
         abstract = True
 
+    @classmethod
+    def last_edit_state_prefetch(cls) -> list[str]:
+        """The relations a render of a row reads, which `LastEditTracker.finish` prefetches for all its rows at once.
+
+        The picks of Flow files: the pick fields and the content hash both read them.
+        """
+        return _flow_file_pick_fields(cls)
+
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
         self._touch_graph_updated_at(getattr(self, "graph_id", None))

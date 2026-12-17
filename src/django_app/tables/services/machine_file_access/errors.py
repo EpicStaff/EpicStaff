@@ -13,10 +13,10 @@ from tables.services.machine_file_access.compiler import _FOLDER, _entry_path
 
 
 class MachineFileAccessTooLargeError(TemporaryPolicyTooLargeError):
-    """A file access list, or the credential combining several, is over the storage backend's size limit.
+    """A set of file access rows, or the credential combining several, is over the storage backend's size limit.
 
-    Raised when a list is saved, and when a run starts whose credential combines lists
-    that each fit.
+    Raised when the rows are saved (a surface's storage items, a node's picks), and when a
+    run starts whose credential combines sets that each fit.
     """
 
     default_detail = "Too many single files — grant their folder instead"

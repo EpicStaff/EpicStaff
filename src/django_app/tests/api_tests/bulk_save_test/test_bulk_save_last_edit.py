@@ -10,7 +10,10 @@ from rest_framework import status
 
 from rbac.authorship import record_last_edits
 from rbac.models import ResourceLastEdit
+from rbac.models.enums import Permission
+from tables.models import GraphStorageFilePermission
 from tables.models.graph_models import DecisionTableNode, Edge, GraphNote, PythonNode
+from tests.entity_permission_fixtures import store
 from tests.fixtures import *  # noqa: F401,F403
 from tests.user_summary_helpers import expected_user_summary
 from utils import exception_handler
@@ -374,6 +377,26 @@ def test_edge_waypoints_change_records_nothing(auth_client, saved_flow, previous
     _assert_previous_edit(saved_flow.graph, previous_editor)
     _assert_previous_edit(saved_flow.python_node, previous_editor)
     _assert_previous_edit(saved_flow.decision_table, previous_editor)
+
+
+@pytest.mark.django_db
+def test_removing_a_flow_files_row_edits_graph_but_not_the_node_that_picked_it(
+    auth_client, saved_flow, previous_editor, regular_user
+):
+    # The removal drops the node's pick with the row; the node itself is sent unchanged.
+    (reports,) = store(saved_flow.graph.org, "reports/")
+    row = GraphStorageFilePermission.objects.create(
+        graph=saved_flow.graph, storage_file=reports, permissions=int(Permission.READ)
+    )
+    saved_flow.python_node.graph_storage_file_permissions.add(row)
+    payload = saved_flow.unchanged_payload()
+    payload["python_node_list"][0]["graph_storage_file_permissions"] = []
+
+    _post_save(auth_client, saved_flow.graph, storage_file_permissions=[], **payload)
+
+    assert not GraphStorageFilePermission.objects.filter(graph=saved_flow.graph).exists()
+    _assert_edited_now_by(saved_flow.graph, regular_user)
+    _assert_previous_edit(saved_flow.python_node, previous_editor)
 
 
 @pytest.mark.django_db

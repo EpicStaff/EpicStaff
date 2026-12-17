@@ -142,8 +142,9 @@ class LastEditTracker:
     A write that nests child rows outside `serializer.update()` passes one tracker in the
     serializer context under `LAST_EDIT_TRACKER_CONTEXT_KEY` and calls `finish()` after
     its last write. Models declare `last_edit_owner_field` (the FK to the resource their
-    edits also edit) and `last_edit_canvas_fields` (canvas field -> keys that edit the
-    owner; never an edit of the row itself).
+    edits also edit), `last_edit_canvas_fields` (canvas field -> keys that edit the
+    owner; never an edit of the row itself) and, optionally, `last_edit_state_prefetch()`
+    (the relations a render of a row reads, prefetched once for all rows in `finish()`).
 
     `finish()` also records a user action per named row (see `TARGET_NAME_FIELDS`) that
     really changed: `created`, `updated`, `renamed` when its name changed, or `deleted`. An
@@ -210,13 +211,19 @@ class LastEditTracker:
         actions = []
         # Owners edited by an update of one of their rows, a candidate owner record.
         owners_edited_by_updates: set[OwnerReference] = set()
+        _reload_persisted_states(
+            [
+                watched.instance
+                for watched in self._watched.values()
+                if watched.state_serializer is not None
+            ]
+        )
         for watched in self._watched.values():
             if watched.state_serializer is None:
                 edited.append(watched.instance)
                 self._add_owner_reference(_owner_reference(watched.instance))
                 actions.append(_EditAction(UserAction.CREATED, watched.instance))
                 continue
-            reload_persisted_state(watched.instance)
             state_after = comparable_state(watched.state_serializer, watched.instance)
             canvas_fields = getattr(watched.instance, "last_edit_canvas_fields", {})
             if _owner_view(state_after, canvas_fields) != _owner_view(
@@ -362,6 +369,23 @@ def reload_persisted_state(instance: models.Model) -> None:
     if hasattr(instance, "_prefetched_objects_cache"):
         instance._prefetched_objects_cache = {}
     instance._state.fields_cache = {}
+
+
+def _reload_persisted_states(instances: list[models.Model]) -> None:
+    """`reload_persisted_state` of each row, then the relations its render reads, once for all rows of a model.
+
+    A model names those relations with a `last_edit_state_prefetch()` class method; each
+    costs one query for every row of the model, rather than one per row.
+    """
+    rows_by_model: dict[type[models.Model], list[models.Model]] = defaultdict(list)
+    for instance in instances:
+        reload_persisted_state(instance)
+        rows_by_model[type(instance)].append(instance)
+    for model, rows in rows_by_model.items():
+        state_prefetch = getattr(model, "last_edit_state_prefetch", None)
+        lookups = state_prefetch() if state_prefetch is not None else []
+        if lookups:
+            models.prefetch_related_objects(rows, *lookups)
 
 
 def state_serializer_for(serializer: serializers.BaseSerializer) -> serializers.BaseSerializer:

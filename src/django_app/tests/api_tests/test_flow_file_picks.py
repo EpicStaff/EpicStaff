@@ -113,6 +113,26 @@ def test_a_pick_needs_what_the_node_gets_from_the_row(
 
 
 @pytest.mark.django_db
+def test_a_node_created_with_a_pick_needs_what_it_gets_from_the_row(
+    django_user_model, acme, flow, reports
+):
+    # A paste creates nodes with their picks: judged like a pick added to a stored node.
+    client, _ = _saver_client(django_user_model, acme, READ)
+    _row(flow, reports, READ | UPDATE)
+
+    response = _bulk_save(
+        client,
+        flow,
+        python_node_list=[
+            {"graph": flow.pk, "node_name": "pasted", "python_code": CODE, PICKS: [reports.pk]}
+        ],
+    )
+
+    assert _refused_entities(response) == {("file", reports.pk, "reports")}
+    assert not PythonNode.objects.filter(graph=flow).exists()
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "sent_picks", [pytest.param([None], id="echoed-as-read"), pytest.param([], id="omitted")]
 )

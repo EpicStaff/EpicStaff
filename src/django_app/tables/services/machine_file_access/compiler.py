@@ -7,8 +7,9 @@ from agents.models.surface_models import StorageAccess
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 
-# One row of a file access list: (path, item_type, can_list, can_view, can_edit,
-# can_delete), the flags holding `StorageAccess` values.
+# One row of a machine's file access (a surface's storage item, or a row of its flow's
+# Flow files as a node gets it by picking it): (path, item_type, can_list, can_view,
+# can_edit, can_delete), the flags holding `StorageAccess` values.
 FileAccessRow = tuple[str, str, str, str, str, str]
 
 _FOLDER = "folder"
@@ -43,7 +44,7 @@ def register_storage_access(
 
 
 class MachineFileAccessCompiler:
-    """Turns machines' file access lists into the entries of their storage credential.
+    """Turns the file access rows of machines into the entries of their storage credential.
 
     Makes no decision of its own: every allowed or denied action of an entry is a flag of
     a row. It only drops what changes nothing: unset flags, and a file whose folder's
@@ -51,7 +52,7 @@ class MachineFileAccessCompiler:
     """
 
     def compile(self, rows: Iterable[FileAccessRow]) -> CompiledFileAccess:
-        """Compile one file access list."""
+        """Compile one set of file access rows (a surface's storage items, a node's picks)."""
         return self.compile_combined([rows])
 
     def compile_combined(self, row_sets: Iterable[Iterable[FileAccessRow]]) -> CompiledFileAccess:

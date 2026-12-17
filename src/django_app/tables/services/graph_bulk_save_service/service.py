@@ -4,7 +4,7 @@ from uuid import UUID
 
 from django.apps import apps
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch
+from django.db.models import Model, Prefetch, prefetch_related_objects
 from rbac.authorship import LAST_EDIT_TRACKER_CONTEXT_KEY, LastEditTracker
 from tables.exceptions import BulkSaveValidationError, GraphSaveVersionConflictError
 from tables.models import Graph, Secret
@@ -136,6 +136,8 @@ class GraphBulkSaveService:
         flow_file_save = FlowFileSave(graph, ceiling)
         # The file access checks of every node read their stored rows together.
         self._stored_node_rows = _StoredNodeRows()
+        # The stored nodes the save writes, by model, as Pass 1 loaded them.
+        self._stored_nodes_to_save: dict[type[Model], list[Model]] = {}
         # Every stored node the save changes is judged by one lock, which compares the
         # locked ones once everything is written.
         self._node_file_access_lock = NodeFileAccessLock(
@@ -390,6 +392,7 @@ class GraphBulkSaveService:
         self._stored_node_rows.expect(config.model_class, instance, s.validated_data)
         if instance is not None:
             self._node_file_access_lock.expect(instance)
+            self._stored_nodes_to_save.setdefault(config.model_class, []).append(instance)
         inner = config.saveable_factory.build(s, extra, instance)
         deferred = config.saveable_factory.build_deferred(inner, extra)
         return BuildSaveableResult(
@@ -599,7 +602,9 @@ class GraphBulkSaveService:
         deleted_count = self._execute_deletions(graph, deleted_data)
 
         # Before the nodes, so a node can pick a row this save adds.
-        flow_files_changed = bool(write_flow_files and write_flow_files())
+        flow_file_changes = write_flow_files() if write_flow_files is not None else None
+        if flow_file_changes is not None and flow_file_changes.removed:
+            self._reload_flow_file_picks()
 
         # Nodes first — populates temp_id_map for new nodes.
         for ns in node_saveables:
@@ -611,7 +616,23 @@ class GraphBulkSaveService:
 
         # After the children and routing written outside the node serializers.
         self._node_file_access_lock.assert_locked_nodes_unchanged()
-        self._record_last_edits(graph, edited=bool(deleted_count) or flow_files_changed)
+        self._record_last_edits(graph, edited=bool(deleted_count) or bool(flow_file_changes))
+
+    def _reload_flow_file_picks(self) -> None:
+        """Re-read the picks of the stored nodes the save writes, in one query per pick field.
+
+        Call it once the Flow files write has deleted rows: their picks went with them,
+        but the picks prefetched in Pass 1 still hold them, so a node would render a pick
+        it no longer has as its state before its own write (the last-edit comparison).
+        """
+        for model, nodes in self._stored_nodes_to_save.items():
+            pick_fields = _flow_file_pick_fields(model)
+            if not pick_fields:
+                continue
+            for node in nodes:
+                for field_name in pick_fields:
+                    node._prefetched_objects_cache.pop(field_name, None)
+            prefetch_related_objects(nodes, *pick_fields)
 
     @staticmethod
     def _assign_node_numbers(graph: Graph, node_saveables: list[_NodeSaveable]) -> None:

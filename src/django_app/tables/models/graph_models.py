@@ -1278,7 +1278,7 @@ class GraphStorageFilePermission(SoftDeleteFields):
             models.UniqueConstraint(
                 fields=["graph", "storage_file"], name="unique_graph_storage_file"
             ),
-            # The bits of `FLOW_FILE_PERMISSIONS` (machine_file_access.flow_files), no other.
+            # The bits of `FLOW_FILE_ACTIONS` (machine_file_access.flow_files), no other.
             models.CheckConstraint(
                 condition=models.Q(
                     permissions=F("permissions").bitand(

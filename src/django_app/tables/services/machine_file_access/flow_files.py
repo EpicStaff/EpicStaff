@@ -25,8 +25,6 @@ from tables.services.machine_file_access.compiler import FileAccessRow
 # (can_list, can_view, can_edit, can_delete).
 FLOW_FILE_ACTIONS: tuple[str, ...] = ("list", "read", "update", "delete")
 
-FLOW_FILE_PERMISSIONS: int = actions_to_bitmask(list(FLOW_FILE_ACTIONS))
-
 _FLAG_BITS: tuple[int, ...] = tuple(actions_to_bitmask([action]) for action in FLOW_FILE_ACTIONS)
 
 _VIEW_PERMISSION: int = actions_to_bitmask(["read"])
@@ -71,16 +69,6 @@ def flow_file_row_permissions(row: FileAccessRow) -> int:
     return sum(
         bit for bit, value in zip(_FLAG_BITS, values, strict=True) if value == StorageAccess.ALLOW
     )
-
-
-def flow_file_rows(graph_id: int) -> list[tuple[int, FileAccessRow]]:
-    """`(storage_file_id, row)` for each live row of the flow, in one query."""
-    return [
-        (storage_file_id, flow_file_access_row(*columns))
-        for storage_file_id, *columns in GraphStorageFilePermission.objects.filter(
-            graph_id=graph_id
-        ).values_list("storage_file_id", *FLOW_FILE_ROW_COLUMNS)
-    ]
 
 
 @dataclass(frozen=True)
@@ -132,12 +120,6 @@ def slot_running(model: type[Model], code_field: str) -> NodeFileAccessSlot:
     """The slot of `model` whose machine runs the code of its `code_field`."""
     (slot,) = (slot for slot in NODE_FILE_ACCESS_SLOTS[model] if code_field in slot.code_fields)
     return slot
-
-
-def picked_rows(node: Model, slot: NodeFileAccessSlot) -> list[FileAccessRow]:
-    """The rows of its flow's Flow files `node` picks through `slot`, as its machine gets them, in one query."""
-    picks = getattr(node, slot.pick_field)
-    return [slot.access_row(*columns) for columns in picks.values_list(*FLOW_FILE_ROW_COLUMNS)]
 
 
 def _pick_links(model: type[Model], pick_field: str) -> tuple[type[Model], Field, Field]:

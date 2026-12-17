@@ -12,7 +12,7 @@ class _CopyResult:
     Attributes:
         instance: The new persisted row.
         dropped_file_access: File actions the copy did not carry over, because the
-            copier does not hold them (`MachineFileAccessCeiling.held_subset`).
+            copier does not hold them (`MachineFileAccessCeiling._held_subsets`).
     """
 
     instance: models.Model

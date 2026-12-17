@@ -164,7 +164,11 @@ def _show_only_viewable_files_of(snapshot: dict, user, org_id: int) -> None:
     path in `reference_names` (a folder's ending with "/"); one they cannot view carries
     null and the file's name. A pick and an own-surface row name a file they cannot view
     by null. A row or pick of a file that is not a live file of `org_id` is left out.
-    Without a user, every file reads as one they cannot view. Two queries.
+    Without a user, every file reads as one they cannot view.
+
+    Reads the reader's actions in `org_id` (`_resolver_for_user`), then one query for the
+    files of the Flow files rows and the picks and one for the files of the own-surface
+    rows; each of the two runs only when the snapshot holds such a file.
     """
     resolver = _resolver_for_user(user, org_id)
     flow_rows = _flow_rows_of(snapshot)

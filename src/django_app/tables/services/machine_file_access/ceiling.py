@@ -113,30 +113,15 @@ class MachineFileAccessCeiling:
     def __init__(self, resolver: EntityPermissionResolver):
         self._resolver = resolver
 
-    def assert_may_set(
-        self, *, before: Iterable[FileAccessRow], after: Iterable[FileAccessRow]
-    ) -> None:
-        """Require the saver to hold every flag `after` allows that `before` did not.
-
-        Only what becomes reachable is checked (`_newly_granted`): a flag already
-        allowed before keeps saving even if the saver lost the action since, and taking a
-        deny row away counts as allowing what it denied.
-
-        Raises:
-            MachineFileAccessDeniedError: A newly allowed flag needs an action the saver
-                lacks; every such file the saver can view is named or counted, the
-                others are told only as existing; all or nothing.
-        """
-        refusal = self.refusal(before=before, after=after)
-        if refusal is not None:
-            raise refusal
-
     def refusal(
         self, *, before: Iterable[FileAccessRow], after: Iterable[FileAccessRow]
     ) -> MachineFileAccessDeniedError | None:
-        """Return the refusal `assert_may_set` raises, or None when the saver may set `after`.
+        """Return the refusal of `after`, or None when the saver holds every flag it allows that `before` did not.
 
-        For a caller that judges several machines before refusing any of them.
+        Only what becomes reachable is checked (`_newly_granted`): a flag already
+        allowed before keeps saving even if the saver lost the action since, and taking a
+        deny row away counts as allowing what it denied. The refusal names every such
+        file the saver can view and tells the others only as existing.
         """
         return self._refusal_of_each([(before, after)])
 
@@ -173,7 +158,7 @@ class MachineFileAccessCeiling:
         code_runs_anew: bool,
         lists: Iterable[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]] = (),
     ) -> None:
-        """`assert_may_set` of a machine's change as `_judged_change` judges it, and of each list it changes.
+        """Raise the `refusal` of a machine's change as `_judged_change` judges it, and of each list it changes.
 
         Args:
             before: Every row the machine combines now.
@@ -184,7 +169,8 @@ class MachineFileAccessCeiling:
                 machine already allows them, since the row outlives that other list.
 
         Raises:
-            MachineFileAccessDeniedError: As `assert_may_set`.
+            MachineFileAccessDeniedError: A newly allowed flag needs an action the saver
+                lacks, told as `refusal` tells it; all or nothing.
         """
         refusal = self._refusal_of_each(
             [_judged_change(before, after, code_runs_anew=code_runs_anew), *lists]
@@ -331,42 +317,32 @@ class MachineFileAccessCeiling:
             for file_id, path, item_type in viewable.values_list("pk", "path", "item_type")
         }
 
-    def held_subset(
-        self, rows: Iterable[FileAccessRow], *, source: str = ""
-    ) -> tuple[list[FileAccessRow], list[DroppedFileAccess]]:
-        """Return the rows with every allowed flag the saver does not hold set to unset.
-
-        For a copy, which keeps what the copier may hand out and reports the rest. Every
-        row is kept, with its deny and unset flags as they are: they need nothing (spec
-        8.2), and dropping a deny could widen what another row allows.
-
-        Args:
-            source: The node or surface the rows belong to, carried into each report.
-
-        Returns:
-            Every row in its order, lowered, and one entry per row that lost a flag.
-        """
-        (kept,), dropped = self._held_subsets([(source, list(rows))])
-        return kept, dropped
-
     def _held_subsets(
         self,
         groups: Sequence[tuple[str, list[FileAccessRow]]],
         *,
         judged: dict[tuple[str, str], bool] | None = None,
     ) -> tuple[list[list[FileAccessRow]], list[DroppedFileAccess]]:
-        """`held_subset` for several machines at once, each a (source, rows) pair, in one set of queries.
+        """Return each machine's rows with every allowed flag the saver does not hold set to unset.
 
-        Whether a flag is held on a path depends on that flag alone, so judging every
+        For a copy, which keeps what the copier may hand out and reports the rest. Every
+        row is kept, with its deny and unset flags as they are: they need nothing (spec
+        8.2), and dropping a deny could widen what another row allows.
+
+        Several machines at once, each a (source, rows) pair, in one set of queries:
+        whether a flag is held on a path depends on that flag alone, so judging every
         group's rows together lowers each group as judging it alone would.
 
         Args:
+            groups: Each machine's rows, with the node or surface they belong to by name,
+                carried into each report.
             judged: Whether the saver holds each (path, flag name) judged before, filled
                 in with what this call judges: a caller lowering rows in several calls
                 (a copy, node by node) runs the ceiling's queries only for what is new.
 
         Returns:
-            Each group's rows, lowered, in group order, and every report.
+            Each group's rows, lowered, in group and row order, and one report per row
+            that lost a flag.
         """
         judged = {} if judged is None else judged
         self._judge(_granted_by_path(row for _, rows in groups for row in rows), judged)
@@ -440,7 +416,7 @@ class MachineFileAccessCeiling:
     ) -> set[Key]:
         """Return the keys whose rows allow a flag the saver may not hand out.
 
-        As `assert_may_set` judges each key's rows without a before, but in the ceiling's queries once
+        As `refusal` judges each key's rows without a before, but in the ceiling's queries once
         for every key, and without the refusal's wording: for a page telling which of its
         items are locked. Whether a flag is held on a path depends on that flag alone, so
         judging every key's flags together answers each key as judging it alone would.
