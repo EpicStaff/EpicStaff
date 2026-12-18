@@ -54,6 +54,7 @@ import { AgentNodeTaskUi } from '../../../core/models/agent-node.model';
 import { AgentNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { InlineSurface } from '../../../core/models/task-node.model';
+import { FLOW_EDITOR_EXAMPLE } from '../../../core/providers/flow-editor-example.token';
 import { NODE_PANEL_DIFF } from '../../../core/providers/node-panel-diff.token';
 import { NodeSurfaceCombineApiService } from '../../../services/node-surface-combine-api.service';
 import { SidePanelService } from '../../../services/side-panel.service';
@@ -168,6 +169,8 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     });
 
     public readonly selectedAgentName = computed<string | null>(() => {
+        // An example's agent ids mean nothing in the organization: the example names its agents itself.
+        if (this.example) return this.example.agentNamesByNodeUuid().get(this.node().nodeUuid ?? '') ?? null;
         const id = this.agentDefinitionId();
         if (id == null) return null;
         return this.agentDefinitions().find((agent) => agent.id === id)?.name ?? null;
@@ -327,6 +330,7 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         (id) => this.surfacesById().get(id as number)?.name
     );
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
+    private readonly example = inject(FLOW_EDITOR_EXAMPLE);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly dialog: Dialog = inject(Dialog);
     private readonly injector: Injector = inject(Injector);

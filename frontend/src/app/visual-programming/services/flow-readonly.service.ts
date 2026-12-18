@@ -8,6 +8,7 @@ import { PermissionsService } from '../../services/auth/permissions.service';
 import { ToastService } from '../../services/notifications';
 import { filesReadLockOf } from '../core/helpers/storage-grants.util';
 import { isTriggerNodeType } from '../core/helpers/trigger-node-type.util';
+import { FLOW_EDITOR_EXAMPLE } from '../core/providers/flow-editor-example.token';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 
 export const TRIGGER_NODES_NEED_USE_MESSAGE =
@@ -27,6 +28,7 @@ export const FILE_NODES_NEED_FILES_READ_MESSAGE = 'You need Files: Read to use t
 export class FlowReadOnlyService {
     public readonly isPreview = inject(FLOW_EDITOR_PREVIEW);
 
+    private readonly example = inject(FLOW_EDITOR_EXAMPLE);
     private readonly perms = inject(PermissionsService);
     private readonly toast = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
@@ -50,7 +52,11 @@ export class FlowReadOnlyService {
     constructor() {
         this.blocked$.pipe(throttleTime(3000), takeUntilDestroyed(this.destroyRef)).subscribe(() => {
             if (this.isPreview) {
-                this.toast.info('Preview mode is read-only. Exit preview to edit the flow', 3000, 'bottom-right');
+                this.toast.info(
+                    this.example?.readOnlyMessage ?? 'Preview mode is read-only. Exit preview to edit the flow',
+                    3000,
+                    'bottom-right'
+                );
                 return;
             }
             this.toast.info('You have read-only access to this flow.');

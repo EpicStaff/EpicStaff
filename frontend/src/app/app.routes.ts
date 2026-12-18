@@ -217,6 +217,16 @@ export const routes: Routes = [
                         ],
                     },
                     {
+                        path: 'flows/templates/:slug',
+                        loadComponent: () =>
+                            import('./features/flows/pages/example-flow-page/example-flow-page.component').then(
+                                (m) => m.ExampleFlowPageComponent
+                            ),
+                        canActivate: [permissionGuard],
+                        data: { permission: [ResourceCode.Flows, ActionCode.Read] },
+                        resolve: { executionTimeoutLimits: executionTimeoutLimitsResolver },
+                    },
+                    {
                         path: 'flows/:id',
                         loadComponent: () =>
                             import('./pages/flows-page/components/flow-visual-programming/flow-visual-programming.component').then(

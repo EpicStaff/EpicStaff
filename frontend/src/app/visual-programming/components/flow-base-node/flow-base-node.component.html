@@ -98,7 +98,7 @@
     @let keyValueSummaryValue = keyValueSummary;
     <div
         class="interactive-node-body"
-        [class.is-blocked-llm]="hasMissingAgentLlm || hasMissingAgent"
+        [class.is-blocked-llm]="!hidesWarnings && (hasMissingAgentLlm || hasMissingAgent)"
         [class.has-summary-tab]="keyValueSummaryValue"
         [class.has-delete-chip]="hasDeleteChip()"
         [class.has-key-value-accent]="keyValueStripeColor"

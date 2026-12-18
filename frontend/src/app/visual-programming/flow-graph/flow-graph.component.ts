@@ -100,6 +100,7 @@ import { FlowViewport } from '../core/models/flow-viewport.model';
 import { GraphNoteModel, NodeModel, StartNodeModel } from '../core/models/node.model';
 import { CreateNodeRequest } from '../core/models/node-creation.types';
 import { CustomPortId } from '../core/models/port.model';
+import { FLOW_EDITOR_EXAMPLE } from '../core/providers/flow-editor-example.token';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import { CurvedPathBuilder } from '../core/routing/curved.path-builder';
 import { OrthogonalPathBuilder } from '../core/routing/orthogonal.path-builder';
@@ -149,6 +150,9 @@ const SELECTION_MOVE_FAST_STEP_PX = 10 * GRID_CELL_SIZE;
 
 // How close to the visible edge a node moved by the arrows may come before the canvas follows it.
 const SELECTION_FOLLOW_MARGIN_PX = 2 * GRID_CELL_SIZE;
+
+/** The furthest focusing a node zooms out to fit it beside the side panel: below it the node is unreadable. */
+const FOCUS_MIN_ZOOM = 0.5;
 
 /** Horizontal gap between the flow's right edge and the nodes a partial import adds. */
 const IMPORT_GAP_PX = 200;
@@ -248,6 +252,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     private readonly shortcutsAnchor = viewChild.required<ElementRef<HTMLElement>>('shortcutsAnchor');
     private readonly flowHost = viewChild.required('flowHost', { read: ElementRef<HTMLElement> });
     private readonly settingsButton = viewChild<ElementRef<HTMLButtonElement>>('settingsButton');
+    private readonly domainButton = viewChild.required<ElementRef<HTMLButtonElement>>('domainButton');
     private readonly filesButton = viewChild(FlowFilesButtonComponent);
     private readonly exportImportButton = viewChild(FlowExportImportButtonComponent);
 
@@ -397,6 +402,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         return this.flowReadOnly.isNodeTypeReadOnly(node.type);
     }
 
+    /** The example page points this node out; never outside an example. */
+    protected isHighlightedByExample(node: NodeModel): boolean {
+        return node.nodeUuid !== null && (this.example?.highlightedNodeUuids().has(node.nodeUuid) ?? false);
+    }
+
     public getNodeZIndex(node: NodeModel): number {
         if (this.hoveredNodeId() === node.id) return 1000;
         // A node a restore removes is drawn behind the rest. Hover lifts it above; so does selection, through
@@ -420,6 +430,8 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
 
     /** Version preview: read-only (via flowReadOnly), and import/export and files are hidden. */
     protected readonly isPreview = inject(FLOW_EDITOR_PREVIEW);
+    /** A catalog example: no flow is open, so there are no Flow settings to change. */
+    protected readonly example = inject(FLOW_EDITOR_EXAMPLE);
     protected readonly flowService = inject(FlowService);
     protected readonly routingOrchestrator = inject(FlowRoutingOrchestratorService);
     protected readonly sidePanelService = inject(SidePanelService);
@@ -536,7 +548,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         this.keymap.register('flow.add-files', () => this.onAddFilesShortcut(), options);
         this.keymap.register('flow.export-import', () => this.onExportImportShortcut(), options);
         this.keymap.register('flow.extract-subflow', () => this.onExtractToSubflowShortcut(), options);
-        this.keymap.register('flow.settings', () => this.openSettings(), options);
+        this.keymap.register('flow.settings', () => this.onSettingsShortcut(), options);
         this.keymap.register('flow.domain', () => this.onDomainClick(), options);
     }
 
@@ -567,6 +579,15 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             return;
         }
         menu.toggleMenuFromKeyboard();
+    }
+
+    // An example has no flow whose settings could change, so it has no Flow settings button.
+    private onSettingsShortcut(): void {
+        if (this.example) {
+            this.flowReadOnly.notifyBlocked();
+            return;
+        }
+        this.openSettings();
     }
 
     private onExtractToSubflowShortcut(): void {
@@ -1589,9 +1610,12 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         this.smartRoutingEnabled.set(value);
     }
 
-    /** The Unused nodes bar closed with the focus on it; Flow settings, where it is switched on, takes the focus. */
-    protected focusSettingsButton(): void {
-        this.settingsButton()?.nativeElement.focus();
+    /**
+     * The Unused nodes bar closed with the focus on it; Flow settings, where it is switched on, takes the focus. An
+     * example has no Flow settings: Domain, the first toolbar button, takes it there (the canvas cannot be focused).
+     */
+    protected onUnusedNodesBarDismissed(): void {
+        (this.settingsButton() ?? this.domainButton()).nativeElement.focus();
     }
 
     protected openSettings(): void {
@@ -2011,13 +2035,55 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         afterNextRender(() => this.nodePanelShell?.expandPanel(), { injector: this.injector });
     }
 
+    /**
+     * Selects the node with this uuid as a click on it does (its panel opens) and centres it in the canvas the panel
+     * leaves visible, at the current zoom. Nothing happens when no node has the uuid.
+     */
+    public focusNodeByUuid(nodeUuid: string): void {
+        const node = this.flowService.nodes().find((candidate) => candidate.nodeUuid === nodeUuid);
+        if (!node) return;
+        // In multi-select a click would add the node to the selection; this one selects it alone.
+        this.clearCanvasSelection();
+        this.selectionManager.selectedNodeIds.set([node.id]);
+        this.fFlowComponent?.select([node.id], []);
+        this.onOpenNodePanel(node);
+        // After the panel is drawn: it covers the right of the canvas.
+        afterNextRender(() => this.centerNodeInVisibleCanvas(node), { injector: this.injector });
+    }
+
+    /**
+     * Foblex's `centerGroupOrNode` centres in the whole canvas, under the side panel. The zoom stays, unless the node
+     * is too big to show whole at it: then it zooms out just enough, but never below FOCUS_MIN_ZOOM.
+     */
+    private centerNodeInVisibleCanvas(node: NodeModel): void {
+        const view = this.visibleCanvasRect();
+        const currentScale = this.fCanvasComponent?.transform?.scale;
+        if (currentScale === undefined || !view) return;
+        const fitScale = Math.min(
+            (view.right - view.left) / node.size.width,
+            (view.bottom - view.top) / node.size.height
+        );
+        // Never zooms in; past the floor the node is centred and partly hidden rather than unreadable.
+        const scale = Math.min(currentScale, Math.max(fitScale, FOCUS_MIN_ZOOM));
+        const position = PointExtensions.initialize(
+            (view.left + view.right) / 2 - (node.position.x + node.size.width / 2) * scale,
+            (view.top + view.bottom) / 2 - (node.position.y + node.size.height / 2) * scale
+        );
+        this.applyViewport({ position, scale }, true);
+        this.fCanvasComponent.emitCanvasChangeEvent();
+    }
+
     // Same as Foblex's own position/scale inputs: the whole offset goes into `position`.
-    private applyViewport(viewport: FlowViewport): void {
+    private applyViewport(viewport: FlowViewport, animated = false): void {
         const transform = this.fCanvasComponent.transform;
         transform.position = { ...viewport.position };
         transform.scaledPosition = PointExtensions.initialize();
         transform.scale = viewport.scale;
-        this.fCanvasComponent.redraw();
+        if (animated) {
+            this.fCanvasComponent.redrawWithAnimation();
+        } else {
+            this.fCanvasComponent.redraw();
+        }
     }
 
     private toFlowPosition(point: IPoint): IPoint {
