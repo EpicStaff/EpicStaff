@@ -77,21 +77,6 @@
     font-weight: 400;
 }
 
-.chip {
-    padding: 0.15rem 0.6rem;
-    border-radius: var(--radius-sm);
-    font-size: var(--text-body-small-large-size);
-    font-weight: var(--text-body-small-large-weight);
-    white-space: nowrap;
-    background-color: color-mix(in srgb, var(--color-key-value) 15%, transparent);
-    color: var(--color-key-value);
-}
-
-.chip--neutral {
-    background-color: var(--gray-570-alpha-15);
-    color: var(--slate-460);
-}
-
 .collapsible-content {
     overflow: hidden;
     position: relative;

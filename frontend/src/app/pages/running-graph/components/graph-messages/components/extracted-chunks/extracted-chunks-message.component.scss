@@ -77,16 +77,6 @@
     color: var(--gray-200);
 }
 
-.chip {
-    background: var(--indigo-450-alpha-15);
-    color: var(--indigo-300);
-    padding: 0.15rem 0.65rem;
-    border-radius: 999px;
-    font-size: 0.8rem;
-    // A long query squeezes the header; the query wraps, a chip never does.
-    white-space: nowrap;
-}
-
 .content-wrapper {
     display: grid;
     grid-template-rows: 1fr;

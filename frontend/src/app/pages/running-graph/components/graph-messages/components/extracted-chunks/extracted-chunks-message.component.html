@@ -49,15 +49,17 @@
                         tone="error"
                     />
                 } @else if (ragKind !== 'graph') {
-                    <span class="chip">{{ chunkCountLabel }}</span>
+                    <app-status-badge
+                        [label]="chunkCountLabel"
+                        tone="neutral"
+                    />
                 }
                 @if (durationLabel(); as duration) {
-                    <span
-                        class="chip"
+                    <app-status-badge
+                        [label]="duration"
+                        tone="neutral"
                         matTooltip="Search time"
-                    >
-                        {{ duration }}
-                    </span>
+                    />
                 }
             </div>
         </div>
