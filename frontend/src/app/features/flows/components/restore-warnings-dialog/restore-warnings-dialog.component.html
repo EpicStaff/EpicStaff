@@ -62,12 +62,8 @@
         let-warning
     >
         <span>
-            @if (isCapped(warning)) {
-                @if (warning.node_name) {
-                    <strong>{{ warning.node_name }}</strong
-                    >:&nbsp;
-                }
-                {{ cappedText(warning) }}
+            @if (isFileAccessDropped(warning)) {
+                {{ warning.message }}
             } @else {
                 @if (warning.node_name) {
                     In node <strong>{{ warning.node_name }}</strong

@@ -89,7 +89,8 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.GraphOrganizationUser",
         "tables.GraphNote",
         "tables.GraphVersion",
-        "tables.GraphStorageFile",
+        # A flow's Flow files rows, implied by "flow":
+        "tables.GraphStorageFilePermission",
         "tables.AgentNodeTask",
         "tables.ConditionGroup",
         "tables.Condition",

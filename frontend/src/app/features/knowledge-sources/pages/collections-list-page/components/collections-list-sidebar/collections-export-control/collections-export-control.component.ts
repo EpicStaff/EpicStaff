@@ -20,7 +20,7 @@ type FocusTarget = 'start' | 'cancel';
  * The bulk export control of the collections list, a split button.
  * - Outside select mode: Export (enters select mode) | ⌄ (a menu: Select, Select all).
  * - In select mode: the selected count (opens the same menu) | ✕ (leaves select mode) | ✓ (exports the selection;
- *   inert while nothing is selected).
+ *   inert while nothing is selected or a selected collection does not allow Export).
  *
  * The host owns select mode and the selection; this only shows them and reports what the user asked for. The
  * segments swap with the mode, so the focus moves to the segment now in the place of the one that went.
@@ -36,6 +36,8 @@ export class CollectionsExportControlComponent {
     readonly selectedCount = input(0);
     /** Every collection the list shows is selected; the menu then offers "Deselect all". */
     readonly allSelected = input(false);
+    /** Why the selection cannot be exported (an item that does not allow it); null when it can. */
+    readonly exportDenialReason = input<string | null>(null);
 
     readonly selectModeEntered = output<void>();
     readonly selectAllToggled = output<void>();
@@ -45,11 +47,12 @@ export class CollectionsExportControlComponent {
     private readonly startButton = viewChild<ElementRef<HTMLButtonElement>>('startButton');
     private readonly cancelButton = viewChild<ElementRef<HTMLButtonElement>>('cancelButton');
 
-    protected readonly canExport = computed(() => this.selectedCount() > 0);
+    protected readonly canExport = computed(() => this.selectedCount() > 0 && this.exportDenialReason() === null);
     protected readonly selectAllLabel = computed(() => (this.allSelected() ? 'Deselect all' : 'Select all'));
-    protected readonly confirmTooltip = computed(() =>
-        this.canExport() ? 'Export selected' : 'Select collections to export'
-    );
+    protected readonly confirmTooltip = computed(() => {
+        if (this.selectedCount() === 0) return 'Select collections to export';
+        return this.exportDenialReason() ?? 'Export selected';
+    });
 
     // 8px below the control, right edges aligned: the control sits at the sidebar's right edge.
     protected readonly menuPositions: ConnectedPosition[] = [

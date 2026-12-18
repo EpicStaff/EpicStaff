@@ -15,10 +15,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { UpdateNaiveRagDocumentDtoRequest } from '../../models/naive-rag-document.model';
+import { CollectionsStorageService } from '../../services/collections-storage.service';
 import { NaiveRagDocumentsStorageService } from '../../services/naive-rag-documents-storage.service';
 import { DocumentChunksSectionComponent } from '../document-chunks-section/document-chunks-section.component';
 import { TableDocument } from '../naive-rag-configuration/configuration-table/configuration-table.interface';
@@ -42,6 +44,7 @@ export class EditFileParametersDialogComponent implements AfterViewInit {
     private destroyRef = inject(DestroyRef);
     private documentsStorageService = inject(NaiveRagDocumentsStorageService);
     private permissionService = inject(PermissionsService);
+    private readonly collectionsStorage = inject(CollectionsStorageService);
     private toast = inject(ToastService);
     readonly data: { ragId: number; collectionId: number; ragDocumentId: number; allDocumentIds: number[] } =
         inject(DIALOG_DATA);
@@ -68,8 +71,12 @@ export class EditFileParametersDialogComponent implements AfterViewInit {
     isNextDisabled = computed(
         () => this.currentIndex() === -1 || this.currentIndex() >= this.data.allDocumentIds.length - 1
     );
+    /** The loaded collection of the document: changing its settings and chunking it edit the collection. */
+    protected readonly collection = computed(
+        () => this.collectionsStorage.findCollection(this.data.collectionId) ?? {}
+    );
     canRunChunking = computed<boolean>(() =>
-        this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Update)
+        canOnEntity(this.collection(), ActionCode.Update, this.permissionService, ResourceCode.KnowledgeSources)
     );
 
     constructor() {

@@ -23,5 +23,6 @@ export function mapKnowledgeRetrieverNodeToModel(kr: GetKnowledgeRetrieverNodeRe
         input_map: kr.input_map ?? {},
         output_variable_path: kr.output_variable_path,
         size: ui.size,
+        referenceNames: kr.reference_names,
     };
 }

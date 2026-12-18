@@ -1,8 +1,9 @@
-"""Checks other apps add to assigning a role, run after rbac's own escalation ceiling.
+"""Checks added to assigning a role, run after the escalation ceiling on Default Actions.
 
-rbac's ceiling covers the permission catalog only. An app that gives roles authority rbac
-does not store registers a check here at app load, so assigning a role can never hand out
-that authority beyond the assigner's own, and rbac never imports the app.
+That ceiling covers the permission catalog only. rbac registers its ceiling on single items
+here at app load. So does an app that gives roles authority rbac does not store: assigning a
+role can never hand out that authority beyond the assigner's own, and rbac never imports
+the app.
 """
 
 from typing import Protocol

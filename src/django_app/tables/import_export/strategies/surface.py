@@ -18,6 +18,7 @@ from tables.import_export.serializers.surface_knowledge import (
     knowledge_key_of_rows,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
+from tables.import_export.strategies.nodes.inline_surface_helpers import surface_reference_ids
 from tables.import_export.utils import (
     compared_values,
     ensure_unique_identifier,
@@ -68,6 +69,11 @@ class SurfaceStrategy(EntityImportExportStrategy):
                 existing_names=existing_names,
             )
 
+        id_mapper._note_references(
+            surface_reference_ids(
+                {"tools": tools, "knowledge": knowledge}, id_mapper, kwargs.get("org_id")
+            ),
+        )
         serializer = self.serializer_class(data=data)
         serializer.is_valid(raise_exception=True)
         surface = serializer.save(
@@ -89,6 +95,19 @@ class SurfaceStrategy(EntityImportExportStrategy):
         )
 
         return surface
+
+    def _find_reusable(self, data: dict, id_mapper: IDMapper, org_id: int | None) -> Surface | None:
+        """Reuse a matching surface only if the importer holds all of its file access rows.
+
+        Every surface an import maps onto, for a node's `surface_list` or an agent's
+        default surfaces, comes through here. Its rows are not in the file, so another
+        surface with the same content would hand the importer's flow or agent file
+        actions the importer lacks; the entry then gets a new surface without rows.
+        """
+        existing = super()._find_reusable(data, id_mapper, org_id)
+        if existing is None or not id_mapper._holds_file_access_of([existing]):
+            return None
+        return existing
 
     def find_existing(self, data: dict, id_mapper: IDMapper, org_id: int | None = None) -> Surface:
         # Entries that reach this method are shared: nest_owned_surface_entries

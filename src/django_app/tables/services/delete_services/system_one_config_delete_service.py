@@ -20,7 +20,7 @@ class SystemOneConfigDeleteService(BaseDeleteService):
 
     def collect_usage(self, ids: list[int]) -> dict[int, UsageReport]:
         """Flows referencing each config."""
-        flows = BucketCollector.for_resource(ResourceType.FLOWS, self.effective)
+        flows = BucketCollector.for_resource(ResourceType.FLOWS, self._entity_permissions)
         if ids:
             flows.add_rows(
                 ClassificationDecisionTablePrompt.objects.filter(

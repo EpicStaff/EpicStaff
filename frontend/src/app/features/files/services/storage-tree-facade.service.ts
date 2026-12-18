@@ -6,6 +6,7 @@ import { downloadBlob, escapeHtml, recycleBinNotice } from '@shared/utils';
 import { defer, EMPTY, forkJoin, from, Observable, of, Subject, Subscription } from 'rxjs';
 import { catchError, concatMap, finalize, map, switchMap, toArray } from 'rxjs/operators';
 
+import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../services/recycle-bin';
 import {
@@ -15,11 +16,6 @@ import {
 } from '../../knowledge-sources/components/add-to-collection-dialog/add-to-collection-dialog.component';
 import { extractStorageFileIds } from '../../knowledge-sources/helpers/storage-import.util';
 import { ImportFromStorageResponse } from '../../knowledge-sources/models/document.model';
-import {
-    AddToFlowDialogComponent,
-    AddToFlowDialogData,
-    AddToFlowDialogResult,
-} from '../components/add-to-flow-dialog/add-to-flow-dialog.component';
 import {
     CopyToDialogComponent,
     CopyToDialogData,
@@ -35,8 +31,10 @@ import { StorageItem, StorageItemInfo, StorageUsage, StorageUsageGroup } from '.
 import { recycleBinPurgeMessage } from '../utils/recycle-bin-purge.utils';
 import { movedStorageItemsMessage } from '../utils/storage-delete-message.utils';
 import { getFileExtension } from '../utils/storage-file.utils';
+import { normalizeStoragePath } from '../utils/storage-path.utils';
 import { toStorageItems } from '../utils/storage-tree.utils';
 import { describeUploadFailures } from '../utils/upload-error.utils';
+import { zipSkippedMessage } from '../utils/zip-download.utils';
 import { StorageApiService } from './storage-api.service';
 import { StorageUploadService } from './storage-upload.service';
 
@@ -58,6 +56,8 @@ interface TreeRefreshRequest {
 interface MoveOutcome {
     moved: StorageItem[];
     failed: StorageItem[];
+    /** The folder the server moved into ("#N" when a hidden item held the asked-for name); null when nothing moved. */
+    destination: string | null;
 }
 
 /** Names listed per resource kind in the delete warning before the rest collapse into "and N more". */
@@ -400,13 +400,7 @@ export class StorageTreeFacade {
         switch (event.action) {
             case 'download':
                 if (event.item.type === 'folder') {
-                    this.storageApiService
-                        .downloadZip([event.item.path])
-                        .pipe(takeUntilDestroyed(this.destroyRef))
-                        .subscribe({
-                            next: (blob) => downloadBlob(blob, `${event.item.name}.zip`),
-                            error: () => this.toastService.error('Failed to download folder'),
-                        });
+                    this.downloadAsZip([event.item.path], `${event.item.name}.zip`, 'Failed to download folder');
                 } else {
                     this.storageApiService
                         .downloadBlob(event.item.path)
@@ -443,9 +437,6 @@ export class StorageTreeFacade {
                 break;
             case 'view-details':
                 this.handleViewDetails(event.item);
-                break;
-            case 'add-to-flow':
-                this.handleAddToFlow(event.item);
                 break;
             case 'move':
                 this.handleMove(event);
@@ -502,30 +493,6 @@ export class StorageTreeFacade {
             });
     }
 
-    private handleAddToFlow(item: StorageItem): void {
-        const dialogRef = this.dialog.open<AddToFlowDialogResult, AddToFlowDialogData>(AddToFlowDialogComponent, {
-            data: { item },
-        });
-        dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
-            if (!result) return;
-            const path = item.type === 'folder' && !item.path.endsWith('/') ? `${item.path}/` : item.path;
-            const requests = [];
-            if (result.addGraphIds.length) {
-                requests.push(this.storageApiService.addToGraph([path], result.addGraphIds));
-            }
-            if (result.removeGraphIds.length) {
-                requests.push(this.storageApiService.removeFromGraph([path], result.removeGraphIds));
-            }
-            if (!requests.length) return;
-            forkJoin(requests)
-                .pipe(takeUntilDestroyed(this.destroyRef))
-                .subscribe({
-                    next: () => this.toastService.success(`"${item.name}" flow assignments updated`),
-                    error: () => this.toastService.error(`Failed to update flow assignments for "${item.name}"`),
-                });
-        });
-    }
-
     private handleCopy(item: StorageItem): void {
         const dialogRef = this.dialog.open<CopyToDialogResult, CopyToDialogData>(CopyToDialogComponent, {
             data: { item },
@@ -540,9 +507,13 @@ export class StorageTreeFacade {
                         this.toastService.success(`"${item.name}" copied`);
                         const purgeMessage = recycleBinPurgeMessage(response.recycle_bin_purged);
                         if (purgeMessage) this.toastService.warning(purgeMessage);
-                        this.reloadTreePreservingExpansion(result.toPath ? [result.toPath] : []);
+                        const destination = normalizeStoragePath(response.to);
+                        this.reloadTreePreservingExpansion(destination ? [destination] : []);
                     },
-                    error: () => this.toastService.error(`Failed to copy "${item.name}"`),
+                    error: (error: unknown) => {
+                        if (wasHandledByForbiddenInterceptor(error)) return;
+                        this.toastService.error(`Failed to copy "${item.name}"`);
+                    },
                 });
         });
     }
@@ -557,17 +528,24 @@ export class StorageTreeFacade {
             .rename(from, to)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: () => {
-                    this.toastService.success(`Renamed to "${event.item.name}"`);
+                // `renamed.to` is the server's path: "#N"-suffixed when an item the user can't see holds the name.
+                next: (renamed) => {
+                    const renamedItem = {
+                        ...event.item,
+                        path: renamed.to,
+                        name: normalizeStoragePath(renamed.to).split('/').pop() ?? renamed.to,
+                    };
+                    this.toastService.success(`Renamed to "${renamedItem.name}"`);
                     if (this.selectedFile()?.path === from) {
-                        this.selectedFile.set(event.item);
+                        this.selectedFile.set(renamedItem);
                     }
-                    const extras = event.item.type === 'folder' ? [to] : [];
+                    const extras = renamedItem.type === 'folder' ? [renamed.to] : [];
                     this.reloadTreePreservingExpansion(extras);
                 },
-                error: () => {
-                    this.toastService.error('Failed to rename');
+                error: (error: unknown) => {
                     this.renameFailed.next(to);
+                    if (wasHandledByForbiddenInterceptor(error)) return;
+                    this.toastService.error('Failed to rename');
                 },
             });
     }
@@ -581,7 +559,7 @@ export class StorageTreeFacade {
         );
         if (items.length === 0) return;
 
-        const destination = to === '/' ? '' : to;
+        let destination = normalizeStoragePath(to);
         this.moveSequentially(items, to)
             .pipe(
                 finalize(() => {
@@ -591,6 +569,7 @@ export class StorageTreeFacade {
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe((outcome) => {
+                destination = outcome.destination ?? destination;
                 this.clearSelectedFileIfMoved(outcome.moved);
                 this.notifyMoveOutcome(outcome, {
                     success: items.length === 1 ? `"${items[0].name}" moved` : `${items.length} items moved`,
@@ -605,14 +584,20 @@ export class StorageTreeFacade {
         if (items.length < 2) return;
 
         const parentPath = this.getParentPath(items[0].path);
-        const name = this.buildUniqueFolderName(parentPath);
-        const targetPath = parentPath ? `${parentPath}/${name}` : name;
+        const requestedName = this.buildUniqueFolderName(parentPath);
+        // The server answers with the folder it made: "#N"-suffixed when an item the user can't see holds the name.
+        let targetPath = parentPath ? `${parentPath}/${requestedName}` : requestedName;
+        let name = requestedName;
         let movedCount = 0;
 
         this.storageApiService
             .mkdir(targetPath)
             .pipe(
-                switchMap(() => this.moveSequentially(items, targetPath)),
+                switchMap((created) => {
+                    targetPath = created.path;
+                    name = created.path.split('/').pop() ?? requestedName;
+                    return this.moveSequentially(items, targetPath);
+                }),
                 switchMap((outcome) =>
                     outcome.moved.length > 0
                         ? of(outcome)
@@ -648,14 +633,15 @@ export class StorageTreeFacade {
         return from(items).pipe(
             concatMap((item) =>
                 this.storageApiService.move(item.path, to).pipe(
-                    map(() => ({ item, moved: true })),
-                    catchError(() => of({ item, moved: false }))
+                    map((response) => ({ item, moved: true, destination: normalizeStoragePath(response.to) })),
+                    catchError(() => of({ item, moved: false, destination: null }))
                 )
             ),
             toArray(),
             map((results) => ({
                 moved: results.filter((result) => result.moved).map((result) => result.item),
                 failed: results.filter((result) => !result.moved).map((result) => result.item),
+                destination: [...results].reverse().find((result) => result.moved)?.destination ?? null,
             }))
         );
     }
@@ -777,7 +763,10 @@ export class StorageTreeFacade {
                             }
                             this.reloadTreePreservingExpansion();
                         },
-                        error: () => this.toastService.error(`Failed to delete "${item.name}"`),
+                        error: (error: unknown) => {
+                            if (wasHandledByForbiddenInterceptor(error)) return;
+                            this.toastService.error(`Failed to delete "${item.name}"`);
+                        },
                     });
             });
     }
@@ -821,13 +810,7 @@ export class StorageTreeFacade {
             this.toastService.info('Select a file or folder first');
             return;
         }
-        this.storageApiService
-            .downloadZip(paths)
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({
-                next: (blob) => downloadBlob(blob, 'selected-items.zip'),
-                error: () => this.toastService.error('Failed to download selected items'),
-            });
+        this.downloadAsZip(paths, 'selected-items.zip', 'Failed to download selected items');
     }
 
     private handleDeleteSelected(selectedItems: StorageItem[]): void {
@@ -842,12 +825,21 @@ export class StorageTreeFacade {
             this.toastService.info('Nothing to download');
             return;
         }
+        this.downloadAsZip(paths, 'storage-all.zip', 'Failed to download all items');
+    }
+
+    /** The zip holds only what the user may export; a warning names what it left out. */
+    private downloadAsZip(paths: string[], filename: string, failureMessage: string): void {
         this.storageApiService
             .downloadZip(paths)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: (blob) => downloadBlob(blob, 'storage-all.zip'),
-                error: () => this.toastService.error('Failed to download all items'),
+                next: ({ blob, skipped }) => {
+                    downloadBlob(blob, filename);
+                    const skippedMessage = zipSkippedMessage(skipped);
+                    if (skippedMessage) this.toastService.warning(skippedMessage);
+                },
+                error: () => this.toastService.error(failureMessage),
             });
     }
 
@@ -902,7 +894,10 @@ export class StorageTreeFacade {
                             }
                             this.reloadTreePreservingExpansion();
                         },
-                        error: () => this.toastService.error(`Failed to delete item(s)`),
+                        error: (error: unknown) => {
+                            if (wasHandledByForbiddenInterceptor(error)) return;
+                            this.toastService.error(`Failed to delete item(s)`);
+                        },
                     });
             });
     }

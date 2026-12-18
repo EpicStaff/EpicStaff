@@ -7,7 +7,7 @@ export interface ExcludedExportEntity {
 /** One dependency an export job left out, as the job's result lists it. */
 export interface ExcludedExportItem {
     entity_type: string;
-    entity_id: number;
-    /** Null when the user may not see the name. */
-    name: string | null;
+    /** Null for an item the user cannot open; it is still named. */
+    entity_id: number | null;
+    name: string;
 }

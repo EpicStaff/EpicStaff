@@ -1,4 +1,6 @@
 import uuid
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 
 from agents.serializers.surface_serializers import SurfaceReadSerializer
@@ -6,7 +8,7 @@ from agents.services.node_surface_service import NodeSurfaceService
 from agents.services.tool_connection_impact_service import ToolConnectionImpactService
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import NOT_PROVIDED, Count, Exists, F, OuterRef, Prefetch, Q, Value
+from django.db.models import NOT_PROVIDED, Count, Exists, F, Model, OuterRef, Prefetch, Q, Value
 from django.db.models.functions import Lower
 from django.utils import timezone
 from django_filters import rest_framework as filters
@@ -23,8 +25,11 @@ from drf_spectacular.utils import (
     extend_schema_view,
     inline_serializer,
 )
-from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
+from rbac.access.action_map import CONTENT_FOLLOWS_ROOT_ACTION_MAP, DEFAULT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from rbac.access.gates import (
     DenyPersonalAndSystemApiKeys,
     DenyPluginCredential,
@@ -41,6 +46,7 @@ from rbac.authorship import (
     resolve_author,
 )
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.mixins import (
     OrgScopedChildViewSetMixin,
     OrgScopedHybridViewSetMixin,
@@ -57,9 +63,6 @@ from rest_framework import (
 )
 from rest_framework.decorators import action
 from rest_framework.exceptions import (
-    NotFound,
-)
-from rest_framework.exceptions import (
     ValidationError as DRFValidationError,
 )
 from rest_framework.permissions import IsAuthenticated
@@ -72,7 +75,7 @@ from tables.constants.decision_table_constants import (
 )
 from tables.exceptions import (
     BuiltInToolCopyRequiresVenvCreateError,
-    BuiltInToolModificationError,
+    ClassificationDecisionTableNodeNotFoundError,
     GraphNotFoundError,
     ToolUpdateBreaksConnectionsError,
 )
@@ -82,9 +85,10 @@ from tables.filters import (
     McpToolFilter,
     PythonCodeToolFilter,
     WebhookTriggerFilter,
+    _FlowContentFilterBackend,
+    _item_id_filter,
 )
 from tables.graph_collab.notifications import GraphEditNotifier
-from tables.graph_versioning.recreate_access import assert_user_may_create_flow_from
 from tables.graph_versioning.serializers import (
     GraphVersionCreateSerializer,
     GraphVersionPreviewResponseSerializer,
@@ -135,6 +139,7 @@ from tables.models.graph_models import (
     GraphNote,
     GraphOrganization,
     GraphOrganizationUser,
+    GraphStorageFilePermission,
     KnowledgeNode,
     ScheduleTriggerNode,
     TelegramTriggerNode,
@@ -204,8 +209,13 @@ from tables.serializers.model_serializers.key_value_serializers import (
     KeyValueTableSerializer,
 )
 from tables.serializers.model_serializers.llm_serializers import SystemOneConfigSerializer
+from tables.serializers.model_serializers.node_serializers.node_file_access_lock_serializers import (
+    judged_by_the_node_lock,
+)
+from tables.serializers.model_serializers.python_serializers import (
+    _CODE_EDIT_LOCK_CONTEXT_KEY,
+)
 from tables.serializers.serializers import (
-    BulkIdsSerializer,
     GraphNodesPartialExportSerializer,
     ImportRequestSerializer,
 )
@@ -217,6 +227,7 @@ from tables.serializers.transfer_job_serializers import (
 )
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
 from tables.services.cdt_explain.service import CdtExplainService
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.classification_decision_table_node_service import (
     ClassificationDecisionTableNodeService,
 )
@@ -238,15 +249,17 @@ from tables.services.import_export_service import (
     opened_sync_import,
 )
 from tables.services.key_value_table_service import KeyValueTableService
-from tables.services.recycle_bin.deleting import move_to_recycle_bin
+from tables.services.machine_file_access.ceiling import (
+    MachineFileAccessCeiling,
+    _ceiling_for_request,
+)
+from tables.services.machine_file_access.flow_file_access_summary import FlowFileAccessSummary
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
+from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.secrets import secret_service, secret_usage_service
 from tables.services.secrets.request_actor import actor_from_request
-from tables.services.secrets.secret_code_inspector import (
-    SecretCodeInspector,
-    secret_code_access,
-)
 from tables.services.secrets.secret_use_checks import (
     check_agent_node_write,
     check_mcp_tool_write,
@@ -285,6 +298,9 @@ from tables.swagger_schemas.common_schemas import (
 from tables.swagger_schemas.graph_copy_schemas import GRAPH_COPY_POST
 from tables.swagger_schemas.graph_delete_by_uuid_schemas import (
     GRAPH_DELETE_BY_UUID_DELETE,
+)
+from tables.swagger_schemas.graph_storage_access_summary_schemas import (
+    GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER,
 )
 from tables.swagger_schemas.key_value_schemas import KEY_VALUE_TABLE_USAGE_GET
 from tables.swagger_schemas.knowledge_schemas.graph_bulk_save_schemas import (
@@ -332,9 +348,11 @@ from tables.views.mixins import (
     BulkDeleteActionMixin,
     CopyActionMixin,
     ExportJobActionMixin,
+    FlowNodeSaveLockViewSetMixin,
     InspectActionMixin,
     ToolUsageActionsMixin,
     TriggerNodeUsePermissionMixin,
+    _ItemBulkDeleteToRecycleBinMixin,
 )
 from tables.views.recycle_bin_mixins import (
     RECYCLE_BIN_ACTION_MAP,
@@ -344,7 +362,6 @@ from tables.views.recycle_bin_mixins import (
 from tables.views.secret_use import (
     SecretUseCheckedViewSetMixin,
 )
-from tables.views.storage_grants import StorageGrantCheckedViewSetMixin
 from user_audit.context import mark_request_handled
 from user_audit.read_only import reads_only
 from user_audit.recorder import record_copy, record_user_action
@@ -352,6 +369,10 @@ from user_audit.targets import fields_to_describe
 from utils.pagination import DefaultLimitOffsetPagination
 
 redis_service = RedisService()
+
+
+# The rows of its flow's Flow files a node picks, as its serializer and its content hash read them.
+_FLOW_FILE_PICKS = "graph_storage_file_permissions"
 
 
 @extend_schema_view(bulk_delete=extend_schema(**SYSTEM_ONE_CONFIG_BULK_DELETE_POST))
@@ -367,6 +388,24 @@ class SystemOneConfigReadWriteViewSet(
         "api_key_secret", "llm_config"
     ).prefetch_related(*authorship_prefetches())
     serializer_class = SystemOneConfigSerializer
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the config, unless the save changes where it sends content and the caller may not.
+
+        Raises:
+            MachineFileAccessDeniedError: The save changes a field the run takes and the
+                caller lacks a file action of a decision table that runs on the config.
+        """
+        # The lock judges the config as this save finds it.
+        lock_org_checked_saves(serializer.instance.org_id)
+        serializer.instance.refresh_from_db(
+            from_queryset=SystemOneConfig.objects.select_for_update(no_key=True, of=("self",))
+        )
+        NodeRunInputLock(_ceiling_for_request(self.request)).assert_may_change_system_one_config(
+            serializer.instance, serializer.validated_data
+        )
+        super().perform_update(serializer)
 
 
 class ContentHashPreconditionMixin:
@@ -384,6 +423,33 @@ class ContentHashPreconditionMixin:
         super().perform_update(serializer)
 
 
+class _FlowContentViewSetMixin(EntityPermissionQuerysetMixin):
+    """A row the view serves belongs to a flow and follows it.
+
+    Reading it needs View on its flow, any write Edit on it (the view's action map says
+    which action is a write); a row of a flow the caller cannot view is not found. Place
+    it before the org scoping mixin, like `EntityPermissionQuerysetMixin`.
+    """
+
+    entity_permission_kind = "flow"
+    entity_permission_root_path = "graph"
+
+    def _narrow_parent_field(self, serializer) -> None:
+        super()._narrow_parent_field(serializer)
+        row = serializer.instance
+        # A list renders many rows and writes none.
+        parent = serializer.fields.get("graph") if isinstance(row, Model) else None
+        if parent is None or parent.read_only:
+            return
+        # A row stays in its flow, so what it references is never carried into a flow it
+        # was not checked on. Its own flow is accepted (a PUT echoes it back); any other
+        # value, whether missing, hidden, foreign or viewable, gets the same answer.
+        parent.queryset = parent.queryset.filter(pk=row.graph_id)
+        parent.allow_null = False
+        for refusal in ("does_not_exist", "null"):
+            parent.error_messages[refusal] = "graph cannot be changed"
+
+
 @extend_schema_view(
     copy=extend_schema(**PYTHON_CODE_TOOL_COPY_POST),
     list=extend_schema(parameters=[TOOL_ORDERING_PARAMETER]),
@@ -391,11 +457,13 @@ class ContentHashPreconditionMixin:
 )
 class PythonCodeToolViewSet(
     SecretUseCheckedViewSetMixin,
+    EntityPermissionQuerysetMixin,
     OrgScopedHybridViewSetMixin,
     CopyActionMixin,
     ExportJobActionMixin,
     InspectActionMixin,
     ToolUsageActionsMixin,
+    _ItemBulkDeleteToRecycleBinMixin,
     RecycleBinActionsMixin,
     viewsets.ModelViewSet,
 ):
@@ -403,13 +471,15 @@ class PythonCodeToolViewSet(
     A viewset for viewing and editing PythonCodeTool instances.
     Built-in tools are global; custom tools are org-owned.
     Prevents modifications or deletions of built-in tools.
+
+    Each tool is checked per item. A built-in tool takes no rule of any role: it is
+    seen through the role's Default Actions for tools, and the protection above
+    keeps it unchanged whatever those hold.
     """
 
-    # No StorageGrantCheckedViewSetMixin, by design: a tool's `use_storage` has no grant
-    # boxes to check. This is an accepted risk. See `_visit_tools` in
-    # storage_credentials/services/storage_demand_collector.py.
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
+    entity_permission_kind = "python_tool"
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         **RECYCLE_BIN_ACTION_MAP,
@@ -433,7 +503,9 @@ class PythonCodeToolViewSet(
     queryset = (
         PythonCodeTool.objects.all()
         .select_related("python_code")
-        .prefetch_related(linked_secrets_prefetch("python_code"), *authorship_prefetches())
+        .prefetch_related(
+            "labels", linked_secrets_prefetch("python_code"), *authorship_prefetches()
+        )
     )
     serializer_class = PythonCodeToolSerializer
     secret_use_check = check_python_code_tool_write
@@ -446,27 +518,55 @@ class PythonCodeToolViewSet(
 
     @transaction.atomic
     def perform_update(self, serializer):
-        """Save the tool, unless new variables break connections the caller didn't confirm.
+        """Save the tool, unless the caller may not change what it runs or new variables
+        break connections the caller didn't confirm.
 
         Only the active org's connections are checked and listed: a connection in
         another org is never named to the caller. A built-in tool never gets here with
         new variables, because `PythonCodeToolSerializer.validate` refuses that first.
 
         Raises:
+            MachineFileAccessDeniedError: The save changes what the tool runs with files
+                and the caller lacks a file action of a machine it is allowed in.
             ToolUpdateBreaksConnectionsError: The new variables make a setting required
                 that some allowed connections in the active org don't set, and the
                 request lacks `?confirm_broken_connections=true`.
         """
+        # The checks below and the secret Use check must judge the tool as this save
+        # finds it: an instance read before another save of it committed would let this
+        # save pass on, or write back, what that save changed (its `use_storage` for one).
+        lock_org_checked_saves(serializer.instance.org_id)
+        serializer.instance.refresh_from_db(
+            from_queryset=PythonCodeTool.all_objects.select_for_update(of=("self",))
+        )
+        self._code_lock().assert_may_change_tool_code(
+            serializer.instance, serializer.validated_data
+        )
         confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
         if "variables" in serializer.validated_data and confirmed != "true":
-            broken = ToolConnectionImpactService.find_broken_connections(
-                serializer.instance,
-                serializer.validated_data["variables"],
-                org_id=self.get_active_org_id(),
+            broken, has_hidden_broken_connections = (
+                ToolConnectionImpactService.find_broken_connections(
+                    serializer.instance,
+                    serializer.validated_data["variables"],
+                    org_id=self.get_active_org_id(),
+                    _resolver=self.get_entity_permission_resolver(),
+                )
             )
-            if broken:
-                raise ToolUpdateBreaksConnectionsError(broken)
+            if broken or has_hidden_broken_connections:
+                raise ToolUpdateBreaksConnectionsError(broken, has_hidden_broken_connections)
         super().perform_update(serializer)
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        # Only a response about one tool tells why its code, name, description or variables
+        # are locked: a list would read
+        # the reach of every tool on the page.
+        if self.action in ("retrieve", "update", "partial_update"):
+            context[_CODE_EDIT_LOCK_CONTEXT_KEY] = self._code_lock()
+        return context
+
+    def _code_lock(self) -> PythonToolCodeLock:
+        return PythonToolCodeLock(MachineFileAccessCeiling(self.get_entity_permission_resolver()))
 
     def get_queryset(self):
         # Only a user has favorites; any other caller (a plugin service account,
@@ -490,19 +590,7 @@ class PythonCodeToolViewSet(
             return [*permissions, DenyPluginCredential()]
         return permissions
 
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        if instance.built_in:
-            raise BuiltInToolModificationError()
-        return super().destroy(request, *args, **kwargs)
-
     def check_copy_allowed(self, request, instance) -> None:
-        # The copy is the caller's own code, which reads the secrets it declares.
-        declared = instance.python_code.linked_secrets()
-        if declared:
-            secret_code_access.assert_user_may_recreate(
-                request.user, self.get_active_org_id(), declared
-            )
         # A copy of a built-in tool with libraries gets a venv with them in this org.
         if instance.built_in and instance.libraries:
             effective_permissions = PermissionResolver().resolve(
@@ -525,27 +613,8 @@ class PythonCodeToolViewSet(
     @extend_schema(**PYTHON_CODE_TOOL_BULK_DELETE_POST)
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
-        body = BulkIdsSerializer(data=request.data)
-        body.is_valid(raise_exception=True)
-        ids = body.validated_data["ids"]
-        # Each binned tool records itself; a request that binned none records nothing.
-        mark_request_handled()
-
-        with transaction.atomic():
-            # Built-in tools are silently excluded, never rejected — they are
-            # simply not part of the deletable queryset (org_id also filters
-            # them out since built-ins have org_id=None, but built_in=False
-            # is kept explicit for clarity/defense-in-depth).
-            tool_list = PythonCodeTool.objects.filter(
-                id__in=ids,
-                org_id=self.get_active_org_id(),
-                built_in=False,
-            )
-            deleted_count = tool_list.count()
-            for tool in tool_list:
-                move_to_recycle_bin(tool, request.user)
-
-        return Response({"deleted": deleted_count, "ids": ids}, status=status.HTTP_200_OK)
+        # Built-in tools are silently excluded, never rejected: they belong to no organization.
+        return self._bulk_delete_to_recycle_bin(request)
 
     @extend_schema(**PYTHON_CODE_TOOL_USAGE_POST)
     @action(detail=False, methods=["post"], url_path="usage")
@@ -573,28 +642,63 @@ class PythonCodeToolViewSet(
         return Response(data, status=status.HTTP_200_OK)
 
 
+class _PythonCodeToolConfigFilter(filters.FilterSet):
+    tool = _item_id_filter("tool_id")
+
+    class Meta:
+        model = PythonCodeToolConfig
+        fields = ["tool", "name"]
+
+
 class PythonCodeToolConfigViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, viewsets.ModelViewSet
+    SecretUseCheckedViewSetMixin,
+    EntityPermissionQuerysetMixin,
+    OrgScopedViewSetMixin,
+    viewsets.ModelViewSet,
 ):
+    """A configuration of a python tool follows its tool: reading needs View on it, any write Edit.
+
+    A configuration belongs to an organization while its tool may be a shared built-in
+    one, so the rows are scoped by their own organization and only the permissions
+    follow the tool. A configuration created under a tool, or moved to one, needs Edit
+    on that tool.
+    """
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
+    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
+    entity_permission_kind = "python_tool"
+    entity_permission_root_path = "tool"
     queryset = PythonCodeToolConfig.objects.select_related("tool").prefetch_related(
         *authorship_prefetches(last_edit=False)
     )
     serializer_class = PythonCodeToolConfigSerializer
     secret_use_check = check_python_code_tool_config_write
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["tool", "name"]
+    filterset_class = _PythonCodeToolConfigFilter
 
 
 class PythonCodeResultReadViewSet(
     OrgScopedViewSetMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet
 ):
+    """The result of one run of code, read back by its execution id.
+
+    Only whoever started the run reads its result: the run may be of a tool or a flow
+    another caller cannot view, and the id must not stand in for that check. A run no
+    person started (no author) is read by nobody here.
+    """
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     queryset = PythonCodeResult.objects.all()
     serializer_class = PythonCodeResultSerializer
+
+    def get_queryset(self):
+        author = resolve_author(self.request.user)
+        if author is None:
+            return PythonCodeResult.objects.none()
+        return super().get_queryset().filter(created_by=author)
 
 
 @extend_schema_view(
@@ -603,6 +707,7 @@ class PythonCodeResultReadViewSet(
     export_jobs=extend_schema(request=KnowledgeExportJobCreateSerializer),
 )
 class GraphViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     BulkDeleteActionMixin,
     CopyActionMixin,
@@ -613,6 +718,7 @@ class GraphViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
+    entity_permission_kind = "flow"
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         **RECYCLE_BIN_ACTION_MAP,
@@ -626,6 +732,7 @@ class GraphViewSet(
         "delete_by_uuid": Permission.DELETE,
         "bulk_delete": Permission.DELETE,
         "subflow_usage": Permission.READ,
+        "storage_access_summary": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.FLOW
     copy_service_class = GraphCopyService
@@ -634,6 +741,8 @@ class GraphViewSet(
     export_job_definition = export_definition(TransferJob.MainEntity.FLOW)
     export_job_request_serializer_class = KnowledgeExportJobCreateSerializer
 
+    # The rows before the organization and the caller's permissions narrow them.
+    queryset = Graph.objects.order_by("-id")
     serializer_class = GraphSerializer
     filter_backends = [DjangoFilterBackend, LabelFilterBackend]
 
@@ -642,27 +751,34 @@ class GraphViewSet(
         self.import_export_service = ViewSetImportExportService(EntityType.GRAPH)
 
     def get_queryset(self):
-        qs = (
-            Graph.objects.defer("metadata", "tags")
+        if self.action == "storage_access_summary":
+            # The summary reads the nodes itself; the detail prefetches would go unused.
+            return super().get_queryset()
+        return (
+            super()
+            .get_queryset()
             .prefetch_related(
                 Prefetch(
                     "python_node_list",
                     queryset=PythonNode.objects.select_related("python_code").prefetch_related(
-                        linked_secrets_prefetch("python_code")
+                        linked_secrets_prefetch("python_code"), _FLOW_FILE_PICKS
                     ),
                 ),
-                Prefetch("file_extractor_node_list", queryset=FileExtractorNode.objects.all()),
+                Prefetch(
+                    "file_extractor_node_list",
+                    queryset=FileExtractorNode.objects.prefetch_related(_FLOW_FILE_PICKS),
+                ),
                 Prefetch("key_value_node_list", queryset=KeyValueNode.objects.all()),
                 Prefetch(
                     "audio_transcription_node_list",
-                    queryset=AudioTranscriptionNode.objects.all(),
+                    queryset=AudioTranscriptionNode.objects.prefetch_related(_FLOW_FILE_PICKS),
                 ),
                 Prefetch("edge_list", queryset=Edge.objects.all()),
                 Prefetch(
                     "webhook_trigger_node_list",
                     queryset=WebhookTriggerNode.objects.select_related(
                         "python_code"
-                    ).prefetch_related(linked_secrets_prefetch("python_code")),
+                    ).prefetch_related(linked_secrets_prefetch("python_code"), _FLOW_FILE_PICKS),
                 ),
                 Prefetch("decision_table_node_list", queryset=DecisionTableNode.objects.all()),
                 Prefetch(
@@ -672,6 +788,8 @@ class GraphViewSet(
                     ).prefetch_related(
                         linked_secrets_prefetch("pre_python_code"),
                         linked_secrets_prefetch("post_python_code"),
+                        f"pre_{_FLOW_FILE_PICKS}",
+                        f"post_{_FLOW_FILE_PICKS}",
                     ),
                 ),
                 Prefetch(
@@ -722,6 +840,13 @@ class GraphViewSet(
                 "start_node_list",
                 Prefetch("graph_note_list", queryset=GraphNote.objects.all()),
                 Prefetch(
+                    "storage_file_permissions",
+                    # The file of a row the reader can view gives its path.
+                    queryset=GraphStorageFilePermission.objects.select_related(
+                        "storage_file"
+                    ).order_by("pk"),
+                ),
+                Prefetch(
                     "knowledge_node_list",
                     queryset=KnowledgeNode.objects.select_related(
                         "source_collection",
@@ -732,25 +857,27 @@ class GraphViewSet(
                         "graph_drift_search_config",
                     ),
                 ),
+                "labels",
                 *GraphSerializer.authorship_prefetch_lookups(),
             )
-            .all()
         )
-        return qs.filter(org_id=self.get_active_org_id()).order_by("-id")
 
     def perform_create(self, serializer):
         org_id = self.get_active_org_id()
-        created_graph = serializer.save(org_id=org_id, created_by=resolve_author(self.request.user))
-        GraphOrganization.objects.create(graph=created_graph)
+        # One transaction: the flow never exists without what is written with it, the
+        # rules that hide it from roles among them (NewEntityPermissionWriter).
+        with transaction.atomic():
+            created_graph = serializer.save(
+                org_id=org_id, created_by=resolve_author(self.request.user)
+            )
+            GraphOrganization.objects.create(graph=created_graph)
 
     def check_copy_allowed(self, request, instance) -> None:
         # Copied trigger nodes are live at once (they share the source's webhook trigger).
         if TriggerNodeInspector.has_any_in_graph(instance):
             trigger_node_access.assert_user_may_recreate(request.user, instance.org_id)
-        # Copied code is the caller's own, and reads the secrets it declares.
-        declared = SecretCodeInspector.declared_in_graph(instance)
-        if declared:
-            secret_code_access.assert_user_may_recreate(request.user, instance.org_id, declared)
+        # What the copy references, its code's secrets among them, is checked by
+        # `GraphCopyService.copy` before it writes anything.
 
     @extend_schema(
         request=GraphNodesPartialExportSerializer,
@@ -796,7 +923,9 @@ class GraphViewSet(
         org_id = self.get_active_org_id()
         if vd["replace_existing"]:
             # Replacing overwrites existing flows in place, like partial_import and
-            # save_flow; the action map only gates CREATE.
+            # save_flow; the action map only gates CREATE. Edit on some flow, refused
+            # early: Edit on the very flow it replaces is asked when the import writes
+            # over it (`GraphStrategy._assert_may_replace`).
             assert_org_permission(request.user, org_id, ResourceType.FLOWS, Permission.UPDATE)
 
         data = self.import_export_service.import_entity(
@@ -866,10 +995,11 @@ class GraphViewSet(
         input_serializer.is_valid(raise_exception=True)
 
         graph = self.get_object()
-        # Creating or editing a trigger node, even only moving it, needs USE; deleting
-        # one does not. Checked after get_object so a foreign flow stays a 404.
+        # Creating or editing a trigger node, even only moving it, needs Run on this
+        # flow; deleting one does not. Checked after get_object so a foreign or hidden
+        # flow stays a 404.
         if any(input_serializer.validated_data[key] for key in TRIGGER_NODE_LIST_KEYS):
-            trigger_node_access.assert_may_write(request.user, graph.org_id)
+            trigger_node_access.assert_may_write(request.user, graph)
         # BulkSaveValidationError (400) and GraphSaveVersionConflictError (409) reach the
         # exception handler, which names each problem by its node list, position and field.
         GraphBulkSaveService().save(graph, input_serializer.validated_data, request=request)
@@ -890,14 +1020,38 @@ class GraphViewSet(
 
     @action(detail=True, methods=["get"], url_path="subflow-usage")
     def subflow_usage(self, request, pk=None):
-        """Return the IDs of flows that reference this flow as a subgraph node."""
+        """Return the flows that use this flow as a subflow.
+
+        `parent_flows` names every one (references show names); a flow the caller cannot
+        view has a null id. `parent_flow_ids` lists the ids of the flows the caller may
+        view only. One query.
+        """
         graph = self.get_object()
-        parent_flow_ids = list(
-            SubGraphNode.objects.filter(subgraph=graph, graph__org_id=self.get_active_org_id())
-            .values_list("graph_id", flat=True)
-            .distinct()
+        using_flow_ids = SubGraphNode.objects.filter(
+            subgraph=graph, graph__org_id=self.get_active_org_id()
+        ).values("graph_id")
+        parents = (
+            self.get_entity_permission_resolver()
+            .with_actions(kind_for("flow"), Graph.objects.filter(pk__in=using_flow_ids))
+            .order_by("pk")
+            .values_list("pk", "name", _MASK_ANNOTATION)
         )
-        return Response({"parent_flow_ids": parent_flow_ids})
+        shown = [
+            _shown_reference(flow_id, name, viewable=bool(mask & Permission.READ))
+            for flow_id, name, mask in parents
+        ]
+        return Response(
+            {
+                "parent_flow_ids": [parent["id"] for parent in shown if parent["id"] is not None],
+                "parent_flows": shown,
+            }
+        )
+
+    @extend_schema(**GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER)
+    @action(detail=True, methods=["get"], url_path="storage-access-summary")
+    def storage_access_summary(self, request, pk=None):
+        summary = FlowFileAccessSummary(self.get_object(), self.get_entity_permission_resolver())
+        return Response(summary.build())
 
     @extend_schema(**GRAPH_DELETE_BY_UUID_DELETE)
     @action(
@@ -917,13 +1071,22 @@ class GraphViewSet(
         if graph is None:
             raise GraphNotFoundError()
 
+        self.check_object_permissions(request, graph)
         self.perform_destroy(graph)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class GraphLightViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
+class GraphLightViewSet(
+    EntityPermissionQuerysetMixin, OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
+):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
+    entity_permission_kind = "flow"
+    queryset = (
+        Graph.objects.defer("metadata")
+        .prefetch_related("tags", "labels", *authorship_prefetches())
+        .order_by("-id")
+    )
     serializer_class = GraphLightSerializer
     filter_backends = [
         DjangoFilterBackend,
@@ -933,13 +1096,9 @@ class GraphLightViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
     filterset_fields = ["epicchat_enabled"]
     search_fields = ["name", "description"]
 
-    def get_queryset(self):
-        return (
-            Graph.objects.only("id", "name", "description", "created_by")
-            .prefetch_related("tags", "labels", *authorship_prefetches())
-            .filter(org_id=self.get_active_org_id())
-            .order_by("-id")
-        )
+
+class _GraphVersionFilter(FilterSet):
+    graph_id = _item_id_filter("graph_id")
 
 
 @extend_schema_view(
@@ -1067,6 +1226,7 @@ class GraphLightViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
     bulk_delete=extend_schema(**GRAPH_VERSION_BULK_DELETE_POST),
 )
 class GraphVersionViewSet(
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     BulkDeleteActionMixin,
     # A DELETE records who binned the version. The bin's own actions are on
@@ -1081,24 +1241,33 @@ class GraphVersionViewSet(
     org_filter_path = "graph__org_id"
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
+    # A version is its flow's content: saving or removing one edits the flow. Creating a
+    # flow from a version copies its flow: View on it and Create on flows.
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
+        "create": Permission.UPDATE,
+        "destroy": Permission.UPDATE,
         "all": Permission.READ,
         "restore": Permission.UPDATE,
         "create_graph": Permission.CREATE,
-        "bulk_delete": Permission.DELETE,
+        "bulk_delete": Permission.UPDATE,
         "preview": Permission.READ,
     }
     delete_service_class = GraphVersionDeleteService
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["graph_id"]
+    filterset_class = _GraphVersionFilter
 
     def get_queryset(self):
         manager = GraphVersion.all_objects if self.action == "all" else GraphVersion.objects
         qs = manager.all()
         if self.action in ("list", "all"):
             qs = qs.defer("snapshot", "dependencies")
-        return qs.filter(graph__org_id=self.get_active_org_id()).order_by("-created_at", "-id")
+        # Built here rather than by the mixins, which narrow `queryset`: the manager
+        # depends on the action. A version of a flow the caller cannot view is not found.
+        return qs.filter(
+            graph__org_id=self.get_active_org_id(),
+            graph__in=self._viewable_items().values("pk"),
+        ).order_by("-created_at", "-id")
 
     def get_serializer_class(self):
         if self.action == "create":
@@ -1108,14 +1277,12 @@ class GraphVersionViewSet(
         return GraphVersionReadSerializer
 
     def create(self, request, *args, **kwargs):
-        serializer_class = self.get_serializer_class()
-        write_serializer = serializer_class(data=request.data)
+        # The flow field requires Edit on the flow, and answers a flow of another org or
+        # one the caller cannot view like a missing one.
+        write_serializer = self.get_serializer(data=request.data)
         write_serializer.is_valid(raise_exception=True)
 
         graph = write_serializer.validated_data["graph"]
-        # Cannot version a flow outside the active org.
-        if graph.org_id != self.get_active_org_id():
-            raise NotFound()
 
         version = GraphVersioningService().save_version(
             graph=graph,
@@ -1161,7 +1328,11 @@ class GraphVersionViewSet(
         expected_save_version = input_serializer.validated_data["save_version"]
 
         version = self.get_object()
-        assert_user_may_create_flow_from(request.user, version)
+        # The trigger nodes land in this very flow, so Run on it decides.
+        if self._snapshot_holds_trigger_nodes(version):
+            trigger_node_access._assert_may_recreate_into(
+                EntityPermissionResolver.for_request(request), version.graph
+            )
         backup = request.query_params.get("backup", "").lower() == "true"
         # The restore writes the version's flow name back onto this same instance.
         previous_flow_name = version.graph.name
@@ -1198,8 +1369,12 @@ class GraphVersionViewSet(
 
     @action(detail=True, methods=["post"], url_path="create-graph")
     def create_graph(self, request, *args, **kwargs):
+        # A flow made from a version is a copy of its flow: like copying the flow, it needs
+        # View on that flow (the lookup) and Create on the type (the action map). The new
+        # flow has no actions of its own yet: the Default Actions decide.
         version = self.get_object()
-        assert_user_may_create_flow_from(request.user, version)
+        if self._snapshot_holds_trigger_nodes(version):
+            trigger_node_access.assert_user_may_recreate(request.user, version.graph.org_id)
         result = GraphVersioningService().create_graph_from_version(version, user=request.user)
         record_user_action(
             action=UserAction.CREATED,
@@ -1207,6 +1382,12 @@ class GraphVersionViewSet(
             target=Graph.objects.only(*fields_to_describe(Graph)).get(pk=result["graph_id"]),
         )
         return Response(result, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _snapshot_holds_trigger_nodes(version: GraphVersion) -> bool:
+        # The stored snapshot, before any conversion: trigger node types and the
+        # `nodes` layout are the same in every snapshot version.
+        return TriggerNodeInspector.has_any_in_flow_entry(version.snapshot or {})
 
     @action(detail=True, methods=["get"], url_path="preview")
     def preview(self, request, *args, **kwargs):
@@ -1219,8 +1400,9 @@ class GraphVersionViewSet(
 
 
 class PythonNodeViewSet(
+    FlowNodeSaveLockViewSetMixin,
     SecretUseCheckedViewSetMixin,
-    StorageGrantCheckedViewSetMixin,
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1228,15 +1410,15 @@ class PythonNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
-    queryset = PythonNode.objects.prefetch_related(*authorship_prefetches())
+    queryset = PythonNode.objects.prefetch_related(*authorship_prefetches(), _FLOW_FILE_PICKS)
     serializer_class = PythonNodeSerializer
     secret_use_check = check_python_node_write
 
 
 class FileExtractorNodeViewSet(
-    StorageGrantCheckedViewSetMixin,
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1244,13 +1426,16 @@ class FileExtractorNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
-    queryset = FileExtractorNode.objects.prefetch_related(*authorship_prefetches())
+    queryset = FileExtractorNode.objects.prefetch_related(
+        *authorship_prefetches(), _FLOW_FILE_PICKS
+    )
     serializer_class = FileExtractorNodeSerializer
 
 
 class KnowledgeNodeViewSet(
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1258,7 +1443,7 @@ class KnowledgeNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = KnowledgeNode.objects.select_related(
         "naive_search_config",
@@ -1284,7 +1469,7 @@ class KnowledgeNodeViewSet(
 
 
 class AudioTranscriptionNodeViewSet(
-    StorageGrantCheckedViewSetMixin,
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1292,14 +1477,18 @@ class AudioTranscriptionNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
-    queryset = AudioTranscriptionNode.objects.prefetch_related(*authorship_prefetches())
+    queryset = AudioTranscriptionNode.objects.prefetch_related(
+        *authorship_prefetches(), _FLOW_FILE_PICKS
+    )
     serializer_class = AudioTranscriptionNodeSerializer
 
 
 class TaskNodeViewSet(
+    FlowNodeSaveLockViewSetMixin,
     SecretUseCheckedViewSetMixin,
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1307,7 +1496,7 @@ class TaskNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = {**FLOW_CONTENT_ACTION_MAP, "combine": Permission.READ}
+    rbac_action_map = {**CONTENT_FOLLOWS_ROOT_ACTION_MAP, "combine": Permission.READ}
     org_filter_path = "graph__org_id"
     queryset = TaskNode.objects.select_related("inline_surface").prefetch_related(
         *authorship_prefetches(),
@@ -1342,12 +1531,16 @@ class TaskNodeViewSet(
         assert_org_permission(
             request.user, self.get_active_org_id(), ResourceType.SURFACES, Permission.READ
         )
-        combined = NodeSurfaceService.build_combined_surface(node)
-        return Response(combined, status=status.HTTP_200_OK)
+        shown = NodeSurfaceService._combined_surface_shown_to(
+            node, EntityPermissionResolver.for_request(request)
+        )
+        return Response(shown, status=status.HTTP_200_OK)
 
 
 class AgentNodeViewSet(
+    FlowNodeSaveLockViewSetMixin,
     SecretUseCheckedViewSetMixin,
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1355,7 +1548,7 @@ class AgentNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = {**FLOW_CONTENT_ACTION_MAP, "combine": Permission.READ}
+    rbac_action_map = {**CONTENT_FOLLOWS_ROOT_ACTION_MAP, "combine": Permission.READ}
     org_filter_path = "graph__org_id"
     queryset = AgentNode.objects.select_related("inline_surface").prefetch_related(
         *authorship_prefetches(),
@@ -1392,23 +1585,27 @@ class AgentNodeViewSet(
         assert_org_permission(
             request.user, self.get_active_org_id(), ResourceType.SURFACES, Permission.READ
         )
-        combined = NodeSurfaceService.build_combined_surface(node)
-        return Response(combined, status=status.HTTP_200_OK)
+        shown = NodeSurfaceService._combined_surface_shown_to(
+            node, EntityPermissionResolver.for_request(request)
+        )
+        return Response(shown, status=status.HTTP_200_OK)
 
 
-class AgentNodeTaskViewSet(OrgScopedChildViewSetMixin, viewsets.ModelViewSet):
+class AgentNodeTaskViewSet(
+    EntityPermissionQuerysetMixin, OrgScopedChildViewSetMixin, viewsets.ModelViewSet
+):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "agent_node__graph__org_id"
+    entity_permission_kind = "flow"
+    entity_permission_root_path = "agent_node__graph"
     queryset = AgentNodeTask.objects.all()
     serializer_class = AgentNodeTaskSerializer
     filter_backends = [DjangoFilterBackend]
 
     class AgentNodeTaskFilter(FilterSet):
-        # Plain number, not ModelChoiceFilter: that validates against every org's
-        # agent nodes, so a foreign id (200, empty) would be distinguishable from a missing one (400).
-        agent_node = NumberFilter(field_name="agent_node_id")
+        agent_node = _item_id_filter("agent_node_id")
 
     filterset_class = AgentNodeTaskFilter
 
@@ -1421,27 +1618,49 @@ class AgentNodeTaskViewSet(OrgScopedChildViewSetMixin, viewsets.ModelViewSet):
                 error.message_dict if hasattr(error, "message_dict") else error.messages
             ) from error
 
+    # Both save through `_clean_and_save`, not the mixin's own save, so they check the
+    # parent themselves: a task goes only under an agent node of a flow in the active
+    # org that the caller may Edit, and a PATCH cannot move it elsewhere.
     @transaction.atomic
     def perform_create(self, serializer):
-        # Parent org lives on agent_node.graph, so the mixin's default assert
-        # (which reads parent.org_id) does not apply — check explicitly.
-        agent_node = serializer.validated_data.get("agent_node")
-        if agent_node is not None and (agent_node.graph.org_id != self.get_active_org_id()):
-            raise NotFound()
-        self._clean_and_save(serializer)
+        self._assert_parent_in_active_org(serializer)
+        with self._judged_as_changes_of(serializer.validated_data["agent_node"]):
+            self._clean_and_save(serializer)
 
     @transaction.atomic
     def perform_update(self, serializer):
-        # Parent org lives on agent_node.graph — same reasoning as
-        # perform_create: a PATCH could otherwise reassign agent_node to
-        # another org's parent.
-        agent_node = serializer.validated_data.get("agent_node")
-        if agent_node is not None and (agent_node.graph.org_id != self.get_active_org_id()):
-            raise NotFound()
-        self._clean_and_save(serializer)
+        self._assert_parent_in_active_org(serializer)
+        with self._judged_as_changes_of(
+            serializer.instance.agent_node,
+            serializer.validated_data.get("agent_node", serializer.instance.agent_node),
+        ):
+            self._clean_and_save(serializer)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        with self._judged_as_changes_of(instance.agent_node):
+            super().perform_destroy(instance)
+
+    @contextmanager
+    def _judged_as_changes_of(self, *agent_nodes) -> Iterator[None]:
+        """Judge the write of a task as a change of each agent node it leaves or joins.
+
+        A task is part of its agent node: on a node locked for the caller
+        (`NodeFileAccessLock`) adding, changing, moving or deleting one is refused like
+        any other change of the node. Each node is judged in its own flow.
+        """
+        with ExitStack() as judged:
+            for agent_node in sorted(set(agent_nodes), key=lambda node: node.pk):
+                judged.enter_context(
+                    judged_by_the_node_lock(
+                        AgentNodeSerializer(context=self.get_serializer_context()), agent_node
+                    )
+                )
+            yield
 
 
 class EdgeViewSet(
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1449,7 +1668,7 @@ class EdgeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = Edge.objects.all()
     serializer_class = EdgeSerializer
@@ -1466,10 +1685,14 @@ class GraphSessionMessageFilter(FilterSet):
         fields = ["session_id", "parent_subgraph_execution_id"]
 
 
-class GraphSessionMessageReadOnlyViewSet(OrgScopedChildViewSetMixin, ReadOnlyModelViewSet):
+class GraphSessionMessageReadOnlyViewSet(
+    EntityPermissionQuerysetMixin, OrgScopedChildViewSetMixin, ReadOnlyModelViewSet
+):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     org_filter_path = "session__graph__org_id"
+    entity_permission_kind = "flow"
+    entity_permission_root_path = "session__graph"
     queryset = GraphSessionMessage.objects.all().order_by("id")
     serializer_class = GraphSessionMessageSerializer
     filter_backends = [DjangoFilterBackend]
@@ -1484,6 +1707,7 @@ class GraphSessionMessageReadOnlyViewSet(OrgScopedChildViewSetMixin, ReadOnlyMod
 
 
 class StartNodeModelViewSet(
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1491,13 +1715,14 @@ class StartNodeModelViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = StartNode.objects.prefetch_related(*authorship_prefetches())
     serializer_class = StartNodeSerializer
 
 
 class EndNodeModelViewSet(
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1505,13 +1730,14 @@ class EndNodeModelViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = EndNode.objects.prefetch_related(*authorship_prefetches())
     serializer_class = EndNodeSerializer
 
 
 class SubGraphNodeModelViewSet(
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1519,7 +1745,7 @@ class SubGraphNodeModelViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = SubGraphNode.objects.prefetch_related(
         *authorship_prefetches(),
@@ -1530,6 +1756,7 @@ class SubGraphNodeModelViewSet(
 
 
 class DecisionTableNodeModelViewSet(
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1537,11 +1764,11 @@ class DecisionTableNodeModelViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = DecisionTableNode.objects.prefetch_related(*authorship_prefetches())
     serializer_class = DecisionTableNodeSerializer
-    filter_backends = [DjangoFilterBackend]
+    filter_backends = [_FlowContentFilterBackend]
     filterset_fields = ["graph"]
 
     @transaction.atomic
@@ -1584,6 +1811,9 @@ class DecisionTableNodeModelViewSet(
             },
         )
         node_serializer.is_valid(raise_exception=True)
+        # Saved here, not in perform_create / perform_update, so the parent flow is
+        # checked here: Edit on the flow the node goes into or moves to.
+        self._assert_parent_in_active_org(node_serializer)
         node = node_serializer.save()
 
         # Org isolation: each condition group's next_node_id must reference a node
@@ -1645,6 +1875,7 @@ class DecisionTableNodeModelViewSet(
     export_jobs=extend_schema(request=ClassificationDecisionTableExportJobCreateSerializer),
 )
 class ClassificationDecisionTableNodeModelViewSet(
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ExportJobActionMixin,
@@ -1653,7 +1884,7 @@ class ClassificationDecisionTableNodeModelViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = {
-        **FLOW_CONTENT_ACTION_MAP,
+        **CONTENT_FOLLOWS_ROOT_ACTION_MAP,
         "export_jobs": Permission.EXPORT,
         "explain": Permission.UPDATE,
         "explanations": Permission.UPDATE,
@@ -1665,9 +1896,11 @@ class ClassificationDecisionTableNodeModelViewSet(
         linked_secrets_prefetch("pre_python_code"),
         linked_secrets_prefetch("post_python_code"),
         *authorship_prefetches(),
+        f"pre_{_FLOW_FILE_PICKS}",
+        f"post_{_FLOW_FILE_PICKS}",
     )
     serializer_class = ClassificationDecisionTableNodeSerializer
-    filter_backends = [DjangoFilterBackend]
+    filter_backends = [_FlowContentFilterBackend]
     filterset_fields = ["graph"]
     export_job_definition = export_definition(
         TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE
@@ -1681,20 +1914,26 @@ class ClassificationDecisionTableNodeModelViewSet(
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
-        node, _ = self._node_service.create_or_update(data=request.data, request=request)
+        node = self._create_or_update(request)
         return Response(self.get_serializer(node).data, status=status.HTTP_201_CREATED)
 
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
-        instance = self.get_object()
-        node, _ = self._node_service.create_or_update(
-            data=request.data,
-            instance=instance,
-            partial=partial,
-            request=request,
-        )
+        node = self._create_or_update(request, self.get_object(), partial=partial)
         return Response(self.get_serializer(node).data, status=status.HTTP_200_OK)
+
+    def _create_or_update(self, request, instance=None, *, partial: bool = False):
+        # `get_serializer` narrows the `graph` field: a flow the caller cannot view fails
+        # there like a missing one. The flow the node goes into needs Edit.
+        node_data, children = self._node_service._split_children(request.data)
+        serializer = self.get_serializer(instance, data=node_data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self._assert_parent_in_active_org(serializer)
+        node, _ = self._node_service.create_or_update(
+            serializer, children, partial=partial, request=request
+        )
+        return node
 
     @extend_schema(
         request=CdtExplainRequestSerializer,
@@ -1720,6 +1959,10 @@ class ClassificationDecisionTableNodeModelViewSet(
         serializer = CdtExplainRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        # The service looks the node up in the org alone; a node of a flow the caller
+        # cannot view is refused here with the service's own answer for a missing node.
+        if not self.get_queryset().filter(pk=pk).exists():
+            raise ClassificationDecisionTableNodeNotFoundError(pk)
 
         result = self._explain_service.explain(
             pk=pk,
@@ -1769,16 +2012,19 @@ class ClassificationDecisionTableNodeModelViewSet(
 )
 class McpToolViewSet(
     SecretUseCheckedViewSetMixin,
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     CopyActionMixin,
     ExportJobActionMixin,
     InspectActionMixin,
     ToolUsageActionsMixin,
+    _ItemBulkDeleteToRecycleBinMixin,
     RecycleBinActionsMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
+    entity_permission_kind = "mcp_tool"
     recycle_bin_resource_key = RecycleBinSource.MCP_TOOL
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
@@ -1800,7 +2046,7 @@ class McpToolViewSet(
     secret_use_check = check_mcp_tool_write
 
     queryset = McpTool.objects.select_related("auth_secret").prefetch_related(
-        *authorship_prefetches()
+        "labels", *authorship_prefetches()
     )
     serializer_class = McpToolSerializer
     filter_backends = [DjangoFilterBackend]
@@ -1869,23 +2115,28 @@ class McpToolViewSet(
         self.perform_update(serializer)
         return Response(serializer.data)
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the tool, unless the save changes how it is reached or called and the caller may not.
+
+        Raises:
+            MachineFileAccessDeniedError: The save changes a field the run takes and the
+                caller lacks a file action of an agent or task node that allows the tool.
+        """
+        # The lock judges the tool as this save finds it.
+        lock_org_checked_saves(serializer.instance.org_id)
+        serializer.instance.refresh_from_db(
+            from_queryset=McpTool.all_objects.select_for_update(no_key=True, of=("self",))
+        )
+        NodeRunInputLock(
+            MachineFileAccessCeiling(self.get_entity_permission_resolver())
+        ).assert_may_change_mcp_tool(serializer.instance, serializer.validated_data)
+        super().perform_update(serializer)
+
     @extend_schema(**MCP_TOOL_BULK_DELETE_POST)
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
-        body = BulkIdsSerializer(data=request.data)
-        body.is_valid(raise_exception=True)
-        ids = body.validated_data["ids"]
-        # Each binned tool records itself; a request that binned none records nothing.
-        mark_request_handled()
-
-        with transaction.atomic():
-            # McpTool has no built-in concept — every matching id is deletable.
-            tool_list = McpTool.objects.filter(id__in=ids, org_id=self.get_active_org_id())
-            deleted_count = tool_list.count()
-            for tool in tool_list:
-                move_to_recycle_bin(tool, request.user)
-
-        return Response({"deleted": deleted_count, "ids": ids}, status=status.HTTP_200_OK)
+        return self._bulk_delete_to_recycle_bin(request)
 
     @extend_schema(**MCP_TOOL_USAGE_POST)
     @action(detail=False, methods=["post"], url_path="usage")
@@ -1913,7 +2164,9 @@ class McpToolViewSet(
         return Response(data, status=status.HTTP_200_OK)
 
 
-class GraphOrganizationViewSet(OrgScopedChildViewSetMixin, viewsets.ReadOnlyModelViewSet):
+class GraphOrganizationViewSet(
+    _FlowContentViewSetMixin, OrgScopedChildViewSetMixin, viewsets.ReadOnlyModelViewSet
+):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     org_filter_path = "graph__org_id"
@@ -1922,7 +2175,9 @@ class GraphOrganizationViewSet(OrgScopedChildViewSetMixin, viewsets.ReadOnlyMode
 
 
 # TODO refactor to use user_variable for persistent variables
-class GraphOrganizationUserViewSet(OrgScopedChildViewSetMixin, viewsets.ReadOnlyModelViewSet):
+class GraphOrganizationUserViewSet(
+    _FlowContentViewSetMixin, OrgScopedChildViewSetMixin, viewsets.ReadOnlyModelViewSet
+):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     org_filter_path = "graph__org_id"
@@ -1936,26 +2191,28 @@ class GraphOrganizationUserViewSet(OrgScopedChildViewSetMixin, viewsets.ReadOnly
     partial_update=extend_schema(**WEBHOOK_TRIGGER_NODE_PARTIAL_UPDATE),
 )
 class WebhookTriggerNodeViewSet(
+    FlowNodeSaveLockViewSetMixin,
     SecretUseCheckedViewSetMixin,
-    StorageGrantCheckedViewSetMixin,
-    OrgScopedChildViewSetMixin,
     TriggerNodeUsePermissionMixin,
+    _FlowContentViewSetMixin,
+    OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = WebhookTriggerNode.objects.select_related("webhook_trigger").prefetch_related(
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.
         *authorship_prefetches("webhook_trigger"),
+        _FLOW_FILE_PICKS,
     )
     serializer_class = WebhookTriggerNodeSerializer
     secret_use_check = check_webhook_trigger_node_write
-    filter_backends = [DjangoFilterBackend]
+    filter_backends = [_FlowContentFilterBackend]
     filterset_fields = ["graph", "node_name", "webhook_trigger__path"]
 
     def get_serializer_class(self):
@@ -2009,19 +2266,13 @@ class WebhookTriggerViewSet(
     def update(self, request, *args, **kwargs):
         # Also serves partial_update. Re-keying or re-pathing a trigger
         # that nodes are attached to can bring them live (and Telegram `auth_kind`
-        # re-registers every attached node), so it needs flows:USE like editing the
-        # nodes. Checked after get_object (another org's trigger stays a 404) and
-        # before any body-dependent check, so a caller without USE always gets the
-        # same 403.
+        # re-registers every attached node), so it needs Run on every flow using it,
+        # like editing the nodes. Checked after get_object (another org's trigger
+        # stays a 404) and before any body-dependent check, so a caller without Run
+        # always gets the same 403.
         instance = self.get_object()
-        self._assert_may_write_attached_trigger_nodes(request, instance)
-
+        trigger_node_access.assert_may_edit_shared_webhook(request.user, instance)
         return super().update(request, *args, **kwargs)
-
-    @staticmethod
-    def _assert_may_write_attached_trigger_nodes(request, trigger: WebhookTrigger) -> None:
-        if TriggerNodeInspector.has_any_attached_to_webhook_trigger(trigger):
-            trigger_node_access.assert_may_write(request.user, trigger.org_id)
 
     def perform_update(self, serializer):
         self.run_secret_use_check(serializer.instance, serializer.validated_data)
@@ -2033,7 +2284,7 @@ class WebhookTriggerViewSet(
         """Stop the trigger answering on its old one-segment URL; a no-op once stopped."""
         trigger = self.get_object()
         # Like update(): ending a URL decides whether the attached nodes receive deliveries.
-        self._assert_may_write_attached_trigger_nodes(request, trigger)
+        trigger_node_access.assert_may_edit_shared_webhook(request.user, trigger)
         if WebhookTriggerService().stop_legacy_url(trigger):
             record_last_edit(trigger, request.user)
             record_user_action(action=UserAction.UPDATED, org_id=trigger.org_id, target=trigger)
@@ -2054,19 +2305,20 @@ class WebhookTriggerViewSet(
     @extend_schema(**WEBHOOK_TRIGGER_FLOWS_GET)
     @action(detail=True, methods=["get"], url_path="flows")
     def flows_using_trigger(self, request, pk=None):
-        """Return the flows whose trigger nodes make updating this trigger need flows:USE."""
+        """Return the flows whose trigger nodes make updating this trigger need Run on them."""
         graphs = TriggerNodeInspector.graphs_attached_to_webhook_trigger(self.get_object())
-        effective_permissions = PermissionResolver().resolve(
-            user=request.user, org_id=self.get_active_org_id()
+        # Names of related flows are always shown; the id only of a flow the caller
+        # may view.
+        rows = (
+            EntityPermissionResolver.for_request(request)
+            .with_actions(kind_for("flow"), graphs)
+            .order_by("name", "id")
+            .values_list("id", "name", _MASK_ANNOTATION)[: self.flows_using_trigger_limit]
         )
-        # Names only for callers who could list these flows anyway; the count is safe
-        # for anyone who may read the trigger.
-        if effective_permissions.can(ResourceType.FLOWS, Permission.READ):
-            flows = list(
-                graphs.order_by("name", "id").values("id", "name")[: self.flows_using_trigger_limit]
-            )
-        else:
-            flows = []
+        flows = [
+            _shown_reference(flow_id, name, viewable=bool(mask & Permission.READ))
+            for flow_id, name, mask in rows
+        ]
         payload = {"flow_count": graphs.count(), "flows": flows}
         return Response(WebhookTriggerFlowsSerializer(payload).data)
 
@@ -2076,10 +2328,13 @@ class WebhookTriggerViewSet(
     update=extend_schema(**TELEGRAM_TRIGGER_NODE_WRITE),
     partial_update=extend_schema(**TELEGRAM_TRIGGER_NODE_WRITE),
 )
+# NOTE: no FlowNodeSaveLockViewSetMixin. The node's post_save calls the Telegram API
+# before returning, which must not run inside a transaction holding the flow's lock.
 class TelegramTriggerNodeViewSet(
     SecretUseCheckedViewSetMixin,
-    OrgScopedChildViewSetMixin,
     TriggerNodeUsePermissionMixin,
+    _FlowContentViewSetMixin,
+    OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
     ModelViewSet,
@@ -2087,7 +2342,7 @@ class TelegramTriggerNodeViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = {
-        **FLOW_CONTENT_ACTION_MAP,
+        **CONTENT_FOLLOWS_ROOT_ACTION_MAP,
         "webhook_info": Permission.READ,
         "register_webhook": Permission.UPDATE,
     }
@@ -2125,23 +2380,25 @@ class TelegramTriggerNodeViewSet(
     partial_update=extend_schema(**SCHEDULE_TRIGGER_NODE_WRITE),
 )
 class ScheduleTriggerNodeViewSet(
-    OrgScopedChildViewSetMixin,
     TriggerNodeUsePermissionMixin,
+    _FlowContentViewSetMixin,
+    OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
     ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = ScheduleTriggerNode.objects.prefetch_related(*authorship_prefetches())
     serializer_class = ScheduleTriggerNodeSerializer
-    filter_backends = [DjangoFilterBackend]
+    filter_backends = [_FlowContentFilterBackend]
     filterset_fields = ["graph", "is_active", "run_mode"]
 
 
 class GraphNoteViewSet(
+    _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -2149,7 +2406,7 @@ class GraphNoteViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = GraphNote.objects.prefetch_related(*authorship_prefetches())
     serializer_class = GraphNoteSerializer
@@ -2246,6 +2503,7 @@ class AgentLabelViewSet(BaseLabelViewSet):
 
 
 class SecretViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     RecycleBinActionsMixin,
     mixins.ListModelMixin,
@@ -2258,10 +2516,16 @@ class SecretViewSet(
 
     Closed to USER and SYSTEM API keys; a plugin service account passes when its
     declared access grants the action. No caller ever reads a value back.
+
+    Each secret is checked per item: only the secrets the caller may View are listed,
+    read or reported in `usage`, changing one's value needs Edit on it (and Run on
+    every flow whose trigger nodes authenticate with it) and deleting one needs Delete
+    on it.
     """
 
     permission_classes = [IsAuthenticated, DenyPersonalAndSystemApiKeys, HasOrgPermission]
     rbac_resource_type = ResourceType.SECRETS
+    entity_permission_kind = "secret"
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         **RECYCLE_BIN_ACTION_MAP,
@@ -2289,6 +2553,12 @@ class SecretViewSet(
     def value(self, request, pk=None):
         """Change this secret's value; its id and name, and so every binding, stay."""
         secret = self.get_object()
+        # The new value re-keys the trigger nodes authenticating with the secret, so it
+        # is a trigger-node write on every flow holding one, as editing a shared webhook
+        # trigger is. After get_object (a hidden secret stays a 404), before the body.
+        trigger_node_access.assert_run_on_every_flow(
+            request.user, secret.org_id, TriggerNodeInspector.graphs_using_secret(secret)
+        )
         serializer = SecretValueSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         secret_service.change_value(
@@ -2381,12 +2651,16 @@ class AuditFilterPresetViewSet(OrgScopedViewSetMixin, ExportJobActionMixin, view
         preset = self.get_object()
         serializer = AuditFilterPresetCopySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        clone = AuditFilterPresetCopyService().copy(
-            preset,
-            name=serializer.validated_data.get("name"),
-            org_id=self.get_active_org_id(),
-            created_by=request.user,
-            is_shared=serializer.validated_data["is_shared"],
+        clone = (
+            AuditFilterPresetCopyService()
+            .copy(
+                preset,
+                name=serializer.validated_data.get("name"),
+                org_id=self.get_active_org_id(),
+                created_by=request.user,
+                is_shared=serializer.validated_data["is_shared"],
+            )
+            .instance
         )
         record_copy(preset, clone)
         return Response(self.get_serializer(clone).data, status=201)

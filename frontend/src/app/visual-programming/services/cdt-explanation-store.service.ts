@@ -11,6 +11,7 @@ import { toStoredCdtExplanations } from '../utils/cdt-explanations';
 import { CdtExplanationCacheService } from './cdt-explanation-cache.service';
 import { FlowService } from './flow.service';
 import { FlowReadOnlyService } from './flow-readonly.service';
+import { NodePanelWriteGate } from './node-panel-write-gate.service';
 import { SidePanelService } from './side-panel.service';
 
 /**
@@ -58,9 +59,11 @@ export interface CdtExplanationScopeOptions extends CdtExplanationNodeRef {
  * it so (the next full save carries the explanations), and the write-through to
  * `CdtExplanationCacheService` keeps the text through a reload.
  *
- * A read-only editor (no Flows:Update, or a version preview) only reads: `set` and
- * `move` are no-ops there, so nothing reaches the node, the cache or a save. The
- * dialog hides its Explain actions in that case; this is the backstop. A preview also
+ * A table its panel may not write (`NodePanelWriteGate`: no Flows:Update, a version
+ * preview, or a node locked by its files) is only read: `set` and `move` are no-ops
+ * there, so nothing reaches the node, the cache or a save. The dialog hides its Explain
+ * actions when it opens on such a table; this is the backstop, also for a lock that
+ * arrives while the dialog is open. A preview also
  * skips the cache: that holds the live editor's text, and the preview shows only what
  * the version stored.
  *
@@ -71,6 +74,7 @@ export class CdtExplanationStoreService {
     private readonly flowService = inject(FlowService);
     private readonly sidePanelService = inject(SidePanelService);
     private readonly flowReadOnly = inject(FlowReadOnlyService);
+    private readonly nodePanelWriteGate = inject(NodePanelWriteGate);
     private readonly cache = inject(CdtExplanationCacheService);
 
     public forNode(options: CdtExplanationScopeOptions): CdtExplanationScope {
@@ -79,9 +83,9 @@ export class CdtExplanationStoreService {
                 this.findNode(options.nodeId)?.explanations?.[stepKey] ??
                 (this.flowReadOnly.isPreview ? null : this.cache.get(this.cacheKey(options, stepKey))),
             set: (stepKey, value) => {
-                if (this.flowReadOnly.isReadOnly()) return true;
-
                 const node = this.findNode(options.nodeId);
+                if (!this.mayWrite(node)) return true;
+
                 // Keys filed under a rule that no longer exists are dropped here, the only
                 // place it happens — the node's metadata rides along in every read of the graph.
                 const others: Record<string, CdtExplanation> = {};
@@ -131,9 +135,9 @@ export class CdtExplanationStoreService {
      * keeps today to make room for a longer key.
      */
     public move(table: CdtExplanationNodeRef, moves: readonly CdtExplanationKeyMove[]): void {
-        if (this.flowReadOnly.isReadOnly()) return;
-
         const node = this.findNode(table.nodeId);
+        if (!this.mayWrite(node)) return;
+
         const before = node?.explanations ?? {};
         const moved = moves.filter(({ from }) => Object.hasOwn(before, from));
         if (!node || moved.length === 0) return;
@@ -164,6 +168,11 @@ export class CdtExplanationStoreService {
         // stringify identically and the node stops reading as dirty once it lands.
         const updated = { ...node, explanations };
         this.flowService.updateNode(updated, { skipDecisionTableReset: true });
+    }
+
+    /** Whether the table may be written (the gate); a table deleted from under the dialog by the editor's own state. */
+    private mayWrite(node: ClassificationDecisionTableNodeModel | null): boolean {
+        return node ? this.nodePanelWriteGate.mayWrite(node) : !this.flowReadOnly.isReadOnly();
     }
 
     private cacheKey(table: CdtExplanationNodeRef, stepKey: string): string {

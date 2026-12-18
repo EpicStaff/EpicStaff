@@ -226,6 +226,10 @@ class GraphBulkSaveInputSerializer(serializers.Serializer):
     save_version = serializers.IntegerField(required=True)
     edge_list = serializers.ListField(child=serializers.DictField(), required=False, default=list)
     deleted = DeletedEntitiesSerializer(required=False, default=dict)
+    # The flow's whole list of Flow files, `[{storage_file, actions}]`. No default: left
+    # out, the save leaves the stored rows alone, where an empty list removes them. Its
+    # entries are validated with the rest of the save (`FlowFileSave.validate`).
+    storage_file_permissions = serializers.ListField(child=serializers.DictField(), required=False)
 
     def get_fields(self):
         """

@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { FormArray, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { CustomInputComponent, HintMessageComponent, ValidationErrorsComponent } from '@shared/components';
+import { CustomInputComponent, ValidationErrorsComponent } from '@shared/components';
 
 import { FileExtractorNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
@@ -9,15 +9,16 @@ import { mapFieldRowChanges } from '../../../utils/diff';
 import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { inputMapFromRows } from '../../input-map/input-map-rows';
+import { NodeFlowFilesFieldComponent } from '../shared/node-flow-files-field/node-flow-files-field.component';
 @Component({
     selector: 'app-file-extractor-node-panel',
     imports: [
         ReactiveFormsModule,
         CustomInputComponent,
-        HintMessageComponent,
         InputMapComponent,
         ValidationErrorsComponent,
         DiffFieldMarkComponent,
+        NodeFlowFilesFieldComponent,
     ],
     templateUrl: './file-extractor-node-panel.component.html',
     styleUrls: ['./file-extractor-node-panel.component.scss'],
@@ -46,6 +47,7 @@ export class FileExtractorNodePanelComponent extends BaseSidePanel<FileExtractor
             node_name: [this.node().node_name, this.createNodeNameValidators()],
             input_map: this.fb.array([]),
             output_variable_path: [this.node().output_variable_path || ''],
+            graph_storage_file_permissions: [this.node().graphStorageFilePermissions],
         });
 
         this.initializeInputMap(form);
@@ -61,6 +63,7 @@ export class FileExtractorNodePanelComponent extends BaseSidePanel<FileExtractor
             node_name: this.form.value.node_name,
             input_map: inputMapValue,
             output_variable_path: this.form.value.output_variable_path || null,
+            graphStorageFilePermissions: this.form.get('graph_storage_file_permissions')!.value ?? undefined,
         };
     }
 

@@ -1,7 +1,8 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, EventEmitter, inject, Input, Output } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { TooltipOnOverflowDirective } from '@shared/directives';
+import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { ActionCode, ResourceCode } from '@shared/models';
 
 import { RealtimeAgentDefinition } from '../../../../../features/agent-definitions/models/realtime-agent-definition.model';
 import { ChatAgent, chatAgentTitle, sameChatAgent } from '../../../models/chat-agent.model';
@@ -14,7 +15,7 @@ import {
 
 @Component({
     selector: 'app-chats-sidebar-item',
-    imports: [MatTooltipModule, TooltipOnOverflowDirective],
+    imports: [MatTooltipModule, TooltipOnOverflowDirective, HasEntityActionDirective],
     templateUrl: './chats-sidebar-item.component.html',
     styleUrls: ['./chats-sidebar-item.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -28,6 +29,9 @@ export class ChatsSidebarItemComponent {
     private readonly dialog = inject(Dialog);
 
     public readonly isSelected = computed(() => sameChatAgent(this.chatsService.selectedChatAgent$(), this.chatAgent));
+
+    protected readonly ActionCode = ActionCode;
+    protected readonly ResourceCode = ResourceCode;
 
     get title(): string {
         return chatAgentTitle(this.chatAgent);

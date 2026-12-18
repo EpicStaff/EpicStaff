@@ -22,6 +22,8 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
@@ -44,6 +46,11 @@ from tests.error_envelope import details_by_attr, error_codes
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
+
+
+def _sees_everything(graph):
+    """The resolver of a principal who may View every item of the flow's organization."""
+    return EntityPermissionResolver(EffectivePermissions(is_superadmin=True, role=None), graph.org_id)
 
 
 @pytest.fixture
@@ -888,9 +895,9 @@ async def test_tool_results_from_earlier_turns_reach_the_llm_as_stubs(
     assert stub["tool_call_id"] == "call_1"
     assert stub["content"].startswith("[tool result from an earlier turn")
     assert stub_check(stub["content"])
-    # Everything else, including the current turn's user message, is sent unchanged.
-    assert [message["content"] for message in first_call if message["role"] in ("system", "user")] == [
-        "You are the FA.",
+    # Every user message, including the current turn's, is sent unchanged after the system prompt.
+    assert first_call[0]["role"] == "system"
+    assert [message["content"] for message in first_call if message["role"] == "user"] == [
         "inspect the flow",
         "tell me about node 1",
     ]
@@ -1136,7 +1143,7 @@ def test_get_node_decision_table_includes_decision_rules(graph):
             condition_group=group, condition_name=condition_name, order=0, condition=expression
         )
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     assert result["type"] == "decision_table"
     assert [
@@ -1172,7 +1179,7 @@ def test_get_node_classification_decision_table_includes_decision_rules(graph):
         route_code="neg",
     )
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     assert result["type"] == "classification_decision_table"
     rules = {rule["rule_name"]: rule for rule in result["decision_rules"]}
@@ -1204,8 +1211,8 @@ def test_get_node_classification_decision_table_serializes_with_its_pre_and_post
         graph=graph, node_name="cdt_no_hooks"
     )
 
-    result = get_node(graph.pk, str(node.pk))
-    result_no_hooks = get_node(graph.pk, str(node_no_hooks.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
+    result_no_hooks = get_node(graph.pk, str(node_no_hooks.pk), _resolver=_sees_everything(graph))
 
     json.dumps(result, cls=DjangoJSONEncoder)
     assert "pre_called" in result["pre_python_code_summary"]["code"]
@@ -1232,7 +1239,7 @@ def test_get_node_includes_python_code_summary(graph, node_model, code, entrypoi
         graph=graph, node_name="code_node", python_code=python_code
     )
 
-    summary = get_node(graph.pk, str(node.pk))["python_code_summary"]
+    summary = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))["python_code_summary"]
 
     assert summary["code"] == code
     assert summary["entrypoint"] == entrypoint
@@ -1250,7 +1257,7 @@ def test_get_node_agent_shows_its_llm_temperature_but_never_its_connection(graph
     agent_definition = AgentDefinition.objects.create(org=graph.org, name="writer", llm_config=llm_config)
     node = AgentNode.objects.create(graph=graph, node_name="writer", agent_definition=agent_definition)
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     shown_agent = result["agent_definition"]
     assert (shown_agent["use_default_llm_config"], shown_agent["llm_config_summary"]) == (
@@ -1278,7 +1285,7 @@ def test_get_node_agent_on_the_org_default_names_no_model(graph, llm_config):
         graph=graph, node_name="writer", agent_definition=agent_definition
     )
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     shown_agent = result["agent_definition"]
     assert (shown_agent["use_default_llm_config"], shown_agent["llm_config_summary"]) == (
@@ -1308,7 +1315,7 @@ def test_get_node_trigger_never_exposes_test_payload(org_a, mock_telegram_servic
             graph=org_graph, node_name="telegram_entry", test_payload=test_payload
         )
 
-    result = get_node(org_graph.pk, str(node.pk))
+    result = get_node(org_graph.pk, str(node.pk), _resolver=_sees_everything(org_graph))
 
     assert result.get("type") == node_kind
     assert "test_payload" not in result["config"]
@@ -1347,7 +1354,7 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
         result_variable="sentiment",
     )
 
-    entries = get_node(graph.pk, str(node.pk))["prompt_entries"]
+    entries = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))["prompt_entries"]
 
     assert entries == [
         {
@@ -1389,7 +1396,7 @@ def test_get_node_prompt_entry_whose_config_was_deleted_has_no_config(graph, org
     )
     config.delete()
 
-    [entry] = get_node(graph.pk, str(node.pk))["prompt_entries"]
+    [entry] = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))["prompt_entries"]
 
     assert entry["system_one_config"] is None
 
@@ -1408,7 +1415,7 @@ def test_get_subflow_resolves_the_subflow(graph, org_a, pass_subgraph_pk):
     subgraph = Graph.objects.create(name="Child Flow", description="Does child things.", org=org_a)
     subgraph_node = SubGraphNode.objects.create(graph=graph, subgraph=subgraph, node_name="sg_node")
 
-    result = get_subflow(graph.pk, str(subgraph.pk if pass_subgraph_pk else subgraph_node.pk))
+    result = get_subflow(graph.pk, str(subgraph.pk if pass_subgraph_pk else subgraph_node.pk), _resolver=_sees_everything(graph))
 
     assert "error" not in result, result
     assert result["name"] == "Child Flow"
@@ -1428,7 +1435,7 @@ def test_get_subflow_unknown_id_lists_the_available_subflow_nodes(org_a):
         graph=graph_parent, subgraph=graph_child, node_name="real_sg"
     )
 
-    result = get_subflow(graph_parent.pk, str(subgraph_node.pk + graph_child.pk + 9999))
+    result = get_subflow(graph_parent.pk, str(subgraph_node.pk + graph_child.pk + 9999), _resolver=_sees_everything(graph_parent))
 
     assert str(subgraph_node.pk) in result["error"]
 

@@ -68,15 +68,28 @@ TRIGGER_NODES_REQUIRE_USE_403_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.OBJECT,
     description=(
         "The request would create or edit a trigger node (webhook, Telegram, schedule) "
-        "and the caller lacks USE on flows; nothing was written. Also returned as the "
-        "standard `permission_denied` 403 when the caller lacks the endpoint's own permission."
+        "and the caller lacks Run (USE) on its flow; nothing was written. "
+        "The error's `context` names the flow in `denied_entities`; for flows the caller "
+        "cannot view, `has_hidden_denied_entities` only says that there are some, never how "
+        "many. Also returned as the standard `permission_denied` 403 when the caller lacks "
+        "the endpoint's own permission."
     ),
     examples=[
         OpenApiExample(
-            "Trigger nodes require Use",
+            "Trigger nodes require Run on the flow",
             value=error_example(
                 TriggerNodesRequireUsePermissionError.default_code,
-                TriggerNodesRequireUsePermissionError.default_detail,
+                (
+                    f"{TriggerNodesRequireUsePermissionError.default_detail} You can't run "
+                    'the flow "Support bot": your role does not have Run on it.'
+                ),
+                context={
+                    "denied_entities": [
+                        {"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}
+                    ],
+                    "has_hidden_denied_entities": False,
+                    "more_denied_count": 0,
+                },
                 status_code=403,
             ),
             response_only=True,
@@ -89,8 +102,10 @@ FLOW_WITH_TRIGGER_NODES_403_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.OBJECT,
     description=(
         "The flow, file or snapshot holds a trigger node (webhook, Telegram, schedule) and "
-        "the caller lacks USE on flows; nothing was written. Also returned as the standard "
-        "`permission_denied` 403 when the caller lacks the endpoint's own permission."
+        "the caller lacks Run (USE) on the existing flow it lands in, or, for a new flow, "
+        "in the Default Actions for flows; nothing was written. "
+        "Also returned as the standard `permission_denied` 403 when the caller lacks the "
+        "endpoint's own permission."
     ),
     examples=[
         OpenApiExample(

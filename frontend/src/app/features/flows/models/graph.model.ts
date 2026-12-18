@@ -1,5 +1,4 @@
-import { AuthorshipFields, UserSummary } from '@shared/models';
-import { StorageGrant } from '@shared/utils';
+import { ActionCode, AuthorshipFields, FileAccessDroppedWarning, UserSummary } from '@shared/models';
 
 import { AgentNode } from '../../../visual-programming/core/models/agent-node.model';
 import { GetAudioToTextNodeRequest } from '../../../visual-programming/core/models/audio-to-text.model';
@@ -9,6 +8,7 @@ import { Edge } from '../../../visual-programming/core/models/edge.model';
 import { EndNode } from '../../../visual-programming/core/models/end-node.model';
 import { GetFileExtractorNodeRequest } from '../../../visual-programming/core/models/file-extractor.model';
 import { FlowModel } from '../../../visual-programming/core/models/flow.model';
+import { FlowFilePermission } from '../../../visual-programming/core/models/flow-files.model';
 import { GraphNote } from '../../../visual-programming/core/models/graph-note.model';
 import { GetKeyValueNodeRequest } from '../../../visual-programming/core/models/key-value-node.model';
 import { GetKnowledgeRetrieverNodeRequest } from '../../../visual-programming/core/models/knowledge-retriever-node.model';
@@ -23,7 +23,16 @@ import { TaskNode } from '../../../visual-programming/core/models/task-node.mode
 import { GetTelegramTriggerNodeRequest } from '../../../visual-programming/core/models/telegram-trigger.model';
 import { GetWebhookTriggerNodeRequest } from '../../../visual-programming/core/models/webhook-trigger';
 
-export interface SubflowLightDto {
+/** A subflow of a light graph: the user may view it, or it comes by name only. */
+export type SubflowLightDto = VisibleSubflowLightDto | HiddenSubflowLightDto;
+
+/** A subflow the user cannot view: its name only. */
+export interface HiddenSubflowLightDto {
+    id: null;
+    name: string;
+}
+
+export interface VisibleSubflowLightDto {
     id: number;
     name: string;
     description: string;
@@ -32,6 +41,14 @@ export interface SubflowLightDto {
     created_at?: string;
     updated_at?: string;
     save_version?: number;
+}
+
+/** GET graphs/{id}/subflow-usage/: the flows using a flow as a subflow. */
+export interface SubflowUsage {
+    /** Only the flows the user can view. */
+    parent_flow_ids: number[];
+    /** Every one, by name; a null `id` for a flow the user cannot view. */
+    parent_flows: { id: number | null; name: string }[];
 }
 
 // Author and last-edit fields are optional like created_at/updated_at: light graphs are also
@@ -47,6 +64,8 @@ export interface GetGraphLightRequest extends Partial<AuthorshipFields> {
     updated_at?: string;
     subflows?: SubflowLightDto[];
     save_version?: number;
+    /** The caller's actions on this item; absent on an item built or created locally before the next load. */
+    entity_actions_allowed?: ActionCode[];
 }
 
 // Every graph the API returns (`GraphSerializer`; also `GraphLightSerializer` for copy and graph-light)
@@ -82,9 +101,11 @@ export interface GraphDto extends GetGraphLightRequest {
     schedule_trigger_node_list: GetScheduleTriggerNodeRequest[];
     knowledge_node_list: GetKnowledgeRetrieverNodeRequest[];
     key_value_node_list: GetKeyValueNodeRequest[];
+    /** The flow's Flow files: the files and folders its nodes may use. */
+    storage_file_permissions: FlowFilePermission[];
 }
 
-/** A graph's nodes and edges, in the shape `GET graphs/{id}/` returns them. */
+/** A graph's nodes and edges, in the shape `GET graphs/{id}/` returns them (no Flow files: only `*_list` keys). */
 export type GraphContentDto = Pick<GraphDto, Extract<keyof GraphDto, `${string}_list`>>;
 
 /**
@@ -165,9 +186,9 @@ export interface GraphVersionUpdateRequest {
  * - `system_one_config_ref_cleared`: `prompt_key` (the System One entry of the Classification Decision Table) and
  *   `missing_id` (the config); the config is not available in this organization, so a restore leaves that entry
  *   without one.
- * - `storage_grant_capped`: `field` (`python_code`, `pre_python_code` or `post_python_code`), `dropped_grants` (the
- *   storage-grant boxes of that code a restore unticked) and `missing_permissions` (the Files permissions the
- *   restoring user lacks, e.g. `Files: Delete`). It carries no `reason`; the restored node's id is `node_id`.
+ * - `file_access_dropped`: a file action the flow's Flow files lost, a whole row when its file is deleted since
+ *   (`path`, `actions`, `source`, `message`; `path` is empty for a file deleted for good). It names no node and
+ *   carries no `reason`: `message` tells it all.
  *
  * The version preview adds `key_value_table_unbound` entries itself (`field`, `missing_name`): a Key-Value
  * table the version named that no usable table has now. The backend re-binds tables without a warning.
@@ -181,7 +202,7 @@ export interface RestoreWarning {
         | 'key_value_table_unbound'
         | 'venv_ref_cleared'
         | 'system_one_config_ref_cleared'
-        | 'storage_grant_capped'
+        | FileAccessDroppedWarning['type']
         | string;
     node_name?: string;
     node_type?: string;
@@ -204,11 +225,15 @@ export interface RestoreWarning {
     missing_node_id?: number;
     /** Name of the missing secret (`secret_declaration_dropped`) or table (`key_value_table_unbound`). */
     missing_name?: string;
-    /** The storage-grant boxes a restore unticked on the node's code (`storage_grant_capped`). */
-    dropped_grants?: StorageGrant[];
-    /** The Files permissions the restoring user lacks, e.g. `Files: Delete` (`storage_grant_capped`). */
-    missing_permissions?: string[];
-    /** Absent on `storage_grant_capped`. */
+    /** The file or folder that lost an action (`file_access_dropped`); empty for a file deleted for good. */
+    path?: FileAccessDroppedWarning['path'];
+    /** The actions it lost (`file_access_dropped`). */
+    actions?: FileAccessDroppedWarning['actions'];
+    /** What lost them, by name (`file_access_dropped`). */
+    source?: FileAccessDroppedWarning['source'];
+    /** The whole warning as one sentence (`file_access_dropped`). */
+    message?: FileAccessDroppedWarning['message'];
+    /** Absent on `file_access_dropped`. */
     reason?: string;
 }
 

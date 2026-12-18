@@ -24,6 +24,7 @@ from tests.storage_tests.in_memory_backend import (
     make_s3_backend,
     zip_bytes,
 )
+from tests.entity_permission_fixtures import unrestricted_storage_access
 
 
 async def _trickles(chunk: bytes, every: float):
@@ -61,7 +62,7 @@ async def test_an_upload_past_the_max_duration_is_aborted_even_while_data_flows(
             "a.bin",
             _trickles(b"12345678", every=0.01),
             None,
-            backend=make_s3_backend(client, part_size=4),
+            backend=make_s3_backend(client, part_size=4), access=unrestricted_storage_access(org.id),
         )
 
     assert caught.value.status_code == 408
@@ -85,7 +86,7 @@ async def test_time_spent_sending_parts_to_storage_is_not_client_idle_time(org):
             return await super().upload_chunks(path, _slow(chunks), **kwargs)
 
     result = await file_upload.upload_file(
-        org.id, "", "a.txt", async_chunks(b"ab", b"cd"), 4, backend=_SlowStorage()
+        org.id, "", "a.txt", async_chunks(b"ab", b"cd"), 4, backend=_SlowStorage(), access=unrestricted_storage_access(org.id)
     )
 
     assert result == {"path": "a.txt", "size": 4, "recycle_bin_purged": []}
@@ -149,7 +150,7 @@ async def test_a_body_declared_over_its_size_limit_is_rejected_before_it_waits_f
     body = _BodyWatch(b"x" * 11)
 
     with pytest.raises(UploadTooLarge):
-        await upload(1, "", filename, body, 11, backend=fake_backend)
+        await upload(1, "", filename, body, 11, backend=fake_backend, access=unrestricted_storage_access(1))
 
     assert admission_spy.admitted == []
     assert not body.read
@@ -167,7 +168,8 @@ async def test_a_body_whose_content_length_lies_is_still_stopped_while_read(
 ):
     with pytest.raises(UploadTooLarge):
         await upload(
-            org.id, "", filename, async_chunks(b"x" * 6, b"x" * 6), 5, backend=fake_backend
+            org.id, "", filename, async_chunks(b"x" * 6, b"x" * 6), 5, backend=fake_backend,
+            access=unrestricted_storage_access(org.id),
         )
 
     assert admission_spy.admitted == [org.id]  # the declared size passed the early check
@@ -195,7 +197,10 @@ async def test_an_upload_is_admitted_without_holding_a_db_connection(
     # service must not open a connection that the (possibly long) wait would hold.
     await sync_to_async(lambda: connection.close())()
 
-    await upload(org.id, "", filename, async_chunks(body), len(body), backend=fake_backend)
+    await upload(
+        org.id, "", filename, async_chunks(body), len(body), backend=fake_backend,
+        access=unrestricted_storage_access(org.id),
+    )
 
     assert admission_spy.admitted == [org.id]
     assert admission_spy.connection_open_at_admission == [False]
@@ -215,7 +220,7 @@ async def test_a_file_declared_over_the_free_space_waits_for_a_slot_then_is_reje
     body = _BodyWatch(b"x" * 7)
 
     with pytest.raises(StorageQuotaExceeded):
-        await file_upload.upload_file(org.id, "", "new.txt", body, 7, backend=fake_backend)  # 7 > 10 - 4
+        await file_upload.upload_file(org.id, "", "new.txt", body, 7, backend=fake_backend, access=unrestricted_storage_access(org.id))  # 7 > 10 - 4
 
     assert admission_spy.admitted == [org.id]
     assert not body.read
@@ -232,7 +237,7 @@ async def test_an_archive_declared_over_the_free_space_is_still_admitted(
 
     with override_settings(ORG_STORAGE_QUOTA=len(archive) - 1, MAX_ARCHIVE_FILE_SIZE=10**6):
         result = await archive_upload.upload_archive(
-            org.id, "", "bundle.zip", async_chunks(archive), len(archive), backend=fake_backend
+            org.id, "", "bundle.zip", async_chunks(archive), len(archive), backend=fake_backend, access=unrestricted_storage_access(org.id)
         )
 
     assert result["extracted"] == ["bundle/a.txt"]

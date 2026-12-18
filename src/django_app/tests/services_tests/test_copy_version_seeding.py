@@ -21,7 +21,7 @@ def test_copy_seeds_org_values_from_domain_defaults(default_org):
     # a copy seeds from the copied Domain default (7), not the source store (99).
     GraphOrganization.objects.create(graph=src, persistent_variables={"counter": 99})
 
-    new_graph = GraphCopyService().copy(src, org_id=default_org.id)
+    new_graph = GraphCopyService().copy(src, org_id=default_org.id).instance
 
     go = GraphOrganization.objects.get(graph=new_graph)
     assert go.persistent_variables == {"counter": 7}
@@ -40,7 +40,7 @@ def test_copy_does_not_carry_over_tool_scope_labels(default_org):
     )
     src.labels.add(flow_label, tool_label)
 
-    new_graph = GraphCopyService().copy(src, org_id=default_org.id)
+    new_graph = GraphCopyService().copy(src, org_id=default_org.id).instance
 
     new_graph_label_ids = set(new_graph.labels.values_list("id", flat=True))
     assert flow_label.id in new_graph_label_ids

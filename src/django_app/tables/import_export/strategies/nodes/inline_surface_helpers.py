@@ -13,7 +13,10 @@ from tables.import_export.serializers.inline_surface import (
     create_python_tool_connections,
     remap_python_tool_connections,
 )
-from tables.import_export.serializers.surface_knowledge import create_knowledge
+from tables.import_export.serializers.surface_knowledge import (
+    create_knowledge,
+    resolve_collection_id,
+)
 from tables.models import AgentNode, AgentNodeTask
 
 
@@ -70,6 +73,31 @@ def create_inline_surface(
         id_mapper,
         org_id,
     )
+
+
+def surface_reference_ids(
+    surface_data: dict | None, id_mapper: IDMapper, org_id: int | None
+) -> dict[EntityType, list[int | None]]:
+    """The tools and knowledge sources a surface entry of the file links to after import."""
+    if not surface_data:
+        return {}
+    tools = surface_data.get("tools", {})
+    return {
+        EntityType.PYTHON_CODE_TOOL: [
+            id_mapper.get_or_none(EntityType.PYTHON_CODE_TOOL, entry["python_tool_id"])
+            for entry in tools.get(EntityType.PYTHON_CODE_TOOL, [])
+        ],
+        EntityType.MCP_TOOL: [
+            id_mapper.get_or_none(EntityType.MCP_TOOL, entry["mcp_tool_id"])
+            for entry in tools.get(EntityType.MCP_TOOL, [])
+        ],
+        EntityType.SOURCE_COLLECTION: [
+            resolve_collection_id(
+                entry.get("collection"), id_mapper, org_id, entry.get("collection_name")
+            )
+            for entry in surface_data.get("knowledge", [])
+        ],
+    }
 
 
 def assign_node_surface_list(node, surface_ids: list, id_mapper: IDMapper) -> None:

@@ -1,5 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, Validators } from '@angular/forms';
@@ -10,15 +10,24 @@ import { FlowsApiService } from '../../../../features/flows/services/flows-api.s
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { provideLoadedExecutionTimeoutLimits } from '../../../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
-import { EndNodeModel, NodeModel, PythonNodeModel, ScheduleTriggerNodeModel } from '../../../core/models/node.model';
+import {
+    AgentNodeModel,
+    EndNodeModel,
+    NodeModel,
+    PythonNodeModel,
+    ScheduleTriggerNodeModel,
+} from '../../../core/models/node.model';
+import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview.token';
 import { FlowService } from '../../../services/flow.service';
+import { FlowFileAccessStore } from '../../../services/flow-file-access.store';
 import { NodeAuthorshipStore } from '../../../services/node-authorship.store';
 import { SidePanelService } from '../../../services/side-panel.service';
 import { liveGraph } from '../../../utils/testing/live-graph.fixture';
 import { FLOW_ACTIONS_WITHOUT_USE, grantPermissions } from '../../../utils/testing/permissions.fixture';
+import { AgentNodePanelComponent } from '../agent-node-panel/agent-node-panel.component';
 import { EndNodePanelComponent } from '../end-node-panel/end-node-panel.component';
-import { liveNodeOfType } from '../node-panel-diff.testing';
+import { AGENT_TASKS, liveNodeOfType } from '../node-panel-diff.testing';
 import { PythonNodePanelComponent } from '../python-node-panel/python-node-panel.component';
 import { ScheduleTriggerNodePanelComponent } from '../schedule-trigger-node-panel/schedule-trigger-node-panel.component';
 import { NodePanelShellComponent } from './node-panel-shell.component';
@@ -52,7 +61,7 @@ async function mount(isPreview: boolean): Promise<ComponentFixture<NodePanelShel
         ],
     });
     TestBed.overrideComponent(EndNodePanelComponent, { set: { template: '', imports: [] } });
-    TestBed.inject(FlowService).setFlow({ nodes: [endNode], connections: [] });
+    TestBed.inject(FlowService).setFlow({ nodes: [endNode], connections: [], storageFilePermissions: [] });
     TestBed.inject(SidePanelService).setSelectedNodeId(endNode.id);
 
     const fixture = TestBed.createComponent(NodePanelShellComponent);
@@ -206,7 +215,7 @@ describe('NodePanelShellComponent', () => {
         TestBed.overrideComponent(PythonNodePanelComponent, { set: { template: '', imports: [] } });
         const node = liveNodeOfType(NodeType.PYTHON);
         TestBed.inject(FlowService).bindSavedGraph(signal<GraphDto>(liveGraph));
-        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [] });
+        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
         const sidePanel = TestBed.inject(SidePanelService);
         sidePanel.setSelectedNodeId(node.id);
         const fixture = TestBed.createComponent(NodePanelShellComponent);
@@ -232,6 +241,88 @@ describe('NodePanelShellComponent', () => {
 
         expect(requested).toEqual([EDITED_CODE]);
     });
+
+    const lockablePython = (): NodeModel => liveNodeOfType(NodeType.PYTHON);
+    // With an agent and tasks, so that the panel of an editable node would save it.
+    const lockableAgent = (): NodeModel => {
+        const agent = liveNodeOfType(NodeType.AGENT) as AgentNodeModel;
+        return { ...agent, data: { ...agent.data, agent_definition: 2, tasks: AGENT_TASKS } };
+    };
+
+    it.each([
+        { type: NodeType.PYTHON, summaryNodeType: 'python_node', node: lockablePython, summaryArrives: 'before' },
+        { type: NodeType.AGENT, summaryNodeType: 'agent_node', node: lockableAgent, summaryArrives: 'before' },
+        // The lock changes while the panel is open (the summary is loaded again after each save).
+        { type: NodeType.PYTHON, summaryNodeType: 'python_node', node: lockablePython, summaryArrives: 'after' },
+    ])(
+        'shows a saved $type node that uses files the reader does not hold in full read-only, with the lock banner, and saves nothing: summary $summaryArrives the panel opens',
+        async ({ summaryNodeType, node: makeNode, summaryArrives }) => {
+            TestBed.configureTestingModule({
+                providers: [
+                    provideHttpClient(),
+                    provideHttpClientTesting(),
+                    provideLoadedExecutionTimeoutLimits(),
+                    { provide: FLOW_EDITOR_PREVIEW, useValue: false },
+                    // A user who may edit flows: the lock below comes from the node's files alone.
+                    {
+                        provide: PermissionsService,
+                        useValue: {
+                            can: () => true,
+                            canEditSecrets: () => true,
+                            isActivePermissionsLoaded: () => true,
+                        },
+                    },
+                    NodeAuthorshipStore,
+                ],
+            });
+            TestBed.overrideComponent(PythonNodePanelComponent, { set: { template: '', imports: [] } });
+            TestBed.overrideComponent(AgentNodePanelComponent, { set: { template: '', imports: [] } });
+            const node = makeNode();
+            TestBed.inject(FlowService).bindSavedGraph(signal<GraphDto>(liveGraph));
+            TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
+            /** The server's summary of the saved flow, as the editor loads it on opening the flow and after a save. */
+            const loadSummaryLockingTheNode = (): void => {
+                TestBed.inject(FlowFileAccessStore).load(liveGraph.id);
+                TestBed.inject(HttpTestingController)
+                    .expectOne((request) => request.url.endsWith(`graphs/${liveGraph.id}/storage-access-summary/`))
+                    .flush({
+                        storage_file_permissions: [],
+                        nodes: [
+                            {
+                                node_type: summaryNodeType,
+                                id: node.backendId,
+                                node_name: node.node_name,
+                                is_file_access_locked: true,
+                                surface_file_requests: [],
+                            },
+                        ],
+                    });
+            };
+            if (summaryArrives === 'before') loadSummaryLockingTheNode();
+            vi.spyOn(TestBed.inject(ToastService), 'info').mockImplementation(() => undefined);
+            TestBed.inject(SidePanelService).setSelectedNodeId(node.id);
+            const fixture = TestBed.createComponent(NodePanelShellComponent);
+            fixture.componentRef.setInput('node', node);
+            fixture.detectChanges();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            fixture.detectChanges();
+            if (summaryArrives === 'after') {
+                loadSummaryLockingTheNode();
+                fixture.detectChanges();
+            }
+            const panel = fixture.debugElement.query((element) => element.componentInstance instanceof BaseSidePanel)
+                .componentInstance as BaseSidePanel<NodeModel>;
+
+            expect({
+                bannerShown: ((fixture.nativeElement as HTMLElement).textContent ?? '').includes(
+                    "You can't edit this node: it uses files your role doesn't have full access to."
+                ),
+                formDisabled: panel.form.disabled,
+                saved: panel.onSave(),
+                savedSilently: panel.onSaveSilently(),
+            }).toEqual({ bannerShown: true, formDisabled: true, saved: null, savedSilently: null });
+        }
+    );
 
     it('saves nothing in a version preview, whether autosaved, Ctrl+S or closed', async () => {
         const fixture = await mount(true);
@@ -289,7 +380,7 @@ describe('NodePanelShellComponent', () => {
         });
         TestBed.overrideComponent(ScheduleTriggerNodePanelComponent, { set: { template: '', imports: [] } });
         grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE });
-        TestBed.inject(FlowService).setFlow({ nodes: [scheduleNode], connections: [] });
+        TestBed.inject(FlowService).setFlow({ nodes: [scheduleNode], connections: [], storageFilePermissions: [] });
         const sidePanel = TestBed.inject(SidePanelService);
         sidePanel.setSelectedNodeId(scheduleNode.id);
         const fixture = TestBed.createComponent(NodePanelShellComponent);
@@ -344,7 +435,11 @@ describe('NodePanelShellComponent', () => {
         TestBed.overrideComponent(ScheduleTriggerNodePanelComponent, { set: { template: '', imports: [] } });
         TestBed.overrideComponent(EndNodePanelComponent, { set: { template: '', imports: [] } });
         grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE });
-        TestBed.inject(FlowService).setFlow({ nodes: [scheduleNode, endNode], connections: [] });
+        TestBed.inject(FlowService).setFlow({
+            nodes: [scheduleNode, endNode],
+            connections: [],
+            storageFilePermissions: [],
+        });
         TestBed.inject(SidePanelService).setSelectedNodeId(scheduleNode.id);
         const fixture = TestBed.createComponent(NodePanelShellComponent);
         fixture.componentRef.setInput('node', scheduleNode);

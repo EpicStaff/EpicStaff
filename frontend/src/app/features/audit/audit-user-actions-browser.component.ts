@@ -110,6 +110,9 @@ interface UserActionRow {
     targetUrl: string | null;
     parentUrl: string | null;
     targetLinkHint: string;
+    // plain text lines the action carries (e.g. a role's permission changes); empty for most actions
+    details: string[];
+    detailsId: string;
 }
 
 @Component({
@@ -148,6 +151,8 @@ export class AuditUserActionsBrowserComponent implements OnInit {
     protected readonly resizableColumns = new AuditResizableColumns(
         USER_ACTION_COLUMNS.map((column) => column.defaultWidth)
     );
+    // the actions whose details are shown under their row, by id
+    protected readonly expandedActionIds = signal<ReadonlySet<string>>(new Set());
     private readonly events = signal<AuditUserAction[]>([]);
     private readonly cursorStack = signal<(string | null)[]>([null]);
     private readonly nextCursor = signal<string | null>(null);
@@ -171,6 +176,8 @@ export class AuditUserActionsBrowserComponent implements OnInit {
             targetUrl: userActionTargetUrl(event, access),
             parentUrl: userActionParentUrl(event, access),
             targetLinkHint: isMovedToRecycleBin(event) ? RECYCLE_BIN_HINT : NEW_TAB_HINT,
+            details: event.details ?? [],
+            detailsId: `audit-action-details-${event.id}`,
         }));
     });
     protected readonly appliedChips = computed(() =>
@@ -227,6 +234,14 @@ export class AuditUserActionsBrowserComponent implements OnInit {
         this.searchInput
             .pipe(debounceTime(SEARCH_DEBOUNCE_MS), takeUntilDestroyed(this.destroyRef))
             .subscribe((text) => this.applySearch(text));
+    }
+
+    protected toggleDetails(actionId: string): void {
+        this.expandedActionIds.update((expanded) => {
+            const next = new Set(expanded);
+            if (!next.delete(actionId)) next.add(actionId);
+            return next;
+        });
     }
 
     protected onSearchInput(text: string): void {

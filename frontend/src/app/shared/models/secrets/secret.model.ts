@@ -1,5 +1,7 @@
 import { AuthorFields } from '../authorship.model';
+import { ActionCode } from '../role-based-access/permissions.model';
 
+/** `readable` counts every flow and tool using the secret (one the user cannot view is still named); `hidden` the rest. */
 export interface SecretUsageCount {
     readable: number;
     hidden: number;
@@ -7,6 +9,8 @@ export interface SecretUsageCount {
 
 export interface Secret extends AuthorFields {
     id: number;
+    /** The caller's actions on this item; absent on an item built or created locally before the next load. */
+    entity_actions_allowed?: ActionCode[];
     name: string;
     tail: string;
     metadata: Record<string, unknown> | null;
@@ -27,6 +31,9 @@ export interface SecretSelectItem {
     name: string;
     value: number;
     tip?: string;
+    /** `lock` on a selected secret the user may not use: shown, but not offered for picking. */
+    icon?: string;
+    disabled?: boolean;
 }
 
 export interface CreateSecretRequest {
@@ -45,8 +52,9 @@ export interface SecretUsageNodeDto {
     code_field: string | null;
 }
 
+/** A flow the user cannot view comes by name only: `id` is null and `nodes` empty. */
 export interface SecretUsageFlowItemDto {
-    id: number;
+    id: number | null;
     name: string;
     nodes: SecretUsageNodeDto[];
 }

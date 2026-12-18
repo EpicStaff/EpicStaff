@@ -5,8 +5,11 @@ import {
     CreateRoleRequest,
     DeleteRolePreviewResponse,
     DeleteRoleResponse,
+    DuplicateRoleRequest,
+    DuplicateRoleResponse,
     GetRoleResponse,
     ResourceCode,
+    RoleAccessChangeSummary,
     RolesListResponse,
     UpdateRoleRequest,
 } from '@shared/models';
@@ -124,13 +127,31 @@ export class RolesService implements StorageService {
             .pipe(tap((role) => this._custom.update((list) => [...list, role])));
     }
 
-    /** PATCH /api/admin/roles/{id}/ */
-    updateRole(id: number, dto: UpdateRoleRequest): Observable<GetRoleResponse> {
+    /** PATCH /api/admin/roles/{id}/ — with `dryRun`, saves nothing and answers what the save would change. */
+    updateRole(id: number, dto: UpdateRoleRequest): Observable<GetRoleResponse>;
+    updateRole(id: number, dto: UpdateRoleRequest, options: { dryRun: true }): Observable<RoleAccessChangeSummary>;
+    updateRole(
+        id: number,
+        dto: UpdateRoleRequest,
+        options?: { dryRun: true }
+    ): Observable<GetRoleResponse | RoleAccessChangeSummary> {
+        if (options?.dryRun) {
+            return this.http.patch<RoleAccessChangeSummary>(`${this.apiUrl}${id}/`, dto, {
+                params: new HttpParams().set('dry_run', 'true'),
+            });
+        }
         return this.http
             .patch<GetRoleResponse>(`${this.apiUrl}${id}/`, dto)
             .pipe(
                 tap((updated) => this._custom.update((list) => list.map((r) => (r.id === updated.id ? updated : r))))
             );
+    }
+
+    /** POST /api/admin/roles/{id}/duplicate/ */
+    duplicateRole(id: number, dto: DuplicateRoleRequest): Observable<DuplicateRoleResponse> {
+        return this.http
+            .post<DuplicateRoleResponse>(`${this.apiUrl}${id}/duplicate/`, dto)
+            .pipe(tap((role) => this._custom.update((list) => [...list, role])));
     }
 
     /** DELETE /api/admin/roles/{id}/?dry_run=true — returns members that would be reassigned. */

@@ -157,7 +157,7 @@ describe('FlowVersionPreviewComponent', () => {
 
     beforeEach(() => {
         responses = new Map();
-        liveFlow = { nodes: [], connections: [] };
+        liveFlow = { nodes: [], connections: [], storageFilePermissions: [] };
         TestBed.configureTestingModule({
             providers: [
                 {
@@ -362,6 +362,27 @@ describe('FlowVersionPreviewComponent', () => {
             expect(summaryText()).not.toBeNull();
             expect(summaryText()).not.toMatch(/\d/);
         });
+
+        it('says a restore changes the flow files when only they change', async () => {
+            const reportRow = { storage_file: 12, reference_names: { storage_file: 'reports/q3.xlsx' } };
+            liveFlow = {
+                ...liveCanvasWith('Python'),
+                storageFilePermissions: [{ ...reportRow, actions: ['list'] }],
+            };
+            fixture = TestBed.createComponent(FlowVersionPreviewComponent);
+            await render(1);
+            await respondWith(1, {
+                ...snapshotFor('Python'),
+                storage_file_permissions: [{ ...reportRow, actions: ['list', 'read'] }],
+            });
+
+            openTab('Changes');
+
+            expect(statusOf(NodeType.PYTHON)).toBe('unchanged');
+            expect(summaryText()).toBe(
+                'Restoring this version will only change the flow files, no nodes or connections.'
+            );
+        });
     });
 
     describe('missing-reference markers', () => {
@@ -429,12 +450,13 @@ describe('FlowVersionPreviewComponent', () => {
     });
 
     it('is read-only inside and never touches the live (root) editor services or node authorship store', async () => {
+        // Read the live service's state before spying on it: reading it afterwards would count as a call.
+        expect(TestBed.inject(FlowReadOnlyService).isReadOnly()).toBe(false);
         const rootSpies = [...EDITOR_SERVICES, NodeAuthorshipStore].flatMap((service) =>
             spyOnAllMethods(TestBed.inject(service) as object)
         );
         fixture = TestBed.createComponent(FlowVersionPreviewComponent);
         expect(fixture.debugElement.injector.get(FlowReadOnlyService).isReadOnly()).toBe(true);
-        expect(TestBed.inject(FlowReadOnlyService).isReadOnly()).toBe(false);
 
         await render(1);
         await respondWith(1, snapshotFor('Preview python'), [], { '2': { ...NOTHING_RECORDED, created_by: CREATOR } });

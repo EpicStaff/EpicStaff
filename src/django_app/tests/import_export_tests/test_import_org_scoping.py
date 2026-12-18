@@ -11,6 +11,7 @@ from tables.models.label_models import Label
 from rbac.models import Organization
 from realtime.models import OpenAIRealtimeConfig
 from tables.import_export.enums import EntityType
+from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.import_service import ImportService
 from tables.import_export.schemas import ImportSettings
@@ -75,6 +76,16 @@ class TestStrictCrossOrg:
 
 @pytest.mark.django_db
 class TestMcpAndLabelCrossOrg:
+    def test_mcp_find_existing_is_org_scoped(self, default_org, org_b):
+        mcp = McpTool.objects.create(
+            name="shared-mcp", transport="http://x", tool_name="t", org=default_org
+        )
+        strategy = entity_registry.get_strategy(EntityType.MCP_TOOL)
+        data = {"name": "shared-mcp", "transport": "http://x", "tool_name": "t"}
+
+        assert strategy.find_existing(data, IDMapper(), org_id=org_b.id) is None
+        assert strategy.find_existing(data, IDMapper(), org_id=default_org.id) == mcp
+
     def test_mcp_created_in_active_org(self, default_org, org_b):
         mcp = McpTool.objects.create(
             name="shared-mcp", transport="http://x", tool_name="t", org=default_org

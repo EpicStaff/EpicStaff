@@ -245,6 +245,15 @@
                 background: var(--purple-alpha-8);
             }
 
+            // Shown by name only: nothing to open, so no hover or pointer.
+            &.subflow-item--hidden {
+                cursor: default;
+
+                &:hover {
+                    background: var(--color-flow-card-bg);
+                }
+            }
+
             .subflow-main {
                 display: flex;
                 align-items: flex-start;

@@ -38,6 +38,8 @@ class RolePermission(models.Model):
     role = models.ForeignKey("Role", on_delete=models.CASCADE, related_name="permissions_set")
     resource_type = models.CharField(max_length=32, choices=ResourceType.choices)
     permissions = models.IntegerField(default=0)
+    allowed_permissions = models.IntegerField(default=0)
+    auto_grant_new_entities = models.BooleanField(default=True)
 
     class Meta:
         db_table = "rbac_role_permission"

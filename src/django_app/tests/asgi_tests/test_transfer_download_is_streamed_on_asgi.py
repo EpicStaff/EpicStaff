@@ -10,7 +10,7 @@ from django.urls import reverse
 from rest_framework_simplejwt.tokens import AccessToken
 
 from rbac.models.enums import Permission, ResourceType
-from tables.models import TransferJob
+from tables.models import Graph, TransferJob
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.views import transfer_job_views
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -45,8 +45,11 @@ ARCHIVE = bytes(range(256)) * 9000  # more than one 1 MiB chunk
 
 @pytest.fixture
 def stored_export(exporter, acme, backend):
+    # The download checks Export again on each item the job's request names.
+    flow = Graph.objects.create(name="Support", org=acme)
     job = TransferJob.objects.create(
         org=acme,
+        request={"ids": [flow.pk]},
         created_by=exporter,
         kind=TransferJob.Kind.EXPORT,
         main_entity=TransferJob.MainEntity.FLOW,

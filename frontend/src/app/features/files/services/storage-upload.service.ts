@@ -55,8 +55,7 @@ function toUploadResult(response: StorageStreamUploadResponse): StorageUploadRes
         : { type: 'file', path: response.path, size: response.size ?? 0 };
 }
 
-/** Multi-file uploads: overwrite check, size pre-flight, free-space warning and bounded concurrency.
- *  Root-provided: select-storage-files-dialog is opened from the flow editor, outside the files feature. */
+/** Multi-file uploads: overwrite check, size pre-flight, free-space warning and bounded concurrency. */
 @Injectable({
     providedIn: 'root',
 })

@@ -44,7 +44,6 @@ def is_bare_file_name(file_name: str) -> bool:
 
 class SourceCollection(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin, models.Model):
     objects = ActiveManager()
-    all_objects = models.Manager()
 
     class SourceCollectionStatus(models.TextChoices):
         """

@@ -4,6 +4,7 @@ from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
     OrgScopedUniqueValidator,
 )
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models.label_models import Label
 from tables.models.mcp_models import McpTool
@@ -12,6 +13,7 @@ from tables.serializers.utils.org_scoped_labels import (
     org_scoped_label_ids,
     set_org_scoped_labels,
 )
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import (
     ExcludeSoftDeleteFieldsMixin,
     KeptLinkPrimaryKeyRelatedField,
@@ -19,11 +21,15 @@ from tables.serializers.utils.soft_delete_fields import (
 
 
 class McpToolSerializer(
+    ReferenceNamesSerializerMixin,
+    EntityActionsAllowedSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     serializers.ModelSerializer,
 ):
+    reference_name_fields = {"auth_secret_id": "secret"}
+
     auth_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="auth_secret",

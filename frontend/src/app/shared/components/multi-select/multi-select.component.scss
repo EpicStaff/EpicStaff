@@ -194,7 +194,7 @@
         transition: border-color 0.2s ease;
 
         // Its checkbox and action button take the keyboard focus; the row shows it as it shows the hover.
-        &:is(:hover, :focus-within):not(&--readonly) {
+        &:is(:hover, :focus-within):not(&--readonly):not(&--disabled) {
             background: var(--color-ks-hover-row);
         }
 
@@ -208,6 +208,12 @@
             background: transparent;
             border-color: var(--purple-alpha-70);
             color: var(--text-secondary-60);
+        }
+
+        // Shown, but locked (`isLocked`): a disabled item not ticked, or one the user can't see.
+        &--disabled {
+            cursor: default;
+            color: var(--color-ks-transparent-text-60);
         }
 
         &--checkbox-left {

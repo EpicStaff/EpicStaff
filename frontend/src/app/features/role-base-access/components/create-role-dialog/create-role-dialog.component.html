@@ -11,7 +11,7 @@
                 <app-button
                     leftIcon="copy"
                     type="outline-primary"
-                    [disabled]="extensionRows.isLoading()"
+                    tooltip="Copies the role as saved"
                     (click)="onDuplicate()"
                 >
                     Duplicate role
@@ -87,6 +87,14 @@
                 {{ notice }}
             </p>
         }
+        @if (saveRefusal(); as refusal) {
+            <p
+                class="permission-notice permission-notice--error"
+                role="alert"
+            >
+                {{ refusal }}
+            </p>
+        }
         @if (leftOutNotice(); as notice) {
             <p
                 class="permission-notice permission-notice--warning"
@@ -95,19 +103,25 @@
                 {{ notice }}
             </p>
         }
-        @if (catalog(); as cat) {
+        @if (entityRowsLoading()) {
+            <!-- Unticking before the items land would miss them in the list. -->
+            <p
+                class="rule-hint"
+                role="status"
+            >
+                Loading items…
+            </p>
+        } @else if (catalog(); as cat) {
             <app-permissions-table
                 [catalog]="cat"
                 [extensionGroups]="extensionRows.groups()"
                 [selectedPermissions]="matrixSelection()"
                 [disabledPermissions]="disabledPermissions()"
-                (permissionToggle)="onPermissionToggle($event)"
-                (resourceToggle)="onResourceToggle($event)"
-                (groupToggle)="onGroupToggle($event)"
-                (groupActionToggle)="onGroupActionToggle($event)"
-                (selectAllClick)="onSelectAll()"
-                (clearAllClick)="onClearAll()"
-                (enableRecommendedForResource)="onEnableRecommendedForResource($event)"
+                [autoGrantNewEntitiesDisabled]="autoGrantLocked()"
+                [rowErrors]="rowErrors()"
+                [expandableRows]="true"
+                (extensionCellsToggle)="extensionRows.setSelected($event.keys, $event.select)"
+                (extensionSelectionReplace)="extensionRows.replaceSelection($event)"
             />
         }
     </div>

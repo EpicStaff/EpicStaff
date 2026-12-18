@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from django.db.models import Model
 from src.shared.models import PythonCodeData
+from src.shared.models.storage_scope import StorageAccessEntry
 from tables.models import PythonCode
 from tables.models.graph_models import PythonNode, WebhookTriggerNode
 from tables.services.converter_service import ConverterService
@@ -27,12 +28,13 @@ class CodeRunTarget:
         build_payload: Builds the slot's `PythonCodeData` with the converter method
             a real run uses. The second argument is the test run's writable
             storage folder, which takes the place of the real run's
-            `sessions/<id>/`.
+            `sessions/<id>/`; the third collects the slot's compiled file access
+            under its `storage_access_key`, as a session payload carries it.
     """
 
     model: type[Model]
     code_field: str
-    build_payload: Callable[[Model, str], PythonCodeData]
+    build_payload: Callable[[Model, str, dict[str, list[StorageAccessEntry]]], PythonCodeData]
 
     def find_in_org(self, target_id: int, org_id: int) -> Model | None:
         """Return the slot's owner if it is live, in `org_id` and its slot is set."""
@@ -63,20 +65,27 @@ def storage_path_for_test_run(target_type: str, target_id: int) -> str:
     return f"test-runs/{target_type}-{target_id}/"
 
 
-def _build_python_node_payload(python_node: PythonNode, storage_path: str) -> PythonCodeData:
+def _build_python_node_payload(
+    python_node: PythonNode,
+    storage_path: str,
+    storage_access_by_key: dict[str, list[StorageAccessEntry]],
+) -> PythonCodeData:
     return (
         ConverterService()
         .convert_python_node_to_pydantic(
             python_node=python_node,
             graph_id=python_node.graph_id,
             extra_storage_paths=[storage_path],
+            storage_access_by_key=storage_access_by_key,
         )
         .python_code
     )
 
 
 def _build_webhook_trigger_node_payload(
-    webhook_trigger_node: WebhookTriggerNode, storage_path: str
+    webhook_trigger_node: WebhookTriggerNode,
+    storage_path: str,
+    storage_access_by_key: dict[str, list[StorageAccessEntry]],
 ) -> PythonCodeData:
     return (
         ConverterService()
@@ -84,6 +93,7 @@ def _build_webhook_trigger_node_payload(
             webhook_trigger_node=webhook_trigger_node,
             graph_id=webhook_trigger_node.graph_id,
             extra_storage_paths=[storage_path],
+            storage_access_by_key=storage_access_by_key,
         )
         .python_code
     )

@@ -7,7 +7,6 @@
                 <app-button
                     leftIcon="copy"
                     type="outline-primary"
-                    [disabled]="extensionRows.isLoading()"
                     (click)="onDuplicate()"
                 >
                     Duplicate role
@@ -50,12 +49,20 @@
                 {{ notice }}
             </p>
         }
-        @if (catalog(); as cat) {
+        @if (entityRowsLoading()) {
+            <p
+                class="rule-hint"
+                role="status"
+            >
+                Loading items…
+            </p>
+        } @else if (catalog(); as cat) {
             <app-permissions-table
                 [catalog]="cat"
                 [extensionGroups]="extensionRows.groups()"
                 [selectedPermissions]="matrixSelection()"
                 [readonly]="true"
+                [expandableRows]="showsItems"
             />
         }
     </div>

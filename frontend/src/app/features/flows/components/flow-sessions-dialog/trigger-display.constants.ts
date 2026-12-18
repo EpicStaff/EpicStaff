@@ -50,6 +50,16 @@ export function getStartedByFlowLink(trigger: SessionTrigger | null | undefined)
     };
 }
 
+/**
+ * The text of a session dispatched by a flow the user cannot see: the backend sends its name without an id, so it
+ * is shown with a lock and never linked. Null when the flow is visible (see `getStartedByFlowLink`) or unnamed.
+ */
+export function getHiddenStartedByFlowText(trigger: SessionTrigger | null | undefined): string | null {
+    if (trigger?.trigger_type !== 'dispatched_by_flow' || trigger.triggered_by_session_graph_id != null) return null;
+    const name = trigger.triggered_by_session_graph_name;
+    return name ? `Started by flow ${name}` : null;
+}
+
 export function isTestRunTrigger(trigger: SessionTrigger | null | undefined): boolean {
     return trigger?.is_test_run === true;
 }

@@ -62,7 +62,7 @@
                         {{ ragStatusConfig[config.status].text }}
                     </div>
                     <button
-                        *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
+                        *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                         type="button"
                         class="nav action"
                         [attr.aria-label]="'Delete ' + ragTypeConfig[config.rag_type].name"

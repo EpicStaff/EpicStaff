@@ -120,7 +120,7 @@ def deleter_client(django_user_model, org_a):
 
 
 @pytest.mark.django_db
-def test_dry_run_does_not_disclose_an_agent_the_caller_cannot_see(
+def test_dry_run_names_an_agent_the_caller_cannot_see_and_nothing_else(
     deleter_client, config_used_by_a_hidden_agent
 ):
     config = config_used_by_a_hidden_agent
@@ -136,8 +136,8 @@ def test_dry_run_does_not_disclose_an_agent_the_caller_cannot_see(
         "by_resource_type": [
             {
                 "resource_type": "agents",
-                "visible_count": 0,
-                "visible_sample": [],
+                "visible_count": 1,
+                "visible_sample": [{"resource_type": "agents", "id": None, "name": "secret agent"}],
                 "truncated": False,
             }
         ],

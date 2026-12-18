@@ -205,7 +205,7 @@ async def test_python_code_tool_runs_with_the_session_storage_scope():
         "storage_tool",
         python_code_overrides={
             "use_storage": True, "storage_allowed_paths": ["reports/"], "storage_org_prefix": "org1",
-            "session_id": 42, "org_id": 77,
+            "session_id": 42, "org_id": 77, "storage_access_key": "access-node",
         },
     )
     registry = ToolRegistryBuilder(sandbox).add_python_code_tool(data, storage_credentials=credentials).build()
@@ -216,6 +216,21 @@ async def test_python_code_tool_runs_with_the_session_storage_scope():
     assert (task.use_storage, task.storage_allowed_paths, task.storage_org_prefix, task.session_id, task.storage_credentials) == (
         True, ["reports/"], "org1", 42, credentials,
     )
+
+
+async def test_python_code_tool_without_an_access_key_runs_without_the_nodes_account():
+    sandbox = _fake_sandbox()
+    credentials = StorageCredentials(access_key="test-access", secret_key="test-secret")
+    registry = (
+        ToolRegistryBuilder(sandbox)
+        .add_python_code_tool(_python_tool_data("plain_tool"), storage_credentials=credentials)
+        .build()
+    )
+
+    await registry.execute("plain_tool", {})
+
+    (task,) = sandbox.tasks
+    assert task.storage_credentials is None
 
 
 def _system_registry_with(name: str) -> SystemToolRegistry:

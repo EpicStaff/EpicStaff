@@ -53,6 +53,9 @@ class UserActionEvent(BaseAuditEvent):
             source a "copied" target was copied from, or the role an "updated" member held.
         route: Fallback records only, such as
             "POST api/telegram-trigger-nodes/<pk>/register-webhook/".
+        details: Plain text lines saying what the action changed, shown as they are,
+            such as "Default Actions for flows: + Edit" on an updated role.
+            Empty for most actions, and on records stored before the field existed.
     """
 
     number: int | None = None
@@ -68,3 +71,4 @@ class UserActionEvent(BaseAuditEvent):
     parent_id: str | None = None
     parent_name: str | None = None
     route: str | None = None
+    details: list[str] = []

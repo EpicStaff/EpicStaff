@@ -1,4 +1,4 @@
-import { ActionCode, CatalogResourceType, CatalogResponse } from '@shared/models';
+import { ActionCode, CatalogResourceType, CatalogResponse, ResourceCode } from '@shared/models';
 import { RolePermissionExtension, RolePermissionExtensionRow } from '@shared/services';
 
 import { GROUP_META, GroupMeta } from '../../constants/permission-table.constant';
@@ -58,6 +58,10 @@ function catalogMatrixRow(resourceType: CatalogResourceType): PermissionMatrixRo
         actions: resourceType.applicable_actions,
         actionDescriptions: {},
         recommendedWith,
+        entityActions: resourceType.entity_actions,
+        // Files get their own tree of folders instead: a new file inherits from where it lands.
+        supportsAutoGrant: resourceType.entity_actions.length > 0 && resourceType.code !== ResourceCode.Files,
+        expandable: resourceType.entity_actions.length > 0,
     };
 }
 
@@ -73,5 +77,8 @@ function extensionMatrixRow(row: RolePermissionExtensionRow): PermissionMatrixRo
         actions: row.actions.map((cell) => cell.action),
         actionDescriptions,
         recommendedWith: {},
+        entityActions: [],
+        supportsAutoGrant: false,
+        expandable: false,
     };
 }

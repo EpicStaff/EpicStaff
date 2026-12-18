@@ -11,6 +11,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.services.secrets import secret_service
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import assert_use_denied
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import error_codes, error_text
 
@@ -96,8 +97,7 @@ def _without_item_names(usage):
 def test_creating_with_a_connection_marker_without_use_is_refused(no_use_client, bedrock_model, aws_key):
     response = _create(no_use_client, bedrock_model, {"aws_access_key_id": _marker("AWS_KEY"), **REGION})
 
-    assert response.status_code == 400, response.data
-    assert error_text(response.data).startswith(f"connection: {DENIED}")
+    assert_use_denied(response, aws_key)
     assert not LLMConfig.objects.exists()
 
 
@@ -132,8 +132,7 @@ def test_adding_a_marker_on_update_without_use_is_refused(
         format="json",
     )
 
-    assert response.status_code == 400, response.data
-    assert error_text(response.data).startswith(f"connection: {DENIED}")
+    assert_use_denied(response, other_aws_key)
     config.refresh_from_db()
     assert config.connection == stored
 

@@ -72,6 +72,7 @@ export function unpackSubflow(
     const updatedParentNodes = redirectParentDecisionTableRefs(remainingParentNodes, subGraphNodeId, firstNewEntryId);
 
     return {
+        ...parentFlow,
         nodes: [...updatedParentNodes, ...copiedNodes],
         connections: [...remainingParentConnections, ...copiedConnections, ...rewiredConnections],
     };
@@ -119,6 +120,8 @@ function cloneNodesWithFreshIds(
             ...node,
             id: newId,
             backendId: null,
+            // The names of the source node's picks, as its own flow's server gave them; the new node gets its own on save.
+            storageFilePickNames: undefined,
             nodeUuid: generateUuid(),
             nodeNumber: isNumberedNodeType(node.type) ? nextNodeNumber() : undefined,
             data: clonedData,

@@ -16,17 +16,15 @@ import {
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode } from '@shared/models';
 import { nextListIndex } from '@shared/utils';
 
-import { PermissionsService } from '../../../services/auth/permissions.service';
-import { FLOW_ACTION_PERMISSIONS } from '../../core/constants/flow-action-permissions';
+import { FlowReadOnlyService } from '../../services/flow-readonly.service';
 import { KeymapService } from '../../services/keymap.service';
 
 @Component({
     selector: 'app-flow-export-import-button',
-    imports: [A11yModule, OverlayModule, AppSvgIconComponent, MatTooltipModule, HasPermissionDirective],
+    imports: [A11yModule, OverlayModule, AppSvgIconComponent, MatTooltipModule],
     templateUrl: './flow-export-import-button.component.html',
     styleUrls: ['./flow-export-import-button.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,9 +43,13 @@ export class FlowExportImportButtonComponent {
 
     protected isOpen = signal(false);
 
-    readonly canUseMenu = computed(() => this.permissions.meets(FLOW_ACTION_PERMISSIONS.exportImport));
+    /** Exporting reads the open flow: Export on it. */
+    protected readonly canExport = computed(() => this.flowReadOnly.canOnOpenFlow(ActionCode.Export));
+    /** Importing brings nodes into the open flow (`partial-import`, then a save): Edit on it. */
+    protected readonly canImport = computed(() => this.flowReadOnly.canOnOpenFlow(ActionCode.Update));
+    readonly canUseMenu = computed(() => this.canExport() || this.canImport());
 
-    private readonly permissions = inject(PermissionsService);
+    private readonly flowReadOnly = inject(FlowReadOnlyService);
     protected readonly keymap = inject(KeymapService);
     private readonly host: HTMLElement = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
     private readonly injector = inject(Injector);
@@ -129,7 +131,4 @@ export class FlowExportImportButtonComponent {
         this.close();
         this.import.emit();
     }
-
-    protected readonly ResourceCode = ResourceCode;
-    protected readonly ActionCode = ActionCode;
 }

@@ -56,13 +56,13 @@ class PythonCodeExecutorService(IPythonCodeExecutorService, metaclass=SingletonM
             # this tool's own scope has none. A scope with only one of prefix/paths
             # is malformed, not empty, and falls through to the validation below.
             logger.warning(
-                "Storage tool called with no files attached (execution_id={})",
+                "Storage tool called with no files it may use (execution_id={})",
                 unique_task_id,
             )
             return _failed_result(
                 unique_task_id,
                 code="no_files_attached",
-                detail="No files are attached to this agent, so this tool can't use storage.",
+                detail="This agent has no files this tool may use, so the tool can't use storage.",
             )
         try:
             code_task_data = CodeTaskData(

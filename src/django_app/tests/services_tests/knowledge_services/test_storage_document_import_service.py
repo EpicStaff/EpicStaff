@@ -2,6 +2,7 @@ import pytest
 from django.test import override_settings
 from loguru import logger
 
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from tables.exceptions import (
     CollectionNotFoundException,
     NothingToImportException,
@@ -62,8 +63,14 @@ def storage_manager():
 
 
 @pytest.fixture
-def import_service(storage_manager):
-    yield StorageDocumentImportService(storage_manager)
+def entity_permissions(admin_acme, acme):
+    """What the Org Admin of Acme may do on single items: every file, with every action."""
+    yield EntityPermissionResolver.for_user(admin_acme, acme.id)
+
+
+@pytest.fixture
+def import_service(storage_manager, entity_permissions):
+    yield StorageDocumentImportService(storage_manager, entity_permissions=entity_permissions)
 
 
 @pytest.fixture
@@ -365,7 +372,9 @@ class TestRecheckAtWriteTime:
     repeated under the collection lock; it does not exercise two transactions
     actually blocking on that lock."""
 
-    def test_duplicate_added_before_the_write_is_skipped(self, acme, collection):
+    def test_duplicate_added_before_the_write_is_skipped(
+        self, acme, collection, entity_permissions
+    ):
         def add_same_file_before_write():
             if not DocumentMetadata.objects.filter(file_name="race.txt").exists():
                 _existing_document(collection, "race.txt", b"race")
@@ -374,7 +383,9 @@ class TestRecheckAtWriteTime:
         raced = _store(storage_manager, acme, "race.txt", b"race")
         calm = _store(storage_manager, acme, "calm.txt", b"calm")
 
-        result = StorageDocumentImportService(storage_manager).import_files(
+        result = StorageDocumentImportService(
+            storage_manager, entity_permissions=entity_permissions
+        ).import_files(
             _ACTOR, acme.id, collection.collection_id, [raced.id, calm.id], user=None
         )
 
@@ -383,7 +394,7 @@ class TestRecheckAtWriteTime:
         assert _document_names(collection) == ["calm.txt", "race.txt"]
 
     def test_every_file_duplicated_before_the_write_raises_nothing_to_import_and_records_no_edit(
-        self, acme, admin_acme, collection
+        self, acme, admin_acme, collection, entity_permissions
     ):
         def add_same_file_before_write():
             if not DocumentMetadata.objects.filter(file_name="race.txt").exists():
@@ -393,7 +404,9 @@ class TestRecheckAtWriteTime:
         raced = _store(storage_manager, acme, "race.txt", b"race")
 
         with pytest.raises(NothingToImportException) as raised:
-            StorageDocumentImportService(storage_manager).import_files(
+            StorageDocumentImportService(
+                storage_manager, entity_permissions=entity_permissions
+            ).import_files(
                 _ACTOR, acme.id, collection.collection_id, [raced.id], user=admin_acme
             )
 

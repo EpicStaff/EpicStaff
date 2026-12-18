@@ -1,6 +1,6 @@
 <div class="list">
     <div
-        *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+        *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
         class="title"
     >
         <div class="add-files">
@@ -63,7 +63,7 @@
                     <li class="row">
                         <div class="name-column">
                             <app-checkbox
-                                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+                                *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                                 color="secondary"
                                 [ariaLabel]="'Select ' + item.file_name"
                                 [checked]="!item.disabled && checkedDocIds().has(item.graph_rag_document_id)"
@@ -94,7 +94,7 @@
                             >
                             <button
                                 #removeButton
-                                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+                                *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                                 type="button"
                                 class="file-action"
                                 [class.file-action--disabled]="item.disabled"

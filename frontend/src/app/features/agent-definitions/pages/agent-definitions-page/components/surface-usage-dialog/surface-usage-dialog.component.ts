@@ -2,7 +2,7 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, ResourceRef, signal } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, HiddenItemLockComponent } from '@shared/components';
 
 import { SurfaceUsage, surfaceUsageAgentCount, surfaceUsageFlowCount } from '../../../../models/surface-usage.model';
 
@@ -12,7 +12,7 @@ export interface SurfaceUsageDialogData {
 
 @Component({
     selector: 'app-surface-usage-dialog',
-    imports: [AppSvgIconComponent, MatTooltip],
+    imports: [AppSvgIconComponent, HiddenItemLockComponent, MatTooltip],
     templateUrl: './surface-usage-dialog.component.html',
     styleUrls: ['./surface-usage-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

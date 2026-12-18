@@ -1,12 +1,13 @@
 import { A11yModule } from '@angular/cdk/a11y';
-import { ChangeDetectionStrategy, Component, EventEmitter, Output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, EventEmitter, inject, Output } from '@angular/core';
 import { AppSvgIconComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode } from '@shared/models';
+
+import { FlowReadOnlyService } from '../../../../../../../visual-programming/services/flow-readonly.service';
 
 @Component({
     selector: 'app-save-dropdown',
-    imports: [A11yModule, AppSvgIconComponent, HasPermissionDirective],
+    imports: [A11yModule, AppSvgIconComponent],
     templateUrl: './save-dropdown.component.html',
     styleUrls: ['./save-dropdown.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -17,6 +18,7 @@ export class SaveDropdownComponent {
     @Output() viewVersionHistory = new EventEmitter<void>();
     @Output() exportFlow = new EventEmitter<void>();
 
-    protected readonly ResourceCode = ResourceCode;
-    protected readonly ActionCode = ActionCode;
+    private readonly flowReadOnly = inject(FlowReadOnlyService);
+
+    protected readonly canExport = computed(() => this.flowReadOnly.canOnOpenFlow(ActionCode.Export));
 }

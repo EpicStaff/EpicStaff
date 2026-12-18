@@ -85,6 +85,9 @@ def _move_the_flow_to_another_org(default_org):
         ),
         pytest.param("orphan_trigger", None, {"llm_configs"}, (1, 0), id="llm-configs-reads-any-trigger"),
         pytest.param("orphan_trigger", None, {"tools"}, (0, 1), id="unrelated-type-reads-nothing"),
+        pytest.param(
+            "referenced_trigger", None, {"tools"}, (0, 1), id="referenced-hidden-without-a-flow-to-view"
+        ),
     ],
 )
 def test_trigger_auth_usage_is_readable_only_through_a_route_the_caller_holds(

@@ -23,6 +23,9 @@ from src.shared.system_one.constants import OPENAI_DECISIONS_MODELS, OPENAI_PROV
 from tables.models.llm_models import SystemOneConfig
 from tables.models.secret_models import Secret
 from tables.models.user import User
+from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.services.secrets import secret_service
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
@@ -277,7 +280,12 @@ class QuickstartService(metaclass=SingletonMeta):
                 new_config.tags.add(tag)
 
     def apply_to_default_models(
-        self, config_name: str, *, org_id: int, overwrite: bool
+        self,
+        config_name: str,
+        *,
+        org_id: int,
+        overwrite: bool,
+        ceiling: MachineFileAccessCeiling,
     ) -> DefaultModels:
         """Point the organization's LLM and embedding defaults at the given quickstart config.
 
@@ -294,6 +302,12 @@ class QuickstartService(metaclass=SingletonMeta):
         Args:
             overwrite: Replace defaults that are already set. Without it only empty
                 defaults are filled, so a user's own choices survive the automatic first apply.
+            ceiling: The caller's delegation ceiling: a new default agent or decision
+                table config changes what the nodes that use the default run on.
+
+        Raises:
+            MachineFileAccessDeniedError: A default nodes run on changes and the caller
+                lacks a file action of a node that uses it.
         """
         llm = LLMConfig.objects.filter(custom_name=config_name, org_id=org_id).first()
         embedding = EmbeddingConfig.objects.filter(custom_name=config_name, org_id=org_id).first()
@@ -301,6 +315,8 @@ class QuickstartService(metaclass=SingletonMeta):
         # Create first, then lock: SELECT ... FOR UPDATE cannot lock a row that does not exist.
         created_or_existing = DefaultModels.load_for_org(org_id)
         with transaction.atomic():
+            # Before the row lock: every checked save of the organization takes it first.
+            lock_org_checked_saves(org_id)
             default_models = DefaultModels.objects.select_for_update().get(
                 pk=created_or_existing.pk
             )
@@ -317,6 +333,7 @@ class QuickstartService(metaclass=SingletonMeta):
                         continue
                     setattr(default_models, field_name, config)
                     changed_fields.append(field_name)
+            NodeRunInputLock(ceiling).assert_may_change_org_defaults(org_id, changed_fields)
             if changed_fields:
                 default_models.save(update_fields=changed_fields)
                 record_user_action(action=UserAction.UPDATED, org_id=org_id, target=default_models)
@@ -470,7 +487,8 @@ class QuickstartService(metaclass=SingletonMeta):
             **service.defaults(kind, provider, model_name),
             **service.allowed_parameters(kind, provider, model_name, overrides),
         }
-        service.validate(kind, provider, model_name, parameters, {}, org_id)
+        # No actor: the connection is empty, so there is no secret marker to look up.
+        service.validate(kind, provider, model_name, parameters, {}, org_id, actor=None)
         return parameters
 
     def _create_openai_system_one_config(

@@ -18,17 +18,15 @@ export class DragDropAreaComponent {
     allowedTypes = input<readonly string[]>([]);
     permissionResource = input<ResourceCode>();
     actionCode = input<ActionCode>();
+    /** Off where the user may not add files to what the area belongs to (e.g. a collection without Edit). */
+    readonly enabled = input<boolean>(true);
 
     filesDropped = output<FileList>();
 
     isDragging = signal<boolean>(false);
 
     onDragOver(event: DragEvent): void {
-        const res = this.permissionResource();
-        const action = this.actionCode() ?? ActionCode.Update;
-        if (res && !this.permissionService.can(res, action)) {
-            return;
-        }
+        if (!this.mayDrop()) return;
 
         event.preventDefault();
         event.stopPropagation();
@@ -36,11 +34,7 @@ export class DragDropAreaComponent {
     }
 
     onDragLeave(event: DragEvent): void {
-        const res = this.permissionResource();
-        const action = this.actionCode() ?? ActionCode.Update;
-        if (res && !this.permissionService.can(res, action)) {
-            return;
-        }
+        if (!this.mayDrop()) return;
 
         event.preventDefault();
         event.stopPropagation();
@@ -55,11 +49,7 @@ export class DragDropAreaComponent {
     }
 
     onDrop(event: DragEvent): void {
-        const res = this.permissionResource();
-        const action = this.actionCode() ?? ActionCode.Update;
-        if (res && !this.permissionService.can(res, action)) {
-            return;
-        }
+        if (!this.mayDrop()) return;
 
         event.preventDefault();
         event.stopPropagation();
@@ -72,6 +62,12 @@ export class DragDropAreaComponent {
         if (event.dataTransfer?.files.length) {
             this.filesDropped.emit(event.dataTransfer.files);
         }
+    }
+
+    private mayDrop(): boolean {
+        if (!this.enabled()) return false;
+        const resource = this.permissionResource();
+        return !resource || this.permissionService.can(resource, this.actionCode() ?? ActionCode.Update);
     }
 
     private isExternalFileDrag(event: DragEvent): boolean {

@@ -39,4 +39,3 @@ export * from './secrets/secrets-storage.service';
 export * from './section-height.service';
 export * from './sidebar-width.service';
 export * from './webhook-trigger/webhook-trigger.service';
-export * from './webhook-trigger/webhook-trigger-edit-permission.service';

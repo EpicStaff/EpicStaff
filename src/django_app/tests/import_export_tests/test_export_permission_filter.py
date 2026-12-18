@@ -318,9 +318,10 @@ class TestExcludedNames:
             "names": ["secret agent"],
         }
 
-    def test_names_are_withheld_when_the_caller_cannot_read_the_type(
+    def test_names_are_listed_even_when_the_caller_cannot_read_the_type(
         self, flow_with_agent, make_user
     ):
+        """A reference shows the name of what it points at, so an exclusion does too."""
         user = make_user("blind@example.com", agents=NO_PERMISSION, tools=READ_ONLY)
 
         response = _export(user, flow_with_agent["graph"])
@@ -329,10 +330,9 @@ class TestExcludedNames:
         assert excluded["AgentDefinition"] == {
             "type": "AgentDefinition",
             "count": 1,
-            "names": [],
+            "names": ["secret agent"],
         }
         assert sorted(excluded["PythonCodeTool"]["names"]) == ["inline tool", "surface tool"]
-        assert "secret agent" not in json.dumps(_excluded(response))
 
     def test_names_are_capped_but_count_stays_exact(self, acme, make_user):
         graph = _flow(acme, "many agents")
@@ -349,6 +349,46 @@ class TestExcludedNames:
         entry = _excluded_by_type(response)["AgentDefinition"]
         assert entry["count"] == 7
         assert len(entry["names"]) == 5
+
+
+class TestExportAccessPolicy:
+    @staticmethod
+    def _policy(**bits_by_resource: int) -> ExportAccessPolicy:
+        return ExportAccessPolicy(
+            EffectivePermissions(is_superadmin=False, role=None, by_resource=bits_by_resource),
+            org_id=None,
+        )
+
+    @pytest.mark.parametrize(
+        "entity_type",
+        [
+            EntityType.LABEL,
+            EntityType.SURFACE,
+            EntityType.WEBHOOK_TRIGGER,
+            EntityType.LLM_CONFIG,
+            EntityType.OPENAI_REALTIME_CONFIG,
+            EntityType.LLM_MODEL,
+            EntityType.GRAPH_TAG,
+        ],
+    )
+    def test_ungated_types_are_always_allowed(self, entity_type):
+        assert self._policy().allows(entity_type, 1) is True
+
+    @pytest.mark.parametrize(
+        ("entity_type", "resource"),
+        [
+            (EntityType.AGENT_DEFINITION, "agents"),
+            (EntityType.PYTHON_CODE_TOOL, "tools"),
+            (EntityType.MCP_TOOL, "tools"),
+            (EntityType.GRAPH, "flows"),
+        ],
+    )
+    def test_gated_types_follow_the_export_bit_of_their_resource_without_own_rules(
+        self, entity_type, resource
+    ):
+        assert self._policy().allows(entity_type, 1) is False
+        assert self._policy(**{resource: READ_ONLY}).allows(entity_type, 1) is False
+        assert self._policy(**{resource: int(Permission.EXPORT)}).allows(entity_type, 1) is True
 
 
 @pytest.mark.django_db
@@ -529,7 +569,8 @@ class TestRoundTrip:
         # Flow endpoints already require flows EXPORT, so a missing flows EXPORT bit
         # is only reachable at the service level.
         policy = ExportAccessPolicy(
-            EffectivePermissions(is_superadmin=False, role=None, by_resource={})
+            EffectivePermissions(is_superadmin=False, role=None, by_resource={}),
+            org_id=acme.id,
         )
         result = ExportService(entity_registry).export_entities(
             EntityType.GRAPH, [graph.id], org_id=acme.id, policy=policy

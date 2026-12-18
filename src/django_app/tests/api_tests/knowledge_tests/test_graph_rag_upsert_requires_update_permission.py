@@ -1,7 +1,8 @@
 """Permissions of the GraphRag create-or-update endpoint.
 
-Creating a collection's GraphRag needs CREATE; changing an existing one needs UPDATE as
-well. A collection of another organization is 404.
+The endpoint edits the collection, so it needs UPDATE, whether it creates the collection's
+GraphRag or replaces an existing one; CREATE is not needed. A collection of another
+organization is 404.
 """
 
 import pytest
@@ -265,14 +266,13 @@ def test_changing_an_existing_graph_rag_without_update_is_403_and_unchanged(
     )
 
 
-def test_create_without_update_creates_the_graph_rag(
+def test_create_without_update_is_403_and_creates_nothing(
     client_create_read_only, empty_collection, embedder_config_1, llm_config_1
 ):
     response = _upsert(client_create_read_only, empty_collection, embedder_config_1, llm_config_1)
 
-    assert response.status_code == status.HTTP_200_OK
-    graph_rag = GraphRag.objects.get(base_rag_type__source_collection=empty_collection)
-    assert (graph_rag.embedder_id, graph_rag.llm_id) == (embedder_config_1.pk, llm_config_1.pk)
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert not GraphRag.objects.filter(base_rag_type__source_collection=empty_collection).exists()
 
 
 def test_full_crud_updates_both_fields_of_an_existing_graph_rag(
@@ -288,25 +288,23 @@ def test_full_crud_updates_both_fields_of_an_existing_graph_rag(
     )
 
 
-def test_update_without_create_is_403_and_unchanged(
+def test_update_without_create_changes_the_graph_rag(
     client_update_read_only, existing_graph_rag, test_collection, embedder_config_2, llm_config_1
 ):
-    original_embedder_id = existing_graph_rag.embedder_id
-
     response = _upsert(client_update_read_only, test_collection, embedder_config_2, llm_config_1)
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.status_code == status.HTTP_200_OK
     existing_graph_rag.refresh_from_db()
-    assert existing_graph_rag.embedder_id == original_embedder_id
+    assert existing_graph_rag.embedder_id == embedder_config_2.pk
 
 
 def test_another_orgs_collection_is_404_and_unchanged(
-    client_create_read_only, beta_collection, embedder_config_1, llm_config_1
+    client_full_crud, beta_collection, embedder_config_1, llm_config_1
 ):
     foreign_graph_rag = GraphRag.objects.get(base_rag_type__source_collection=beta_collection)
     original_embedder_id = foreign_graph_rag.embedder_id
 
-    response = _upsert(client_create_read_only, beta_collection, embedder_config_1, llm_config_1)
+    response = _upsert(client_full_crud, beta_collection, embedder_config_1, llm_config_1)
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
     foreign_graph_rag.refresh_from_db()

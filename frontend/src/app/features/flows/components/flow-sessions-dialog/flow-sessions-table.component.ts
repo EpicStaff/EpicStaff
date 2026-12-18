@@ -18,14 +18,16 @@ import {
     AppSvgIconComponent,
     ButtonComponent,
     CheckboxComponent,
+    HiddenItemLockComponent,
     IconButtonComponent,
     LoadingSpinnerComponent,
     StopButtonComponent,
 } from '@shared/components';
 import { DATE_FORMAT, TIME_FORMAT_24H } from '@shared/constants';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, DateRangeFilter, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
+import { canOnEntity } from '@shared/utils';
 import { GraphMessagesComponent } from 'src/app/pages/running-graph/components/graph-messages/graph-messages.component';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -44,6 +46,7 @@ import { FlowSessionStatusBadgeComponent } from './flow-session-status-badge.com
 import { FlowSessionStatusFilterDropdownComponent } from './flow-session-status-filter-dropdown.component';
 import { FlowSessionTypeFilterDropdownComponent } from './flow-session-type-filter-dropdown.component';
 import {
+    getHiddenStartedByFlowText,
     getSessionRunType,
     getStartedByFlowLink,
     getTriggerDisplay,
@@ -60,6 +63,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
         UserDatePipe,
         CheckboxComponent,
         AppSvgIconComponent,
+        HiddenItemLockComponent,
         FlowSessionStatusBadgeComponent,
         LoadingSpinnerComponent,
         IconButtonComponent,
@@ -68,7 +72,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
         FlowSessionStatusFilterDropdownComponent,
         FlowNameFilterDropdownComponent,
         DurationFilterDropdownComponent,
-        HasPermissionDirective,
+        HasEntityActionDirective,
         MatTooltipModule,
         TooltipOnOverflowDirective,
         DatePickerDropdownComponent,
@@ -85,18 +89,17 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
             <table>
                 <thead>
                     <tr>
-                        <th
-                            class="col-select"
-                            *appHasPermission="[ResourceCode.Flows, [ActionCode.Export, ActionCode.Delete]]"
-                        >
-                            <app-checkbox
-                                [checked]="areAllSelected()"
-                                [disabled]="isLoading || sessions.length === 0"
-                                (changed)="toggleSelectAll($event)"
-                                id="select-all-checkbox"
-                                ariaLabel="Select all sessions"
-                            ></app-checkbox>
-                        </th>
+                        @if (canSelectSessions()) {
+                            <th class="col-select">
+                                <app-checkbox
+                                    [checked]="areAllSelected()"
+                                    [disabled]="isLoading || sessions.length === 0"
+                                    (changed)="toggleSelectAll($event)"
+                                    id="select-all-checkbox"
+                                    ariaLabel="Select all sessions"
+                                ></app-checkbox>
+                            </th>
+                        }
                         <th class="col-id">ID</th>
                         <th class="col-type">
                             <app-flow-session-type-filter-dropdown
@@ -185,17 +188,16 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                 [attr.data-test]="'session-row-' + session.id"
                                 [class.row-expanded]="!externalPreview && expandedSessionId() === session.id"
                             >
-                                <td
-                                    class="col-select"
-                                    *appHasPermission="[ResourceCode.Flows, [ActionCode.Export, ActionCode.Delete]]"
-                                >
-                                    <app-checkbox
-                                        [checked]="isSelected(session.id)"
-                                        (changed)="toggleSelection(session.id, $event)"
-                                        [id]="'session-checkbox-' + session.id"
-                                        [ariaLabel]="'Select session ' + session.id"
-                                    ></app-checkbox>
-                                </td>
+                                @if (canSelectSessions()) {
+                                    <td class="col-select">
+                                        <app-checkbox
+                                            [checked]="isSelected(session.id)"
+                                            (changed)="toggleSelection(session.id, $event)"
+                                            [id]="'session-checkbox-' + session.id"
+                                            [ariaLabel]="'Select session ' + session.id"
+                                        ></app-checkbox>
+                                    </td>
+                                }
                                 <td class="col-id">{{ session.id }}</td>
                                 <td
                                     class="col-type"
@@ -244,6 +246,14 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                                 (click)="onStartedByClick($event, startedBy)"
                                                 >{{ startedBy.text }}</a
                                             >
+                                        } @else if (getHiddenStartedByText(session.trigger); as hiddenStartedBy) {
+                                            <span
+                                                class="trigger-label"
+                                                [matTooltip]="hiddenStartedBy"
+                                                appTooltipOnOverflow
+                                                >{{ hiddenStartedBy }}</span
+                                            >
+                                            <app-hidden-item-lock kind="flow" />
                                         } @else {
                                             <span class="trigger-label">{{
                                                 getTriggerChip(session.trigger).label
@@ -295,15 +305,18 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                                 class="arrow-icon"
                                             />
                                         </button>
+                                        <!-- Stopping needs Use on the session's flow, deleting needs Delete; rows of many flows ask the role. -->
                                         @if (canStop(session.status)) {
                                             <app-stop-button
-                                                *appHasPermission="[ResourceCode.Flows, ActionCode.Use]"
+                                                *appHasEntityAction="[flow ?? {}, ActionCode.Use, ResourceCode.Flows]"
                                                 variant="stop"
                                                 tooltip="Stop session"
                                                 (triggered)="stopSession.emit(session.id)"
                                             />
                                         }
-                                        <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Delete]">
+                                        <ng-container
+                                            *appHasEntityAction="[flow ?? {}, ActionCode.Delete, ResourceCode.Flows]"
+                                        >
                                             @if (!canStop(session.status)) {
                                                 <app-icon-button
                                                     data-test="session-delete-button"
@@ -392,8 +405,9 @@ export class FlowSessionsTableComponent implements OnChanges {
     ) {}
 
     public get colspan(): number {
-        const canSelect = this.perms.canAny(ResourceCode.Flows, [ActionCode.Export, ActionCode.Delete]);
-        return 7 + (this.showFlowName ? 1 : 0) + (this.showDurationFilter() ? 0 : 1) + (canSelect ? 1 : 0);
+        return (
+            7 + (this.showFlowName ? 1 : 0) + (this.showDurationFilter() ? 0 : 1) + (this.canSelectSessions() ? 1 : 0)
+        );
     }
 
     public ngOnChanges(changes: SimpleChanges): void {
@@ -410,6 +424,14 @@ export class FlowSessionsTableComponent implements OnChanges {
             this.previewSession.emit(newId);
         }
         this.cdr.markForCheck();
+    }
+
+    /** Selected sessions are exported (Export on the flow) or deleted (Delete on the flow). */
+    public canSelectSessions(): boolean {
+        const flow = this.flow ?? {};
+        return [ActionCode.Export, ActionCode.Delete].some((action) =>
+            canOnEntity(flow, action, this.perms, ResourceCode.Flows)
+        );
     }
 
     isSelected(id: number): boolean {
@@ -474,6 +496,10 @@ export class FlowSessionsTableComponent implements OnChanges {
 
     public getStartedByLink(trigger: SessionTrigger | null): StartedByFlowLink | null {
         return getStartedByFlowLink(trigger);
+    }
+
+    public getHiddenStartedByText(trigger: SessionTrigger | null): string | null {
+        return getHiddenStartedByFlowText(trigger);
     }
 
     /** The real address, so middle-click and "open in new tab" work; a plain click goes through the output. */

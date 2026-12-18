@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ButtonComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { extractFieldErrors, extractServerMessage, isSpendLimitRefusal } from '@shared/utils';
 import { EMPTY, Observable, of } from 'rxjs';
@@ -19,7 +19,7 @@ import { RagConfigurationDialogComponent } from '../rag-configuration-dialog.com
     selector: 'app-graph-rag-configuration-dialog',
     templateUrl: './graph-rag-configuration-dialog.component.html',
     styleUrls: ['../rag-configuration-dialog.component.scss'],
-    imports: [ButtonComponent, GraphRagConfigurationComponent, GraphRagTabbedViewComponent, HasPermissionDirective],
+    imports: [ButtonComponent, GraphRagConfigurationComponent, GraphRagTabbedViewComponent, HasEntityActionDirective],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class GraphRagConfigurationDialog extends RagConfigurationDialogComponent implements OnInit {

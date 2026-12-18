@@ -163,7 +163,7 @@ async def test_no_storage_credentials_means_none_on_the_submission(service, sand
 async def test_storage_tool_without_credentials_returns_no_files_error_without_submitting(
     sandbox_intake,
 ):
-    """A chat started with no attached files has no storage account: the model
+    """A chat whose surfaces give its tools no files has no storage account: the model
     gets a clear error and nothing reaches the sandbox."""
     redis = MagicMock()
     service = PythonCodeExecutorService(
@@ -183,7 +183,7 @@ async def test_storage_tool_without_credentials_returns_no_files_error_without_s
     assert result["returncode"] == 1
     assert result["error"] == {
         "code": "no_files_attached",
-        "detail": "No files are attached to this agent, so this tool can't use storage.",
+        "detail": "This agent has no files this tool may use, so the tool can't use storage.",
     }
     assert result["stderr"] == ""
     assert result["stdout"] == ""
@@ -217,7 +217,7 @@ async def test_storage_tool_with_empty_own_scope_gets_no_files_error_even_with_c
     assert result["returncode"] == 1
     assert result["error"] == {
         "code": "no_files_attached",
-        "detail": "No files are attached to this agent, so this tool can't use storage.",
+        "detail": "This agent has no files this tool may use, so the tool can't use storage.",
     }
     assert result["stderr"] == ""
     assert sandbox_intake.bodies == []

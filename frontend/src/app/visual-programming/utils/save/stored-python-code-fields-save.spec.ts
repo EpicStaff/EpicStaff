@@ -78,14 +78,16 @@ function cdt(preBlock: CDTPythonCodeBlock) {
 /** The one node list item a save of `loaded`, renamed, would send. */
 function savedRenamed(loaded: NodeModel, listKey: string): Record<string, unknown> {
     const renamed = { ...loaded, node_name: 'Renamed' } as NodeModel;
-    const current: FlowModel = { nodes: [renamed], connections: [] };
+    const previous: FlowModel = { nodes: [loaded], connections: [], storageFilePermissions: [] };
+    const current: FlowModel = { nodes: [renamed], connections: [], storageFilePermissions: [] };
     const payload = buildBulkSavePayload(
         1,
-        getNodeDiff({ nodes: [loaded], connections: [] }, current),
+        getNodeDiff(previous, current),
         { toCreate: [], toDelete: [], toUpdate: [] },
         current,
         new Map(),
-        1
+        1,
+        previous
     );
     return (payload[listKey] as Record<string, unknown>[])[0];
 }

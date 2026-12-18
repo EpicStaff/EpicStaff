@@ -1,0 +1,177 @@
+@let hasRole = rowsLoader.source() !== null;
+@if (hasRole) {
+    <app-role-items-toolbar
+        searchPlaceholder="Search files and folders..."
+        searchAriaLabel="Search files and folders"
+        [readonly]="readonly()"
+        [resetDisabled]="!hasResettableRows()"
+        [notes]="notes()"
+        [(searchTerm)]="searchTerm"
+        (resetAll)="resetAll()"
+    />
+}
+<!-- The Default Actions row: first under the toolbar, never filtered by the search. -->
+<ng-content />
+@if (!hasRole) {
+    <p class="hint">Save the role to set rules for single items</p>
+} @else {
+    <div
+        role="group"
+        aria-label="Files and folders"
+    >
+        @for (line of lines(); track line.key) {
+            @if (line.kind === 'item') {
+                @let view = line.view;
+                <app-role-access-row
+                    [cells]="view.cells"
+                    [readonly]="readonly()"
+                    [resettable]="view.resettable"
+                    [resetLabel]="'Reset ' + view.row.name + ' to default'"
+                    [resetMenuOpen]="view.resetMenuOpen"
+                    (cellToggle)="onCellToggle(view, $event.action, $event.on)"
+                    (resetClick)="onReset(view, $event)"
+                >
+                    <span
+                        class="item-name"
+                        [style.padding-left.px]="indent(view.depth)"
+                    >
+                        @if (view.isFolder) {
+                            <button
+                                #folderToggle
+                                type="button"
+                                class="icon-button"
+                                [attr.data-entity-id]="view.row.entity_id"
+                                [attr.aria-label]="(view.expanded ? 'Close ' : 'Open ') + view.row.name"
+                                [attr.aria-expanded]="view.expanded"
+                                (click)="toggleFolder(view)"
+                            >
+                                <app-svg-icon
+                                    [icon]="view.expanded ? 'chevron-down' : 'chevron-right'"
+                                    size="14px"
+                                />
+                            </button>
+                        } @else {
+                            <span class="toggle-spacer"></span>
+                        }
+                        <app-svg-icon
+                            class="item-icon"
+                            [icon]="view.isFolder ? 'folder' : 'file'"
+                            size="16px"
+                        />
+                        <span class="name-text">{{ view.row.name }}</span>
+                        @if (view.isOwn) {
+                            <span class="own-mark">Own</span>
+                        } @else {
+                            <span class="source-text">{{
+                                view.inheritedFrom === null
+                                    ? 'Default'
+                                    : 'Inherited from ' + folderLabel(view.inheritedFrom)
+                            }}</span>
+                        }
+                        @if (view.uploadOnly) {
+                            <span class="tag">Upload only</span>
+                        } @else if (view.noAccess) {
+                            <span class="tag">No access</span>
+                        }
+                        @if (view.itemsInsideDiffer) {
+                            <span class="tag differ">Items inside differ</span>
+                        }
+                    </span>
+                </app-role-access-row>
+            } @else {
+                <div
+                    class="status-line"
+                    [style.padding-left.px]="indent(line.depth) + 32"
+                >
+                    @switch (line.kind) {
+                        @case ('loading') {
+                            <span role="status">Loading…</span>
+                        }
+                        @case ('failed') {
+                            <span
+                                class="error"
+                                role="alert"
+                            >
+                                Could not load the items.
+                                <button
+                                    type="button"
+                                    class="retry-button"
+                                    (click)="retry(line.folderPath)"
+                                >
+                                    Retry
+                                </button>
+                            </span>
+                        }
+                        @case ('empty') {
+                            <span>No items</span>
+                        }
+                    }
+                </div>
+            }
+        }
+    </div>
+    @if (rootState(); as root) {
+        @if (root.loading) {
+            <p
+                class="status"
+                role="status"
+            >
+                Loading…
+            </p>
+        } @else if (root.failed) {
+            <p
+                class="status error"
+                role="alert"
+            >
+                Could not load the items.
+                <button
+                    type="button"
+                    class="retry-button"
+                    (click)="retry('')"
+                >
+                    Retry
+                </button>
+            </p>
+        } @else if (root.rows.length === 0) {
+            <p class="status">No items</p>
+        }
+    }
+}
+
+<!-- How to reset a folder with rules inside: floats at its reset icon, so no row moves. -->
+@if (resetMenu(); as menu) {
+    <ng-template
+        cdkConnectedOverlay
+        [cdkConnectedOverlayOpen]="true"
+        [cdkConnectedOverlayOrigin]="menu.trigger"
+        [cdkConnectedOverlayPositions]="resetMenuPositions"
+        (attach)="onResetMenuAttached()"
+        (detach)="closeResetMenu()"
+        (overlayOutsideClick)="closeResetMenu()"
+    >
+        <!-- Tab leaves the menu as a menu opened by a trigger does: closed, moving on from the icon. -->
+        <div
+            cdkMenu
+            class="reset-menu"
+            (keydown.tab)="leaveResetMenu()"
+            (keydown.shift.tab)="leaveResetMenu()"
+        >
+            <button
+                cdkMenuItem
+                type="button"
+                class="reset-menu__item"
+                (cdkMenuItemTriggered)="resetFolder(false)"
+            >
+                Reset this folder
+            </button>
+            <button
+                cdkMenuItem
+                type="button"
+                class="reset-menu__item"
+                (cdkMenuItemTriggered)="resetFolder(true)"
+            >
+                {{ resetInsideLabel(menu.view) }}
+            </button>
+        </div>
+    </ng-template>
+}

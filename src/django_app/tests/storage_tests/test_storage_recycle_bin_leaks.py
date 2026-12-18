@@ -14,8 +14,9 @@ from django.db.models import Max
 from django.utils import timezone
 from rest_framework import status
 
+from agents.models import Surface, SurfaceStorageItem
 from tables.exceptions import CrossOrgCascadeError, StorageQuotaExceeded
-from tables.models import Graph, GraphStorageFile, StorageFile
+from tables.models import StorageFile
 from tables.services.recycle_bin.purge_service import PurgeService
 from tables.services.storage_service.dataclasses import PurgedBinEntry
 from tables.services.storage_service.manager import StorageManager
@@ -202,16 +203,16 @@ def _binned_days_ago(manager, org, path: str, size: int, days_ago: int) -> Stora
     return StorageFile.deleted_objects.get(org=org, path=path)
 
 
-def _linked_to_a_flow_of(org, row: StorageFile) -> GraphStorageFile:
-    """Link `row` to a flow of `org` straight in the database: the API refuses a cross-org link."""
-    graph = Graph.objects.create(org=org, name=f"Flow of {org.name} using {row.path}")
-    return GraphStorageFile.objects.create(graph=graph, storage_file=row)
+def _linked_to_a_surface_of(org, row: StorageFile) -> SurfaceStorageItem:
+    """Link `row` to a surface of `org` straight in the database: the API refuses a cross-org link."""
+    surface = Surface.objects.create(org=org, name=f"Surface of {org.name} using {row.path}")
+    return SurfaceStorageItem.objects.create(surface=surface, storage_file=row)
 
 
 @pytest.mark.django_db
 class TestPurgeNeverReachesAnotherOrg:
-    """GraphStorageFile cascades from StorageFile, so purging a file linked to another
-    org's flow would delete that org's link row. Each purge refuses such an entry, keeps it
+    """SurfaceStorageItem cascades from StorageFile, so purging a file linked to another
+    org's surface would delete that org's link row. Each purge refuses such an entry, keeps it
     in the bin with its trash objects, and goes on with the rest."""
 
     def test_a_bulk_purge_reports_the_linked_file_and_purges_the_rest(
@@ -219,7 +220,7 @@ class TestPurgeNeverReachesAnotherOrg:
     ):
         linked = _binned(manager, acme, "linked.txt")
         plain = _binned(manager, acme, "plain.txt")
-        link = _linked_to_a_flow_of(beta, linked)
+        link = _linked_to_a_surface_of(beta, linked)
 
         response = superadmin_in_acme.post(f"{BIN}purge/", {"ids": [linked.pk, plain.pk]}, format="json")
 
@@ -232,35 +233,35 @@ class TestPurgeNeverReachesAnotherOrg:
         }
         assert StorageFile.deleted_objects.filter(pk=linked.pk).exists()
         assert not StorageFile.all_objects.filter(pk=plain.pk).exists()
-        assert GraphStorageFile.objects.filter(pk=link.pk).exists()
+        assert SurfaceStorageItem.objects.filter(pk=link.pk).exists()
         assert _trash_keys(backend, acme) != set()
 
     def test_a_single_purge_raises_and_deletes_nothing(self, manager, backend, acme, beta):
         linked = _binned(manager, acme, "linked.txt")
-        link = _linked_to_a_flow_of(beta, linked)
+        link = _linked_to_a_surface_of(beta, linked)
         trash_before = _trash_keys(backend, acme)
 
         with pytest.raises(CrossOrgCascadeError):
             StorageRecycleBinService(manager).purge(acme.id, linked.pk, actor="test")
 
         assert StorageFile.deleted_objects.filter(pk=linked.pk).exists()
-        assert GraphStorageFile.objects.filter(pk=link.pk).exists()
+        assert SurfaceStorageItem.objects.filter(pk=link.pk).exists()
         assert _trash_keys(backend, acme) == trash_before
 
-    def test_a_purge_of_a_file_linked_to_an_own_flow_takes_the_link_with_it(self, manager, acme):
+    def test_a_purge_of_a_file_linked_to_an_own_surface_takes_the_link_with_it(self, manager, acme):
         row = _binned(manager, acme, "own.txt")
-        link = _linked_to_a_flow_of(acme, row)
+        link = _linked_to_a_surface_of(acme, row)
 
         StorageRecycleBinService(manager).purge(acme.id, row.pk, actor="test")
 
         assert not StorageFile.all_objects.filter(pk=row.pk).exists()
-        assert not GraphStorageFile.all_objects.filter(pk=link.pk).exists()
+        assert not SurfaceStorageItem.all_objects.filter(pk=link.pk).exists()
 
     def test_the_retention_job_keeps_the_linked_batch_and_purges_the_rest(self, manager, acme, beta, settings):
         settings.RECYCLE_BIN_RETENTION_DAYS = 7
         linked = _binned_days_ago(manager, acme, "linked.txt", 1, days_ago=8)
         plain = _binned_days_ago(manager, acme, "plain.txt", 1, days_ago=8)
-        link = _linked_to_a_flow_of(beta, linked)
+        link = _linked_to_a_surface_of(beta, linked)
 
         with patch(
             "tables.services.recycle_bin.purge_service.get_storage_manager", return_value=manager
@@ -270,13 +271,13 @@ class TestPurgeNeverReachesAnotherOrg:
         assert result[StorageFile._meta.label] == 1
         assert StorageFile.deleted_objects.filter(pk=linked.pk).exists()
         assert not StorageFile.all_objects.filter(pk=plain.pk).exists()
-        assert GraphStorageFile.objects.filter(pk=link.pk).exists()
+        assert SurfaceStorageItem.objects.filter(pk=link.pk).exists()
 
     def test_making_room_keeps_the_linked_entry_and_takes_the_next_oldest(self, manager, acme, beta):
         linked = _binned_days_ago(manager, acme, "linked.txt", 10, days_ago=3)
         _binned_days_ago(manager, acme, "middle.txt", 10, days_ago=2)
         _binned_days_ago(manager, acme, "newest.txt", 10, days_ago=1)
-        link = _linked_to_a_flow_of(beta, linked)
+        link = _linked_to_a_surface_of(beta, linked)
 
         with transaction.atomic():
             purged = StorageRecycleBinService(manager).make_room(acme.id, 15, actor="user 7")
@@ -285,12 +286,12 @@ class TestPurgeNeverReachesAnotherOrg:
         assert set(StorageFile.deleted_objects.filter(org=acme).values_list("path", flat=True)) == {
             "linked.txt"
         }
-        assert GraphStorageFile.objects.filter(pk=link.pk).exists()
+        assert SurfaceStorageItem.objects.filter(pk=link.pk).exists()
 
     def test_making_room_is_413_when_the_rest_of_the_bin_is_not_enough(self, manager, acme, beta):
         linked = _binned_days_ago(manager, acme, "linked.txt", 10, days_ago=3)
         _binned_days_ago(manager, acme, "other.txt", 10, days_ago=2)
-        _linked_to_a_flow_of(beta, linked)
+        _linked_to_a_surface_of(beta, linked)
 
         with pytest.raises(StorageQuotaExceeded):
             with transaction.atomic():

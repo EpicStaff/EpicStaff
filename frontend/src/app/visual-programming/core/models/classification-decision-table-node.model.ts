@@ -1,8 +1,8 @@
 import { AuthorshipFields, DeclaredSecretRef, SystemOnePromptKind, SystemOneQuestion } from '@shared/models';
 
+import { FlowFilePickNames } from './flow-files.model';
 import { NodeIdentityDto } from './node-identity.model';
 import { NumberedNodeDto } from './numbered-node-dto.model';
-import { CdtStorageGrantFields } from './storage-grants.model';
 
 export interface PromptConfigBackend {
     id: number;
@@ -83,8 +83,7 @@ export interface CDTPythonCodeBlock {
     execution_timeout?: number;
 }
 
-export interface GetClassificationDecisionTableNodeRequest
-    extends AuthorshipFields, NodeIdentityDto, NumberedNodeDto, CdtStorageGrantFields {
+export interface GetClassificationDecisionTableNodeRequest extends AuthorshipFields, NodeIdentityDto, NumberedNodeDto {
     id: number;
     created_at: string;
     graph: number;
@@ -110,9 +109,14 @@ export interface GetClassificationDecisionTableNodeRequest
     condition_groups: ClassificationConditionGroupBackend[];
     sections?: ClassificationDecisionTableSectionBackend[];
     metadata?: unknown;
+    /** Ids of the Flow files the pre code and the post code picked; `null` for a file the reader can't see. Absent in an older version snapshot. */
+    pre_graph_storage_file_permissions?: (number | null)[];
+    post_graph_storage_file_permissions?: (number | null)[];
+    /** The names of the picked files by id, a file the reader can't see included. Absent in a version snapshot. */
+    reference_names?: FlowFilePickNames;
 }
 
-export interface CreateClassificationDecisionTableNodeRequest extends CdtStorageGrantFields {
+export interface CreateClassificationDecisionTableNodeRequest {
     graph: number;
     node_name: string;
     pre_python_code: CDTPythonCodeBlock | null;
@@ -134,4 +138,7 @@ export interface CreateClassificationDecisionTableNodeRequest extends CdtStorage
     condition_groups: CreateClassificationConditionGroupRequest[];
     sections?: ClassificationDecisionTableSectionBackend[];
     metadata?: unknown;
+    /** Ids of the Flow files the pre code and the post code picked; `null` for a file the reader can't see. Absent in an older version snapshot. */
+    pre_graph_storage_file_permissions?: (number | null)[];
+    post_graph_storage_file_permissions?: (number | null)[];
 }

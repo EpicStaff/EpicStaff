@@ -383,4 +383,5 @@ export const liveGraph: GraphDto = {
     knowledge_node_list: [liveKnowledge],
     key_value_node_list: [liveKeyValue],
     edge_list: liveEdges,
+    storage_file_permissions: [],
 };

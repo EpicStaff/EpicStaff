@@ -66,3 +66,14 @@ def test_get_session_statuses_counts_sessions_per_flow_and_status(
     if not filter_by_graph:
         expected[str(quiet_graph.pk)] = {"end": 1}
     assert json.loads(response.content) == expected
+
+
+@pytest.mark.django_db
+def test_get_session_statuses_of_an_unknown_graph_id_is_empty(auth_client, session):
+    """A flow that does not exist answers like one the caller cannot view: no statuses."""
+    url = reverse("session-statuses")
+
+    response = auth_client.get(url, {"graph_id": 999_999})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.data == {}

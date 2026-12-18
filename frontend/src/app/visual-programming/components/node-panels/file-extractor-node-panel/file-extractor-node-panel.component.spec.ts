@@ -1,59 +1,58 @@
 import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { Type } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActionCode, ActivePermissions, NodeType, ResourceCode } from '@shared/models';
+import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 
-import { PermissionsService } from '../../../../services/auth/permissions.service';
-import { FileExtractorNodeModel } from '../../../core/models/node.model';
+import { AudioToTextNodeModel, FileExtractorNodeModel } from '../../../core/models/node.model';
+import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
+import { grantPermissions } from '../../../utils/testing/permissions.fixture';
+import { AudioToTextNodePanelComponent } from '../audio-to-text-node-panel/audio-to-text-node-panel.component';
+import { provideFlowFiles, toggleFlowFile } from '../shared/node-flow-files-field/node-flow-files-field.testing';
 import { FileExtractorNodePanelComponent } from './file-extractor-node-panel.component';
 
-const NODE: FileExtractorNodeModel = {
-    id: 'extractor-1',
-    backendId: 4,
-    nodeUuid: null,
-    type: NodeType.FILE_EXTRACTOR,
-    node_name: 'Extract',
-    data: undefined,
-    position: { x: 0, y: 0 },
-    ports: null,
-    size: { width: 200, height: 100 },
-    input_map: {},
-    output_variable_path: null,
-};
+type FilePanel = BaseSidePanel<FileExtractorNodeModel | AudioToTextNodeModel>;
 
-function grantFilesPermissions(files: ActionCode[]): void {
-    TestBed.inject(PermissionsService).setActivePermissions({
-        org_id: 1,
-        is_superadmin: false,
-        role: { id: 1, name: 'Custom' },
-        permissions: {
-            [ResourceCode.Files]: files,
-            [ResourceCode.Flows]: [ActionCode.Update],
-        } as unknown as ActivePermissions['permissions'],
-    });
+/** The picker's list may observe its size; jsdom has no ResizeObserver. */
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
 }
 
-describe('FileExtractorNodePanelComponent', () => {
-    beforeEach(() => TestBed.configureTestingModule({ providers: [provideHttpClient()] }));
+describe.each([
+    { name: 'File extractor', panel: FileExtractorNodePanelComponent, type: NodeType.FILE_EXTRACTOR },
+    { name: 'Audio to text', panel: AudioToTextNodePanelComponent, type: NodeType.AUDIO_TO_TEXT },
+] as const)('$name panel files', ({ panel, type }) => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
 
-    it('locks the panel and saves nothing without Files:Read, once the permissions are loaded', () => {
-        // Until the permissions load the whole editor is read-only (no Flows:Update yet), so start from a loaded role.
-        grantFilesPermissions([ActionCode.Read]);
-        const fixture = TestBed.createComponent(FileExtractorNodePanelComponent);
-        fixture.componentRef.setInput('node', NODE);
+    it('saves the node with the picks of its Files field, where a row needs View only', () => {
+        TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+        grantPermissions({ [ResourceCode.Flows]: [ActionCode.Read, ActionCode.Update] });
+        provideFlowFiles();
+        const fixture = TestBed.createComponent(panel as Type<FilePanel>);
+        fixture.componentRef.setInput('node', {
+            id: `${type}-1`,
+            backendId: 4,
+            nodeUuid: null,
+            type,
+            node_name: 'Read files',
+            data: undefined,
+            position: { x: 0, y: 0 },
+            ports: null,
+            size: { width: 200, height: 100 },
+            input_map: {},
+            output_variable_path: null,
+            graphStorageFilePermissions: [null],
+        } as FileExtractorNodeModel | AudioToTextNodeModel);
         fixture.detectChanges();
-        const panel = fixture.componentInstance;
-        expect(panel.form.enabled).toBe(true);
 
-        grantFilesPermissions([ActionCode.Create, ActionCode.Update]);
-        fixture.detectChanges();
+        // `finance/` gives Edit too, which the reader lacks: only a View-only field lets them choose it.
+        toggleFlowFile(fixture, 'finance/');
+        const picks = fixture.componentInstance.onSaveSilently()?.graphStorageFilePermissions;
 
-        expect(panel.form.disabled).toBe(true);
-        expect(panel.onSave()).toBeNull();
-        expect(panel.onSaveSilently()).toBeNull();
-
-        grantFilesPermissions([ActionCode.Read]);
-        fixture.detectChanges();
-
-        expect(panel.form.enabled).toBe(true);
+        expect(picks).toHaveLength(2);
+        expect(picks).toEqual(expect.arrayContaining([null, 14]));
     });
 });

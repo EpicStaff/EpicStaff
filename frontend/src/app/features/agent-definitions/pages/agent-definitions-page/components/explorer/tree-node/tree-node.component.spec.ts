@@ -5,6 +5,7 @@ import { ActionCode, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { StorageDragService } from '../../../../../../files/services/storage-drag.service';
+import { AgentDefinition } from '../../../../../models/agent-definition.model';
 import { Surface } from '../../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
@@ -25,6 +26,7 @@ describe('TreeNodeComponent row menu', () => {
                     provide: AgentsPageStore,
                     useValue: {
                         surfaces: signal<Surface[]>([]),
+                        agents: signal<AgentDefinition[]>([]),
                         agentExportMode: signal(false),
                         selectedAgentIds: signal(new Set<number>()),
                         toggleAgentSelection: () => undefined,
@@ -58,6 +60,7 @@ describe('TreeNodeComponent agent export selection', () => {
                     provide: AgentsPageStore,
                     useValue: {
                         surfaces: signal<Surface[]>([]),
+                        agents: signal<AgentDefinition[]>([]),
                         agentExportMode: signal(true),
                         selectedAgentIds,
                         // Toggles like the real store.

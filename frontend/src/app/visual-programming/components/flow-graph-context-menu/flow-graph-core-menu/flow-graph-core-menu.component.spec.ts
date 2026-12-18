@@ -60,14 +60,16 @@ describe('FlowGraphCoreMenuComponent', () => {
         expect(emitted).toEqual([{ type: NodeType.AGENT }]);
     });
 
-    it('hides trigger nodes from a user who may not run flows and file nodes from one without Files:Read', () => {
-        const gated = ['Schedule Trigger', 'Webhook Trigger', 'Telegram Trigger', 'File Extractor', 'Audio to text'];
-        expect(itemLabels()).toEqual(expect.arrayContaining(gated));
+    it('hides the trigger nodes from a user who may not run flows, and offers the file nodes without any Files permission', () => {
+        const triggers = ['Schedule Trigger', 'Webhook Trigger', 'Telegram Trigger'];
+        expect(itemLabels()).toEqual(expect.arrayContaining(triggers));
 
-        grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE, [ResourceCode.Files]: [ActionCode.Create] });
+        grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE });
         fixture.detectChanges();
 
-        expect(itemLabels().filter((label) => gated.includes(label ?? ''))).toEqual([]);
-        expect(itemLabels()).toEqual(expect.arrayContaining(['Python Node', 'Agent Node', 'End']));
+        expect(itemLabels().filter((label) => triggers.includes(label ?? ''))).toEqual([]);
+        expect(itemLabels()).toEqual(
+            expect.arrayContaining(['Python Node', 'Agent Node', 'End', 'File Extractor', 'Audio to text'])
+        );
     });
 });

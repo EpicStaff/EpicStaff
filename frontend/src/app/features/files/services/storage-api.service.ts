@@ -7,19 +7,22 @@ import { map } from 'rxjs/operators';
 import { withPermission } from '../../../core/http/permission-context';
 import { ConfigService } from '../../../services/config';
 import {
-    GraphFileRecord,
     SessionOutputFile,
-    StorageCopyResponse,
     StorageFileRecord,
     StorageItem,
     StorageItemInfo,
+    StorageMkdirResponse,
+    StorageRenameResponse,
     StorageStreamUploadResponse,
+    StorageTransferResponse,
     StorageTreeResponse,
     StorageUploadLimits,
     StorageUsage,
+    StorageZipDownload,
 } from '../models/storage.models';
 import { normalizeStoragePath } from '../utils/storage-path.utils';
 import { UPLOAD_MAX_ATTEMPTS, uploadRetryDelayMs } from '../utils/upload-retry.utils';
+import { readZipManifest } from '../utils/zip-download.utils';
 
 @Injectable({
     providedIn: 'root',
@@ -111,18 +114,20 @@ export class StorageApiService {
             );
     }
 
-    downloadZip(paths: string[]): Observable<Blob> {
-        return this.http.post(
-            `${this.apiUrl}download-zip/`,
-            { paths },
-            {
-                responseType: 'blob',
-            }
-        );
+    /** Packs only the files the user may export; `skipped` says what was left out. */
+    downloadZip(paths: string[]): Observable<StorageZipDownload> {
+        return this.http
+            .post(`${this.apiUrl}download-zip/`, { paths }, { responseType: 'blob', observe: 'response' })
+            .pipe(
+                map((response) => ({
+                    blob: response.body ?? new Blob(),
+                    skipped: readZipManifest(response.headers.get('X-Download-Manifest')),
+                }))
+            );
     }
 
-    mkdir(path: string): Observable<void> {
-        return this.http.post<void>(`${this.apiUrl}mkdir/`, { path });
+    mkdir(path: string): Observable<StorageMkdirResponse> {
+        return this.http.post<StorageMkdirResponse>(`${this.apiUrl}mkdir/`, { path });
     }
 
     delete(paths: string[]): Observable<void> {
@@ -135,41 +140,21 @@ export class StorageApiService {
         return this.http.post<StorageUsage>(`${this.apiUrl}usage/`, { paths });
     }
 
-    rename(from: string, to: string): Observable<void> {
-        return this.http.post<void>(`${this.apiUrl}rename/`, { from_path: from, to_path: to });
+    rename(from: string, to: string): Observable<StorageRenameResponse> {
+        return this.http.post<StorageRenameResponse>(`${this.apiUrl}rename/`, { from_path: from, to_path: to });
     }
 
-    move(from: string, to: string): Observable<void> {
-        return this.http.post<void>(`${this.apiUrl}move/`, {
+    move(from: string, to: string): Observable<StorageTransferResponse> {
+        return this.http.post<StorageTransferResponse>(`${this.apiUrl}move/`, {
             from_path: from,
             to_path: this.normalizeCopyTargetPath(to),
         });
     }
 
-    copy(from: string, to: string): Observable<StorageCopyResponse> {
-        return this.http.post<StorageCopyResponse>(`${this.apiUrl}copy/`, {
+    copy(from: string, to: string): Observable<StorageTransferResponse> {
+        return this.http.post<StorageTransferResponse>(`${this.apiUrl}copy/`, {
             from_path: from,
             to_path: this.normalizeCopyTargetPath(to),
-        });
-    }
-
-    addToGraph(paths: string[], graphIds: number[]): Observable<void> {
-        return this.http.post<void>(`${this.apiUrl}add-to-graph/`, {
-            paths,
-            graph_ids: graphIds,
-        });
-    }
-
-    removeFromGraph(paths: string[], graphIds: number[]): Observable<void> {
-        return this.http.delete<void>(`${this.apiUrl}remove-from-graph/`, {
-            body: { paths, graph_ids: graphIds },
-        });
-    }
-
-    getGraphFiles(graphId: number): Observable<GraphFileRecord[]> {
-        return this.http.get<GraphFileRecord[]>(`${this.apiUrl}graph-files/`, {
-            params: { graph_id: graphId.toString() },
-            context: withPermission<GraphFileRecord[]>(ResourceCode.Files, ActionCode.Read, []),
         });
     }
 

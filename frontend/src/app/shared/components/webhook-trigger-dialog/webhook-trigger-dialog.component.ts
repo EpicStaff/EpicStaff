@@ -16,6 +16,7 @@ import { EnterSubmitDirective } from '@shared/directives';
 import { WebhookTriggerModel } from '@shared/models';
 import { extractHttpErrorMessage, isClientError, showTelegramRegistrationWarning } from '@shared/utils';
 
+import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../services/notifications';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
 import { ButtonComponent, IconButtonComponent } from '../buttons';
@@ -28,8 +29,6 @@ export const WEBHOOK_TRIGGER_DIALOG_TITLE_ID = 'webhook-trigger-dialog-title';
 
 export interface WebhookTriggerDialogData {
     trigger: WebhookTriggerModel | null;
-    /** Shows the trigger without letting it be saved: the user may not edit it (see the banner in the dialog). */
-    readonly?: boolean;
 }
 
 @Component({
@@ -58,7 +57,6 @@ export class WebhookTriggerDialogComponent implements OnInit {
     private readonly field = viewChild(WebhookTriggerFieldComponent);
 
     data: WebhookTriggerDialogData = inject(DIALOG_DATA);
-    protected readonly isReadonly = this.data.readonly ?? false;
 
     protected readonly titleId = WEBHOOK_TRIGGER_DIALOG_TITLE_ID;
 
@@ -81,7 +79,6 @@ export class WebhookTriggerDialogComponent implements OnInit {
     }
 
     onSubmit(): void {
-        if (this.isReadonly) return;
         if (this.form.invalid) {
             this.form.markAllAsTouched();
             return;
@@ -104,9 +101,11 @@ export class WebhookTriggerDialogComponent implements OnInit {
                 this.dialogRef.close(saved);
             },
             error: (err: HttpErrorResponse) => {
+                this.isSubmitting.set(false);
+                // Already told in a toast, e.g. the flows lacking Run that the save would affect.
+                if (wasHandledByForbiddenInterceptor(err)) return;
                 const fallback = 'Failed to save webhook trigger.';
                 this.errorMessage.set(isClientError(err) ? extractHttpErrorMessage(err, fallback) : fallback);
-                this.isSubmitting.set(false);
             },
         });
     }

@@ -1,5 +1,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import reduce
+from operator import or_
 
 from agents.models import (
     AgentDefinition,
@@ -8,8 +10,44 @@ from agents.models import (
     Surface,
     SurfaceStorageItem,
 )
-from django.db.models import Q, QuerySet
-from tables.models import Graph, GraphStorageFile, StorageFile
+from django.db.models import Model, Q, QuerySet
+from tables.models import Graph, GraphStorageFilePermission, StorageFile
+from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS
+
+# The path from an inline surface's storage row to its task or agent node.
+_NODE_PATHS = dict(_INLINE_SURFACE_ROWS.values())
+
+
+@dataclass(frozen=True)
+class _NodeSurfaceRows:
+    """Where the task or agent nodes of one model reach storage rows through surfaces.
+
+    Attributes:
+        model: The node model.
+        rows: The lookup from the node to its surfaces' storage rows.
+        soft_deleted: Lookups from the node to what must be live (`active`).
+    """
+
+    model: type[Model]
+    rows: str
+    soft_deleted: tuple[str, ...]
+
+    def live_nodes(self, **row_filters) -> QuerySet:
+        """The live nodes with a live row matching `row_filters`, read through one join."""
+        return self.model._default_manager.filter(
+            **{f"{lookup}__active": True for lookup in self.soft_deleted},
+            **{f"{self.rows}__{name}": value for name, value in row_filters.items()},
+        )
+
+
+# The inline surface and the listed surfaces of every task and agent node model: with the
+# flow's Flow files, the one source of "which flows use which files" for the Files page
+# and the delete warning.
+_NODE_SURFACE_ROWS: tuple[_NodeSurfaceRows, ...] = tuple(
+    _NodeSurfaceRows(model, f"{surfaces}__storage_items", (surfaces, f"{surfaces}__storage_items"))
+    for model in _INLINE_SURFACE_ROWS
+    for surfaces in ("inline_surface", "surface_list")
+)
 
 
 @dataclass(frozen=True)
@@ -29,34 +67,16 @@ def find_storage_usage(org_id: int, paths: Iterable[str]) -> StorageUsage:
 
     Mirrors StorageFileSync.on_soft_delete: a path naming a live file means that
     file only, any other path means the folder row and everything under it. Only live
-    rows of `org_id` count. Session outputs are not reported. A flow is reported when
-    it links an affected file directly or a live node of it owns an inline surface
-    linked to one; an agent when such a node runs it.
+    rows of `org_id` count. Session outputs are not reported. A flow is reported when it
+    uses an affected file (`_flows_using`); an agent when a live task or agent node whose
+    inline surface names one runs it.
     The number of queries does not depend on how many paths are given.
     """
     affected_files = _affected_files(org_id, list(paths))
-    task_node_links = InlineSurfaceStorageItem.objects.filter(
-        storage_file__in=affected_files,
-        inline_surface__active=True,
-        inline_surface__task_node__active=True,
-    )
-    agent_node_links = AgentInlineSurfaceStorageItem.objects.filter(
-        storage_file__in=affected_files,
-        agent_inline_surface__active=True,
-        agent_inline_surface__agent_node__active=True,
-    )
+    task_node_links = _inline_surface_links(InlineSurfaceStorageItem, affected_files)
+    agent_node_links = _inline_surface_links(AgentInlineSurfaceStorageItem, affected_files)
     return StorageUsage(
-        flows=_named(
-            Graph.objects.filter(org_id=org_id).filter(
-                Q(
-                    pk__in=GraphStorageFile.objects.filter(storage_file__in=affected_files).values(
-                        "graph_id"
-                    )
-                )
-                | Q(pk__in=task_node_links.values("inline_surface__task_node__graph_id"))
-                | Q(pk__in=agent_node_links.values("agent_inline_surface__agent_node__graph_id"))
-            )
-        ),
+        flows=_named(_flows_using(org_id, affected_files)),
         surfaces=_named(
             Surface.objects.filter(
                 org_id=org_id,
@@ -75,6 +95,42 @@ def find_storage_usage(org_id: int, paths: Iterable[str]) -> StorageUsage:
                 )
             )
         ),
+    )
+
+
+def _flows_using(org_id: int, storage_files: QuerySet) -> QuerySet:
+    """The live flows of `org_id` using one of `storage_files`, as one query.
+
+    A flow uses a file when one of its Flow files rows names it, or a live row of a live
+    task or agent node's inline surface or of a live surface such a node lists names it.
+    Any surface row counts, a row that only denies included: deleting the file deletes
+    that row, which can widen what the node reaches through a folder row above it.
+    """
+    return Graph.objects.filter(org_id=org_id).filter(
+        reduce(
+            or_,
+            (
+                Q(
+                    pk__in=GraphStorageFilePermission.objects.filter(
+                        storage_file__in=storage_files
+                    ).values("graph_id")
+                ),
+                *(
+                    Q(pk__in=rows.live_nodes(storage_file__in=storage_files).values("graph_id"))
+                    for rows in _NODE_SURFACE_ROWS
+                ),
+            ),
+        )
+    )
+
+
+def _inline_surface_links(item_model: type[Model], storage_files: QuerySet) -> QuerySet:
+    """The rows of live inline surfaces of live nodes that name one of `storage_files`."""
+    node_path = _NODE_PATHS[item_model]
+    surface_path = node_path.rpartition("__")[0]
+    return item_model.objects.filter(
+        storage_file__in=storage_files,
+        **{f"{surface_path}__active": True, f"{node_path}__active": True},
     )
 
 

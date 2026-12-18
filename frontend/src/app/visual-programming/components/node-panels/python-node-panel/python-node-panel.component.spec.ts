@@ -5,7 +5,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormArray, ReactiveFormsModule } from '@angular/forms';
 import { By } from '@angular/platform-browser';
 import { ConfirmationDialogService, ExecutionTimeoutFormField } from '@shared/components';
-import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { NodeType, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { Observable, of, Subject } from 'rxjs';
 
@@ -25,14 +25,14 @@ import {
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { PythonNodeModel } from '../../../core/models/node.model';
 import { PythonNode } from '../../../core/models/python-node.model';
-import { StorageGrants } from '../../../core/models/storage-grants.model';
 import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview.token';
 import { FlowService } from '../../../services/flow.service';
 import { PollEvent, PythonCodeRunService } from '../../../services/python-code-run.service';
-import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
 import { SidePanelService } from '../../../services/side-panel.service';
 import { mapPythonNodeToModel } from '../../../utils/load/nodes/python-node.mapper';
 import { InputMapComponent } from '../../input-map/input-map.component';
+import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
+import { provideFlowFiles, toggleFlowFile } from '../shared/node-flow-files-field/node-flow-files-field.testing';
 import {
     NODE_SAVING_MESSAGE,
     SAVE_GRAPH_BEFORE_CODE_RUN_MESSAGE,
@@ -399,7 +399,11 @@ describe('PythonNodePanelComponent node name', () => {
         });
         TestBed.overrideComponent(PythonNodePanelComponent, { set: { template: '', imports: [] } });
         const otherNode = { ...pythonNode, id: 'python-2', node_name: otherNodeName };
-        TestBed.inject(FlowService).setFlow({ nodes: [pythonNode, otherNode], connections: [] });
+        TestBed.inject(FlowService).setFlow({
+            nodes: [pythonNode, otherNode],
+            connections: [],
+            storageFilePermissions: [],
+        });
         const fixture = TestBed.createComponent(PythonNodePanelComponent);
         fixture.componentRef.setInput('node', pythonNode);
         fixture.detectChanges();
@@ -444,6 +448,10 @@ describe('PythonNodePanelComponent Input List and main() signature', () => {
                         can: (resource: ResourceCode) => resource !== ResourceCode.Secrets || canUseSecrets,
                         canEditSecrets: () => canUseSecrets,
                     },
+                },
+                {
+                    provide: SecretsStorageService,
+                    useValue: { namesForIds: () => [], canUseSecret: () => canUseSecrets },
                 },
                 { provide: PythonCodeRunService, useValue: {} },
                 { provide: GraphSessionService, useValue: {} },
@@ -846,7 +854,10 @@ describe('PythonNodePanelComponent code that reads secrets', () => {
                     },
                 },
                 { provide: VenvsApiService, useValue: { getVenvs: () => of([]) } },
-                { provide: SecretsStorageService, useValue: { namesForIds: () => ['STRIPE_KEY'] } },
+                {
+                    provide: SecretsStorageService,
+                    useValue: { namesForIds: () => ['STRIPE_KEY'], canUseSecret: () => canUseSecrets },
+                },
                 { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
                 { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
             ],
@@ -882,84 +893,150 @@ describe('PythonNodePanelComponent code that reads secrets', () => {
     });
 });
 
-describe('PythonNodePanelComponent storage grant lock', () => {
-    const EVERYTHING: StorageGrants = { read: true, write: true, delete: true };
+describe('PythonNodePanelComponent secrets the user cannot see', () => {
+    let fixture: ComponentFixture<PythonNodePanelComponent>;
 
-    /** `savedGrants` are what the backend holds (`null`: the node was never saved); `storageGrants` are the canvas node's. */
-    function open(
-        files: ActionCode[],
-        storageGrants: StorageGrants,
-        savedGrants: StorageGrants | null = storageGrants
-    ): PythonNodePanelComponent {
+    // The backend reads a secret the user can't see as `{ id: null, name }`; the node keeps it as a null id.
+    const NODE_WITH_HIDDEN_SECRET = mapPythonNodeToModel({
+        ...STORED_NODE,
+        python_code: {
+            ...STORED_NODE.python_code,
+            secrets: [
+                { id: null, name: 'PAYROLL_KEY' },
+                { id: 7, name: 'STRIPE_KEY' },
+            ],
+        },
+    });
+    const SECRET_NAMES: Record<number, string> = { 7: 'STRIPE_KEY', 8: 'DB_PASS' };
+
+    /** The real panel template and the real secrets field, for a user who may use the secrets they see. */
+    function open(): PythonNodePanelComponent {
         TestBed.configureTestingModule({
             providers: [
                 provideLoadedExecutionTimeoutLimits(),
+                provideHttpClient(),
+                provideHttpClientTesting(),
                 { provide: FLOW_EDITOR_PREVIEW, useValue: false },
+                { provide: PermissionsService, useValue: { can: () => true, canEditSecrets: () => true } },
+                { provide: VenvsApiService, useValue: { getVenvs: () => of([]) } },
                 {
-                    provide: PermissionsService,
+                    provide: SecretsStorageService,
                     useValue: {
-                        can: (resource: ResourceCode, action: ActionCode) =>
-                            resource === ResourceCode.Files ? files.includes(action) : true,
-                        canEditSecrets: () => true,
-                        isActivePermissionsLoaded: () => true,
+                        getSecrets: () => of([]),
+                        selectItems: () => [
+                            { name: 'STRIPE_KEY', value: 7 },
+                            { name: 'DB_PASS', value: 8 },
+                        ],
+                        namesForIds: (ids: number[]) => ids.map((id) => SECRET_NAMES[id]).filter(Boolean),
+                        canUseSecret: () => true,
+                        isBinned: () => false,
                     },
                 },
+                { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
+                { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
             ],
         });
-        TestBed.overrideComponent(PythonNodePanelComponent, { set: { template: '', imports: [] } });
-        const fixture = TestBed.createComponent(PythonNodePanelComponent);
-        const canvasNode = {
-            ...pythonNode,
-            data: { ...pythonNode.data, secret_ids: [] },
-            storageGrants,
-        };
-        TestBed.inject(SavedFlowStateService).setSavedFlow({
-            nodes: savedGrants ? [{ ...canvasNode, storageGrants: savedGrants }] : [],
-            connections: [],
+        TestBed.overrideComponent(PythonNodePanelComponent, {
+            set: {
+                imports: [
+                    CodeEditorComponent,
+                    VenvSelectStubComponent,
+                    InputMapStubComponent,
+                    NodeSecretsFieldComponent,
+                ],
+                schemas: [NO_ERRORS_SCHEMA],
+            },
         });
-        fixture.componentRef.setInput('node', canvasNode);
+        TestBed.overrideComponent(CodeEditorComponent, { set: { template: '', imports: [] } });
+        fixture = TestBed.createComponent(PythonNodePanelComponent);
+        fixture.componentRef.setInput('node', NODE_WITH_HIDDEN_SECRET);
         fixture.detectChanges();
         return fixture.componentInstance;
     }
 
-    it('locks the panel when a ticked box needs a Files permission the user lacks', () => {
-        const panel = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], EVERYTHING);
+    function lockedSecretRows(): { name: string; label: string | null }[] {
+        const field = (fixture.nativeElement as HTMLElement).querySelector('app-node-secrets-field')!;
+        return Array.from(field.querySelectorAll<HTMLElement>('.hidden-secret')).map((row) => ({
+            name: row.textContent!.trim(),
+            label: row.querySelector('[role="img"]')?.getAttribute('aria-label') ?? null,
+        }));
+    }
 
-        expect(panel.isReadOnly()).toBe(true);
-        expect(panel.form.disabled).toBe(true);
+    it('shows the hidden secret by name with a lock, apart from the secrets that can be picked', () => {
+        open();
+
+        expect(lockedSecretRows()).toEqual([{ name: 'PAYROLL_KEY', label: "You don't have access to this secret" }]);
+        expect(fixture.nativeElement.querySelector('.secrets-trigger__text').textContent.trim()).toBe('1 selected');
     });
 
-    it('still saves a lock-lowering change: unticking Delete, and nothing else', () => {
-        const panel = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], EVERYTHING);
+    it('keeps the hidden secret, id and name, when the node is saved unchanged', () => {
+        const saved = open().onSave()!;
 
-        panel.form.get('storage_grants')!.setValue({ read: true, write: true, delete: false });
-        const saved = panel.onSave();
-
-        expect(saved?.storageGrants).toEqual({ read: true, write: true, delete: false });
-        expect(saved?.node_name).toBe(pythonNode.node_name);
-        expect(saved?.data.code).toBe(pythonNode.data.code);
+        expect(saved.data.secret_ids).toEqual([7, null]);
+        expect(saved.data.secret_names).toEqual(['STRIPE_KEY', 'PAYROLL_KEY']);
     });
 
-    it('does not lock a node that was never saved, even with ticked boxes the role lacks', () => {
-        const panel = open([], EVERYTHING, null);
+    it('keeps the hidden secret next to the secrets the user picks', () => {
+        const panel = open();
 
-        expect(panel.isReadOnly()).toBe(false);
+        panel.onSecretsChange([8]);
+        fixture.detectChanges();
+        const saved = panel.onSave()!;
+
+        expect(saved.data.secret_ids).toEqual([8, null]);
+        expect(saved.data.secret_names).toEqual(['DB_PASS', 'PAYROLL_KEY']);
+        expect(lockedSecretRows().map((row) => row.name)).toEqual(['PAYROLL_KEY']);
     });
+});
 
-    it('asks to save an untick the backend does not hold yet, and unlocks without reopening once it is saved', () => {
-        const unticked = { read: true, write: true, delete: false };
-        const panel = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], unticked, EVERYTHING);
-        // The backend still holds the ticked box: the panel asks to save the untick first.
-        expect(panel.isReadOnly()).toBe(true);
-        expect(panel.form.disabled).toBe(true);
+/** jsdom has no ResizeObserver, which the selects and the files picker rendered here observe. */
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
 
-        TestBed.inject(SavedFlowStateService).setSavedFlow({
-            nodes: [{ ...panel.node(), storageGrants: unticked }],
-            connections: [],
+describe('PythonNodePanelComponent files', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('saves the node with the picks of its Files field', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideLoadedExecutionTimeoutLimits(),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: FLOW_EDITOR_PREVIEW, useValue: false },
+                { provide: PermissionsService, useValue: { can: () => true, canEditSecrets: () => true } },
+                { provide: VenvsApiService, useValue: { getVenvs: () => of([]) } },
+                {
+                    provide: SecretsStorageService,
+                    useValue: {
+                        getSecrets: () => of([]),
+                        selectItems: () => [],
+                        namesForIds: () => [],
+                        canUseSecret: () => true,
+                        isBinned: () => false,
+                    },
+                },
+                { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
+                { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
+            ],
         });
-        TestBed.tick();
+        // The panel's real template and fields; only the Monaco editor is left empty.
+        TestBed.overrideComponent(CodeEditorComponent, { set: { template: '', imports: [] } });
+        provideFlowFiles();
+        const fixture = TestBed.createComponent(PythonNodePanelComponent);
+        fixture.componentRef.setInput('node', {
+            ...mapPythonNodeToModel(STORED_NODE),
+            graphStorageFilePermissions: [null],
+        });
+        fixture.detectChanges();
 
-        expect(panel.isReadOnly()).toBe(false);
-        expect(panel.form.enabled).toBe(true);
+        toggleFlowFile(fixture, 'notes.txt');
+        const picks = fixture.componentInstance.onSaveSilently()?.graphStorageFilePermissions;
+
+        expect(picks).toHaveLength(2);
+        expect(picks).toEqual(expect.arrayContaining([null, 21]));
     });
 });

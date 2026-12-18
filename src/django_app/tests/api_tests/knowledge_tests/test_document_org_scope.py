@@ -118,7 +118,7 @@ def test_copy_own_document_into_own_collection(
 
 
 @pytest.mark.django_db
-def test_copy_denied_without_create_permission(
+def test_copy_denied_without_edit_permission(
     acme_member_client, acme_document, acme_target_collection
 ):
     response = _copy(acme_member_client, acme_target_collection, acme_document)

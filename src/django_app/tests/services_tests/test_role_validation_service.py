@@ -81,3 +81,59 @@ def test_invalid_role_is_rejected_naming_the_field(validator, call, field):
         call(validator)
 
     assert field in exc.value.field_errors, exc.value.field_errors
+
+
+# ---- the new-items checkbox and own rules on items ----
+
+
+def test_checkbox_and_rule_changes_are_cleaned(validator):
+    cleaned = validator.validate_update(
+        {
+            "permissions": [
+                {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False},
+                {"resource_type": "agents", "actions": [], "auto_grant_new_entities": True},
+                {"resource_type": "secrets", "actions": ["read"]},
+            ],
+            "entity_permission_changes": [
+                {"entity_kind": "flow", "entity_id": 7, "actions": ["read", "update"]},
+                {"entity_kind": "secret", "entity_id": 8, "actions": []},
+                {"entity_kind": "file", "entity_id": 9, "actions": None, "include_inside": True},
+            ],
+        }
+    )
+
+    assert cleaned == {
+        "permissions": [
+            {"resource_type": "flows", "bitmask": 2},
+            {"resource_type": "secrets", "bitmask": 2},
+        ],
+        "auto_grant_new_entities": {"flows": False, "agents": True},
+        "entity_permission_changes": [
+            {"entity_kind": "flow", "entity_id": 7, "bitmask": 6, "include_inside": False},
+            {"entity_kind": "secret", "entity_id": 8, "bitmask": 0, "include_inside": False},
+            {"entity_kind": "file", "entity_id": 9, "bitmask": None, "include_inside": True},
+        ],
+    }
+
+
+def test_rule_change_without_actions_is_rejected(validator):
+    """Leaving `actions` out must not read as "remove the rule": that is `null`, said on purpose."""
+    with pytest.raises(FormValidationError) as exc:
+        validator.validate_update(
+            {"entity_permission_changes": [{"entity_kind": "flow", "entity_id": 7}]}
+        )
+
+    assert list(exc.value.field_errors) == ["entity_permission_changes.0.actions"]
+
+
+@pytest.mark.parametrize("count, accepted", [(5000, True), (5001, False)])
+def test_a_save_lists_at_most_5000_rule_changes(validator, count, accepted):
+    change = {"entity_kind": "flow", "entity_id": 7, "actions": ["read"]}
+    data = {"entity_permission_changes": [change] * count}
+
+    if accepted:
+        assert len(validator.validate_update(data)["entity_permission_changes"]) == count
+        return
+    with pytest.raises(FormValidationError) as refusal:
+        validator.validate_update(data)
+    assert list(refusal.value.field_errors) == ["entity_permission_changes"]

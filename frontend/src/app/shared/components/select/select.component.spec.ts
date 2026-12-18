@@ -23,6 +23,12 @@ describe('SelectComponent', () => {
         return (fixture.nativeElement as HTMLElement).querySelector('.selector__btn') as HTMLButtonElement;
     }
 
+    function rows(): string[] {
+        return Array.from(document.querySelectorAll<HTMLElement>('.selector__option')).map((option) =>
+            option.textContent!.trim()
+        );
+    }
+
     function clickOption(fixture: ComponentFixture<SelectComponent>, name: string): void {
         Array.from(document.querySelectorAll<HTMLElement>('.selector__option'))
             .find((option) => option.textContent!.includes(name))!
@@ -78,5 +84,52 @@ describe('SelectComponent', () => {
         expect(emitted).toEqual(['gpt-large']);
         expect(changed).toEqual([]);
         expect(trigger(fixture).textContent).toContain('gpt-small');
+    });
+
+    describe('a saved value the user cannot see', () => {
+        function withHiddenValue(): ComponentFixture<SelectComponent> {
+            const fixture = TestBed.createComponent(SelectComponent);
+            fixture.componentRef.setInput('items', [{ name: 'Team key', value: 3 }]);
+            fixture.componentRef.setInput('hiddenValue', { name: 'Payroll key', kind: 'secret' });
+            fixture.componentInstance.writeValue(null);
+            fixture.detectChanges();
+            return fixture;
+        }
+
+        function triggerText(fixture: ComponentFixture<SelectComponent>): string {
+            return (fixture.nativeElement as HTMLElement).querySelector('.selector__text')!.textContent!.trim();
+        }
+
+        function lock(fixture: ComponentFixture<SelectComponent>): HTMLElement | null {
+            return (fixture.nativeElement as HTMLElement).querySelector(
+                `[aria-label="You don't have access to this secret"]`
+            );
+        }
+
+        it('shows it by name with a lock while the field still holds it', () => {
+            const fixture = withHiddenValue();
+
+            expect(triggerText(fixture)).toBe('Payroll key');
+            expect(lock(fixture)).not.toBeNull();
+        });
+
+        it('is replaced by a picked option and never offered again', () => {
+            const fixture = withHiddenValue();
+            const picked: unknown[] = [];
+            fixture.componentInstance.registerOnChange((value) => picked.push(value));
+            fixture.componentInstance.openDropdown();
+            fixture.detectChanges();
+
+            expect(rows()).toEqual(['Team key']);
+            (document.querySelector('.selector__option') as HTMLButtonElement).click();
+            fixture.detectChanges();
+
+            expect(picked).toEqual([3]);
+            expect(triggerText(fixture)).toBe('Team key');
+            expect(lock(fixture)).toBeNull();
+            fixture.componentInstance.openDropdown();
+            fixture.detectChanges();
+            expect(rows()).toEqual(['Team key']);
+        });
     });
 });

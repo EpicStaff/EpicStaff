@@ -1,11 +1,21 @@
-<input
-    type="checkbox"
-    [indeterminate]="indeterminate()"
-    [checked]="checked()"
-    [class.secondary]="color() === 'secondary'"
-    [disabled]="isDisabled()"
-    [attr.aria-label]="ariaLabel()"
-    [attr.aria-describedby]="ariaDescribedBy()"
-    [matTooltip]="ariaLabel() ?? ''"
-    (change)="toggleCheckbox($event)"
-/>
+<!-- The hover sits around the box: a disabled input gets no mouse events in every browser, so it lets the pointer
+     through to this element. It shows on keyboard focus too, as a tooltip on the box itself would. -->
+<span
+    #hoverTarget="matTooltip"
+    class="hover-target"
+    cdkMonitorSubtreeFocus
+    [matTooltip]="tooltip() ?? ariaLabel() ?? ''"
+    (cdkFocusChange)="onFocusChange($event, hoverTarget)"
+    (click)="stopClickWhileDisabled($event)"
+>
+    <input
+        type="checkbox"
+        [indeterminate]="indeterminate()"
+        [checked]="checked()"
+        [class.secondary]="color() === 'secondary'"
+        [disabled]="isDisabled()"
+        [attr.aria-label]="ariaLabel()"
+        [attr.aria-describedby]="ariaDescribedBy()"
+        (change)="toggleCheckbox($event)"
+    />
+</span>

@@ -1,6 +1,8 @@
 import {
+    fieldValueSegments,
     keyedItemChanges,
     keyedListRowChanges,
+    linkedEntityFormat,
     mapFieldRowChanges,
     MapKeyChange,
     reordersKeyedList,
@@ -38,6 +40,45 @@ describe('the row changes of a map field', () => {
                 'input_map'
             )
         ).toEqual([{ key: '__proto__', status: 'added', current: null, version: 'variables.x' }]);
+    });
+});
+
+describe('a linked entity the canvas node references but the lists lack', () => {
+    const flowNames = new Map<unknown, string>([[41, 'Billing']]);
+
+    // Only the canvas node carries `reference_names`: a name there is a flow the user can't see, no name one that
+    // no longer exists. The version side has no names, so a flow it lacks stays `flow #id`.
+    it.each<{ kind: string; canvasName: string | null; current: unknown; version: unknown; text: string }>([
+        {
+            kind: 'a canvas flow the user cannot see',
+            canvasName: 'Payroll',
+            current: 9,
+            version: 42,
+            text: 'Payroll (No access)',
+        },
+        {
+            kind: 'a canvas flow that no longer exists',
+            canvasName: null,
+            current: 9,
+            version: 42,
+            text: 'flow #9 (Deleted)',
+        },
+        {
+            kind: 'a version flow missing from the lists',
+            canvasName: 'Payroll',
+            current: 41,
+            version: 7,
+            text: 'Billing',
+        },
+    ])('tells why it is not listed: $kind', ({ canvasName, current, version, text }) => {
+        const format = linkedEntityFormat(
+            'flow',
+            (id) => flowNames.get(id),
+            () => ({ id: 9, name: canvasName })
+        );
+
+        expect(fieldValueSegments(null, current, version, format)[0].text).toBe(text);
+        expect(format(7)).toBe('flow #7');
     });
 });
 

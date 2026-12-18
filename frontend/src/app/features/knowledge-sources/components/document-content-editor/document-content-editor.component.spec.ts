@@ -1,12 +1,18 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { DebugElement, NO_ERRORS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ConfirmationDialogService, ConfirmationResultWithOptions } from '@shared/components';
+import { ActionCode } from '@shared/models';
 import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 
+import { forbiddenInterceptor } from '../../../../core/interceptors/forbidden.interceptor';
+import { CurrentUserRefreshService } from '../../../../services/auth/current-user-refresh.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { entityRefusalEnvelope } from '../../../../shared/testing/error-envelope.testing';
 import { StorageUploadLimits } from '../../../files/models/storage.models';
 import { StorageApiService } from '../../../files/services/storage-api.service';
 import { DisplayedListDocument, DocumentDetail, DocumentText } from '../../models/document.model';
@@ -54,6 +60,8 @@ interface Setup {
     confirmResult?: boolean | 'close';
     scopeResult?: ConfirmationResultWithOptions | 'close';
     sharedWith?: string[];
+    /** The real API service behind the app's HTTP interceptors; the test answers through HttpTestingController. */
+    throughHttp?: boolean;
     /** Limits not loaded yet: the server is authoritative, the client skips its size check. */
     uploadLimits?: StorageUploadLimits | null;
 }
@@ -85,6 +93,14 @@ async function render(document: DisplayedListDocument, bytes: BlobPart, setup: S
     const confirmWithOptions = vi.fn<ConfirmationDialogService['confirmWithOptions']>(() =>
         of(setup.scopeResult ?? { confirmed: true, checked: false })
     );
+    const apiProviders = setup.throughHttp
+        ? [
+              provideHttpClient(withInterceptors([forbiddenInterceptor])),
+              provideHttpClientTesting(),
+              { provide: CurrentUserRefreshService, useValue: { handleForbidden: vi.fn() } },
+              { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+          ]
+        : [{ provide: DocumentsApiService, useValue: api }];
     const storageApi = {
         getUploadLimits: vi.fn<StorageApiService['getUploadLimits']>(() =>
             of(setup.uploadLimits === undefined ? UPLOAD_LIMITS : setup.uploadLimits)
@@ -92,16 +108,20 @@ async function render(document: DisplayedListDocument, bytes: BlobPart, setup: S
     };
     TestBed.configureTestingModule({
         providers: [
-            { provide: DocumentsApiService, useValue: api },
+            ...apiProviders,
             { provide: ToastService, useValue: toast },
             { provide: ConfirmationDialogService, useValue: { confirm, confirmWithOptions } },
-            { provide: PermissionsService, useValue: { can: () => setup.canUpdate ?? true } },
+            // The type-level right is always granted: only the collection's own actions may decide.
+            { provide: PermissionsService, useValue: { can: () => true } },
             { provide: StorageApiService, useValue: storageApi },
         ],
     });
     TestBed.overrideComponent(DocumentContentEditorComponent, { set: { imports: [], schemas: [NO_ERRORS_SCHEMA] } });
     const fixture = TestBed.createComponent(DocumentContentEditorComponent);
     fixture.componentRef.setInput('document', document);
+    fixture.componentRef.setInput('collection', {
+        entity_actions_allowed: (setup.canUpdate ?? true) ? [ActionCode.Read, ActionCode.Update] : [ActionCode.Read],
+    });
     fixture.componentRef.setInput('blob', new Blob([bytes]));
     fixture.componentRef.setInput('fileName', document.file_name);
     await settle(fixture);
@@ -284,6 +304,30 @@ describe('DocumentContentEditorComponent', () => {
         });
     });
 
+    describe('a refusal on the collection', () => {
+        it('is told once, by the app 403 handling, and keeps the draft', async () => {
+            const { fixture, click, type, monaco, toast } = await render(TEXT_DOCUMENT, 'old text', {
+                throughHttp: true,
+            });
+            const http = TestBed.inject(HttpTestingController);
+
+            click('Edit');
+            http.expectOne('/api/documents/5/content/').flush(OPENED);
+            fixture.detectChanges();
+            type('new text');
+            click('Save');
+            http.expectOne((request) => request.method === 'PUT').flush(
+                entityRefusalEnvelope('You cannot edit this collection.'),
+                { status: 403, statusText: 'Forbidden' }
+            );
+            fixture.detectChanges();
+
+            expect(toast.error).toHaveBeenCalledTimes(1);
+            expect(monaco()?.properties['ngModel']).toBe('new text');
+            http.verify();
+        });
+    });
+
     describe('choosing where the change goes', () => {
         it.each<[ConfirmationResultWithOptions, string]>([
             [{ confirmed: true, checked: true }, 'all_collections'],
@@ -316,6 +360,26 @@ describe('DocumentContentEditorComponent', () => {
 
             expect(api.updateDocumentContent).not.toHaveBeenCalled();
             expect(monaco()?.properties['ngModel']).toBe('new text');
+        });
+
+        it('marks a collection the user cannot see, so a save there too is expected to be refused', async () => {
+            const { click, type, confirmWithOptions } = await render(TEXT_DOCUMENT, 'old text', {
+                opened: {
+                    shared_with_collections: [
+                        { collection_id: 100, collection_name: 'Copies' },
+                        { collection_id: null, collection_name: 'Private' },
+                    ],
+                },
+                scopeResult: 'close',
+            });
+
+            click('Edit');
+            type('new text');
+            click('Save');
+
+            expect(confirmWithOptions.mock.calls[0]?.[0].message).toBe(
+                'This file is also used in <strong>Copies</strong>, <strong>Private</strong> (No access).'
+            );
         });
 
         it('escapes collection names in the dialog', async () => {

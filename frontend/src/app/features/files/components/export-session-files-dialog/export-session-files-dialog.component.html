@@ -63,7 +63,7 @@
 
     <div class="files-dialog__body">
         <div class="files-dialog__file-list">
-            @if (visibleNodes().length === 0) {
+            @if (visibleNodes().length === 0 && hiddenFiles().length === 0) {
                 <div class="files-dialog__state">No files found</div>
             } @else {
                 @for (node of visibleNodes(); track node.path) {
@@ -144,6 +144,13 @@
                                 size="12px"
                             ></app-svg-icon>
                         </button>
+                    </div>
+                }
+                @for (file of hiddenFiles(); track $index) {
+                    <div class="files-dialog__item files-dialog__item--hidden">
+                        <span class="files-dialog__chevron-gap"></span>
+                        <span class="files-dialog__item-name">{{ file.name }}</span>
+                        <app-hidden-item-lock kind="file" />
                     </div>
                 }
             }

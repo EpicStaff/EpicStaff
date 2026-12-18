@@ -32,7 +32,7 @@ def test_copied_flow_telegram_trigger_keeps_the_secret(org, secret):
         graph=graph, node_name="original", telegram_bot_api_key_secret=secret
     )
 
-    new_graph = GraphCopyService().copy(graph, org_id=org.id)
+    new_graph = GraphCopyService().copy(graph, org_id=org.id).instance
 
     copied = TelegramTriggerNode.objects.get(graph=new_graph)
     assert copied.id != node.id
@@ -49,7 +49,7 @@ def test_copied_mcp_tool_keeps_the_secret(org, secret):
         auth_secret=secret,
     )
 
-    copied = McpToolCopyService().copy(tool)
+    copied = McpToolCopyService().copy(tool).instance
 
     assert copied.id != tool.id
     assert copied.auth_secret_id == secret.id

@@ -126,7 +126,7 @@ def test_post_quickstart_creates_the_bundle_without_applying_it(
 def _assert_stored_as_catalog_defaults(config, kind, provider_name, **overrides):
     service = ConfigValidationService()
     assert config.parameters == {**service.defaults(kind, provider_name, config.model.name), **overrides}
-    service.validate(kind, provider_name, config.model.name, config.parameters, config.connection, config.org_id)
+    service.validate(kind, provider_name, config.model.name, config.parameters, config.connection, config.org_id, actor=None)
 
 
 @pytest.mark.django_db

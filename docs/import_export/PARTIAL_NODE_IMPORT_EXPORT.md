@@ -52,6 +52,8 @@ Errors are **collected, not raised**. Callers should check `result.has_errors` b
 
 The output is a plain dict whose top-level keys are `EntityType` string values (e.g. `"TaskNode"`, `"LLMConfig"`) plus the special keys `"edge_list"` and `"version"` (the current `IMPORT_VERSION`, as in a full export).
 
+**File access does not travel.** A flow's Flow files (its `GraphStorageFilePermission` rows) belong to the flow, which is never in the file, and the node serializers of the export exclude the pick fields (`graph_storage_file_permissions`, and `pre_…` / `post_…` on a Classification Decision Table node). So a node file carries no Flow files and no picks, and an import creates none: the returned nodes pick nothing, and the user picks rows of the target flow's Flow files before or after saving. The Read / Write / Delete boxes that export files of older releases carry on code nodes are ignored.
+
 ### Partial Import
 
 0. **Convert to the current version** — the file runs through the same `VersionConverter` chain as a full import. A file with a `version` is converted from that version; a file without one (every node file written before node files carried a version, from any earlier release or internal build) is converted from version 1. Every conversion therefore leaves entries already in a newer shape as they are, and converts the top-level node lists of a node file as it does the nodes of a `Flow` entry (`exported_nodes` in `import_export/utils.py`). A version that is not a whole number, is below 1 or newer than this release, or has no conversion path is refused with 400, as on a full import. So is a file whose shape the conversions cannot read (`_shape_errors` in `import_export/preparation.py`; at most 20 errors are listed).
@@ -83,6 +85,7 @@ The whole operation runs inside one outer `transaction.atomic()` block — a fai
 | `ImportSettings` (preserve_uuids, replace_existing, import_labels) | Supported | Not applicable |
 | Version conversion | Applied on import | Applied on import; a file without `version` is converted from version 1 |
 | Labels | Exported and optionally imported | Not exported |
+| Flow files and picks | Not exported; the imported flow has none | Not exported; the returned nodes pick nothing |
 
 ---
 

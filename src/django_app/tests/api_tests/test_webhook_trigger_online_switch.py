@@ -12,6 +12,7 @@ import json
 
 import pytest
 import requests
+from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
 from src.shared.models import (
@@ -22,6 +23,8 @@ from src.shared.models import (
     trigger_config_id,
 )
 
+from rbac.models import OrganizationUser
+from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import TelegramTriggerNode, WebhookTriggerNode
 from tables.models.session_models import Session
@@ -35,6 +38,7 @@ from tables.services.secrets import secret_service
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
+from tests.entity_permission_fixtures import client_of, give_rule, make_role
 from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -170,6 +174,55 @@ class TestSwitchThroughTheApi:
         published = _published_config_sets(redis_client_mock)
         assert published
         assert all(_routing_of(config_set) == set() for config_set in published)
+
+
+@pytest.mark.django_db
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("method", "route", "body"),
+    [("patch", "", {"is_enabled": False}), ("post", "stop-legacy-url/", {})],
+    ids=["online-switch", "stop-legacy-url"],
+)
+def test_a_rule_withholding_run_on_a_flow_using_the_trigger_refuses_the_change(
+    django_user_model, acme, redis_client_mock, method, route, body
+):
+    """Run on flows by default is not enough: each flow using the trigger needs it."""
+    trigger = _trigger(acme, "orders", legacy_path_route=True)
+    orders, payroll = (Graph.objects.create(name=name, org=acme) for name in ("Orders", "Payroll"))
+    for flow in (orders, payroll):
+        WebhookTriggerNode.objects.create(
+            graph=flow,
+            node_name="Incoming",
+            webhook_trigger=trigger,
+            python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
+        )
+    role = make_role(
+        acme,
+        "Support",
+        **{
+            ResourceType.WEBHOOKS.value: int(Permission.READ | Permission.UPDATE),
+            ResourceType.FLOWS.value: int(Permission.READ | Permission.USE),
+        },
+    )
+    # "Orders" is viewed without Run; "Payroll" is hidden.
+    give_rule(role, orders, Permission.READ)
+    give_rule(role, payroll, 0)
+    user = django_user_model.objects.create_user(email="support@example.com", password="x")
+    OrganizationUser.objects.create(user=user, org=acme, role=role)
+
+    response = getattr(client_of(user, acme), method)(
+        f"{_detail_url(trigger)}{route}", body, format="json"
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    error = response.json()["errors"][0]
+    assert error["code"] == "trigger_nodes_require_use_permission"
+    assert error["context"]["denied_entities"] == [
+        {"entity_type": "flow", "id": orders.id, "name": "Orders", "action": "use"}
+    ]
+    assert error["context"]["has_hidden_denied_entities"] is True
+    trigger.refresh_from_db()
+    assert (trigger.is_enabled, trigger.legacy_path_route) == (True, True)
 
 
 @pytest.mark.django_db
@@ -311,14 +364,16 @@ def _telegram_node_on(trigger: WebhookTrigger) -> TelegramTriggerNode:
         ),
         kind=WebhookTriggerAuthKind.TELEGRAM,
     )
-    return TelegramTriggerNode.objects.create(
-        node_name="bot",
-        graph=Graph.objects.create(name=f"Telegram {trigger.path}", org=org),
-        webhook_trigger=trigger,
-        telegram_bot_api_key_secret=secret_service.create(
-            text=BOT_TOKEN, org=org, name=f"{trigger.path}-bot-secret"
-        ),
-    )
+    # The node registers once its save commits, as a real request's save does.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return TelegramTriggerNode.objects.create(
+            node_name="bot",
+            graph=Graph.objects.create(name=f"Telegram {trigger.path}", org=org),
+            webhook_trigger=trigger,
+            telegram_bot_api_key_secret=secret_service.create(
+                text=BOT_TOKEN, org=org, name=f"{trigger.path}-bot-secret"
+            ),
+        )
 
 
 def _callback_url(base_url: str, trigger: WebhookTrigger) -> str:

@@ -40,4 +40,4 @@ def test_a_write_filling_the_quota_exactly_is_recorded_and_one_more_byte_is_refu
 def test_an_org_already_over_its_quota_has_nothing_writable(org):
     _file_row(org, "a", 1200)
 
-    assert org_writable_bytes(org.id, bin_purge=BinPurgeGrant(actor="user 1")) == 0
+    assert org_writable_bytes(org.id, bin_purge=BinPurgeGrant(actor="user 1", purgeable=lambda entries: entries)) == 0

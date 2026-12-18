@@ -1,7 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { NodeType } from '@shared/models';
 
-import { PermissionsService } from '../../services/auth/permissions.service';
 import { ConnectionModel } from '../core/models/connection.model';
 import { AgentNodeModel, NodeModel, ScheduleTriggerNodeModel } from '../core/models/node.model';
 import { mapPythonNodeToModel } from '../utils/load/nodes/python-node.mapper';
@@ -36,7 +35,7 @@ describe('ClipboardService paste', () => {
     });
 
     function copyAndPaste(...nodes: NodeModel[]): NodeModel[] {
-        flowService.setFlow({ nodes, connections: [] });
+        flowService.setFlow({ nodes, connections: [], storageFilePermissions: [] });
         clipboard.copy({ fNodeIds: nodes.map((node) => node.id), fConnectionIds: [], fGroupIds: [] });
         return clipboard.paste({ x: 400, y: 400 }).newNodes;
     }
@@ -218,7 +217,7 @@ describe('ClipboardService paste', () => {
                 sourcePortId: 'cdt-1_decision-route-billing',
                 targetPortId: 'python-1_python-in',
             };
-            flowService.setFlow({ nodes: [cdt, target], connections: [connection] });
+            flowService.setFlow({ nodes: [cdt, target], connections: [connection], storageFilePermissions: [] });
             clipboard.copy({ fNodeIds: ['cdt-1', 'python-1'], fConnectionIds: [], fGroupIds: [] });
 
             const { newNodes, newConnections } = clipboard.paste({ x: 400, y: 400 });
@@ -237,49 +236,10 @@ describe('ClipboardService paste', () => {
     });
 });
 
-describe('ClipboardService paste storage grants', () => {
-    function pasteAs(files: ActionCode[], ...nodes: NodeModel[]): NodeModel[] {
-        TestBed.configureTestingModule({
-            providers: [
-                {
-                    provide: PermissionsService,
-                    useValue: {
-                        can: (resource: ResourceCode, action: ActionCode) =>
-                            resource === ResourceCode.Files ? files.includes(action) : true,
-                    },
-                },
-            ],
-        });
-        const flowService = TestBed.inject(FlowService);
-        const clipboard = TestBed.inject(ClipboardService);
-        flowService.setFlow({ nodes, connections: [] });
-        clipboard.copy({ fNodeIds: nodes.map((node) => node.id), fConnectionIds: [], fGroupIds: [] });
-        return clipboard.paste({ x: 400, y: 400 }).newNodes;
-    }
-
-    it('turns off the storage flags of a copy that the user lacks the Files permissions for, per slot', () => {
-        const python = canvasNode('python-1', NodeType.PYTHON, {
-            storageGrants: { read: true, write: true, delete: true },
-        });
-        const table = canvasNode('cdt-1', NodeType.CLASSIFICATION_TABLE, {
-            preStorageGrants: { read: true, write: false, delete: true },
-            postStorageGrants: { read: false, write: true, delete: false },
-        } as Partial<NodeModel>);
-
-        const [pythonCopy, tableCopy] = pasteAs([ActionCode.Read, ActionCode.Delete], python, table);
-
-        expect(pythonCopy.storageGrants).toEqual({ read: true, write: false, delete: true });
-        expect(tableCopy).toMatchObject({
-            preStorageGrants: { read: true, write: false, delete: true },
-            postStorageGrants: { read: false, write: false, delete: false },
-        });
-    });
-});
-
 describe('ClipboardService node uuid', () => {
     it('gives each paste a new uuid, different from its source and from every other paste', () => {
         const sourceNode = mapPythonNodeToModel(livePython);
-        TestBed.inject(FlowService).setFlow({ nodes: [sourceNode], connections: [] });
+        TestBed.inject(FlowService).setFlow({ nodes: [sourceNode], connections: [], storageFilePermissions: [] });
         const clipboard = TestBed.inject(ClipboardService);
         clipboard.copy({ fNodeIds: [sourceNode.id], fGroupIds: [], fConnectionIds: [] });
 

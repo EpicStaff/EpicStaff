@@ -16,6 +16,7 @@ from src.shared.system_one.constants import (
 )
 from tables.models.llm_models import SystemOneConfig
 from tables.models.secret_models import Secret
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 
 # Field name -> message, per provider. Names are the API names; `api_key_secret_id`
@@ -56,10 +57,13 @@ def system_one_model_error(provider: str, model_name: str | None) -> str | None:
 
 
 class SystemOneConfigSerializer(
+    ReferenceNamesSerializerMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     serializers.ModelSerializer,
 ):
+    reference_name_fields = {"api_key_secret_id": "secret"}
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",

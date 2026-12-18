@@ -1,0 +1,62 @@
+// What the item list and the file tree of the role editor draw alike: their hint and status lines, an item's name and
+// tags, and the Retry button of a failed load. `@use` it in the component's styles.
+
+.hint,
+.status {
+    margin: 0;
+    padding: 8px 16px;
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+    color: var(--color-ks-transparent-text-60);
+}
+
+.error {
+    color: var(--color-status-error);
+}
+
+.name-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+    color: var(--color-text-primary);
+}
+
+.own-mark,
+.tag {
+    flex-shrink: 0;
+    padding: 0 8px;
+    border-radius: 4px;
+    font-size: var(--text-caption-size);
+    font-weight: var(--text-caption-weight);
+    line-height: var(--text-caption-line-height);
+}
+
+.own-mark {
+    color: var(--accent-color);
+    background: var(--color-ghost-btn-active);
+}
+
+.tag {
+    color: var(--color-ks-transparent-text-60);
+    border: 1px solid var(--color-ks-transparent-text-20);
+}
+
+.retry-button {
+    display: inline-flex;
+    align-items: center;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-ks-transparent-text-60);
+    cursor: pointer;
+    font: inherit;
+    text-decoration: underline;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color);
+    }
+}

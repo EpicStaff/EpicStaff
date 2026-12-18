@@ -23,6 +23,9 @@ from tables.serializers.base_serializer import (
     BaseGraphEntityMixin,
     ContentHashWritableMixin,
 )
+from tables.serializers.model_serializers.node_serializers.flow_file_pick_serializers import (
+    FlowFilePicksSerializerMixin,
+)
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
@@ -254,6 +257,7 @@ class ClassificationDecisionTablePromptSerializer(serializers.ModelSerializer):
 
 
 class ClassificationDecisionTableNodeSerializer(
+    FlowFilePicksSerializerMixin,
     UsesDefaultModelConfigSerializerMixin,
     CdtExplanationsSanitizingMixin,
     AuthorStampingSerializerMixin,
@@ -298,12 +302,6 @@ class ClassificationDecisionTableNodeSerializer(
             "post_python_code",
             "post_input_map",
             "post_output_variable_path",
-            "pre_storage_grant_read",
-            "pre_storage_grant_write",
-            "pre_storage_grant_delete",
-            "post_storage_grant_read",
-            "post_storage_grant_write",
-            "post_storage_grant_delete",
             "default_llm_config",
             "use_default_llm_config",
             "fallback_llm_config",
@@ -333,6 +331,7 @@ class ClassificationDecisionTableNodeSerializer(
 
     @transaction.atomic
     def create(self, validated_data):
+        flow_file_pick_changes = self._take_flow_file_picks(None, validated_data)
         condition_groups_data = validated_data.pop("condition_groups", None)
         sections_data = validated_data.pop("sections", None)
         prompt_configs_data = validated_data.pop("prompt_configs", None)
@@ -352,6 +351,7 @@ class ClassificationDecisionTableNodeSerializer(
             post_python_code=post_python_code,
             **validated_data,
         )
+        self._write_flow_file_picks(node, flow_file_pick_changes)
 
         sync_classification_decision_table_children(
             node,
@@ -364,6 +364,7 @@ class ClassificationDecisionTableNodeSerializer(
 
     @transaction.atomic
     def update(self, instance, validated_data):
+        flow_file_pick_changes = self._take_flow_file_picks(instance, validated_data)
         condition_groups_data = validated_data.pop("condition_groups", None)
         sections_data = validated_data.pop("sections", None)
         prompt_configs_data = validated_data.pop("prompt_configs", None)
@@ -410,6 +411,7 @@ class ClassificationDecisionTableNodeSerializer(
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
+        self._write_flow_file_picks(instance, flow_file_pick_changes)
 
         PythonCodeCleanupService.delete_orphaned(detached_python_code_ids)
 

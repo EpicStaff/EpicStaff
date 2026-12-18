@@ -1,7 +1,9 @@
 import { IPoint } from '@foblex/2d';
 
+import { withSortedStorageFilePicks } from '../../core/helpers/node-storage-access.util';
 import { ConnectionModel } from '../../core/models/connection.model';
 import { FlowModel } from '../../core/models/flow.model';
+import { canonicalStorageFilePermissions } from '../../core/models/flow-files.model';
 
 export function hasPersistedWaypoints(conn: ConnectionModel): boolean {
     return conn.userAdjustedWaypoints === true && (conn.waypoints?.length ?? 0) > 0;
@@ -21,10 +23,13 @@ export function waypointsToPersist(conn: ConnectionModel): IPoint[] {
 /**
  * Strips `waypoints` from non-user-adjusted connections, mirroring `hasPersistedWaypoints`:
  * those waypoints are router-computed and never saved, so they must not count as unsaved changes.
+ * The Flow files are kept: they are saved with the flow. They and a node's picks are compared in one fixed order: the
+ * server stores none, so the same rows or picks in another order are no unsaved change.
  */
 export function toDirtyComparableFlowState(flow: FlowModel): FlowModel {
     return {
-        nodes: flow.nodes,
+        nodes: flow.nodes.map(withSortedStorageFilePicks),
+        storageFilePermissions: canonicalStorageFilePermissions(flow.storageFilePermissions),
         connections: flow.connections.map((conn) => {
             if (conn.userAdjustedWaypoints === true) return conn;
             const rest: ConnectionModel = { ...conn };

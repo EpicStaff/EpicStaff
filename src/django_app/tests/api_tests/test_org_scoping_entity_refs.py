@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 
 from tables.models import Graph
 from tables.models.graph_models import (
+    AgentNode,
     Condition,
     ConditionGroup,
     DecisionTableNode,
@@ -15,6 +16,7 @@ from tables.models.graph_models import (
 from tables.models.label_models import Label
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tests.error_envelope import error_text
 
 
 @pytest.fixture
@@ -76,6 +78,23 @@ def test_graph_label_ids_take_only_the_orgs_flow_labels(
         assert not Graph.objects.filter(name="g1").exists()
     else:
         assert resp.data["label_ids"] == [label.id]
+
+
+# ---- B: graph FK repoint on a node (update) ----
+
+
+@pytest.mark.django_db
+def test_agent_node_graph_repoint_cross_org_rejected(client_a, org_a, org_b):
+    graph_a = _graph(org_a, "a")
+    graph_b = _graph(org_b, "b")
+    node = AgentNode.objects.create(graph=graph_a, node_name="n1")
+    resp = client_a.patch(
+        f"/api/agentnodes/{node.id}/", {"graph": graph_b.id}, format="json"
+    )
+    assert resp.status_code == 400
+    assert error_text(resp.data) == "graph: graph cannot be changed"
+    node.refresh_from_db()
+    assert node.graph_id == graph_a.id
 
 
 # ---- C: edge start/end node refs (same-graph) ----

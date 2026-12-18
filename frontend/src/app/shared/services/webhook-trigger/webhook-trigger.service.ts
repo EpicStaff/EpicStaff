@@ -4,7 +4,6 @@ import {
     BinnedWebhookTrigger,
     isWebhookSourceMode,
     WebhookTriggerDraft,
-    WebhookTriggerFlowsResponse,
     WebhookTriggerModel,
     WebhookTriggerPayload,
 } from '@shared/models';
@@ -12,6 +11,13 @@ import { CountedPage, fetchAllPages } from '@shared/utils';
 import { map, Observable, Subject, tap } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
+
+/**
+ * Why a trigger node's Online / Offline switch goes no further: switching the trigger edits its trigger nodes, which
+ * needs the Run permission on the flow the node is in.
+ */
+export const WEBHOOK_TRIGGER_SWITCH_NEEDS_FLOWS_USE_MESSAGE =
+    "You can't take this trigger online or offline because you don't have the Run permission on this flow.";
 
 interface ApiListResponse<T> {
     results: T[];
@@ -38,10 +44,6 @@ export class WebhookTriggerService {
 
     getById(id: number): Observable<WebhookTriggerModel> {
         return this.http.get<WebhookTriggerModel>(`${this.apiUrl}${id}/`, { headers: this.headers });
-    }
-
-    getFlows(id: number): Observable<WebhookTriggerFlowsResponse> {
-        return this.http.get<WebhookTriggerFlowsResponse>(`${this.apiUrl}${id}/flows/`, { headers: this.headers });
     }
 
     /**

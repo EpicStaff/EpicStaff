@@ -42,9 +42,13 @@ def org_free_bytes(org_id: int, replacing=()) -> int:
 
 
 def org_writable_bytes(org_id: int, replacing=(), *, bin_purge: BinPurgeGrant | None) -> int:
-    """Bytes a write may add: the free bytes, plus what purging the org's storage bin frees
-    when the write holds a `bin_purge` grant."""
-    purgeable = StorageRecycleBinService.binned_bytes(org_id) if bin_purge is not None else 0
+    """Bytes a write may add: the free bytes, plus what purging the bin entries a
+    `bin_purge` grant may purge frees."""
+    purgeable = (
+        StorageRecycleBinService.binned_bytes(org_id, purgeable=bin_purge.purgeable)
+        if bin_purge is not None
+        else 0
+    )
     return max(0, purgeable - _shortfall(org_id, 0, replacing))
 
 
@@ -99,7 +103,9 @@ def record_files_within_quota(
         if shortfall > 0:
             if bin_purge is None:
                 raise StorageQuotaExceeded()
-            purged = recycle_bin.make_room(org_id, shortfall, actor=bin_purge.actor)
+            purged = recycle_bin.make_room(
+                org_id, shortfall, actor=bin_purge.actor, purgeable=bin_purge.purgeable
+            )
             # make_room skips an entry another purge removed after the pick, and an agent
             # write adds bytes without taking the org lock, so what make_room freed may
             # still fall short: this locked re-check is what decides.

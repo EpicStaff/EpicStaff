@@ -1,0 +1,73 @@
+@let hasRole = rowsLoader.source() !== null;
+@if (hasRole) {
+    <app-role-items-toolbar
+        [readonly]="readonly()"
+        [resetDisabled]="!hasOwnRules() || resettingAll()"
+        [(searchTerm)]="searchTerm"
+        (resetAll)="resetAll()"
+    />
+}
+<!-- The Default Actions row: first under the toolbar, never filtered by the search. -->
+<ng-content />
+@if (!hasRole) {
+    <p class="hint">Save the role to set rules for single items</p>
+} @else {
+    @for (group of groupViews(); track group.kind) {
+        <section
+            class="group"
+            [attr.aria-label]="group.label"
+        >
+            @if (group.label) {
+                <h4 class="group-label">{{ group.label }}</h4>
+            }
+            @for (view of group.rows; track view.row.entity_id) {
+                <app-role-access-row
+                    [cells]="view.cells"
+                    [readonly]="readonly()"
+                    [resettable]="view.resettable"
+                    [resetLabel]="'Reset ' + view.row.name + ' to default'"
+                    (cellToggle)="onCellToggle(group.kind, view.row, $event.action, $event.on)"
+                    (resetClick)="resetRow(group.kind, view.row)"
+                >
+                    <span class="name-text">{{ view.row.name }}</span>
+                    @if (view.isOwn) {
+                        <span class="own-mark">Own</span>
+                    }
+                    @if (view.noAccess) {
+                        <span class="tag">No access</span>
+                    }
+                </app-role-access-row>
+            }
+            @if (group.loading) {
+                <p
+                    class="status"
+                    role="status"
+                >
+                    Loading…
+                </p>
+            } @else if (group.failedLoad) {
+                <p
+                    class="status error"
+                    role="alert"
+                >
+                    Could not load the items.
+                    <button
+                        type="button"
+                        class="retry-button"
+                        (click)="retry(group.kind)"
+                    >
+                        Retry
+                    </button>
+                </p>
+            } @else if (group.rows.length === 0) {
+                <p class="status">No items</p>
+            } @else if (group.nextPage !== null) {
+                <div
+                    #pageSentinel
+                    class="page-sentinel"
+                    [attr.data-kind]="group.kind"
+                ></div>
+            }
+        </section>
+    }
+}

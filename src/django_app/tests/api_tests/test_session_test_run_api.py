@@ -276,7 +276,8 @@ class TestTriggerTestRunAccess:
     @pytest.mark.parametrize(
         "permissions, via_api_key, expected_status",
         [
-            pytest.param(Permission.UPDATE | Permission.USE, False, 201, id="update-and-use"),
+            # Every action needs View: without it the flow is hidden.
+            pytest.param(Permission.READ | Permission.UPDATE | Permission.USE, False, 201, id="update-and-use"),
             pytest.param(Permission.READ | Permission.UPDATE, False, 403, id="update-without-use"),
             pytest.param(Permission.READ | Permission.USE, True, 403, id="use-without-update-api-key"),
             pytest.param(Permission.READ, False, 403, id="read-only"),

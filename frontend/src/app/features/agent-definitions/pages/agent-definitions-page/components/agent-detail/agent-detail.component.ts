@@ -35,7 +35,7 @@ import {
     USE_DEFAULT_CONFIG,
 } from '@shared/models';
 import { DefaultModelsStorageService } from '@shared/services';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { canOnEntity, extractHttpErrorMessage } from '@shared/utils';
 import { catchError, EMPTY } from 'rxjs';
 
 import { GuidedTourService } from '../../../../../../core/guided-tour';
@@ -193,11 +193,17 @@ export class AgentDetailComponent implements OnInit {
     readonly surfaceChange = output<{ id: number; patch: PartialUpdateSurfaceRequest }>();
     readonly viewSummary = output<{ place: SurfaceCategoryId; surfaceIds: number[] }>();
 
+    /**
+     * The dialog lists the LLM and voice configs and saves the agent and its realtime settings, which follow the
+     * agent: Edit on it.
+     */
     readonly canOpenSettings = computed<boolean>(() => {
+        const agent = this.agent();
         return (
+            agent !== null &&
             this.permissionService.can(ResourceCode.LlmConfigs, ActionCode.Read) &&
             (!this.isRealtimeEnabled || this.permissionService.can(ResourceCode.Voice, ActionCode.Read)) &&
-            this.permissionService.can(ResourceCode.Agents, ActionCode.Update)
+            canOnEntity(agent, ActionCode.Update, this.permissionService, ResourceCode.Agents)
         );
     });
 

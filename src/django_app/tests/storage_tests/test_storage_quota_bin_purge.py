@@ -1,6 +1,7 @@
 """A write that doesn't fit the org's storage quota purges the org's oldest storage
 recycle bin entries first, just enough of them, and reports them -- but only for a
-caller the view grants it to: a user session holding FILES:DELETE in the org.
+caller the view grants it to: a user session holding FILES:DELETE in the org, and then
+only the entries that user may view and delete.
 
 Real InMemoryStorageBackend, real StorageManager, recycle bin service, quota module, DB.
 """
@@ -27,12 +28,14 @@ from tables.services.storage_service.quota import (
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tables.services.storage_service.upload.file_upload import _undo_file_row, _write_file_row
 from tables.views import storage_views
+from tests.entity_permission_fixtures import give_rule, unrestricted_storage_access
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 
 pytestmark = pytest.mark.django_db
 
-GRANT = BinPurgeGrant(actor="user 7")
+# A grant that may purge every entry, as one from a role that holds Delete on all files.
+GRANT = BinPurgeGrant(actor="user 7", purgeable=lambda entries: entries)
 
 
 @pytest.fixture
@@ -279,8 +282,8 @@ class TestConcurrentPurges:
         _bin_file(manager, org, "second.txt", 10, days_ago=2)
         pick = StorageRecycleBinService._oldest_entries_freeing
 
-        def _pick_then_lose_the_first(org_id, needed_bytes, skipped):
-            chosen = pick(org_id, needed_bytes, skipped)
+        def _pick_then_lose_the_first(org_id, needed_bytes, skipped, purgeable):
+            chosen = pick(org_id, needed_bytes, skipped, purgeable)
             # A user or retention purge takes first.txt between the pick and the lock.
             StorageFile.all_objects.filter(org_id=org_id, path="first.txt").delete()
             return chosen
@@ -305,10 +308,10 @@ class TestConcurrentPurges:
         quota(30)
         pick = StorageRecycleBinService._oldest_entries_freeing
 
-        def _pick_too_few(org_id, needed_bytes, skipped):
+        def _pick_too_few(org_id, needed_bytes, skipped, purgeable):
             # Stands in for an agent write landing after the shortfall was measured: what
             # the pick frees no longer covers this write.
-            return pick(org_id, needed_bytes, skipped)[:1]
+            return pick(org_id, needed_bytes, skipped, purgeable)[:1]
 
         monkeypatch.setattr(
             StorageRecycleBinService, "_oldest_entries_freeing", staticmethod(_pick_too_few)
@@ -332,7 +335,7 @@ class TestServiceWrites:
         _bin_file(manager, org, "new.txt", 10, days_ago=1)
         quota(35)
 
-        purged = manager.copy(org.id, "a.txt", "", bin_purge=GRANT)
+        purged = manager.copy(org.id, "a.txt", "", bin_purge=GRANT, access=unrestricted_storage_access(org.id))
 
         assert purged == [PurgedBinEntry("old.txt", 10)]
         assert _live_paths(org) == {"a.txt", "a (1).txt"}
@@ -372,7 +375,7 @@ class TestUploadFailingAfterThePurge:
     def test_an_upload_the_store_did_complete_keeps_its_row(self, manager, backend, recycle_bin, org, quota):
         _bin_file(manager, org, "old.txt", 10, days_ago=3)
         quota(25)
-        replaced, purged = _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, GRANT)
+        replaced, purged = _write_file_row(org.id, "note.txt", 20, unrestricted_storage_access(org.id), None, recycle_bin, GRANT)
         backend.put_bytes(storage_key(org.id, "note.txt"), b"y" * 20)
 
         _undo_file_row(org.id, "note.txt", 20, replaced, backend, purged, GRANT)
@@ -473,16 +476,23 @@ class TestCopyApi:
         assert response.status_code == 413, response.content
         assert _binned_paths(acme) == {"old.txt"}
 
-    def test_a_caller_without_files_read_gets_the_sizes_but_no_names(
+    def test_an_entry_the_caller_cannot_view_is_never_purged_for_their_write(
         self, client_in_acme, user_with_files_bits, acme
     ):
-        writer = user_with_files_bits(Permission.UPDATE | Permission.DELETE)
+        """The role holds every action on files by default; its own rule hides the binned
+        old.txt. Purging it would act on, and name, an item the caller cannot see."""
+        writer = user_with_files_bits(
+            Permission.READ | Permission.CREATE | Permission.UPDATE | Permission.DELETE | Permission.EXPORT
+        )
+        role = OrganizationUser.objects.get(user=writer, org=acme).role
+        give_rule(role, StorageFile.deleted_objects.get(org=acme, path="old.txt"), 0)
 
         response = _copy(client_in_acme(writer))
 
-        assert response.status_code == 200, response.content
-        assert response.json()["recycle_bin_purged"] == [{"name": None, "size": 10}]
-        assert _binned_paths(acme) == set()
+        assert response.status_code == 413, response.content
+        assert response.json()["errors"][0]["code"] == "storage_quota_exceeded"
+        assert _binned_paths(acme) == {"old.txt"}
+        assert _live_paths(acme) == {"a.txt"}
 
     def test_a_copy_that_fits_reports_an_empty_list(self, client_in_acme, member_only, acme, quota):
         quota(10**6)

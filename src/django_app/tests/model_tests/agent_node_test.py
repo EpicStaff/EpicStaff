@@ -23,7 +23,7 @@ from tables.models.graph_models import (
     AgentNode,
     AgentNodeTask,
     Graph,
-    GraphStorageFile,
+    GraphStorageFilePermission,
     StorageFile,
 )
 from tables.models.mcp_models import McpTool
@@ -32,6 +32,7 @@ from tables.serializers.model_serializers.node_serializers.basic_node_serializer
     AgentNodeSerializer,
 )
 from agents.services.agent_inline_surface_service import AgentInlineSurfaceService
+from rbac.models.enums import Permission
 from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService
 
@@ -482,7 +483,7 @@ def test_build_agent_node_data_orders_tasks_and_resolves_context_to_names(
 
 
 # ---------------------------------------------------------------------------
-# 7b. s3 pool is capped by GraphStorageFile when a graph_id is supplied
+# 7b. s3 pool: the surface rows, capped by the flow's Flow files when in a flow
 # ---------------------------------------------------------------------------
 
 
@@ -494,50 +495,42 @@ def org_scoped_agent_node(db, org):
     )
 
 
-@pytest.fixture
-def docs_folder(db, org):
-    return StorageFile.objects.create(
-        org=org, name="docs", path="docs/", item_type="folder"
-    )
-
-
-@pytest.fixture
-def docs_file(db, org):
-    return StorageFile.objects.create(
-        org=org, name="a.pdf", path="docs/a.pdf", item_type="file"
-    )
-
-
 @pytest.mark.parametrize(
-    ("granted", "attached", "pass_graph_id", "expected"),
+    ("pass_graph_id", "flow_gives_the_file", "agent_gets_the_file"),
     [
-        ("storage_file", None, True, []),
-        ("storage_file", "storage_file", True, ["storage_file"]),
-        # Without a graph there is no ceiling: the surface grant decides alone.
-        ("storage_file", None, False, ["storage_file"]),
-        # A folder attached to the flow covers the files inside it...
-        ("docs_file", "docs_folder", True, ["docs_file"]),
-        # ...but a folder grant does not widen a single attached file.
-        ("docs_folder", "docs_file", True, []),
+        pytest.param(True, True, True, id="in-a-flow-whose-flow-files-give-it"),
+        pytest.param(True, False, False, id="in-a-flow-whose-flow-files-lack-it"),
+        pytest.param(False, False, True, id="no-flow"),
     ],
-    ids=["not-attached", "attached", "no-graph-no-ceiling", "file-inside-attached-folder", "folder-grant-over-attached-file"],
 )
 @pytest.mark.django_db
-def test_agent_files_are_capped_by_what_the_flow_has_attached(
-    org_scoped_agent_node, surface_a, storage_file, docs_folder, docs_file, granted, attached, pass_graph_id, expected
+def test_agent_files_are_the_surface_rows_capped_by_the_flow_files(
+    org_scoped_agent_node,
+    surface_a,
+    storage_file,
+    org,
+    pass_graph_id,
+    flow_gives_the_file,
+    agent_gets_the_file,
 ):
-    files = {"storage_file": storage_file, "docs_folder": docs_folder, "docs_file": docs_file}
-    if attached:
-        GraphStorageFile.objects.create(graph=org_scoped_agent_node.graph, storage_file=files[attached])
-    SurfaceStorageItem.objects.create(surface=surface_a, storage_file=files[granted], can_view="allow")
+    SurfaceStorageItem.objects.create(surface=surface_a, storage_file=storage_file, can_view="allow")
     org_scoped_agent_node.surface_list.set([surface_a])
+    if flow_gives_the_file:
+        GraphStorageFilePermission.objects.create(
+            graph=org_scoped_agent_node.graph,
+            storage_file=storage_file,
+            permissions=int(Permission.READ),
+        )
 
     data = AgentNodePayloadService(ConverterService()).build_agent_node_data(
         org_scoped_agent_node,
         node_name="agent-node-s3-pool #1",
         graph_id=org_scoped_agent_node.graph_id if pass_graph_id else None,
         session_id=None,
+        org_id=org.id,
         default_model_resolver=OrgDefaultModelResolver(None, roles=()),
     )
 
-    assert [file.id for file in data.s3_files] == [files[key].pk for key in expected]
+    assert [file.id for file in data.s3_files] == (
+        [storage_file.pk] if agent_gets_the_file else []
+    )

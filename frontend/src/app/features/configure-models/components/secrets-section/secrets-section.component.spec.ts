@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ApplicationRef, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
 import { ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode, Secret } from '@shared/models';
 import { of } from 'rxjs';
@@ -113,6 +114,47 @@ function bulkDeleteButton(fixture: ComponentFixture<SecretsSectionComponent>): H
 function shownNames(fixture: ComponentFixture<SecretsSectionComponent>): string[] {
     return Array.from(host(fixture).querySelectorAll('.secrets-section__name'), (name) => name.textContent!.trim());
 }
+
+describe('SecretsSectionComponent row actions by the actions on each secret', () => {
+    it('offers Delete only on a secret that allows it, and disables the bulk delete while one selected secret lacks it', () => {
+        const { fixture, http } = render();
+        fixture.detectChanges();
+        answerListLoad(http, [
+            { ...OPENAI, entity_actions_allowed: [ActionCode.Read, ActionCode.Delete] },
+            { ...ANTHROPIC, entity_actions_allowed: [ActionCode.Read] },
+        ]);
+        fixture.detectChanges();
+        const rowDeletes = Array.from(host(fixture).querySelectorAll('.table-row')).map(
+            (row) => row.querySelector('app-delete-button') !== null
+        );
+
+        selectAllRows(fixture);
+
+        expect(rowDeletes).toEqual([true, false]);
+        const bulkDelete = bulkDeleteButton(fixture)!;
+        expect(bulkDelete.disabled).toBe(true);
+        // A disabled button gets no hover, so the reason sits on its wrapper.
+        const reason = fixture.debugElement
+            .query((element) => element.nativeElement === bulkDelete.parentElement)
+            .injector.get(MatTooltip).message;
+        expect(reason).toBe("You can't delete 1 of the selected items");
+    });
+
+    it('offers Change value only on a secret that allows Update', () => {
+        const { fixture, http } = render();
+        fixture.detectChanges();
+        answerListLoad(http, [
+            { ...OPENAI, entity_actions_allowed: [ActionCode.Read, ActionCode.Update] },
+            { ...ANTHROPIC, entity_actions_allowed: [ActionCode.Read] },
+        ]);
+        fixture.detectChanges();
+
+        const offered = Array.from(host(fixture).querySelectorAll('.table-row')).map(
+            (row) => row.querySelector('app-edit-button') !== null
+        );
+        expect(offered).toEqual([true, false]);
+    });
+});
 
 describe('SecretsSectionComponent bulk delete', () => {
     it('deletes the rest when one secret was already deleted elsewhere, then shows the fresh list with nothing ticked', () => {

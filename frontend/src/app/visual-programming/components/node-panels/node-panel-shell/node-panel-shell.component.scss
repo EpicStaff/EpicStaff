@@ -290,3 +290,9 @@ main {
 .shake-attention {
     animation: shake 0.3s ease-in-out;
 }
+
+// Above the fields, as wide as the panel's content.
+.file-access-lock-banner {
+    flex-shrink: 0;
+    margin: 0.5rem 1rem 0;
+}

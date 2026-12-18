@@ -1,6 +1,7 @@
 @use '../permissions-table/permission-notice' as permission-notice;
 
 @include permission-notice.permission-notice;
+@include permission-notice.rule-hint;
 
 .dialog {
     height: 100%;

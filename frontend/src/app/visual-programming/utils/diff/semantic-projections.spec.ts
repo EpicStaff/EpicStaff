@@ -3,6 +3,7 @@ import { NodeType } from '@shared/models';
 import { GraphDto } from '../../../features/flows/models/graph.model';
 import { TEST_EXECUTION_TIMEOUT_LIMITS } from '../../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
+import { FlowModel } from '../../core/models/flow.model';
 import {
     AgentNodeModel,
     ClassificationDecisionTableNodeModel,
@@ -100,6 +101,7 @@ function expectedSavedPath(type: NodeType): string {
 const stubContext: ProjectionContext = {
     nodeKey: (canvasId) => (canvasId ? `key:${canvasId}` : null),
     executionTimeoutLimits: TEST_EXECUTION_TIMEOUT_LIMITS,
+    flowFilePath: () => null,
 };
 
 function recordReads<T extends object>(target: T, reads: Set<string>, path = ''): T {
@@ -120,9 +122,10 @@ function recordReads<T extends object>(target: T, reads: Set<string>, path = '')
 
 function readsOfSaveComparable(node: NodeModel): Set<string> {
     const reads = new Set<string>();
-    const flow = (): { nodes: NodeModel[]; connections: [] } => ({
+    const flow = (): FlowModel => ({
         nodes: [recordReads(structuredClone(node), reads)],
         connections: [],
+        storageFilePermissions: [],
     });
     getNodeDiff(flow(), flow());
     return reads;

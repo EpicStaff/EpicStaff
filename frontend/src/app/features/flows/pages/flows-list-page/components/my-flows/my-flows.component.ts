@@ -23,7 +23,7 @@ import {
 } from '@shared/components';
 import { DragScrollDirective } from '@shared/directives';
 import { BulkDeleteService, LABELS_STORE } from '@shared/services';
-import { httpFailureReason, isSpendLimitRefusal } from '@shared/utils';
+import { httpFailureReason, isSpendLimitRefusal, showCopyWarnings } from '@shared/utils';
 import { filter, switchMap } from 'rxjs/operators';
 
 import { ToastService } from '../../../../../../services/notifications';
@@ -299,6 +299,7 @@ export class MyFlowsComponent implements AfterViewChecked {
                 this.flowCopyImport.copyFlow(flow.id, newName.trim()).subscribe({
                     next: (graph) => {
                         this.toastService.success(`Flow copied and saved as "${graph.name}"`);
+                        showCopyWarnings(this.toastService, graph.warnings);
                         this.flowsService.getFlows(true, this.labelsStorage.activeLabelFilter()).subscribe();
                     },
                     error: (err) => {
@@ -338,26 +339,12 @@ export class MyFlowsComponent implements AfterViewChecked {
 
     /**
      * A subflow row builds its light graph client-side, without authorship, so the flow is resolved by
-     * id: the loaded list entry carries the author and last edit, and a subflow the label filter hides
-     * is fetched from graph-light.
+     * id: the loaded list entry carries the author and last edit. A subflow offers its menu only when it
+     * is in that list, so every flow asked about is there.
      */
     private openFlowDetails(flow: GetGraphLightRequest, trigger: HTMLElement | undefined): void {
-        const listedFlow = this.flowsService.flows().find((candidate) => candidate.id === flow.id);
-        if (listedFlow) {
-            this.showFlowDetails(listedFlow, trigger);
-            return;
-        }
-        this.flowApiService
-            .getGraphLightById(flow.id)
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({
-                next: (fetchedFlow) => this.showFlowDetails(fetchedFlow, trigger),
-                error: () => this.toastService.error(`Failed to load details of flow "${flow.name}"`),
-            });
-    }
-
-    private showFlowDetails(flow: GetGraphLightRequest, trigger: HTMLElement | undefined): void {
-        this.authorshipDetailsDialog.open('Flow Details', this.toAuthorshipSource(flow), trigger);
+        const listedFlow = this.flowsService.flows().find((candidate) => candidate.id === flow.id) ?? flow;
+        this.authorshipDetailsDialog.open('Flow Details', this.toAuthorshipSource(listedFlow), trigger);
     }
 
     // The list's light graphs leave authorship optional; any field absent renders as the dialog's "unknown".

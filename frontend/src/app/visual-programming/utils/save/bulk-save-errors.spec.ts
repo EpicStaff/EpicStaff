@@ -75,6 +75,7 @@ const current: FlowModel = {
         newTask,
     ],
     connections: loaded.connections,
+    storageFilePermissions: [],
 };
 const idMap = buildUuidToBackendIdMap(current.nodes);
 const payload = buildBulkSavePayload(
@@ -83,7 +84,8 @@ const payload = buildBulkSavePayload(
     { toCreate: [], toUpdate: [], toDelete: [] },
     current,
     idMap,
-    1
+    1,
+    loaded
 );
 
 /** The errors of a refused save in the error envelope, one `{code, detail, attr}` per message. */

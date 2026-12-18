@@ -121,15 +121,21 @@
                         [class.multi-select__item--checkbox-white]="color() === 'white'"
                         [class.multi-select__item--has-action]="!!item.trailingActionIcon"
                         [class.multi-select__item--readonly]="readonlyView()"
+                        [class.multi-select__item--disabled]="isLocked(item) && !readonlyView()"
+                        [matTooltip]="isLocked(item) ? (item.disabledReason ?? '') : ''"
                         (click)="toggleValue(item.value)"
                     >
                         @if (!readonlyView() && checkboxPosition() === 'left') {
                             <app-checkbox
-                                [disabled]="readonlyView()"
+                                [disabled]="isLocked(item)"
                                 mod="multiselect"
                                 [checked]="isChecked(item.value)"
-                                [ariaLabel]="item.name"
+                                [ariaLabel]="itemLabel(item)"
+                                [tooltip]="isLocked(item) && item.disabledReason ? '' : undefined"
                             />
+                        }
+                        @if (item.hiddenKind) {
+                            <app-hidden-item-lock [kind]="item.hiddenKind" />
                         }
                         <span class="multi-select__item-text">
                             <span
@@ -146,10 +152,11 @@
                         </span>
                         @if (!readonlyView() && checkboxPosition() === 'right') {
                             <app-checkbox
-                                [disabled]="readonlyView()"
+                                [disabled]="isLocked(item)"
                                 color="secondary"
                                 [checked]="isChecked(item.value)"
-                                [ariaLabel]="item.name"
+                                [ariaLabel]="itemLabel(item)"
+                                [tooltip]="isLocked(item) && item.disabledReason ? '' : undefined"
                             />
                         }
                         @if (item.trailingActionIcon && !readonlyView()) {

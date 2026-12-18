@@ -51,11 +51,12 @@
                 placeholder="Select a secret"
                 tooltipText="The stored secret that holds the provider key: the API key from your AI provider"
                 [items]="apiKeyItems()"
+                [hiddenValue]="hiddenApiKey()"
                 [showSearch]="true"
                 searchPlaceholder="Search a secret..."
             />
             <app-binned-secret-note [selected]="activeForm().controls.api_key_secret_id.value" />
-            @if (!activeForm().controls.api_key_secret_id.value) {
+            @if (!activeForm().controls.api_key_secret_id.value && !hiddenApiKey()) {
                 <app-hint-message>
                     Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.
                 </app-hint-message>
@@ -102,11 +103,12 @@
                         placeholder="Select a secret"
                         tooltipText="Separate provider key for transcription (optional)"
                         [items]="transcriptionKeyItems()"
+                        [hiddenValue]="hiddenTranscriptionKey()"
                         [showSearch]="true"
                         searchPlaceholder="Search a secret..."
                     />
                     <app-binned-secret-note [selected]="openaiForm.controls.transcription_api_key_secret_id.value" />
-                    @if (!openaiForm.controls.transcription_api_key_secret_id.value) {
+                    @if (!openaiForm.controls.transcription_api_key_secret_id.value && !hiddenTranscriptionKey()) {
                         <app-hint-message>
                             Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.
                         </app-hint-message>

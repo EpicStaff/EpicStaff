@@ -29,6 +29,8 @@ import {
     joinErrorMessages,
 } from '@shared/utils';
 
+import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
+
 // The shared secret-name rule, identical to the server's: the name is inserted into Python code, also inside strings.
 // An error of its own rather than `Validators.pattern`, whose message does not say which characters a name may use.
 function secretNameValidator(control: AbstractControl): ValidationErrors | null {
@@ -114,6 +116,8 @@ export class AddSecretDialogComponent {
             error: (err: HttpErrorResponse) => {
                 this.dialogRef.disableClose = disableCloseBeforeSubmit;
                 this.isSubmitting.set(false);
+                // Already told in a toast, e.g. a secret whose value the user may not change.
+                if (wasHandledByForbiddenInterceptor(err)) return;
                 // The value is the only field the server can refuse, so its reason is shown without the field name.
                 const valueReasons = extractFieldErrorMessages(err, 'value');
                 this.errorMessage.set(

@@ -122,6 +122,7 @@ describe('SchemaFormComponent', () => {
                     provide: SecretsStorageService,
                     useValue: {
                         secrets: signal([PROD_KEY]),
+                        usableSecrets: signal([PROD_KEY]),
                         secretsLoaded: signal(true),
                         getSecrets: () => of([PROD_KEY]),
                         maskTail: (tail: string) => `••••${tail}`,

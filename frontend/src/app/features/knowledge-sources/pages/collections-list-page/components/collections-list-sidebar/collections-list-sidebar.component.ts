@@ -18,11 +18,12 @@ import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { ConfirmationDialogService, SearchComponent, SelectComponent, SelectItem } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { isFocusLost, movedToRecycleBinMessage } from '@shared/utils';
+import { canOnEntity, isFocusLost, movedToRecycleBinMessage, selectionDenialReason } from '@shared/utils';
 import { forkJoin, switchMap } from 'rxjs';
 import { filter } from 'rxjs/operators';
 
 import { TransferExportService } from '../../../../../../core/services/transfer-export.service';
+import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../../../services/recycle-bin';
 import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
@@ -86,6 +87,17 @@ export class CollectionsListItemSidebarComponent {
             .map((collection) => collection.collection_id)
             .filter((id) => this.checkedIds().has(id))
     );
+    /** Why the picked collections cannot be exported: each one must allow Export. */
+    readonly exportDenialReason = computed(() => {
+        const selectedIds = new Set(this.selectedIds());
+        const selected = this.filteredCollections().filter((collection) => selectedIds.has(collection.collection_id));
+        return selectionDenialReason(
+            selected,
+            (collection) => canOnEntity(collection, ActionCode.Export, this.permissions, ResourceCode.KnowledgeSources),
+            'export'
+        );
+    });
+    readonly canExportSelection = computed(() => this.selectedIds().length > 0 && this.exportDenialReason() === null);
     /** Collections whose export has not finished: their card's Export waits until it has. */
     readonly exportingIds = computed(() => this.transferExport.exportingCollectionIds());
     readonly allVisibleSelected = computed(() => {
@@ -124,6 +136,7 @@ export class CollectionsListItemSidebarComponent {
     private readonly collectionsStorage = inject(CollectionsStorageService);
     private readonly documentsStorage = inject(DocumentsStorageService);
     private readonly transferExport = inject(TransferExportService);
+    private readonly permissions = inject(PermissionsService);
     private readonly collectionDetailsDialog = inject(CollectionDetailsDialogService);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
     private readonly recycleBinSettings = inject(RecycleBinSettingsService);
@@ -184,7 +197,7 @@ export class CollectionsListItemSidebarComponent {
 
     exportSelected(): void {
         const ids = this.selectedIds();
-        if (ids.length === 0) return;
+        if (!this.canExportSelection()) return;
         this.exitSelectMode();
         this.transferExport.exportCollections(ids).subscribe();
     }

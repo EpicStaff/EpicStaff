@@ -10,12 +10,13 @@ from django.db import connection, transaction
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models import Graph, GraphStorageFile, GraphVersion, SourceCollection, StorageFile
+from tables.models import Graph, GraphVersion, SourceCollection, StorageFile
 from src.shared.models import UserAction
 from tables.graph_versioning.services import GraphVersioningService
 from tables.services.storage_service import db_sync
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
+from tests.error_envelope import error_codes, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 
@@ -104,6 +105,34 @@ def test_flow_version_create_records_created_under_its_flow(
         "Billing flow",
     )
     assert event.org_id == acme.id
+
+
+def test_flow_version_of_another_orgs_flow_answers_as_a_missing_one_and_records_nothing(
+    admin_client, beta, sent_events, django_capture_on_commit_callbacks
+):
+    # A flow the caller cannot reach fails at the field like a missing id (hidden equals
+    # missing): the same status and body, only the id differs.
+    other_org_flow = Graph.objects.create(name="Beta flow", org=beta)
+    missing_id = Graph.all_objects.order_by("-pk").values_list("pk", flat=True).first() + 1000
+
+    bodies = {
+        graph_id: _post(
+            admin_client,
+            reverse("graph-versions-list"),
+            {"graph_id": graph_id, "name": "Stolen"},
+            django_capture_on_commit_callbacks,
+            status.HTTP_400_BAD_REQUEST,
+        ).json()
+        for graph_id in (other_org_flow.id, missing_id)
+    }
+
+    foreign_body, missing_body = bodies[other_org_flow.id], bodies[missing_id]
+    assert error_codes(foreign_body) == error_codes(missing_body)
+    assert error_text(foreign_body) == error_text(missing_body).replace(
+        str(missing_id), str(other_org_flow.id)
+    )
+    assert not GraphVersion.objects.filter(graph=other_org_flow).exists()
+    assert sent_events == []
 
 
 def _saved_version(flow, name="Before refactor") -> GraphVersion:
@@ -382,63 +411,6 @@ def test_storage_cross_org_move_is_recorded_in_both_orgs_naming_only_their_own_p
     assert _target(by_org[beta.id]) == ("moved", "storage file", str(landed.id), "inbox/a.txt")
     assert by_org[beta.id].previous_name is None
     assert not _carries_path(by_org[beta.id], "a.txt")
-
-
-def test_storage_add_to_flow_records_the_flow_updated_once(
-    admin_client, acme, flow, storage_manager, sent_events, django_capture_on_commit_callbacks
-):
-    seed_file(storage_manager._backend, acme.id, "docs/a.txt", b"x")
-    seed_file(storage_manager._backend, acme.id, "docs/b.txt", b"x")
-
-    _post(
-        admin_client,
-        f"{STORAGE_URL}add-to-graph/",
-        {"paths": ["docs/a.txt", "docs/b.txt"], "graph_ids": [flow.id]},
-        django_capture_on_commit_callbacks,
-        status.HTTP_201_CREATED,
-    )
-
-    assert GraphStorageFile.objects.filter(graph=flow).count() == 2
-    event = _only_event(sent_events)
-    assert _target(event) == ("updated", "flow", str(flow.id), "Billing flow")
-    assert event.org_id == acme.id
-
-
-def test_storage_add_to_flow_that_already_has_the_file_records_nothing(
-    admin_client, acme, flow, storage_manager, sent_events, django_capture_on_commit_callbacks
-):
-    seed_file(storage_manager._backend, acme.id, "docs/a.txt", b"x")
-    body = {"paths": ["docs/a.txt"], "graph_ids": [flow.id]}
-    _post(admin_client, f"{STORAGE_URL}add-to-graph/", body, django_capture_on_commit_callbacks, 201)
-    sent_events.clear()
-
-    _post(admin_client, f"{STORAGE_URL}add-to-graph/", body, django_capture_on_commit_callbacks, 201)
-
-    assert sent_events == []
-
-
-def test_storage_remove_from_flow_records_the_flow_updated_and_only_when_detached(
-    admin_client, acme, flow, storage_manager, sent_events, django_capture_on_commit_callbacks
-):
-    seed_file(storage_manager._backend, acme.id, "docs/a.txt", b"x")
-    _post(
-        admin_client,
-        f"{STORAGE_URL}add-to-graph/",
-        {"paths": ["docs/a.txt"], "graph_ids": [flow.id]},
-        django_capture_on_commit_callbacks,
-        status.HTTP_201_CREATED,
-    )
-    sent_events.clear()
-    body = {"paths": ["docs/a.txt"], "graph_ids": [flow.id]}
-
-    for _attempt in range(2):
-        with django_capture_on_commit_callbacks(execute=True):
-            response = admin_client.delete(f"{STORAGE_URL}remove-from-graph/", body, format="json")
-        assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
-
-    # The second call detached nothing, so it adds no record, not even the fallback's.
-    event = _only_event(sent_events)
-    assert _target(event) == ("updated", "flow", str(flow.id), "Billing flow")
 
 
 # ---- users created by a superadmin ----

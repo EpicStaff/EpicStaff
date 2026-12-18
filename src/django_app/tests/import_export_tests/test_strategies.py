@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from rest_framework.exceptions import ValidationError
 
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
 from tables.models import (
@@ -15,8 +16,7 @@ from tables.models import (
     Graph,
     GraphTag,
     McpTool,
-    RealtimeModel,
-    RealtimeTranscriptionModel,
+    Secret,
     WebhookTrigger,
 )
 from ai_models.models import (
@@ -799,12 +799,13 @@ class TestConfigImportExtraHeaders:
         )
 
     @pytest.mark.parametrize(
-        "user_fixture, headers, imported",
+        "user_fixture, headers, outcome",
         [
-            ("no_secrets_use_user", HEADER_MARKERS, False),
-            (None, HEADER_MARKERS, False),
-            ("secrets_use_user", HEADER_MARKERS, True),
-            ("no_secrets_use_user", {"X-Trace": "t"}, True),
+            # The importer can view the secret the marker names but lacks Use on it.
+            ("no_secrets_use_user", HEADER_MARKERS, "denied"),
+            (None, HEADER_MARKERS, "invalid"),
+            ("secrets_use_user", HEADER_MARKERS, "imported"),
+            ("no_secrets_use_user", {"X-Trace": "t"}, "imported"),
         ],
         ids=[
             "markers-without-secrets-use",
@@ -822,14 +823,16 @@ class TestConfigImportExtraHeaders:
         config_fixture,
         user_fixture,
         headers,
-        imported,
+        outcome,
     ):
+        # The marker names a secret of the organization, as it does where it was exported.
+        secret = Secret.objects.create(name="GATEWAY_TOKEN", value="ciphertext", org=default_org)
         config = request.getfixturevalue(config_fixture)
         model = type(config)
         user_kwargs = {"user": request.getfixturevalue(user_fixture)} if user_fixture else {}
         count_before = model.objects.count()
 
-        if imported:
+        if outcome == "imported":
             new_config = self._create(
                 request, export_service, entity_type, config, headers,
                 org_id=default_org.id, **user_kwargs,
@@ -837,6 +840,16 @@ class TestConfigImportExtraHeaders:
             new_config.refresh_from_db()
             assert new_config.pk != config.pk
             assert new_config.extra_headers == headers
+        elif outcome == "denied":
+            with pytest.raises(EntityPermissionDeniedError) as denial:
+                self._create(
+                    request, export_service, entity_type, config, headers,
+                    org_id=default_org.id, **user_kwargs,
+                )
+            assert denial.value.context["denied_entities"] == [
+                {"entity_type": "secret", "id": secret.id, "name": "GATEWAY_TOKEN", "action": "use"}
+            ]
+            assert model.objects.count() == count_before
         else:
             with pytest.raises(ValidationError) as error:
                 self._create(
@@ -1175,20 +1188,6 @@ PROVIDER_MODEL_CASES = {
             name="reuse-model", embedding_provider=provider, **owner
         ),
         {"is_visible": False},
-    ),
-    "realtime-model": (
-        EntityType.REALTIME_MODEL,
-        lambda provider, **owner: RealtimeModel.objects.create(
-            name="reuse-model", provider=provider, **owner
-        ),
-        {"name": "another-model"},
-    ),
-    "realtime-transcription-model": (
-        EntityType.REALTIME_TRANSCRIPTION_MODEL,
-        lambda provider, **owner: RealtimeTranscriptionModel.objects.create(
-            name="reuse-model", provider=provider, **owner
-        ),
-        {"name": "another-model"},
     ),
 }
 

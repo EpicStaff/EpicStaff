@@ -35,8 +35,9 @@ def restore_version_into_new_flow(
     Raises:
         FlowWithTriggerNodesRequiresUsePermissionError: A new flow would recreate trigger
             nodes and the user lacks flows:USE.
-        CodeWithSecretsRequiresSecretsUsePermissionError: A new flow would recreate code
-            declaring a secret and the user lacks secrets:USE.
+        EntityPermissionDeniedError: A new flow would reference a secret, or another item,
+            the user lacks the reference action on
+            (`GraphVersioningService.create_graph_from_version`).
     """
     new_flow = new_flows.get(version.graph_id)
     if new_flow is None:

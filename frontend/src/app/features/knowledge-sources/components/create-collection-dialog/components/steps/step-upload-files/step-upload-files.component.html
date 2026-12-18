@@ -1,7 +1,7 @@
 <div class="dialog__form">
     <div [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardBasics">
         <div
-            *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+            *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
             class="dialog__form-field"
         >
             <div
@@ -35,7 +35,7 @@
         </div>
 
         <div
-            *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+            *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
             class="dialog__form-field"
         >
             <div class="dialog__form-field-content">
@@ -72,7 +72,7 @@
                     Selected Files: <span class="dialog__content-title--count">(0)</span>
                 </h6>
                 <app-file-uploader
-                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Create]"
+                    *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                     [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardDropZone"
                     (filesUploaded)="onFilesUpload($event)"
                 />
@@ -81,12 +81,14 @@
             <div class="dialog__files">
                 <app-files-list
                     [(documents)]="documents"
+                    [canEdit]="canEditCollection()"
                     (filesUploaded)="onFilesUpload($event)"
                     (documentSelected)="selectDocument($event)"
                     class="dialog__files-list"
                 />
                 <app-document-content-editor
                     [document]="selectedDocument()"
+                    [collection]="collection()"
                     [blob]="previewState().blob"
                     [fileName]="previewState().fileName"
                     (contentChanged)="reloadSelectedDocument()"

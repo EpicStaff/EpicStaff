@@ -1,0 +1,59 @@
+<div class="row-select">
+    <ng-content select="[rowSelect]" />
+</div>
+<div class="row-name">
+    <ng-content />
+</div>
+@for (cell of cells(); track cell.action) {
+    @if (cell.state !== 'absent' && (!readonly() || cell.state !== 'off')) {
+        <div class="action-cell">
+            <app-checkbox
+                #box
+                color="secondary"
+                [class.recommended]="cell.recommended"
+                [attr.data-test]="cell.testId || null"
+                [ariaLabel]="cell.ariaLabel"
+                [tooltip]="cell.tooltip"
+                [checked]="cell.state === 'on'"
+                [indeterminate]="cell.state === 'some'"
+                [disabled]="readonly() || cell.disabled"
+                (changed)="onToggle(cell, box, $event)"
+            />
+        </div>
+    } @else if (cell.tooltip) {
+        <!-- No checkbox here, so the cell itself carries the hover. -->
+        <div
+            class="action-cell"
+            [matTooltip]="cell.tooltip"
+        >
+            @if (cell.state === 'absent') {
+                <span class="empty-cell">—</span>
+            }
+        </div>
+    } @else {
+        <div class="action-cell">
+            @if (cell.state === 'absent') {
+                <span class="empty-cell">—</span>
+            }
+        </div>
+    }
+}
+<div class="reset-cell">
+    @if (resettable()) {
+        <button
+            #resetButton
+            type="button"
+            class="reset-button"
+            [attr.aria-label]="resetLabel()"
+            [attr.aria-haspopup]="resetMenuOpen() === null ? null : 'menu'"
+            [attr.aria-expanded]="resetMenuOpen()"
+            [matTooltip]="resetLabel()"
+            (click)="resetClick.emit(resetButton)"
+        >
+            <app-svg-icon
+                icon="refresh"
+                size="14px"
+            />
+        </button>
+    }
+</div>

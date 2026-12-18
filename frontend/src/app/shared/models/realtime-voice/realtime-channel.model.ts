@@ -9,6 +9,8 @@ export interface TwilioChannel {
     readonly voice_url: string | null;
     /** Read-only: why Twilio cannot reach `voice_url` (the same for every channel on this server); null when it can. */
     readonly voice_url_error: string | null;
+    /** The names of the items the fields reference; a secret the reader can't see has a null id and a name here. */
+    reference_names?: { auth_token_secret_id?: string | null };
 }
 
 export interface RealtimeChannel extends AuthorshipFields {

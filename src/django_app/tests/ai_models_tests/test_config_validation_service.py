@@ -26,7 +26,7 @@ def acme_secret(acme):  # noqa: F811
 
 def _errors(service, *, kind=LLM, provider="openai", model="gpt-4o", parameters=None, connection=None, org_id=0):
     with pytest.raises(ConfigValidationError) as error_info:
-        service.validate(kind, provider, model, parameters or {}, connection or {}, org_id)
+        service.validate(kind, provider, model, parameters or {}, connection or {}, org_id, actor=None)
     return error_info.value.detail
 
 
@@ -36,7 +36,7 @@ def test_model_limit_is_enforced_on_both_sides(service, max_tokens, rejected):
     if rejected:
         assert "max_tokens" in _errors(service, parameters=parameters)["parameters"]
     else:
-        assert service.validate(LLM, "openai", "gpt-4o", parameters, {}, 0) is None
+        assert service.validate(LLM, "openai", "gpt-4o", parameters, {}, 0, actor=None) is None
 
 
 def test_errors_list_each_field_by_dotted_path_without_secret_or_undeclared_values(service, acme):  # noqa: F811
@@ -48,6 +48,7 @@ def test_errors_list_each_field_by_dotted_path_without_secret_or_undeclared_valu
             {"max_tokens": 0},
             {"aws_access_key_id": "AKIAEXAMPLE", "aws_region_name": "", "region": "sk-pasted"},
             acme.id,
+            actor=None,
         )
 
     detail = error_info.value.detail
@@ -104,7 +105,7 @@ def test_binned_secret_is_unknown(service, acme, acme_secret):  # noqa: F811
 )
 def test_an_undeclared_field_a_write_sets_is_refused(service, stored_connection, connection):
     with pytest.raises(ConfigValidationError) as error_info:
-        service.validate(LLM, "openai", "gpt-4o", {}, connection, 0, stored_connection=stored_connection)
+        service.validate(LLM, "openai", "gpt-4o", {}, connection, 0, stored_connection=stored_connection, actor=None)
 
     assert list(error_info.value.detail) == ["connection"]
     assert list(error_info.value.detail["connection"]) == ["api_version"]
@@ -122,7 +123,7 @@ def test_default_above_the_model_limit_is_clamped_to_it(service, model, max_toke
 
 def test_defaults_pass_validation(service):
     for provider, model in [("openai", "gpt-4o"), ("openai", "gpt-4o-mini"), ("anthropic", "claude-sonnet")]:
-        assert service.validate(LLM, provider, model, service.defaults(LLM, provider, model), {}, 0) is None
+        assert service.validate(LLM, provider, model, service.defaults(LLM, provider, model), {}, 0, actor=None) is None
 
 
 def test_review_reasons_skip_a_setting_stored_as_null_as_the_run_does(service):
@@ -178,4 +179,4 @@ def test_allowed_parameters_fit_stored_values_to_the_model(service, parameters, 
 @pytest.mark.parametrize("provider", ["bedrock", "sagemaker", "vertex_ai"])
 def test_committed_catalog_takes_a_migrated_config_with_an_empty_connection(provider):
     # Migrated configs have no key id, region, project or location: the service environment supplies them.
-    assert ConfigValidationService().validate(LLM, provider, "some-custom-model", {}, {}, 0) is None
+    assert ConfigValidationService().validate(LLM, provider, "some-custom-model", {}, {}, 0, actor=None) is None

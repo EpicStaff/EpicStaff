@@ -16,7 +16,9 @@ def copy_node_inline_surface(
 
     Shared by both inline-surface families (InlineSurface + AgentInlineSurface):
     their content model layout is identical, only the model classes and FK
-    names differ, which are bundled in `surface_model` / `content`.
+    names differ, which are bundled in `surface_model` / `content`. Its file access
+    rows are copied as they are: the new node is in a flow, whose copied Flow files cap
+    what they give.
     """
     try:
         source_surface = source_node.inline_surface
@@ -28,7 +30,12 @@ def copy_node_inline_surface(
         **{node_fk_name: new_node},
     )
     SurfaceContentService.copy_content(
-        source_surface, new_surface, content, org_id=new_node.graph.org_id, actor=actor
+        source_surface,
+        new_surface,
+        content,
+        org_id=new_node.graph.org_id,
+        actor=actor,
+        file_access=None,
     )
 
 

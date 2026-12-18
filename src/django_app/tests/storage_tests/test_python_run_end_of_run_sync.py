@@ -11,11 +11,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from src.shared.models.storage_scope import StorageAction
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services import session_credential_service as service_module
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models import PythonCodeResult, StorageFile
+from tables.services.machine_file_access.compiler import CompiledFileAccess
 from tables.services.storage_service.quota import org_used_bytes
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -64,10 +65,14 @@ def _start(org, user, shared_paths=()) -> str:
     )
     session_credential_service.issue_for_test_run(
         result,
-        [OWN_FOLDER, *shared_paths],
-        org.id,
+        access=CompiledFileAccess(
+            entries=tuple(
+                StorageAccessEntry(path=path, allowed_actions=set(StorageAction), denied_actions=set())
+                for path in sorted(shared_paths)
+            )
+        ),
+        org_id=org.id,
         own_paths=[OWN_FOLDER],
-        shared_actions=frozenset(StorageAction),
     )
     return result.execution_id
 

@@ -1,13 +1,16 @@
+from django.db import transaction
 from django.db.models import Count
 from drf_spectacular.utils import (
     extend_schema,
     extend_schema_view,
 )
 from rbac.access.action_map import DEFAULT_ACTION_MAP
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.gates import HasOrgPermission
 from rbac.authorship import authorship_prefetches
 from rbac.models.enums import Permission, ResourceType
-from rbac.scoping.mixins import OrgScopedResolverMixin
+from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
+from rbac.scoping.mixins import OrgScopedViewSetMixin
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -25,10 +28,14 @@ from tables.serializers.knowledge_serializers import (
 )
 from tables.serializers.serializers import InspectImportRequestSerializer
 from tables.serializers.transfer_job_serializers import ExportJobCreateSerializer
+from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.delete_services.base_delete_service import _ItemDeleteRule
 from tables.services.import_export_service import ViewSetImportExportService
 from tables.services.knowledge_services.collection_management_service import (
     CollectionManagementService,
 )
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.transfer_jobs.export_definitions import export_definition
@@ -55,7 +62,8 @@ redis_service = RedisService()
     inspect_import=extend_schema(request={"multipart/form-data": InspectImportRequestSerializer}),
 )
 class SourceCollectionViewSet(
-    OrgScopedResolverMixin,
+    EntityPermissionQuerysetMixin,
+    OrgScopedViewSetMixin,
     ExportJobActionMixin,
     InspectActionMixin,
     RecycleBinActionsMixin,
@@ -80,16 +88,17 @@ class SourceCollectionViewSet(
     - POST /source-collections/{id}/restore/ - Restore a binned collection
     - DELETE /source-collections/{id}/purge/ - Delete a binned collection for good (superadmin only)
 
+    Each collection is checked per item: the caller is served only the collections it may
+    View, and every action on one needs that action on it.
     """
 
-    # Names the served model for user-action and plugin-activity records (`model_of`); never
-    # queried, every action reads through its own lookup.
-    queryset = SourceCollection.objects.none()
+    queryset = SourceCollection.objects.all()
 
     http_method_names = ["get", "post", "patch", "put", "delete"]
 
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.KNOWLEDGE_SOURCES
+    entity_permission_kind = "knowledge_source"
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         **RECYCLE_BIN_ACTION_MAP,
@@ -107,8 +116,8 @@ class SourceCollectionViewSet(
         self.import_export_service = ViewSetImportExportService(EntityType.SOURCE_COLLECTION)
 
     def get_queryset(self):
-        """Active-org collections only, optimized per action."""
-        queryset = SourceCollection.objects.filter(org_id=self.get_active_org_id())
+        """The active org's collections the caller may View, optimized per action."""
+        queryset = super().get_queryset()
 
         if self.action == "list" or self.action == "retrieve":
             queryset = queryset.prefetch_related("documents", *authorship_prefetches()).annotate(
@@ -167,10 +176,20 @@ class SourceCollectionViewSet(
         return self.partial_update(request, *args, **kwargs)
 
     @extend_schema(**SOURCE_COLLECTION_PATCH)
+    @transaction.atomic
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        # The agent is told the collection's name and description: a node using it locks
+        # them. Judged on the collection as this save finds it.
+        lock_org_checked_saves(instance.org_id)
+        instance.refresh_from_db(
+            from_queryset=SourceCollection.all_objects.select_for_update(no_key=True, of=("self",))
+        )
+        NodeRunInputLock(
+            MachineFileAccessCeiling(self.get_entity_permission_resolver())
+        ).assert_may_change_knowledge_source(instance, serializer.validated_data)
 
         updated_collection = CollectionManagementService.update_collection(
             collection_id=instance.collection_id,
@@ -203,13 +222,18 @@ class SourceCollectionViewSet(
         body = SourceCollectionBulkDeleteSerializer(data=request.data)
         body.is_valid(raise_exception=True)
 
-        # Narrow to ids the active org actually owns — ids in another org are
-        # silently ignored (no cross-org delete, no existence leak).
-        collection_ids = list(
-            self.get_queryset()
-            .filter(collection_id__in=body.validated_data["collection_ids"])
-            .values_list("collection_id", flat=True)
+        # Ids of another org, and of collections the caller cannot View, are silently
+        # ignored (no existence leak); every collection found needs Delete, all or nothing.
+        delete_rule = _ItemDeleteRule(
+            self.get_entity_permission_resolver(), kind_for(self.entity_permission_kind)
         )
+        owned = SourceCollection.objects.filter(
+            org_id=self.get_active_org_id(),
+            collection_id__in=body.validated_data["collection_ids"],
+        )
+        collections = list(delete_rule.viewable(owned).only("pk"))
+        delete_rule.assert_may_delete(collections)
+        collection_ids = [collection.pk for collection in collections]
 
         result = CollectionManagementService.bulk_delete_collections(
             collection_ids, deleted_by=request.user
@@ -226,7 +250,8 @@ class SourceCollectionViewSet(
     @extend_schema(**SOURCE_COLLECTION_COPY_POST)
     @action(detail=True, methods=["post"])
     def copy(self, request, pk=None):
-        # get_object() is org-scoped (404 for another org's collection).
+        # get_object() is org-scoped (404 for another org's collection, or one the caller
+        # cannot view). A copy needs View on its source and Create on the type.
         collection = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)

@@ -6,7 +6,9 @@ from ai_models.default_model_config import DefaultModelRole, UsesDefaultModelCon
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import models
 from django.db.models import F
+from django.db.models.functions import Length
 from loguru import logger
+from rbac.models.enums import Permission
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
 from src.shared.models.system_one import LLM_PROMPT_KIND, SYSTEM_ONE_PROMPT_KIND
@@ -24,6 +26,7 @@ from tables.models.base_models import (
     SoftDeleteMixin,
     TestPayloadMixin,
     TimestampMixin,
+    _picked_file_ids_for_hash,
     node_uuid_unique_constraint,
     soft_delete_consistency_constraint,
 )
@@ -32,18 +35,13 @@ from tables.models.knowledge_models.graphrag_models import AgentGraphRag
 from tables.models.label_models import Label
 
 
-class StorageGrantFields(models.Model):
-    """What this node's code may do to the flow's attached files: read, write, delete.
-
-    A node created without them gets all False; the migration ticked them for existing nodes.
-    """
-
-    storage_grant_read = models.BooleanField(default=False)
-    storage_grant_write = models.BooleanField(default=False)
-    storage_grant_delete = models.BooleanField(default=False)
-
-    class Meta:
-        abstract = True
+def _graph_storage_file_permissions_field(machine: str) -> models.ManyToManyField:
+    return models.ManyToManyField(
+        "GraphStorageFilePermission",
+        blank=True,
+        related_name="+",
+        help_text=f"The rows of its flow's Flow files {machine} picks.",
+    )
 
 
 class GraphManager(ActiveManager):
@@ -72,10 +70,32 @@ class GraphManager(ActiveManager):
 
         return self.filter(id__in=subgraph_ids).prefetch_related("tags")
 
+    def _transitive_subflow_links(self, graph_ids: list[int]) -> list[tuple[int, int]]:
+        """Return every (flow, subflow) link reachable from any of `graph_ids`, each once, in one query."""
+        from django.db import connection
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                WITH RECURSIVE subgraph_links AS (
+                    SELECT sn.graph_id, sn.subgraph_id
+                    FROM tables_subgraphnode sn
+                    WHERE sn.graph_id = ANY(%s) AND sn.active = true AND sn.subgraph_id IS NOT NULL
+                    UNION
+                    SELECT sn.graph_id, sn.subgraph_id
+                    FROM tables_subgraphnode sn
+                    INNER JOIN subgraph_links sl ON sn.graph_id = sl.subgraph_id
+                    WHERE sn.active = true AND sn.subgraph_id IS NOT NULL
+                )
+                SELECT graph_id, subgraph_id FROM subgraph_links
+                """,
+                [list(graph_ids)],
+            )
+            return [tuple(row) for row in cursor.fetchall()]
+
 
 class Graph(OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMixin):
     objects = GraphManager()
-    all_objects = models.Manager()
 
     tags = models.ManyToManyField(to="GraphTag", blank=True, default=[])
     labels = models.ManyToManyField(Label, blank=True, related_name="flows")
@@ -185,12 +205,11 @@ class CrewNode(BaseNode, SoftDeleteFields):
         constraints = [soft_delete_consistency_constraint()]
 
 
-class PythonNode(
-    GraphAuthorModel, StorageGrantFields, BaseNode, NodeIdentityMixin, SoftDeleteFields
-):
+class PythonNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFields):
     graph = models.ForeignKey("Graph", on_delete=models.CASCADE, related_name="python_node_list")
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE)
     test_input = models.JSONField(default=dict, blank=True)
+    graph_storage_file_permissions = _graph_storage_file_permissions_field("this node's code")
 
     class Meta:
         default_manager_name = "objects"
@@ -226,6 +245,7 @@ class PythonNode(
         nested_python_code_hash = self.python_code.content_hash
 
         data["python_code"] = nested_python_code_hash
+        data.update(_picked_file_ids_for_hash(self))
 
         data_string = json.dumps(data, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(data_string).hexdigest()
@@ -274,6 +294,7 @@ class FileExtractorNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDelet
     graph = models.ForeignKey(
         "Graph", on_delete=models.CASCADE, related_name="file_extractor_node_list"
     )
+    graph_storage_file_permissions = _graph_storage_file_permissions_field("this node")
 
     class Meta:
         default_manager_name = "objects"
@@ -316,6 +337,7 @@ class AudioTranscriptionNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, Soft
     graph = models.ForeignKey(
         "Graph", on_delete=models.CASCADE, related_name="audio_transcription_node_list"
     )
+    graph_storage_file_permissions = _graph_storage_file_permissions_field("this node")
 
     class Meta:
         default_manager_name = "objects"
@@ -660,7 +682,6 @@ class GraphOrganizationUser(BasePersistentEntity, SoftDeleteFields):
 
 class WebhookTriggerNode(
     GraphAuthorModel,
-    StorageGrantFields,
     BaseGraphEntity,
     TestPayloadMixin,
     BaseGlobalNode,
@@ -679,6 +700,7 @@ class WebhookTriggerNode(
         related_name="webhook_trigger_nodes",
     )
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE)
+    graph_storage_file_permissions = _graph_storage_file_permissions_field("this node's code")
 
     class Meta:
         default_manager_name = "objects"
@@ -714,6 +736,7 @@ class WebhookTriggerNode(
         nested_python_code_hash = self.python_code.content_hash
 
         data["python_code"] = nested_python_code_hash
+        data.update(_picked_file_ids_for_hash(self))
 
         data_string = json.dumps(data, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(data_string).hexdigest()
@@ -914,13 +937,12 @@ class ClassificationDecisionTableNode(
     post_output_variable_path = models.CharField(
         max_length=512, null=True, default=None, blank=True
     )
-    # One grant per code slot (see StorageGrantFields).
-    pre_storage_grant_read = models.BooleanField(default=False)
-    pre_storage_grant_write = models.BooleanField(default=False)
-    pre_storage_grant_delete = models.BooleanField(default=False)
-    post_storage_grant_read = models.BooleanField(default=False)
-    post_storage_grant_write = models.BooleanField(default=False)
-    post_storage_grant_delete = models.BooleanField(default=False)
+    pre_graph_storage_file_permissions = _graph_storage_file_permissions_field(
+        "this node's pre code"
+    )
+    post_graph_storage_file_permissions = _graph_storage_file_permissions_field(
+        "this node's post code"
+    )
     prompts = models.JSONField(default=dict, blank=True)
     default_llm_config = models.ForeignKey(
         "ai_models.LLMConfig",
@@ -1207,14 +1229,44 @@ class StorageFile(OrgScopedModel, LastEditTrackedModel, SoftDeleteFields):
             *OrgScopedModel.Meta.indexes,
             models.Index(fields=["org", "path"]),
             models.Index(fields=["org", "parent_path"]),
+            # The top-level item a binned row comes back with: the shortest path of its
+            # batch at or above it, asked once per binned row by the permission checks.
+            models.Index(
+                F("org"),
+                F("soft_delete_batch"),
+                Length("path"),
+                condition=models.Q(soft_delete_batch__isnull=False),
+                name="storage_file_batch_root",
+            ),
+            # What lies inside a folder (`path LIKE 'folder/%'`): the index above cannot
+            # serve a prefix match under the database's collation, this one can.
+            models.Index(
+                fields=["org", "path"],
+                opclasses=["int8_ops", "varchar_pattern_ops"],
+                condition=models.Q(active=True),
+                name="storage_file_live_path_prefix",
+            ),
         ]
 
 
-class GraphStorageFile(SoftDeleteFields):
+class GraphStorageFilePermission(SoftDeleteFields):
+    """One row of a flow's Flow files: a storage file or folder and what the flow may do on it.
+
+    A file appears once per flow; a folder row covers everything inside it. Nodes of the
+    flow pick rows. Binning the file deletes its rows and the picks with them
+    (`storage_file_link_models`); a binned flow keeps its rows.
+    """
+
     soft_delete_reference_fields = ("storage_file",)
-    graph = models.ForeignKey("Graph", on_delete=models.CASCADE, related_name="storage_files")
+    graph = models.ForeignKey(
+        "Graph", on_delete=models.CASCADE, related_name="storage_file_permissions"
+    )
     storage_file = models.ForeignKey(
-        "StorageFile", on_delete=models.CASCADE, related_name="graph_storage_files"
+        "StorageFile", on_delete=models.CASCADE, related_name="graph_permissions"
+    )
+    permissions = models.IntegerField(
+        default=0,
+        help_text="Bitmask of rbac Permission bits; only LIST, READ, UPDATE and DELETE.",
     )
     added_at = models.DateTimeField(auto_now_add=True)
 
@@ -1225,6 +1277,20 @@ class GraphStorageFile(SoftDeleteFields):
             soft_delete_consistency_constraint(),
             models.UniqueConstraint(
                 fields=["graph", "storage_file"], name="unique_graph_storage_file"
+            ),
+            # The bits of `FLOW_FILE_ACTIONS` (machine_file_access.flow_files), no other.
+            models.CheckConstraint(
+                condition=models.Q(
+                    permissions=F("permissions").bitand(
+                        int(
+                            Permission.LIST
+                            | Permission.READ
+                            | Permission.UPDATE
+                            | Permission.DELETE
+                        )
+                    )
+                ),
+                name="graph_storage_file_permission_known_bits",
             ),
         ]
 

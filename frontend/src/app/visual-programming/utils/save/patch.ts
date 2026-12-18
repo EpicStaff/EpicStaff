@@ -3,12 +3,15 @@ import { deepEqual } from '@shared/utils';
 
 import { SurfacePythonTool } from '../../../features/agent-definitions/models/surface.model';
 import { GraphDto } from '../../../features/flows/models/graph.model';
+import { withPicksOfFlowFileRows } from '../../core/helpers/node-storage-access.util';
 import { AgentNode, AgentNodeTaskUi } from '../../core/models/agent-node.model';
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
 import { GetClassificationDecisionTableNodeRequest } from '../../core/models/classification-decision-table-node.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
 import { FlowModel } from '../../core/models/flow.model';
+import { FlowFilePermission } from '../../core/models/flow-files.model';
 import { AgentNodeModel, ClassificationDecisionTableNodeModel, TaskNodeModel } from '../../core/models/node.model';
+import { storageFilePermissionsKey } from './payload';
 import { NodeDiffByType } from './types';
 
 /** The backend id an id-less task at `index` was given, if any. */
@@ -154,7 +157,11 @@ function buildStaleStorageFilesByNodeId(
     for (const responseNode of [...(responseGraph.agent_node_list ?? []), ...(responseGraph.task_node_list ?? [])]) {
         responseFilesByBackendId.set(
             responseNode.id,
-            new Set((responseNode.inline_surface?.storage_items ?? []).map((item) => item.storage_file))
+            new Set(
+                (responseNode.inline_surface?.storage_items ?? []).flatMap((item) =>
+                    item.storage_file != null ? [item.storage_file] : []
+                )
+            )
         );
     }
 
@@ -171,10 +178,11 @@ function buildStaleStorageFilesByNodeId(
         const responseFiles = backendId != null ? responseFilesByBackendId.get(backendId) : undefined;
         if (!responseFiles) continue;
 
+        // A hidden row (null file) is never judged: the server keeps it.
         const staleFiles = new Set(
             (sentNode.data.inline_surface?.storage_items ?? [])
                 .map((item) => item.storage_file)
-                .filter((file) => !responseFiles.has(file))
+                .filter((file): file is number => file != null && !responseFiles.has(file))
         );
         if (staleFiles.size > 0) staleByNodeId.set(sentNode.id, staleFiles);
     }
@@ -184,14 +192,15 @@ function buildStaleStorageFilesByNodeId(
 /** The node without the stale storage items; the same object when it holds none. Never drops the surface itself. */
 function dropStaleStorageItems<T extends AgentNodeModel | TaskNodeModel>(node: T, staleFiles: Set<number>): T {
     const surface = node.data.inline_surface;
-    if (!surface?.storage_items.some((item) => staleFiles.has(item.storage_file))) return node;
+    const isStale = (file: number | null): boolean => file != null && staleFiles.has(file);
+    if (!surface?.storage_items.some((item) => isStale(item.storage_file))) return node;
     return {
         ...node,
         data: {
             ...node.data,
             inline_surface: {
                 ...surface,
-                storage_items: surface.storage_items.filter((item) => !staleFiles.has(item.storage_file)),
+                storage_items: surface.storage_items.filter((item) => !isStale(item.storage_file)),
             },
         },
     };
@@ -337,7 +346,7 @@ function patchWithBackendIds(
         return { ...connection, data: backendEdge };
     });
 
-    return { nodes: patchedNodes, connections: patchedConnections };
+    return { ...currentFlow, nodes: patchedNodes, connections: patchedConnections };
 }
 
 function buildCreatedNodeIdMap(
@@ -543,4 +552,33 @@ export function buildCdtSavedBaseline(flow: FlowModel, responseGraph: GraphDto):
     });
 
     return { ...flow, nodes: patchedNodes };
+}
+
+/**
+ * `flow` with the Flow files the server holds after a save (`responseGraph`), which keeps the rows the saver could not
+ * change or remove whatever was sent. Rows edited since `sentRows` were sent stay as `flow` holds them: still unsaved.
+ * Either way the nodes keep only the picks of its rows (`withPicksOfItsFlowFiles`).
+ */
+export function withSavedStorageFilePermissions(
+    flow: FlowModel,
+    sentRows: readonly FlowFilePermission[],
+    responseGraph: GraphDto
+): FlowModel {
+    if (storageFilePermissionsKey(flow.storageFilePermissions) !== storageFilePermissionsKey(sentRows)) {
+        return withPicksOfItsFlowFiles(flow);
+    }
+    // A response without the rows says nothing of them: the sent ones stay, never none (the next save would remove them).
+    return withPicksOfItsFlowFiles({
+        ...flow,
+        storageFilePermissions: responseGraph.storage_file_permissions ?? [...sentRows],
+    });
+}
+
+/**
+ * `flow` with each node keeping only the picks of its rows (`withPicksOfFlowFileRows`): the server dropped a pick
+ * together with its row, so a pick kept here would be sent with the next save and refuse it.
+ */
+export function withPicksOfItsFlowFiles(flow: FlowModel): FlowModel {
+    const nodes = flow.nodes.map((node) => withPicksOfFlowFileRows(node, flow.storageFilePermissions));
+    return nodes.every((node, index) => node === flow.nodes[index]) ? flow : { ...flow, nodes };
 }

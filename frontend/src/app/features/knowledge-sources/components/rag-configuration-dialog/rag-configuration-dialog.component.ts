@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
 import { Observable, of } from 'rxjs';
@@ -29,6 +29,11 @@ export abstract class RagConfigurationDialogComponent {
     protected pollingService = inject(KnowledgeSourcesPollingService);
     protected collectionsStorage = inject(CollectionsStorageService);
     private indexingConfirmation = inject(IndexingConfirmationDialogService);
+
+    /** The loaded collection of the RAG: indexing edits it, so it needs Edit on it. */
+    protected readonly collection = computed(
+        () => this.collectionsStorage.findCollection(this.data.collectionId) ?? {}
+    );
 
     protected readonly isPreparingIndexing = signal(false);
 

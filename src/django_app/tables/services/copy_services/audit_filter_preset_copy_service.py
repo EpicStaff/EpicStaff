@@ -1,7 +1,7 @@
 import re
 
 from tables.models.audit_filter_preset_models import AuditFilterPreset
-from tables.services.copy_services.base_copy_service import BaseCopyService
+from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 
 _NUMBER_SUFFIX = re.compile(r"^(?P<base>.+) \((?P<number>\d+)\)$")
 
@@ -51,17 +51,19 @@ class AuditFilterPresetCopyService(BaseCopyService):
         org_id: int | None = None,
         created_by=None,
         is_shared: bool = False,
-    ) -> AuditFilterPreset:
+    ) -> _CopyResult:
         target_org_id = org_id if org_id is not None else preset.org_id
         target_created_by = created_by if created_by is not None else preset.created_by
 
-        return AuditFilterPreset.objects.create(
-            org_id=target_org_id,
-            created_by=target_created_by,
-            name=next_free_preset_name(
-                target_org_id, target_created_by.id, name or preset.name, domain=preset.domain
-            ),
-            domain=preset.domain,
-            filter_body=preset.filter_body,
-            is_shared=is_shared,
+        return _CopyResult(
+            AuditFilterPreset.objects.create(
+                org_id=target_org_id,
+                created_by=target_created_by,
+                name=next_free_preset_name(
+                    target_org_id, target_created_by.id, name or preset.name, domain=preset.domain
+                ),
+                domain=preset.domain,
+                filter_body=preset.filter_body,
+                is_shared=is_shared,
+            )
         )

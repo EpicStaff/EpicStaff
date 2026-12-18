@@ -12,13 +12,20 @@ RBAC_RESOURCE_NAMES: dict[str, str] = {
     "rbac.Role": "roles",
 }
 
-# Role sub-detail is implied by "roles", and a resource's last-edit record goes
-# with the resource. The delete target's own row is always part of the cascade
+# Role sub-detail (its Default Actions and its own rules on single items) is implied by
+# "roles", and a resource's last-edit record goes with the resource. The delete target's own row is always part of the cascade
 # Collector.collect([instance]) reports, but the target is already identified by
 # organization_id/user_id, not an affected resource.
 RBAC_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
     {
         "rbac.RolePermission",
+        "rbac.RoleAgentEntityPermission",
+        "rbac.RoleFileEntityPermission",
+        "rbac.RoleFlowEntityPermission",
+        "rbac.RoleKnowledgeSourceEntityPermission",
+        "rbac.RoleMcpToolEntityPermission",
+        "rbac.RolePythonToolEntityPermission",
+        "rbac.RoleSecretEntityPermission",
         "rbac.ResourceLastEdit",
         "rbac.Organization",
         "rbac.OrganizationConfig",

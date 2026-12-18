@@ -1,7 +1,10 @@
+import { CustomPythonCode } from '@shared/models';
+
 import { DEFAULT_KEY_VALUE_MODE, MISSING_END_OUTPUT_MAP } from '../../core/constants/default-node-data';
+import { visibleSecretIds } from '../../core/helpers/code-secret-ids.util';
 import { slugifyPortName } from '../../core/helpers/helpers';
 import { isNumberedNodeType } from '../../core/helpers/node-number.util';
-import { storageGrantsToPayload } from '../../core/helpers/storage-grants.util';
+import { storageFilePicksPayload, withPicksOfFlowFileRows } from '../../core/helpers/node-storage-access.util';
 import { AgentNodeTaskUi, AgentNodeTaskWrite } from '../../core/models/agent-node.model';
 import { CdtSection, normalizeCdtSectionColor } from '../../core/models/cdt-section.model';
 import {
@@ -14,10 +17,12 @@ import {
     CreateDecisionTableNodeRequest,
 } from '../../core/models/decision-table-node.model';
 import { FlowModel } from '../../core/models/flow.model';
+import { canonicalStorageFilePermissions, FlowFilePermission } from '../../core/models/flow-files.model';
 import {
     ClassificationDecisionTableNodeModel,
     DecisionTableNodeModel,
     NodeModel,
+    NodePythonCode,
     ScheduleTriggerNodeModel,
 } from '../../core/models/node.model';
 import { toStoredCdtExplanations } from '../cdt-explanations';
@@ -25,6 +30,15 @@ import { isPythonCodeBlockSaved } from './cdt-python-code-block';
 import { hasPersistedWaypoints, mergeWaypointsIntoMetadata, waypointsToPersist } from './edge-waypoints.helpers';
 import { toNodeMetadata, toNoteMetadata } from './metadata';
 import { ConnectionDiff, CreatedNodeItemKeys, NodeDiff, NodeDiffByType } from './types';
+
+/**
+ * The code as saved: hidden secrets (`null`) are left out, since the backend keeps every hidden link whatever the list
+ * says and refuses a `null` where the code has none.
+ */
+function withVisibleSecretIds(pythonCode: NodePythonCode): CustomPythonCode {
+    const { secret_ids: secretIds, ...rest } = pythonCode;
+    return secretIds ? { ...rest, secret_ids: visibleSecretIds(secretIds) } : rest;
+}
 
 function resolveNodeRef(
     uuid: string | null,
@@ -209,25 +223,25 @@ function buildCdtNodePayload(
                   code: preCodeValue,
                   entrypoint: preComp?.entrypoint ?? 'main',
                   global_kwargs: preComp?.global_kwargs ?? {},
-                  secret_ids: preSecretIds,
+                  secret_ids: visibleSecretIds(preSecretIds),
                   execution_timeout: preComp?.execution_timeout,
               }
             : null,
         pre_input_map: preComp?.input_map ?? tableData.pre_input_map ?? {},
         pre_output_variable_path: preComp?.output_variable_path || tableData.pre_output_variable_path || null,
-        ...storageGrantsToPayload(node.preStorageGrants, 'pre'),
+        ...storageFilePicksPayload(node.preGraphStorageFilePermissions, 'pre_graph_storage_file_permissions'),
         post_python_code: isPythonCodeBlockSaved(postCodeValue, postSecretIds)
             ? {
                   code: postCodeValue,
                   entrypoint: postComp?.entrypoint ?? 'main',
                   global_kwargs: postComp?.global_kwargs ?? {},
-                  secret_ids: postSecretIds,
+                  secret_ids: visibleSecretIds(postSecretIds),
                   execution_timeout: postComp?.execution_timeout,
               }
             : null,
         post_input_map: postComp?.input_map ?? tableData.post_input_map ?? {},
         post_output_variable_path: postComp?.output_variable_path || tableData.post_output_variable_path || null,
-        ...storageGrantsToPayload(node.postStorageGrants, 'post'),
+        ...storageFilePicksPayload(node.postGraphStorageFilePermissions, 'post_graph_storage_file_permissions'),
         prompt_configs: Object.entries(tableData.prompts ?? {}).map(
             ([key, cfg]) =>
                 ({
@@ -308,18 +322,49 @@ function createdNodeItemKeys(node: NodeModel): CreatedNodeItemKeys {
     };
 }
 
+/** The rows as the save sends them: the file and its actions; `reference_names` is read only. */
+function toStorageFilePermissionsWrite(rows: FlowFilePermission[]): FlowFilePermission[] {
+    return rows.map(({ storage_file, actions }) => ({ storage_file, actions }));
+}
+
+/** The rows compared whatever their order and the order of their actions: the server keeps neither. */
+export function storageFilePermissionsKey(rows: readonly FlowFilePermission[]): string {
+    return JSON.stringify(canonicalStorageFilePermissions(rows));
+}
+
+/**
+ * The flow's Flow files when they differ from the saved flow's: then the whole list, a row of a file the reader can't
+ * see (`storage_file: null`) as it is; nothing when they don't (the server keeps its rows).
+ */
+function changedStorageFilePermissionsPayload(
+    current: FlowModel,
+    savedFlow: FlowModel
+): { storage_file_permissions?: FlowFilePermission[] } {
+    const rows = current.storageFilePermissions;
+    if (storageFilePermissionsKey(rows) === storageFilePermissionsKey(savedFlow.storageFilePermissions)) return {};
+    return { storage_file_permissions: toStorageFilePermissionsWrite(rows) };
+}
+
+/**
+ * @param savedFlow the flow as the backend holds it: the Flow files are sent only when `current`'s differ from it.
+ */
 export function buildBulkSavePayload(
     graphId: number,
     nodeDiff: NodeDiffByType,
     connectionDiff: ConnectionDiff,
     current: FlowModel,
     idMap: Map<string, number>,
-    saveVersion: number
+    saveVersion: number,
+    savedFlow: FlowModel
 ): Record<string, unknown> {
-    const nodeItems = <T extends NodeModel>(diff: NodeDiff<T>, mapPayload: (node: T) => Record<string, unknown>) => [
-        ...diff.toCreate.map((node) => ({ ...createdNodeItemKeys(node), ...mapPayload(node) })),
-        ...diff.toUpdate.map(({ current: node }) => ({ id: node.backendId, ...mapPayload(node) })),
-    ];
+    // A node is sent with only the picks of rows of the flow being saved (`withPicksOfFlowFileRows`).
+    const nodeItems = <T extends NodeModel>(diff: NodeDiff<T>, mapPayload: (node: T) => Record<string, unknown>) => {
+        const payloadOf = (node: T) => mapPayload(withPicksOfFlowFileRows(node, current.storageFilePermissions));
+        return [
+            ...diff.toCreate.map((node) => ({ ...createdNodeItemKeys(node), ...payloadOf(node) })),
+            ...diff.toUpdate.map(({ current: node }) => ({ id: node.backendId, ...payloadOf(node) })),
+        ];
+    };
 
     const edgeList = connectionDiff.toCreate.map((conn: ConnectionModel) => {
         const startNodeId = idMap.get(conn.sourceNodeId);
@@ -379,6 +424,7 @@ export function buildBulkSavePayload(
 
     return {
         save_version: saveVersion,
+        ...changedStorageFilePermissionsPayload(current, savedFlow),
         start_node_list: nodeItems(nodeDiff.startNodes, (n) => ({
             graph: graphId,
             variables: n.data.initialState ?? {},
@@ -388,11 +434,11 @@ export function buildBulkSavePayload(
             return {
                 node_name: n.node_name,
                 graph: graphId,
-                python_code: n.data,
+                python_code: withVisibleSecretIds(n.data),
                 input_map: n.input_map || {},
                 output_variable_path: n.output_variable_path || null,
                 test_input: n.test_input ?? {},
-                ...storageGrantsToPayload(n.storageGrants),
+                ...storageFilePicksPayload(n.graphStorageFilePermissions),
                 metadata: toNodeMetadata(n),
             };
         }),
@@ -425,6 +471,7 @@ export function buildBulkSavePayload(
             graph: graphId,
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
+            ...storageFilePicksPayload(n.graphStorageFilePermissions),
             metadata: toNodeMetadata(n),
         })),
         audio_transcription_node_list: nodeItems(nodeDiff.audioToTextNodes, (n) => ({
@@ -432,6 +479,7 @@ export function buildBulkSavePayload(
             graph: graphId,
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
+            ...storageFilePicksPayload(n.graphStorageFilePermissions),
             metadata: toNodeMetadata(n),
         })),
         end_node_list: nodeItems(nodeDiff.endNodes, (n) => ({
@@ -451,13 +499,13 @@ export function buildBulkSavePayload(
         webhook_trigger_node_list: nodeItems(nodeDiff.webhookNodes, (n) => ({
             node_name: n.node_name,
             graph: graphId,
-            python_code: n.data.python_code,
+            python_code: withVisibleSecretIds(n.data.python_code),
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
             webhook_trigger_path: '',
             webhook_trigger: n.data.webhook_trigger,
             test_payload: n.data.test_payload ?? {},
-            ...storageGrantsToPayload(n.storageGrants),
+            ...storageFilePicksPayload(n.graphStorageFilePermissions),
             metadata: toNodeMetadata(n),
         })),
         telegram_trigger_node_list: nodeItems(nodeDiff.telegramNodes, (n) => ({

@@ -110,6 +110,7 @@ import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { NODE_PANEL_DIFF } from '../../../core/providers/node-panel-diff.token';
 import { FlowService } from '../../../services/flow.service';
 import { KeyValueEntryDraftsService } from '../../../services/key-value-entry-drafts.service';
+import { NodePanelWriteGate } from '../../../services/node-panel-write-gate.service';
 import { SidePanelService } from '../../../services/side-panel.service';
 import { keyedListRowChanges, linkedEntityFormat, reordersKeyedList } from '../../../utils/diff';
 import { DiffFieldMarkChange, DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
@@ -350,7 +351,7 @@ export class KeyValueNodePanelComponent extends BaseSidePanel<KeyValueNodeModel>
             return { segments, label: trimmed };
         },
         create: (rowIndex, segments): void => {
-            const result = this.flowService.addVariableAtPath(segments, null);
+            const result = this.nodePanelWriteGate.addVariableAtPath(segments, null);
             if (!result.ok) return;
             const fullPath = 'variables.' + segments.join('.');
             const valueCtrl = this.entries.at(rowIndex).get('value');
@@ -376,6 +377,7 @@ export class KeyValueNodePanelComponent extends BaseSidePanel<KeyValueNodeModel>
     private readonly keyValueTablesStorage = inject(KeyValueTablesStorageService);
     private readonly permissions = inject(PermissionsService);
     private readonly flowService = inject(FlowService);
+    private readonly nodePanelWriteGate = inject(NodePanelWriteGate);
     private readonly valueDrafts = inject(KeyValueEntryDraftsService);
     private readonly sidePanelService = inject(SidePanelService);
     private readonly toastService = inject(ToastService);

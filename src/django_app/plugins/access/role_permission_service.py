@@ -184,6 +184,35 @@ class PluginRolePermissionService:
             )
         return self._custom_role_permissions(actor, role)
 
+    def copy_role_permissions(
+        self, actor, source: Role, target: Role, effective: EffectivePermissions
+    ) -> list[tuple[PluginGrant, list[str], list[str]]]:
+        """Give `target` the actions `source` has on the plugins usable in the target's organization.
+
+        Runs inside the caller's transaction (rbac's role duplicate). Rows of a source in
+        another organization hold grants of that organization, so they are not copied; a built-in
+        source gives its manifest defaults. The ceiling is the one `replace_role_permissions`
+        applies: every action copied must be one `effective` (the caller's permissions in the
+        target's organization) holds on that plugin.
+
+        Returns:
+            `(grant, before, after)` per plugin that got actions, for `log_role_plugin_actions`
+            once the transaction has committed.
+
+        Raises:
+            PermissionEscalationError: An action to copy is outside the caller's own.
+        """
+        grants = _usable_grants(target.org_id)
+        wanted = {
+            grant_id: actions
+            for grant_id, actions in role_actions_by_grant(source, grants).items()
+            if actions
+        }
+        ceilings = _ceilings(effective, grants, editable=True)
+        if any(not set(actions) <= set(ceilings[grant_id]) for grant_id, actions in wanted.items()):
+            raise PermissionEscalationError()
+        return _write_rows(target, grants, wanted, actor)
+
     def _readable_organization(
         self, actor, org_id: int
     ) -> tuple[Organization, EffectivePermissions]:

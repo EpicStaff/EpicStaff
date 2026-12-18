@@ -1,6 +1,6 @@
 from rbac.authorship.last_edit import (
     LAST_EDIT_TRACKER_CONTEXT_KEY,
-    OMIT_AUTHORSHIP_CONTEXT_KEY,
+    RENDER_FOR_NO_PERSON_CONTEXT_KEY,
     LastEditTracker,
     RecordedLastEdit,
     affects_last_edits,
@@ -25,7 +25,7 @@ from rbac.authorship.view_mixins import LastEditDestroyViewSetMixin
 
 __all__ = [
     "LAST_EDIT_TRACKER_CONTEXT_KEY",
-    "OMIT_AUTHORSHIP_CONTEXT_KEY",
+    "RENDER_FOR_NO_PERSON_CONTEXT_KEY",
     "AuthorStampingSerializerMixin",
     "AuthorSummarySerializerMixin",
     "LastEditDestroyViewSetMixin",

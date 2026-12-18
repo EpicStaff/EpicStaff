@@ -36,8 +36,9 @@ class RealtimeChatConverter:
     ) -> RealtimeAgentChatData:
         """Build the session data the `realtime` service runs the chat on.
 
-        Mints temporary storage credentials when a tool of the agent uses storage and the
-        agent has files attached.
+        Mints temporary storage credentials when a tool of the agent uses storage, from the
+        file rows of the agent's surfaces only: a voice chat runs outside any flow, so no
+        Flow files cap them.
 
         Raises:
             ValidationError: The chat's snapshot has no provider config with an API key.
@@ -154,33 +155,25 @@ class RealtimeChatConverter:
             rt_provider=rt_provider,
         )
 
-        # Check if any tools require storage and mint credentials if needed
+        uses_storage = any(
+            isinstance(tool.data, PythonCodeToolData) and tool.data.python_code.use_storage
+            for tool in surface_resolution.tools
+        )
+        storage_access = surface_resolution.storage_access
         try:
-            union_allowed_paths = set()
-            needs_storage = False
-
-            for tool in surface_resolution.tools:
-                tool_data = tool.data
-                if isinstance(tool_data, PythonCodeToolData) and tool_data.python_code.use_storage:
-                    needs_storage = True
-                    if tool_data.python_code.storage_allowed_paths:
-                        union_allowed_paths.update(tool_data.python_code.storage_allowed_paths)
-
-            if needs_storage and not union_allowed_paths:
-                # A realtime chat has no folder of its own, so nothing can be
-                # granted: start the chat without an account. The realtime
-                # service answers a storage tool call with a clear error.
+            if uses_storage and not any(entry.allowed_actions for entry in storage_access.entries):
+                # A realtime chat has no folder of its own, so nothing can be granted: start
+                # the chat without an account. The realtime service answers a storage tool
+                # call with a clear error.
                 logger.warning(
-                    "Realtime chat {} has storage tools but no attached files; "
+                    "Realtime chat {} has storage tools but no files they may use; "
                     "starting without storage credentials",
                     rt_agent_chat.id,
                 )
-            elif needs_storage:
+            elif uses_storage:
                 rt_agent_chat_data.storage_credentials = (
                     session_credential_service.issue_for_realtime_chat(
-                        realtime_agent_chat=rt_agent_chat,
-                        storage_allowed_paths=list(union_allowed_paths),
-                        org_id=ad.org_id,
+                        rt_agent_chat, access=storage_access, org_id=ad.org_id
                     )
                 )
         except StorageCredentialError:

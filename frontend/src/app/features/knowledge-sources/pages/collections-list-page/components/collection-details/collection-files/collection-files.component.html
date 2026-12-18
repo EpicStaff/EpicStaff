@@ -58,7 +58,7 @@
                     <app-list-actions>
                         @if (item.document_id) {
                             <button
-                                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Export]"
+                                *appHasEntityAction="[collection(), ActionCode.Export, ResourceCode.KnowledgeSources]"
                                 type="button"
                                 class="files__close-action"
                                 [attr.aria-label]="'Download ' + item.file_name"
@@ -73,7 +73,7 @@
                         }
                         <button
                             #removeButton
-                            *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
+                            *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                             type="button"
                             class="files__close-action"
                             [attr.aria-label]="'Remove ' + item.file_name"

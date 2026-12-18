@@ -2,9 +2,9 @@
 
 Covers the response the client reads (deleted_ids / deletable_ids /
 not_found_ids / skipped / usage), `?dry_run=` as a query parameter, and the
-permission-aware `in_use_restricted` guard — a Graph embedded as a subgraph
-elsewhere is only deletable if the requester can see the Flow that embeds it.
-The guard applies identically to bulk_delete and single destroy.
+`in_use_restricted` guard on a Graph embedded as a subgraph elsewhere.
+Single destroy runs the same guard, behind a lookup that serves a flow only to a
+caller that may View it.
 
 The id-list rules (empty, over 500, junk items) are pinned by
 tests/serializer_tests/test_bulk_id_list_field.py; duplicates and the recorded
@@ -115,16 +115,20 @@ def test_bulk_delete_subgraph_usage_visible_proceeds(django_user_model, org_a):
 
 
 @pytest.mark.django_db
-def test_bulk_delete_subgraph_usage_hidden_blocked(django_user_model, org_a):
+def test_bulk_delete_without_view_reports_the_flow_as_not_found(django_user_model, org_a):
+    # DELETE on FLOWS, but no READ: every action on a flow needs View on it, so the
+    # caller cannot see the flow it names and it answers like a missing id.
     client = _deleter_without_read(django_user_model, org_a, "deleter@example.com")
     _, child, _ = _child_embedded_in_a_parent(org_a)
 
     resp = client.post("/api/graphs/bulk-delete/", {"ids": [child.id]}, format="json")
 
     assert resp.status_code == 207, resp.data
-    assert resp.data["skipped"] == [{"id": child.id, "reason": "in_use_restricted"}]
+    assert resp.data["not_found_ids"] == [child.id]
+    assert resp.data["skipped"] == []
     assert resp.data["deleted_ids"] == []
     assert Graph.objects.filter(id=child.id).exists()
+    assert resp.data["usage"] == {}
 
 
 @pytest.mark.django_db
@@ -198,9 +202,9 @@ def test_bulk_delete_dry_run_shows_visible_usage(django_user_model, org_a):
 
 
 @pytest.mark.django_db
-def test_bulk_delete_dry_run_still_blocks_hidden_usage(django_user_model, org_a):
-    # dry_run doesn't relax the in_use_restricted guard — it only skips the
-    # actual delete for ids that would otherwise be allowed through.
+def test_bulk_delete_dry_run_without_view_discloses_nothing(django_user_model, org_a):
+    # A preview answers a flow the caller cannot view like a missing id: no usage
+    # entry, so nothing about what embeds it is told.
     client = _deleter_without_read(django_user_model, org_a, "deleter3@example.com")
     _, child, _ = _child_embedded_in_a_parent(org_a)
 
@@ -209,32 +213,26 @@ def test_bulk_delete_dry_run_still_blocks_hidden_usage(django_user_model, org_a)
     )
 
     assert resp.status_code == 200, resp.data
-    assert resp.data["skipped"] == [{"id": child.id, "reason": "in_use_restricted"}]
-    assert resp.data["deleted_ids"] == []
+    assert resp.data["not_found_ids"] == [child.id]
+    assert resp.data["skipped"] == []
     assert resp.data["deletable_ids"] == []
+    assert resp.data["usage"] == {}
     assert Graph.objects.filter(id=child.id).exists()
-    # Blocked ids still get a usage entry, but visibility is binary per org:
-    # a caller without FLOWS:READ learns nothing about what is hiding.
-    usage = resp.data["usage"][str(child.id)]
-    assert usage["blocked"] is True
-    flows_usage = usage["by_resource_type"][0]
-    assert flows_usage["visible_count"] == 0
-    assert flows_usage["visible_sample"] == []
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("by_uuid", [False, True], ids=["by-id", "by-uuid"])
-def test_single_destroy_subgraph_usage_hidden_blocked(django_user_model, org_a, by_uuid):
-    # Same guard on the single-object destroy paths, so the block can't be
-    # bypassed by deleting one-by-one.
+def test_single_delete_without_view_cannot_bypass_the_block(django_user_model, org_a, by_uuid):
+    # The block cannot be bypassed by deleting one by one: a flow is served only to a
+    # caller that may View it, so both single-delete paths answer 404 to this role
+    # before the usage guard is reached.
     client = _deleter_without_read(django_user_model, org_a, "deleter2@example.com")
     _, child, _ = _child_embedded_in_a_parent(org_a)
     url = f"/api/graphs/uuid/{child.uuid}/" if by_uuid else f"/api/graphs/{child.id}/"
 
     resp = client.delete(url)
 
-    assert resp.status_code == 403, resp.data
-    assert resp.data["errors"][0]["code"] == "in_use_restricted"
+    assert resp.status_code == 404, resp.data
     assert Graph.objects.filter(id=child.id).exists()
 
 

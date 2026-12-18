@@ -398,7 +398,10 @@ export class CreateFolderDialogComponent {
 
     private createFolder(path: string): Observable<{ type: 'mkdir'; path: string }> {
         if (!path) return EMPTY;
-        return this.storageApiService.mkdir(path).pipe(map(() => ({ type: 'mkdir' as const, path })));
+        // The folder made: "#N"-suffixed when an item the user can't see holds the name.
+        return this.storageApiService
+            .mkdir(path)
+            .pipe(map((created) => ({ type: 'mkdir' as const, path: created.path })));
     }
 
     private uploadFiles(

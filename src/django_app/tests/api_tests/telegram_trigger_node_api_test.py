@@ -38,7 +38,7 @@ def _trigger(org, path: str) -> WebhookTrigger:
 @pytest.mark.django_db
 class TestTelegramTriggerViewSet:
     def test_create_telegram_trigger_node(
-        self, auth_client, graph, mock_telegram_service
+        self, auth_client, graph, mock_telegram_service, django_capture_on_commit_callbacks
     ):
         secret = secret_service.create(
             text="123456:ABC-DEF", org=graph.org, name="tg-create-key"
@@ -57,13 +57,17 @@ class TestTelegramTriggerViewSet:
             ],
         }
 
-        response = auth_client.post(url, data, format="json")
+        # The bot is registered once the save commits.
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(url, data, format="json")
 
         assert response.status_code == 201
         assert TelegramTriggerNode.objects.count() == 1
         assert TelegramTriggerNode.objects.first().fields.count() == 1
 
-    def test_update_telegram_trigger_node(self, auth_client, graph, mocker):
+    def test_update_telegram_trigger_node(
+        self, auth_client, graph, mocker, django_capture_on_commit_callbacks
+    ):
         # 1. Mock the specific method on the Singleton class
         # This prevents the real network call during .create() and .put()
         mocker.patch.object(
@@ -76,11 +80,12 @@ class TestTelegramTriggerViewSet:
         secret = Secret(org=graph.org, name="telegram-trigger-node-test-key")
         secret_encryption.encrypt(text="12345:fake_key").write_to(secret)
         secret.save()
-        node = TelegramTriggerNode.objects.create(
-            node_name="OldName",
-            telegram_bot_api_key_secret=secret,
-            graph=graph,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            node = TelegramTriggerNode.objects.create(
+                node_name="OldName",
+                telegram_bot_api_key_secret=secret,
+                graph=graph,
+            )
 
         # 3. Update via API — swap to a different secret
         new_secret = secret_service.create(
@@ -100,7 +105,8 @@ class TestTelegramTriggerViewSet:
             ],
         }
 
-        response = auth_client.put(url, data, format="json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.put(url, data, format="json")
 
         # Assertions
         assert response.status_code == 200
@@ -293,7 +299,7 @@ class TestTelegramTriggerServicePublicAddressGuard:
             TelegramTriggerService().register_telegram_trigger(node)
 
     def test_register_telegram_trigger_calls_setwebhook_on_the_servers_address(
-        self, default_org, mocker, redis_client_mock
+        self, default_org, mocker, redis_client_mock, django_capture_on_commit_callbacks
     ):
         """A trigger registers at the server's own public https address."""
         trigger = _trigger(default_org, "tg-public-ok")
@@ -321,14 +327,15 @@ class TestTelegramTriggerServicePublicAddressGuard:
         # signal's own config publish must be stubbed to report delivery.
         mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
 
-        # .objects.create() fires the real post_save registration, which is
-        # the ONE real registration exercised by this test.
-        node = TelegramTriggerNode.objects.create(
-            node_name="PublicNode",
-            graph=Graph.objects.create(name="tg-public-ok-graph", org=default_org),
-            telegram_bot_api_key_secret=secret,
-            webhook_trigger=trigger,
-        )
+        # .objects.create() fires the real post_save registration once it commits,
+        # which is the ONE real registration exercised by this test.
+        with django_capture_on_commit_callbacks(execute=True):
+            node = TelegramTriggerNode.objects.create(
+                node_name="PublicNode",
+                graph=Graph.objects.create(name="tg-public-ok-graph", org=default_org),
+                telegram_bot_api_key_secret=secret,
+                webhook_trigger=trigger,
+            )
 
         mock_call.assert_called_once()
         _, kwargs = mock_call.call_args

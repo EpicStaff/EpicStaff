@@ -54,6 +54,7 @@ import { CustomPortId } from '../../core/models/port.model';
 import { NOTE_COLORS } from '../../core/utils/note-colors.util';
 import { FlowService } from '../../services/flow.service';
 import { FlowDiffStateService } from '../../services/flow-diff-state.service';
+import { FlowFileAccessStore } from '../../services/flow-file-access.store';
 import { FlowReadOnlyService } from '../../services/flow-readonly.service';
 import { FlowSettingsService } from '../../services/flow-settings.service';
 import { WebhookTriggerStatesStorageService } from '../../services/webhook-trigger-states-storage.service';
@@ -96,6 +97,7 @@ export class FlowBaseNodeComponent implements OnInit {
     private readonly flowSettings = inject(FlowSettingsService);
     public readonly isReadOnly = inject(FlowReadOnlyService).isReadOnly;
     private readonly flowDiffState = inject(FlowDiffStateService);
+    private readonly flowFileAccess = inject(FlowFileAccessStore);
     private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly tourActions = inject(CreateFlowTourActions);
 
@@ -425,7 +427,26 @@ export class FlowBaseNodeComponent implements OnInit {
                 tooltip: this.isReadOnly() ? 'No table selected' : 'Select a table in the node panel',
             });
         }
+        if (this.asksForFilesNotInFlow) {
+            badges.push({
+                kind: 'warning',
+                label: 'Files not in flow',
+                tooltip: 'Some files this agent asks for are not in the flow files.',
+            });
+        }
         return badges;
+    }
+
+    /**
+     * The saved agent or task node's surfaces ask for a file the flow gives nothing of, as of the last save (the
+     * summary of the flow). A node not saved yet, or a flow whose summary is not loaded, has none.
+     */
+    private get asksForFilesNotInFlow(): boolean {
+        const backendId = this.node.backendId;
+        if (backendId === null) return false;
+        return this.flowFileAccess
+            .surfaceFileRequests(this.node.type, backendId)
+            .some((request) => request.given_actions.length === 0);
     }
 
     protected onTitleHover(tooltip: MatTooltip, nameElement: HTMLElement): void {

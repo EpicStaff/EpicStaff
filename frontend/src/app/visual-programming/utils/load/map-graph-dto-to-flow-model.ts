@@ -93,7 +93,10 @@ function findNodesWithOutdatedStoredSize(graph: GraphContentDto, nodeByBackendId
     return outdated;
 }
 
-export function mapGraphDtoToFlowModel(graph: GraphContentDto & Pick<GraphDto, 'id'>): FlowModel {
+/** A partial import's content has no Flow files: an imported flow starts with none. */
+export function mapGraphDtoToFlowModel(
+    graph: GraphContentDto & Pick<GraphDto, 'id'> & Partial<Pick<GraphDto, 'storage_file_permissions'>>
+): FlowModel {
     // ── 1. Map each backend node list to UI node models ──────────────────
     const startNodes = (graph.start_node_list ?? []).map((n) => mapStartNodeToModel(n));
     const pythonNodes = (graph.python_node_list ?? []).map((n) => mapPythonNodeToModel(n));
@@ -193,5 +196,9 @@ export function mapGraphDtoToFlowModel(graph: GraphContentDto & Pick<GraphDto, '
         );
     }
 
-    return { nodes: deduplicateNodeNumbers(allNodes, graph.id), connections: allConnections };
+    return {
+        nodes: deduplicateNodeNumbers(allNodes, graph.id),
+        connections: allConnections,
+        storageFilePermissions: graph.storage_file_permissions ?? [],
+    };
 }

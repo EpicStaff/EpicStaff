@@ -22,9 +22,15 @@ from agents.models import (
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from django.utils import timezone
-from tables.models import AgentNode, Graph, GraphStorageFile, StorageFile, TaskNode
+from tables.models import (
+    AgentNode,
+    Graph,
+    StorageFile,
+    TaskNode,
+)
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
+from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.helpers import streamed_body, streamed_chunks
 from tests.error_envelope import details_by_attr, error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -101,24 +107,23 @@ def make_files_reader_client(default_org, django_user_model):
 
 
 @pytest.mark.parametrize(
-    ("other_permissions", "expect_graphs"),
+    ("other_permissions", "shows_the_id"),
     [({ResourceType.FLOWS: Permission.READ}, True), ({}, False)],
     ids=["with-flows-read", "without-flows-read"],
 )
-def test_info_lists_the_flows_using_the_file_only_for_a_caller_who_can_read_flows(
-    auth_client, make_files_reader_client, put, default_org, other_permissions, expect_graphs
+def test_info_names_the_flows_using_the_file_with_the_id_only_of_a_viewable_one(
+    auth_client, make_files_reader_client, put, default_org, other_permissions, shows_the_id
 ):
     put("f.txt", b"hello")
     graph = Graph.objects.create(name="secret-flow", org=default_org)
-    linked = auth_client.post(
-        "/api/storage/add-to-graph/", {"paths": ["f.txt"], "graph_ids": [graph.id]}, format="json"
-    )
-    assert linked.status_code == status.HTTP_201_CREATED
+    _flow_files_row(graph, StorageFile.objects.get(org=default_org, path="f.txt"), Permission.READ)
 
     resp = make_files_reader_client(other_permissions).get("/api/storage/info/", {"path": "f.txt"})
 
     assert resp.status_code == status.HTTP_200_OK
-    assert resp.data["graphs"] == ([{"id": graph.id, "name": "secret-flow"}] if expect_graphs else [])
+    assert resp.data["graphs"] == [
+        {"id": graph.id if shows_the_id else None, "name": "secret-flow"}
+    ]
 
 
 @pytest.mark.parametrize(
@@ -360,10 +365,9 @@ def test_a_missing_source_is_a_400(auth_client, url, body):
         ("get", "/api/storage/list/", {"path": "../../etc/passwd"}),
         ("post", "/api/storage/move/", {"from_path": "../../etc/passwd", "to_path": "docs"}),
         ("post", "/api/storage/move/", {"from_path": "a.txt", "to_path": "../../etc"}),
-        ("delete", "/api/storage/remove-from-graph/", {"paths": ["../../etc/passwd"], "graph_ids": [1]}),
         ("post", "/api/storage/rename/", {"from_path": "a.txt", "to_path": "evil.exe"}),
     ],
-    ids=["list-traversal", "move-from-traversal", "move-to-traversal", "unlink-traversal", "rename-to-executable"],
+    ids=["list-traversal", "move-from-traversal", "move-to-traversal", "rename-to-executable"],
 )
 def test_a_path_escaping_the_org_folder_or_naming_an_executable_is_a_400(
     auth_client, put, store, default_org, method, url, body
@@ -539,48 +543,49 @@ def test_mkdir_on_an_existing_path_is_409(auth_client, store, default_org):
     assert details_by_attr(resp.json()) == {None: ["Path already exists: taken"]}
 
 
-def test_graph_links_are_added_listed_and_removed(auth_client, put, default_org):
-    graph = Graph.objects.create(name="test-graph", org=default_org)
-    put("docs/a.txt")
-
-    added = auth_client.post("/api/storage/add-to-graph/", {"paths": ["docs"], "graph_ids": [graph.id]}, format="json")
-    listed = auth_client.get("/api/storage/graph-files/", {"graph_id": graph.id})
-    removed = auth_client.delete(
-        "/api/storage/remove-from-graph/", {"paths": ["docs/"], "graph_ids": [graph.id]}, format="json"
-    )
-
-    assert added.status_code == status.HTTP_201_CREATED
-    # A folder is linked by its folder path, with the trailing slash.
-    assert listed.status_code == status.HTTP_200_OK
-    assert [item["path"] for item in listed.data] == ["docs/"]
-    assert removed.status_code == status.HTTP_204_NO_CONTENT
-    assert not GraphStorageFile.objects.filter(graph=graph).exists()
-
-
-@pytest.mark.parametrize(
-    ("other_permissions", "existing_status", "missing_status"),
-    [
-        ({ResourceType.FLOWS: Permission.READ}, status.HTTP_200_OK, status.HTTP_404_NOT_FOUND),
-        # The same answer for both ids, so the caller cannot tell which graphs exist.
-        ({}, status.HTTP_403_FORBIDDEN, status.HTTP_403_FORBIDDEN),
-    ],
-    ids=["with-flows-read", "without-flows-read"],
-)
-def test_graph_files_needs_flows_read_before_revealing_whether_the_graph_exists(
-    auth_client, make_files_reader_client, put, default_org, other_permissions, existing_status, missing_status
-):
-    graph = Graph.objects.create(name="secret-flow", org=default_org)
+def test_files_page_usage_lists_flows_through_flow_files_and_surfaces(auth_client, put, default_org):
     put("f.txt")
-    linked = auth_client.post("/api/storage/add-to-graph/", {"paths": ["f.txt"], "graph_ids": [graph.id]}, format="json")
-    assert linked.status_code == status.HTTP_201_CREATED
-    client = make_files_reader_client(other_permissions)
+    storage_file = StorageFile.objects.get(org=default_org, path="f.txt")
+    through_flow_files = Graph.objects.create(name="through-flow-files", org=default_org)
+    _flow_files_row(through_flow_files, storage_file, Permission.READ)
+    through_a_surface = Graph.objects.create(name="through-a-surface", org=default_org)
+    task_node = TaskNode.objects.create(graph=through_a_surface, node_name="task")
+    InlineSurfaceStorageItem.objects.create(
+        inline_surface=InlineSurface.objects.create(task_node=task_node), storage_file=storage_file
+    )
+    through_a_shared_surface = Graph.objects.create(name="through-a-shared-surface", org=default_org)
+    shared = Surface.objects.create(org=default_org, name="Shared files")
+    SurfaceStorageItem.objects.create(surface=shared, storage_file=storage_file, can_view="allow")
+    AgentNode.objects.create(graph=through_a_shared_surface, node_name="agent").surface_list.set([shared])
+    # Only live surfaces count: a binned surface is not a use.
+    binned_surface_flow = Graph.objects.create(name="binned-surface", org=default_org)
+    binned_surface = Surface.objects.create(org=default_org, name="Binned files")
+    SurfaceStorageItem.objects.create(surface=binned_surface, storage_file=storage_file, can_view="allow")
+    AgentNode.objects.create(graph=binned_surface_flow, node_name="agent").surface_list.set([binned_surface])
+    Surface.objects.filter(pk=binned_surface.pk).update(active=False, soft_deleted_at=timezone.now())
 
-    existing = client.get("/api/storage/graph-files/", {"graph_id": graph.id})
-    missing = client.get("/api/storage/graph-files/", {"graph_id": graph.id + 1000})
+    resp = auth_client.get("/api/storage/info/", {"path": "f.txt"})
 
-    assert (existing.status_code, missing.status_code) == (existing_status, missing_status)
-    if existing_status == status.HTTP_200_OK:
-        assert [item["path"] for item in existing.data] == ["f.txt"]
+    assert resp.status_code == status.HTTP_200_OK
+    assert sorted(resp.data["graphs"], key=lambda graph: graph["name"]) == [
+        {"id": through_a_shared_surface.id, "name": "through-a-shared-surface"},
+        {"id": through_a_surface.id, "name": "through-a-surface"},
+        {"id": through_flow_files.id, "name": "through-flow-files"},
+    ]
+
+
+def test_removed_endpoints_are_404(auth_client, put, default_org):
+    put("f.txt")
+    graph = Graph.objects.create(name="flow", org=default_org)
+    body = {"paths": ["f.txt"], "graph_ids": [graph.id]}
+
+    answers = [
+        auth_client.post("/api/storage/add-to-graph/", body, format="json").status_code,
+        auth_client.delete("/api/storage/remove-from-graph/", body, format="json").status_code,
+        auth_client.get("/api/storage/graph-files/", {"graph_id": graph.id}).status_code,
+    ]
+
+    assert answers == [status.HTTP_404_NOT_FOUND] * 3
 
 
 class TestTree:
@@ -672,7 +677,7 @@ class TestUsage:
 
     @staticmethod
     def _link_graph(graph, storage_file):
-        GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
+        _flow_files_row(graph, storage_file, Permission.READ)
 
     def _usage(self, client, *paths):
         resp = client.post(self.URL, {"paths": list(paths)}, format="json")
@@ -773,7 +778,7 @@ class TestUsage:
         [({ResourceType.FLOWS: Permission.READ}, True), ({}, False)],
         ids=["with-flows-read", "without-flows-read"],
     )
-    def test_flow_names_need_flows_read_but_used_does_not(
+    def test_flow_ids_need_flows_read_but_names_and_used_do_not(
         self, make_files_reader_client, put, default_org, other_permissions, visible
     ):
         put("f.txt")
@@ -784,7 +789,8 @@ class TestUsage:
 
         assert data["flows"] == {
             "used": True,
-            "items": [{"id": graph.id, "name": "secret-flow"}] if visible else [],
+            # A flow is always named; its id only to a caller who can view it.
+            "items": [{"id": graph.id if visible else None, "name": "secret-flow"}],
         }
 
     @pytest.mark.parametrize(
@@ -832,7 +838,7 @@ class TestUsage:
         [({ResourceType.AGENTS: Permission.READ}, True), ({}, False)],
         ids=["with-agents-read", "without-agents-read"],
     )
-    def test_agent_names_need_agents_read_but_used_does_not(
+    def test_agent_ids_need_agents_read_but_names_and_used_do_not(
         self, make_files_reader_client, put, default_org, agent_nodes, node_kind, other_permissions, visible
     ):
         put("f.txt")
@@ -851,7 +857,7 @@ class TestUsage:
 
         assert data["agents"] == {
             "used": True,
-            "items": [{"id": agent.id, "name": agent.name}] if visible else [],
+            "items": [{"id": agent.id if visible else None, "name": agent.name}],
         }
         assert data["surfaces"] == self.NOTHING
 
@@ -902,7 +908,7 @@ class TestUsage:
 
         assert data["flows"] == {
             "used": True,
-            "items": [{"id": graph.id, "name": "inline-flow"}] if visible else [],
+            "items": [{"id": graph.id if visible else None, "name": "inline-flow"}],
         }
         assert data["agents"] == self.NOTHING
 

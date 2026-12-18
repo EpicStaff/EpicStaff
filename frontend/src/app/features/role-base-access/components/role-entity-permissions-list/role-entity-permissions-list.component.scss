@@ -1,0 +1,25 @@
+@use '../role-items';
+
+// No side padding: the rows line up with the columns of the table above.
+:host {
+    display: flex;
+    flex-direction: column;
+}
+
+.group {
+    display: flex;
+    flex-direction: column;
+}
+
+.group-label {
+    margin: 0;
+    padding: 8px 16px 4px;
+    font-size: var(--text-body-small-large-size);
+    font-weight: var(--text-body-small-large-weight);
+    line-height: var(--text-body-small-large-line-height);
+    color: var(--color-ks-transparent-text-80);
+}
+
+.page-sentinel {
+    height: 1px;
+}

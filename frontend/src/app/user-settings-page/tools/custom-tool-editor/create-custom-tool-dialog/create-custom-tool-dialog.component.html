@@ -59,9 +59,8 @@
                         size="1.1rem"
                     ></app-svg-icon>
                 </button>
-                @if (!isBuiltIn()) {
+                @if (!isBuiltIn() && canSaveTool()) {
                     <button
-                        *appHasPermission="[ResourceCode.Tools, isEditMode() ? ActionCode.Update : ActionCode.Create]"
                         class="header-icon-btn header-icon-btn--confirm"
                         data-test="custom-tool-dialog-save-button"
                         type="button"
@@ -93,6 +92,10 @@
                 class="form-pane"
                 aria-label="Tool details"
             >
+                @if (lockedReason(); as reason) {
+                    <app-hint-message>{{ reason }}</app-hint-message>
+                }
+
                 <div class="form-section">
                     @if (isBuiltIn()) {
                         <div class="readonly-field">
@@ -108,6 +111,7 @@
                                 label="Name"
                                 [required]="true"
                                 tooltipText="A unique, descriptive name for your custom tool."
+                                [readonly]="areModelFacingFieldsReadOnly()"
                                 formControlName="name"
                                 placeholder="Enter tool name..."
                             ></app-custom-input>
@@ -148,6 +152,7 @@
                             formControlName="description"
                             placeholder="Enter tool description..."
                             [rows]="3"
+                            [readonly]="areModelFacingFieldsReadOnly()"
                             [invalid]="form.controls.description.touched && form.controls.description.invalid"
                         ></app-textarea>
                     }
@@ -160,7 +165,7 @@
                     <div class="form-section">
                         <app-node-secrets-field
                             [value]="selectedSecretIds()"
-                            [readonly]="!canEditSecrets()"
+                            [readonly]="!canSaveTool()"
                             [names]="secretNames()"
                             [tooltipText]="secretsTooltip()"
                             (valueChange)="onSecretsChange($event)"
@@ -183,7 +188,7 @@
                         [showSearch]="true"
                         searchPlaceholder="Search by virtual environment name..."
                         [loading]="loadingVenvs()"
-                        [readonly]="isCodeReadOnly()"
+                        [readonly]="isCodeAndVenvReadOnly()"
                         (opened)="onVenvDropdownOpened()"
                         (changed)="onVenvChanged($event)"
                     />
@@ -251,7 +256,7 @@
                                     [pythonCode]="form.controls.pythonCode.value"
                                     [showHeader]="false"
                                     [secretNames]="secretNames()"
-                                    [readOnly]="isCodeReadOnly()"
+                                    [readOnly]="isCodeAndVenvReadOnly()"
                                     (pythonCodeChange)="onPythonCodeChange($event)"
                                     (errorChange)="onPythonErrorChange($event)"
                                 ></app-code-editor>
@@ -289,7 +294,6 @@
                     @if (isSecretCodeLocked()) {
                         <app-hint-message>{{ secretCodeLockedMessage }}</app-hint-message>
                     }
-
                     <div class="storage-mode-switch">
                         <span>Enable Storage</span>
                         <app-help-tooltip
@@ -305,7 +309,7 @@
                     @if (parametersTableMode()) {
                         <app-parameters-table-view
                             [variables]="tableVariables()"
-                            [readOnly]="isCodeReadOnly()"
+                            [readOnly]="areVariablesReadOnly()"
                             [initialDrillStack]="tableDrillStack()"
                             (variablesChange)="onVariablesChange($event)"
                             (drillStackChange)="onDrillStackChange($event)"
@@ -483,7 +487,7 @@
                                 [pythonCode]="form.controls.pythonCode.value"
                                 [showHeader]="false"
                                 [secretNames]="secretNames()"
-                                [readOnly]="isCodeReadOnly()"
+                                [readOnly]="isCodeAndVenvReadOnly()"
                                 (pythonCodeChange)="onPythonCodeChange($event)"
                                 (errorChange)="onPythonErrorChange($event)"
                             ></app-code-editor>

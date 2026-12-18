@@ -1,4 +1,4 @@
-import { computed, Injectable, Signal, signal } from '@angular/core';
+import { computed, inject, Injectable, Injector, Signal, signal } from '@angular/core';
 import { IPoint } from '@foblex/2d';
 import { NodeType } from '@shared/models';
 import { Subject } from 'rxjs';
@@ -14,6 +14,7 @@ import {
 import { ConnectionModel } from '../core/models/connection.model';
 import { ConditionGroup, DecisionTableNode } from '../core/models/decision-table.model';
 import { FlowModel } from '../core/models/flow.model';
+import { FlowFilePermission } from '../core/models/flow-files.model';
 import {
     ClassificationDecisionTableNodeModel,
     DecisionTableNodeModel,
@@ -23,6 +24,7 @@ import {
 import { CustomPortId, ViewPort } from '../core/models/port.model';
 import { PythonNode } from '../core/models/python-node.model';
 import { GetWebhookTriggerNodeRequest } from '../core/models/webhook-trigger';
+import { UndoRedoService } from './undo-redo.service';
 
 export interface FlattenedPort {
     nodeId: string;
@@ -36,7 +38,10 @@ export class FlowService {
     private flowSignal = signal<FlowModel>({
         nodes: [],
         connections: [],
+        storageFilePermissions: [],
     });
+    /** Resolves UndoRedoService on use: it injects this service, so it can't be injected here. */
+    private readonly injector = inject(Injector);
 
     private _lastIssuedNumber = 0;
     /** The loaded graph's `node_number_seq`: numbers up to it were issued by the backend, maybe to deleted nodes. */
@@ -63,6 +68,8 @@ export class FlowService {
 
     public readonly nodes = computed(() => this.flowSignal().nodes);
     public readonly connections = computed(() => this.flowSignal().connections);
+    /** The flow's Flow files as the editor holds them (unsaved edits included). */
+    public readonly storageFilePermissions = computed(() => this.flowSignal().storageFilePermissions);
 
     public readonly noteNodes = computed(() => this.nodes().filter((node) => node.type === NodeType.NOTE));
 
@@ -124,6 +131,12 @@ export class FlowService {
     public setFlow(flow: FlowModel) {
         this.flowSignal.set(flow);
         this._lastIssuedNumber = 0;
+    }
+
+    /** Replaces the flow's Flow files, as one edit that undo takes back. */
+    public setStorageFilePermissions(rows: FlowFilePermission[]): void {
+        this.injector.get(UndoRedoService).stateChanged();
+        this.flowSignal.update((flow) => ({ ...flow, storageFilePermissions: rows }));
     }
 
     /**

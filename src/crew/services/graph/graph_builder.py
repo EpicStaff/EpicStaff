@@ -39,7 +39,7 @@ from src.shared.models import (
     SessionData,
     SubGraphData,
 )
-from src.shared.models.storage_scope import FILE_NODE_STORAGE_GRANT, StorageCredentials
+from src.shared.models.storage_scope import StorageCredentials
 
 
 class SessionGraphBuilder:
@@ -105,7 +105,6 @@ class SessionGraphBuilder:
     def add_decision_table_node(
         self,
         decision_table_node_data: DecisionTableNodeData,
-        storage_credentials: StorageCredentials | None = None,
         org_id: int | None = None,
     ) -> str:
         """
@@ -122,7 +121,6 @@ class SessionGraphBuilder:
             graph_builder=subgraph_builder,
             stop_event=self.stop_event,
             run_code_execution_service=self.python_code_executor_service,
-            storage_credentials=storage_credentials,
             redis_service=self.redis_service,
             org_id=org_id,
         )
@@ -139,9 +137,7 @@ class SessionGraphBuilder:
     def add_classification_decision_table_node(
         self,
         node_data: ClassificationDecisionTableNodeData,
-        storage_credentials: StorageCredentials | None = None,
-        storage_credentials_by_grant: dict[str, StorageCredentials] | None = None,
-        graph_id: int | None = None,
+        storage_credentials_by_access_key: dict[str, StorageCredentials] | None = None,
         org_id: int | None = None,
     ) -> str:
         subgraph_builder = StateGraph(State)
@@ -152,9 +148,7 @@ class SessionGraphBuilder:
             stop_event=self.stop_event,
             secrets_cryptographer=self.secrets_cryptographer,
             redis_service=self.redis_service,
-            storage_credentials=storage_credentials,
-            storage_credentials_by_grant=storage_credentials_by_grant or {},
-            graph_id=graph_id,
+            storage_credentials_by_access_key=storage_credentials_by_access_key or {},
             org_id=org_id,
             token_budget=self.token_budget,
         )
@@ -181,15 +175,14 @@ class SessionGraphBuilder:
         stop_event,
         org_id: int,
         audit_retention_days: int,
-        storage_credentials: StorageCredentials | None = None,
-        storage_credentials_by_grant: dict[str, StorageCredentials] | None = None,
+        storage_credentials_by_access_key: dict[str, StorageCredentials] | None = None,
     ) -> str:
         """
         Adds a subgraph node to the graph builder.
 
         Args:
-            storage_credentials: Temporary storage credentials forwarded into the
-                subgraph so nodes nested inside it can reach storage.
+            storage_credentials_by_access_key: The session's temporary storage accounts,
+                forwarded into the subgraph so nodes nested inside it run with theirs.
         """
         builder = SubGraphNode(
             session_id=self.session_id,
@@ -198,8 +191,7 @@ class SessionGraphBuilder:
             graph_builder=StateGraph(State),
             session_graph_builder=self,
             stop_event=stop_event,
-            storage_credentials=storage_credentials,
-            storage_credentials_by_grant=storage_credentials_by_grant or {},
+            storage_credentials_by_access_key=storage_credentials_by_access_key or {},
             org_id=org_id,
             audit_retention_days=audit_retention_days,
         )
@@ -259,7 +251,9 @@ class SessionGraphBuilder:
                 task_node_data=task_node_data,
                 agent_task_service=self.agent_task_service,
                 remembered_outputs_store=self.remembered_outputs_store,
-                storage_credentials=storage_credentials_for(session_data, None),
+                storage_credentials=storage_credentials_for(
+                    session_data, task_node_data.storage_access_key
+                ),
             )
             self.add_node(task_node)
 
@@ -282,7 +276,9 @@ class SessionGraphBuilder:
                 stop_event=self.stop_event,
                 agent_node_data=agent_node_data,
                 agent_task_service=self.agent_task_service,
-                storage_credentials=storage_credentials_for(session_data, None),
+                storage_credentials=storage_credentials_for(
+                    session_data, agent_node_data.storage_access_key
+                ),
             )
             self.add_node(agent_node)
 
@@ -296,7 +292,7 @@ class SessionGraphBuilder:
                 output_variable_path=python_node_data.output_variable_path,
                 stop_event=self.stop_event,
                 storage_credentials=storage_credentials_for(
-                    session_data, python_node_data.python_code.storage_grant
+                    session_data, python_node_data.python_code.storage_access_key
                 ),
             )
             self.add_node(python_node)
@@ -339,7 +335,9 @@ class SessionGraphBuilder:
                 storage_allowed_paths=file_extractor_node_data.storage_allowed_paths,
                 storage_org_prefix=file_extractor_node_data.storage_org_prefix,
                 org_id=file_extractor_node_data.org_id,
-                storage_credentials=storage_credentials_for(session_data, FILE_NODE_STORAGE_GRANT),
+                storage_credentials=storage_credentials_for(
+                    session_data, file_extractor_node_data.storage_access_key
+                ),
             )
             self.add_node(file_extractor_node)
 
@@ -367,7 +365,9 @@ class SessionGraphBuilder:
                 storage_allowed_paths=audio_transcription_node_data.storage_allowed_paths,
                 storage_org_prefix=audio_transcription_node_data.storage_org_prefix,
                 org_id=audio_transcription_node_data.org_id,
-                storage_credentials=storage_credentials_for(session_data, FILE_NODE_STORAGE_GRANT),
+                storage_credentials=storage_credentials_for(
+                    session_data, audio_transcription_node_data.storage_access_key
+                ),
             )
             self.add_node(audio_transcription_node)
 
@@ -377,15 +377,12 @@ class SessionGraphBuilder:
         for decision_table_node_data in schema.decision_table_node_list:
             self.add_decision_table_node(
                 decision_table_node_data=decision_table_node_data,
-                storage_credentials=session_data.storage_credentials,
                 org_id=session_data.org_id,
             )
         for ct_node_data in schema.classification_decision_table_node_list:
             self.add_classification_decision_table_node(
                 node_data=ct_node_data,
-                storage_credentials=session_data.storage_credentials,
-                storage_credentials_by_grant=session_data.storage_credentials_by_grant,
-                graph_id=schema.graph_id,
+                storage_credentials_by_access_key=session_data.storage_credentials_by_access_key,
                 org_id=session_data.org_id,
             )
 
@@ -394,8 +391,7 @@ class SessionGraphBuilder:
                 subgraph_node_data=subgraph_node_data,
                 unique_subgraph_list=session_data.unique_subgraph_list,
                 stop_event=self.stop_event,
-                storage_credentials=session_data.storage_credentials,
-                storage_credentials_by_grant=session_data.storage_credentials_by_grant,
+                storage_credentials_by_access_key=session_data.storage_credentials_by_access_key,
                 org_id=session_data.org_id,
                 audit_retention_days=session_data.audit_retention_days,
             )
@@ -409,7 +405,7 @@ class SessionGraphBuilder:
                     python_code_executor_service=self.python_code_executor_service,
                     python_code_data=webhook_trigger_node_data.python_code,
                     storage_credentials=storage_credentials_for(
-                        session_data, webhook_trigger_node_data.python_code.storage_grant
+                        session_data, webhook_trigger_node_data.python_code.storage_access_key
                     ),
                 )
             )

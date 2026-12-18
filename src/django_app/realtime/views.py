@@ -5,11 +5,14 @@ import uuid
 
 from agents.models import AgentDefinition
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Exists, OuterRef
 from django.http import Http404
-from django_filters.rest_framework import DjangoFilterBackend
+from django_filters.rest_framework import DjangoFilterBackend, FilterSet
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from rbac.access.action_map import DEFAULT_ACTION_MAP
+from rbac.access.action_map import CONTENT_FOLLOWS_ROOT_ACTION_MAP, DEFAULT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import (
     DenyPluginCredential,
     HasOrgPermission,
@@ -19,6 +22,10 @@ from rbac.access.org_context import OrgContextService
 from rbac.authorship import authorship_prefetches
 from rbac.models import ApiKey
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import (
+    EntityPermissionQuerysetMixin,
+    _OptionalOwnerEntityPermissionMixin,
+)
 from rbac.scoping.fields import resolve_active_org_id
 from rbac.scoping.mixins import OrgScopedChildViewSetMixin, OrgScopedViewSetMixin
 from rest_framework import generics, mixins, status, viewsets
@@ -31,6 +38,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ReadOnlyModelViewSet
 from src.shared.realtime_voices import load_realtime_voices
 from storage_credentials.services.session_credential_service import session_credential_service
+from tables.filters import _item_id_filter
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
 from tables.services.secrets import secret_resolver
 from tables.views.mixins import BulkDeleteActionMixin
@@ -94,36 +102,74 @@ realtime_service = RealtimeService()
 
 
 class RealtimeSessionItemViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
-    # Realtime session items hold conversation payloads (incl. base64 audio).
+    """Realtime session items: conversation payloads, base64 audio included.
+
+    An item follows the agent of its conversation, as the conversation does
+    (`RealtimeAgentChatViewSet`): it is served only when the chat with its connection
+    key belongs to an agent the caller may View; an item of a hidden agent, or of no
+    chat, is not found.
+    """
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.VOICE
     queryset = RealtimeSessionItem.objects.prefetch_related(*authorship_prefetches(last_edit=False))
     serializer_class = RealtimeSessionItemSerializer
 
+    def get_queryset(self):
+        viewable_agents = EntityPermissionResolver.for_request(self.request).accessible(
+            kind_for("agent")
+        )
+        chat_of_a_viewable_agent = RealtimeAgentChat.objects.filter(
+            connection_key=OuterRef("connection_key"),
+            rt_agent_definition__agent_definition__in=viewable_agents.values("pk"),
+        )
+        return super().get_queryset().filter(Exists(chat_of_a_viewable_agent))
 
-class RealtimeAgentDefinitionViewSet(OrgScopedChildViewSetMixin, viewsets.ModelViewSet):
+
+class RealtimeAgentDefinitionViewSet(
+    EntityPermissionQuerysetMixin, OrgScopedChildViewSetMixin, viewsets.ModelViewSet
+):
+    """The realtime part of an agent follows the agent: reading needs View, any write Edit."""
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.AGENTS
+    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
+    entity_permission_kind = "agent"
+    entity_permission_root_path = "agent_definition"
     org_filter_path = "agent_definition__org_id"
     queryset = RealtimeAgentDefinition.objects.all()
     serializer_class = RealtimeAgentDefinitionSerializer
 
 
-class RealtimeAgentChatViewSet(OrgScopedChildViewSetMixin, ReadOnlyModelViewSet):
+class _RealtimeAgentChatFilter(FilterSet):
+    rt_agent_definition = _item_id_filter("rt_agent_definition_id")
+
+
+class RealtimeAgentChatViewSet(
+    EntityPermissionQuerysetMixin, OrgScopedChildViewSetMixin, ReadOnlyModelViewSet
+):
     """
     ViewSet for reading and deleting RealtimeAgentChat instances.
 
     Scoped through the chat's realtime agent definition to its agent
     definition's org. Chats whose rt_agent_definition is NULL (orphaned) are
     not visible — acceptable for chat history.
+
+    A chat follows its agent: reading it needs View on the agent, deleting it Edit, and
+    a chat of an agent the caller cannot view is not found.
     """
 
     rbac_resource_type = ResourceType.VOICE
+    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
+    entity_permission_kind = "agent"
+    entity_permission_root_path = "rt_agent_definition__agent_definition"
     org_filter_path = "rt_agent_definition__agent_definition__org_id"
     queryset = RealtimeAgentChat.objects.all()
     serializer_class = RealtimeAgentChatSerializer
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["rt_agent_definition"]
+    filterset_class = _RealtimeAgentChatFilter
     permission_classes = [IsAuthenticated, HasOrgPermission]
 
     def destroy(self, request, *args, **kwargs):
@@ -244,24 +290,44 @@ class GeminiRealtimeConfigViewSet(
     serializer_class = GeminiRealtimeConfigSerializer
 
 
-class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, viewsets.ModelViewSet):
+class _RealtimeChannelFilter(FilterSet):
+    realtime_agent_definition = _item_id_filter("realtime_agent_definition_id")
+
+    class Meta:
+        model = RealtimeChannel
+        fields = ["realtime_agent_definition", "channel_type", "is_enabled", "token"]
+
+
+class RealtimeChannelViewSet(
+    _OptionalOwnerEntityPermissionMixin,
+    OrgScopedViewSetMixin,
+    RecycleBinActionsMixin,
+    viewsets.ModelViewSet,
+):
+    """Voice channels of the active organization.
+
+    A channel that answers as an agent (`realtime_agent_definition`) follows that agent
+    (`_OptionalOwnerEntityPermissionMixin`): reading it needs View on the agent, any write
+    and a restore from the bin Edit, and a channel of an agent the caller cannot view is
+    not found. Pointing a channel at an agent, or at another one, needs Edit on it, and
+    the field answers an agent the caller cannot view like a missing one. A channel that
+    answers as no agent is decided by the resource-type check alone.
+    """
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
 
     rbac_resource_type = ResourceType.VOICE
     rbac_action_map = {**DEFAULT_ACTION_MAP, **RECYCLE_BIN_ACTION_MAP}
     recycle_bin_resource_key = REALTIME_CHANNEL_BIN
+    owner_kind = "agent"
+    owner_path = "realtime_agent_definition__agent_definition"
 
     queryset = RealtimeChannel.objects.select_related("twilio").prefetch_related(
         *authorship_prefetches()
     )
     serializer_class = RealtimeChannelSerializer
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = [
-        "realtime_agent_definition",
-        "channel_type",
-        "is_enabled",
-        "token",
-    ]
+    filterset_class = _RealtimeChannelFilter
 
     @extend_schema(**REALTIME_CHANNEL_LOOKUP_BY_TOKEN_GET)
     @action(
@@ -374,7 +440,16 @@ class TwilioChannelViewSet(
         return Response({"results": numbers})
 
 
+class _ConversationRecordingFilter(FilterSet):
+    rt_agent_chat = _item_id_filter("rt_agent_chat_id")
+
+    class Meta:
+        model = ConversationRecording
+        fields = ["rt_agent_chat", "recording_type"]
+
+
 class ConversationRecordingViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedChildViewSetMixin,
     mixins.CreateModelMixin,
     mixins.ListModelMixin,
@@ -395,14 +470,22 @@ class ConversationRecordingViewSet(
     `connection_key`, so the SYSTEM key itself is the authorization check — same
     trust model as `RealtimeAgentChatViewSet.end`. The serializer resolves the
     chat and checks the file.
+
+    For every other action a recording follows the agent of its chat: reading it needs
+    View on the agent, deleting it Edit, and a recording of an agent the caller cannot
+    view is not found.
     """
 
     queryset = ConversationRecording.objects.all()
     serializer_class = ConversationRecordingSerializer
     parser_classes = [MultiPartParser, FormParser]
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["rt_agent_chat", "recording_type"]
+    filterset_class = _ConversationRecordingFilter
     rbac_resource_type = ResourceType.VOICE
+    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
+    entity_permission_kind = "agent"
+    entity_permission_root_path = "rt_agent_chat__rt_agent_definition__agent_definition"
     org_filter_path = "rt_agent_chat__rt_agent_definition__agent_definition__org_id"
 
     permission_classes = [IsAuthenticated, HasOrgPermission]
@@ -484,20 +567,15 @@ class InitRealtimeAPIView(APIView):
             # AGENTS.READ normally — same as a JWT session.
             agent_definition = AgentDefinition.objects.filter(pk=agent_definition_id).first()
             if agent_definition is None:
-                raise ValidationError(
-                    {
-                        "agent_definition_id": f'Invalid pk "{agent_definition_id}" - object does not exist.'
-                    }
-                )
+                raise self._no_such_agent_definition(agent_definition_id)
             org_id = agent_definition.org_id
             # Twilio's MediaStream bridge has no end-user session (see comment
             # above) — created_by/user_id stays None for these sessions.
             user_id = None
         else:
-            # Org isolation: starting a realtime session is a read/use of an
-            # agent, so require AGENTS.READ and reject an agent_definition_id
-            # outside the active org (rejected like a missing id — existence
-            # never leaks).
+            # Starting a realtime session reads the agent, so it needs View on that
+            # agent. An agent outside the active org, or one the caller cannot view,
+            # is rejected like a missing id: existence never leaks.
             org_id = self._org_context.resolve(
                 request=request, view_kwargs=getattr(self, "kwargs", {})
             )
@@ -507,17 +585,17 @@ class InitRealtimeAPIView(APIView):
                 resource_type=ResourceType.AGENTS,
                 action=Permission.READ,
             )
+            EntityPermissionResolver.for_user(request.user, org_id).assert_can(
+                kind_for("agent"),
+                [agent_definition_id],
+                Permission.READ,
+                not_found=self._no_such_agent_definition(agent_definition_id),
+            )
             # Browser /chats flow: a real authenticated user (JWT session or
             # USER-type ApiKey) is making this request — attribute the
             # resulting RealtimeSessionItem rows to them via created_by.
             user_id = request.user.id if getattr(request.user, "is_authenticated", False) else None
 
-        if not AgentDefinition.objects.filter(pk=agent_definition_id, org_id=org_id).exists():
-            raise ValidationError(
-                {
-                    "agent_definition_id": f'Invalid pk "{agent_definition_id}" - object does not exist.'
-                }
-            )
         assert_run_admitted(RunSubject(RunKind.REALTIME, agent_definition_id, org_id))
 
         try:
@@ -546,6 +624,12 @@ class InitRealtimeAPIView(APIView):
                 code="realtime_agent_not_configured",
             ) from error
         return Response(data={"connection_key": connection_key}, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _no_such_agent_definition(agent_definition_id: int) -> ValidationError:
+        return ValidationError(
+            {"agent_definition_id": f'Invalid pk "{agent_definition_id}" - object does not exist.'}
+        )
 
 
 class TwilioConfigureWebhookView(generics.GenericAPIView):

@@ -46,6 +46,7 @@ import {
 } from '@foblex/flow';
 import { AppSvgIconComponent, AuthorshipDetailsSource } from '@shared/components';
 import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
+import { SecretsStorageService } from '@shared/services';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { fromEvent, Subject } from 'rxjs';
 
@@ -59,7 +60,6 @@ import { FlowActionPanelComponent } from '../components/flow-action-panel/flow-a
 import { FlowBaseNodeComponent } from '../components/flow-base-node/flow-base-node.component';
 import { FlowNodeVariablesOverlayComponent } from '../components/flow-base-node/flow-node-variables-overlay.component';
 import { FlowExportImportButtonComponent } from '../components/flow-export-import-button/flow-export-import-button.component';
-import { FlowFilesButtonComponent } from '../components/flow-files-button/flow-files-button.component';
 import { FlowGraphContextMenuComponent } from '../components/flow-graph-context-menu/flow-graph-context-menu.component';
 import { FlowSettingsPanelComponent } from '../components/flow-settings-panel/flow-settings-panel.component';
 import { FlowShortcutsButtonComponent } from '../components/flow-shortcuts-button/flow-shortcuts-button.component';
@@ -69,13 +69,11 @@ import { NodesSearchComponent } from '../components/nodes-search/nodes-search.co
 import { NoteEditDialogComponent, NoteEditDialogData } from '../components/note-edit-dialog/note-edit-dialog.component';
 import { NoteRegionHighlightComponent } from '../components/note-region-highlight/note-region-highlight.component';
 import { UnusedNodesBarComponent } from '../components/unused-nodes-bar/unused-nodes-bar.component';
-import { FLOW_ACTION_PERMISSIONS } from '../core/constants/flow-action-permissions';
 import { HideOverflowingChildrenDirective } from '../core/directives/hide-overflowing-children.directive';
 import { MouseTrackerDirective } from '../core/directives/mouse-tracker.directive';
 import { WaypointTooltipDirective } from '../core/directives/waypoint-tooltip.directive';
 import { PANEL_COMPONENT_MAP } from '../core/enums/node-panel.map';
 import { computeRowSnapY } from '../core/helpers/cdt-row-snap.util';
-import { codeSecretIds } from '../core/helpers/code-secret-ids.util';
 import { buildInsertionConnections, findConnectionUnderNode } from '../core/helpers/drop-on-connection.util';
 import { getMinimapClassForNode } from '../core/helpers/get-minimap-class.util';
 import { defineSourceTargetPair, isConnectionValid } from '../core/helpers/helpers';
@@ -91,6 +89,10 @@ import {
     snapPointToGrid,
 } from '../core/helpers/node-placement.utils';
 import { normalizeTableNodeSize } from '../core/helpers/node-size.util';
+import {
+    FILE_PICKS_NOT_PASTED_MESSAGE,
+    INLINE_SURFACE_FILES_NOT_PASTED_MESSAGE,
+} from '../core/helpers/node-storage-access.util';
 import { subgraphFlowOptions, subgraphNodeRequest } from '../core/helpers/subgraph-flows.util';
 import { findUnusedNodeIds } from '../core/helpers/unused-nodes.util';
 import { CanvasPan, EDITOR_ACTIONS } from '../core/keymap/editor-actions';
@@ -106,9 +108,12 @@ import { OrthogonalPathBuilder } from '../core/routing/orthogonal.path-builder';
 import { ClipboardData, ClipboardService, PasteResult } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
 import { FlowDiffStateService } from '../services/flow-diff-state.service';
+import { FlowFileAccessStore } from '../services/flow-file-access.store';
+import { FlowFilesDialogService } from '../services/flow-files-dialog.service';
 import {
-    FILE_NODES_NEED_FILES_READ_MESSAGE,
     FlowReadOnlyService,
+    HIDDEN_REFERENCES_MESSAGE,
+    nodesLeftMessage,
     TRIGGER_NODES_NEED_USE_MESSAGE,
 } from '../services/flow-readonly.service';
 import { FlowSettingsService } from '../services/flow-settings.service';
@@ -116,11 +121,13 @@ import { KeyValueEntryDraftsService } from '../services/key-value-entry-drafts.s
 import { KeymapService } from '../services/keymap.service';
 import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { NodeCreationDefaults, NodeFactoryService } from '../services/node-factory.service';
+import { NodePanelWriteGate } from '../services/node-panel-write-gate.service';
 import { SidePanelService } from '../services/side-panel.service';
 import { UndoRedoService } from '../services/undo-redo.service';
 import { WebhookTriggerStatesStorageService } from '../services/webhook-trigger-states-storage.service';
 import { createFlowConnection } from '../utils/connection.factory';
 import { CodeChange, EdgeDiffStatus, FlowDiffCanvasState, jsonChangeFor } from '../utils/diff';
+import { FLOW_FILES_MOVE_REFUSED_MESSAGE, flowFilesAfterMove, NEW_FLOW_FILES } from '../utils/flow-files-move';
 import { buildImportedFlowModel, normalizeFlowPorts } from '../utils/load';
 import { FlowArrangeAnimatorService } from './flow-arrange-animator.service';
 import { FlowImportExportService } from './flow-import-export-handler.service';
@@ -195,7 +202,6 @@ const IMPORT_GAP_PX = 200;
         WaypointTooltipDirective,
         HideOverflowingChildrenDirective,
         FlowExportImportButtonComponent,
-        FlowFilesButtonComponent,
         MatTooltipModule,
         NoteRegionHighlightComponent,
     ],
@@ -204,7 +210,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     @Input() flowState!: FlowModel;
     @Input() currentFlowId: number | null = null;
     public readonly availableFlows = input<GetGraphLightRequest[]>([]);
-    @Input() flowName: string = '';
     @Input() initialNodeId: string | null = null;
     @Input() isSaving: boolean = false;
     @Input() hasUnsavedChanges: boolean = false;
@@ -248,7 +253,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     private readonly shortcutsAnchor = viewChild.required<ElementRef<HTMLElement>>('shortcutsAnchor');
     private readonly flowHost = viewChild.required('flowHost', { read: ElementRef<HTMLElement> });
     private readonly settingsButton = viewChild<ElementRef<HTMLButtonElement>>('settingsButton');
-    private readonly filesButton = viewChild(FlowFilesButtonComponent);
     private readonly exportImportButton = viewChild(FlowExportImportButtonComponent);
 
     public closeNodesSearch(): void {
@@ -293,8 +297,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     /** Gates canvas panning — blocked during note area draw so raw pointer events drive the rectangle. */
     readonly canvasMoveTrigger = (event: MouseEvent | TouchEvent | WheelEvent): boolean =>
         !this.noteInteraction.isDrawActive() && this.selectionManager.canvasMoveTrigger(event);
-
-    protected readonly canReadFiles = computed(() => this.permissions.meets(FLOW_ACTION_PERMISSIONS.files));
 
     protected readonly isAutoArrangeDisabled = computed(
         () =>
@@ -424,13 +426,17 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected readonly routingOrchestrator = inject(FlowRoutingOrchestratorService);
     protected readonly sidePanelService = inject(SidePanelService);
     protected readonly flowReadOnly = inject(FlowReadOnlyService);
+    private readonly flowFileAccess = inject(FlowFileAccessStore);
+    private readonly nodePanelWriteGate = inject(NodePanelWriteGate);
     protected readonly flowDiffState = inject(FlowDiffStateService);
     private readonly undoRedoService = inject(UndoRedoService);
     private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly clipboardService = inject(ClipboardService);
+    private readonly secretsStorage = inject(SecretsStorageService);
     private readonly nodeFactory = inject(NodeFactoryService);
     private readonly cd = inject(ChangeDetectorRef);
     private readonly dialog = inject(Dialog);
+    private readonly flowFilesDialog = inject(FlowFilesDialogService);
     private readonly toastService = inject(ToastService);
     private readonly importExportHandler = inject(FlowImportExportService);
     /** The flow page's store in the live editor, the preview's own (empty) one in a version preview. */
@@ -533,7 +539,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         // The node menu's backdrop takes any click on the toolbar while it is open.
         const options = { destroyRef: this.destroyRef, when: () => !this.showContextMenu() };
         this.keymap.register('flow.auto-arrange', () => this.onAutoArrangeShortcut(), options);
-        this.keymap.register('flow.add-files', () => this.onAddFilesShortcut(), options);
         this.keymap.register('flow.export-import', () => this.onExportImportShortcut(), options);
         this.keymap.register('flow.extract-subflow', () => this.onExtractToSubflowShortcut(), options);
         this.keymap.register('flow.settings', () => this.openSettings(), options);
@@ -548,15 +553,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         if (!this.isAutoArrangeDisabled()) {
             this.onAutoArrange();
         }
-    }
-
-    // Without Files:Read or a flow id there is no files button, but the flow is not read-only: nothing to say.
-    private onAddFilesShortcut(): void {
-        if (this.isPreview) {
-            this.flowReadOnly.notifyBlocked();
-            return;
-        }
-        this.filesButton()?.openDialog();
     }
 
     // The menu is not there in a version preview, and empty without Flows:Export and Flows:Update.
@@ -799,6 +795,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         // without trigger nodes). Before the flow is applied, so its nodes, created after this, find the list stale.
         // Once the last canvas is destroyed, the states stop following trigger changes made elsewhere in the app.
         this.destroyRef.onDestroy(this.webhookTriggerStates.attachCanvas());
+        // Pasting a node whose code reads secrets judges each secret by its own Use action, so they must be loaded.
+        this.secretsStorage
+            .getSecrets()
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({ error: () => undefined });
         this.flowDiffState.setState(this.diffState());
         this.flowDiffState.setMissingReferenceNodeIds(this.missingReferenceNodeIds());
         this.applyIncomingFlowState(this.flowState);
@@ -1090,30 +1091,33 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             ? snapPointToGrid(this.toFlowPosition(this.mouseCursorPosition))
             : { x: 0, y: 0 };
 
-        const isFileNodeBlocked = (node: NodeModel): boolean => this.flowReadOnly.needsFilesRead(node.type);
-        const isTriggerBlocked = (node: NodeModel): boolean =>
-            !isFileNodeBlocked(node) && this.flowReadOnly.isNodeTypeReadOnly(node.type);
+        // Each node left out counts under its first reason only. File access a pasted node can't keep is dropped from it.
+        const isTriggerBlocked = (node: NodeModel): boolean => this.flowReadOnly.isNodeTypeReadOnly(node.type);
         const isSecretCodeBlocked = (node: NodeModel): boolean =>
-            this.flowReadOnly.isSecretCodeLocked(codeSecretIds(node));
-        const { skippedNodeCount } = this.insertNodes(
+            !isTriggerBlocked(node) && this.flowReadOnly.isNodeCodeSecretLocked(node);
+        const isHiddenReferenceBlocked = (node: NodeModel): boolean =>
+            !isTriggerBlocked(node) && !isSecretCodeBlocked(node) && this.flowReadOnly.holdsHiddenReference(node);
+        const { skippedNodeCount, droppedFilePicks, droppedInlineSurfaceFiles } = this.insertNodes(
             clipboardData,
             pastePosition,
-            (node) => !isFileNodeBlocked(node) && !isTriggerBlocked(node) && !isSecretCodeBlocked(node)
+            (node) => !isTriggerBlocked(node) && !isSecretCodeBlocked(node) && !isHiddenReferenceBlocked(node)
         );
-        if (skippedNodeCount > 0) {
-            const fileNodeCount = clipboardData.nodes.filter(isFileNodeBlocked).length;
+        if (skippedNodeCount > 0 || droppedFilePicks || droppedInlineSurfaceFiles) {
             const triggerCount = clipboardData.nodes.filter(isTriggerBlocked).length;
-            const secretCodeCount = skippedNodeCount - triggerCount - fileNodeCount;
+            const secretCodeCount = clipboardData.nodes.filter(isSecretCodeBlocked).length;
+            const hiddenReferenceCount = clipboardData.nodes.filter(isHiddenReferenceBlocked).length;
             const reasons = [
                 triggerCount > 0
                     ? `${triggerCount} trigger node${triggerCount > 1 ? 's were' : ' was'} not pasted. ${TRIGGER_NODES_NEED_USE_MESSAGE}`
                     : null,
-                fileNodeCount > 0
-                    ? `${fileNodeCount} node${fileNodeCount > 1 ? 's were' : ' was'} not pasted. ${FILE_NODES_NEED_FILES_READ_MESSAGE}`
-                    : null,
                 secretCodeCount > 0
-                    ? `${secretCodeCount} node${secretCodeCount > 1 ? 's were' : ' was'} not pasted. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`
+                    ? nodesLeftMessage(secretCodeCount, 'pasted', SECRET_CODE_COPY_NEEDS_USE_MESSAGE)
                     : null,
+                hiddenReferenceCount > 0
+                    ? nodesLeftMessage(hiddenReferenceCount, 'pasted', HIDDEN_REFERENCES_MESSAGE)
+                    : null,
+                droppedInlineSurfaceFiles ? INLINE_SURFACE_FILES_NOT_PASTED_MESSAGE : null,
+                droppedFilePicks ? FILE_PICKS_NOT_PASTED_MESSAGE : null,
             ];
             this.toastService.warning(reasons.filter(Boolean).join(' '), 6000, 'bottom-right');
         }
@@ -1733,7 +1737,26 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             this.flowReadOnly.notifyNodeTypeBlocked(readOnlyNode.type);
             return;
         }
-        this.extractToSubflow.emit(ids);
+        // The file access the selected nodes use moves with them, or nothing moves (`flowFilesAfterMove`).
+        const selectedNodes = this.flowService.nodes().filter((node) => ids.has(node.id));
+        const thisFlowFiles = { rows: this.flowService.storageFilePermissions(), access: this.flowFileAccess.access() };
+        if (flowFilesAfterMove(selectedNodes, thisFlowFiles, NEW_FLOW_FILES) === null) {
+            this.toastService.warning(FLOW_FILES_MOVE_REFUSED_MESSAGE, 6000, 'bottom-right');
+            return;
+        }
+        // A node the user may not move into another flow for another reason stays in this one (`isNodeMoveLocked`).
+        const lockedNodes = selectedNodes.filter((node) => this.flowReadOnly.isNodeMoveLocked(node));
+        const lockedNodeIds = lockedNodes.map((node) => node.id);
+        if (lockedNodes.length > 0) {
+            this.toastService.warning(
+                this.flowReadOnly.moveLockedMessage(lockedNodes, 'moved to the subflow'),
+                6000,
+                'bottom-right'
+            );
+        }
+        const movedIds = new Set([...ids].filter((id) => !lockedNodeIds.includes(id)));
+        if (movedIds.size === 0) return;
+        this.extractToSubflow.emit(movedIds);
     }
 
     public onExportSelectedAsJson(): void {
@@ -1847,20 +1870,9 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
                 },
             },
             position,
-            (node) => !this.flowReadOnly.needsFilesRead(node.type)
+            () => true
         );
         setTimeout(() => this.fCanvasComponent.fitToScreen({ x: 200, y: 100 }, false), 0);
-
-        const skippedFileNodeCount = imported.nodes.filter((node) =>
-            this.flowReadOnly.needsFilesRead(node.type)
-        ).length;
-        if (skippedFileNodeCount > 0) {
-            this.toastService.warning(
-                `${skippedFileNodeCount} node${skippedFileNodeCount > 1 ? 's were' : ' was'} not imported. ${FILE_NODES_NEED_FILES_READ_MESSAGE}`,
-                6000,
-                'bottom-right'
-            );
-        }
 
         // An import never carries a subgraph's target flow, so its subgraph nodes come in blocked.
         const blockedCount = imported.nodes.filter((node) => node.type === NodeType.SUBGRAPH && node.isBlocked).length;
@@ -2006,6 +2018,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         return jsonChangeFor(this.flowDiffState.nodeDiff(startNodeId), 'variables');
     }
 
+    /** The flow's Flow files; read-only in a read-only flow. Its edits change the unsaved flow. */
+    protected openFlowFiles(): void {
+        this.flowFilesDialog.open();
+    }
+
     public openNodePanel(nodeId: string): void {
         this.sidePanelService.setSelectedNodeId(nodeId);
         afterNextRender(() => this.nodePanelShell?.expandPanel(), { injector: this.injector });
@@ -2050,11 +2067,10 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     private applyNodePanelUpdate(updatedNode: NodeModel, clearSelection: boolean): void {
-        if (this.flowReadOnly.isNodeTypeReadOnly(updatedNode.type)) {
+        const normalizedNode = normalizeTableNodeSize(updatedNode);
+        if (!this.nodePanelWriteGate.updateNode(normalizedNode)) {
             return;
         }
-        const normalizedNode = normalizeTableNodeSize(updatedNode);
-        this.flowService.updateNode(normalizedNode);
         const movedNodeIds = this.resolveTableOverlaps(normalizedNode);
 
         if (clearSelection) {

@@ -5,12 +5,14 @@ export const BULK_DELETE_MAX_IDS = 500;
 
 export type BulkDeleteSkipReason = 'in_use_restricted' | 'protected';
 
+/** One referencing item. One the caller cannot view is named, without an id, and blocks the delete. */
 export interface BulkDeleteUsageRef {
     resource_type: string;
-    id: number;
+    id: number | null;
     name: string | null;
 }
 
+/** `visible_count` counts every reference, those the caller cannot view included. */
 export interface BulkDeleteUsageBucket {
     resource_type: string;
     visible_count: number;
@@ -85,6 +87,7 @@ export interface BulkDeleteOutcome {
 export interface BulkDeleteUsageLine {
     label: string;
     count: number;
+    /** A name the user has no access to ends in "(No access)". */
     sampleNames: string[];
     hasMore: boolean;
 }
@@ -99,6 +102,7 @@ export interface BulkDeletePreviewGroup {
     label: BulkDeleteLabel;
     recycleBin?: BulkDeleteRecycleBin;
     deletable: BulkDeletePreviewItem[];
-    blocked: BulkDeleteItem[];
+    /** Its usage names what blocks it. */
+    blocked: BulkDeletePreviewItem[];
     notFound: BulkDeleteItem[];
 }

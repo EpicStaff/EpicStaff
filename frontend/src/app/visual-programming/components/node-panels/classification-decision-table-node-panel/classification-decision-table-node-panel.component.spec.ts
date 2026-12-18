@@ -12,8 +12,8 @@ import {
     ExecutionTimeoutFormField,
     JsonEditorComponent,
 } from '@shared/components';
-import { ActionCode, GetDefaultModelsResponse, NodeType, ResourceCode } from '@shared/models';
-import { FullLLMConfig, FullLLMConfigService } from '@shared/services';
+import { GetDefaultModelsResponse, NodeType, ResourceCode } from '@shared/models';
+import { FullLLMConfig, FullLLMConfigService, SecretsStorageService } from '@shared/services';
 import { Observable, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -35,13 +35,14 @@ import { ClassificationDecisionTableNodeModel, NodeModel } from '../../../core/m
 import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview.token';
 import { CdtExplainApiService } from '../../../services/cdt-explain-api.service';
 import { FlowService } from '../../../services/flow.service';
+import { FlowFileAccessStore } from '../../../services/flow-file-access.store';
 import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
 import { UndoRedoService } from '../../../services/undo-redo.service';
 import { createFlowConnection } from '../../../utils/connection.factory';
 import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from '../../../utils/save/diff';
 import { buildBulkSavePayload } from '../../../utils/save/payload';
 import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
+import { provideFlowFiles, toggleFlowFile } from '../shared/node-flow-files-field/node-flow-files-field.testing';
 import { CdtDecisionTreeBlockComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-block/cdt-decision-tree-block.component';
 import { CdtDecisionTreeDialogComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-dialog.component';
 import { CdtSystemOneEntryComponent } from './cdt-system-one-entry/cdt-system-one-entry.component';
@@ -213,15 +214,17 @@ function renderPanel(node: NodeModel): ComponentFixture<ClassificationDecisionTa
 
 /** What a bulk save sends for `node` as a new node of the flow. */
 function sentTableItem(node: NodeModel): Record<string, unknown> {
-    const current: FlowModel = { nodes: [node], connections: [] };
+    const previous: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
+    const current: FlowModel = { nodes: [node], connections: [], storageFilePermissions: [] };
     const idMap = buildUuidToBackendIdMap(current.nodes);
     const payload = buildBulkSavePayload(
         1,
-        getNodeDiff({ nodes: [], connections: [] }, current),
-        getConnectionDiff({ nodes: [], connections: [] }, current, idMap),
+        getNodeDiff(previous, current),
+        getConnectionDiff(previous, current, idMap),
         current,
         idMap,
-        1
+        1,
+        previous
     );
     return (payload['classification_decision_table_node_list'] as Record<string, unknown>[])[0];
 }
@@ -233,6 +236,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
         flowService.setFlow({
             nodes: [tableNode(), pythonNode('py1'), pythonNode('py2')],
             connections: [APPROVE_CONNECTION, UNRELATED_CONNECTION],
+            storageFilePermissions: [],
         });
         const fixture = renderPanel(flowService.nodes()[0]);
         fixture.componentInstance.conditionGroups.set(CANVAS_ROWS.map((row) => ({ ...row })));
@@ -272,6 +276,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
                 } as unknown as ClassificationDecisionTableNodeModel,
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         const fixture = renderPanel(flowService.nodes()[0]);
         const panel = fixture.componentInstance;
@@ -308,6 +313,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
                 } as ClassificationDecisionTableNodeModel,
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         TestBed.inject(SavedFlowStateService).setSavedFlow(flowService.getFlowState());
         const fixture = renderPanel(flowService.nodes()[0]);
@@ -347,6 +353,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
                     },
                 ],
             });
+            vi.spyOn(TestBed.inject(SecretsStorageService), 'canUseSecret').mockReturnValue(canUseSecrets);
             const node = tableNode();
             const fixture = renderPanel({
                 ...node,
@@ -375,7 +382,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
     it('sends a new System One entry as a System One entry with the config its card emits', () => {
         configurePanelTestBed();
         const flowService = TestBed.inject(FlowService);
-        flowService.setFlow({ nodes: [tableNode()], connections: [] });
+        flowService.setFlow({ nodes: [tableNode()], connections: [], storageFilePermissions: [] });
         TestBed.inject(SavedFlowStateService).setSavedFlow(flowService.getFlowState());
         const fixture = renderPanel(flowService.nodes()[0]);
         const panel = fixture.componentInstance;
@@ -414,6 +421,56 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
         expect(message).toContain('&lt;img src=https://example.com/x.gif&gt;');
         expect(message).not.toContain('<img');
     });
+
+    it('leaves the prompts of a table locked for the reader as they are in the flow: Delete prompt does nothing', () => {
+        const prompts = {
+            Summarize: {
+                prompt_text: 'Summarize the ticket',
+                llm_config: null,
+                output_schema: null,
+                result_variable: 'summary',
+                variable_mappings: {},
+            },
+        };
+        // Asked to confirm, the user agrees: only the lock may keep the prompt.
+        configurePanelTestBed({
+            providers: [{ provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } }],
+        });
+        const flowService = TestBed.inject(FlowService);
+        const locked = tableNode();
+        flowService.setFlow({
+            nodes: [{ ...locked, data: { ...locked.data, table: { ...locked.data.table, prompts } } }],
+            connections: [],
+            storageFilePermissions: [],
+        });
+        // The server's summary of the saved flow: the table (21) uses files the reader does not hold in full.
+        TestBed.inject(FlowFileAccessStore).load(1);
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url.endsWith('graphs/1/storage-access-summary/'))
+            .flush({
+                storage_file_permissions: [],
+                nodes: [
+                    {
+                        node_type: 'classification_decision_table_node',
+                        id: 21,
+                        node_name: 'Triage',
+                        is_file_access_locked: true,
+                        surface_file_requests: [],
+                    },
+                ],
+            });
+        const fixture = renderPanel(flowService.nodes()[0]);
+        fixture.componentInstance.activeTab.set('prompts');
+        fixture.detectChanges();
+        const root = fixture.nativeElement as HTMLElement;
+        expect([...root.querySelectorAll('.prompt-id')].map((card) => card.textContent?.trim())).toEqual(['Summarize']);
+
+        // A locked panel may hide the control; where it shows it, a click must change nothing.
+        root.querySelector<HTMLButtonElement>('button[aria-label="Delete prompt"]')?.click();
+        fixture.detectChanges();
+
+        expect((flowService.nodes()[0] as ClassificationDecisionTableNodeModel).data.table.prompts).toEqual(prompts);
+    });
 });
 
 describe('ClassificationDecisionTableNodePanelComponent — enabling Continue on a wired route code, refused', () => {
@@ -427,6 +484,7 @@ describe('ClassificationDecisionTableNodePanelComponent — enabling Continue on
         flowService.setFlow({
             nodes: [tableNode(), pythonNode('py1'), pythonNode('py2')],
             connections: [APPROVE_CONNECTION, UNRELATED_CONNECTION],
+            storageFilePermissions: [],
         });
         vi.spyOn(TestBed.inject(ToastService), 'error').mockImplementation(() => undefined);
         const fixture = renderPanel(flowService.nodes()[0]);
@@ -483,6 +541,7 @@ describe('ClassificationDecisionTableNodePanelComponent — explanations in a re
                 } as unknown as ClassificationDecisionTableNodeModel,
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         const fixture = renderPanel(flowService.nodes()[0]);
         const panel = fixture.componentInstance;
@@ -524,6 +583,7 @@ describe('ClassificationDecisionTableNodePanelComponent — export and the pre-c
                 } as ClassificationDecisionTableNodeModel,
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         TestBed.inject(SavedFlowStateService).setSavedFlow(flowService.getFlowState());
         fixture = renderPanel(flowService.nodes()[0]);
@@ -601,90 +661,6 @@ describe('ClassificationDecisionTableNodePanelComponent — export and the pre-c
     });
 });
 
-describe('ClassificationDecisionTableNodePanelComponent — storage grant lock per slot', () => {
-    /** Pre-code runs with Write, post-code with Read only, as saved on the backend unless `neverSaved`. */
-    it.each<{
-        case: string;
-        files: ActionCode[];
-        tab: 'precomputation' | 'postcomputation';
-        canvasPreGrants?: { read: boolean; write: boolean; delete: boolean };
-        neverSaved?: boolean;
-        locked: boolean;
-    }>([
-        { case: 'the pre-code slot, without Write', files: [ActionCode.Read], tab: 'precomputation', locked: true },
-        {
-            case: 'the post-code slot, which needs only Read',
-            files: [ActionCode.Read],
-            tab: 'postcomputation',
-            locked: false,
-        },
-        {
-            case: 'the pre-code slot, with every Files permission',
-            files: [ActionCode.Read, ActionCode.Create, ActionCode.Update, ActionCode.Delete],
-            tab: 'precomputation',
-            locked: false,
-        },
-        {
-            case: 'the pre-code slot, its boxes unticked on the canvas but not saved',
-            files: [ActionCode.Read],
-            tab: 'precomputation',
-            canvasPreGrants: { read: false, write: false, delete: false },
-            locked: true,
-        },
-        {
-            case: 'the pre-code slot of a node never saved',
-            files: [ActionCode.Read],
-            tab: 'precomputation',
-            neverSaved: true,
-            locked: false,
-        },
-    ])('locks the code editor of $case: $locked', ({ files, tab, canvasPreGrants, neverSaved, locked }) => {
-        configurePanelTestBed({
-            providers: [
-                {
-                    provide: PermissionsService,
-                    useValue: {
-                        can: (resource: ResourceCode, action: ActionCode) =>
-                            resource === ResourceCode.Files ? files.includes(action) : true,
-                        canEditSecrets: () => true,
-                        isActivePermissionsLoaded: () => true,
-                    },
-                },
-            ],
-        });
-        const node = {
-            ...tableNode(),
-            preStorageGrants: { read: false, write: true, delete: false },
-            postStorageGrants: { read: true, write: false, delete: false },
-        };
-        const canvasNode = canvasPreGrants ? { ...node, preStorageGrants: canvasPreGrants } : node;
-        TestBed.inject(FlowService).setFlow({ nodes: [canvasNode], connections: [] });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: neverSaved ? [] : [node], connections: [] });
-        const fixture = renderPanel(canvasNode);
-        fixture.componentInstance.setActiveTab(tab);
-        fixture.detectChanges();
-
-        const editor = fixture.debugElement.query(By.directive(CodeEditorStubComponent))
-            .componentInstance as CodeEditorStubComponent;
-        const boxes = fixture.debugElement.query(By.directive(StorageGrantsFieldComponent))
-            .componentInstance as StorageGrantsFieldComponent;
-        expect(editor.readOnly()).toBe(locked);
-        // The boxes stay editable, so the user can untick what they lack.
-        expect(boxes.readonly()).toBe(false);
-    });
-
-    it('locks the storage boxes in a version preview', () => {
-        configurePanelTestBed({ isPreview: true });
-        const fixture = renderPanel(tableNode());
-        fixture.componentInstance.setActiveTab('postcomputation');
-        fixture.detectChanges();
-
-        const boxes = fixture.debugElement.query(By.directive(StorageGrantsFieldComponent))
-            .componentInstance as StorageGrantsFieldComponent;
-        expect(boxes.readonly()).toBe(true);
-    });
-});
-
 describe('ClassificationDecisionTableNodePanelComponent — the pre-computation Input List on save', () => {
     it('saves the filled and the named rows as they are, and leaves out a row added and left empty', () => {
         configurePanelTestBed();
@@ -740,6 +716,7 @@ describe('ClassificationDecisionTableNodePanelComponent — naming a new System 
         flowService.setFlow({
             nodes: [{ ...node, data: { ...node.data, table: { ...node.data.table, prompts } } }],
             connections: [],
+            storageFilePermissions: [],
         });
         TestBed.inject(SavedFlowStateService).setSavedFlow(flowService.getFlowState());
         const fixture = renderPanel(flowService.nodes()[0]);
@@ -972,7 +949,7 @@ describe('ClassificationDecisionTableNodePanelComponent — explaining a rule of
             },
             ports: generatePortsForClassificationDecisionTableNode(NODE_ID, EXPLAINABLE_ROWS),
         } as unknown as ClassificationDecisionTableNodeModel;
-        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [] });
+        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
         const fixture = renderPanel(node);
         answerDefaultModels({ cdt_llm_config: ORG_DEFAULT });
         fixture.detectChanges();
@@ -1151,5 +1128,32 @@ describe('ClassificationDecisionTableNodePanelComponent — the fallback LLM', (
         });
 
         expect(field.classList).toContain('diff-field-mark--shown');
+    });
+});
+
+describe('ClassificationDecisionTableNodePanelComponent — files of the pre and post code', () => {
+    it.each([
+        { tab: 'Pre-computation', pre: [null, 21], post: [12] },
+        { tab: 'Post-computation', pre: [null], post: [12, 21] },
+    ])('saves the picks of the Files field on the $tab tab into its own code only', ({ tab, pre, post }) => {
+        configurePanelTestBed();
+        provideFlowFiles();
+        const fixture = renderPanel({
+            ...tableNode(),
+            preGraphStorageFilePermissions: [null],
+            postGraphStorageFilePermissions: [12],
+        });
+        Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button.tab-link'))
+            .find((button) => button.textContent?.trim().startsWith(tab))!
+            .click();
+        fixture.detectChanges();
+
+        toggleFlowFile(fixture, 'notes.txt');
+        const saved = fixture.componentInstance.onSaveSilently() as ClassificationDecisionTableNodeModel;
+
+        expect(saved.preGraphStorageFilePermissions).toHaveLength(pre.length);
+        expect(saved.preGraphStorageFilePermissions).toEqual(expect.arrayContaining(pre));
+        expect(saved.postGraphStorageFilePermissions).toHaveLength(post.length);
+        expect(saved.postGraphStorageFilePermissions).toEqual(expect.arrayContaining(post));
     });
 });

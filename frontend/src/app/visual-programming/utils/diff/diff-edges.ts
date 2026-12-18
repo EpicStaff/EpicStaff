@@ -20,7 +20,10 @@ export interface SemanticEdge {
  *   group name / `default` / `error`, never by canvas port ids (they are regenerated).
  * A reference to a node that is not on this side is skipped, as the loaders do.
  */
-export function collectSemanticEdges(flow: FlowModel, keyById: ReadonlyMap<string, string>): SemanticEdge[] {
+export function collectSemanticEdges(
+    flow: Pick<FlowModel, 'nodes' | 'connections'>,
+    keyById: ReadonlyMap<string, string>
+): SemanticEdge[] {
     const edgesByKey = new Map<string, SemanticEdge>();
     const add = (edge: Omit<SemanticEdge, 'key'>): void => {
         const key =

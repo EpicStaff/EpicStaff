@@ -142,11 +142,16 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
             **own_default_llm_config,
         )
 
+        keepable_section_ids = (
+            self._free_section_ids(section.get("id") for section in sections_data)
+            if kwargs.get("keep_client_given_ids")
+            else set()
+        )
         section_id_mapping = {}
         for s in sections_data:
             old_section_id = s.get("id")
             new_section = ClassificationConditionGroupSection.objects.create(
-                id=uuid.uuid4(),
+                id=old_section_id if old_section_id in keepable_section_ids else uuid.uuid4(),
                 classification_decision_table_node=node,
                 name=s.get("name", ""),
                 metadata=s.get("metadata", {}),
@@ -201,6 +206,34 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
             group_serializer.save()
 
         return node
+
+    @staticmethod
+    def _free_section_ids(section_ids) -> set:
+        """The section ids among these, as the data writes them, that are valid and no row holds.
+
+        Binned rows count: a section of a node in the recycle bin keeps its id. An id the
+        data carries twice is kept for none of them. One query.
+        """
+        valid: dict[uuid.UUID, str] = {}
+        repeated = set()
+        for section_id in section_ids:
+            try:
+                parsed = uuid.UUID(str(section_id))
+            except ValueError:
+                continue
+            if parsed in valid:
+                repeated.add(parsed)
+            valid[parsed] = section_id
+        taken = set(
+            ClassificationConditionGroupSection.all_objects.filter(pk__in=valid).values_list(
+                "pk", flat=True
+            )
+        )
+        return {
+            written
+            for parsed, written in valid.items()
+            if parsed not in taken and parsed not in repeated
+        }
 
     @staticmethod
     def _validated(validator, value, field: str):

@@ -13,7 +13,7 @@ import {
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, CheckboxComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { isFocusLost } from '@shared/utils';
 
@@ -36,7 +36,7 @@ interface GraphRagDocumentWithDisabled extends GraphRagDocument {
         AppSvgIconComponent,
         CheckboxComponent,
         MatTooltipModule,
-        HasPermissionDirective,
+        HasEntityActionDirective,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -46,6 +46,8 @@ export class GraphRagFilesListComponent {
     private readonly document = inject(DOCUMENT);
 
     ragId = input.required<number>();
+    /** The collection of the RAG: choosing and removing its files edits it. */
+    collection = input.required<{ readonly entity_actions_allowed?: readonly ActionCode[] }>();
     documents = input.required<GraphRagDocument[]>();
     checkedDocIds = input.required<Set<number>>();
     indexMode = input<GraphRagIndexMode>('update_new');

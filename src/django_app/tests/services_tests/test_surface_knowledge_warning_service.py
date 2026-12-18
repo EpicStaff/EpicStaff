@@ -22,10 +22,7 @@ from agents.models.surface_models import (
     SurfaceKnowledge,
     SurfaceNaiveSearchConfig,
 )
-from storage_credentials.services.session_credential_service import (
-    SessionStorageCredentials,
-    session_credential_service,
-)
+from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models.graph_models import AgentNode, Graph, TaskNode
 from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.session_models import SessionWarningMessage
@@ -97,7 +94,7 @@ def _stub_publish(mocker) -> SessionManagerService:
     mocker.patch.object(
         session_credential_service,
         "issue_session_accounts",
-        lambda **kwargs: SessionStorageCredentials(),
+        lambda **kwargs: {},
     )
     return session_manager
 

@@ -1,6 +1,7 @@
 import math
 from typing import TYPE_CHECKING
 
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rest_framework.exceptions import Throttled, ValidationError
 from utils.exceptions import CustomAPIExeption
 
@@ -78,32 +79,40 @@ class ParentSessionNotFoundError(CustomAPIExeption):
     default_code = "parent_session_not_found"
 
 
-class TriggerNodesRequireUsePermissionError(CustomAPIExeption):
-    """Raised when a caller without USE on flows would create or edit a trigger node.
+class TriggerNodesRequireUsePermissionError(EntityPermissionDeniedError):
+    """Raised when a caller would create or edit a trigger node without Run on its flow.
 
     Trigger nodes (webhook, Telegram, schedule) start flow runs by themselves, so
-    writing one is gated on the same permission as running the flow.
+    writing one is gated on the same action as running the flow. The `context` is every
+    item refusal's: the flows the caller can view are named; of the others it only
+    says that they exist.
     """
 
-    status_code = 403
     default_detail = (
         "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or "
-        "editing them requires the Use permission on flows."
+        "editing them requires the Run permission on their flows."
     )
     default_code = "trigger_nodes_require_use_permission"
 
+    def _wording(self, denied, has_hidden_denied_entities: bool, more_denied_count: int) -> str:
+        items = super()._wording(denied, has_hidden_denied_entities, more_denied_count)
+        return f"{self.default_detail} {items}"
+
 
 class FlowWithTriggerNodesRequiresUsePermissionError(CustomAPIExeption):
-    """Raised when a caller without USE on flows would copy, import or restore trigger nodes.
+    """Raised when a caller without Run would copy, import or restore trigger nodes.
 
-    Distinct from TriggerNodesRequireUsePermissionError (editing one trigger node) so a
-    client can tell a refused copy/import/restore from a refused edit.
+    Into a flow that exists (version restore, replacing or partial import, recycle-bin
+    restore of the flow) Run on that flow decides; for a new flow (copy, import,
+    flow from a version) Run in the Default Actions for flows. Distinct from
+    TriggerNodesRequireUsePermissionError (editing one trigger node) so a client can
+    tell a refused copy/import/restore from a refused edit.
     """
 
     status_code = 403
     default_detail = (
         "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, "
-        "importing or restoring it requires the Use permission on flows."
+        "importing or restoring it requires the Run permission on flows."
     )
     default_code = "flow_with_trigger_nodes_requires_use_permission"
 
@@ -232,6 +241,17 @@ class GraphSaveVersionConflictError(CustomAPIExeption):
         super().__init__(detail=self.default_detail, code=self.default_code)
         self.current_version = current_version
         self.context = {"current_version": current_version}
+
+
+class OrgSaveInProgressError(CustomAPIExeption):
+    """Another permission-checked save of the organization held its lock past the wait limit.
+
+    Nothing was written; the same request can be sent again.
+    """
+
+    status_code = 409
+    default_detail = "Another save in this organization is in progress. Try again in a moment."
+    default_code = "org_save_in_progress"
 
 
 class SubGraphValidationError(CustomAPIExeption):
@@ -1211,14 +1231,6 @@ class StoragePathExists(CustomAPIExeption):
         super().__init__(f"Path already exists: {path}")
 
 
-class OverwriteNotPermitted(CustomAPIExeption):
-    """Replacing an existing file needs FILES:UPDATE on top of FILES:CREATE."""
-
-    status_code = 403
-    default_detail = "Replacing an existing file requires permission to edit files."
-    default_code = "overwrite_not_permitted"
-
-
 class RangeNotSatisfiable(CustomAPIExeption):
     status_code = 416
     default_detail = "Requested range starts past the end of the file."
@@ -1481,18 +1493,31 @@ class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
     """A tool update would leave some of its surface connections unable to run.
 
     409: the update is valid, but it makes a setting required that those connections
-    don't set. The error's `context` lists them under `broken_connections`; sending the update
-    again with `?confirm_broken_connections=true` saves it anyway.
+    don't set. The error's `context` lists them under `broken_connections`, and says in
+    `has_hidden_broken_connections` whether some are in places the caller cannot view,
+    never how many; sending the update again with `?confirm_broken_connections=true`
+    saves it anyway.
     """
 
     status_code = 409
     default_code = "tool_update_breaks_connections"
-    default_detail = (
+    _what_breaks = (
         "This change makes a setting required that some agents' connections of this tool "
-        "don't set, so they would fail to run. Set it in those connections, or confirm "
-        "to save anyway."
+        "don't set, so they would fail to run."
     )
+    _what_to_do = "Set it in those connections, or confirm to save anyway."
+    default_detail = f"{_what_breaks} {_what_to_do}"
 
-    def __init__(self, broken_connections: list[dict]):
-        super().__init__()
-        self.context = {"broken_connections": broken_connections}
+    def __init__(self, broken_connections: list[dict], has_hidden_broken_connections: bool):
+        super().__init__(
+            detail=(
+                f"{self._what_breaks} Some of these connections are in places you don't "
+                f"have access to. {self._what_to_do}"
+                if has_hidden_broken_connections
+                else None
+            )
+        )
+        self.context = {
+            "broken_connections": broken_connections,
+            "has_hidden_broken_connections": has_hidden_broken_connections,
+        }

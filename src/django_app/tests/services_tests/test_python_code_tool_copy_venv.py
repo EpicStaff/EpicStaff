@@ -100,7 +100,7 @@ def test_the_venv_name_is_the_copy_name_in_the_characters_a_venv_name_allows(
 def test_a_copy_of_a_built_in_tool_runs_in_a_new_venv_with_its_libraries(sandbox, acme):
     source = _tool("Probe Search Tool", built_in=True, libraries=LIBRARIES)
 
-    copied = PythonCodeToolCopyService().copy(source, org_id=acme.id)
+    copied = PythonCodeToolCopyService().copy(source, org_id=acme.id).instance
 
     binding = copied.python_code.venv
     assert binding is not None
@@ -115,8 +115,8 @@ def test_a_copy_of_a_built_in_tool_runs_in_a_new_venv_with_its_libraries(sandbox
 def test_each_copy_gets_a_venv_of_its_own(sandbox, acme):
     source = _tool("Probe Search Tool", built_in=True, libraries=LIBRARIES)
 
-    first = PythonCodeToolCopyService().copy(source, org_id=acme.id)
-    second = PythonCodeToolCopyService().copy(source, org_id=acme.id)
+    first = PythonCodeToolCopyService().copy(source, org_id=acme.id).instance
+    second = PythonCodeToolCopyService().copy(source, org_id=acme.id).instance
 
     assert first.python_code.venv_id != second.python_code.venv_id
     assert len(sandbox.venvs) == 2
@@ -128,7 +128,7 @@ def test_a_taken_venv_name_moves_on_to_the_next_free_one(sandbox, acme):
     _existing_venv(sandbox, acme, "Pg copy")
     _existing_venv(sandbox, acme, "Pg copy 2")
 
-    copied = PythonCodeToolCopyService().copy(source, name="Pg copy", org_id=acme.id)
+    copied = PythonCodeToolCopyService().copy(source, name="Pg copy", org_id=acme.id).instance
 
     assert sandbox.venvs[int(copied.python_code.venv.resource_id)]["name"] == "Pg copy 3"
 
@@ -138,7 +138,7 @@ def test_a_venv_name_taken_in_another_org_is_free_here(sandbox, acme, beta):
     source = _tool("Probe Search Tool", built_in=True, libraries=LIBRARIES)
     _existing_venv(sandbox, beta, "Pg copy")
 
-    copied = PythonCodeToolCopyService().copy(source, name="Pg copy", org_id=acme.id)
+    copied = PythonCodeToolCopyService().copy(source, name="Pg copy", org_id=acme.id).instance
 
     assert sandbox.venvs[int(copied.python_code.venv.resource_id)]["name"] == "Pg copy"
 
@@ -150,7 +150,7 @@ def test_the_copy_fails_when_every_venv_name_is_taken_and_leaves_nothing(sandbox
         _existing_venv(sandbox, acme, "Pg copy" if attempt == 1 else f"Pg copy {attempt}")
 
     with pytest.raises(VenvNameTakenError):
-        PythonCodeToolCopyService().copy(source, name="Pg copy", org_id=acme.id)
+        PythonCodeToolCopyService().copy(source, name="Pg copy", org_id=acme.id).instance
 
     assert not PythonCodeTool.objects.filter(org=acme).exists()
     assert len(sandbox.venvs) == 20
@@ -167,7 +167,7 @@ def test_a_copy_that_fails_after_its_venv_was_created_removes_the_venv(sandbox, 
         ),
         pytest.raises(RuntimeError),
     ):
-        PythonCodeToolCopyService().copy(source, org_id=acme.id)
+        PythonCodeToolCopyService().copy(source, org_id=acme.id).instance
 
     assert sandbox.removed == [100]
     assert sandbox.venvs == {}
@@ -179,7 +179,7 @@ def test_a_copy_that_fails_after_its_venv_was_created_removes_the_venv(sandbox, 
 def test_a_built_in_tool_without_libraries_is_copied_without_a_venv(sandbox, acme):
     source = _tool("Probe Sleep Tool", built_in=True)
 
-    copied = PythonCodeToolCopyService().copy(source, org_id=acme.id)
+    copied = PythonCodeToolCopyService().copy(source, org_id=acme.id).instance
 
     assert copied.python_code.venv_id is None
     assert sandbox.venvs == {}
@@ -190,7 +190,7 @@ def test_a_copy_of_a_custom_tool_keeps_its_venv_and_creates_none(sandbox, acme):
     own_venv = _existing_venv(sandbox, acme, "Own venv")
     source = _tool("Probe Custom Tool", built_in=False, org=acme, venv=own_venv)
 
-    copied = PythonCodeToolCopyService().copy(source)
+    copied = PythonCodeToolCopyService().copy(source).instance
 
     assert copied.python_code.venv_id == own_venv.pk
     assert len(sandbox.venvs) == 1

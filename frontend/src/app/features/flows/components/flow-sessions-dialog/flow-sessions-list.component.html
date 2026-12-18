@@ -32,6 +32,7 @@
 
                 <div class="action-buttons">
                     <button
+                        *appHasEntityAction="[flow, ActionCode.Delete, ResourceCode.Flows]"
                         type="button"
                         class="delete-btn"
                         [class.delete-btn--hidden]="selectedIds().size === 0"
@@ -41,7 +42,7 @@
                         Delete Selected
                     </button>
                     <app-action-dropdown-button
-                        *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
+                        *appHasEntityAction="[flow, ActionCode.Export, ResourceCode.Flows]"
                         [label]="'Export (' + (selectedIds().size === 0 ? totalCount() : selectedIds().size) + ')'"
                         [items]="exportItems"
                         [buttonWidth]="null"
@@ -148,7 +149,7 @@
                     <div class="preview-header-actions">
                         @if (canStopSession(session.status)) {
                             <app-stop-button
-                                *appHasPermission="[ResourceCode.Flows, ActionCode.Use]"
+                                *appHasEntityAction="[flow, ActionCode.Use, ResourceCode.Flows]"
                                 variant="stop"
                                 tooltip="Stop session"
                                 (triggered)="onStopSession(session.id)"

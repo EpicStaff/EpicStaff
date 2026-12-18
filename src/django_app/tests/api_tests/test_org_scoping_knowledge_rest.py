@@ -408,32 +408,81 @@ def test_import_from_storage_explicit_system_file_404(client_admin, storage_mana
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("grants", "expected_status"),
-    [
-        ({ResourceType.KNOWLEDGE_SOURCES: Permission.CREATE | Permission.READ}, 403),
-        ({ResourceType.FILES: Permission.READ, ResourceType.KNOWLEDGE_SOURCES: Permission.READ}, 403),
-        (
-            {
-                ResourceType.FILES: Permission.READ,
-                ResourceType.KNOWLEDGE_SOURCES: Permission.CREATE | Permission.READ,
-            },
-            201,
-        ),
-    ],
-    ids=["without-files-read", "without-knowledge-create", "with-both"],
-)
-def test_import_from_storage_needs_files_read_and_knowledge_create(
-    django_user_model, storage_manager, org_a, grants, expected_status
+@pytest.mark.parametrize("role_name", [BuiltInRole.MEMBER, BuiltInRole.VIEWER])
+def test_import_from_storage_denied_without_knowledge_edit(
+    django_user_model, storage_manager, org_a, role_name
 ):
-    client = _client_with_grants(django_user_model, org_a, "ks-grants@example.com", grants)
+    # Both built-in roles read knowledge sources and files but cannot edit a source.
+    client = _client(_user(django_user_model, org_a, role_name, "no-ks-edit@example.com"), org_a)
     coll = _collection(org_a, "mine")
     stored = _stored_file(storage_manager, org_a, "mine.txt")
 
     resp = _import(client, coll, [stored.id])
 
-    assert resp.status_code == expected_status, resp.data
-    assert DocumentMetadata.objects.filter(source_collection=coll).count() == (1 if expected_status == 201 else 0)
+    assert resp.status_code == 403
+    assert resp.data["errors"][0]["code"] == "permission_denied"
+    assert not DocumentMetadata.objects.exists()
+
+
+# Importing edits the collection and exports each file's content.
+_KNOWLEDGE_EDIT = {ResourceType.KNOWLEDGE_SOURCES: Permission.UPDATE | Permission.READ}
+
+
+@pytest.mark.django_db
+def test_import_from_storage_without_files_view_answers_like_a_missing_file(
+    django_user_model, storage_manager, org_a
+):
+    client = _client_with_grants(django_user_model, org_a, "ks-edit-only@example.com", _KNOWLEDGE_EDIT)
+    coll = _collection(org_a, "mine")
+    stored = _stored_file(storage_manager, org_a, "mine.txt")
+
+    resp = _import(client, coll, [stored.id])
+    missing = _import(client, coll, [999_999])
+
+    assert resp.status_code == 404, resp.data
+    assert resp.json() == missing.json()
+    assert not DocumentMetadata.objects.exists()
+
+
+@pytest.mark.django_db
+def test_import_from_storage_denied_with_files_view_without_export(
+    django_user_model, storage_manager, org_a
+):
+    client = _client_with_grants(
+        django_user_model,
+        org_a,
+        "files-view-only@example.com",
+        {ResourceType.FILES: Permission.READ, **_KNOWLEDGE_EDIT},
+    )
+    coll = _collection(org_a, "mine")
+    stored = _stored_file(storage_manager, org_a, "mine.txt")
+
+    resp = _import(client, coll, [stored.id])
+
+    assert resp.status_code == 403, resp.data
+    assert resp.json()["errors"][0]["context"]["denied_entities"] == [
+        {"entity_type": "file", "id": stored.id, "name": "mine.txt", "action": "export"}
+    ]
+    assert not DocumentMetadata.objects.exists()
+
+
+@pytest.mark.django_db
+def test_import_from_storage_allowed_with_knowledge_edit_and_files_export(
+    django_user_model, storage_manager, org_a
+):
+    client = _client_with_grants(
+        django_user_model,
+        org_a,
+        "ks-edit-files-export@example.com",
+        {ResourceType.FILES: Permission.READ | Permission.EXPORT, **_KNOWLEDGE_EDIT},
+    )
+    coll = _collection(org_a, "mine")
+    stored = _stored_file(storage_manager, org_a, "mine.txt")
+
+    resp = _import(client, coll, [stored.id])
+
+    assert resp.status_code == 201, resp.data
+    assert DocumentMetadata.objects.filter(source_collection=coll).count() == 1
 
 
 @pytest.mark.django_db

@@ -13,6 +13,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, SpinnerComponent } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 import { EMPTY, Subject } from 'rxjs';
 import { switchMap, takeUntil } from 'rxjs/operators';
 
@@ -20,6 +21,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ToastService } from '../../../../services/notifications';
 import { ChunkDeepLinkService } from '../../services/chunk-deep-link.service';
 import { ChunkSearchService } from '../../services/chunk-search.service';
+import { CollectionsStorageService } from '../../services/collections-storage.service';
 import { NaiveRagDocumentsStorageService } from '../../services/naive-rag-documents-storage.service';
 import { ChunkPreviewComponent } from './chunk-preview/chunk-preview.component';
 import { ChunkSearchBarComponent, ChunkSearchParams } from './chunk-search-bar/chunk-search-bar.component';
@@ -46,6 +48,7 @@ export class DocumentChunksSectionComponent implements OnDestroy {
     private destroyRef = inject(DestroyRef);
     private toast = inject(ToastService);
     private permissionService = inject(PermissionsService);
+    private readonly collectionsStorage = inject(CollectionsStorageService);
 
     naiveRagId = input.required<number>();
     collectionId = input.required<number>();
@@ -61,8 +64,14 @@ export class DocumentChunksSectionComponent implements OnDestroy {
         return this.chunksStorageService.documentStates().get(id);
     });
 
+    /** Chunking a document edits its collection. */
     canRunChunking = computed<boolean>(() =>
-        this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Update)
+        canOnEntity(
+            this.collectionsStorage.findCollection(this.collectionId()) ?? {},
+            ActionCode.Update,
+            this.permissionService,
+            ResourceCode.KnowledgeSources
+        )
     );
 
     constructor() {

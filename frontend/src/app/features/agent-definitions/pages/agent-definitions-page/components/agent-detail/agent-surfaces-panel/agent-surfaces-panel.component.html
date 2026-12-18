@@ -69,58 +69,60 @@
                                 <span class="surface-category__btn-label">View summary</span>
                             </button>
                         }
-                        <app-select-dropdown
-                            #sharedDropdown
-                            *appHasPermission="[ResourceCode.Agents, ActionCode.Update]"
-                            mode="list"
-                            selectionMode="multiple"
-                            searchPlaceholder="Search shared surface..."
-                            emptyText="No shared surfaces available"
-                            [minPanelWidth]="420"
-                            [items]="sharedItemsFor()"
-                            [selected]="attachedSharedFor(category.id)"
-                            [checkedTip]="sharedTipFor(category.id)"
-                            (selectionChange)="onAddFromShared($event, category.id)"
-                        >
+                        <!-- Attaching, creating and placing surfaces edit this agent: Edit on it. -->
+                        @if (!readOnly()) {
+                            <app-select-dropdown
+                                #sharedDropdown
+                                mode="list"
+                                selectionMode="multiple"
+                                searchPlaceholder="Search shared surface..."
+                                emptyText="No shared surfaces available"
+                                [minPanelWidth]="420"
+                                [items]="sharedItemsFor()"
+                                [selected]="attachedSharedFor(category.id)"
+                                [checkedTip]="sharedTipFor(category.id)"
+                                (selectionChange)="onAddFromShared($event, category.id)"
+                            >
+                                <button
+                                    type="button"
+                                    appSelectDropdownTrigger
+                                    class="surface-category__btn"
+                                    aria-label="Add from shared"
+                                    aria-haspopup="listbox"
+                                    matTooltip="Add from shared"
+                                    [attr.aria-expanded]="sharedDropdown.isOpen()"
+                                    [appCollapseOnOverflow]="true"
+                                    appTooltipWhenCollapsed
+                                    collapseOnOverflowTarget=".surface-category__btn-label"
+                                    collapseOnOverflowClass="surface-category__btn--icon-only"
+                                >
+                                    <app-svg-icon
+                                        icon="add-from-shared"
+                                        size="10px"
+                                    />
+                                    <span class="surface-category__btn-label">Add from shared</span>
+                                </button>
+                            </app-select-dropdown>
+
                             <button
+                                *appHasPermission="[ResourceCode.Surfaces, ActionCode.Create]"
                                 type="button"
-                                appSelectDropdownTrigger
                                 class="surface-category__btn"
-                                aria-label="Add from shared"
-                                aria-haspopup="listbox"
-                                matTooltip="Add from shared"
-                                [attr.aria-expanded]="sharedDropdown.isOpen()"
                                 [appCollapseOnOverflow]="true"
                                 appTooltipWhenCollapsed
                                 collapseOnOverflowTarget=".surface-category__btn-label"
                                 collapseOnOverflowClass="surface-category__btn--icon-only"
+                                aria-label="Create surface"
+                                matTooltip="Create surface"
+                                (click)="startCreateSurface(category.id)"
                             >
                                 <app-svg-icon
-                                    icon="add-from-shared"
+                                    icon="create-surface"
                                     size="10px"
                                 />
-                                <span class="surface-category__btn-label">Add from shared</span>
+                                <span class="surface-category__btn-label">Create surface</span>
                             </button>
-                        </app-select-dropdown>
-
-                        <button
-                            *appHasPermission="[ResourceCode.Surfaces, ActionCode.Create]"
-                            type="button"
-                            class="surface-category__btn"
-                            [appCollapseOnOverflow]="true"
-                            appTooltipWhenCollapsed
-                            collapseOnOverflowTarget=".surface-category__btn-label"
-                            collapseOnOverflowClass="surface-category__btn--icon-only"
-                            aria-label="Create surface"
-                            matTooltip="Create surface"
-                            (click)="startCreateSurface(category.id)"
-                        >
-                            <app-svg-icon
-                                icon="create-surface"
-                                size="10px"
-                            />
-                            <span class="surface-category__btn-label">Create surface</span>
-                        </button>
+                        }
                     </div>
                 </div>
 
@@ -178,6 +180,7 @@
                             [surface]="null"
                             [isCreating]="true"
                             [hideHeader]="true"
+                            [saveError]="saveError()"
                             [expanded]="true"
                             [llmConfigId]="llmConfigId()"
                             [readOnly]="!canCreateSurfaces()"
@@ -189,6 +192,7 @@
                 <ul
                     class="surface-category__list"
                     [cdkDropListData]="category.id"
+                    [cdkDropListDisabled]="readOnly()"
                     (cdkDropListDropped)="onSurfaceDropped($event, category.id)"
                     cdkDropList
                 >
@@ -207,7 +211,8 @@
                                 [surface]="surface"
                                 [draggable]="true"
                                 [isShared]="isShared(surface)"
-                                [readOnly]="isShared(surface) || !canEditSurfaces()"
+                                [readOnly]="readOnly() || isShared(surface) || !canEditSurfaces()"
+                                [agentReadOnly]="readOnly()"
                                 [llmConfigId]="llmConfigId()"
                                 [currentPlace]="category.id"
                                 [surfacePlaces]="placesForSurface(surface.id)"

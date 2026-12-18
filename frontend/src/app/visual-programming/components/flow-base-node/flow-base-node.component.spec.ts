@@ -13,13 +13,14 @@ import { PermissionsService } from '../../../services/auth/permissions.service';
 import { ConfigService } from '../../../services/config';
 import { NodeModel, SubGraphNodeModel } from '../../core/models/node.model';
 import { FlowService } from '../../services/flow.service';
+import { FlowFileAccessStore } from '../../services/flow-file-access.store';
 import { FlowReadOnlyService } from '../../services/flow-readonly.service';
 import { SavedFlowStateService } from '../../services/saved-flow-state.service';
 import { WebhookTriggerStatesStorageService } from '../../services/webhook-trigger-states-storage.service';
 import { mapGraphDtoToFlowModel } from '../../utils/load/map-graph-dto-to-flow-model';
 import { mapAgentNodeToModel } from '../../utils/load/nodes/agent-node.mapper';
 import { mapSubGraphNodeToModel } from '../../utils/load/nodes/subgraph-node.mapper';
-import { LIVE_WEBHOOK_TRIGGER_ID, liveAgent, liveGraph } from '../../utils/testing/live-graph.fixture';
+import { LIVE_NODE_ID, LIVE_WEBHOOK_TRIGGER_ID, liveAgent, liveGraph } from '../../utils/testing/live-graph.fixture';
 import { FlowBaseNodeComponent } from './flow-base-node.component';
 
 /** The node reads webhook trigger states through services that need HttpClient; only trigger nodes send a request. */
@@ -146,8 +147,12 @@ describe('FlowBaseNodeComponent "on" dot of a trigger node', () => {
     it('follows a switch from the node panel, both ways, without making the flow unsaved', () => {
         setUp();
         const node = webhookNode(LIVE_WEBHOOK_TRIGGER_ID);
-        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [] });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: [],
+        });
         const unsaved = TestBed.inject(SavedFlowStateService).hasUnsavedChanges;
         const fixture = render(node);
         answerTriggerList([trigger(LIVE_WEBHOOK_TRIGGER_ID, true)]);
@@ -223,5 +228,67 @@ describe('FlowBaseNodeComponent agent model warning', () => {
         { case: "the organization's defaults are still loading", orgDefaults: 'loading' as const, expected: [] },
     ])('warns about an agent on the default model only when $case', ({ orgDefaults, expected }) => {
         expect(noLlmWarnings(render(orgDefaults))).toEqual(expected);
+    });
+});
+
+describe('FlowBaseNodeComponent warning of files the flow does not give an agent', () => {
+    const FLOW_ID = 42;
+    const MISSING_FILES_HOVER = 'Some files this agent asks for are not in the flow files.';
+
+    /**
+     * The saved agent node, after the editor loaded the summary of the saved flow: its surfaces ask View and Edit on
+     * `finance/`, and the flow gives `givenActions` of it.
+     */
+    function render(givenActions: string[]): HTMLElement {
+        TestBed.configureTestingModule({
+            providers: [
+                ...HTTP_PROVIDERS,
+                { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(false) } },
+                { provide: AgentDefinitionsApiService, useValue: { definitions: signal([]) } },
+                { provide: LlmConfigStorageService, useValue: { isConfigsLoaded: signal(false), configs: signal([]) } },
+                { provide: KeyValueTablesStorageService, useValue: { tables: signal([]), loadTables: () => of([]) } },
+            ],
+        });
+        TestBed.inject(FlowFileAccessStore).load(FLOW_ID);
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url.endsWith(`graphs/${FLOW_ID}/storage-access-summary/`))
+            .flush({
+                storage_file_permissions: [],
+                nodes: [
+                    {
+                        node_type: 'agent_node',
+                        id: LIVE_NODE_ID.agent,
+                        node_name: 'Agent',
+                        is_file_access_locked: false,
+                        surface_file_requests: [
+                            {
+                                storage_file: 14,
+                                reference_names: { storage_file: 'finance/' },
+                                requested_actions: ['read', 'update'],
+                                given_actions: givenActions,
+                            },
+                        ],
+                    },
+                ],
+            });
+        const fixture = TestBed.createComponent(FlowBaseNodeComponent);
+        fixture.componentRef.setInput('node', mapAgentNodeToModel({ ...liveAgent, agent_definition: 3 }));
+        fixture.detectChanges();
+        return fixture.nativeElement;
+    }
+
+    /** The hovers of the node's header badge: one warning's own, or every warning of a chip on its own line. */
+    function badgeHovers(host: HTMLElement): string {
+        return Array.from<HTMLElement>(host.querySelectorAll('.node-badge'))
+            .map((badge) => getDebugNode(badge)!.injector.get(MatTooltip).message)
+            .join('\n');
+    }
+
+    it.each([
+        { case: 'nothing given', givenActions: [], warns: true },
+        { case: 'less given', givenActions: ['read'], warns: false },
+        { case: 'all given', givenActions: ['read', 'update'], warns: false },
+    ])('shows the badge only when the flow gives nothing of a request: $case', ({ givenActions, warns }) => {
+        expect(badgeHovers(render(givenActions)).includes(MISSING_FILES_HOVER)).toBe(warns);
     });
 });

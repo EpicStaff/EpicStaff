@@ -91,8 +91,9 @@ def _org_admin(django_user_model, org):
 
 
 def _flows_update_only(django_user_model, org):
-    # Passes the view gate, but the LLM config dependency needs LLM_CONFIGS.CREATE.
-    role = _custom_role(org, {ResourceType.FLOWS: Permission.UPDATE})
+    # View and Edit on flows pass the view gate (a flow the role cannot View answers
+    # 404), but the LLM config dependency needs LLM_CONFIGS.CREATE.
+    role = _custom_role(org, {ResourceType.FLOWS: Permission.READ | Permission.UPDATE})
     return _member(django_user_model, org, role, "flows-only@example.com")
 
 

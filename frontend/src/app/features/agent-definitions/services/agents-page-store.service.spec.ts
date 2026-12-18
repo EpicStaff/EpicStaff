@@ -10,9 +10,10 @@ import { PermissionsService } from '../../../services/auth/permissions.service';
 import { ProfileService } from '../../../services/auth/profile.service';
 import { ConfigService } from '../../../services/config';
 import { ToastService } from '../../../services/notifications';
+import { entityRefusalEnvelope } from '../../../shared/testing/error-envelope.testing';
 import { storedZip } from '../../../shared/utils/read-export-envelope.testing';
 import { AgentDefinition, CreateAgentDefinitionRequest } from '../models/agent-definition.model';
-import { Surface } from '../models/surface.model';
+import { Surface, SurfaceStorageItem } from '../models/surface.model';
 import { SurfaceUsage } from '../models/surface-usage.model';
 import { BranchTreeNode, ExplorerGroupBlock } from '../models/tree-node.model';
 import { AgentDefinitionsApiService } from './agent-definitions-api.service';
@@ -43,7 +44,7 @@ function surface(id: number, name: string, groupId: number | null, ownerAgentId:
     return { id, name, group: groupId, owner_agent: ownerAgentId } as Partial<Surface> as Surface;
 }
 
-const NO_USAGE: SurfaceUsage = { agents: [], flows: [], hiddenAgentCount: 0, hiddenFlowCount: 0 };
+const NO_USAGE: SurfaceUsage = { agents: [], flows: [] };
 
 /**
  * The real store over fake HTTP edges, loaded with the given rows. Like the API, PATCH and POST answer
@@ -864,5 +865,96 @@ describe('AgentsPageStore surface usage', () => {
 
         expect(result).toBeNull();
         expect(error).toHaveBeenCalledOnce();
+    });
+});
+
+describe('AgentsPageStore surface copies and file access refusals', () => {
+    const VISIBLE_ROW: SurfaceStorageItem = {
+        storage_file: 7,
+        can_list: 'allow',
+        can_view: 'allow',
+        can_edit: 'unset',
+        can_delete: 'unset',
+    };
+    const HIDDEN_ROW: SurfaceStorageItem = {
+        storage_file: null,
+        can_list: 'unset',
+        can_view: 'allow',
+        can_edit: 'unset',
+        can_delete: 'unset',
+        reference_names: { storage_file: 'salaries.xlsx' },
+    };
+    const RESEARCH = {
+        id: 20,
+        org: 1,
+        name: 'Research',
+        instructions: '',
+        owner_agent: null,
+        group: null,
+        python_tools: [],
+        mcp_tools: [],
+        storage_items: [VISIBLE_ROW, HIDDEN_ROW],
+        knowledge: [],
+        created_at: '',
+        updated_at: '',
+        created_by: null,
+        last_edited_by: null,
+        last_edited_at: null,
+    } as Surface;
+    const FOLDER_REFUSAL_SENTENCE =
+        'You can\'t give a machine view on the folder "hr": your role lacks View on something inside it.';
+    const FOLDER_REFUSAL = entityRefusalEnvelope(FOLDER_REFUSAL_SENTENCE, {
+        denied_entities: [{ entity_type: 'file', id: 31, name: 'hr', action: 'read' }],
+    });
+    let store: AgentsPageStore;
+    let backend: HttpTestingController;
+    let toast: ToastService;
+
+    beforeEach(() => {
+        ({ store, backend } = storeOverFakeBackend());
+        toast = TestBed.inject(ToastService);
+        vi.spyOn(toast, 'error');
+        vi.spyOn(toast, 'warning');
+    });
+
+    afterEach(() => backend.verify());
+
+    it('copies only the rows of files the user can see, and says once, without a number, that some were left out', () => {
+        loadPage(store, backend, [], [RESEARCH]);
+
+        store.duplicateSurface(RESEARCH.id);
+        const request = backend.expectOne({ method: 'POST', url: SURFACES_URL });
+        request.flush({ ...RESEARCH, ...request.request.body, id: 21 });
+
+        expect(request.request.body.storage_items).toEqual([VISIBLE_ROW]);
+        expect(toast.warning).toHaveBeenCalledOnce();
+        const [warning] = vi.mocked(toast.warning).mock.calls[0];
+        expect(warning).toContain("you don't have access to");
+        expect(warning).not.toContain("can't see");
+        expect(warning).not.toMatch(/\d/);
+    });
+
+    it.each([
+        {
+            case: 'a new surface',
+            create: (pageStore: AgentsPageStore) =>
+                pageStore.saveNewSurface({ name: 'Inbox', storage_items: [VISIBLE_ROW] }),
+            surfaceId: null,
+        },
+        {
+            case: 'a copy',
+            create: (pageStore: AgentsPageStore) => pageStore.duplicateSurface(RESEARCH.id),
+            surfaceId: RESEARCH.id,
+        },
+    ])('tells a refused file access of $case on its card, not in a toast', ({ create, surfaceId }) => {
+        loadPage(store, backend, [], [RESEARCH]);
+
+        create(store);
+        backend
+            .expectOne({ method: 'POST', url: SURFACES_URL })
+            .flush(FOLDER_REFUSAL, { status: 403, statusText: 'Forbidden' });
+
+        expect(store.surfaceSaveError()).toMatchObject({ surfaceId, fileAccessRefusal: FOLDER_REFUSAL_SENTENCE });
+        expect(toast.error).not.toHaveBeenCalled();
     });
 });

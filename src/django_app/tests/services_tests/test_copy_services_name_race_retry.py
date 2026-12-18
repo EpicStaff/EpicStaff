@@ -70,15 +70,15 @@ def _make_mcp_tool(org, name) -> McpTool:
 
 
 def _copy_python_tool(source, org):
-    return PythonCodeToolCopyService().copy(source).name
+    return PythonCodeToolCopyService().copy(source).instance.name
 
 
 def _copy_mcp_tool(source, org):
-    return McpToolCopyService().copy(source).name
+    return McpToolCopyService().copy(source).instance.name
 
 
 def _copy_graph(source, org):
-    return GraphCopyService().copy(source, org_id=org.id).name
+    return GraphCopyService().copy(source, org_id=org.id).instance.name
 
 
 @pytest.mark.django_db(transaction=True)
@@ -146,7 +146,7 @@ def test_agent_concurrent_copies_of_same_source_get_unique_names():
     user = _make_superadmin("agent-same-source@example.com")
 
     def _copy() -> tuple[str, str]:
-        new_agent = AgentDefinitionCopyService().copy(source, org_id=org.id, user=user)
+        new_agent = AgentDefinitionCopyService().copy(source, org_id=org.id, user=user).instance
         return new_agent.name, Surface.objects.get(owner_agent=new_agent).name
 
     outcomes = run_concurrently([_copy for _ in range(4)])
@@ -181,8 +181,8 @@ def test_agent_copies_locking_crossed_name_families_do_not_deadlock():
 
     outcomes = run_concurrently(
         [
-            lambda: AgentDefinitionCopyService().copy(alpha, org_id=org.id, user=user).name,
-            lambda: AgentDefinitionCopyService().copy(beta, org_id=org.id, user=user).name,
+            lambda: AgentDefinitionCopyService().copy(alpha, org_id=org.id, user=user).instance.name,
+            lambda: AgentDefinitionCopyService().copy(beta, org_id=org.id, user=user).instance.name,
         ]
         * 2
     )

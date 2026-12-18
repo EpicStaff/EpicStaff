@@ -5,6 +5,8 @@ from django.core.exceptions import ValidationError
 from django.db.models import CharField, Exists, F, IntegerField, OuterRef
 from django.db.models.functions import Cast, Extract
 from django_filters import rest_framework as filters
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework.filters import BaseFilterBackend, OrderingFilter
 
 from tables.models import GraphSessionMessage
@@ -134,7 +136,32 @@ def filter_sessions_by_id_search(queryset, search: str):
     return queryset.annotate(id_text=Cast("id", CharField())).filter(id_text__contains=search)
 
 
+def _item_id_filter(field_name: str) -> filters.NumberFilter:
+    """Filter rows by the id of the item they belong to, read as a plain number.
+
+    A choice of items (`ModelChoiceFilter`) would answer an item that does not exist with
+    a 400 and any other with a list: then an item the caller cannot view, or one of
+    another organization, would tell that it exists. As a number every id answers alike;
+    the rows of an item the caller cannot view are already left out of the list.
+
+    Args:
+        field_name: The id column filtered, e.g. "graph_id".
+    """
+    return extend_schema_field(OpenApiTypes.INT)(filters.NumberFilter(field_name=field_name))
+
+
+class _FlowContentFilterSet(filters.FilterSet):
+    graph = _item_id_filter("graph_id")
+
+
+class _FlowContentFilterBackend(filters.DjangoFilterBackend):
+    """Builds a viewset's `filterset_fields` filter with `graph` read as a plain number."""
+
+    filterset_base = _FlowContentFilterSet
+
+
 class SessionFilter(filters.FilterSet):
+    graph_id = _item_id_filter("graph_id")
     status = CharInFilter(field_name="status", lookup_expr="in")
     id_search = filters.CharFilter(method="filter_by_id_search")
     node_name = filters.CharFilter(
@@ -253,6 +280,8 @@ class IsFavoriteFilterMixin(filters.FilterSet):
 
 
 class PythonCodeToolFilter(IsFavoriteFilterMixin, filters.FilterSet):
+    python_code = _item_id_filter("python_code_id")
+
     class Meta:
         model = PythonCodeTool
         fields = ["name", "python_code"]

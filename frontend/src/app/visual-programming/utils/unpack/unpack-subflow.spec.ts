@@ -120,12 +120,14 @@ describe('unpackSubflow', () => {
         const parentFlow: FlowModel = {
             nodes: [makeStartNode('parent-start'), makeSubGraphNode('sg-1')],
             connections: [],
+            storageFilePermissions: [],
         };
         const taskA = makeNode('task-a', NodeType.TASK, { backendId: 123, position: { x: 100, y: 0 } });
         const taskB = makeNode('task-b', NodeType.TASK, { backendId: 456, position: { x: 300, y: 0 } });
         const subflowModel: FlowModel = {
             nodes: [makeStartNode('sub-start'), taskA, taskB, makeEndNode('sub-end')],
             connections: [],
+            storageFilePermissions: [],
         };
 
         const result = unpackSubflow(parentFlow, 'sg-1', subflowModel, numbersAfter(0));
@@ -152,6 +154,7 @@ describe('unpackSubflow', () => {
                 makeConnection('outside', 'sg-1', 'python-out', 'subgraph-in'),
                 makeConnection('sg-1', 'downstream', 'subgraph-out', 'python-in'),
             ],
+            storageFilePermissions: [],
         };
         const subflowModel: FlowModel = {
             nodes: [
@@ -167,6 +170,7 @@ describe('unpackSubflow', () => {
                 makeConnection('task-a', 'task-c', 'task-out', 'python-in'),
                 makeConnection('task-c', 'sub-end', 'python-out', 'end-in'),
             ],
+            storageFilePermissions: [],
         };
 
         const result = unpackSubflow(parentFlow, 'sg-1', subflowModel, numbersAfter(0));
@@ -185,7 +189,7 @@ describe('unpackSubflow', () => {
         const subGraphNode = makeSubGraphNode('sg-1', {
             input_map: { parentKey: 'parentValue', sharedKey: 'fromParent', number: 'variables.number' },
         });
-        const parentFlow: FlowModel = { nodes: [subGraphNode], connections: [] };
+        const parentFlow: FlowModel = { nodes: [subGraphNode], connections: [], storageFilePermissions: [] };
         const subflowModel: FlowModel = {
             nodes: [
                 makeStartNode('sub-start'),
@@ -198,6 +202,7 @@ describe('unpackSubflow', () => {
                 makeConnection('sub-start', 'entry', 'start-start', 'task-in'),
                 makeConnection('entry', 'inner', 'task-out', 'task-in'),
             ],
+            storageFilePermissions: [],
         };
 
         const result = unpackSubflow(parentFlow, 'sg-1', subflowModel, numbersAfter(0));
@@ -232,10 +237,15 @@ describe('unpackSubflow', () => {
                 },
             },
         });
-        const parentFlow: FlowModel = { nodes: [cdtNode, makeSubGraphNode('sg-1')], connections: [] };
+        const parentFlow: FlowModel = {
+            nodes: [cdtNode, makeSubGraphNode('sg-1')],
+            connections: [],
+            storageFilePermissions: [],
+        };
         const subflowModel: FlowModel = {
             nodes: [makeStartNode('sub-start'), makeNode('task-a', NodeType.TASK)],
             connections: [makeConnection('sub-start', 'task-a', 'start-start', 'task-in')],
+            storageFilePermissions: [],
         };
 
         const result = unpackSubflow(parentFlow, 'sg-1', subflowModel, numbersAfter(0));
@@ -252,8 +262,16 @@ describe('unpackSubflow', () => {
             node_name: 'DT',
             data: { name: 'DT', table: { default_next_node: 'sg-1', next_error_node: null, condition_groups: [] } },
         });
-        const parentFlow: FlowModel = { nodes: [dtNode, makeSubGraphNode('sg-1')], connections: [] };
-        const subflowModel: FlowModel = { nodes: [makeNode('task-a', NodeType.TASK)], connections: [] };
+        const parentFlow: FlowModel = {
+            nodes: [dtNode, makeSubGraphNode('sg-1')],
+            connections: [],
+            storageFilePermissions: [],
+        };
+        const subflowModel: FlowModel = {
+            nodes: [makeNode('task-a', NodeType.TASK)],
+            connections: [],
+            storageFilePermissions: [],
+        };
 
         const result = unpackSubflow(parentFlow, 'sg-1', subflowModel, numbersAfter(0));
 
@@ -262,9 +280,13 @@ describe('unpackSubflow', () => {
     });
 
     it('throws when the subflow node is not in the parent flow', () => {
-        const parentFlow: FlowModel = { nodes: [makeStartNode('parent-start')], connections: [] };
+        const parentFlow: FlowModel = {
+            nodes: [makeStartNode('parent-start')],
+            connections: [],
+            storageFilePermissions: [],
+        };
 
-        const emptySubflow: FlowModel = { nodes: [], connections: [] };
+        const emptySubflow: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
 
         expect(() => unpackSubflow(parentFlow, 'nonexistent', emptySubflow, numbersAfter(0))).toThrow(
             'SubGraphNode with id "nonexistent" not found in parent flow'
@@ -274,9 +296,17 @@ describe('unpackSubflow', () => {
     describe('names and numbers of the inlined nodes', () => {
         function unpackInto(parentNodes: NodeModel[], subflowNodes: NodeModel[]): NodeModel[] {
             const flowService = TestBed.inject(FlowService);
-            const parentFlow: FlowModel = { nodes: [...parentNodes, makeSubGraphNode('sg-1')], connections: [] };
+            const parentFlow: FlowModel = {
+                nodes: [...parentNodes, makeSubGraphNode('sg-1')],
+                connections: [],
+                storageFilePermissions: [],
+            };
             flowService.setFlow(parentFlow);
-            const subflowModel: FlowModel = { nodes: [makeStartNode('sub-start'), ...subflowNodes], connections: [] };
+            const subflowModel: FlowModel = {
+                nodes: [makeStartNode('sub-start'), ...subflowNodes],
+                connections: [],
+                storageFilePermissions: [],
+            };
 
             const result = unpackSubflow(parentFlow, 'sg-1', subflowModel, () => flowService.getNextNodeNumber());
 

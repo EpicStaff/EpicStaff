@@ -2,8 +2,7 @@ from ai_models.utils.litellm_model_info import resolve_context_window
 from drf_spectacular.utils import extend_schema
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
-from rbac.access.asserts import assert_org_permission
-from rbac.models.enums import Permission, ResourceType
+from rbac.models.enums import Permission
 from rbac.scoping.mixins import OrgScopedServiceViewSetMixin
 from rest_framework import status
 from rest_framework.exceptions import ErrorDetail
@@ -132,12 +131,8 @@ class NaiveRagSuggestParamsView(OrgScopedServiceViewSetMixin, APIView):
     def post(self, request):
         req = _parse_body(request, NaiveRagSuggestInput)
 
-        self.get_in_active_org_or_404(SourceCollection, req.knowledge_collection_id)
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.READ,
+        self.get_in_active_org_or_404(
+            SourceCollection, req.knowledge_collection_id, entity_action=Permission.READ
         )
 
         metrics = CollectionManagementService.get_collection_metrics(
@@ -157,12 +152,8 @@ class GraphRagSuggestParamsView(OrgScopedServiceViewSetMixin, APIView):
     def post(self, request):
         req = _parse_body(request, GraphRagSuggestInput)
 
-        self.get_in_active_org_or_404(SourceCollection, req.knowledge_collection_id)
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.READ,
+        self.get_in_active_org_or_404(
+            SourceCollection, req.knowledge_collection_id, entity_action=Permission.READ
         )
 
         try:

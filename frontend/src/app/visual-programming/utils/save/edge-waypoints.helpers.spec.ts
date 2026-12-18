@@ -21,12 +21,28 @@ describe('unsaved changes from edge bends', () => {
         const flowService = TestBed.inject(FlowService);
         const savedFlowState = TestBed.inject(SavedFlowStateService);
 
-        savedFlowState.setSavedFlow({ nodes: [], connections: [connection([{ x: 1, y: 1 }], false)] });
-        flowService.setFlow({ nodes: [], connections: [connection([{ x: 9, y: 9 }], false)] });
+        savedFlowState.setSavedFlow({
+            nodes: [],
+            connections: [connection([{ x: 1, y: 1 }], false)],
+            storageFilePermissions: [],
+        });
+        flowService.setFlow({
+            nodes: [],
+            connections: [connection([{ x: 9, y: 9 }], false)],
+            storageFilePermissions: [],
+        });
         expect(savedFlowState.hasUnsavedChanges()).toBe(false);
 
-        savedFlowState.setSavedFlow({ nodes: [], connections: [connection([{ x: 1, y: 1 }], true)] });
-        flowService.setFlow({ nodes: [], connections: [connection([{ x: 9, y: 9 }], true)] });
+        savedFlowState.setSavedFlow({
+            nodes: [],
+            connections: [connection([{ x: 1, y: 1 }], true)],
+            storageFilePermissions: [],
+        });
+        flowService.setFlow({
+            nodes: [],
+            connections: [connection([{ x: 9, y: 9 }], true)],
+            storageFilePermissions: [],
+        });
         expect(savedFlowState.hasUnsavedChanges()).toBe(true);
     });
 });

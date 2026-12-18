@@ -190,8 +190,12 @@ def _reconcile_role(name: str, state: _RoleState, result: SeedResult) -> None:
     current = {row.resource_type: row for row in role.permissions_set.all()}
     for resource_type, mask in state.masks.items():
         row = current.pop(resource_type, None)
+        # A built-in role holds no rules of its own on single items, so its computed
+        # mask (`allowed_permissions`) is always its permissions.
         if row is None:
-            RolePermission.objects.create(role=role, resource_type=resource_type, permissions=mask)
+            RolePermission.objects.create(
+                role=role, resource_type=resource_type, permissions=mask, allowed_permissions=mask
+            )
             result.changes.append(
                 f"{name}.{resource_type}: granted {_describe(resource_type, mask)}"
             )
@@ -200,8 +204,15 @@ def _reconcile_role(name: str, state: _RoleState, result: SeedResult) -> None:
                 f"{name}.{resource_type}: {_describe(resource_type, row.permissions)}"
                 f" -> {_describe(resource_type, mask)}"
             )
-            row.permissions = mask
-            row.save(update_fields=["permissions"])
+            row.permissions = row.allowed_permissions = mask
+            row.save(update_fields=["permissions", "allowed_permissions"])
+        elif row.allowed_permissions != mask:
+            result.changes.append(
+                f"{name}.{resource_type}: computed mask corrected to"
+                f" {_describe(resource_type, mask)}"
+            )
+            row.allowed_permissions = mask
+            row.save(update_fields=["allowed_permissions"])
     # Whatever the file no longer lists is revoked.
     for resource_type, row in current.items():
         result.changes.append(

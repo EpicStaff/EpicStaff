@@ -9,6 +9,8 @@ export interface SystemOneConfig extends AuthorshipFields {
     /** The Jev version (TypeSafe) or the OpenAI model; unset for the LLM provider. */
     model_name: string | null;
     api_key_secret_id: number | null;
+    /** The names of the items the fields reference; a secret the reader can't see has a null id and a name here. */
+    reference_names?: { api_key_secret_id?: string | null };
     /** The LLM config answering the questions; set for the LLM provider only. */
     llm_config: number | null;
     created_at: string;

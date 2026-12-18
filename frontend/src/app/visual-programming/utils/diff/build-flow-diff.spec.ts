@@ -4,6 +4,7 @@ import { RestoreWarning } from '../../../features/flows/models/graph.model';
 import { GraphVersionSnapshot, SnapshotNode } from '../../../features/flows/models/graph-version-preview.model';
 import { AgentNodeTaskUi } from '../../core/models/agent-node.model';
 import { FlowModel } from '../../core/models/flow.model';
+import { FlowFilePermission } from '../../core/models/flow-files.model';
 import { NodeModel } from '../../core/models/node.model';
 import { buildFlowModelFromGraphDto, buildPreviewFlowModel } from '../load';
 import { LIVE_NODE_ID as ID, LIVE_NODE_UUID as UUID, liveGraph } from '../testing/live-graph.fixture';
@@ -16,7 +17,9 @@ import {
     buildFlowDiff,
     buildVersionKeyValueTableNames,
     buildVersionWarningReferences,
+    FIELD_DISPLAY,
     FieldChange,
+    FieldName,
     FlowDiff,
     jsonChangeFor,
     NodeDiffEntry,
@@ -55,9 +58,13 @@ function diffVersion(
     options: { warnings?: RestoreWarning[]; liveFlow?: FlowModel } = {}
 ): FlowDiff {
     const secretsByName = new Map(Object.entries(RESOLVED_SECRETS));
-    const { flow, snapshotIdToCanvasId } = buildPreviewFlowModel(version, secretsByName, SNAPSHOT_AVAILABLE_FLOWS);
+    const { flow, snapshotIdToCanvasId, storedFlowFiles } = buildPreviewFlowModel(
+        version,
+        secretsByName,
+        SNAPSHOT_AVAILABLE_FLOWS
+    );
     return buildFlowDiff({
-        versionFlow: flow,
+        versionFlow: { ...flow, storageFilePermissions: storedFlowFiles },
         liveFlow: options.liveFlow ?? loadLive(),
         versionWarningReferences: buildVersionWarningReferences(options.warnings ?? [], snapshotIdToCanvasId),
         versionKeyValueTableNames: buildVersionKeyValueTableNames(version.nodes, snapshotIdToCanvasId),
@@ -104,6 +111,7 @@ function withoutNode(flow: FlowModel, nodeUuid: string): FlowModel {
         connections: flow.connections.filter(
             (connection) => connection.sourceNodeId !== id && connection.targetNodeId !== id
         ),
+        storageFilePermissions: [],
     };
 }
 
@@ -339,61 +347,6 @@ describe('buildFlowDiff', () => {
         expect(entryOf(diff, testCase.nodeUuid).fields).toEqual([
             expect.objectContaining({ path: testCase.path, current: testCase.current, version: testCase.version }),
         ]);
-    });
-
-    describe('storage grants', () => {
-        const READ_WRITE = { read: true, write: true, delete: false };
-        const EVERYTHING = { read: true, write: true, delete: true };
-
-        // The fixture's version holds no grants, which restores as every box ticked.
-        it.each([
-            fieldCase(NodeType.PYTHON, UUID.python, (node) => ({ ...node, storageGrants: READ_WRITE }), {
-                path: 'storage_grants',
-                current: READ_WRITE,
-                version: EVERYTHING,
-            }),
-            fieldCase(NodeType.WEBHOOK_TRIGGER, UUID.webhook, (node) => ({ ...node, storageGrants: READ_WRITE }), {
-                path: 'storage_grants',
-                current: READ_WRITE,
-                version: EVERYTHING,
-            }),
-            fieldCase(
-                NodeType.CLASSIFICATION_TABLE,
-                UUID.classificationTable,
-                (node) => ({ ...node, preStorageGrants: READ_WRITE }),
-                { path: 'pre_storage_grants', current: READ_WRITE, version: EVERYTHING }
-            ),
-            fieldCase(
-                NodeType.CLASSIFICATION_TABLE,
-                UUID.classificationTable,
-                (node) => ({ ...node, postStorageGrants: READ_WRITE }),
-                { path: 'post_storage_grants', current: READ_WRITE, version: EVERYTHING }
-            ),
-        ])('$type: lowering access on the canvas is a change ($path)', (testCase) => {
-            const diff = diffVersion(snapshot, { liveFlow: testCase.edit(loadLive()) });
-
-            expect(entryOf(diff, testCase.nodeUuid).fields).toEqual([
-                expect.objectContaining({ path: testCase.path, current: testCase.current, version: testCase.version }),
-            ]);
-        });
-
-        it('treats a node with no grants and one with every box ticked as the same', () => {
-            const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({
-                ...node,
-                storageGrants: EVERYTHING,
-            }));
-
-            expect(entryOf(diffVersion(snapshot, { liveFlow }), UUID.python).fields).toEqual([]);
-        });
-
-        it('shows no access as a change from a version that restores every box ticked', () => {
-            const none = { read: false, write: false, delete: false };
-            const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({ ...node, storageGrants: none }));
-
-            expect(entryOf(diffVersion(snapshot, { liveFlow }), UUID.python).fields).toEqual([
-                expect.objectContaining({ path: 'storage_grants', current: none, version: EVERYTHING }),
-            ]);
-        });
     });
 
     // The canvas keeps a node it saved as it sent it: the text as typed and no timeout of its own. The backend stores
@@ -699,6 +652,7 @@ describe('buildFlowDiff', () => {
                     targetNodeId: 'version-only',
                 },
             ],
+            storageFilePermissions: [],
         };
         const live = loadLive();
         const liveFlow: FlowModel = {
@@ -781,6 +735,7 @@ describe('buildFlowDiff', () => {
                 waypoints: [{ x: 1, y: 2 }],
                 userAdjustedWaypoints: true,
             })),
+            storageFilePermissions: [],
         };
         const recoloured = updateNode(moved, NodeType.NOTE, (node) => ({
             ...node,
@@ -1483,6 +1438,7 @@ describe('buildFlowDiff', () => {
                 // Touches the canvas-only node, so its key holds a canvas id that differs between the two diffs.
                 { ...after.connections[0], id: 'edge-to-new-node', targetNodeId: 'new-node' },
             ],
+            storageFilePermissions: [],
         };
         expect(python).not.toBe(canvasIdOf(after, UUID.python));
 
@@ -1544,6 +1500,168 @@ describe('buildFlowDiff', () => {
             deleted: forward.summary.added,
             edgesAdded: forward.summary.edgesDeleted,
             edgesDeleted: forward.summary.edgesAdded,
+        });
+    });
+
+    describe('Flow files', () => {
+        const contractsRow: FlowFilePermission = {
+            storage_file: 7,
+            actions: ['list'],
+            reference_names: { storage_file: 'contracts/' },
+        };
+        const reportRow: FlowFilePermission = {
+            storage_file: 12,
+            actions: ['list', 'read'],
+            reference_names: { storage_file: 'reports/q3.xlsx' },
+        };
+        // Rows of files the reader can't view: no id, only the name.
+        const salariesRow: FlowFilePermission = {
+            storage_file: null,
+            actions: ['read'],
+            reference_names: { storage_file: 'payroll/salaries.xlsx' },
+        };
+        const bonusesRow: FlowFilePermission = {
+            storage_file: null,
+            actions: ['read'],
+            reference_names: { storage_file: 'payroll/bonuses.xlsx' },
+        };
+
+        /** The fixture flow with these Flow files rows and, when given, these picks on its Python node. */
+        function flowWithFiles(rows: FlowFilePermission[], pythonPicks?: (number | null)[]): FlowModel {
+            const flow: FlowModel = { ...loadLive(), storageFilePermissions: rows };
+            return pythonPicks === undefined
+                ? flow
+                : updateNode(flow, NodeType.PYTHON, (node) => ({ ...node, graphStorageFilePermissions: pythonPicks }));
+        }
+
+        /** Each field change by its label, with the picks in a fixed order: picks have no order of their own. */
+        function labelledPickChanges(entry: NodeDiffEntry) {
+            const sorted = (value: unknown) => [...(value as string[])].sort();
+            return entry.fields.map((change) => ({
+                label: FIELD_DISPLAY[change.field as FieldName].label,
+                current: sorted(change.current),
+                version: sorted(change.version),
+            }));
+        }
+
+        it('a pick added between two versions is one change on Files, named by the file', () => {
+            const rows = [contractsRow, reportRow];
+
+            const diff = buildFlowDiff({
+                liveFlow: flowWithFiles(rows, [7]),
+                versionFlow: flowWithFiles(rows, [7, 12]),
+                ...NO_VERSION_INPUTS,
+            });
+
+            expect(labelledPickChanges(entryOf(diff, UUID.python))).toEqual([
+                { label: 'Files', current: ['contracts/'], version: ['contracts/', 'reports/q3.xlsx'] },
+            ]);
+        });
+
+        it('shows rows added, removed and with changed actions once each, actions in column order', () => {
+            const archiveRow: FlowFilePermission = {
+                storage_file: 30,
+                actions: ['list'],
+                reference_names: { storage_file: 'archive/' },
+            };
+            const invoicesRow: FlowFilePermission = {
+                storage_file: 40,
+                actions: ['delete', 'list'],
+                reference_names: { storage_file: 'invoices/' },
+            };
+            const reportWithEdit: FlowFilePermission = { ...reportRow, actions: ['update', 'list', 'read'] };
+
+            const diff = buildFlowDiff({
+                liveFlow: flowWithFiles([contractsRow, reportRow, salariesRow, archiveRow]),
+                versionFlow: flowWithFiles([invoicesRow, salariesRow, reportWithEdit, contractsRow]),
+                ...NO_VERSION_INPUTS,
+            });
+
+            expect([...diff.flowFiles].sort((left, right) => left.name.localeCompare(right.name))).toEqual([
+                { name: 'archive/', status: 'deleted', current: ['List'], version: null },
+                { name: 'invoices/', status: 'added', current: null, version: ['List', 'Delete'] },
+                {
+                    name: 'reports/q3.xlsx',
+                    status: 'changed',
+                    current: ['List', 'View'],
+                    version: ['List', 'View', 'Edit'],
+                },
+            ]);
+        });
+
+        // A restore leaves the rows the reader can't view as they are now, so the diff shows no change of theirs.
+        it('shows no hidden row, whether its actions differ or it is on one side only', () => {
+            const salariesWithEdit: FlowFilePermission = { ...salariesRow, actions: ['list', 'read', 'update'] };
+
+            const diff = buildFlowDiff({
+                liveFlow: flowWithFiles([contractsRow, salariesRow, bonusesRow]),
+                versionFlow: flowWithFiles([contractsRow, salariesWithEdit]),
+                ...NO_VERSION_INPUTS,
+            });
+
+            expect(diff.flowFiles).toEqual([]);
+        });
+
+        // A restore never changes a pick of a file the reader can't view, so hidden picks are left out on both sides.
+        it.each([
+            {
+                name: 'one hidden pick becoming two is no change',
+                currentPicks: [null],
+                versionPicks: [null, null],
+                status: 'unchanged',
+                changes: [],
+            },
+            {
+                name: 'the same picks in another order are no change',
+                currentPicks: [null, 12, 7],
+                versionPicks: [7, null, 12],
+                status: 'unchanged',
+                changes: [],
+            },
+            {
+                name: 'a visible pick added beside hidden ones is a change of only the visible file',
+                currentPicks: [null],
+                versionPicks: [null, null, 12],
+                status: 'changed',
+                changes: [{ label: 'Files', current: [], version: ['reports/q3.xlsx'] }],
+            },
+        ])('$name', ({ currentPicks, versionPicks, status, changes }) => {
+            const rows = [contractsRow, reportRow, salariesRow, bonusesRow];
+
+            const diff = buildFlowDiff({
+                liveFlow: flowWithFiles(rows, currentPicks),
+                versionFlow: flowWithFiles(rows, versionPicks),
+                ...NO_VERSION_INPUTS,
+            });
+
+            const entry = entryOf(diff, UUID.python);
+            expect(entry.status).toBe(status);
+            expect(labelledPickChanges(entry)).toEqual(changes);
+        });
+
+        // A version saved before Flow files existed has no rows: a restore leaves the flow's rows and picks as they are.
+        it.each([
+            {
+                name: 'without Flow files leaves rows and picks alone',
+                storedRows: undefined,
+                rowChanges: [],
+                pickChanges: [],
+            },
+            {
+                name: 'with no Flow files removes the visible rows and their picks',
+                storedRows: [],
+                rowChanges: [{ name: 'contracts/', status: 'deleted', current: ['List'], version: null }],
+                pickChanges: [{ label: 'Files', current: ['contracts/'], version: [] }],
+            },
+        ])('a version $name', ({ storedRows, rowChanges, pickChanges }) => {
+            // The fixture's version predates Flow files: it has no `storage_file_permissions` key.
+            expect(Object.hasOwn(snapshot, 'storage_file_permissions')).toBe(false);
+            const version = storedRows ? { ...snapshot, storage_file_permissions: storedRows } : snapshot;
+
+            const diff = diffVersion(version, { liveFlow: flowWithFiles([contractsRow, salariesRow], [7]) });
+
+            expect(diff.flowFiles).toEqual(rowChanges);
+            expect(labelledPickChanges(entryOf(diff, UUID.python))).toEqual(pickChanges);
         });
     });
 });

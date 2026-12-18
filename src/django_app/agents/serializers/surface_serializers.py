@@ -2,12 +2,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from rbac.access.entity_permissions.registry import _FILE_KIND_CODE
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
-from rbac.scoping.fields import (
-    OrgScopedPrimaryKeyRelatedField,
-    OrgVisiblePrimaryKeyRelatedField,
+from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_fields import (
+    EntityPermissionRelatedField,
+    _OwnerFollowingRelatedField,
+    _saved_row_and_path_to,
 )
+from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
+from rest_framework.fields import empty
 from tables.constants.knowledge_constants import (
     COMMUNITY_LEVEL_MAX,
     COMMUNITY_LEVEL_MIN,
@@ -46,11 +51,16 @@ from tables.constants.knowledge_constants import (
     TOP_P_MAX,
     TOP_P_MIN,
 )
-from tables.models.graph_models import StorageFile
-from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.label_models import Label
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeTool
+from tables.serializers.utils.reference_names import (
+    ReferenceNamesSerializerMixin,
+    _RequestReferences,
+    _values_at,
+)
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.compiler import _is_normalized_path
+from tables.services.machine_file_access.rows import _validated_rows_of
+from tables.services.machine_file_access.surface_rows import _assert_surface_rows_may_be_set
 from tables.validators.finite_number_validator import validate_finite_number
 from tables.validators.search_config_validator import validate_proportion_sum
 
@@ -73,22 +83,57 @@ from agents.services.surface_service import SurfaceService
 from agents.validators.surface_validator import SurfaceValidator
 
 
-class SurfacePythonToolReadSerializer(serializers.ModelSerializer):
+class _HiddenStorageFileReadsAsNullMixin:
+    """A file access row reads its `storage_file` as null for a reader who cannot view the file.
+
+    Its path stays in `reference_names` (spec 6.4). Judged with the names of every row
+    rendered next to it (`ReferenceNamesSerializerMixin`), so a list asks once. A render
+    no person reads (no request, change detection) keeps the id.
+    """
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if (
+            data.get("storage_file") is not None
+            and self._renders_for_a_person()
+            and not _is_viewable(self._referenced_item(instance, "storage_file"))
+        ):
+            data["storage_file"] = None
+        return data
+
+
+def _is_viewable(reference) -> bool:
+    # A file that is no live item of the organization is not shown either.
+    return reference is not None and reference.viewable
+
+
+class SurfacePythonToolReadSerializer(ReferenceNamesSerializerMixin, serializers.ModelSerializer):
+    reference_name_fields = {"python_tool": "python_tool"}
+
     class Meta:
         model = SurfacePythonTool
         fields = ["id", "python_tool", "mode", "name", "description", "settings"]
+        read_only_fields = fields
 
 
-class SurfaceMcpToolReadSerializer(serializers.ModelSerializer):
+class SurfaceMcpToolReadSerializer(ReferenceNamesSerializerMixin, serializers.ModelSerializer):
+    reference_name_fields = {"mcp_tool": "mcp_tool"}
+
     class Meta:
         model = SurfaceMcpTool
         fields = ["mcp_tool", "mode"]
+        read_only_fields = fields
 
 
-class SurfaceStorageItemReadSerializer(serializers.ModelSerializer):
+class SurfaceStorageItemReadSerializer(
+    _HiddenStorageFileReadsAsNullMixin, ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"storage_file": "file"}
+
     class Meta:
         model = SurfaceStorageItem
         fields = ["storage_file", "can_list", "can_view", "can_edit", "can_delete"]
+        read_only_fields = fields
 
 
 class SurfaceNaiveSearchConfigReadSerializer(serializers.ModelSerializer):
@@ -169,7 +214,9 @@ class SurfaceGraphDriftSearchConfigReadSerializer(serializers.ModelSerializer):
         ]
 
 
-class SurfaceKnowledgeReadSerializer(serializers.ModelSerializer):
+class SurfaceKnowledgeReadSerializer(ReferenceNamesSerializerMixin, serializers.ModelSerializer):
+    reference_name_fields = {"collection": "knowledge_source"}
+
     naive_search_config = SurfaceNaiveSearchConfigReadSerializer(read_only=True)
     graph_basic_search_config = SurfaceGraphBasicSearchConfigReadSerializer(read_only=True)
     graph_local_search_config = SurfaceGraphLocalSearchConfigReadSerializer(read_only=True)
@@ -186,12 +233,13 @@ class SurfaceKnowledgeReadSerializer(serializers.ModelSerializer):
             "graph_global_search_config",
             "graph_drift_search_config",
         ]
+        read_only_fields = fields
 
 
 class SurfacePythonToolWriteSerializer(serializers.Serializer):
     # Present for a connection the surface already has, absent for a new one.
     id = serializers.IntegerField(required=False)
-    python_tool = OrgVisiblePrimaryKeyRelatedField(queryset=PythonCodeTool.objects.all())
+    python_tool = EntityPermissionRelatedField(kind="python_tool")
     mode = serializers.ChoiceField(choices=ToolMode.choices)
     name = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
     description = serializers.CharField(required=False, allow_blank=True, default="")
@@ -199,7 +247,7 @@ class SurfacePythonToolWriteSerializer(serializers.Serializer):
 
 
 class SurfaceMcpToolWriteSerializer(serializers.Serializer):
-    mcp_tool = OrgScopedPrimaryKeyRelatedField(queryset=McpTool.objects.all())
+    mcp_tool = EntityPermissionRelatedField(kind="mcp_tool")
     mode = serializers.ChoiceField(choices=ToolMode.choices)
 
 
@@ -226,35 +274,94 @@ class SurfaceStorageItemListSerializer(serializers.ListSerializer):
     Items whose `storage_file` is not a plain id are kept for normal validation to
     reject. Errors on retained items are indexed against the list after the dropped
     items are removed. Float ids and QueryDict input are not filtered.
+
+    A stored row whose file the caller cannot view is theirs to keep, not to change: the
+    read shows its `storage_file` as null (`_HiddenStorageFileReadsAsNullMixin`). It is
+    kept as stored whatever the list says: a null `storage_file` stands for such a row,
+    and an item naming its file changes nothing. A file the row does not hold yet that
+    the caller cannot view is dropped like a missing one.
+
+    Left out where it has a default (an empty list), the list is read as sent empty, so
+    the rows the caller cannot view are kept there too; without a default, leaving it
+    out leaves the stored rows alone.
     """
+
+    def validate_empty_values(self, data):
+        if data is empty and self.default is not empty:
+            return False, []
+        return super().validate_empty_values(data)
 
     def to_internal_value(self, data):
         if self.context.get("request") is None or not isinstance(data, list):
             return super().to_internal_value(data)
 
+        kept = self._rows_of_hidden_files()
+        if kept:
+            kept_file_ids = {row["storage_file"].pk for row in kept}
+            data = [
+                item
+                for item in data
+                if not isinstance(item, Mapping)
+                or (
+                    item.get("storage_file") is not None
+                    and _storage_file_pk(item) not in kept_file_ids
+                )
+            ]
+
         item_pks = [_storage_file_pk(item) for item in data]
         referenced_pks = {pk for pk in item_pks if pk is not None}
-        if not referenced_pks:
-            return super().to_internal_value(data)
+        if referenced_pks:
+            live_pks = set(
+                self.child.fields["storage_file"]
+                .get_queryset()
+                .filter(pk__in=referenced_pks)
+                .values_list("pk", flat=True)
+            )
+            data = [
+                item
+                for item, pk in zip(data, item_pks, strict=True)
+                if pk is None or pk in live_pks
+            ]
+        return [*super().to_internal_value(data), *kept]
 
-        live_pks = set(
-            self.child.fields["storage_file"]
-            .get_queryset()
-            .filter(pk__in=referenced_pks)
-            .values_list("pk", flat=True)
+    def _rows_of_hidden_files(self) -> list[dict]:
+        """The stored rows of this list whose file the caller cannot view, as validated rows."""
+        saved_row, path = _saved_row_and_path_to(self)
+        if saved_row is None:
+            return []
+        stored_items = _values_at(saved_row, path)
+        if not stored_items:
+            return []
+        references = _RequestReferences.of(self.context["request"])
+        file_ids = {item.storage_file_id for item in stored_items}
+        references.load(_FILE_KIND_CODE, file_ids)
+        return _validated_rows_of(
+            item
+            for item in stored_items
+            if not _is_viewable(references.get(_FILE_KIND_CODE, item.storage_file_id))
         )
-        retained_items = [
-            item for item, pk in zip(data, item_pks, strict=True) if pk is None or pk in live_pks
-        ]
-        return super().to_internal_value(retained_items)
 
 
 class SurfaceStorageItemWriteSerializer(serializers.Serializer):
     class Meta:
         list_serializer_class = SurfaceStorageItemListSerializer
 
-    storage_file = OrgScopedPrimaryKeyRelatedField(queryset=StorageFile.objects.all())
+    # View on the file; what an agent may then do with it is the surface's own setting.
+    storage_file = EntityPermissionRelatedField(kind="file")
     can_list = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)
+
+    def validate_storage_file(self, storage_file):
+        # A path a credential would normalize to another one (indexed before keys were
+        # checked) is never granted: refused like a file that does not exist.
+        if not _is_normalized_path(storage_file.path):
+            raise serializers.ValidationError(
+                self.fields["storage_file"]
+                .error_messages["does_not_exist"]
+                .format(pk_value=storage_file.pk),
+                code="does_not_exist",
+            )
+        return storage_file
+
     can_view = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)
     can_edit = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)
     can_delete = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)
@@ -432,7 +539,7 @@ class SurfaceGraphDriftSearchConfigWriteSerializer(serializers.Serializer):
 
 
 class SurfaceKnowledgeWriteSerializer(serializers.Serializer):
-    collection = OrgScopedPrimaryKeyRelatedField(queryset=SourceCollection.objects.all())
+    collection = EntityPermissionRelatedField(kind="knowledge_source")
     naive_search_config = SurfaceNaiveSearchConfigWriteSerializer(
         required=False, allow_null=True, default=None
     )
@@ -450,7 +557,11 @@ class SurfaceKnowledgeWriteSerializer(serializers.Serializer):
     )
 
 
-class SurfaceReadSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):
+class SurfaceReadSerializer(
+    ReferenceNamesSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"owner_agent": "agent"}
+
     python_tools = SurfacePythonToolReadSerializer(many=True, read_only=True)
     mcp_tools = SurfaceMcpToolReadSerializer(many=True, read_only=True)
     storage_items = SurfaceStorageItemReadSerializer(many=True, read_only=True)
@@ -488,10 +599,10 @@ class SurfaceWriteSerializer(AuthorStampingSerializerMixin, serializers.Serializ
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        from agents.models.agent_models import AgentDefinition
-
-        self.fields["owner_agent"] = OrgScopedPrimaryKeyRelatedField(
-            queryset=AgentDefinition.objects.all(),
+        # Owning a surface edits the agent: a new owner needs Edit on it.
+        self.fields["owner_agent"] = EntityPermissionRelatedField(
+            kind="agent",
+            action=Permission.UPDATE,
             required=False,
             allow_null=True,
             default=None,
@@ -517,17 +628,25 @@ class SurfaceWriteSerializer(AuthorStampingSerializerMixin, serializers.Serializ
         return attrs
 
     def create(self, validated_data):
+        self._assert_file_access_may_be_set(None, validated_data)
         return SurfaceService.create_surface(
             org_id=validated_data.pop("org_id"),
             validated_data=validated_data,
         )
 
     def update(self, instance, validated_data):
+        self._assert_file_access_may_be_set(instance, validated_data)
         partial = self.context.get("partial", False)
         return SurfaceService.update_surface(
             instance=instance,
             validated_data=validated_data,
             partial=partial,
+        )
+
+    def _assert_file_access_may_be_set(self, instance, validated_data) -> None:
+        # Every agent the surface reaches gets its rows; runs before anything is written.
+        _assert_surface_rows_may_be_set(
+            _ceiling_for_request(self.context.get("request")), instance, validated_data
         )
 
 
@@ -540,20 +659,14 @@ class SurfacePatchWriteSerializer(SurfaceWriteSerializer):
 
 
 class SurfaceCombineRequestSerializer(serializers.Serializer):
-    surface_ids = serializers.PrimaryKeyRelatedField(
+    # A surface of an agent the caller cannot view is refused like a missing id.
+    surface_ids = _OwnerFollowingRelatedField(
         many=True,
         allow_empty=False,
-        queryset=Surface.objects.none(),
+        queryset=Surface.objects.all(),
+        owner_kind="agent",
+        owner_path="owner_agent",
     )
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        org_id = self.context.get("org_id")
-
-        if org_id is not None:
-            self.fields["surface_ids"].child_relation.queryset = Surface.objects.filter(
-                org_id=org_id
-            )
 
     def validate_surface_ids(self, value):
         if len(value) != len({s.pk for s in value}):
@@ -563,21 +676,31 @@ class SurfaceCombineRequestSerializer(serializers.Serializer):
 
 
 class SurfaceUsageAgentSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(
+        allow_null=True, help_text="Null for an agent the caller cannot view."
+    )
     name = serializers.CharField()
-    place = serializers.ChoiceField(choices=SurfacePlace.choices)
+    place = serializers.ChoiceField(
+        choices=SurfacePlace.choices,
+        allow_null=True,
+        help_text="Null for an agent the caller cannot view.",
+    )
 
 
 class SurfaceUsageNodeSerializer(serializers.Serializer):
     id = serializers.IntegerField(help_text="Primary key of the task or agent node.")
     node_name = serializers.CharField()
     node_type = serializers.ChoiceField(choices=["task", "agent"])
-    agent_id = serializers.IntegerField(allow_null=True)
+    agent_id = serializers.IntegerField(
+        allow_null=True, help_text="Null without an agent, or for an agent the caller cannot view."
+    )
     agent_name = serializers.CharField(allow_null=True)
 
 
 class SurfaceUsageFlowSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(
+        allow_null=True, help_text="Null for a flow the caller cannot view; it has no nodes then."
+    )
     name = serializers.CharField()
     nodes = SurfaceUsageNodeSerializer(many=True)
 
@@ -585,5 +708,9 @@ class SurfaceUsageFlowSerializer(serializers.Serializer):
 class SurfaceUsageSerializer(serializers.Serializer):
     agents = SurfaceUsageAgentSerializer(many=True)
     flows = SurfaceUsageFlowSerializer(many=True)
-    hidden_agent_count = serializers.IntegerField()
-    hidden_flow_count = serializers.IntegerField()
+    hidden_agent_count = serializers.IntegerField(
+        help_text="Always 0: agents the caller cannot view are listed by name."
+    )
+    hidden_flow_count = serializers.IntegerField(
+        help_text="Always 0: flows the caller cannot view are listed by name."
+    )

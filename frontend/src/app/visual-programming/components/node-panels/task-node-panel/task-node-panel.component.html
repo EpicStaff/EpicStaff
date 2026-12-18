@@ -63,6 +63,9 @@
                                         [class.dropdown-trigger--readonly]="isReadOnly()"
                                         [class.dropdown-trigger--invalid]="agentInvalid()"
                                     >
+                                        @if (isSelectedAgentHidden()) {
+                                            <app-hidden-item-lock kind="agent" />
+                                        }
                                         <span
                                             class="dropdown-trigger__label"
                                             [class.dropdown-trigger__label--placeholder]="!selectedAgentName()"
@@ -134,6 +137,11 @@
                                 </button>
                             </div>
                             <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
+                            <app-panel-surface-file-requests-note
+                                [surfaces]="surfaces()"
+                                [selectedSurfaceIds]="selectedSurfaceIds()"
+                                [inlineSurface]="inlineSurface()"
+                            />
                         </div>
 
                         <div class="input-map">
@@ -444,6 +452,9 @@
                                     [class.dropdown-trigger--invalid]="agentInvalid()"
                                     [class.dropdown-trigger--readonly]="isReadOnly()"
                                 >
+                                    @if (isSelectedAgentHidden()) {
+                                        <app-hidden-item-lock kind="agent" />
+                                    }
                                     <span
                                         class="dropdown-trigger__label"
                                         [class.dropdown-trigger__label--placeholder]="!selectedAgentName()"
@@ -515,6 +526,11 @@
                             </button>
                         </div>
                         <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
+                        <app-panel-surface-file-requests-note
+                            [surfaces]="surfaces()"
+                            [selectedSurfaceIds]="selectedSurfaceIds()"
+                            [inlineSurface]="inlineSurface()"
+                        />
                     </div>
 
                     <div class="input-map">

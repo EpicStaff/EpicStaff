@@ -29,7 +29,13 @@ import {
 import { EnterSubmitDirective } from '@shared/directives';
 import { RealtimeChannel, TwilioChannel } from '@shared/models';
 import { RealtimeChannelService, SecretsStorageService, TwilioPhoneNumber } from '@shared/services';
-import { extractHttpErrorMessage, isClientError, trackPickedSecrets } from '@shared/utils';
+import {
+    extractHttpErrorMessage,
+    hiddenSecretOf,
+    isClientError,
+    lockHiddenSecret,
+    trackPickedSecrets,
+} from '@shared/utils';
 import { map, Observable, of, tap } from 'rxjs';
 
 import { AgentDefinition } from '../../../../agent-definitions/models/agent-definition.model';
@@ -107,6 +113,11 @@ export class AddEditChannelDialogComponent implements OnInit {
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
     secretItems = computed<SelectItem[]>(() => this.secretsStorageService.selectItems(this.pickedSecretIds()));
+    /** The saved auth token secret the user can't see, by name: the backend keeps it while sent back null. */
+    readonly hiddenAuthToken = hiddenSecretOf(
+        this.data.channel?.twilio?.auth_token_secret_id,
+        this.data.channel?.twilio?.reference_names?.auth_token_secret_id
+    );
 
     phoneNumberItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
@@ -127,9 +138,10 @@ export class AddEditChannelDialogComponent implements OnInit {
             realtime_agent_definition: [ch?.realtime_agent_definition ?? null],
             is_enabled: [ch?.is_enabled ?? true],
             account_sid: [tw?.account_sid ?? '', Validators.required],
-            auth_token_secret_id: [tw?.auth_token_secret_id ?? null, [Validators.required]],
+            auth_token_secret_id: [tw?.auth_token_secret_id ?? null, Validators.required],
             phone_number: [tw?.phone_number ?? ''],
         });
+        lockHiddenSecret(this.form.controls['auth_token_secret_id'], this.hiddenAuthToken);
         trackPickedSecrets(this.form, ['auth_token_secret_id'], this.pickedSecretIds, this.destroyRef);
         this.syncPhoneNumberDisabledState();
 
@@ -192,6 +204,8 @@ export class AddEditChannelDialogComponent implements OnInit {
         this.errorMessage.set(null);
 
         const v = this.form.value;
+        // Raw: a locked hidden token is sent back as null, which keeps it.
+        const authTokenSecretId: number | null = this.form.getRawValue().auth_token_secret_id;
         const saved = this.savedChannel();
 
         if (!saved) {
@@ -211,7 +225,7 @@ export class AddEditChannelDialogComponent implements OnInit {
                             channel.id,
                             channel.token,
                             v.account_sid,
-                            v.auth_token_secret_id,
+                            authTokenSecretId,
                             v.phone_number,
                             channel.twilio ?? null
                         );
@@ -243,7 +257,7 @@ export class AddEditChannelDialogComponent implements OnInit {
                             saved.id,
                             saved.token,
                             v.account_sid,
-                            v.auth_token_secret_id,
+                            authTokenSecretId,
                             v.phone_number,
                             saved.twilio ?? null
                         );
@@ -303,15 +317,18 @@ export class AddEditChannelDialogComponent implements OnInit {
     /**
      * Points the saved number's Twilio webhook at the channel; `twilio` is the row as the server saved it. While Twilio
      * cannot reach the voice address the number is left alone: the dialog closes and the Voice section shows why.
+     * So it is when the auth token is a secret the user can't see (saved with a null id): the numbers can't be
+     * looked up with it, and the webhook stays as it was.
      */
     private configureWebhookAndClose(channelToken: string, twilio: TwilioChannel): void {
         const phoneNumber = twilio.phone_number;
-        if (!phoneNumber || twilio.voice_url_error) {
+        const authTokenSecretId = twilio.auth_token_secret_id;
+        if (!phoneNumber || twilio.voice_url_error || authTokenSecretId == null) {
             this.dialogRef.close(true);
             return;
         }
 
-        this.resolvePhoneSid(twilio, phoneNumber)
+        this.resolvePhoneSid(twilio.account_sid, authTokenSecretId, phoneNumber)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (phoneSid) =>
@@ -336,13 +353,15 @@ export class AddEditChannelDialogComponent implements OnInit {
      * lookup (an edited channel loads it on open) or the lookup failed — then the saved account's numbers are
      * asked for again.
      */
-    private resolvePhoneSid(twilio: TwilioChannel, phoneNumber: string): Observable<string | null> {
+    private resolvePhoneSid(
+        accountSid: string,
+        authTokenSecretId: number,
+        phoneNumber: string
+    ): Observable<string | null> {
         const loadedSid = this.findPhoneSid(phoneNumber);
         if (loadedSid) return of(loadedSid);
-        // The form requires the auth token, so a saved row always has one; without it there is nothing to ask.
-        if (twilio.auth_token_secret_id == null) return of(null);
 
-        return this.channelService.getPhoneNumbersForChannel(twilio.account_sid, twilio.auth_token_secret_id).pipe(
+        return this.channelService.getPhoneNumbersForChannel(accountSid, authTokenSecretId).pipe(
             tap((phones) => {
                 this.phoneNumbers.set(phones);
                 this.phonesFetched.set(true);
@@ -393,7 +412,8 @@ export class AddEditChannelDialogComponent implements OnInit {
     phoneNumberSelectDisabled(): boolean {
         const sid = this.form?.get('account_sid')?.value;
         const secretId = this.form?.get('auth_token_secret_id')?.value;
-        return !sid || !secretId;
+        // A hidden token is still the channel's: the stored phone number stays editable, so it is sent back.
+        return !sid || (!secretId && !this.hiddenAuthToken);
     }
 
     private syncPhoneNumberDisabledState(): void {

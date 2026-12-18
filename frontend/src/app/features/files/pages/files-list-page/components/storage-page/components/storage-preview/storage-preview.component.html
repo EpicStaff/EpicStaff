@@ -42,21 +42,7 @@
                 </div>
             }
         </div>
-        @if (item() && !readOnly()) {
-            <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Update]">
-                <app-button
-                    *appHasPermission="[ResourceCode.Flows, ActionCode.Read]"
-                    class="storage-preview__add-to-flow"
-                    type="outline-primary"
-                    mod="small"
-                    [leftIcon]="'add-to-flow'"
-                    iconSize="12px"
-                    ariaLabel="Add to flow"
-                    (click)="onKebabMenuAction('add-to-flow')"
-                >
-                    Add to flow
-                </app-button>
-            </ng-container>
+        @if (item() && !readOnly() && !isSeenByNameOnly()) {
             <button
                 #kebabButton
                 type="button"
@@ -93,7 +79,7 @@
                 (keydown.escape)="closeKebabMenuOnEscape($event)"
             >
                 <button
-                    *appHasPermission="[ResourceCode.Files, ActionCode.Export]"
+                    *appHasEntityAction="[item()!, ActionCode.Export, ResourceCode.Files]"
                     type="button"
                     role="menuitem"
                     class="storage-preview__context-menu-item"
@@ -111,7 +97,7 @@
                     Copy to...
                 </button>
                 <button
-                    *appHasPermission="[ResourceCode.Files, ActionCode.Update]"
+                    *appHasEntityAction="[item()!, ActionCode.Update, ResourceCode.Files]"
                     type="button"
                     role="menuitem"
                     class="storage-preview__context-menu-item"
@@ -129,7 +115,7 @@
                 </button>
                 <div class="storage-preview__context-menu-divider"></div>
                 <button
-                    *appHasPermission="[ResourceCode.Files, ActionCode.Delete]"
+                    *appHasEntityAction="[item()!, ActionCode.Delete, ResourceCode.Files]"
                     type="button"
                     role="menuitem"
                     class="storage-preview__context-menu-item"
@@ -161,7 +147,7 @@
                 ></app-svg-icon>
                 <p>{{ previewError() }}</p>
                 <app-button
-                    *appHasPermission="[ResourceCode.Files, ActionCode.Export]"
+                    *appHasEntityAction="[item()!, ActionCode.Export, ResourceCode.Files]"
                     type="ghost"
                     (click)="onDownload()"
                     >Download file</app-button

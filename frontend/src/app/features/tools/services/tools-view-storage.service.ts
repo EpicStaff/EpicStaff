@@ -1,5 +1,6 @@
 import { computed, effect, Injectable, signal } from '@angular/core';
 import { IncludeExcludeTab } from '@shared/components';
+import { ActionCode } from '@shared/models';
 import { StorageService } from '@shared/services';
 import { Subject } from 'rxjs';
 
@@ -41,6 +42,8 @@ export interface ToolsBulkActionEvent {
 export interface SelectedToolMeta {
     id: number;
     labels: number[];
+    /** The user's own actions on the tool; the bulk actions need them on every selected one. */
+    entity_actions_allowed?: ActionCode[];
 }
 
 /**

@@ -1,0 +1,41 @@
+<div
+    class="dialog"
+    (appEnterSubmit)="onSave()"
+>
+    <div class="header">
+        <h2 class="title">Save changes to the role?</h2>
+        <button
+            type="button"
+            class="close-btn"
+            aria-label="Close"
+            matTooltip="Close"
+            (click)="onCancel()"
+        >
+            <app-svg-icon
+                icon="x"
+                size="20px"
+            />
+        </button>
+    </div>
+
+    <ul class="lines">
+        @for (line of data.lines; track $index) {
+            <li>{{ line }}</li>
+        }
+    </ul>
+
+    <div class="footer">
+        <app-button
+            type="outline-primary"
+            (click)="onCancel()"
+        >
+            Cancel
+        </app-button>
+        <app-button
+            type="primary"
+            (click)="onSave()"
+        >
+            Save
+        </app-button>
+    </div>
+</div>

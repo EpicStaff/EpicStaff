@@ -1,15 +1,17 @@
-from functools import lru_cache
+from collections.abc import Callable
+from functools import lru_cache, partial
 from uuid import UUID
 
 from django.apps import apps
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch
+from django.db.models import Model, Prefetch, prefetch_related_objects
 from rbac.authorship import LAST_EDIT_TRACKER_CONTEXT_KEY, LastEditTracker
 from tables.exceptions import BulkSaveValidationError, GraphSaveVersionConflictError
 from tables.models import Graph, Secret
-from tables.models.base_models import BaseGlobalNode
+from tables.models.base_models import BaseGlobalNode, _flow_file_pick_fields
 from tables.models.graph_models import Edge
 from tables.serializers.graph_bulk_save_serializers import EdgeBulkSerializer
+from tables.services.checked_save_locks import FLOW_LOCKED_CONTEXT_KEY, lock_flow
 from tables.services.graph_bulk_save_service.data_types import (
     BuildSaveableResult,
     EdgeItemEnds,
@@ -39,11 +41,26 @@ from tables.services.graph_bulk_save_service.saveables import (
     _EdgeSaveable,
     _NodeSaveable,
 )
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.errors import FLOW_FILES_KEY
+from tables.services.machine_file_access.flow_file_pick_save import (
+    FLOW_FILE_PICK_SAVE_CONTEXT_KEY,
+    FlowFilePickSave,
+)
+from tables.services.machine_file_access.flow_file_save import FlowFileChanges, FlowFileSave
+from tables.services.machine_file_access.node_lock import (
+    NODE_FILE_ACCESS_LOCK_CONTEXT_KEY,
+    NodeFileAccessLock,
+)
+from tables.services.machine_file_access.stored_rows import (
+    _STORED_NODE_ROWS_CONTEXT_KEY,
+    _StoredNodeRows,
+)
 from tables.services.node_number_service import NodeNumberService
 from tables.services.secrets import SecretUseDeniedError
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.request_actor import actor_from_request
-from tables.services.storage_grants.actor import GrantActor
+from tables.services.secrets.secret_use_service import secret_use_service
 from tables.validators.run_refusal_validator import node_run_refusals
 
 
@@ -73,6 +90,14 @@ class GraphBulkSaveService:
         Pass 2  execute deletions then saves atomically; nodes before edges
               so the temp_id -> real_id map is ready when edges are written.
 
+    The flow's Flow files (`FLOW_FILES_KEY`) are validated in Pass 1 and written in
+    Pass 2 after the deletions and before the nodes, under the delegation ceiling: a
+    refusal there (403) rolls the whole save back. A node's picks are validated in
+    Pass 1 against the rows the save leaves, so a node can pick a row the same save adds.
+    A stored node locked for the saver (`NodeFileAccessLock`) may change only its
+    position and connections; any other change of it is refused (403) once everything
+    is written, and rolls the save back. Deleting it passes.
+
     Raises BulkSaveValidationError with every problem keyed by its list and item
     position (see `BulkSaveErrors`) if any entity fails validation. No DB writes
     happen in that case. An item error that can
@@ -81,7 +106,7 @@ class GraphBulkSaveService:
     constraint violation at write time is raised the same way, so it is never a 500.
 
     A node gets a last edit only when its own state changed (a move is not a node
-    edit); the graph gets one when anything in it changed, moves included.
+    edit); the graph gets one when anything in it changed, moves and Flow files included.
     """
 
     # The active request, set per-invocation in save(). Threaded into every
@@ -106,114 +131,159 @@ class GraphBulkSaveService:
         # fields (e.g. CrewNode.crew_id, SubGraphNode.subgraph). Without it those
         # fields deny all pks rather than falling back to an unfiltered queryset.
         self._request = request
+        # Locked before anything is read, so every node is read and checked as the last
+        # save of the flow, a single node's save included, left it.
+        lock_flow(graph.pk, graph.org_id)
         expected_save_version = validated_input["save_version"]
         deleted_data = validated_input.get("deleted", {})
         all_errors = BulkSaveErrors()
         node_saveables: list[_NodeSaveable] = []
         edge_saveables: list = []
-        self._serializer_context = {"request": self._request}
+        flow_files_data = validated_input.get(FLOW_FILES_KEY)
+        ceiling = _ceiling_for_request(request)
+        flow_file_save = FlowFileSave(graph, ceiling)
+        # The file access checks of every node read their stored rows together.
+        self._stored_node_rows = _StoredNodeRows()
+        # The stored nodes the save writes, by model, as Pass 1 loaded them.
+        self._stored_nodes_to_save: dict[type[Model], list[Model]] = {}
+        # Every stored node the save changes is judged by one lock, which compares the
+        # locked ones once everything is written.
+        self._node_file_access_lock = NodeFileAccessLock(
+            ceiling, self._stored_node_rows.flow_files(graph.pk)
+        )
+        self._serializer_context = {
+            "request": self._request,
+            _STORED_NODE_ROWS_CONTEXT_KEY: self._stored_node_rows,
+            FLOW_FILE_PICK_SAVE_CONTEXT_KEY: FlowFilePickSave(
+                graph.pk,
+                ceiling,
+                pickable_file_ids=partial(flow_file_save.pickable_file_ids, flow_files_data),
+            ),
+            NODE_FILE_ACCESS_LOCK_CONTEXT_KEY: self._node_file_access_lock,
+            FLOW_LOCKED_CONTEXT_KEY: True,
+        }
         self._last_edit_tracker = LastEditTracker(request.user) if request is not None else None
         if self._last_edit_tracker is not None:
             self._serializer_context[LAST_EDIT_TRACKER_CONTEXT_KEY] = self._last_edit_tracker
 
         payload_temp_ids: set[str] = self._collect_payload_temp_ids(validated_input)
+        write_flow_files = None
 
         # Pass 1: validate saving version
         if graph.save_version != expected_save_version:
             raise GraphSaveVersionConflictError(current_version=graph.save_version)
 
-        # Pass 1: validate deletions
-        deletion_errors = self._validate_deletions(graph, deleted_data)
-        if deletion_errors:
-            all_errors.add_section("deleted", deletion_errors)
+        # Every node is checked before the save is refused for lacking Use on a secret:
+        # the refusal then names the secrets of all nodes, and any other error of the
+        # save, a secret out of the caller's sight included, answers first. The block
+        # ends before anything is written.
+        with secret_use_service.one_write(actor_from_request(request)):
+            # Pass 1: validate deletions
+            deletion_errors = self._validate_deletions(graph, deleted_data)
+            if deletion_errors:
+                all_errors.add_section("deleted", deletion_errors)
 
-        # Pass 1: validate nodes (driven by registry — no hardcoded lists)
-        # {list_key: {item index: real routing target ids}}, so a bad routing ref is
-        # reported on the decision table item that holds it.
-        routing_refs_by_item: dict[str, dict[int, set[int]]] = {}
-        created_uuids: dict[str, list[tuple[int, UUID]]] = {}
-        for config in NODE_TYPE_REGISTRY:
-            incoming = validated_input.get(config.list_key, [])
-            if not incoming:
-                continue
-            db_map = {
-                obj.id: obj
-                for obj in config.model_class.objects.filter(graph=graph).prefetch_related(
-                    *_stored_secret_prefetches(config.model_class)
-                )
-            }
-            result = self._validate_node_list(graph, incoming, config, db_map, payload_temp_ids)
-            if result.created_uuids:
-                created_uuids[config.list_key] = result.created_uuids
-            for index, problems in result.errors:
-                all_errors.add_item(config.list_key, index, problems)
-            if not result.errors:
-                node_saveables.extend(result.node_saveables)
-                edge_saveables.extend(result.deferred_saveables)
-                if result.real_routing_node_ids_by_index:
-                    routing_refs_by_item[config.list_key] = result.real_routing_node_ids_by_index
-
-        # Pass 1: validate client-sent node uuids across all node lists and tables
-        for list_key, index, problems in NodeUuidValidator().find_errors(
-            graph, created_uuids, deleted_data
-        ):
-            all_errors.add_item(list_key, index, problems)
-
-        # Pass 1: validate edges
-        existing_node_ref_errors = []
-        edge_refs_to_validate: set[int] = set()
-
-        edge_result = self._validate_edge_list(
-            graph,
-            validated_input.get("edge_list", []),
-            EdgeBulkSerializer,
-            Edge,
-            payload_temp_ids,
-        )
-        for index, problems in edge_result.errors:
-            all_errors.add_item("edge_list", index, problems)
-        for index, message in EdgeUniquenessValidator().find_errors(
-            edge_result, validated_input, set(deleted_data.get("edge_ids") or [])
-        ):
-            all_errors.add_item("edge_list", index, message)
-        if not edge_result.errors:
-            edge_saveables.extend(edge_result.saveables)
-            edge_refs_to_validate |= edge_result.real_node_ids
-
-        # Batch-validate that every real (non-temp) edge endpoint and decision table
-        # routing ref belongs to this graph. The message is the
-        # same for a nonexistent and a foreign id, so existence never leaks.
-        # A node deleted by this request still exists now but not after Pass 2,
-        # so a reference to it counts as outside the graph too.
-        all_real_refs = edge_refs_to_validate.union(
-            *(
-                refs
-                for refs_by_index in routing_refs_by_item.values()
-                for refs in refs_by_index.values()
-            )
-        )
-        if all_real_refs:
-            invalid_ids = self._find_node_ids_outside_graph(all_real_refs, graph.id) | (
-                all_real_refs & self._collect_deleted_node_ids(deleted_data)
-            )
-            invalid_edge_refs = invalid_ids & edge_refs_to_validate
-            if invalid_edge_refs:
-                existing_node_ref_errors.append(
-                    f"Edge references node IDs not found in this graph: {sorted(invalid_edge_refs)}"
-                )
-            for list_key, refs_by_index in routing_refs_by_item.items():
-                for index, refs in refs_by_index.items():
-                    invalid_routing_refs = invalid_ids & refs
-                    if invalid_routing_refs:
-                        message = (
-                            "Decision table routing references node IDs not found in this graph: "
-                            f"{sorted(invalid_routing_refs)}"
+            # Pass 1: validate nodes (driven by registry — no hardcoded lists)
+            # {list_key: {item index: real routing target ids}}, so a bad routing ref is
+            # reported on the decision table item that holds it.
+            routing_refs_by_item: dict[str, dict[int, set[int]]] = {}
+            created_uuids: dict[str, list[tuple[int, UUID]]] = {}
+            for config in NODE_TYPE_REGISTRY:
+                incoming = validated_input.get(config.list_key, [])
+                if not incoming:
+                    continue
+                # The content hash of each stored node, read by the last-edit tracker before
+                # its write, names its graph and the rows it picks: loaded here for every
+                # node at once.
+                db_map = {
+                    obj.id: obj
+                    for obj in config.model_class.objects.filter(graph=graph)
+                    .select_related("graph")
+                    .prefetch_related(
+                        *_stored_secret_prefetches(config.model_class),
+                        *_flow_file_pick_fields(config.model_class),
+                    )
+                }
+                result = self._validate_node_list(graph, incoming, config, db_map, payload_temp_ids)
+                if result.created_uuids:
+                    created_uuids[config.list_key] = result.created_uuids
+                for index, problems in result.errors:
+                    all_errors.add_item(config.list_key, index, problems)
+                if not result.errors:
+                    node_saveables.extend(result.node_saveables)
+                    edge_saveables.extend(result.deferred_saveables)
+                    if result.real_routing_node_ids_by_index:
+                        routing_refs_by_item[config.list_key] = (
+                            result.real_routing_node_ids_by_index
                         )
-                        all_errors.add_item(list_key, index, message)
-        if existing_node_ref_errors:
-            all_errors.add_section("edge_list", existing_node_ref_errors)
 
-        all_errors.raise_if_any()
+            # Pass 1: validate client-sent node uuids across all node lists and tables
+            for list_key, index, problems in NodeUuidValidator().find_errors(
+                graph, created_uuids, deleted_data
+            ):
+                all_errors.add_item(list_key, index, problems)
+
+            # Pass 1: validate edges
+            existing_node_ref_errors = []
+            edge_refs_to_validate: set[int] = set()
+
+            edge_result = self._validate_edge_list(
+                graph,
+                validated_input.get("edge_list", []),
+                EdgeBulkSerializer,
+                Edge,
+                payload_temp_ids,
+            )
+            for index, problems in edge_result.errors:
+                all_errors.add_item("edge_list", index, problems)
+            for index, message in EdgeUniquenessValidator().find_errors(
+                edge_result, validated_input, set(deleted_data.get("edge_ids") or [])
+            ):
+                all_errors.add_item("edge_list", index, message)
+            if not edge_result.errors:
+                edge_saveables.extend(edge_result.saveables)
+                edge_refs_to_validate |= edge_result.real_node_ids
+
+            # Batch-validate that every real (non-temp) edge endpoint and decision table
+            # routing ref belongs to this graph. The message is the
+            # same for a nonexistent and a foreign id, so existence never leaks.
+            # A node deleted by this request still exists now but not after Pass 2,
+            # so a reference to it counts as outside the graph too.
+            all_real_refs = edge_refs_to_validate.union(
+                *(
+                    refs
+                    for refs_by_index in routing_refs_by_item.values()
+                    for refs in refs_by_index.values()
+                )
+            )
+            if all_real_refs:
+                invalid_ids = self._find_node_ids_outside_graph(all_real_refs, graph.id) | (
+                    all_real_refs & self._collect_deleted_node_ids(deleted_data)
+                )
+                invalid_edge_refs = invalid_ids & edge_refs_to_validate
+                if invalid_edge_refs:
+                    existing_node_ref_errors.append(
+                        f"Edge references node IDs not found in this graph: {sorted(invalid_edge_refs)}"
+                    )
+                for list_key, refs_by_index in routing_refs_by_item.items():
+                    for index, refs in refs_by_index.items():
+                        invalid_routing_refs = invalid_ids & refs
+                        if invalid_routing_refs:
+                            message = (
+                                "Decision table routing references node IDs not found in this graph: "
+                                f"{sorted(invalid_routing_refs)}"
+                            )
+                            all_errors.add_item(list_key, index, message)
+            if existing_node_ref_errors:
+                all_errors.add_section("edge_list", existing_node_ref_errors)
+
+            # Pass 1: validate the flow's Flow files
+            if flow_files_data is not None:
+                for index, problems in flow_file_save.validate(flow_files_data):
+                    all_errors.add_item(FLOW_FILES_KEY, index, problems)
+                write_flow_files = partial(flow_file_save.write, flow_files_data)
+
+            all_errors.raise_if_any()
 
         # Pass 2: atomic write
         try:
@@ -223,6 +293,7 @@ class GraphBulkSaveService:
                 node_saveables,
                 edge_saveables,
                 expected_save_version,
+                write_flow_files,
             )
         except IntegrityError as error:
             # Safety net. A node uuid conflict is not reachable by a current writer: the
@@ -336,15 +407,10 @@ class GraphBulkSaveService:
             except SecretUseDeniedError as denial:
                 return BuildSaveableResult(error=denial.field_errors())
 
-        if config.storage_grant_check is not None:
-            # Not collected into the item's errors: a refusal is a 403 for the whole save,
-            # which the transaction rolls back, so no node of it is written.
-            config.storage_grant_check(
-                GrantActor.for_request(self._request) if self._request is not None else None,
-                instance,
-                s.validated_data,
-            )
-
+        self._stored_node_rows.expect(config.model_class, instance, s.validated_data)
+        if instance is not None:
+            self._node_file_access_lock.expect(instance)
+            self._stored_nodes_to_save.setdefault(config.model_class, []).append(instance)
         inner = config.saveable_factory.build(s, extra, instance)
         deferred = config.saveable_factory.build_deferred(inner, extra)
         return BuildSaveableResult(
@@ -545,8 +611,14 @@ class GraphBulkSaveService:
         node_saveables: list[_NodeSaveable],
         edge_saveables: list,
         expected_save_version: int,
+        write_flow_files: Callable[[], FlowFileChanges] | None,
     ):
-        """Atomically delete, then save nodes, then save edges."""
+        """Atomically delete, then save the Flow files, then nodes, then edges.
+
+        Args:
+            write_flow_files: Checks the Flow files the save carries under the delegation
+                ceiling and stores them; None when it carries none.
+        """
 
         # check if graph was changed meanwhile editing
         Graph.increment_version_if_current(pk=graph.pk, expected=expected_save_version)
@@ -556,6 +628,11 @@ class GraphBulkSaveService:
 
         deleted_count = self._execute_deletions(graph, deleted_data)
 
+        # Before the nodes, so a node can pick a row this save adds.
+        flow_file_changes = write_flow_files() if write_flow_files is not None else None
+        if flow_file_changes is not None and flow_file_changes.removed:
+            self._reload_flow_file_picks()
+
         # Nodes first — populates temp_id_map for new nodes.
         for ns in node_saveables:
             ns.save(temp_id_map)
@@ -564,7 +641,25 @@ class GraphBulkSaveService:
         for es in edge_saveables:
             es.resolve_and_save(temp_id_map)
 
-        self._record_last_edits(graph, deleted_count)
+        # After the children and routing written outside the node serializers.
+        self._node_file_access_lock.assert_locked_nodes_unchanged()
+        self._record_last_edits(graph, edited=bool(deleted_count) or bool(flow_file_changes))
+
+    def _reload_flow_file_picks(self) -> None:
+        """Re-read the picks of the stored nodes the save writes, in one query per pick field.
+
+        Call it once the Flow files write has deleted rows: their picks went with them,
+        but the picks prefetched in Pass 1 still hold them, so a node would render a pick
+        it no longer has as its state before its own write (the last-edit comparison).
+        """
+        for model, nodes in self._stored_nodes_to_save.items():
+            pick_fields = _flow_file_pick_fields(model)
+            if not pick_fields:
+                continue
+            for node in nodes:
+                for field_name in pick_fields:
+                    node._prefetched_objects_cache.pop(field_name, None)
+            prefetch_related_objects(nodes, *pick_fields)
 
     @staticmethod
     def _assign_node_numbers(graph: Graph, node_saveables: list[_NodeSaveable]) -> None:
@@ -602,11 +697,17 @@ class GraphBulkSaveService:
                 deleted_count += deleted
         return deleted_count
 
-    def _record_last_edits(self, graph: Graph, deleted_count: int) -> None:
+    def _record_last_edits(self, graph: Graph, *, edited: bool) -> None:
+        """Record the last edits of the save.
+
+        Args:
+            edited: The save changed the graph by a write no serializer watched: a
+                deletion, or its Flow files.
+        """
         # Runs after every node, edge and deferred routing write, so nested child
         # rows and routing refs are part of each node's comparison.
         if self._last_edit_tracker is None:
             return
-        if deleted_count:
+        if edited:
             self._last_edit_tracker.mark_edited(graph)
         self._last_edit_tracker.finish()

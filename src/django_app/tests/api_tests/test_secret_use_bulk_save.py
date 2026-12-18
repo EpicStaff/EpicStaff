@@ -8,7 +8,7 @@ from tables.models.graph_models import Graph, PythonNode, TelegramTriggerNode
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.services.secrets import secret_service
-from tests.error_envelope import details_by_attr
+from tests.entity_permission_fixtures import assert_use_denied
 
 NEUTRAL_CODE = "def main(**kwargs):\n    return 1\n"
 
@@ -129,6 +129,35 @@ class TestBulkSaveUnderTheGuard:
             "BULKUSE_KEY"
         ]
 
+    def test_changing_one_node_refuses_the_whole_save_naming_the_secret(
+        self, no_use_client, graph, python_node, other_secret
+    ):
+        response = no_use_client.post(
+            f"/api/graphs/{graph.id}/save/",
+            _payload(graph, python_node, secret_ids=[other_secret.id]),
+            format="json",
+        )
+
+        assert_use_denied(response, other_secret)
+
+    def test_a_rejected_save_writes_nothing(
+        self, no_use_client, graph, python_node, other_secret
+    ):
+        before = graph.save_version
+
+        no_use_client.post(
+            f"/api/graphs/{graph.id}/save/",
+            _payload(graph, python_node, secret_ids=[other_secret.id]),
+            format="json",
+        )
+
+        graph.refresh_from_db()
+        python_node.python_code.refresh_from_db()
+        assert graph.save_version == before
+        assert list(python_node.python_code.secrets.values_list("name", flat=True)) == [
+            "BULKUSE_KEY"
+        ]
+
     def test_editing_an_unrelated_node_is_accepted(
         self, no_use_client, graph, python_node, plain_node, secret
     ):
@@ -224,10 +253,7 @@ def test_bulk_save_telegram_bot_key_change_without_use_denied(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    assert list(details_by_attr(response.json())) == [
-        "telegram_trigger_node_list.0.telegram_bot_api_key_secret_id"
-    ]
+    assert_use_denied(response, other_secret)
     graph.refresh_from_db()
     telegram_node.refresh_from_db()
     assert graph.save_version == before

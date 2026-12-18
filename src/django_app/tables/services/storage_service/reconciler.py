@@ -1,5 +1,6 @@
 from django.utils.dateparse import parse_datetime
 from rbac.models import Organization
+from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from tables.models import StorageFile
 from tables.services.storage_service.base import AbstractStorageBackend
 from tables.services.storage_service.db_sync import (
@@ -92,6 +93,8 @@ class StorageReconciler:
         desired: dict[str, StorageFile] = {}
         ancestor_paths: set[str] = set()
         skipped_executables: list[str] = []
+        # Only code holding a credential writes such keys: uploads normalize every path.
+        skipped_unnormalized: list[str] = []
 
         for key, size, modified_iso in raw_objects:
             if not key.startswith(org_prefix):
@@ -101,6 +104,9 @@ class StorageReconciler:
                 continue
             if file_validator.is_executable_filename(rel_path):
                 skipped_executables.append(rel_path)
+                continue
+            if not _is_written_normalized(rel_path):
+                skipped_unnormalized.append(rel_path)
                 continue
 
             desired[rel_path] = StorageFile(
@@ -120,6 +126,13 @@ class StorageReconciler:
                 len(skipped_executables),
                 org_id,
                 skipped_executables[:_SKIPPED_SAMPLE_SIZE],
+            )
+        if skipped_unnormalized:
+            logger.warning(
+                "Not indexing {} object(s) in org {} whose key normalizes to another path, e.g. {}",
+                len(skipped_unnormalized),
+                org_id,
+                skipped_unnormalized[:_SKIPPED_SAMPLE_SIZE],
             )
 
         for folder_path in ancestor_paths:
@@ -164,3 +177,15 @@ class StorageReconciler:
             return
         for start in range(0, len(stale_ids), _BATCH_SIZE):
             StorageFile.objects.filter(id__in=stale_ids[start : start + _BATCH_SIZE]).delete()
+
+
+def _is_written_normalized(rel_path: str) -> bool:
+    """Whether an object's org-relative key is the path an upload would store it under.
+
+    Indexed as written, a key such as "mine/../hr/pay.csv" would be judged as a file in
+    "mine/" while a storage credential resolves it to "hr/pay.csv".
+    """
+    try:
+        return sanitize_storage_path(rel_path, allow_empty=False) == rel_path.removesuffix("/")
+    except ValueError:
+        return False

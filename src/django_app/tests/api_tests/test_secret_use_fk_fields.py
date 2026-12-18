@@ -1,7 +1,8 @@
-"""Every write path that links a secret to a row gates a change of that link behind secrets:USE.
+"""Every write path that links a secret to a row asks for Use on each secret a write starts to reference.
 
-A resend of the stored value is free, a holder of secrets:USE may change it, and a refused
-write leaves the stored link as it was.
+The role without Use may view every secret, so a refusal names the secret (403) and leaves
+the stored link as it was. A resend of the stored value is free, removing a link needs no
+Use, and a holder of secrets:USE may change it.
 """
 
 import pytest
@@ -25,7 +26,7 @@ from realtime.models import (
 from realtime.models import RealtimeChannel, TwilioChannel
 from tables.serializers.model_serializers import PythonCodeSerializer
 from tables.services.secrets import secret_service
-from tests.error_envelope import details_by_attr, error_text
+from tests.entity_permission_fixtures import assert_use_denied
 
 
 @pytest.fixture
@@ -125,20 +126,16 @@ GATED = [
 @pytest.mark.django_db
 @pytest.mark.parametrize("endpoint,field,fixture_name", GATED)
 class TestFkFieldsAreGated:
-    @pytest.mark.parametrize("new_value", ["other", None], ids=["changed", "removed"])
-    def test_changing_without_use_is_rejected_and_keeps_the_link(
-        self, request, no_use_client_6b, endpoint, field, fixture_name, secret_a, secret_b, new_value
+    def test_changing_without_use_is_refused_and_keeps_the_link(
+        self, request, no_use_client_6b, endpoint, field, fixture_name, secret_a, secret_b
     ):
         instance = request.getfixturevalue(fixture_name)
         # `.pk`, not `.id`: TwilioChannel's primary key is its `channel` one-to-one field.
         response = no_use_client_6b.patch(
-            f"{endpoint}{instance.pk}/",
-            {field: secret_b.id if new_value == "other" else None},
-            format="json",
+            f"{endpoint}{instance.pk}/", {field: secret_b.id}, format="json"
         )
 
-        assert response.status_code == 400, response.json()
-        assert field in details_by_attr(response.json())
+        assert_use_denied(response, secret_b)
         instance.refresh_from_db()
         assert getattr(instance, field) == secret_a.id
 
@@ -154,6 +151,39 @@ class TestFkFieldsAreGated:
         assert changed.status_code == 200, changed.json()
         instance.refresh_from_db()
         assert getattr(instance, field) == secret_b.id
+
+
+@pytest.mark.django_db
+def test_removing_the_fk_secret_needs_no_use(no_use_client_6b, llm_config_pointing_at_secret_a):
+    """PATCH {api_key_secret_id: null} without Use succeeds: only a new reference needs Use."""
+    instance = llm_config_pointing_at_secret_a
+
+    response = no_use_client_6b.patch(
+        f"/api/llm-configs/{instance.id}/", {"api_key_secret_id": None}, format="json"
+    )
+
+    assert response.status_code == 200, response.json()
+    instance.refresh_from_db()
+    assert instance.api_key_secret_id is None
+
+
+@pytest.mark.django_db
+def test_a_key_moved_to_the_other_openai_field_is_not_named_with_the_new_one(
+    no_use_client_6b, openai_realtime_config_pointing_at_secret_a, secret_a, secret_b
+):
+    """Changing api_key_secret_id to a new secret while the old one moves to the other field names only the new secret."""
+    config = openai_realtime_config_pointing_at_secret_a
+
+    response = no_use_client_6b.patch(
+        f"/api/openai-realtime-configs/{config.pk}/",
+        {
+            "api_key_secret_id": secret_b.id,
+            "transcription_api_key_secret_id": secret_a.id,
+        },
+        format="json",
+    )
+
+    assert_use_denied(response, secret_b)
 
 
 @pytest.fixture
@@ -173,8 +203,7 @@ def test_quickstart_with_an_existing_secret_requires_use(
     refused = no_use_client_6b.post("/api/quickstart/", body, format="json")
     allowed = use_client_6b.post("/api/quickstart/", body, format="json")
 
-    assert refused.status_code == 400, refused.json()
-    assert "api_key_secret_id" in details_by_attr(refused.json())
+    assert_use_denied(refused, secret_a)
     assert allowed.status_code == 200, allowed.json()
 
 
@@ -199,9 +228,10 @@ def _resend_python_code_payload(*, python_code: PythonCode, secret_ids: list[int
 
 
 @pytest.mark.django_db
-def test_removing_the_m2m_secret_without_use_is_rejected(
-    no_use_client_6b, python_code_tool_pointing_at_secret_a, secret_a
+def test_removing_the_m2m_secret_needs_no_use(
+    no_use_client_6b, python_code_tool_pointing_at_secret_a
 ):
+    """PATCH python_code.secret_ids=[] without Use succeeds: only a new reference needs Use."""
     tool = python_code_tool_pointing_at_secret_a
     response = no_use_client_6b.patch(
         f"/api/python-code-tool/{tool.pk}/",
@@ -209,10 +239,9 @@ def test_removing_the_m2m_secret_without_use_is_rejected(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    assert "secret_ids" in error_text(response.json())
+    assert response.status_code == 200, response.json()
     tool.python_code.refresh_from_db()
-    assert list(tool.python_code.secrets.values_list("id", flat=True)) == [secret_a.id]
+    assert list(tool.python_code.secrets.values_list("id", flat=True)) == []
 
 
 TOOL_WITH_SECRET = {
@@ -233,8 +262,7 @@ def test_creating_a_tool_declaring_a_secret_needs_use(no_use_client_6b, use_clie
     body = {**TOOL_WITH_SECRET, "python_code": {**TOOL_WITH_SECRET["python_code"], "secret_ids": [secret_a.id]}}
 
     refused = no_use_client_6b.post("/api/python-code-tool/", body, format="json")
-    assert refused.status_code == 400, refused.json()
-    assert "python_code.secret_ids" in details_by_attr(refused.json())
+    assert_use_denied(refused, secret_a)
     assert not PythonCodeTool.objects.filter(name="fkuse-create-tool").exists()
 
     allowed = use_client_6b.post("/api/python-code-tool/", body, format="json")
@@ -341,8 +369,7 @@ class TestPythonCodeDeclarationIsGatedInEveryParent:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert f"{attribute}.secret_ids" in details_by_attr(response.json())
+        assert_use_denied(response, secret_b)
         parent.refresh_from_db()
         assert _declared_ids(parent, attribute) == [secret_a.id]
 
@@ -359,8 +386,7 @@ class TestPythonCodeDeclarationIsGatedInEveryParent:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert response.json()["errors"][0]["attr"] == f"{attribute}.code"
+        assert_use_denied(response, secret_a)
         python_code = getattr(parent, attribute)
         python_code.refresh_from_db()
         assert python_code.code == code_before
@@ -406,7 +432,7 @@ PYTHON_CODE_BULK_NODES = [
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("list_key,attribute,fixture_name", PYTHON_CODE_BULK_NODES)
-def test_bulk_save_declaration_change_without_use_is_rejected_per_node(
+def test_bulk_save_declaration_change_without_use_refuses_the_whole_save(
     request,
     no_use_client_6b,
     python_code_parent_graph,
@@ -438,8 +464,7 @@ def test_bulk_save_declaration_change_without_use_is_rejected_per_node(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    assert list(details_by_attr(response.json())) == [f"{list_key}.0.{attribute}.secret_ids"]
+    assert_use_denied(response, secret_b)
     graph.refresh_from_db()
     node.refresh_from_db()
     assert graph.save_version == before

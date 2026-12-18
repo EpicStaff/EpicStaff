@@ -17,7 +17,7 @@
         <app-button
             type="primary"
             mod="small"
-            [disabled]="store.selectedAgentCount() === 0"
+            [disabled]="!canExportSelection()"
             (click)="store.confirmAgentExport()"
         >
             Export {{ store.selectedAgentCount() }}

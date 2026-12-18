@@ -40,3 +40,49 @@
 .audit-action--alert {
     color: var(--color-ks-status-warning);
 }
+
+// the action label, then the toggle of the lines the action carries
+.audit-action-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.audit-details-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    color: var(--color-ks-transparent-text-60);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--color-ghost-btn-hover);
+        color: var(--color-text-primary);
+    }
+
+    &:focus-visible {
+        outline: 1px solid var(--accent-color);
+    }
+}
+
+// points right while collapsed, down once the details are shown
+.audit-details-toggle__chevron {
+    transform: rotate(-90deg);
+    transition: transform 0.15s ease;
+}
+
+.audit-details-toggle__chevron--expanded {
+    transform: none;
+}
+
+.audit-details {
+    margin: 0;
+    padding-left: 16px;
+    color: var(--color-ks-transparent-text-80);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

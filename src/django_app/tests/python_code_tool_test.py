@@ -43,7 +43,7 @@ def test_a_copy_keeps_the_storage_switch_and_cleans_a_legacy_description():
         use_storage=True,
     )
 
-    copied = PythonCodeToolCopyService().copy(tool)
+    copied = PythonCodeToolCopyService().copy(tool).instance
 
     copied.refresh_from_db()
     assert (copied.use_storage, copied.description) == (True, "controlcharshere")

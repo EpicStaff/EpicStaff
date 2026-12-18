@@ -1,3 +1,5 @@
+import type { ActionCode } from '@shared/models';
+
 /**
  * Feature-agnostic view-model consumed by ToolCardComponent. Each list
  * (custom-tools, mcp-tools) maps its DTOs into this shape so the card stays
@@ -20,6 +22,8 @@ export interface ToolCardVM {
     builtIn: boolean;
     /** Why the tool cannot be duplicated by this user; absent when it can. */
     copyBlockedReason?: string;
+    /** The user's own actions on the tool; absent on one loaded without them (the role decides). */
+    entity_actions_allowed?: ActionCode[];
     agentSurfaceUsage?: number;
     sharedSurfaceUsage?: number;
     inlineSurfaceUsage?: number;

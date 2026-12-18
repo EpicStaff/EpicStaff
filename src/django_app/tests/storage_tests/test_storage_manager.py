@@ -4,6 +4,7 @@ from django.utils import timezone
 from tables.models import StorageFile
 from tables.services.storage_service.dataclasses import FileInfo, FolderInfo
 from tables.services.storage_service.manager import StorageManager
+from tests.entity_permission_fixtures import unrestricted_storage_access
 from tests.storage_tests.in_memory_backend import seed_file
 from tests.storage_tests.storage_writes import store_object
 
@@ -42,7 +43,7 @@ class TestDestinationNameValidation:
             # The folder marker makes the row one character longer than its path.
             lambda manager, org_id: manager.rename(org_id, "docs", LONGEST_FILE_PATH),
             lambda manager, org_id: manager.move(org_id, "a.txt", FOLDER_TOO_DEEP_FOR_A_TXT),
-            lambda manager, org_id: manager.copy(org_id, "a.txt", FOLDER_TOO_DEEP_FOR_A_TXT),
+            lambda manager, org_id: manager.copy(org_id, "a.txt", FOLDER_TOO_DEEP_FOR_A_TXT, access=unrestricted_storage_access(org_id)),
         ],
         ids=[
             "mkdir-blank",
@@ -129,7 +130,7 @@ class TestReads:
         return {row.path: row.id for row in StorageFile.objects.filter(org=org)}
 
     def test_list_returns_the_direct_children_in_browser_order(self, manager, org, rows):
-        items = manager.list_(org.id, "")
+        items = manager.list_(org.id, "", access=unrestricted_storage_access(org.id))
 
         assert [(item.id, item.name, item.type, item.size, item.is_empty) for item in items] == [
             (rows["alpha/"], "alpha", "folder", 0, True),
@@ -138,10 +139,10 @@ class TestReads:
             (rows["Zeta.txt"], "Zeta.txt", "file", 1, False),
         ]
         assert items[0].modified is None
-        assert [item.name for item in manager.list_(org.id, "Beta")] == ["inner.txt"]
+        assert [item.name for item in manager.list_(org.id, "Beta", access=unrestricted_storage_access(org.id))] == ["inner.txt"]
 
     def test_tree_nests_the_rows_in_browser_order(self, manager, org, rows):
-        root, truncated = manager.list_tree(org.id, "")
+        root, truncated = manager.list_tree(org.id, "", access=unrestricted_storage_access(org.id))
 
         assert truncated is False
         assert root.id is None
@@ -167,7 +168,7 @@ class TestReads:
         assert (result.id, result.path) == (rows[expected_path], expected_path)
 
     def test_search_matches_only_this_orgs_files_by_name(self, manager, org, rows):
-        results, total = manager.search(org.id, q="T")
+        results, total = manager.search(org.id, q="T", access=unrestricted_storage_access(org.id))
 
         assert total == 3
         assert {(result["id"], result["path"]) for result in results} == {

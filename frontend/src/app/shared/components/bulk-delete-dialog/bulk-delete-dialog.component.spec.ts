@@ -70,7 +70,7 @@ describe('BulkDeleteDialogComponent', () => {
                 flowsGroup({
                     recycleBin: { retentionDays: 30 },
                     deletable: plainItems(2),
-                    blocked: [{ id: 3, name: 'G' }],
+                    blocked: [{ id: 3, name: 'G', usage: [] }],
                 }),
             ],
             30,
@@ -80,7 +80,7 @@ describe('BulkDeleteDialogComponent', () => {
             'a group with nothing deletable has no recycle bin',
             [
                 flowsGroup({ recycleBin: { retentionDays: 7 }, deletable: plainItems(2) }),
-                flowsGroup({ blocked: [{ id: 9, name: 'Blocked' }] }),
+                flowsGroup({ blocked: [{ id: 9, name: 'Blocked', usage: [] }] }),
             ],
             7,
             '2 of 3',
@@ -96,7 +96,7 @@ describe('BulkDeleteDialogComponent', () => {
         ],
         [
             'deletion is permanent and some items are blocked',
-            [flowsGroup({ deletable: plainItems(2), blocked: [{ id: 3, name: 'Gamma' }] })],
+            [flowsGroup({ deletable: plainItems(2), blocked: [{ id: 3, name: 'Gamma', usage: [] }] })],
             null,
             '2 of 3',
         ],
@@ -133,8 +133,8 @@ describe('BulkDeleteDialogComponent', () => {
         const fixture = renderFixture([
             flowsGroup({
                 blocked: [
-                    { id: 1, name: 'Alpha' },
-                    { id: 2, name: 'Beta' },
+                    { id: 1, name: 'Alpha', usage: [] },
+                    { id: 2, name: 'Beta', usage: [] },
                 ],
             }),
         ]);

@@ -82,6 +82,13 @@ def client_with_role(client_as, django_user_model, acme):
     return _make
 
 
+def _restorer_bits(case) -> Permission:
+    """What restores a binned row: Create, plus Edit on the flow for a flow version (it changes the flow)."""
+    if case.key == "flow_version":
+        return Permission.READ | Permission.CREATE | Permission.UPDATE
+    return Permission.READ | Permission.CREATE
+
+
 def _bin(client, list_url):
     """The entries of the bin's first page."""
     response = client.get(f"{list_url}recycle-bin/")
@@ -277,7 +284,7 @@ class TestEveryBinResource:
         restore_url = f"{case.url}{row.pk}/restore/"
         purge_url = f"{case.url}{row.pk}/purge/"
         reader = client_with_role(case.resource_type, Permission.READ)
-        restorer = client_with_role(case.resource_type, Permission.READ | Permission.CREATE)
+        restorer = client_with_role(case.resource_type, _restorer_bits(case))
         deleter = client_with_role(case.resource_type, Permission.READ | Permission.DELETE)
 
         assert [entry["id"] for entry in _bin(reader, case.url)] == [row.pk]
@@ -341,7 +348,7 @@ class TestBulkActions:
     def test_bulk_restore_needs_create_and_bulk_purge_a_superadmin(self, case, client_with_role, acme):
         row = case.make(acme, f"Guarded bulk {case.key}")
         row.delete()
-        restorer = client_with_role(case.resource_type, Permission.READ | Permission.CREATE)
+        restorer = client_with_role(case.resource_type, _restorer_bits(case))
         deleter = client_with_role(case.resource_type, Permission.READ | Permission.DELETE)
 
         _assert_superadmin_required(

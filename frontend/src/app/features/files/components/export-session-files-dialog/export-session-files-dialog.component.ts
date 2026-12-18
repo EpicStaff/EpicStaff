@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
-import { AppSvgIconComponent, Spinner2Component } from '@shared/components';
+import { AppSvgIconComponent, HiddenItemLockComponent, Spinner2Component } from '@shared/components';
 import { downloadBlob } from '@shared/utils';
 import { finalize } from 'rxjs/operators';
 
@@ -13,6 +13,7 @@ import { FileSizePipe } from '../../../../shared/pipes/file-size.pipe';
 import { SessionOutputFile } from '../../models/storage.models';
 import { StorageApiService } from '../../services/storage-api.service';
 import { getFileExtension } from '../../utils/storage-file.utils';
+import { zipSkippedMessage } from '../../utils/zip-download.utils';
 
 export interface ExportSessionFilesDialogData {
     sessionId: string;
@@ -32,7 +33,7 @@ interface TreeNode {
 
 @Component({
     selector: 'app-export-session-files-dialog',
-    imports: [FormsModule, MatTooltip, AppSvgIconComponent, Spinner2Component, FileSizePipe],
+    imports: [FormsModule, MatTooltip, AppSvgIconComponent, HiddenItemLockComponent, Spinner2Component, FileSizePipe],
     templateUrl: './export-session-files-dialog.component.html',
     styleUrls: ['./export-session-files-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -48,10 +49,19 @@ export class ExportSessionFilesDialogComponent {
     readonly outputFiles = signal<SessionOutputFile[]>(this.data.outputFiles);
     readonly rootNodes = signal<TreeNode[]>([]);
     readonly searchQuery = signal('');
+    /** Files the user cannot view: listed by name only, never picked, opened or downloaded. */
+    readonly hiddenFiles = computed(() => {
+        const query = this.searchQuery().toLowerCase().trim();
+        return this.outputFiles().filter(
+            (file) => file.path === null && (!query || file.name.toLowerCase().includes(query))
+        );
+    });
     readonly selected = signal<Set<string>>(new Set());
     readonly isDownloading = signal(false);
 
-    readonly allFilePaths = computed(() => this.outputFiles().map((f) => f.path));
+    readonly allFilePaths = computed(() =>
+        this.outputFiles().flatMap((file) => (file.path === null ? [] : [file.path]))
+    );
     readonly hasSelection = computed(() => this.selected().size > 0);
 
     readonly selectedCount = computed(() => this.selected().size);
@@ -158,13 +168,10 @@ export class ExportSessionFilesDialogComponent {
             .downloadZip(paths)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: (blob) => {
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = filename;
-                    a.click();
-                    URL.revokeObjectURL(url);
+                next: ({ blob, skipped }) => {
+                    downloadBlob(blob, filename);
+                    const skippedMessage = zipSkippedMessage(skipped);
+                    if (skippedMessage) this.toastService.warning(skippedMessage);
                     this.isDownloading.set(false);
                     this.dialogRef.close();
                 },
@@ -180,6 +187,7 @@ export class ExportSessionFilesDialogComponent {
         const folderMap = new Map<string, TreeNode>();
 
         for (const file of files) {
+            if (file.path === null) continue;
             const parts = file.path.split('/').filter(Boolean);
             if (parts.length === 0) continue;
 

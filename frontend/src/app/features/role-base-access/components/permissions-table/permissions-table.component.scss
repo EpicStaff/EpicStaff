@@ -15,6 +15,13 @@
     flex-shrink: 0;
 }
 
+.perm-summary {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+}
+
 .perm-count {
     font-size: 0.8125rem;
     color: var(--color-text-primary);
@@ -35,8 +42,9 @@
 .perm-table {
     min-height: 0;
     overflow: auto;
-    // A control tabbed into view stops below the sticky column headers and the pending-permissions banner.
-    scroll-padding-top: 100px;
+    // A control tabbed into view stops below what is sticky: the column headers (60px) and, in an open list of items,
+    // its Default Actions row (28px).
+    scroll-padding-top: 96px;
     @include accordion.frame;
     position: relative;
 }
@@ -112,139 +120,136 @@
     }
 }
 
+// Collapses on a grid row (1fr <-> 0fr), so an open group is as tall as its content, expanded rows included.
 .group-content {
-    max-height: 2000px;
+    display: grid;
+    grid-template-rows: 1fr;
     opacity: 1;
     transition:
-        max-height 0.28s ease-out,
+        grid-template-rows 0.28s ease-out,
         opacity 0.2s ease;
 
     &.is-collapsed {
-        max-height: 0;
-        overflow: hidden;
+        grid-template-rows: 0fr;
         opacity: 0;
     }
 }
 
-.resource-row {
-    display: grid;
-    grid-template-columns: var(--perm-row-grid);
-    min-width: max-content;
+.group-content-inner {
+    min-height: 0;
+    overflow-y: clip;
+}
+
+// A resource row takes the focus when its banner goes; drawn inside, as the table scrolls and would clip it.
+app-role-access-row:focus-visible {
+    outline-offset: -2px;
+}
+
+// Stays in view under the column headers while the items of its type scroll by.
+.default-actions-row {
+    position: sticky;
+    top: 60px;
+    z-index: 1;
+}
+
+.resource-info {
+    line-height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+}
+
+.resource-name {
+    display: inline-flex;
     align-items: center;
-    padding: 0 8px;
-    height: 40px;
-    transition: background-color 0.12s ease;
-    @include accordion.body;
-    @include accordion.divider;
+    gap: 6px;
+    font-size: 0.875rem;
+    color: var(--color-text-primary);
+
+    .resource-icon {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+        object-fit: contain;
+    }
 
     &.bulk {
-        height: 28px;
-        background: var(--color-ks-background);
-    }
-
-    // Drawn inside: the table scrolls and would clip it.
-    &:focus-visible {
-        outline-offset: -2px;
-    }
-
-    .resource-info {
-        line-height: 100%;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-
-        .resource-name {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            font-size: 0.875rem;
-            color: var(--color-text-primary);
-
-            .resource-icon {
-                width: 14px;
-                height: 14px;
-                flex-shrink: 0;
-                object-fit: contain;
-            }
-
-            &.bulk {
-                font-size: 0.625rem;
-                font-weight: 500;
-                color: var(--text-secondary-60);
-            }
-        }
-
-        .resource-desc {
-            font-size: 0.625rem;
-            color: var(--text-secondary-60);
-        }
+        font-size: 0.625rem;
+        font-weight: 500;
+        color: var(--text-secondary-60);
     }
 }
 
-.action-cell {
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-left: 1px solid var(--color-divider-subtle);
-
-    .recommended ::ng-deep input[type='checkbox'] {
-        border: 1px solid var(--yellow);
-    }
+.resource-desc {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.625rem;
+    color: var(--text-secondary-60);
 }
 
-.related-banner {
-    display: flex;
+// The related-permission warnings: in the toolbar line (the count), in place of a row's description (what it needs).
+.related-pending,
+.related-warning {
+    display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: 0.75rem;
+    white-space: nowrap;
     color: var(--color-warning);
-    background: var(--color-warning-background);
-    border-left: 2px solid var(--color-warning);
-    overflow: hidden;
-    max-height: 0;
-    padding: 0 12px;
-    opacity: 0;
-    transform: translateY(-4px);
-    transition:
-        max-height 180ms ease-out,
-        padding 180ms ease-out,
-        opacity 180ms ease-out,
-        transform 180ms ease-out;
+}
 
-    &.is-open {
-        max-height: 80px;
-        padding: 6px 12px;
-        opacity: 1;
-        transform: translateY(0);
-    }
+.related-pending {
+    font-size: 0.75rem;
+}
 
-    &.top {
-        position: sticky;
-        top: 60px;
-        z-index: 1;
-        background: var(--color-ks-background);
-    }
+// One line in the row's 40px: the text is cut, never the buttons.
+.related-warning {
+    gap: 6px;
+    min-width: 0;
+    font-size: 0.625rem;
 
     .icon {
         flex-shrink: 0;
     }
+}
 
-    .text {
-        flex: 1;
-        min-width: 0;
+.related-warning-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 
-        .missing-permission {
-            color: var(--color-text-primary);
-            font-weight: 500;
-        }
+.text-button {
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    text-decoration: underline;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color);
     }
 }
 
-.empty-cell {
-    font-size: 0.875rem;
-    color: var(--text-secondary-60);
-    opacity: 0.5;
+.apply-to-new-items {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    padding-right: 8px;
+}
+
+// The switch's visible label toggles it, as a label does.
+.switch-label {
+    cursor: pointer;
+    user-select: none;
+
+    &--disabled {
+        cursor: default;
+    }
 }
 
 .action-item {
@@ -271,4 +276,33 @@
     &:is(:hover, :focus-visible) {
         color: var(--accent-color);
     }
+}
+
+.expand-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-ks-transparent-text-60);
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color);
+    }
+}
+
+.row-error {
+    margin: 0;
+    padding: 6px 12px;
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+    color: var(--color-status-error);
+    background: var(--color-status-error-subtle);
+}
+
+.row-expansion {
+    border-bottom: 1px solid var(--color-divider-subtle);
 }

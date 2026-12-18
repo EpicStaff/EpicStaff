@@ -40,7 +40,7 @@
                     View details
                 </button>
                 <button
-                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Export]"
+                    *appHasEntityAction="[collection(), ActionCode.Export, ResourceCode.KnowledgeSources]"
                     cdkMenuItem
                     type="button"
                     class="basics-menu__item"
@@ -50,7 +50,7 @@
                     {{ exporting() ? 'Exporting…' : 'Export' }}
                 </button>
                 <button
-                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
+                    *appHasEntityAction="[collection(), ActionCode.Delete, ResourceCode.KnowledgeSources]"
                     cdkMenuItem
                     type="button"
                     class="basics-menu__item"

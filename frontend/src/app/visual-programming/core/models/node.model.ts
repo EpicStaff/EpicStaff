@@ -5,11 +5,11 @@ import { ToolConfig } from '../../../features/tools/models/tool-config.model';
 import { AgentNodeData } from './agent-node.model';
 import { CdtExplanations, ClassificationDecisionTableData } from './classification-decision-table.model';
 import { DecisionTableNode } from './decision-table.model';
+import { FlowFilePickNames } from './flow-files.model';
 import { KeyValueNodeData } from './key-value-node.model';
 import { GetKnowledgeRetrieverNodeRequest } from './knowledge-retriever-node.model';
 import { ViewPort } from './port.model';
 import { ScheduleTriggerNodeData } from './schedule-trigger.model';
-import { StorageGrants } from './storage-grants.model';
 import { TaskNodeData } from './task-node.model';
 import { TelegramTriggerNodeField } from './telegram-trigger.model';
 
@@ -36,11 +36,24 @@ export interface BaseNodeModel {
     nodeNumber?: number;
     isBlocked?: boolean;
     /**
-     * What this node's code may do with the flow's attached files. At the root and not in `data` on purpose: python
-     * and webhook `data` is sent as the code block, and panels rebuild `data` on every edit. `undefined` for a node
-     * the server has not stored yet and for a type that has no granted code.
+     * The node's picks (python, webhook trigger, file extractor, audio to text): ids of the storage files whose Flow
+     * files rows it uses. At the root and not in `data` on purpose: python and webhook `data` is sent as the code
+     * block, and panels rebuild `data` on every edit. A pick of a file the user can't see is `null` and is sent back as
+     * it is. `undefined` for a version without picks (a save then leaves them out) and for a type without them.
      */
-    storageGrants?: StorageGrants;
+    graphStorageFilePermissions?: (number | null)[];
+    /**
+     * The names of the node's picked files, from the backend's `reference_names` of its pick fields; a hidden pick is
+     * shown by its name from here. Read only, never sent. `undefined` for a node not loaded from the backend.
+     */
+    storageFilePickNames?: FlowFilePickNames;
+    /**
+     * The backend's `reference_names` of the node: the name of each item a single reference field points at, by
+     * field (`agent_definition`, `subgraph`, `source_collection`, `telegram_bot_api_key_secret_id`), also for an item
+     * the user can't see; `null` for an item that no longer exists. Read only, never sent: an unchanged reference is
+     * saved as its id. `undefined` for a node not loaded from the backend.
+     */
+    referenceNames?: Readonly<Record<string, string | null>>;
 }
 export interface StartNodeData {
     initialState: Record<string, unknown>;
@@ -50,9 +63,12 @@ export interface StartNodeModel extends BaseNodeModel {
     type: NodeType.START;
     data: StartNodeData;
 }
+/** Python code as a node keeps it: a secret the user can't see stays in `secret_ids` as `null`, so it locks the code. */
+export type NodePythonCode = Omit<CustomPythonCode, 'secret_ids'> & { secret_ids?: (number | null)[] };
+
 export interface PythonNodeModel extends BaseNodeModel {
     type: NodeType.PYTHON;
-    data: CustomPythonCode;
+    data: NodePythonCode;
     test_input: Record<string, string | number | boolean>;
 }
 
@@ -110,7 +126,7 @@ export interface WebhookTriggerNodeModel extends BaseNodeModel {
     data: {
         /** Id of an existing webhook trigger (the panel's trigger select only ever yields an id). */
         webhook_trigger: number | null;
-        python_code: CustomPythonCode;
+        python_code: NodePythonCode;
         test_payload: Record<string, unknown>;
     };
 }
@@ -145,9 +161,9 @@ export interface ClassificationDecisionTableNodeModel extends BaseNodeModel {
      * dropped the first time a user touched the grid.
      */
     explanations?: CdtExplanations;
-    /** Grants of the pre-code and the post-code slot; they replace `storageGrants`, which this node never uses. */
-    preStorageGrants?: StorageGrants;
-    postStorageGrants?: StorageGrants;
+    /** The picks of the pre code and of the post code; this node never uses `graphStorageFilePermissions`. */
+    preGraphStorageFilePermissions?: (number | null)[];
+    postGraphStorageFilePermissions?: (number | null)[];
 }
 
 export interface EndNodeData {

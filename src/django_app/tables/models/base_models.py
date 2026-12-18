@@ -152,7 +152,73 @@ def without_internal_rows(queryset):
     return queryset if internal_rows is None else queryset.exclude(internal_rows)
 
 
-class ActiveManager(models.Manager):
+class _NewItemRulesQuerySet(models.QuerySet):
+    """Queryset of `_SoftDeleteManager`: gives rows made by `bulk_create` their rules.
+
+    `bulk_create` sends no `post_save`, so the roles that do not apply their Default
+    Actions to new items would see the rows it creates. The rows of a model whose kind
+    has that setting are handed to `NewEntityPermissionWriter` here; a first `save()`
+    reaches it through the signal `rbac.apps` connects.
+    """
+
+    def bulk_create(
+        self,
+        objs,
+        batch_size=None,
+        ignore_conflicts=False,
+        update_conflicts=False,
+        update_fields=None,
+        unique_fields=None,
+    ):
+        """Create the rows as `QuerySet.bulk_create` does, with the rules of new items.
+
+        Raises:
+            ValueError: `ignore_conflicts` or `update_conflicts` on a model whose kind has
+                the new-items setting. Neither says which rows were created: the rules
+                of the new ones could not be written, or an upsert would hide a stored
+                item from the roles that have the setting off. Nothing is inserted.
+        """
+        # NOTE: imported here because rbac.access reads the models this module defines.
+        from rbac.access.entity_permissions.new_entity_writer import NewEntityPermissionWriter
+        from rbac.access.entity_permissions.registry import kind_for_model
+
+        options = {
+            "batch_size": batch_size,
+            "ignore_conflicts": ignore_conflicts,
+            "update_conflicts": update_conflicts,
+            "update_fields": update_fields,
+            "unique_fields": unique_fields,
+        }
+        kind = kind_for_model(self.model)
+        if kind is None or not kind.supports_auto_grant:
+            return super().bulk_create(objs, **options)
+        if ignore_conflicts or update_conflicts:
+            raise ValueError(
+                f"{self.model.__name__} rows cannot be created with ignore_conflicts or "
+                "update_conflicts: the rows created could not be told from the rows "
+                "already stored, so the rules of new items could not be written."
+            )
+        # As QuerySet.bulk_create does, so that `self.db` is the database written to.
+        self._for_write = True
+        # One transaction: the rows never exist without the rules that hide them.
+        with transaction.atomic(using=self.db, savepoint=False):
+            created = super().bulk_create(objs, **options)
+            NewEntityPermissionWriter().write_for(kind, created)
+        return created
+
+
+class _SoftDeleteManager(models.Manager.from_queryset(_NewItemRulesQuerySet)):
+    """The manager `ActiveManager` and `DeletedManager` are built on, and the `all_objects`
+    a model inherits from `SoftDeleteFields`.
+
+    A model that declares a manager of its own does not get the `bulk_create` hook
+    there: `GraphVersion` and `RealtimeChannel` keep a plain `all_objects`. A model whose
+    kind has the new-items setting must not, or `bulk_create` through that manager
+    would create rows without their rules.
+    """
+
+
+class ActiveManager(_SoftDeleteManager):
     """
     `objects` on every SoftDeleteFields model: the rows not in the
     recycle bin, minus the model's `internal_rows`.
@@ -162,7 +228,7 @@ class ActiveManager(models.Manager):
         return without_internal_rows(super().get_queryset().filter(active=True))
 
 
-class DeletedManager(models.Manager):
+class DeletedManager(_SoftDeleteManager):
     """`deleted_objects` on every SoftDeleteFields model: the rows in the recycle bin, minus `internal_rows`."""
 
     def get_queryset(self):
@@ -360,7 +426,7 @@ class SoftDeleteFields(models.Model):
 
     objects = ActiveManager()
     deleted_objects = DeletedManager()
-    all_objects = models.Manager()
+    all_objects = _SoftDeleteManager()
 
     class Meta:
         abstract = True
@@ -456,6 +522,28 @@ class TestPayloadMixin(models.Model):
         abstract = True
 
 
+def _flow_file_pick_fields(model: type[models.Model]) -> list[str]:
+    """The model's fields picking rows of its flow's Flow files (`GraphStorageFilePermission`)."""
+    return [
+        field.name
+        for field in model._meta.many_to_many
+        if field.related_model._meta.label == "tables.GraphStorageFilePermission"
+    ]
+
+
+def _picked_file_ids_for_hash(instance: models.Model) -> dict[str, list[int]]:
+    """The storage files `instance` picks from its flow's Flow files, by pick field, as its content hash reads them.
+
+    Sorted ids: which rows are picked is content, their order is not. A prefetch of the
+    pick fields (`_flow_file_pick_fields`) answers it; otherwise each field costs one
+    query.
+    """
+    return {
+        field_name: sorted(row.storage_file_id for row in getattr(instance, field_name).all())
+        for field_name in _flow_file_pick_fields(type(instance))
+    }
+
+
 class ContentHashMixin(models.Model):
     class Meta:
         abstract = True
@@ -496,6 +584,7 @@ class ContentHashMixin(models.Model):
             for f in self._meta.fields
             if f.name not in excluded_fields
         }
+        data.update(_picked_file_ids_for_hash(self))
 
         data_string = json.dumps(data, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(data_string).hexdigest()
@@ -532,6 +621,14 @@ class BaseGraphEntity(TimestampMixin, MetadataMixin, ContentHashMixin):
 
     class Meta:
         abstract = True
+
+    @classmethod
+    def last_edit_state_prefetch(cls) -> list[str]:
+        """The relations a render of a row reads, which `LastEditTracker.finish` prefetches for all its rows at once.
+
+        The picks of Flow files: the pick fields and the content hash both read them.
+        """
+        return _flow_file_pick_fields(cls)
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)

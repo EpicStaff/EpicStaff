@@ -99,7 +99,7 @@
                             </button>
                             <!-- An export is a job: while it runs, a second one is not started. -->
                             <button
-                                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Export]"
+                                *appHasEntityAction="[collection(), ActionCode.Export, ResourceCode.KnowledgeSources]"
                                 cdkMenuItem
                                 type="button"
                                 class="card-menu__item"
@@ -109,7 +109,7 @@
                                 {{ exporting() ? 'Exporting…' : 'Export' }}
                             </button>
                             <button
-                                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
+                                *appHasEntityAction="[collection(), ActionCode.Delete, ResourceCode.KnowledgeSources]"
                                 cdkMenuItem
                                 type="button"
                                 class="card-menu__item"

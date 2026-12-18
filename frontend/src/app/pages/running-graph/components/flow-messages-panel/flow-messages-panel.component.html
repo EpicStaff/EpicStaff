@@ -11,7 +11,7 @@
 
     @if (canStopSelectedSession) {
         <app-stop-button
-            *appHasPermission="[ResourceCode.Flows, ActionCode.Use]"
+            *appHasEntityAction="[graph() ?? {}, ActionCode.Use, ResourceCode.Flows]"
             variant="stop"
             [tooltip]="keymap.withShortcut('Stop session', 'flow.stop-session')"
             (triggered)="onStopSession()"

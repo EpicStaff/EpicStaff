@@ -1,0 +1,119 @@
+@use '../../../../styles/tooltip';
+
+.flow-files-dialog {
+    background: var(--color-sidenav-background);
+    border-radius: 10px;
+    width: 720px;
+    max-width: 100%;
+    color: var(--color-text-primary);
+    overflow: hidden;
+
+    &__header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+        padding: 16px 24px;
+        border-bottom: 1px solid var(--color-divider-regular);
+    }
+
+    &__heading {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    &__title,
+    &__intro {
+        margin: 0;
+    }
+
+    &__intro {
+        color: var(--color-text-secondary);
+    }
+
+    &__close {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        padding: 0;
+        border: none;
+        border-radius: var(--radius-sm);
+        background: none;
+        color: var(--color-text-secondary);
+        cursor: pointer;
+
+        &:is(:hover, :focus-visible) {
+            background-color: var(--color-secondary-btn-background-hover);
+            color: var(--color-text-primary);
+        }
+    }
+
+    &__body {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding: 16px 24px 24px;
+        max-height: 70vh;
+        overflow-y: auto;
+    }
+}
+
+.not-given {
+    border-top: 1px solid var(--color-divider-subtle);
+    padding-top: 12px;
+
+    &__summary {
+        color: var(--color-text-secondary);
+        cursor: pointer;
+    }
+
+    &__list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin: 8px 0 0;
+        padding: 0 0 0 16px;
+        list-style: none;
+    }
+
+    &__item {
+        display: flex;
+        gap: 8px;
+    }
+
+    &__path {
+        overflow-wrap: anywhere;
+    }
+
+    &__nodes {
+        color: var(--color-text-secondary);
+    }
+}
+
+.usage {
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--color-text-primary);
+        text-decoration: underline;
+    }
+
+    &__nodes {
+        @include tooltip.tooltip-surface;
+        max-width: 296px;
+        margin: 0;
+        padding: 4px 8px;
+        border-radius: 4px;
+        list-style: none;
+        overflow-wrap: anywhere;
+        filter: var(--tooltip-shadow);
+    }
+}

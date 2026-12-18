@@ -23,6 +23,7 @@
         <div class="left-panel">
             <div class="filter-controls">
                 <div class="right-actions">
+                    <!-- Deleting a session needs Delete on the flows. -->
                     <button
                         *appHasPermission="[ResourceCode.Flows, ActionCode.Delete]"
                         type="button"
@@ -150,7 +151,7 @@
                     <div class="preview-header-actions">
                         @if (canStopSession(session.status)) {
                             <app-stop-button
-                                *appHasPermission="[ResourceCode.Flows, ActionCode.Use]"
+                                *appHasEntityAction="[previewSessionFlow(), ActionCode.Use, ResourceCode.Flows]"
                                 variant="stop"
                                 tooltip="Stop session"
                                 (triggered)="onStopSession(session.id)"

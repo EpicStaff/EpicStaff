@@ -57,10 +57,14 @@ function connectionIds(flow: FlowModel): (number | undefined)[] {
 
 describe('inline-surface connection ids after a save', () => {
     const task = mapTaskNodeToModel(SAVED_TASK);
-    const previous: FlowModel = { nodes: [task], connections: [] };
+    const previous: FlowModel = { nodes: [task], connections: [], storageFilePermissions: [] };
 
     function savedFlows(sentConnections: SurfacePythonTool[], response: GraphDto, live?: FlowModel) {
-        const sent: FlowModel = { nodes: [withConnections(task, ...sentConnections)], connections: [] };
+        const sent: FlowModel = {
+            nodes: [withConnections(task, ...sentConnections)],
+            connections: [],
+            storageFilePermissions: [],
+        };
         const nodeDiff = getNodeDiff(previous, sent);
         const sentPatched = patchFlowStateWithBackendIds(sent, previous, nodeDiff, response);
         const livePatched = patchLiveFlowWithBackendIds(live ?? sent, sentPatched, previous, nodeDiff, response);
@@ -85,6 +89,7 @@ describe('inline-surface connection ids after a save', () => {
         const live: FlowModel = {
             nodes: [withConnections(task, PRODUCTION, connection({ name: 'staging renamed' }))],
             connections: [],
+            storageFilePermissions: [],
         };
 
         const { livePatched } = savedFlows(

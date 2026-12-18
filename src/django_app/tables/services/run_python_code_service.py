@@ -14,7 +14,7 @@ from loguru import logger
 from pydantic import ValidationError
 from rbac.authorship import resolve_author
 from src.shared.models import CodeResultData, CodeTaskData
-from src.shared.models.storage_scope import StorageAction, StorageCredentials, StorageGrant
+from src.shared.models.storage_scope import StorageAccessEntry, StorageCredentials
 from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
 from storage_credentials.exceptions import CredentialScopeValidationError, StorageCredentialError
 from storage_credentials.resource_names import org_storage_prefix
@@ -23,6 +23,7 @@ from tables.clients import SandboxExecutionClient
 from tables.exceptions import CodeRunTargetNotFoundError
 from tables.models import PythonCode, PythonCodeResult, PythonCodeTool
 from tables.services.code_run_targets import CODE_RUN_TARGETS, storage_path_for_test_run
+from tables.services.machine_file_access.compiler import CompiledFileAccess
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
 from tables.services.secrets import (
     UndeclaredSecretError,
@@ -103,10 +104,8 @@ class RunPythonCodeService(metaclass=SingletonMeta):
         # tenant's tool marked use_storage=True must never be able to flip
         # storage on for this org's Test run.
         #
-        # CredentialScopeValidator fails closed on an empty/missing
-        # storage_allowed_paths (no more "whole org prefix" default), so an
-        # explicit, narrow path scoped to this one execution is passed here
-        # rather than relying on any default.
+        # Bare code has no machine and so picks no Flow files: it gets only its own
+        # folder, scoped to this one execution.
         use_storage = PythonCodeTool.objects.filter(
             python_code=python_code, use_storage=True, org_id=organization_id
         ).exists()
@@ -129,10 +128,9 @@ class RunPythonCodeService(metaclass=SingletonMeta):
             execution_id=execution_id,
             use_storage=use_storage,
             python_code_result=python_code_result,
-            storage_allowed_paths=storage_allowed_paths,
+            access=CompiledFileAccess(entries=()),
             org_id=organization_id,
             own_paths=storage_allowed_paths or [],
-            shared_actions=frozenset(),
         )
         if not ok:
             return execution_id
@@ -207,8 +205,9 @@ class RunPythonCodeService(metaclass=SingletonMeta):
             raise CodeRunTargetNotFoundError(target_id)
         python_code = code_run_target.python_code_of(owner)
         assert_run_admitted(RunSubject(RunKind.CODE, python_code.pk, organization_id))
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] = {}
         python_code_data = code_run_target.build_payload(
-            owner, storage_path_for_test_run(target_type, target_id)
+            owner, storage_path_for_test_run(target_type, target_id), storage_access_by_key
         )
 
         self._assert_secrets_declared(
@@ -236,11 +235,12 @@ class RunPythonCodeService(metaclass=SingletonMeta):
             execution_id=execution_id,
             use_storage=resolved.use_storage,
             python_code_result=python_code_result,
-            storage_allowed_paths=resolved.storage_allowed_paths,
+            # The rows of Flow files the slot picks, exactly as a real run gets them.
+            access=CompiledFileAccess(
+                entries=tuple(storage_access_by_key[python_code_data.storage_access_key])
+            ),
             org_id=resolved.org_id,
             own_paths=[storage_path_for_test_run(target_type, target_id)],
-            # The slot's saved grant, as a real run gives it; one missing fails closed.
-            shared_actions=(resolved.storage_grant or StorageGrant()).actions,
         )
         if not ok:
             return execution_id
@@ -285,10 +285,9 @@ class RunPythonCodeService(metaclass=SingletonMeta):
         execution_id: str,
         use_storage: bool,
         python_code_result: PythonCodeResult,
-        storage_allowed_paths: list[str] | None,
+        access: CompiledFileAccess,
         org_id: int,
         own_paths: list[str],
-        shared_actions: frozenset[StorageAction],
     ) -> tuple[StorageCredentials | None, bool]:
         """Mint storage credentials if needed. Returns (credentials, ok);
         ok=False means the execution already failed (ERROR, best-effort revoke)
@@ -299,10 +298,9 @@ class RunPythonCodeService(metaclass=SingletonMeta):
                 self._issue_storage_credentials_if_needed(
                     use_storage=use_storage,
                     python_code_result=python_code_result,
-                    storage_allowed_paths=storage_allowed_paths,
+                    access=access,
                     org_id=org_id,
                     own_paths=own_paths,
-                    shared_actions=shared_actions,
                 ),
                 True,
             )
@@ -374,19 +372,14 @@ class RunPythonCodeService(metaclass=SingletonMeta):
         *,
         use_storage: bool,
         python_code_result: PythonCodeResult,
-        storage_allowed_paths: list[str] | None,
+        access: CompiledFileAccess,
         org_id: int,
         own_paths: list[str],
-        shared_actions: frozenset[StorageAction],
     ):
         if not use_storage:
             return None
         return session_credential_service.issue_for_test_run(
-            python_code_result=python_code_result,
-            storage_allowed_paths=storage_allowed_paths,
-            org_id=org_id,
-            own_paths=own_paths,
-            shared_actions=shared_actions,
+            python_code_result, access=access, org_id=org_id, own_paths=own_paths
         )
 
     def _revoke_storage_credentials_safely(self, *, use_storage: bool, execution_id: str) -> None:

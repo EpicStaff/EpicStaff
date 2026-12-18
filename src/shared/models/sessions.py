@@ -3,7 +3,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .graph_nodes import GraphData, SubGraphData
-from .storage_scope import StorageCredentials
+from .storage_scope import StorageAccessEntry, StorageCredentials
 
 
 class SessionData(BaseModel):
@@ -13,10 +13,12 @@ class SessionData(BaseModel):
     unique_subgraph_list: list[SubGraphData] = []
     initial_state: dict[str, Any] = {}
     output_state: dict[str, Any] = {}
-    storage_credentials: StorageCredentials | None = None
-    # Accounts for the nodes that carry a storage grant, by `storage_account_key` (grant and
-    # flow). Like `storage_credentials`, only the published copy holds them.
-    storage_credentials_by_grant: dict[str, StorageCredentials] = {}
+    # The compiled file access of every machine in the session and its sub-flows, once
+    # per `storage_access_key`; the nodes carry only the key.
+    storage_access_by_key: dict[str, list[StorageAccessEntry]] = {}
+    # One temporary account per key of `storage_access_by_key` that storage-using code
+    # names. Only the published copy holds them.
+    storage_credentials_by_access_key: dict[str, StorageCredentials] = {}
     run_type: str = ""
     # Per-run token hard stop from the run-session API; None falls back to crew's CREW_TOKEN_BUDGET.
     token_budget: int | None = Field(default=None, gt=0)
