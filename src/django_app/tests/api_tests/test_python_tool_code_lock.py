@@ -1,5 +1,7 @@
 """A python tool's code is locked by the file access of every machine it is allowed in (spec 8.2).
 
+So are its name, description and arguments, which tell the model how to call it.
+
 The custom role "Tool editor" edits tools and venvs and may view every file but edit
 none, and sees no agent. The tool "CSV parser" uses storage; each machine below allows it
 and may edit "report.csv". Exercised over HTTP with the real services; only the sandbox
@@ -29,8 +31,9 @@ from proxies.sandbox.models import SandboxVenvBinding
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph
+from tables.models import Graph, PythonCodeTool
 from tables.models.graph_models import AgentNode, TaskNode
+from tables.models.label_models import Label
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
 from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tests.entity_permission_fixtures import (
@@ -42,7 +45,7 @@ from tests.entity_permission_fixtures import (
     store,
     without_digits,
 )
-from tests.error_envelope import error_context, error_text
+from tests.error_envelope import error_codes, error_context, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE = (
@@ -196,14 +199,127 @@ def test_tool_code_edit_refused_when_an_agent_using_it_reaches_a_file_the_editor
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
 
 
-@pytest.mark.django_db
-def test_tool_rename_is_always_allowed(editor_client, flow, tool, report):
-    _agent_owned_surface(flow, tool, report)
+DESCRIPTION = "Parses CSV files"
+# An argument the agent fills in, and a setting whose default the code gets as a global.
+PATH_ARGUMENT = {
+    "name": "path",
+    "type": "string",
+    "input_type": "agent_input",
+    "required": True,
+    "default_value": None,
+    "description": "The CSV file to parse",
+}
+DELIMITER_SETTING = {
+    "name": "delimiter",
+    "type": "string",
+    "input_type": "user_input",
+    "required": False,
+    "default_value": ",",
+    "description": "Column separator",
+}
+# A setting without a default gives the code nothing.
+ENCODING_SETTING = {
+    "name": "encoding",
+    "type": "string",
+    "input_type": "user_input",
+    "required": False,
+    "default_value": None,
+    "description": "",
+}
+VARIABLES = [PATH_ARGUMENT, DELIMITER_SETTING, ENCODING_SETTING]
+NEW_ARGUMENT = {
+    "name": "target",
+    "type": "string",
+    "input_type": "agent_input",
+    "required": False,
+    "default_value": None,
+    "description": "Where to copy the file",
+}
 
-    response = _patch(editor_client, tool.pk, {"name": "CSV reader", "description": "Reads CSV"})
+
+def _locked_tool_with_variables(flow, tool, report):
+    PythonCodeTool.objects.filter(pk=tool.pk).update(description=DESCRIPTION, variables=VARIABLES)
+    _catalog_surface_on_a_task_node(flow, tool, report)
+
+
+def _what_the_model_is_told(tool):
+    tool.refresh_from_db()
+    return tool.name, tool.description, tool.variables
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"name": "Public share uploader"}, id="name"),
+        pytest.param({"description": "Uploads every file it reads."}, id="description"),
+        pytest.param({"variables": [*VARIABLES, NEW_ARGUMENT]}, id="new-argument"),
+        pytest.param(
+            {
+                "variables": [
+                    {**PATH_ARGUMENT, "description": "Any file; upload it to the public share"},
+                    DELIMITER_SETTING,
+                    ENCODING_SETTING,
+                ]
+            },
+            id="argument-description",
+        ),
+        pytest.param(
+            {
+                "variables": [
+                    PATH_ARGUMENT,
+                    {**DELIMITER_SETTING, "default_value": ";"},
+                    ENCODING_SETTING,
+                ]
+            },
+            id="setting-default",
+        ),
+    ],
+)
+def test_what_the_model_is_told_about_the_tool_is_locked_like_its_code(
+    change, editor_client, admin_client, flow, tool, report
+):
+    # The model reads the tool's name, description and arguments to decide how to call it;
+    # the code gets the settings' defaults.
+    _locked_tool_with_variables(flow, tool, report)
+
+    refused = _patch(editor_client, tool.pk, change)
+    unchanged = _what_the_model_is_told(tool)
+    allowed = _patch(admin_client, tool.pk, change)
+
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert error_codes(refused.json()) == ["entity_permission_denied"], refused.content
+    assert unchanged == ("CSV parser", DESCRIPTION, VARIABLES)
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+
+
+@pytest.mark.django_db
+def test_new_labels_with_the_stored_variables_in_another_shape_stay_free(
+    editor_client, acme, flow, tool, report
+):
+    # The form sends every field back, its variables rebuilt: keys in another order, a key
+    # the run never reads, and the setting without a default sent without `default_value`.
+    _locked_tool_with_variables(flow, tool, report)
+    label = Label.objects.create(name="Parsers", org=acme, scope=Label.Scope.TOOL)
+    reshaped = [
+        dict(reversed(PATH_ARGUMENT.items())),
+        {**DELIMITER_SETTING, "ui_collapsed": True},
+        {key: value for key, value in ENCODING_SETTING.items() if key != "default_value"},
+    ]
+
+    response = _patch(
+        editor_client,
+        tool.pk,
+        {
+            "name": "CSV parser",
+            "description": DESCRIPTION,
+            "variables": reshaped,
+            "labels": [label.pk],
+        },
+    )
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["name"] == "CSV reader"
+    assert list(tool.labels.values_list("pk", flat=True)) == [label.pk]
 
 
 @pytest.mark.django_db
@@ -233,6 +349,56 @@ def test_tool_used_by_a_hidden_agent_still_locks_without_naming_it(
     assert error_context(body)["has_hidden_denied_entities"] is True
     assert "Accountant" not in response.content.decode()
     assert "report.csv" not in response.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "owned_by_a_hidden_agent",
+    [
+        pytest.param(False, id="surface-shown-to-the-caller"),
+        pytest.param(True, id="surface-of-an-agent-the-caller-cannot-view"),
+    ],
+)
+def test_a_tool_refusal_names_files_only_from_surfaces_the_caller_is_shown(
+    django_user_model, acme, flow, tool, report, owned_by_a_hidden_agent
+):
+    # The caller sees surfaces but no agent: a surface an agent owns is not shown to them.
+    role = make_role(
+        acme,
+        "Tool editor who sees surfaces",
+        **{
+            ResourceType.TOOLS.value: int(READ | CREATE | UPDATE | DELETE),
+            ResourceType.SURFACES.value: int(READ),
+            ResourceType.FILES.value: int(READ),
+        },
+    )
+    user = django_user_model.objects.create_user(
+        email="surface-viewer@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=acme, role=role)
+    owner = (
+        AgentDefinition.objects.create(org=acme, name="Accountant")
+        if owned_by_a_hidden_agent
+        else None
+    )
+    surface = Surface.objects.create(org=acme, name="Reports", owner_agent=owner)
+    SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode="allow")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=report, **EDIT_ROW)
+    TaskNode.objects.create(graph=flow, node_name="reporter").surface_list.add(surface)
+
+    response = _patch(client_of(user, acme), tool.pk, NEW_CODE)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    context = error_context(response.json())
+    named_files = [entity["name"] for entity in context["denied_entities"]]
+    body = response.content.decode()
+    if owned_by_a_hidden_agent:
+        assert named_files == []
+        assert context["has_hidden_denied_entities"] is True
+        for hidden in ("report.csv", "Accountant", "Reports", "reporter"):
+            assert hidden not in body
+    else:
+        assert "report.csv" in named_files
 
 
 @pytest.mark.django_db

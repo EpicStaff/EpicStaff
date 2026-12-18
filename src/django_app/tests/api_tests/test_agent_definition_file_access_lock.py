@@ -7,6 +7,10 @@ locked as in `test_node_file_access_lock.py`: the surface Finance and the flow b
 View + Edit on "finance/". "Files viewer" may view every file but edit none; "Files editor"
 holds every file action. Both may update agents and LLM configs. Exercised over HTTP with
 the real services.
+
+A Classification Decision Table node sends what its pre code read to the LLM configs its
+prompts run on, so those configs are locked by it the same way; the table here is locked
+through its pre code, which picked "finance/" with View + Edit.
 """
 
 import pytest
@@ -18,7 +22,14 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models.graph_models import AgentNode, TaskNode
+from tables.models import PythonCode
+from tables.models.llm_models import SystemOneConfig
+from tables.models.graph_models import (
+    AgentNode,
+    ClassificationDecisionTableNode,
+    ClassificationDecisionTablePrompt,
+    TaskNode,
+)
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.api_tests.test_machine_file_access_ceiling import finance, flow  # noqa: F401
@@ -612,3 +623,235 @@ def test_display_fields_and_models_no_locked_node_runs_on_stay_free(
     assert response.status_code == status.HTTP_200_OK, response.content
     stored = LLMModel.objects.values(*change).get(pk=model.pk)
     assert stored == change
+
+
+# ---- the LLM configs a locked decision table runs on ---------------------------------
+
+
+def _decision_table(flow, finance, *, picks_finance=True, prompt_config=None, **table_fields):
+    """A decision table whose one LLM prompt runs on `prompt_config`, else on the table's default LLM.
+
+    With `picks_finance` its pre code picked "finance/" with View + Edit, which locks it.
+    """
+    table = ClassificationDecisionTableNode.objects.create(
+        graph=flow,
+        node_name="router",
+        pre_python_code=PythonCode.objects.create(code="def main(): return 1", entrypoint="main"),
+        **table_fields,
+    )
+    if picks_finance:
+        table.pre_graph_storage_file_permissions.add(
+            _flow_files_row(flow, finance.folder, READ | UPDATE)
+        )
+    ClassificationDecisionTablePrompt.objects.create(
+        cdt_node=table, prompt_key="p1", prompt_text="Is it urgent?", llm_config=prompt_config
+    )
+    return table
+
+
+def _table_runs_on_its_own(acme, flow, finance, config):
+    _decision_table(flow, finance, default_llm_config=config)
+
+
+def _table_falls_back_to(acme, flow, finance, config):
+    _decision_table(
+        flow,
+        finance,
+        default_llm_config=_llm_config(acme, "Router model"),
+        fallback_llm_config=config,
+    )
+
+
+def _prompt_runs_on(acme, flow, finance, config):
+    _decision_table(flow, finance, prompt_config=config)
+
+
+def _table_runs_on_the_default(acme, flow, finance, config):
+    DefaultModels.objects.update_or_create(org=acme, defaults={"cdt_llm_config": config})
+    _decision_table(flow, finance, use_default_llm_config=True)
+
+
+def _system_one_prompt_runs_on(acme, flow, finance, config):
+    """The table's System One prompt "Triage" runs on `config` through its LLM provider."""
+    table = _decision_table(flow, finance)
+    ClassificationDecisionTablePrompt.objects.create(
+        cdt_node=table,
+        prompt_key="p2",
+        kind=ClassificationDecisionTablePrompt.Kind.SYSTEM_ONE,
+        system_one_config=SystemOneConfig.objects.create(
+            org=acme, custom_name="Triage", provider="llm", llm_config=config
+        ),
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "runs_on",
+    [
+        pytest.param(_table_runs_on_its_own, id="default-llm-of-the-table"),
+        pytest.param(_table_falls_back_to, id="fallback-of-the-table"),
+        pytest.param(_prompt_runs_on, id="config-of-a-prompt"),
+        pytest.param(
+            _table_runs_on_the_default, id="organization-decision-table-default-the-table-uses"
+        ),
+        pytest.param(_system_one_prompt_runs_on, id="config-of-a-system-one-prompt"),
+    ],
+)
+def test_where_an_llm_config_of_a_locked_decision_table_sends_content_is_locked_by_it(
+    viewer_client, editor_client, acme, other_config, flow, finance, runs_on
+):
+    runs_on(acme, flow, finance, other_config)
+
+    refused = _patch_config(viewer_client, other_config, NEW_ENDPOINT)
+    other_config.refresh_from_db()
+    unchanged = other_config.connection
+    allowed = _patch_config(editor_client, other_config, NEW_ENDPOINT)
+
+    _assert_refused_as_locked(refused)
+    assert unchanged == {}
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+
+
+def _config_of_a_table_without_file_access(acme, flow, finance, config, primary):
+    _decision_table(flow, finance, picks_finance=False, default_llm_config=config)
+
+
+def _decision_table_default_a_locked_table_does_not_use(acme, flow, finance, config, primary):
+    DefaultModels.objects.update_or_create(org=acme, defaults={"cdt_llm_config": config})
+    _decision_table(flow, finance, default_llm_config=primary)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "edited",
+    [
+        pytest.param(_config_of_a_table_without_file_access, id="config-of-an-unlocked-table"),
+        pytest.param(
+            _decision_table_default_a_locked_table_does_not_use,
+            id="decision-table-default-a-locked-table-does-not-use",
+        ),
+    ],
+)
+def test_configs_no_locked_decision_table_runs_on_stay_free(
+    viewer_client, acme, primary, other_config, flow, finance, edited
+):
+    edited(acme, flow, finance, other_config, primary)
+
+    response = _patch_config(viewer_client, other_config, NEW_ENDPOINT)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    other_config.refresh_from_db()
+    assert other_config.connection == NEW_ENDPOINT["connection"]
+
+
+def _decision_table_default(acme):
+    return DefaultModels.objects.get(org=acme).cdt_llm_config_id
+
+
+@pytest.mark.django_db
+def test_moving_the_decision_table_default_is_locked_by_a_locked_table_that_uses_it(
+    viewer_client, editor_client, acme, primary, other_config, flow, finance
+):
+    _table_runs_on_the_default(acme, flow, finance, primary)
+
+    refused = _put_defaults(viewer_client, {"cdt_llm_config": other_config.pk})
+    unchanged = _decision_table_default(acme)
+    # The settings form sends every default back: the stored table default is no change.
+    resent = _put_defaults(
+        viewer_client,
+        {"cdt_llm_config": primary.pk, "flow_assistant_llm_config": other_config.pk},
+    )
+    flow_assistant_default = DefaultModels.objects.get(org=acme).flow_assistant_llm_config_id
+    allowed = _put_defaults(editor_client, {"cdt_llm_config": other_config.pk})
+
+    _assert_refused_as_locked(refused)
+    assert unchanged == primary.pk
+    assert resent.status_code == status.HTTP_200_OK, resent.content
+    assert flow_assistant_default == other_config.pk
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+    assert _decision_table_default(acme) == other_config.pk
+
+
+@pytest.mark.django_db
+def test_a_quickstart_apply_that_moves_the_decision_table_default_is_locked_by_the_table(
+    acme, primary, flow, finance
+):
+    # No agent uses the default, so only the table's default can lock the apply.
+    _table_runs_on_the_default(acme, flow, finance, primary)
+    quickstart_config = _llm_config(acme, "quickstart_openai")
+    quickstart_config.tags.add(
+        LLMConfigTag.objects.update_or_create(
+            name="quickstart:latest", defaults={"predefined": True}
+        )[0]
+    )
+    client = _client(
+        acme, "files-viewer@example.com", READ, llm_configs=READ | CREATE | UPDATE
+    )
+
+    response = client.post("/api/quickstart/apply/", {"overwrite": True}, format="json")
+
+    _assert_refused_as_locked(response)
+    assert _decision_table_default(acme) == primary.pk
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "runs_on",
+    [
+        pytest.param(_table_runs_on_its_own, id="model-of-the-tables-default-llm"),
+        pytest.param(_table_runs_on_the_default, id="model-of-the-decision-table-default"),
+    ],
+)
+def test_where_a_custom_model_a_locked_decision_table_runs_on_sends_content_is_locked(
+    viewer_client, editor_client, acme, flow, finance, runs_on
+):
+    model = _custom_model(acme, "books-gpt")
+    runs_on(acme, flow, finance, LLMConfig.objects.create(custom_name="Custom", model=model, org=acme))
+
+    refused = _patch_model(viewer_client, model, _rename(acme))
+    unchanged = LLMModel.objects.values_list("name", flat=True).get(pk=model.pk)
+    allowed = _patch_model(editor_client, model, _rename(acme))
+
+    _assert_refused_as_locked(refused)
+    assert unchanged == "books-gpt"
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+
+
+# ---- the System One config a locked decision table's prompt runs on ---------------------
+
+
+def _patch_system_one(client, config, data):
+    return client.patch(f"/api/system-one-configs/{config.pk}/", data, format="json")
+
+
+@pytest.mark.django_db
+def test_moving_a_system_one_config_of_a_locked_decision_table_to_another_llm_is_locked(
+    viewer_client, editor_client, acme, primary, other_config, flow, finance
+):
+    _system_one_prompt_runs_on(acme, flow, finance, primary)
+    triage = SystemOneConfig.objects.get(custom_name="Triage")
+
+    refused = _patch_system_one(viewer_client, triage, {"llm_config": other_config.pk})
+    triage.refresh_from_db()
+    unchanged = triage.llm_config_id
+    allowed = _patch_system_one(editor_client, triage, {"llm_config": other_config.pk})
+
+    _assert_refused_as_locked(refused)
+    assert unchanged == primary.pk
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+    triage.refresh_from_db()
+    assert triage.llm_config_id == other_config.pk
+
+
+@pytest.mark.django_db
+def test_renaming_a_system_one_config_of_a_locked_decision_table_stays_free(
+    viewer_client, acme, primary, flow, finance
+):
+    _system_one_prompt_runs_on(acme, flow, finance, primary)
+    triage = SystemOneConfig.objects.get(custom_name="Triage")
+
+    response = _patch_system_one(viewer_client, triage, {"custom_name": "Router"})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    triage.refresh_from_db()
+    assert triage.custom_name == "Router"

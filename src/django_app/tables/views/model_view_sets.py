@@ -249,7 +249,11 @@ from tables.services.import_export_service import (
     opened_sync_import,
 )
 from tables.services.key_value_table_service import KeyValueTableService
-from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.agent_run_lock import AgentRunLock
+from tables.services.machine_file_access.ceiling import (
+    MachineFileAccessCeiling,
+    _ceiling_for_request,
+)
 from tables.services.machine_file_access.flow_file_access_summary import FlowFileAccessSummary
 from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.recycle_bin.sources import RecycleBinSource
@@ -384,6 +388,24 @@ class SystemOneConfigReadWriteViewSet(
         "api_key_secret", "llm_config"
     ).prefetch_related(*authorship_prefetches())
     serializer_class = SystemOneConfigSerializer
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the config, unless the save changes where it sends content and the caller may not.
+
+        Raises:
+            MachineFileAccessDeniedError: The save changes a field the run takes and the
+                caller lacks a file action of a decision table that runs on the config.
+        """
+        # The lock judges the config as this save finds it.
+        lock_org_checked_saves(serializer.instance.org_id)
+        serializer.instance.refresh_from_db(
+            from_queryset=SystemOneConfig.objects.select_for_update(no_key=True, of=("self",))
+        )
+        AgentRunLock(_ceiling_for_request(self.request)).assert_may_change_system_one_config(
+            serializer.instance, serializer.validated_data
+        )
+        super().perform_update(serializer)
 
 
 class ContentHashPreconditionMixin:
@@ -2085,6 +2107,24 @@ class McpToolViewSet(
         serializer.is_valid(raise_exception=True)
         self.perform_update(serializer)
         return Response(serializer.data)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the tool, unless the save changes how it is reached or called and the caller may not.
+
+        Raises:
+            MachineFileAccessDeniedError: The save changes a field the run takes and the
+                caller lacks a file action of an agent or task node that allows the tool.
+        """
+        # The lock judges the tool as this save finds it.
+        lock_org_checked_saves(serializer.instance.org_id)
+        serializer.instance.refresh_from_db(
+            from_queryset=McpTool.all_objects.select_for_update(no_key=True, of=("self",))
+        )
+        AgentRunLock(
+            MachineFileAccessCeiling(self.get_entity_permission_resolver())
+        ).assert_may_change_mcp_tool(serializer.instance, serializer.validated_data)
+        super().perform_update(serializer)
 
     @extend_schema(**MCP_TOOL_BULK_DELETE_POST)
     @action(detail=False, methods=["post"], url_path="bulk-delete")

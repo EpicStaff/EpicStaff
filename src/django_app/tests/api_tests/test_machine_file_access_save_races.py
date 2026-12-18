@@ -19,7 +19,7 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, GraphStorageFilePermission, PythonCode
+from tables.models import Graph, GraphStorageFilePermission, Label, PythonCode
 from tables.models.graph_models import PythonNode, TaskNode
 from tables.serializers.model_serializers import PythonCodeToolSerializer
 from tables.services.secrets import secret_service
@@ -104,21 +104,21 @@ def test_a_tool_save_read_before_storage_was_turned_off_does_not_turn_it_back_on
     tool_editor_client, acme, report
 ):
     tool = _tool_reaching(report, acme, use_storage=True)
+    # A new label is free under the tool's lock: the second save is still a save of the
+    # tool row, read while storage was on.
+    label = Label.objects.create(name="Parsers", org=acme, scope=Label.Scope.TOOL)
 
     first, second = second_save_meets_the_first_uncommitted(
         lambda: _patch_tool(tool_editor_client, tool, {"use_storage": False, **_new_code()}),
-        lambda: _patch_tool(tool_editor_client, tool, {"description": "Parses CSV"}),
+        lambda: _patch_tool(tool_editor_client, tool, {"labels": [label.pk]}),
     )
 
     assert first.status_code == status.HTTP_200_OK, first.content
     assert second.status_code == status.HTTP_200_OK, second.content
     tool.refresh_from_db()
     tool.python_code.refresh_from_db()
-    assert (tool.use_storage, tool.python_code.code, tool.description) == (
-        False,
-        OTHER_CODE,
-        "Parses CSV",
-    )
+    assert (tool.use_storage, tool.python_code.code) == (False, OTHER_CODE)
+    assert list(tool.labels.values_list("pk", flat=True)) == [label.pk]
 
 
 @pytest.mark.django_db(transaction=True)

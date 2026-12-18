@@ -12,12 +12,12 @@ and after it, children included, without the free fields. A field added to a nod
 is locked without anyone listing it, and a field sent as it is stored is no change.
 """
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Hashable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 
-from django.db.models import Model
+from django.db.models import Model, QuerySet
 from rbac.authorship.last_edit import (
     comparable_state,
     reload_persisted_state,
@@ -33,7 +33,7 @@ from tables.services.machine_file_access.errors import (
 )
 from tables.services.machine_file_access.flow_cap import effective_rows
 from tables.services.machine_file_access.flow_files import NODE_FILE_ACCESS_SLOTS, FlowFilesOfRun
-from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS
+from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS, shown_row_sets
 from tables.services.machine_file_access.stored_rows import StoredSurfaceRowsOfNodes
 
 # Where a save of several nodes (the flow bulk save), or of a node with children written
@@ -260,7 +260,7 @@ class NodeFileAccessLock:
         for all the nodes.
         """
         surface_nodes = [node for node in nodes if type(node) in _INLINE_SURFACE_ROWS]
-        shown_row_sets = (
+        shown_by_node = (
             self._surface_rows.shown_row_sets(surface_nodes, self._ceiling.shown_surfaces())
             if surface_nodes
             else {}
@@ -270,7 +270,7 @@ class NodeFileAccessLock:
             key = _key(node)
             if type(node) in _INLINE_SURFACE_ROWS:
                 told_rows += told_rows_of_surface_node(
-                    shown_row_sets.get(key, []), self._flow_files.rows, self._rows_by_node[key]
+                    shown_by_node.get(key, []), self._flow_files.rows, self._rows_by_node[key]
                 )
             else:
                 told_rows += self._rows_by_node[key]
@@ -317,22 +317,60 @@ class NodeFileAccessLock:
 
 
 def told_rows_of_surface_node(
-    shown_row_sets: Iterable[Iterable[FileAccessRow]],
-    flow_rows: Iterable[FileAccessRow],
+    shown_surface_rows: Iterable[Iterable[FileAccessRow]],
+    flow_rows: Iterable[FileAccessRow] | None,
     rows: Sequence[FileAccessRow],
 ) -> list[FileAccessRow]:
-    """The access of an agent or task node a refusal may tell a person of.
+    """The access of a machine with surfaces a refusal may tell a person of.
 
-    Only what the surfaces they are shown give the node in its flow and it really has:
-    what only a surface they are not shown gives is never told.
+    Only what the surfaces they are shown give the machine, as it is judged: what only a
+    surface they are not shown gives is never told.
 
     Args:
-        shown_row_sets: The rows of each surface of the node the person is shown
+        shown_surface_rows: The rows of each surface of the machine the person is shown
             (`shown_row_sets`).
-        flow_rows: The rows of the node's flow.
-        rows: All the access the node has (`effective_rows`).
+        flow_rows: The rows of the flow of an agent or task node, which cap its
+            surfaces: what it gets there and really has is told (`reached_in`). None for
+            a machine judged on its surfaces' rows as they are (a python tool's
+            machines): those rows are told.
+        rows: All the access the machine has, as judged.
     """
-    return reached_in(effective_rows(shown_row_sets, flow_rows), rows)
+    if flow_rows is None:
+        return [row for surface_rows in shown_surface_rows for row in surface_rows]
+    return reached_in(effective_rows(shown_surface_rows, flow_rows), rows)
+
+
+def told_rows_of_surface_machines[Key: Hashable](
+    shown_surfaces: QuerySet | None,
+    machines: Mapping[Key, tuple[Iterable[int], Sequence[FileAccessRow]]],
+    rows_by_surface: Mapping[int, Sequence[FileAccessRow]],
+    rows_by_machine: Mapping[Key, Sequence[FileAccessRow]],
+    flow_rows_by_machine: Mapping[Key, Sequence[FileAccessRow]] | None = None,
+) -> list[FileAccessRow]:
+    """What a refusal may tell a person of the access of these machines with surfaces (`told_rows_of_surface_node`).
+
+    One query for all the machines; none when they list no surface.
+
+    Args:
+        shown_surfaces: The surfaces the person is shown (`MachineFileAccessCeiling.shown_surfaces`).
+        machines: Each machine's listed surface ids and own surface rows.
+        rows_by_surface: The rows of each listed surface.
+        rows_by_machine: All the access each machine has, as judged.
+        flow_rows_by_machine: The rows of each agent or task node's flow; None for
+            machines judged uncapped.
+    """
+    shown = shown_row_sets(
+        shown_surfaces, machines, lambda surface_id: rows_by_surface.get(surface_id, [])
+    )
+    return [
+        row
+        for key in machines
+        for row in told_rows_of_surface_node(
+            shown.get(key, []),
+            None if flow_rows_by_machine is None else flow_rows_by_machine[key],
+            rows_by_machine[key],
+        )
+    ]
 
 
 def _key(node: Model) -> _NodeKey:

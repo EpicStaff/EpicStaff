@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import Count
 from drf_spectacular.utils import (
     extend_schema,
@@ -27,11 +28,14 @@ from tables.serializers.knowledge_serializers import (
 )
 from tables.serializers.serializers import InspectImportRequestSerializer
 from tables.serializers.transfer_job_serializers import ExportJobCreateSerializer
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.delete_services.base_delete_service import _ItemDeleteRule
 from tables.services.import_export_service import ViewSetImportExportService
 from tables.services.knowledge_services.collection_management_service import (
     CollectionManagementService,
 )
+from tables.services.machine_file_access.agent_run_lock import AgentRunLock
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.transfer_jobs.export_definitions import export_definition
@@ -172,10 +176,20 @@ class SourceCollectionViewSet(
         return self.partial_update(request, *args, **kwargs)
 
     @extend_schema(**SOURCE_COLLECTION_PATCH)
+    @transaction.atomic
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        # The agent is told the collection's name and description: a node using it locks
+        # them. Judged on the collection as this save finds it.
+        lock_org_checked_saves(instance.org_id)
+        instance.refresh_from_db(
+            from_queryset=SourceCollection.all_objects.select_for_update(no_key=True, of=("self",))
+        )
+        AgentRunLock(
+            MachineFileAccessCeiling(self.get_entity_permission_resolver())
+        ).assert_may_change_knowledge_source(instance, serializer.validated_data)
 
         updated_collection = CollectionManagementService.update_collection(
             collection_id=instance.collection_id,

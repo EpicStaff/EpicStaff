@@ -102,11 +102,11 @@ class DefaultModelsAPIView(BaseDefaultConfigAPIView):
 
     @transaction.atomic
     def perform_update(self, serializer):
-        """Save the defaults, unless the save changes the default agent config and the caller may not.
+        """Save the defaults, unless the save changes a default nodes run on and the caller may not.
 
         Raises:
-            MachineFileAccessDeniedError: The default agent config changes and the caller
-                lacks a file action of an agent or task node whose agent uses the default.
+            MachineFileAccessDeniedError: The default agent or decision table config
+                changes and the caller lacks a file action of a node that uses it.
         """
         default_models = serializer.instance
         # The lock judges the defaults as this save finds them.
@@ -116,12 +116,13 @@ class DefaultModelsAPIView(BaseDefaultConfigAPIView):
         )
         data = serializer.validated_data
         # Compared by id: the stored config is not read.
-        if (
-            DefaultModelRole.AGENT in data
-            and getattr(data[DefaultModelRole.AGENT], "pk", None)
-            != default_models.agent_llm_config_id
-        ):
-            AgentRunLock(_ceiling_for_request(self.request)).assert_may_change_default_agent_config(
-                default_models.org_id
-            )
+        changed_roles = [
+            role
+            for role in DefaultModelRole
+            if role in data
+            and getattr(data[role], "pk", None) != getattr(default_models, f"{role.value}_id")
+        ]
+        AgentRunLock(_ceiling_for_request(self.request)).assert_may_change_org_defaults(
+            default_models.org_id, changed_roles
+        )
         serializer.save()

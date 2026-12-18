@@ -302,12 +302,12 @@ class QuickstartService(metaclass=SingletonMeta):
         Args:
             overwrite: Replace defaults that are already set. Without it only empty
                 defaults are filled, so a user's own choices survive the automatic first apply.
-            ceiling: The caller's delegation ceiling: a new default agent config changes
-                what the agent and task nodes whose agent uses the default run on.
+            ceiling: The caller's delegation ceiling: a new default agent or decision
+                table config changes what the nodes that use the default run on.
 
         Raises:
-            MachineFileAccessDeniedError: The default agent config changes and the caller
-                lacks a file action of an agent or task node whose agent uses the default.
+            MachineFileAccessDeniedError: A default nodes run on changes and the caller
+                lacks a file action of a node that uses it.
         """
         llm = LLMConfig.objects.filter(custom_name=config_name, org_id=org_id).first()
         embedding = EmbeddingConfig.objects.filter(custom_name=config_name, org_id=org_id).first()
@@ -333,8 +333,7 @@ class QuickstartService(metaclass=SingletonMeta):
                         continue
                     setattr(default_models, field_name, config)
                     changed_fields.append(field_name)
-            if DefaultModelRole.AGENT in changed_fields:
-                AgentRunLock(ceiling).assert_may_change_default_agent_config(org_id)
+            AgentRunLock(ceiling).assert_may_change_org_defaults(org_id, changed_fields)
             if changed_fields:
                 default_models.save(update_fields=changed_fields)
                 record_user_action(action=UserAction.UPDATED, org_id=org_id, target=default_models)

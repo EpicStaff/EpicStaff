@@ -55,6 +55,17 @@ class DocumentManagementService:
     """
 
     @staticmethod
+    def copy_target_not_found(collection_id) -> serializers.ValidationError:
+        """The refusal of a copy into a collection that is missing, of another organization or hidden from the caller.
+
+        A 400 on `collection_id`, worded like a missing one, as every id the body names.
+        """
+        return serializers.ValidationError(
+            {"collection_id": [f"Source collection with id {collection_id} not found"]},
+            code=CollectionNotFoundException.default_code,
+        )
+
+    @staticmethod
     def validate_file(uploaded_file: UploadedFile) -> dict[str, Any]:
         """
         Validate a single uploaded file.
@@ -798,10 +809,7 @@ class DocumentManagementService:
             collection_id=collection_id, org_id=org_id
         ).first()
         if collection is None:
-            raise serializers.ValidationError(
-                {"collection_id": [f"Source collection with id {collection_id} not found"]},
-                code=CollectionNotFoundException.default_code,
-            )
+            raise DocumentManagementService.copy_target_not_found(collection_id)
         source_documents = DocumentManagementService.get_documents_with_content(
             document_ids, org_id=org_id
         )

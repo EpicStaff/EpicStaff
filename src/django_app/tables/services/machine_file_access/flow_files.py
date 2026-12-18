@@ -165,6 +165,32 @@ def flow_rows_with_binned(graph_ids: Iterable[int]) -> dict[int, list[FileAccess
     return rows
 
 
+def picked_rows_with_binned(
+    model: type[Model], node_ids: Iterable[int]
+) -> dict[int, list[FileAccessRow]]:
+    """Return the rows each of these nodes picks through every slot of `model`, by node id.
+
+    As `FlowFilesOfRun.rows_of` gives them (`NodeFileAccessSlot.access_row`), for nodes of
+    many flows and with rows and picks in the recycle bin included: binning a flow bins
+    them with it. One query per slot; no ids, no query.
+    """
+    node_ids = set(node_ids)
+    rows: dict[int, list[FileAccessRow]] = {}
+    if not node_ids:
+        return rows
+    for slot in NODE_FILE_ACCESS_SLOTS[model]:
+        links, node_link, row_link = _pick_links(model, slot.pick_field)
+        row = row_link.name
+        for node_id, *columns in links.objects.filter(
+            **{
+                f"{node_link.attname}__in": node_ids,
+                f"{row}__storage_file__org_id": F(f"{row}__graph__org_id"),
+            }
+        ).values_list(node_link.attname, *(f"{row}__{column}" for column in FLOW_FILE_ROW_COLUMNS)):
+            rows.setdefault(node_id, []).append(slot.access_row(*columns))
+    return rows
+
+
 class FlowFilesOfRun:
     """A flow's Flow files as one run of the flow reads them.
 

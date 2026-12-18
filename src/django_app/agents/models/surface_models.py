@@ -22,6 +22,22 @@ class StorageAccess(models.TextChoices):
     DENY = "deny"  # explicitly forbidden — hard deny, overrides any grant
 
 
+# What a surface's detail renders besides its own row: its python and MCP tools, file
+# rows and knowledge with their search configs. For one query per list instead of one
+# per item.
+SURFACE_CONTENT_PREFETCHES: tuple[str, ...] = (
+    "python_tools__python_tool",
+    "mcp_tools__mcp_tool",
+    "storage_items__storage_file",
+    "knowledge__collection",
+    "knowledge__naive_search_config",
+    "knowledge__graph_basic_search_config",
+    "knowledge__graph_local_search_config",
+    "knowledge__graph_global_search_config",
+    "knowledge__graph_drift_search_config",
+)
+
+
 class Surface(OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMixin):
     name = models.CharField(
         max_length=255,

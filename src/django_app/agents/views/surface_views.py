@@ -14,6 +14,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.machine_file_access.agent_run_lock import AgentRunLock
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.rows import _show_only_viewable_files
 from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
@@ -23,7 +24,7 @@ from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinAc
 from tables.views.secret_use import SecretUseCheckedViewSetMixin
 from user_audit.read_only import reads_only
 
-from agents.models.surface_models import Surface
+from agents.models.surface_models import SURFACE_CONTENT_PREFETCHES, Surface
 from agents.serializers.surface_serializers import (
     SurfaceCombineRequestSerializer,
     SurfacePatchWriteSerializer,
@@ -68,18 +69,7 @@ class SurfaceViewSet(
     queryset = Surface.objects.select_related(
         "org",
         "owner_agent",
-    ).prefetch_related(
-        *authorship_prefetches(),
-        "python_tools__python_tool",
-        "mcp_tools__mcp_tool",
-        "storage_items__storage_file",
-        "knowledge__collection",
-        "knowledge__naive_search_config",
-        "knowledge__graph_basic_search_config",
-        "knowledge__graph_local_search_config",
-        "knowledge__graph_global_search_config",
-        "knowledge__graph_drift_search_config",
-    )
+    ).prefetch_related(*authorship_prefetches(), *SURFACE_CONTENT_PREFETCHES)
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -132,7 +122,9 @@ class SurfaceViewSet(
         # Locked and re-read before it is validated or checked: the secret Use and file
         # access checks judge the surface as the last save of it left it.
         lock_org_checked_saves(instance.org_id)
-        instance.refresh_from_db(from_queryset=Surface.all_objects.select_for_update(of=("self",)))
+        instance.refresh_from_db(
+            from_queryset=Surface.all_objects.select_for_update(no_key=True, of=("self",))
+        )
         ctx = self.get_serializer_context()
         ctx["partial"] = True
 
@@ -141,7 +133,11 @@ class SurfaceViewSet(
         )
         write_serializer.is_valid(raise_exception=True)
         self.run_secret_use_check(instance, write_serializer.validated_data)
-        instance = write_serializer.save()
+        # What the surface gives a node listing it is locked by that node's file access.
+        with AgentRunLock(_ceiling_for_request(request)).guarding_surface(
+            write_serializer, instance
+        ):
+            instance = write_serializer.save()
         instance.refresh_from_db()
 
         return Response(

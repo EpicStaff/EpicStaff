@@ -297,7 +297,18 @@ A node that uses files you do not fully hold is **read-only** for you. "Uses" me
 
 - You can still move the node on the canvas, connect it to other nodes and delete it. Every other change is refused, renaming included: `You can't change this node: it uses files your role doesn't have full access to.`, followed by what your role lacks on the files you can see.
 - Example: in *Monthly report*, the Python node *Build report* picks `reports/` with View and Edit. Ben has only View on `reports/`, so *Build report* is locked for Ben. He can move it or delete it, but not change its code.
-- The lock also covers what an agent or task node runs on: its agent, the LLM config the agent calls and that config's model. Example: the agent node *Analyst* in *Monthly report* uses the agent Accountant, which runs on the LLM config *Books model*, and *Analyst* is locked for Ben. On the agent page Ben can still change Accountant's description, but not its name, instructions, models or limits. On the AI Models page he can rename *Books model*, but not change its model, endpoint, key, headers or settings. When *Books model* uses a custom model, he cannot rename that model or move it to another provider. When Accountant uses the organization's default agent model, he cannot change which config is the default, nor change that config. The refusal does not name *Analyst* or *Monthly report*. A flow in the recycle bin counts too. Deleting the agent, the config or the model is not blocked.
+- The lock also covers what a locked node runs on. Example: the agent node *Analyst* in *Monthly report* is locked for Ben. Ben then cannot change these, though he can still rename most of them and delete them:
+  - **The agent** *Analyst* uses (Accountant): its name, instructions, models or limits. He can change its description.
+  - **A surface** *Analyst* lists (Office): its instructions, tools or knowledge. He can rename it.
+  - **A Python tool** *Analyst* may use: its name, description or arguments, and its code when it uses storage. He can change its labels.
+  - **An MCP tool** *Analyst* may use: where it connects, which tool it calls, its name, secret or timeouts. He can change its labels.
+  - **A knowledge source** *Analyst* searches: its name or description, which the agent reads.
+  - **An LLM config** Accountant runs on (*Books model*): its model, endpoint, key, headers or settings. He can rename it.
+  - **A custom model** *Books model* uses: he cannot rename it or move it to another provider.
+  - **A System One config** a locked Classification Decision Table's prompt uses: its provider, model, key or LLM config.
+  - **The organization's default models**: which config is the default agent model, when Accountant uses the default, and which is the default decision table model, when a locked decision table uses it.
+
+  A locked Classification Decision Table locks the LLM configs its prompts run on in the same way. The refusal does not name *Analyst* or *Monthly report*. A flow in the recycle bin counts too. Not covered by this lock: an agent's voice chat, a knowledge source's documents and search configs, and the code of a tool that does not use storage.
 - A row is judged on its own. Ben may remove or untick a row he holds even when a node that picked it is locked for him through another row: the node only loses access.
 - A copy Ben makes keeps only what he holds ([section 12](#12-copy-import-restore-recycle-bin-and-versions)).
 
@@ -313,7 +324,7 @@ Why: a machine runs for everyone who can run the flow. If you could give it Edit
 
 **Size limit.** What one machine gets is turned into one storage permission, and the storage server accepts at most 4096 bytes for it. **Each single file takes space; a folder takes about as much as one file, however many files are inside.** About 40 single files fit. A node that picks more, or a node's own surface that lists more, is refused when you save: "Too many single files — grant their folder instead". **What to do:** put the files in a folder and use the folder.
 
-**Python tools.** A Python tool runs with the file access of every agent that allows it. To change its code or libraries, you need the file actions of all those agents. Otherwise: `Can't edit 'CSV parser': it runs with file access you don't have`. You can still rename it, or copy it and edit the copy.
+**Python tools.** A Python tool runs with the file access of every agent that allows it. To change its code or libraries, you need the file actions of all those agents. The same holds for its name, description and arguments, which tell the agent how to call it, also for a tool that does not use storage. Otherwise: `Can't edit 'CSV parser': it runs with file access you don't have`. You can still change its labels, or copy it and edit the copy.
 
 ## 10. Who can run a flow
 

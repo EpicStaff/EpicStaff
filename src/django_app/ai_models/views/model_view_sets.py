@@ -209,7 +209,7 @@ class LLMConfigReadWriteViewSet(
 
         Raises:
             MachineFileAccessDeniedError: The save changes a field the run sends and the
-                caller lacks a file action of an agent or task node that runs on the config.
+                caller lacks a file action of a node that runs on the config.
         """
         # The lock judges the config as this save finds it.
         lock_org_checked_saves(serializer.instance.org_id)
@@ -275,9 +275,13 @@ class LLMModelReadWriteViewSet(
 
         Raises:
             MachineFileAccessDeniedError: The save renames the model or moves it to another
-                provider and the caller lacks a file action of an agent or task node that
-                runs on it.
+                provider and the caller lacks a file action of a node that runs on it.
         """
+        if serializer.instance.org_id is None:
+            # A built-in model: no node of an organization is judged; the built-in write
+            # protection refuses the save.
+            super().perform_update(serializer)
+            return
         # Before any row lock (the secret check below locks this row): every checked save
         # of the organization takes the organization's lock first.
         lock_org_checked_saves(serializer.instance.org_id)

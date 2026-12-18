@@ -457,7 +457,11 @@ def test_document_copy_needs_view_on_the_source_and_edit_on_the_target(
 
     assert into_view_only.status_code == 403, into_view_only.content
     assert error_context(into_view_only.json())["denied_entities"] == denied(view_only.collection, "update")
-    assert into_hidden.status_code == 404, into_hidden.content
+    # A collection the caller cannot view answers like a missing one.
+    assert into_hidden.status_code == 400, into_hidden.content
+    assert [(item["code"], item["attr"]) for item in into_hidden.json()["errors"]] == [
+        ("collection_not_found", "collection_id")
+    ]
     assert without_digits(into_hidden) == without_digits(into_missing)
     # View on the source is enough: a copy asks no Export.
     assert from_view_only.status_code == 201, from_view_only.content

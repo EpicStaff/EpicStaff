@@ -471,7 +471,7 @@ class DocumentViewSet(
         documents.assert_can_on_collections(
             [collection_id],
             Permission.UPDATE,
-            not_found=CollectionNotFoundException(collection_id),
+            not_found=DocumentManagementService.copy_target_not_found(collection_id),
         )
         documents.assert_reachable(document_ids, Permission.READ)
         copied_documents, skipped_documents = (

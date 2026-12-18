@@ -81,7 +81,7 @@ from tables.models.graph_models import (
 )
 from tables.models.llm_models import SystemOneConfig
 from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeToolConfig
+from tables.models.python_models import PythonCodeToolConfig, tool_user_input_defaults
 from tables.models.webhook_models import (
     WebhookTrigger,
     WebhookTriggerAuth,
@@ -360,15 +360,6 @@ class ConverterService(metaclass=SingletonMeta):
             org_id=org_id,
         )
 
-    @staticmethod
-    def _get_user_input_defaults(variables: list[dict]) -> dict:
-        return {
-            var["name"]: var["default_value"]
-            for var in variables
-            if var.get("input_type") in ("user_input", "mixed")
-            and var.get("default_value") is not None
-        }
-
     def convert_python_code_tool_to_pydantic(
         self,
         python_code_tool: PythonCodeTool,
@@ -406,7 +397,7 @@ class ConverterService(metaclass=SingletonMeta):
             org_id = self._resolve_authoritative_org_id_for_graph(graph_id)
 
         variables = python_code_tool.declared_variables
-        user_defaults = self._get_user_input_defaults(variables)
+        user_defaults = tool_user_input_defaults(variables)
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
             use_storage=python_code_tool.use_storage,
@@ -472,7 +463,7 @@ class ConverterService(metaclass=SingletonMeta):
             org_id = self._resolve_authoritative_org_id_for_graph(graph_id)
 
         variables = python_code_tool.declared_variables
-        user_defaults = self._get_user_input_defaults(variables)
+        user_defaults = tool_user_input_defaults(variables)
         global_kwargs = {**user_defaults, **python_configuration}
 
         python_code: PythonCode = python_code_tool.python_code
