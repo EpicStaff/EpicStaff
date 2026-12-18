@@ -30,7 +30,8 @@
 :host ::ng-deep {
     .time-picker .time-picker__trigger,
     .date-picker .date-picker__trigger {
-        height: 28px;
+        height: var(--control-height-sm);
+        border-radius: var(--radius-sm);
         gap: 2px;
         padding: 0 4px;
     }

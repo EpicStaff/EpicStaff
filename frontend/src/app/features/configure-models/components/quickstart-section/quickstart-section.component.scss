@@ -77,9 +77,9 @@
     }
 
     &__primary {
-        height: 36px;
+        height: var(--control-height-md);
         padding: 0 18px;
-        border-radius: 8px;
+        border-radius: var(--radius-lg);
         border: none;
         background: var(--accent-color);
         color: var(--white);

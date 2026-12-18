@@ -103,9 +103,9 @@
                     justify-content: center;
                     background: transparent;
                     border: none;
-                    border-radius: 4px;
-                    height: 28px;
-                    width: 28px;
+                    border-radius: var(--radius-sm);
+                    height: var(--control-height-sm);
+                    width: var(--control-height-sm);
                     color: var(--color-text-secondary);
                     cursor: pointer;
                     transition:

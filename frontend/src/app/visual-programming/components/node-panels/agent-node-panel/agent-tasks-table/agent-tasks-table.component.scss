@@ -173,8 +173,10 @@ $row-min-width: 40px + 256px + 256px + 256px + 200px + 28px;
     border: none;
     color: var(--accent-color);
     cursor: pointer;
-    padding: 0.2rem;
-    border-radius: 4px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    padding: 0;
+    border-radius: var(--radius-sm);
 
     &:is(:hover, :focus-visible) {
         background: var(--color-ghost-btn-hover);
@@ -350,8 +352,10 @@ $row-min-width: 40px + 256px + 256px + 256px + 200px + 28px;
     border: none;
     color: var(--fog-alpha-60);
     cursor: pointer;
-    padding: 0.2rem;
-    border-radius: 4px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    padding: 0;
+    border-radius: var(--radius-sm);
 
     &:is(:hover, :focus-visible) {
         color: var(--red-600);

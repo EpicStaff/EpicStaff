@@ -216,8 +216,8 @@
     background: transparent;
     border: none;
     cursor: pointer;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     padding: 0;
     border-radius: var(--ep-button-radius);
     color: var(--ep-color-header-icon);
@@ -501,7 +501,7 @@
         margin: 8px 20px 0;
         padding: 6px 8px;
         border: 1px solid var(--ep-color-border);
-        border-radius: var(--ep-radius-sm);
+        border-radius: var(--radius-lg);
         background-color: var(--ep-color-surface);
         transition: border-color 0.2s ease;
 
@@ -549,8 +549,8 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         border: none;
         border-radius: var(--ep-radius-sm);
         background-color: var(--ep-color-accent);

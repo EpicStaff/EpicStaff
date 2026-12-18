@@ -11,13 +11,13 @@
             flex-shrink: 0;
             align-items: center;
             justify-content: center;
-            height: 40px;
-            width: 40px;
+            height: var(--control-height-md);
+            width: var(--control-height-md);
             padding: 0;
             border: none;
             align-self: center;
             // Same square filled add button as app-listbox.
-            border-radius: 8px;
+            border-radius: var(--radius-lg);
             background-color: var(--accent-color);
             color: var(--white);
             cursor: pointer;

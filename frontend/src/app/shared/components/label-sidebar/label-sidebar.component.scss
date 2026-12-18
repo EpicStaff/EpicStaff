@@ -38,8 +38,11 @@
         color: var(--color-text-secondary);
         display: flex;
         align-items: center;
-        padding: 0.2rem;
-        border-radius: 4px;
+        justify-content: center;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        padding: 0;
+        border-radius: var(--radius-sm);
 
         &:is(:hover, :focus-visible) {
             color: var(--color-ks-text);
@@ -90,7 +93,7 @@
         top: 50%;
         transform: translateY(-50%);
         display: flex;
-        gap: 0.6rem;
+        gap: 4px;
         align-items: center;
         flex-shrink: 0;
     }
@@ -120,9 +123,9 @@
         }
     }
 
-    // 5rem clears three 28px .action-btn + gaps + right offset.
+    // Clears three 28px .action-btn + two 4px gaps + the 0.75rem right offset.
     &:is(:hover, :focus-within) .label-name {
-        padding-right: 5rem;
+        padding-right: calc(3 * var(--control-height-sm) + 8px + 0.75rem);
     }
 
     .label-icon {
@@ -190,8 +193,11 @@
         color: var(--color-text-secondary);
         display: flex;
         align-items: center;
-        padding: 0.15rem;
-        border-radius: 4px;
+        justify-content: center;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        padding: 0;
+        border-radius: var(--radius-sm);
 
         &:is(:hover, :focus-visible) {
             color: var(--color-ks-text);
@@ -220,9 +226,11 @@
     .label-input {
         flex: 1;
         min-width: 120px;
+        height: var(--control-height-sm);
+        box-sizing: border-box;
         background: var(--color-input-background);
         border: 1px solid var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         color: var(--color-text-primary);
         padding: 0.25rem 0.5rem;
         font-size: 0.85rem;
@@ -248,10 +256,10 @@
     align-items: center;
     justify-content: center;
     padding: 0.2rem;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     flex-shrink: 0;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
 }
 
 .confirm-btn {
@@ -323,9 +331,11 @@
 .rename-input {
     flex: 1;
     min-width: 120px;
+    height: var(--control-height-sm);
+    box-sizing: border-box;
     background: var(--color-input-background);
     border: 1px solid var(--accent-color);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     color: var(--color-text-primary);
     padding: 0.15rem 0.4rem;
     font-size: 0.9rem;
@@ -340,8 +350,10 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0.15rem;
-    border-radius: 3px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    padding: 0;
+    border-radius: var(--radius-sm);
 
     &:is(:hover, :focus-visible) {
         color: var(--color-ks-text);

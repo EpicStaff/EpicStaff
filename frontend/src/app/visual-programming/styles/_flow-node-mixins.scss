@@ -294,7 +294,7 @@ $node-title-lift: calc((#{$node-number-gap} + var(--text-body-small-size) * var(
     justify-content: center;
     background-color: var(--color-nodes-background);
     border: 2px solid #{$border-color};
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
 
     &::before,
     &::after {

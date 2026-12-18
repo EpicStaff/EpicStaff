@@ -1,15 +1,27 @@
-// The action buttons of a page header, as the flow editor header draws them: 36px tall, a label that
-// collapses to the icon (with the shared collapse-on-overflow directive), and three looks.
+// The action buttons of a page header, as the flow editor header draws them: a label that collapses to the icon
+// (with the shared collapse-on-overflow directive), and three looks.
 // Shared so other page headers (the chat binding workspace) use the very same buttons.
 
-@mixin button {
+// $size: `md` (40px, 8px radius) for a header's primary actions; `sm` (28px, 4px radius) in a compact toolbar
+// whose other controls are 28px.
+@mixin button($size: md) {
+    $height: var(--control-height-md);
+    $radius: var(--radius-lg);
+
+    @if $size == sm {
+        $height: var(--control-height-sm);
+        $radius: var(--radius-sm);
+    } @else if $size != md {
+        @error 'header-action-buttons.button: $size must be md or sm, got #{$size}.';
+    }
+
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
     padding: 0 0.75rem;
-    height: 36px;
-    border-radius: 6px;
+    height: $height;
+    border-radius: $radius;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
     cursor: pointer;
@@ -40,6 +52,8 @@
 
     &.btn--icon-only {
         padding: 0 0.5rem;
+        // At least square, like every other icon-only control.
+        min-width: $height;
 
         .btn-label {
             display: none;
