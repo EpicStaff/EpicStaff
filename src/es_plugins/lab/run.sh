@@ -24,10 +24,12 @@ export ES_PLUGINS_LAB_RUN=$run_id ES_PLUGINS_LAB_NODE=$node ES_PLUGINS_LAB_DATAB
 
 python3 "$repository/scripts/envtool.py" --dev --env-file "$work/lab.env" > /dev/null
 # The shell's values win over the env file's: the node talks to the lab's control service.
-# A small disk cap, so the lab can write past it quickly.
+# A small disk cap, so the lab can write past it quickly, and a short transaction limit, so a
+# transaction the lab leaves open is ended within a couple of watchdog passes.
 export IMAGE_TAG=lab ES_PLUGINS_CPUS=2 ES_PLUGINS_MEMORY=2g PLUGINS_NODE_NAME=lab-node \
   PLUGINS_NODE_UID_RANGE=20000-20999 PLUGINS_INTERNAL_API_URL=http://control:8000/api/ \
-  ES_PLUGINS_DISK_MB_PER_PLUGIN=64 ES_PLUGINS_FILES_PER_PLUGIN=5000 PLUGINS_MAX_DB_CONNECTIONS=20
+  ES_PLUGINS_DISK_MB_PER_PLUGIN=64 ES_PLUGINS_FILES_PER_PLUGIN=5000 PLUGINS_MAX_DB_CONNECTIONS=20 \
+  ES_PLUGINS_DB_TRANSACTION_SECONDS=60
 PLUGINS_NODE_KEY="lab-$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
 random_password() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 PLUGINS_DB_SUPERUSER_PASSWORD=$(random_password)

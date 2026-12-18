@@ -64,7 +64,7 @@ override applies at once. People's requests and API keys are never counted again
 
 ## How the database limits are enforced
 
-Both apply only to a plugin with a database ([Plugin database](database.md)), to the role its
+They apply only to a plugin with a database ([Plugin database](database.md)), to the role its
 backend connects as.
 
 - **`db_connections` is a hard limit.** It is the role's connection limit: the database server
@@ -80,6 +80,13 @@ backend connects as.
   SET`. A change to the role's own setting, by the plugin or anyone else, is put back by the
   plugin node within about a minute; the Runtime tab then shows when, and the plugin's activity
   records it at most once an hour.
+- **A transaction may stay open only so long.** All plugin databases share one server, and an
+  open transaction keeps VACUUM in every other plugin's database from removing dead rows. So the
+  plugin node ends the session of a transaction open longer than the node's limit (600 s by
+  default, set by the operator), checking once a minute. It does so also when your backend changed
+  its own `idle_in_transaction_session_timeout` or `transaction_timeout`. Keep transactions short,
+  never leave one open while you wait for something else, and when a query fails with SQLSTATE
+  `57P01` (`admin_shutdown`), open a new connection and retry the work.
 
 ## How memory is enforced
 

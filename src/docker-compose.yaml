@@ -1347,6 +1347,7 @@ services:
       PLUGINS_INTERNAL_API_URL: ${PLUGINS_INTERNAL_API_URL:?}
       ES_PLUGINS_DISK_MB_PER_PLUGIN: ${ES_PLUGINS_DISK_MB_PER_PLUGIN:?}
       ES_PLUGINS_FILES_PER_PLUGIN: ${ES_PLUGINS_FILES_PER_PLUGIN:?}
+      ES_PLUGINS_DB_TRANSACTION_SECONDS: ${ES_PLUGINS_DB_TRANSACTION_SECONDS:?}
       # Each plugin's cap on open connections to plugins_db, set by the entrypoint.
       PLUGINS_MAX_DB_CONNECTIONS: ${PLUGINS_MAX_DB_CONNECTIONS:?}
       # Provisions plugin databases on plugins_db; no process the agent starts gets it.
