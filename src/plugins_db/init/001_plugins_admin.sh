@@ -64,6 +64,9 @@ GRANT pg_use_reserved_connections TO plugins_admin;
 -- Ending a plugin's sessions (never a superuser's), before its owner is closed or its database
 -- dropped.
 GRANT pg_signal_backend TO plugins_admin;
+-- Seeing when another role's transaction started (pg_stat_activity.xact_start), so the node can end
+-- a plugin's transaction that stays open too long.
+GRANT pg_read_all_stats TO plugins_admin;
 REVOKE CONNECT ON DATABASE postgres, template1 FROM PUBLIC;
 GRANT CONNECT ON DATABASE postgres TO plugins_admin;
 SQL

@@ -40,10 +40,10 @@
             align-items: center;
             justify-content: center;
             flex-shrink: 0;
-            width: 40px;
-            height: 40px;
+            width: var(--control-height-md);
+            height: var(--control-height-md);
             padding: 0;
-            border-radius: 50%;
+            border-radius: var(--radius-lg);
             border: 1px solid var(--accent-color);
             background: transparent;
             color: var(--accent-color);
@@ -90,13 +90,6 @@
                 align-items: center;
                 // both buttons size their label in em, so this scales them down together
                 font-size: 0.875rem;
-
-                // the shared button gets the same height as Delete Selected beside it
-                app-action-dropdown-button {
-                    ::ng-deep .adb {
-                        height: 35px;
-                    }
-                }
             }
         }
 
@@ -133,14 +126,9 @@
 .page-size-input {
     width: 160px;
 
-    // the shared input-number frames itself with 4px corners and the generic input border
-    ::ng-deep .input__wrapper {
-        border-radius: 8px;
-
-        // keep the red border of an out-of-range value
-        &:not(.input__wrapper--invalid) {
-            border-color: var(--color-ks-line);
-        }
+    // the shared input-number frames itself with the generic input border; keep the red border of an out-of-range value
+    ::ng-deep .input__wrapper:not(.input__wrapper--invalid) {
+        border-color: var(--color-ks-line);
     }
 }
 
@@ -171,9 +159,9 @@
     background: var(--red-580) !important;
     color: var(--white) !important;
     border: none;
-    height: 35px;
+    height: var(--control-height-md);
     padding: 0 14px;
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     font-size: 0.95em;
     font-weight: 500;
     cursor: pointer;
@@ -281,9 +269,9 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
-        border-radius: 6px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        border-radius: var(--radius-sm);
         background: color-mix(in srgb, var(--accent-color) 15%, transparent);
         color: var(--accent-color);
         flex-shrink: 0;
@@ -318,10 +306,10 @@
         background: var(--accent-color);
         border: none;
         color: var(--white);
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         padding: 0;
-        border-radius: 6px;
+        border-radius: var(--radius-sm);
         display: flex;
         align-items: center;
         justify-content: center;

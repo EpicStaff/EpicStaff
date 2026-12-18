@@ -217,14 +217,9 @@ def test_a_realtime_chat_account_is_scoped_under_the_minting_orgs_prefix_and_rec
     assert TemporaryStorageAccount.objects.filter(realtime_agent_chat=chat, access_key="key_1").exists()
 
 
-@pytest.mark.parametrize(
-    ("ttl_hours", "expected_expiration"),
-    [(0, None), (6, timedelta(hours=6))],
-    ids=["zero-means-no-expiration", "hours"],
-)
-def test_the_ttl_sets_the_account_lifetime(python_code_result, gateway, org, settings, ttl_hours, expected_expiration):
-    """The backend rejects a ~100-year expiration, so "no expiration" is an omitted one."""
-    settings.STORAGE_TEMP_CREDENTIALS_TTL_HOURS = ttl_hours
+def test_a_minted_account_expires_after_the_configured_ttl(python_code_result, gateway, org, settings):
+    """The backend expires the account itself, so a key whose revoke failed still ends."""
+    settings.STORAGE_TEMP_CREDENTIALS_TTL_HOURS = 6
 
     session_credential_service.issue_for_test_run(
         python_code_result=python_code_result,
@@ -235,7 +230,7 @@ def test_the_ttl_sets_the_account_lifetime(python_code_result, gateway, org, set
     )
 
     (minting_gateway,) = gateway
-    assert _minted_call(minting_gateway)["expiration"] == expected_expiration
+    assert _minted_call(minting_gateway)["expiration"] == timedelta(hours=6)
 
 
 @pytest.mark.parametrize(

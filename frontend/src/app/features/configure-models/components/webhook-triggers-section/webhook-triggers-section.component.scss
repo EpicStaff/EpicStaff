@@ -86,7 +86,6 @@ $columns: minmax(120px, 1.3fr) 130px minmax(0, 4.5fr) 140px 72px;
         padding: 0 16px;
         font-size: 0.75rem;
         font-weight: 600;
-        letter-spacing: 0.04em;
         text-transform: uppercase;
         color: var(--fog-alpha-60);
     }
@@ -195,9 +194,9 @@ $columns: minmax(120px, 1.3fr) 130px minmax(0, 4.5fr) 140px 72px;
     }
 
     &__action {
-        width: 28px;
-        height: 28px;
-        border-radius: 6px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        border-radius: var(--radius-sm);
         border: 1px solid var(--fog-alpha-10);
         background: transparent;
         color: var(--fog-alpha-80);

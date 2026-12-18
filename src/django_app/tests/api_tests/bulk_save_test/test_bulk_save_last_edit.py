@@ -4,6 +4,7 @@ from datetime import timedelta
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
+from django.db import IntegrityError
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -383,20 +384,25 @@ def test_failed_save_rolls_back_and_records_nothing(
     # With DEBUG on, the exception handler renders nothing and the error propagates;
     # the 500 envelope is what production answers.
     monkeypatch.setattr(exception_handler, "DEBUG", False)
-    duplicate_edge = {
-        "graph": saved_flow.graph.id,
-        "start_node_id": saved_flow.decision_table.id,
-        "end_node_id": saved_flow.note.id,
-        "metadata": {},
-    }
     saved_flow.graph.refresh_from_db()
     payload = {
         "save_version": saved_flow.graph.save_version,
         "graph_note_list": [_note_item(saved_flow.graph, id=saved_flow.note.id, content="lost")],
-        # The second identical edge violates the edge unique constraint after the
-        # note has already been written inside the same transaction.
-        "edge_list": [duplicate_edge, dict(duplicate_edge)],
+        "edge_list": [
+            {
+                "graph": saved_flow.graph.id,
+                "start_node_id": saved_flow.decision_table.id,
+                "end_node_id": saved_flow.note.id,
+                "metadata": {},
+            }
+        ],
     }
+
+    # The edge write fails after the note has already been written in the same transaction.
+    def failing_edge_write(*args, **kwargs):
+        raise IntegrityError("simulated edge write failure")
+
+    monkeypatch.setattr(Edge, "save", failing_edge_write)
 
     response = auth_client.post(_save_url(saved_flow.graph.id), payload, format="json")
 

@@ -28,6 +28,7 @@
     margin: 0;
     font-size: var(--text-h3-size);
     font-weight: var(--text-h3-weight);
+    line-height: var(--text-h3-line-height);
     color: var(--color-text-primary);
 }
 
@@ -41,10 +42,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
+    width: var(--control-height-md);
+    height: var(--control-height-md);
     padding: 0;
-    border-radius: 50%;
+    border-radius: var(--radius-lg);
     cursor: pointer;
     transition:
         background-color 0.15s ease,

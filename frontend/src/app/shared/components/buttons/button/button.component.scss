@@ -22,7 +22,7 @@
     width: 100%;
     min-width: 0;
     border: none;
-    border-radius: 7px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     background: var(--accent-color);
     cursor: pointer;
@@ -141,15 +141,15 @@
 
 .btn {
     &--mod-default {
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0.6rem 1.5rem;
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-medium-weight);
     }
 
     &--mod-small {
-        border-radius: 4px;
-        height: 28px;
+        border-radius: var(--radius-sm);
+        height: var(--control-height-sm);
         // Overridable from outside: set the custom property on the <app-button> element.
         font-weight: var(--button-small-font-weight, var(--text-body-small-weight));
         font-size: var(--text-body-small-size);
@@ -261,11 +261,10 @@ button:is(:disabled, [aria-disabled='true']) {
 }
 
 // Toolbar (the list-page toolbar look): the icon in line with the label, 16px in and 8px before it; with the icon
-// alone, a 40px square. The destructive action takes the 8px radius of the selected Select beside it.
+// alone, a 40px square.
 .btn--toolbar {
     gap: 0.5rem;
     padding: 0 1rem;
-    border-radius: var(--radius-xl);
 
     .btn-icon.left,
     .btn-icon.right {
@@ -275,11 +274,10 @@ button:is(:disabled, [aria-disabled='true']) {
 
     &.btn-danger {
         padding: 0 1.75rem 0 1.5rem;
-        border-radius: var(--radius-lg);
     }
 
     &:is(.btn--only-icon, .btn--icon-only) {
-        width: 40px;
+        width: var(--control-height-md);
         padding-left: 0 !important;
         padding-right: 0 !important;
     }

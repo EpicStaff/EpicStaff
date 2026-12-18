@@ -9,7 +9,7 @@
 .export-control {
     display: flex;
     align-items: stretch;
-    height: 40px;
+    height: var(--control-height-md);
     box-sizing: border-box;
     overflow: hidden;
     border: 1px solid var(--accent-color);

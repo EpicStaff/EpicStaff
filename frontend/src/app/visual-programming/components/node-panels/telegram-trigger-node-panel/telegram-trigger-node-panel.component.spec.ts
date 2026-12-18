@@ -632,7 +632,7 @@ describe('TelegramTriggerNodePanelComponent Online switch of the picked trigger 
         open(ONLINE, REGISTERED);
 
         press();
-        overlay.querySelector<HTMLButtonElement>('.confirm-button')!.click();
+        overlay.querySelector<HTMLButtonElement>('.confirm-button button')!.click();
         fixture.detectChanges();
         httpMock.expectOne(TRIGGER_URL).flush(OFFLINE);
         fixture.detectChanges();

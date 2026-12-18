@@ -1,6 +1,21 @@
 """Every 60 s, check each ready plugin database from `postgres`, and restore or fail closed.
 
-For each placement whose database is `ready` and whose lock is free (it is not being
+First, once per database server, for every placement with a database that is not being removed
+(ready or not, and without taking its lock):
+
+0. **Long transactions**: every app-role session whose transaction has been open longer than
+   `transaction_seconds` (`ES_PLUGINS_DB_TRANSACTION_SECONDS`) is ended, and
+   `plugins.database.transaction_ended` logged with the plugin, the pid and how long it was open.
+   All plugin databases share one server, and one plugin's open transaction is part of the
+   snapshot of every other plugin's sessions there, so VACUUM in their databases keeps the dead
+   rows newer than it until it ends. The node does this itself because a plugin can switch off
+   `idle_in_transaction_session_timeout` and `transaction_timeout` in its own session. The
+   bound is the limit plus up to one interval. Ending an app session does not get in the way
+   of provisioning, a migration or a backup, so it needs no lock. Seeing when another role's
+   transaction started needs `pg_read_all_stats`; without it this step is skipped, logged once
+   until the grant appears.
+
+Then, for each placement whose database is `ready` and whose lock is free (it is not being
 provisioned), holding that lock:
 
 1. **Permissions** (`ProvisioningAssertions.permission_problems`): a role attribute, a
@@ -34,6 +49,8 @@ from es_plugins.database.connections import (
     DatabaseProvisioningError,
     DatabaseUnreachableError,
     describe_error,
+    end_long_transactions,
+    sees_transaction_starts,
 )
 from es_plugins.database.migration_runner import close_owner_login
 from es_plugins.database.placement_database import PlacementDatabase
@@ -61,6 +78,7 @@ class DatabaseLimitsWatchdog:
         placements: Callable[[], Iterable[WatchedPlacement]],
         on_change: Callable[[], None],
         *,
+        transaction_seconds: float,
         assertions: ProvisioningAssertions | None = None,
         interval: float = CHECK_INTERVAL_SECONDS,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -68,14 +86,17 @@ class DatabaseLimitsWatchdog:
         self._connector = connector
         self._placements = placements
         self._on_change = on_change
+        self._transaction_seconds = transaction_seconds
         self._assertions = assertions or ProvisioningAssertions()
         self._interval = interval
         self._clock = clock
         self._unreachable = False
+        self._blind_to_transactions = False
 
     async def check_once(self) -> None:
-        """One pass over every ready database, one admin session per database server."""
-        watched = [placement for placement in self._placements() if _checkable(placement)]
+        """One pass, one admin session per database server: its long transactions, then each
+        ready database on it."""
+        watched = [placement for placement in self._placements() if _present(placement)]
         watched.sort(key=lambda placement: _server_key(placement.database))
         reachable = True
         for _, group in itertools.groupby(watched, key=lambda item: _server_key(item.database)):
@@ -84,6 +105,7 @@ class DatabaseLimitsWatchdog:
                 async with self._connector.admin_session(
                     placements[0].database.desired.server
                 ) as admin:
+                    await self._end_long_transactions(admin, placements)
                     for placement in placements:
                         await self._check_placement(admin, placement)
             except DatabaseUnreachableError as error:
@@ -102,6 +124,47 @@ class DatabaseLimitsWatchdog:
                 # The watchdog must go on: one pass's unexpected error ends only that pass.
                 logger.exception("The limits watchdog's pass failed")
             await asyncio.sleep(self._interval)
+
+    async def _end_long_transactions(
+        self, admin: psycopg.AsyncConnection, placements: list[WatchedPlacement]
+    ) -> None:
+        plugins_by_app_role = {
+            placement.database.desired.app_role: placement.database.plugin
+            for placement in placements
+        }
+        try:
+            if not await self._sees_transaction_starts(admin):
+                return
+            ended = await end_long_transactions(
+                admin, list(plugins_by_app_role), older_than_seconds=self._transaction_seconds
+            )
+        except psycopg.Error as error:
+            if admin.broken:
+                raise
+            logger.warning(
+                "The limits watchdog could not end long plugin transactions: {}",
+                describe_error(error),
+            )
+            return
+        for app_role, pid, seconds in ended:
+            # An audit line, not an activity entry: no SQL text, which may carry plugin data.
+            logger.warning(
+                "plugins.database.transaction_ended plugin={} pid={} seconds={}",
+                plugins_by_app_role[app_role],
+                pid,
+                round(seconds),
+            )
+
+    async def _sees_transaction_starts(self, admin: psycopg.AsyncConnection) -> bool:
+        sees = await sees_transaction_starts(admin)
+        if not sees and not self._blind_to_transactions:
+            logger.warning(
+                "The limits watchdog cannot see how long plugin transactions are open, so it ends "
+                "none: plugins_admin lacks pg_read_all_stats. Grant it as the postgres superuser "
+                "(see Upgrading to this version in the plugins operator guide)"
+            )
+        self._blind_to_transactions = not sees
+        return sees
 
     async def _check_placement(
         self, admin: psycopg.AsyncConnection, placement: WatchedPlacement
@@ -157,6 +220,10 @@ class DatabaseLimitsWatchdog:
             )
         database.size_bytes = await database_size(admin, desired.database_name)
         return None
+
+
+def _present(placement: WatchedPlacement) -> bool:
+    return placement.database is not None and not placement.database.retired
 
 
 def _checkable(placement: WatchedPlacement) -> bool:

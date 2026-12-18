@@ -15,7 +15,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 6px 12px;
     border-radius: var(--ep-button-radius);
     font-size: var(--text-body-small-large-size);
@@ -35,7 +35,7 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 4px 10px;
     border-radius: var(--ep-button-radius);
     font-size: 0.75rem;

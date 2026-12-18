@@ -21,7 +21,7 @@ app-audit-condition-row {
     justify-content: center;
     flex: 0 0 auto;
     width: 24px;
-    height: 32px;
+    height: var(--control-height-sm);
     cursor: grab;
     color: var(--color-text-secondary);
 
@@ -61,10 +61,10 @@ app-audit-condition-row {
 
 .conditions-filter__add {
     width: 100%;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 10px;
     border: 1px solid var(--color-input-border);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background-color: transparent;
     color: var(--color-text-primary);
     font-size: 13px;

@@ -13,7 +13,8 @@ Protocol (see src/agent/tests/test_contract.py):
    envelope ends the wait. Along the way, live envelopes whose ``type`` is
    in ``LIVE_EVENT_TYPES`` (currently ``agent.tool_call`` /
    ``agent.tool_result`` / ``agent.task_start`` / ``agent.task_finish`` /
-   ``agent.knowledge_search``) are forwarded to the caller's ``on_event``
+   ``agent.knowledge_search`` / ``agent.llm_fallback`` / ``agent.llm_request`` /
+   ``agent.llm_reply``) are forwarded to the caller's ``on_event``
    callback; envelopes of any other type are skipped.
 4. DELETE the request key and the per-run stream once the wait ends, however
    it ends. The agent sets a TTL on the stream at every publish, so a stream
@@ -62,6 +63,8 @@ LIVE_EVENT_TYPES = frozenset(
         "agent.task_finish",
         "agent.knowledge_search",
         "agent.llm_fallback",
+        "agent.llm_request",
+        "agent.llm_reply",
     }
 )
 """Envelope types forwarded live to ``on_event`` instead of ending the wait."""

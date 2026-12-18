@@ -17,7 +17,9 @@
     }
 
     &__header-title {
-        font-size: 1.25rem;
+        font-size: var(--text-h3-size);
+        font-weight: var(--text-h3-weight);
+        line-height: var(--text-h3-line-height);
     }
 
     &__actions {
@@ -40,10 +42,10 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         padding: 0;
-        border-radius: 50%;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--accent-color);
         background: transparent;
         color: var(--accent-color);

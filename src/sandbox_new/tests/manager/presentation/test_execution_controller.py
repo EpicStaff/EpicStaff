@@ -6,7 +6,8 @@ caller the job was taken and then fail it in the worker.
 
 A full sandbox answers 503 with `Retry-After`, decided by a guard before the body is
 read; held jobs do not fill it. A job that would be held answers 503 once the held cap
-is reached. The status endpoint answers for every execution the sandbox still knows, and 404
+is reached, and so does a job whose organization (its `scope`) already has its share of
+the sandbox in flight, while another organization's job is still accepted. The status endpoint answers for every execution the sandbox still knows, and 404
 for the rest -- that 404 is how a waiting producer learns to stop waiting. A secret the
 sandbox cannot decrypt is refused with 400, the answer naming the secret but not its value.
 An execution id names the worker's workspace directory, so one that is not a plain name
@@ -20,7 +21,11 @@ from litestar import status_codes
 
 from manager.domain.enums import VenvStatus
 from tests.builders import make_venv
-from tests.manager.presentation.conftest import MAX_ACCEPTED, MAX_HELD
+from tests.manager.presentation.conftest import (
+    MAX_ACCEPTED,
+    MAX_ACCEPTED_PER_ORGANIZATION,
+    MAX_HELD,
+)
 
 SUBMISSION = {
     "execution_id": "exec-1",
@@ -522,3 +527,35 @@ def test_a_malformed_body_below_the_cap_is_still_a_400(client):
     )
 
     assert response.status_code == status_codes.HTTP_400_BAD_REQUEST
+
+
+def test_an_organization_at_its_share_answers_503_while_another_is_accepted(
+    client, venv_repository, dispatcher, registry
+):
+    venv = venv_repository.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
+    for index in range(MAX_ACCEPTED_PER_ORGANIZATION):
+        registry.reserve(f"org-1-{index}", scope="1")
+        registry.mark_queued(f"org-1-{index}")
+
+    refused = client.post("/executions", json={**SUBMISSION, "venv_id": venv.id, "scope": "1"})
+    accepted = client.post(
+        "/executions",
+        json={**SUBMISSION, "execution_id": "exec-2", "venv_id": venv.id, "scope": "2"},
+    )
+
+    assert refused.status_code == status_codes.HTTP_503_SERVICE_UNAVAILABLE
+    assert refused.headers["Retry-After"] == "5"
+    assert [error["code"] for error in refused.json()["errors"]] == ["overloaded"]
+    assert registry.status("exec-1") is None
+    assert accepted.status_code == status_codes.HTTP_202_ACCEPTED
+    assert [job.execution_id for job in dispatcher.dispatched] == ["exec-2"]
+
+
+def test_the_organization_scope_is_not_handed_to_the_worker(client, venv_repository, dispatcher):
+    """It is an admission key only: the job the worker runs, and user code, never see it."""
+    venv = venv_repository.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
+
+    client.post("/executions", json={**SUBMISSION, "venv_id": venv.id, "scope": "1"})
+
+    [job] = dispatcher.dispatched
+    assert "scope" not in job.model_dump()

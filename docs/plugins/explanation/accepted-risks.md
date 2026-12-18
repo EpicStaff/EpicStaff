@@ -172,7 +172,8 @@ virtual machines or separate containers.
 
 A plugin can see the other plugins' processes, the ports they listen on and their identifiers.
 It cannot read their files, their environment, their keys or their data, in their directories or
-in their databases.
+in their databases, and it cannot connect to their ports: only the node and the gateway reach
+them, so one plugin cannot load another's backend until its health checks fail.
 
 Two things they still share:
 

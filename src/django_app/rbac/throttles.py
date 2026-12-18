@@ -1,5 +1,10 @@
 from rest_framework.throttling import AnonRateThrottle
-from utils.throttling import FixedWindowRateThrottle
+from utils.throttling import FixedWindowRateThrottle, clear_window_counts
+
+
+def normalize_login_account(raw) -> str:
+    """Return the account an email names as the login throttles count it, "" for a non-string."""
+    return raw.lower().strip() if isinstance(raw, str) else ""
 
 
 def _submitted_account(request, view) -> str:
@@ -12,7 +17,7 @@ def _submitted_account(request, view) -> str:
     """
     account_field = getattr(view, "throttle_account_field", None)
     raw = request.data.get(account_field) if account_field else None
-    return raw.lower().strip() if isinstance(raw, str) else ""
+    return normalize_login_account(raw)
 
 
 class LoginThrottle(FixedWindowRateThrottle):
@@ -83,10 +88,12 @@ class LoginAccountThrottle(FixedWindowRateThrottle):
     accounts exist. A request naming no account is left to the other two.
 
     Trade-off: anyone can use the bucket up and keep that account from logging
-    in until the window passes; a password-reset link still works. Hence a
+    in until the window passes, and a password reset does not lift it. Hence a
     budget per hour (`login_account` scope, default 30/hour, env var
-    `DJANGO_LOGIN_ACCOUNT_THROTTLE_RATE`) rather than a lockout that needs an
-    administrator to lift.
+    `DJANGO_LOGIN_ACCOUNT_THROTTLE_RATE`) that ends on its own, rather than a
+    lockout that needs an administrator. An operator can lift it early with
+    `manage.py unlock_login <email>`; a caller who keeps sending requests
+    fills it again.
     """
 
     scope = "login_account"
@@ -95,6 +102,31 @@ class LoginAccountThrottle(FixedWindowRateThrottle):
         email = _submitted_account(request, view)
         if not email:
             return None
+        return self._cache_key_for(email)
+
+    @classmethod
+    def clear_for_account(cls, email: str) -> str:
+        """Empty the account's bucket, so it can log in again before the window ends.
+
+        `email` is normalized here, as a login request's is; callers pass it as typed. Returns
+        the normalized email whose bucket was cleared. Raises `ValueError` when the email is
+        empty after normalizing. Clearing an email with no bucket is a no-op. The
+        `<ip>|<email>` and `<ip>` buckets are left alone: by default they last a minute, and
+        they are not keyed by the account alone.
+        """
+        normalized_email = normalize_login_account(email)
+        if not normalized_email:
+            raise ValueError("The email is empty.")
+        throttle = cls()
+        clear_window_counts(
+            throttle.cache,
+            throttle._cache_key_for(normalized_email),
+            throttle.duration,
+            throttle.timer(),
+        )
+        return normalized_email
+
+    def _cache_key_for(self, email: str) -> str:
         return self.cache_format % {"scope": self.scope, "ident": email}
 
 

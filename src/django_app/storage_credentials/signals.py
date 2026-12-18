@@ -2,8 +2,8 @@
 
 A `TemporaryStorageAccount` row cascades away with its session, test run or realtime
 chat. Every `revoke_for_*` path finds accounts through that owner, so once the owner is
-gone nothing else would ask the storage backend to delete the service account, and with
-`STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` it never expires.
+gone nothing else would ask the storage backend to delete the service account, and it
+would stay usable until it expires after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`.
 """
 
 from django.db import transaction

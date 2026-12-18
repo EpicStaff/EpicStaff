@@ -26,11 +26,11 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         background: transparent;
         border: 1px solid var(--accent-color);
-        border-radius: 50%;
+        border-radius: var(--radius-lg);
         color: var(--accent-color);
         cursor: pointer;
         transition: opacity 0.15s ease;
@@ -164,12 +164,12 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         padding: 0;
         background: transparent;
         border: 1px solid var(--accent-color);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         color: var(--accent-color);
         cursor: pointer;
         transition:

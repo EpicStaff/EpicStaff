@@ -1,7 +1,7 @@
 """Contract of the stream carrying recycle-bin purge requests from manager to django_app.
 
 Manager adds one entry each time the daily purge is due; django_app reads the stream
-through one consumer group, so exactly one django_app container runs the purge.
+through one consumer group, so exactly one consumer runs the purge.
 """
 
 RECYCLE_BIN_PURGE_STREAM = "recycle_bin.purge_requests"

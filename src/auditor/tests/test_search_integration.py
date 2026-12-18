@@ -6,11 +6,13 @@ the plain unit-test suite (test_query_language.py /
 test_opensearch_query_compiler.py) is never blocked by this file.
 """
 
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
+from opensearchpy import AsyncOpenSearch
 
 from app.core import settings
 from app.db.opensearch_client import build_opensearch_client
@@ -52,16 +54,29 @@ def split_duration_filter(node):
     return remainder, conditions.get("duration")
 
 
+async def _reachable(client: AsyncOpenSearch) -> bool:
+    try:
+        return await client.ping()
+    except Exception:
+        return False
+
+
 @pytest_asyncio.fixture
 async def opensearch_client():
     client = build_opensearch_client(settings)
-    try:
-        reachable = await client.ping()
-    except Exception:
-        reachable = False
-    if not reachable:
+    if not await _reachable(client):
         await client.close()
-        pytest.skip("OpenSearch is not reachable - bring up the dev stack first")
+        if os.environ.get("AUDITOR_TEST_OPENSEARCH_INSECURE") != "1":
+            pytest.skip("OpenSearch is not reachable - bring up the dev stack first")
+        # Opt-in only: a throwaway test cluster started with
+        # DISABLE_SECURITY_PLUGIN=true serves plain HTTP with no auth on the
+        # same host and port. Never fall back to it silently.
+        client = AsyncOpenSearch(
+            hosts=[{"host": settings.OPENSEARCH_HOST, "port": settings.OPENSEARCH_PORT}]
+        )
+        if not await _reachable(client):
+            await client.close()
+            pytest.skip("OpenSearch is not reachable - bring up the dev stack first")
     # The runner's legacy-index drop is deliberately not run from a test.
     await ensure_ism_policies(client, SESSIONS_INDEX)
     await ensure_index_template(client, SESSIONS_INDEX)
@@ -531,3 +546,27 @@ async def test_events_older_than_the_organization_are_not_read(opensearch_client
     assert await repository.distinct_values(query, "target_type", 200) == [
         "at-creation", "later", "same-millisecond-after",
     ]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_oversized_details_document_is_indexed_and_searchable_by_its_prefix(
+    repository, opensearch_client
+):
+    """A details value whose `details.<path>=<value>` term passes OpenSearch's
+    32766-byte limit used to reject the whole document. It must be indexed,
+    shortened, and still found by text from the kept part."""
+    token = uuid.uuid4().hex[:12]
+    oversized = _event(name="oversized", details={"llm_request": f"start {token} " + "x" * 40000})
+
+    assert await repository.write_batch([oversized]) is None
+    await opensearch_client.indices.refresh(index=SESSIONS_INDEX.read_pattern)
+
+    ast = {"field": "details.llm_request", "op": "contains", "value": token}
+    query = compile_filters(ast, org_id=ORG_A, retention_days=0)
+    events, _ = await repository.query(query, cursor=None, size=50)
+
+    assert [event.id for event in events] == [oversized.id]
+    stored = events[0].details["llm_request"]
+    assert stored.startswith(f"start {token} ")
+    assert len(stored) < 40000

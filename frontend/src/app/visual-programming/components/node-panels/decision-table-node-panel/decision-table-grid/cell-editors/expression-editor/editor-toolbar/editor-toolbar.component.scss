@@ -3,8 +3,9 @@
     padding: 4px 8px;
     background-color: var(--graphite-812);
     border-bottom: 1px solid var(--color-divider-subtle);
-    border-top-left-radius: 3px;
-    border-top-right-radius: 3px;
+    // The editor's radius inside its 1px border.
+    border-top-left-radius: calc(var(--radius-lg) - 1px);
+    border-top-right-radius: calc(var(--radius-lg) - 1px);
     gap: 4px;
     flex-wrap: wrap;
 
@@ -17,8 +18,9 @@
     .toolbar-btn {
         background: transparent;
         border: 1px solid var(--color-divider-subtle);
-        border-radius: 3px;
-        padding: 2px 6px;
+        border-radius: var(--radius-sm);
+        height: var(--control-height-sm);
+        padding: 0 6px;
         cursor: pointer;
         display: flex;
         align-items: center;

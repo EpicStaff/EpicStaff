@@ -29,8 +29,8 @@
     align-items: center;
     gap: 8px;
     margin: 0;
-    font-size: var(--text-h4-size);
-    font-weight: var(--text-h4-weight);
+    font-size: var(--text-h3-size);
+    font-weight: var(--text-h3-weight);
     color: var(--color-text-primary);
 }
 
@@ -48,11 +48,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     padding: 0;
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--color-text-secondary);
     font-size: 18px;
@@ -68,11 +68,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
     padding: 0;
     border: 1px solid var(--accent-color);
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--accent-color);
     cursor: pointer;

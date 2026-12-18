@@ -30,6 +30,6 @@ def test_staff_address_opens_the_agents_page(editor_page: Page, user_client: Api
 
     agent_row.get_by_test_id("agents-tree-agent-menu-button").click()
     page.get_by_test_id("agents-explorer-menu-item-delete").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(agent_row).to_have_count(0)
     user_client.get(f"/api/agent-definitions/{agent_id}/", expect=404)

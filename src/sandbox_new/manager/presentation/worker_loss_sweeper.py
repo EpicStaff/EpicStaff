@@ -82,7 +82,7 @@ class WorkerLossSweeper:
                 logger.exception("Worker-loss sweep pass failed")
 
     async def _expire_overdue_queued_jobs(self) -> None:
-        """Fail the queued jobs past their deadline; the rest go back in order.
+        """Fail the queued jobs past their deadline; the rest go back, each scope's in order.
 
         Splitting the queue has no await between taking the jobs and putting the kept
         ones back, so no pull can observe the queue half-rebuilt.

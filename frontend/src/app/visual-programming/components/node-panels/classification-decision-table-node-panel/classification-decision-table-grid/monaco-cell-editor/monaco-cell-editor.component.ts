@@ -37,7 +37,7 @@ interface MonacoNamespace {
                 width: 500px;
                 height: 200px;
                 border: 1px solid rgba(104, 95, 255, 0.5);
-                border-radius: 6px;
+                border-radius: var(--radius-lg);
                 overflow: hidden;
                 background: #1e1e1e;
             }

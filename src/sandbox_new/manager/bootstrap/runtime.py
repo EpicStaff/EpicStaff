@@ -39,6 +39,7 @@ from manager.infrastructure.providers import UVProvider
 from manager.infrastructure.transport.queue_job_dispatcher import QueueJobDispatcher
 from manager.infrastructure.transport.queue_job_failure_sink import QueueJobFailureSink
 from manager.infrastructure.transport.redis_result_publisher import RedisResultPublisher
+from manager.infrastructure.transport.scope_fair_job_queue import ScopeFairJobQueue
 from manager.presentation.held_job_releaser import HeldJobReleaser
 from manager.presentation.intake_sampler import IntakeSampler
 from manager.presentation.result_consumer import ResultConsumer
@@ -50,17 +51,17 @@ _RELEASE_INTERVAL_SECONDS = 2.0
 
 @lifespan.on_startup
 async def start_runtime(app: Litestar) -> None:
-    job_queue: asyncio.Queue[ExecutionJobMessage] = asyncio.Queue()
-    result_queue: asyncio.Queue[ExecutionResultMessage] = asyncio.Queue()
-
     holding = JobHoldingRegistry()
     registry = ExecutionRegistry()
+    job_queue: asyncio.Queue[ExecutionJobMessage] = ScopeFairJobQueue(registry.scope_of)
+    result_queue: asyncio.Queue[ExecutionResultMessage] = asyncio.Queue()
     worker_contact = WorkerContact()
     intake_gate = IntakeGate(
         registry,
         lambda: worker_contact.guaranteed_slots,
         max_accepted=settings.MAX_ACCEPTED_EXECUTIONS,
         max_held=settings.MAX_HELD_EXECUTIONS,
+        max_accepted_per_scope=settings.MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION,
         queue_timeout=settings.QUEUE_TIMEOUT,
     )
     dispatcher = QueueJobDispatcher(job_queue)

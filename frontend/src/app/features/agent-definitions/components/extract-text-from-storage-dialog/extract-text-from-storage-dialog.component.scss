@@ -17,8 +17,8 @@
     }
 
     &__title {
-        font-size: var(--text-h4-size);
-        font-weight: var(--text-h4-weight);
+        font-size: var(--text-h3-size);
+        font-weight: var(--text-h3-weight);
         line-height: 1;
         color: var(--color-text-primary);
         margin: 0;
@@ -28,11 +28,11 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 32px;
-        height: 32px;
+        width: 28px;
+        height: 28px;
         padding: 0;
         border: none;
-        border-radius: 50%;
+        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--color-text-secondary);
         cursor: pointer;
@@ -54,12 +54,12 @@
         display: flex;
         align-items: center;
         gap: 0.5rem;
-        height: 28px;
+        height: var(--control-height-sm);
         width: 100%;
         padding: 0 0.75rem;
         background-color: var(--color-input-background);
         border: 1px solid var(--color-divider-regular);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         transition: border-color 0.15s ease;
 
         &:focus-within {

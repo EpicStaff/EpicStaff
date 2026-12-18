@@ -106,6 +106,7 @@ class SessionGraphBuilder:
         self,
         decision_table_node_data: DecisionTableNodeData,
         storage_credentials: StorageCredentials | None = None,
+        org_id: int | None = None,
     ) -> str:
         """
         Adds a decision table node to the graph builder.
@@ -123,6 +124,7 @@ class SessionGraphBuilder:
             run_code_execution_service=self.python_code_executor_service,
             storage_credentials=storage_credentials,
             redis_service=self.redis_service,
+            org_id=org_id,
         )
         subgraph: CompiledStateGraph = builder.build()
 
@@ -376,6 +378,7 @@ class SessionGraphBuilder:
             self.add_decision_table_node(
                 decision_table_node_data=decision_table_node_data,
                 storage_credentials=session_data.storage_credentials,
+                org_id=session_data.org_id,
             )
         for ct_node_data in schema.classification_decision_table_node_list:
             self.add_classification_decision_table_node(

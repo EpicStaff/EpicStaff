@@ -98,7 +98,7 @@
     position: relative;
     z-index: 1;
     width: 40px;
-    height: 28px;
+    height: calc(var(--control-height-sm) - 2px);
     padding: 0;
     border: none;
     background: transparent;

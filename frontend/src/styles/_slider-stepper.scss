@@ -2,7 +2,7 @@
 // Defined once: `schema-form` lays its reset button left of the box and centres it on the same line.
 
 $value-box-width: 120px;
-$value-box-height: 28px;
+$value-box-height: var(--control-height-sm);
 
 // A medium number stepper's height (number-stepper `md`): `schema-form` sizes the reset beside a stepper to match.
-$number-stepper-md-height: 2.5rem;
+$number-stepper-md-height: var(--control-height-md);

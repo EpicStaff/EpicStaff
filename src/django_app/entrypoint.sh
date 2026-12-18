@@ -69,41 +69,6 @@ python manage.py seed_system_api_key
 echo "Seeding plugin node..."
 python manage.py seed_plugin_node
 
-# The Redis workers share this container with the web server, so their own
-# connection pool is set per process here. Each queries from a single thread:
-# one connection, plus one spare.
-
-# Start Redis listener in the background
-echo "Starting Redis listener..."
-DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py listen_redis &
-
-# Start Redis cache in the background
-echo "Starting Redis caching..."
-DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py cache_redis &
-
-# Start the recycle-bin purge consumer in the background; manager requests the purge daily
-echo "Starting recycle bin purge consumer..."
-DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_recycle_bin_purge &
-
-echo "Starting dashboard build consumer..."
-DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_dashboard_builds &
-
-# Start the transfer job consumers in the background, one per lane: the heavy lane runs
-# flow, knowledge and session exports, every import and the job sweep; the light lane the
-# small exports, so they never wait behind a large one.
-echo "Starting transfer job consumers..."
-DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_transfer_jobs --lane heavy &
-DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_transfer_jobs --lane light &
-
-# Start the plugin market sync worker in the background: manager ticks every 5 minutes, and a
-# SuperAdmin's Sync now adds its own entry. It exits at once while PLUGINS_ENABLED is false.
-echo "Starting plugin market sync worker..."
-DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_plugin_market_sync &
-
-# Start session callback sender in the background
-echo "Starting session callback sender..."
-python manage.py send_session_callbacks &
-
 # Start Django application
 PORT="${DJANGO_PORT}"
 
@@ -187,7 +152,7 @@ web_server_status=0
 if [ "$stop_requested" = false ]; then
   wait -n "${web_server_pids[@]}" || web_server_status=$?
 fi
-# Without a PID, kill would fail and wait would wait for the Redis workers too.
+# Without a PID, kill would fail.
 if [ "${#web_server_pids[@]}" -gt 0 ]; then
   kill -TERM "${web_server_pids[@]}" 2>/dev/null || true
   wait "${web_server_pids[@]}" || true

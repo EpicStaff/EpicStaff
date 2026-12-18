@@ -1,3 +1,4 @@
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -38,6 +39,19 @@ class IndexSpec:
         The hyphen is load-bearing: `audit_events-*` never matches a bare `audit_events`.
         """
         return f"{self.name}-*"
+
+    @property
+    def flat_object_fields(self) -> frozenset[str]:
+        """Return the top-level fields the mapping types as `flat_object`.
+
+        Read from the mapping file on every access; callers read it once.
+        """
+        mapping = json.loads(self.mapping_path.read_text(encoding="utf-8"))
+        return frozenset(
+            name
+            for name, field_mapping in mapping["mappings"]["properties"].items()
+            if field_mapping.get("type") == "flat_object"
+        )
 
 
 @dataclass(frozen=True)

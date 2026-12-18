@@ -318,10 +318,10 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 display: flex;
                 align-items: center;
                 gap: 0.5rem;
-                height: 40px;
+                height: var(--control-height-md);
                 background-color: var(--color-input-background);
                 border: 1px solid var(--color-input-border);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 padding: 0.5rem 2rem 0.5rem 1rem;
                 font-size: 0.875rem;
                 line-height: var(--text-body-line-height);
@@ -477,10 +477,10 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
             .search-container input {
                 flex: 1;
                 min-width: 0;
-                height: 40px;
+                height: var(--control-height-md);
                 background-color: var(--color-ks-line);
                 border: 1px solid var(--color-input-border);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 padding: 0 0.75rem;
                 color: var(--color-text-primary);
                 font-size: 0.875rem;
@@ -493,15 +493,15 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
 
             .search-container button {
                 flex-shrink: 0;
-                width: 40px;
-                height: 40px;
+                width: var(--control-height-md);
+                height: var(--control-height-md);
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
                 background: var(--purple-primary);
                 color: var(--white);
                 border: none;
-                border-radius: 8px;
+                border-radius: var(--radius-lg);
                 font-size: 1.125rem;
                 line-height: 1;
                 cursor: pointer;
@@ -551,10 +551,10 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
             .default-option__button {
                 display: block;
                 width: 100%;
-                height: 40px;
+                height: var(--control-height-md);
                 padding: 0.25rem 1rem;
                 border: 1px solid var(--color-divider-subtle);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 background-color: var(--color-ks-line);
                 color: var(--color-text-primary);
                 font-size: var(--text-body-size);

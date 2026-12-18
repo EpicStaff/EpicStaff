@@ -2,9 +2,15 @@
 
 Landlock lets a process irreversibly restrict *itself* to an allowlist of
 filesystem paths. Unlike chroot or bubblewrap it needs no capabilities, so it
-works inside this container's `cap_drop: ALL` profile, and the restriction is
+works under the worker's `cap_drop: ALL` profile, and the restriction is
 enforced by the kernel on the syscall path -- it cannot be undone or bypassed
 from user space by `ctypes`, raw `open()`, or a `subprocess` re-exec.
+
+Two confined processes apply it to themselves before exec'ing untrusted code:
+the worker's launcher (an execution) and the manager's source-build launcher
+(a custom library's build backend, see manager build_isolation). Both import
+this file with nothing but the standard library on their path, so it must
+import nothing else.
 
 No third-party dependency: the syscalls (`landlock_create_ruleset`,
 `landlock_add_rule`, `landlock_restrict_self`) have no libc wrapper, so they
@@ -320,9 +326,10 @@ def apply(
             for path in paths:
                 # Skipping a missing allowlist entry is intentional (see the
                 # apply() docstring) -- it must not log. This module runs
-                # inside the captured execution subprocess: anything written
-                # to stdout/stderr here lands in CodeResultData and is shown
-                # to the user or handed to the LLM as the tool observation.
+                # inside a confined process whose output the user reads: in an
+                # execution, anything written to stdout/stderr here lands in
+                # CodeResultData and is shown to the user or handed to the LLM
+                # as the tool observation.
                 if not os.path.exists(path):
                     continue
                 access_fs = group_access_fs & access_fs_mask

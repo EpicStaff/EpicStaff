@@ -99,7 +99,7 @@ def test_tool_label_is_created_attached_filtered_and_removed(editor_page: Page, 
     # Remove the label: it leaves the sidebar and the server, and the tool no longer carries it.
     sidebar_item.hover()
     sidebar_item.get_by_test_id("label-sidebar-delete-button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(sidebar_item).to_have_count(0)
     poll(
         lambda: labels_named(superadmin_client, label_name),
@@ -150,6 +150,6 @@ def test_tool_filter_preset_is_saved_and_deleted(
     preset_card = page.get_by_test_id("tools-preset-card").filter(has_text=preset_name)
     expect(preset_card).to_be_visible()
     preset_card.get_by_test_id("tools-preset-delete-button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(preset_card).to_have_count(0)
     editor_client.get(f"/api/tool-filter-presets/{preset['id']}/", expect=404)

@@ -1,9 +1,13 @@
 """
 RedisStreamToolEventEmitter: extends ``RedisStreamBatchEmitter`` with live
-``agent.tool_call`` / ``agent.tool_result`` (and task, knowledge-search and
-``agent.llm_fallback``) envelopes published to the run's
-own result stream as they happen. The terminal ``agent.result`` payload is
-still owned by the parent.
+``agent.tool_call`` / ``agent.tool_result`` (and task, knowledge-search,
+``agent.llm_fallback``, ``agent.llm_request`` and ``agent.llm_reply``) envelopes
+published to the run's own result stream as they happen. The terminal
+``agent.result`` payload is still owned by the parent.
+
+``agent.llm_request`` (the prompt messages sent to the model) and
+``agent.llm_reply`` (each model reply) are for the session audit trail only:
+crew writes them to the audit and never to the session messages.
 
 Live envelopes are best-effort: a publish failure is logged and swallowed so
 an auxiliary streaming failure never aborts the run.
@@ -34,6 +38,14 @@ if TYPE_CHECKING:
 
 LIVE_ARGUMENTS_MAX_CHARS = 2000
 LIVE_CONTENT_MAX_CHARS = 2000
+# Larger than LIVE_CONTENT_MAX_CHARS: a system prompt holds the agent's full
+# instructions and a knowledge attachment, the very text the audit exists to keep.
+# Counted in UTF-8 bytes, not characters: the auditor indexes ``details`` as a
+# ``flat_object``, which makes every string value (prefixed by its key path) one
+# Lucene term, and a term over 32,766 bytes rejects the whole audit event. A
+# character cap would let a Cyrillic or CJK prompt cross that limit; 32,000 bytes
+# leaves the rest for the key path.
+AUDIT_MESSAGE_MAX_BYTES = 32_000
 
 
 def _truncate(text: str, max_chars: int) -> tuple[str, bool]:
@@ -41,6 +53,16 @@ def _truncate(text: str, max_chars: int) -> tuple[str, bool]:
         return text, False
 
     return text[:max_chars], True
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> tuple[str, bool]:
+    # surrogatepass: a lone surrogate from parsed JSON must not raise; "ignore" on
+    # decode drops it and a character the cut split in half.
+    encoded = text.encode("utf-8", errors="surrogatepass")
+    if len(encoded) <= max_bytes:
+        return text, False
+
+    return encoded[:max_bytes].decode("utf-8", errors="ignore"), True
 
 
 def _scrub_string_values(value, scrub_secrets: Callable[[str], str]):
@@ -143,6 +165,51 @@ class RedisStreamToolEventEmitter(RedisStreamBatchEmitter):
 
     def _scrub_and_truncate(self, text: str, max_chars: int) -> tuple[str, bool]:
         return _truncate(self._scrub_secrets(text), max_chars)
+
+    def _masked_audit_content(self, content) -> str:
+        # By value first, then by name, like tool-call arguments.
+        if isinstance(content, str):
+            return redact_secrets_in_text(self._scrub_secrets(content))
+
+        # A list of content parts (text, image) becomes JSON text, masked by key like
+        # tool-call arguments. Serializing can fail only on absurd input (a
+        # RecursionError on deep nesting); the audit hook must not raise, so hide it.
+        try:
+            serialized = json.dumps(content, ensure_ascii=False, default=str)
+        except Exception:
+            return f"<hidden: could not be serialized, {type(content).__name__}>"
+        return _mask_sensitive_arguments(serialized, self._scrub_secrets)
+
+    def _audit_message(self, message: dict) -> dict:
+        # Masked before the cut, so a secret crossing it leaves no prefix. Tool-call
+        # arguments get the audit cap, not the live one: the structured `answer` call
+        # carries the task's whole reply.
+        audit_message: dict = {"role": message.get("role")}
+        truncated = False
+        content = message.get("content")
+        if content is not None:
+            audit_message["content"], truncated = _truncate_utf8(
+                self._masked_audit_content(content), AUDIT_MESSAGE_MAX_BYTES
+            )
+        tool_calls = []
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            arguments, arguments_truncated = _truncate_utf8(
+                _mask_sensitive_arguments(function.get("arguments") or "", self._scrub_secrets),
+                AUDIT_MESSAGE_MAX_BYTES,
+            )
+            truncated = truncated or arguments_truncated
+            tool_calls.append(
+                {
+                    "id": call.get("id"),
+                    "type": call.get("type"),
+                    "function": {"name": function.get("name"), "arguments": arguments},
+                }
+            )
+        if tool_calls:
+            audit_message["tool_calls"] = tool_calls
+        audit_message["truncated"] = truncated
+        return audit_message
 
     async def _publish_live(self, event_type: str, payload: dict) -> None:
         envelope = StreamEnvelope(
@@ -300,6 +367,44 @@ class RedisStreamToolEventEmitter(RedisStreamBatchEmitter):
                     "model": fallback.config.model,
                 },
                 "error_type": type(error).__name__,
+            },
+        )
+
+    async def on_llm_request(self, messages: list[dict], llm_call: int) -> None:
+        """Publish a live ``agent.llm_request`` envelope with the prompt messages.
+
+        ``llm_call`` pairs the request with the ``agent.llm_reply`` that answers it.
+        Each message's ``content`` is masked (the secrets this run registered, by
+        value, then the ones named in the text; a list of content parts is first
+        serialized to JSON text and masked by key as well) and then cut at
+        ``AUDIT_MESSAGE_MAX_BYTES`` UTF-8 bytes, with ``truncated`` saying whether it
+        was. The LLM still gets the messages as they are. Leaves the token-usage
+        delta to the next tool or task event.
+        """
+        await self._publish_live(
+            "agent.llm_request",
+            {
+                "task": self._current_task,
+                "llm_call": llm_call,
+                "messages": [self._audit_message(message) for message in messages],
+            },
+        )
+
+    async def on_llm_reply(self, message: dict, llm_call: int) -> None:
+        """Publish a live ``agent.llm_reply`` envelope with one model reply.
+
+        ``content`` is masked and cut like ``on_llm_request``'s; the arguments of
+        each tool call are masked like ``on_tool_call``'s but cut at
+        ``AUDIT_MESSAGE_MAX_BYTES`` UTF-8 bytes, not the live
+        ``LIVE_ARGUMENTS_MAX_CHARS``: a structured ``answer`` call is the task's
+        reply itself. ``truncated`` is true when any of them was cut.
+        """
+        await self._publish_live(
+            "agent.llm_reply",
+            {
+                "task": self._current_task,
+                "llm_call": llm_call,
+                "message": self._audit_message(message),
             },
         )
 

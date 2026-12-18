@@ -62,14 +62,6 @@ $content-inset-bottom: 16px;
     overflow: hidden;
 }
 
-// Every control of the page takes the 8px radius: fields, pickers, the segmented choices and buttons. Deep, as each
-// is drawn by a shared component.
-.settings-content ::ng-deep {
-    :is(.selector__btn, .tz-selector__btn, .input__wrapper, .segmented, .btn, .edit-btn, .delete-btn) {
-        border-radius: var(--radius-lg);
-    }
-}
-
 // The panel of every picker on the page, keyed on the panel class the page gives them (`settings-select-panel`):
 // `app-select` (`variant="boxed"`) and the timezone picker are framed alike, so every dropdown of the page looks the
 // same. The panels render in an overlay outside this component, so the rules are global, keyed on a class only this
@@ -84,8 +76,8 @@ $content-inset-bottom: 16px;
         background-color: var(--color-sidenav-background);
     }
 
-    // The timezone picker's panel takes the boxed picker's room, search box and option rows, radii included: the insides
-    // of a panel keep the shared picker's own look, only the controls on the page take the page's 8px.
+    // The timezone picker's panel takes the boxed picker's room, search box and option rows, radii included, so the
+    // two panels look alike.
     .tz-selector__dropdown {
         gap: 1rem;
         padding: 1rem;
@@ -97,10 +89,10 @@ $content-inset-bottom: 16px;
     }
 
     .tz-selector__search {
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0 0.75rem;
         border: 1px solid var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         background-color: var(--color-ks-line);
 
         &:focus {
