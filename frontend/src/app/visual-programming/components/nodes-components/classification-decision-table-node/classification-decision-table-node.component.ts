@@ -6,21 +6,19 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { FFlowModule } from '@foblex/flow';
 import { MATERIAL_FORMS } from '@shared/material-forms';
 import { NODE_COLORS, NODE_ICONS } from '@shared/models';
-import { DefaultModelsStorageService, LlmConfigStorageService, SystemOneConfigStorageService } from '@shared/services';
+import { LlmConfigStorageService, SystemOneConfigStorageService } from '@shared/services';
 import { formatNodeLabel } from '@shared/utils';
 
 import { ClickOrDragDirective } from '../../../core/directives/click-or-drag.directive';
-import { hasMissingCdtLlmConfig } from '../../../core/helpers/cdt-default-llm.util';
 import { showsNodeNumber } from '../../../core/helpers/node-number.util';
 import { CDT_HEADER_HEIGHT, CDT_ROW_HEIGHT } from '../../../core/helpers/node-size.util';
 import { buildNodeWarningChip, enableTooltipOnlyWhenTruncated } from '../../../core/helpers/node-warning-badge.util';
-import { loadedOrgDefaultConfigId } from '../../../core/helpers/org-default-models.util';
-import { PromptConfig } from '../../../core/models/classification-decision-table.model';
 import { ConditionGroup } from '../../../core/models/decision-table.model';
 import { ClassificationDecisionTableNodeModel } from '../../../core/models/node.model';
 import { ViewPort } from '../../../core/models/port.model';
 import { FlowService } from '../../../services/flow.service';
 import { FlowDiffStateService } from '../../../services/flow-diff-state.service';
+import { FlowIssuesService } from '../../../services/flow-issues.service';
 import { FlowReadOnlyService } from '../../../services/flow-readonly.service';
 import { FlowSettingsService } from '../../../services/flow-settings.service';
 
@@ -44,7 +42,7 @@ export class ClassificationDecisionTableNodeComponent {
     private flowService = inject(FlowService);
     private readonly llmConfigStorageService = inject(LlmConfigStorageService);
     private readonly systemOneConfigStorage = inject(SystemOneConfigStorageService);
-    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+    private readonly flowIssues = inject(FlowIssuesService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly flowSettings = inject(FlowSettingsService);
     public readonly isReadOnly = inject(FlowReadOnlyService).isReadOnly;
@@ -165,17 +163,8 @@ export class ClassificationDecisionTableNodeComponent {
         return this.node.ports?.find((p) => p.role === `decision-route-${key}`);
     }
 
-    get hasEmptyConditionName(): boolean {
-        const groups: ConditionGroup[] = this.node.data.table?.condition_groups ?? [];
-        return groups.some((g: ConditionGroup) => !g.group_name || g.group_name.trim() === '');
-    }
-
     get errorMessages(): string[] {
-        const errors: string[] = [];
-        if (this.hasMissingLlmConfig) errors.push('Model configuration is missing or was deleted');
-        if (this.hasMissingSystemOneConfig) errors.push('A System One entry needs a config');
-        if (this.hasEmptyConditionName) errors.push('One or more condition groups have an empty Condition Name');
-        return errors;
+        return this.flowIssues.cdtErrors(this.node);
     }
 
     get errorsTooltip(): string {
@@ -204,34 +193,6 @@ export class ClassificationDecisionTableNodeComponent {
 
     protected onTitleHover(tooltip: MatTooltip, nameElement: HTMLElement): void {
         enableTooltipOnlyWhenTruncated(tooltip, nameElement);
-    }
-
-    private get promptEntries(): PromptConfig[] {
-        return Object.values(this.node.data.table?.prompts ?? {}) as PromptConfig[];
-    }
-
-    get hasMissingSystemOneConfig(): boolean {
-        const entries = this.promptEntries.filter((prompt) => prompt.kind === 'system_one');
-        if (entries.some((prompt) => prompt.system_one_config == null)) return true;
-
-        if (!this.systemOneConfigStorage.isConfigsLoaded()) return false;
-        const availableIds = new Set(this.systemOneConfigStorage.configs().map((config) => config.id));
-        return entries.some((prompt) => !availableIds.has(prompt.system_one_config as number));
-    }
-
-    /**
-     * An LLM prompt would run without a model (none of its own and no Default LLM, also when the table follows an
-     * organization without a default), or the table names a deleted LLM config.
-     */
-    get hasMissingLlmConfig(): boolean {
-        const table = this.node.data.table;
-        if (!table) return false;
-        return hasMissingCdtLlmConfig(table, {
-            configIds: this.llmConfigStorageService.isConfigsLoaded()
-                ? new Set(this.llmConfigStorageService.configs().map((config) => config.id))
-                : null,
-            orgDefaultConfigId: loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config'),
-        });
     }
 
     onEditClick() {
