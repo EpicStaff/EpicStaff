@@ -26,11 +26,19 @@
             data-test="tools-filter-option"
         >
             <app-checkbox
-                [ariaLabel]="option.label"
+                [ariaLabel]="option.lockTooltip ? option.label + ', built-in label' : option.label"
                 [checked]="isSelected(option.value)"
                 (changed)="toggle(option.value)"
             />
             <span class="checkbox-enum__label">{{ option.label }}</span>
+            @if (option.lockTooltip) {
+                <app-svg-icon
+                    class="checkbox-enum__lock"
+                    icon="lock"
+                    size="12px"
+                    [matTooltip]="option.lockTooltip"
+                />
+            }
         </label>
     } @empty {
         <p class="checkbox-enum__empty">No matches found.</p>

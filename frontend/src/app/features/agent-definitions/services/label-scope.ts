@@ -1,6 +1,6 @@
 import { computed, DestroyRef, inject, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { getLabelColorOption, LABEL_COLOR_OPTIONS, LabelColor, LabelDto } from '@shared/models';
+import { compareLabels, getLabelColorOption, LABEL_COLOR_OPTIONS, LabelColor, LabelDto } from '@shared/models';
 import { BaseLabelsStore } from '@shared/services';
 import { extractServerMessage } from '@shared/utils';
 import { from, Observable, of, ReplaySubject, Subject } from 'rxjs';
@@ -20,6 +20,8 @@ export const LABEL_PATH_SEPARATOR = ' / ';
 export interface LabelledItem {
     readonly key: string;
     readonly labelIds: readonly number[];
+    /** Built-in labels on the item: shown, ticked and filtered by, never edited or saved. */
+    readonly builtInLabelIds?: readonly number[];
 }
 
 /** What a scope needs from the items its labels go on (tools, agents or shared surfaces). */
@@ -42,6 +44,10 @@ export interface LabelRow {
     readonly parentId: number | null;
     readonly depth: number;
     readonly hasChildren: boolean;
+    /** Ships with the product: no edit, delete or child label, and never attached by hand. */
+    readonly builtIn: boolean;
+    /** The server's path, "Parent/Child". */
+    readonly fullPath: string;
     readonly color: LabelColor;
     /** The label colour's text (and dot) and its tinted chip background. */
     readonly textColor: string;
@@ -99,7 +105,7 @@ export class LabelScope {
         return result;
     });
 
-    /** Every label in tree order: siblings by name, each followed by its child labels. */
+    /** Every label in tree order: siblings built-in first, then by name, each followed by its child labels. */
     readonly rows = computed<LabelRow[]>(() => {
         const labelsById = this.labelsById();
         const byParent = new Map<number | null, LabelDto[]>();
@@ -113,7 +119,7 @@ export class LabelScope {
         const rows: LabelRow[] = [];
         const visited = new Set<number>();
         const visit = (parentId: number | null, parentPath: string, depth: number): void => {
-            const children = (byParent.get(parentId) ?? []).sort((a, b) => a.name.localeCompare(b.name));
+            const children = (byParent.get(parentId) ?? []).sort(compareLabels);
             for (const label of children) {
                 if (visited.has(label.id)) continue;
                 visited.add(label.id);
@@ -127,6 +133,8 @@ export class LabelScope {
                     parentId,
                     depth,
                     hasChildren: (byParent.get(label.id)?.length ?? 0) > 0,
+                    builtIn: label.built_in === true,
+                    fullPath: label.full_path,
                     color,
                     textColor: option.chipColor,
                     tintColor: option.chipBg,
@@ -177,13 +185,14 @@ export class LabelScope {
         };
     });
 
-    /** The ticked labels, for an item created while the filter is on. */
-    readonly filterLabelIds = computed<number[]>(() =>
-        this.filter()
+    /** The ticked labels, for an item created while the filter is on. Built-in labels are left out: no one can set them. */
+    readonly filterLabelIds = computed<number[]>(() => {
+        const rowsById = this.rowsById();
+        return this.filter()
             .filter((value) => value !== UNLABELED_FILTER_VALUE)
             .map(Number)
-            .filter((id) => id > 0)
-    );
+            .filter((id) => id > 0 && !rowsById.get(id)?.builtIn);
+    });
 
     private readonly toast = inject(ToastService);
     /** Each pending label's server id, once known (an error if its creation failed). */
@@ -245,6 +254,7 @@ export class LabelScope {
             full_path: parentPath ? parentPath + LABEL_PATH_SEPARATOR + trimmed : trimmed,
             created_at: '',
             metadata: { color },
+            built_in: false,
         };
         const resolved = new ReplaySubject<number>(1);
         this.tempLabelIds.set(temp.id, resolved);
@@ -345,12 +355,16 @@ export class LabelScope {
         });
     }
 
-    /** Per label id: on all of the items, some, or none. */
+    /** Per label id, built-in labels included: on all of the items, some, or none. */
     checkStates(keys: readonly string[]): ReadonlyMap<number, LabelCheckState> {
         const byKey = this.itemsByKey();
         const items = keys.map((key) => byKey.get(key)).filter((item) => item !== undefined);
         const counts = new Map<number, number>();
-        for (const item of items) item.labelIds.forEach((id) => counts.set(id, (counts.get(id) ?? 0) + 1));
+        for (const item of items) {
+            for (const id of [...item.labelIds, ...(item.builtInLabelIds ?? [])]) {
+                counts.set(id, (counts.get(id) ?? 0) + 1);
+            }
+        }
         const states = new Map<number, LabelCheckState>();
         for (const [id, count] of counts) states.set(id, count === items.length ? 'all' : 'some');
         return states;

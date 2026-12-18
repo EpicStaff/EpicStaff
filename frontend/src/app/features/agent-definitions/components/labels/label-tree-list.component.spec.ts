@@ -1,6 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { ConfirmationDialogService } from '@shared/components';
+import { LabelDto } from '@shared/models';
 
+import { STORAGE, TOOL_LABELS } from '../../../tools/utils/builtin-tool-labels.testing';
 import { LabelCheckState } from '../../services/label-scope';
 import { ENTERPRISE, LabelScopeHarness, labelScopeHarness, SALES, SUPPORT } from '../../services/label-scope.testing';
 import { LabelTreeListComponent } from './label-tree-list.component';
@@ -9,8 +13,9 @@ function render(inputs: {
     states?: ReadonlyMap<number, LabelCheckState>;
     unlabeled?: LabelCheckState | null;
     editable?: boolean;
+    labels?: LabelDto[];
 }): { fixture: ComponentFixture<LabelTreeListComponent>; harness: LabelScopeHarness; host: HTMLElement } {
-    const harness = labelScopeHarness([], undefined, [{ provide: ConfirmationDialogService, useValue: {} }]);
+    const harness = labelScopeHarness([], inputs.labels, [{ provide: ConfirmationDialogService, useValue: {} }]);
     const fixture = TestBed.createComponent(LabelTreeListComponent);
     fixture.componentRef.setInput('scope', harness.scope);
     fixture.componentRef.setInput('states', inputs.states ?? new Map());
@@ -115,5 +120,44 @@ describe('LabelTreeListComponent', () => {
         const names = Array.from(host.querySelectorAll('.list__name')).map((name) => name.textContent?.trim());
         expect(names.includes('Unlabeled')).toBe(unlabeledShown);
         expect(host.querySelector('.list__empty') !== null).toBe(emptyShown);
+    });
+
+    describe('built-in labels', () => {
+        /** The name of the label row an element sits in: the nearest ancestor holding a checkbox. */
+        function rowNameOf(element: HTMLElement): string | undefined {
+            for (let current: HTMLElement | null = element; current; current = current.parentElement) {
+                const box = current.querySelector('input[type="checkbox"]');
+                if (box) return box.closest('label')?.querySelector('.list__name')?.textContent?.trim();
+            }
+            return undefined;
+        }
+
+        const accessibleName = (button: HTMLElement) =>
+            button.getAttribute('aria-label') ?? button.textContent?.trim() ?? '';
+
+        it('locks a built-in label row: a "Built-in label" lock, no edit or child-label actions, still tickable', () => {
+            const { fixture, host } = render({ editable: true, labels: TOOL_LABELS });
+            const toggled: number[] = [];
+            fixture.componentInstance.toggle.subscribe((id) => toggled.push(id));
+
+            const locked = fixture.debugElement
+                .queryAll(By.directive(MatTooltip))
+                .filter((element) => element.injector.get(MatTooltip).message === 'Built-in label')
+                .map((element) => rowNameOf(element.nativeElement as HTMLElement));
+            expect(locked).toEqual(['Storage', 'Read', 'Write', 'Web']);
+            const announcedBuiltIn = Array.from(host.querySelectorAll('.list__row label'))
+                .filter((label) => label.textContent?.includes(', built-in label'))
+                .map((label) => label.querySelector('.list__name')?.textContent?.trim());
+            expect(announcedBuiltIn).toEqual(['Storage', 'Read', 'Write', 'Web']);
+
+            const actions = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+                .map(accessibleName)
+                .filter((name) => !/^(Collapse|Expand) /.test(name));
+            expect(actions.filter((name) => /Storage|Web/.test(name))).toEqual([]);
+            expect(actions.filter((name) => name.includes('Alpha'))).not.toEqual([]);
+
+            checkboxOf(host, 'Storage').click();
+            expect(toggled).toEqual([STORAGE]);
+        });
     });
 });

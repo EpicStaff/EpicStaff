@@ -21,7 +21,7 @@
         @if (entry.kind === 'row') {
             <div
                 class="list__row"
-                [style.margin-left.px]="entry.row.depth * indent"
+                [style.margin-left.px]="entry.depth * indent"
             >
                 @if (entry.collapsible) {
                     <button
@@ -43,11 +43,22 @@
                     <app-checkbox
                         [checked]="entry.state === 'all'"
                         [indeterminate]="entry.state === 'some'"
+                        [disabled]="entry.locked"
                         (changed)="toggle.emit(entry.row.id)"
                     />
                     <span class="list__name">{{ entry.row.name }}</span>
+                    @if (entry.row.builtIn) {
+                        <span class="visually-hidden">, built-in label</span>
+                    }
                 </label>
-                @if (editable()) {
+                @if (entry.row.builtIn) {
+                    <app-svg-icon
+                        class="list__lock"
+                        icon="lock"
+                        size="12px"
+                        matTooltip="Built-in label"
+                    />
+                } @else if (editable()) {
                     <span class="list__actions">
                         <button
                             #editButton

@@ -42,6 +42,8 @@ export interface ExplorerTool {
     description: string;
     builtIn: boolean;
     labelIds: number[];
+    /** Built-in labels (built-in Python tools only): shown and filtered by, never saved with `labelIds`. */
+    builtInLabelIds: number[];
     /** Exactly one is set: the tool as the server sent it, which the editor panes open with. */
     pythonTool?: GetPythonCodeToolRequest;
     mcpTool?: GetMcpToolRequest;
@@ -204,6 +206,7 @@ export class ExplorerToolsStore {
             description: tool.description,
             builtIn: tool.built_in,
             labelIds: this.labelOverrides().get(toolKey('custom', tool.id)) ?? tool.labels,
+            builtInLabelIds: tool.built_in_labels,
             pythonTool: { ...tool, labels: this.labelOverrides().get(toolKey('custom', tool.id)) ?? tool.labels },
         }));
         const mcp: ExplorerTool[] = value.mcp.map((tool) => ({
@@ -213,6 +216,7 @@ export class ExplorerToolsStore {
             description: '',
             builtIn: false,
             labelIds: this.labelOverrides().get(toolKey('mcp', tool.id)) ?? tool.labels,
+            builtInLabelIds: [],
             mcpTool: { ...tool, labels: this.labelOverrides().get(toolKey('mcp', tool.id)) ?? tool.labels },
         }));
         return [...python, ...mcp].sort(
@@ -228,7 +232,11 @@ export class ExplorerToolsStore {
     /** The tool label tree and the tools' labels: filter, picker, and optimistic label edits. */
     readonly labels = new LabelScope(this.labelsStore, {
         items: computed(() =>
-            this.tools().map((tool) => ({ key: toolKey(tool.kind, tool.id), labelIds: tool.labelIds }))
+            this.tools().map((tool) => ({
+                key: toolKey(tool.kind, tool.id),
+                labelIds: tool.labelIds,
+                builtInLabelIds: tool.builtInLabelIds,
+            }))
         ),
         setLocal: (labels) => this.labelOverrides.update((current) => new Map([...current, ...labels])),
         save: (key, labelIds) => {
@@ -302,13 +310,13 @@ export class ExplorerToolsStore {
 
     /**
      * One row per tool (custom Python, built-in Python, MCP; by name within each). Ticked labels filter it: a tool
-     * shows when it has any ticked label (a ticked label also matches its child labels), or has no labels while
-     * "Unlabeled" is ticked.
+     * shows when it has any ticked label, built-in ones included (a ticked label also matches its child labels), or
+     * has no labels at all while "Unlabeled" is ticked.
      */
     readonly tree = computed<BranchTreeNode[]>(() => {
         const matches = this.labels.matches();
         return this.filteredTools()
-            .filter((tool) => matches(tool.labelIds))
+            .filter((tool) => matches([...tool.labelIds, ...tool.builtInLabelIds]))
             .map((tool) => this.toNode(tool));
     });
 
@@ -560,7 +568,7 @@ export class ExplorerToolsStore {
         return {
             idOf: (tool) => indexOf.get(tool) ?? -1,
             nameOf: (tool) => tool.name,
-            labelIdsOf: (tool) => tool.labelIds,
+            labelIdsOf: (tool) => [...tool.labelIds, ...tool.builtInLabelIds],
             searchableTextOf: (tool) => [tool.name],
             updatedAtOf: (tool) => (tool.pythonTool ?? tool.mcpTool)?.updated_at,
             builtInOf: (tool) => tool.builtIn,

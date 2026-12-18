@@ -182,8 +182,13 @@ export class ToolsFilterSidebarComponent implements OnInit {
         return `${ids.length} selected`;
     });
 
+    /** By full path, in the server's order: built-in labels first, each with a lock. */
     protected readonly labelOptions = computed<ToolsEnumOption[]>(() =>
-        this.labels().map((label: LabelDto) => ({ value: String(label.id), label: label.name }))
+        this.labels().map((label: LabelDto) => ({
+            value: String(label.id),
+            label: label.full_path,
+            lockTooltip: label.built_in ? 'Built-in label' : undefined,
+        }))
     );
 
     protected readonly labelsValue = computed(() => {

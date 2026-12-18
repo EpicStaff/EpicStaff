@@ -149,7 +149,10 @@ export class LabelDropdownComponent implements OnInit {
         this.isSingle() ? `New ${this.noun()}` : `Add ${this.noun()}`
     );
 
-    readonly labelTree = this.labelsStorage.labelTree;
+    /** Labels a user can attach: built-in labels (top-level, with only built-in children) are left out. */
+    readonly labelTree = computed<LabelTreeNode[]>(() =>
+        this.labelsStorage.labelTree().filter((node) => !node.built_in)
+    );
 
     readonly flatTree = computed<FlatLabelNode[]>(() => {
         const term = this.searchTerm().trim().toLowerCase();

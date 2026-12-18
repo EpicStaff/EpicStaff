@@ -32,6 +32,12 @@
     }
 }
 
+// Same lock as the locked "Agents" row of the Sections window (branches-filter.component.scss).
+.list__lock {
+    flex-shrink: 0;
+    color: var(--color-text-secondary);
+}
+
 .list__main {
     @include label-popover.row-main;
 }

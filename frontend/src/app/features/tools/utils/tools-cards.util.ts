@@ -1,3 +1,5 @@
+import { LabelDto } from '@shared/models';
+
 import {
     AuditCondition,
     AuditConditionGroup,
@@ -13,6 +15,9 @@ export interface ToolFieldMap {
     [key: string]: string[];
 }
 
+/** What the filter needs of a label: its texts for search, its parent for child-label matching. */
+export type ToolFilterLabel = Pick<LabelDto, 'name' | 'full_path' | 'parent'>;
+
 /**
  * Feature-shape adapter for the filter/sort helpers. Each tool kind (custom
  * python code tools, MCP tools) supplies its own accessors so the helpers stay
@@ -21,6 +26,7 @@ export interface ToolFieldMap {
 export interface ToolFilterAdapter<T> {
     idOf: (t: T) => number;
     nameOf: (t: T) => string;
+    /** Every label on the tool, built-in labels included. */
     labelIdsOf: (t: T) => number[];
     /** Fields checked by the free-text search box (already trimmed strings). */
     searchableTextOf: (t: T) => string[];
@@ -29,13 +35,13 @@ export interface ToolFilterAdapter<T> {
      *  omit on adapters where the "Source" filter has no meaning (e.g. MCP). */
     builtInOf?: (t: T) => boolean;
     /** Returns searchable texts organized by field key. Used by key-based condition filtering. */
-    fieldTextsOf?: (t: T, labelById: Map<number, { name: string; full_path: string }>) => ToolFieldMap;
+    fieldTextsOf?: (t: T, labelById: Map<number, ToolFilterLabel>) => ToolFieldMap;
 }
 
 export interface ToolFilterContext {
     filter: ToolsFilterState;
     sidebarLabelFilter: 'all' | 'unlabeled' | number;
-    labelById: Map<number, { name: string; full_path: string }>;
+    labelById: Map<number, ToolFilterLabel>;
     /** Pre-lowercased + trimmed search term (empty string when not searching). */
     searchTerm: string;
     /** Per-tool usage counts; consulted by the usage-bucket / unused-only filters and by usage-dependent sorts. */
@@ -62,9 +68,11 @@ export function matchesToolFilter<T>(tool: T, ctx: ToolFilterContext, adapter: T
     const labels = adapter.labelIdsOf(tool);
     const id = adapter.idOf(tool);
 
-    // Sidebar single-label filter.
+    // Sidebar single-label filter; a label also matches its child labels.
     if (sidebarLabelFilter === 'unlabeled' && labels.length > 0) return false;
-    if (typeof sidebarLabelFilter === 'number' && !labels.includes(sidebarLabelFilter)) return false;
+    if (typeof sidebarLabelFilter === 'number' && !hasLabelOrChild(labels, [sidebarLabelFilter], labelById)) {
+        return false;
+    }
 
     if (applySourceFilter && adapter.builtInOf && filter.sourceBuiltIn !== filter.sourceCustom) {
         const isBuiltIn = adapter.builtInOf(tool);
@@ -86,10 +94,7 @@ export function matchesToolFilter<T>(tool: T, ctx: ToolFilterContext, adapter: T
 
     // Include/Exclude sets.
     if (filter.includedToolIds && !filter.includedToolIds.includes(id)) return false;
-    if (filter.includedLabelIds) {
-        const includeLabels = filter.includedLabelIds;
-        if (!labels.some((lId) => includeLabels.includes(lId))) return false;
-    }
+    if (filter.includedLabelIds && !hasLabelOrChild(labels, filter.includedLabelIds, labelById)) return false;
 
     // Custom condition groups.
     if (filter.customConditions.length > 0) {
@@ -116,6 +121,25 @@ export function matchesToolFilter<T>(tool: T, ctx: ToolFilterContext, adapter: T
         if (!labelHit) return false;
     }
     return true;
+}
+
+/** Whether one of `labelIds` is one of `wanted` or a child label of one, at any depth. */
+function hasLabelOrChild(
+    labelIds: readonly number[],
+    wanted: readonly number[],
+    labelById: ReadonlyMap<number, ToolFilterLabel>
+): boolean {
+    const wantedSet = new Set(wanted);
+    return labelIds.some((id) => {
+        // The visited set stops a broken parent chain from looping.
+        const visited = new Set<number>();
+        for (let current: number | null | undefined = id; current != null && !visited.has(current); ) {
+            if (wantedSet.has(current)) return true;
+            visited.add(current);
+            current = labelById.get(current)?.parent;
+        }
+        return false;
+    });
 }
 
 /**

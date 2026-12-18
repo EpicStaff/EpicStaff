@@ -1,11 +1,15 @@
 import { OverlayContainer } from '@angular/cdk/overlay';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { LABELS_STORE } from '@shared/services';
 import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../../../services/config';
 import { ToolsLabelsStorageService } from '../../../../services/tools-labels-storage.service';
+import { page, TOOL_LABELS } from '../../../../utils/builtin-tool-labels.testing';
 import { ToolCardComponent } from './tool-card.component';
 import { ToolCardMenuActionEvent, ToolCardVM } from './tool-card.model';
 
@@ -86,5 +90,36 @@ describe('ToolCardComponent menu permissions', () => {
         fixture.detectChanges();
 
         expect(emitted.map((event) => event.action)).toEqual(expectedActions);
+    });
+});
+
+describe('ToolCardComponent labels menu', () => {
+    it("offers only the organization's labels, never a built-in one", () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: PermissionsService, useValue: { can: () => true } },
+                { provide: LABELS_STORE, useExisting: ToolsLabelsStorageService },
+            ],
+        });
+        const backend = TestBed.inject(HttpTestingController);
+        const fixture = TestBed.createComponent(ToolCardComponent);
+        fixture.componentRef.setInput('tool', { ...CUSTOM_TOOL, builtIn: true });
+        fixture.detectChanges();
+        const overlay = TestBed.inject(OverlayContainer).getContainerElement();
+        openMenu(fixture);
+        Array.from(overlay.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+            .find((item) => item.textContent?.trim() === 'Manage labels')!
+            .click();
+        backend.match('/api/tool-labels/').forEach((request) => request.flush(page(TOOL_LABELS)));
+        fixture.detectChanges();
+
+        const offered = Array.from(overlay.querySelectorAll('input[type="checkbox"]')).map((box) =>
+            box.getAttribute('aria-label')
+        );
+
+        expect(offered).toEqual(['Alpha', 'Zeta']);
     });
 });

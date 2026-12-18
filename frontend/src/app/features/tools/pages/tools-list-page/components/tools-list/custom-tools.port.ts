@@ -31,14 +31,14 @@ export class CustomToolsPort implements ToolsListPort<GetPythonCodeToolRequest> 
     public readonly filterAdapter: ToolFilterAdapter<GetPythonCodeToolRequest> = {
         idOf: (t) => t.id,
         nameOf: (t) => t.name,
-        labelIdsOf: (t) => t.labels ?? [],
+        labelIdsOf: (t) => [...(t.labels ?? []), ...t.built_in_labels],
         searchableTextOf: (t) => [t.name, t.description],
         updatedAtOf: (t) => t.updated_at,
         builtInOf: (t) => t.built_in,
         fieldTextsOf: (t, labelById) => ({
             name: [t.name],
             description: [t.description],
-            label: (t.labels ?? [])
+            label: [...(t.labels ?? []), ...t.built_in_labels]
                 .map((id) => labelById.get(id))
                 .filter(Boolean)
                 .flatMap((l) => [l!.name, l!.full_path]),

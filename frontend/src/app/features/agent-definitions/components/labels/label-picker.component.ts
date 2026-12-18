@@ -52,7 +52,11 @@ export class LabelPickerComponent {
     protected readonly states = computed<ReadonlyMap<number, LabelCheckState>>(() =>
         this.scope().checkStates(this.keys())
     );
-    protected readonly hasLabels = computed<boolean>(() => this.states().size > 0);
+    /** Deselect has something to take off: a label other than the built-in ones, which stay. */
+    protected readonly hasLabels = computed<boolean>(() => {
+        const rowsById = this.scope().rowsById();
+        return [...this.states().keys()].some((id) => !rowsById.get(id)?.builtIn);
+    });
     protected readonly positions = LABEL_POPOVER_POSITIONS;
     protected readonly minHeight = LABEL_POPOVER_MIN_HEIGHT;
 

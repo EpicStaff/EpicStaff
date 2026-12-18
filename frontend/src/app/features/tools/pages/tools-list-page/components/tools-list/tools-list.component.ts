@@ -119,9 +119,7 @@ export class ToolsListComponent implements OnInit {
         const ctx = {
             filter: this.viewState.filter(),
             sidebarLabelFilter: this.labelsStorage.activeLabelFilter(),
-            labelById: new Map(
-                this.labelsStorage.labels().map((l) => [l.id, { name: l.name, full_path: l.full_path }] as const)
-            ),
+            labelById: new Map(this.labelsStorage.labels().map((label) => [label.id, label] as const)),
             searchTerm: this.searchTerm().trim().toLowerCase(),
             usage,
             applySourceFilter: this.port.kind === 'custom',

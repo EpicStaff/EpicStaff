@@ -41,10 +41,37 @@ class Label(OrgScopedModel, MetadataMixin):
                 condition=models.Q(parent__isnull=True),
                 name="unique_top_level_label_name_per_org",
             ),
+            # A label without an organization is a built-in label, shipped with the
+            # product for built-in tools; the other trees keep requiring an organization.
+            models.CheckConstraint(
+                condition=models.Q(org__isnull=False) | models.Q(scope="tool"),
+                name="label_org_required_unless_builtin_tool",
+            ),
+            # The constraints above treat org NULL as distinct, so built-in labels need
+            # their own: two upload_tools runs at once must not seed a label twice.
+            models.UniqueConstraint(
+                fields=["scope", "name", "parent"],
+                condition=models.Q(org__isnull=True, parent__isnull=False),
+                name="unique_builtin_label_name_per_level",
+            ),
+            models.UniqueConstraint(
+                fields=["scope", "name"],
+                condition=models.Q(org__isnull=True, parent__isnull=True),
+                name="unique_builtin_top_level_label_name",
+            ),
         ]
 
     def __str__(self):
         return self.full_path
+
+    @property
+    def built_in(self) -> bool:
+        """A Tool label shipped with the product: it belongs to no organization.
+
+        Derived, not stored: a `built_in` column would make `org_visible_q` treat
+        Label as a hybrid model and let org-scoped label fields accept built-in ids.
+        """
+        return self.org_id is None
 
     @property
     def full_path(self):

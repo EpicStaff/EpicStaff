@@ -7,6 +7,7 @@ from tables.import_export.schemas import ImportSettings
 from tables.import_export.serializers.label import LabelImportSerializer
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.models.label_models import Label
+from tables.services.label_names import indexed_label_name
 
 # Any unknown scope in a file is crafted or corrupt and is read as a flow label.
 _IMPORTABLE_SCOPES = set(Label.Scope.values)
@@ -28,6 +29,28 @@ def _imported_parent_id(data: dict, id_mapper: IDMapper, scope: str) -> int | No
     if parent_id is None or not Label.objects.filter(id=parent_id, scope=scope).exists():
         return None
     return parent_id
+
+
+def _imported_name(data: dict, parent_id: int | None, scope: str) -> str:
+    """The file's name, or "<name> #1" for a top-level Tool label named like a built-in.
+
+    Always "#1", so a re-import finds the label the first import created.
+    """
+    name = data["name"]
+    clashes = (
+        scope == Label.Scope.TOOL
+        and parent_id is None
+        and Label.objects.filter(
+            org__isnull=True, scope=scope, parent__isnull=True, name__iexact=name
+        ).exists()
+    )
+    return indexed_label_name(name, set()) if clashes else name
+
+
+def _require_org(org_id: int | None) -> None:
+    # A label without an organization is a built-in one: an import never makes or reuses it.
+    if org_id is None:
+        raise ValueError("Labels can only be imported into an organization (org_id is None).")
 
 
 class LabelStrategy(EntityImportExportStrategy):
@@ -59,25 +82,28 @@ class LabelStrategy(EntityImportExportStrategy):
         return super().import_entity(data, id_mapper, is_main, settings=settings, **kwargs)
 
     def find_existing(self, data: dict, id_mapper: IDMapper, org_id: int | None = None):
+        _require_org(org_id)
         scope = _imported_scope(data)
         parent_id = _imported_parent_id(data, id_mapper, scope)
         return (
-            Label.objects.filter(name=data["name"], parent_id=parent_id, scope=scope)
+            Label.objects.filter(
+                name=_imported_name(data, parent_id, scope), parent_id=parent_id, scope=scope
+            )
             .filter(self.get_org_scope_q(org_id))
             .first()
         )
 
     def get_org_scope_q(self, org_id: int) -> Q:
-        if org_id is None:
-            return Q()
+        _require_org(org_id)
         return Q(org_id=org_id)
 
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs) -> Label:
         org_id = kwargs.get("org_id")
+        _require_org(org_id)
         scope = _imported_scope(data)
         parent_id = _imported_parent_id(data, id_mapper, scope)
         label, _ = Label.objects.get_or_create(
-            name=data["name"],
+            name=_imported_name(data, parent_id, scope),
             parent_id=parent_id,
             org_id=org_id,
             scope=scope,

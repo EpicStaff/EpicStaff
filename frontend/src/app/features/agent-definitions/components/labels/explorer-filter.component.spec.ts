@@ -2,7 +2,9 @@ import { OverlayContainer } from '@angular/cdk/overlay';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
+import { LabelDto } from '@shared/models';
 
+import { TOOL_LABELS } from '../../../tools/utils/builtin-tool-labels.testing';
 import { UNLABELED_FILTER_VALUE } from '../../services/label-scope';
 import {
     ENTERPRISE,
@@ -34,13 +36,13 @@ function typeTab(): ExplorerFilterTab & { ticked: ReturnType<typeof signal<strin
     };
 }
 
-function render(): {
+function render(labels?: LabelDto[]): {
     fixture: ComponentFixture<ExplorerFilterComponent>;
     harness: LabelScopeHarness;
     tab: ReturnType<typeof typeTab>;
     overlay: HTMLElement;
 } {
-    const harness = labelScopeHarness([], undefined, [{ provide: ConfirmationDialogService, useValue: {} }]);
+    const harness = labelScopeHarness([], labels, [{ provide: ConfirmationDialogService, useValue: {} }]);
     const tab = typeTab();
     const fixture = TestBed.createComponent(ExplorerFilterComponent);
     fixture.componentRef.setInput('scope', harness.scope);
@@ -121,5 +123,19 @@ describe('ExplorerFilterComponent', () => {
 
         expect(harness.scope.filter()).toEqual([]);
         expect(tab.ticked()).toEqual([]);
+    });
+
+    it('lists the built-in labels first, in the order the server sends them, above the organization labels', () => {
+        const { fixture, overlay } = render(TOOL_LABELS);
+        clickButton(fixture, overlay, 'Labels');
+
+        const rows = Array.from(overlay.querySelectorAll('[role="group"][aria-label="Labels"] label'));
+        const names = rows.map((label) => label.querySelector('.list__name')?.textContent?.trim());
+        const announcedBuiltIn = rows
+            .filter((label) => label.textContent?.includes(', built-in label'))
+            .map((label) => label.querySelector('.list__name')?.textContent?.trim());
+
+        expect(names).toEqual(['Unlabeled', 'Storage', 'Read', 'Write', 'Web', 'Alpha', 'Zeta']);
+        expect(announcedBuiltIn).toEqual(['Storage', 'Read', 'Write', 'Web']);
     });
 });

@@ -33,7 +33,11 @@ type ListEntry =
           key: string;
           row: LabelRow;
           state: LabelCheckState;
+          /** Indentation level: a locked built-in label shows flat, as its parent label is left out. */
+          depth: number;
           expanded: boolean;
+          /** The box can't be changed: a built-in label on the items being edited. */
+          locked: boolean;
           /** The chevron shows: it has child labels and no search is narrowing the list. */
           collapsible: boolean;
       }
@@ -62,6 +66,11 @@ export class LabelTreeListComponent {
     readonly unlabeled = input<LabelCheckState | null>(null);
     /** Rows can be edited, deleted and given child labels, and labels created. */
     readonly editable = input<boolean>(false);
+    /**
+     * The rows edit items' labels (the picker): a built-in label shows only while an item carries it, and its box is
+     * disabled, as nobody can attach or detach one. Otherwise (a filter) every built-in label shows and ticks.
+     */
+    readonly lockBuiltIn = input<boolean>(false);
     readonly toggle = output<number>();
     readonly toggleUnlabeled = output<void>();
     /** A label was created here, under its temporary id (see `LabelScope.createLabel`). */
@@ -84,6 +93,7 @@ export class LabelTreeListComponent {
         const states = this.states();
         const collapsed = this.collapsed();
         const searching = this.searching();
+        const lockBuiltIn = this.lockBuiltIn();
         const entries: ListEntry[] = [];
         for (const row of rows) {
             if (editor?.mode === 'edit' && editor.labelId === row.id) {
@@ -95,8 +105,10 @@ export class LabelTreeListComponent {
                 key: `label:${row.id}`,
                 row,
                 state: states.get(row.id) ?? 'none',
+                depth: lockBuiltIn && row.builtIn ? 0 : row.depth,
                 expanded: !collapsed.has(row.id),
-                collapsible: row.hasChildren && !searching,
+                locked: lockBuiltIn && row.builtIn,
+                collapsible: row.hasChildren && !searching && !(lockBuiltIn && row.builtIn),
             });
             if (editor?.mode === 'create' && editor.parentId === row.id) {
                 entries.push({ kind: 'editor', key: 'editor', depth: row.depth + 1, editing: null });
@@ -124,7 +136,7 @@ export class LabelTreeListComponent {
      * parent labels for context.
      */
     private readonly visibleRows = computed<LabelRow[]>(() => {
-        const rows = this.scope().rows();
+        const rows = this.listedRows();
         const term = this.search().trim().toLowerCase();
         if (term) {
             const byId = this.scope().rowsById();
@@ -151,6 +163,14 @@ export class LabelTreeListComponent {
             if (collapsed.has(row.id) && row.hasChildren && !opening) hiddenBelowDepth = row.depth;
         }
         return visible;
+    });
+
+    /** The scope's rows, less the built-in labels none of the edited items carry (see `lockBuiltIn`). */
+    private readonly listedRows = computed<LabelRow[]>(() => {
+        const rows = this.scope().rows();
+        if (!this.lockBuiltIn()) return rows;
+        const states = this.states();
+        return rows.filter((row) => !row.builtIn || states.has(row.id));
     });
 
     /** The inline name field takes the focus as it appears. */

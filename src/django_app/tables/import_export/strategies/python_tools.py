@@ -58,7 +58,10 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
 
     def extract_dependencies_from_instance(self, instance) -> dict[str, list[int]]:
         return {
-            EntityType.LABEL: list(instance.labels.values_list("id", flat=True)),
+            # Built-in labels never travel: the importing organization already has them.
+            EntityType.LABEL: list(
+                instance.labels.filter(org__isnull=False).values_list("id", flat=True)
+            ),
             EntityType.VENV: python_code_venv_ids(instance.python_code),
         }
 
@@ -75,7 +78,9 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
     def export_entity(self, instance: PythonCodeTool) -> dict:
         """Export the tool without configs: with no org known, none can be attributed to the caller."""
         data = self.serializer_class(instance).data
-        data["labels"] = list(instance.labels.values_list("id", flat=True))
+        data["labels"] = list(
+            instance.labels.filter(org__isnull=False).values_list("id", flat=True)
+        )
         return data
 
     def export_entity_org_scoped(self, instance: PythonCodeTool, org_id: int) -> dict:

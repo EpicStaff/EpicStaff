@@ -25,6 +25,8 @@ export interface GetPythonCodeToolRequest extends AuthorshipFields {
     built_in: boolean;
     variables?: unknown[];
     labels: number[];
+    /** The built-in labels on a built-in tool (empty on a custom tool); read-only, never sent back in `labels`. */
+    built_in_labels: number[];
     created_at: string;
     updated_at: string;
 }

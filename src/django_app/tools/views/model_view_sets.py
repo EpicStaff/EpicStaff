@@ -1,6 +1,6 @@
 from agents.services.tool_connection_impact_service import ToolConnectionImpactService
 from django.db import transaction
-from django.db.models import NOT_PROVIDED, Q
+from django.db.models import NOT_PROVIDED, Prefetch, Q
 from django_filters.rest_framework import (
     DjangoFilterBackend,
 )
@@ -39,6 +39,7 @@ from tables.import_export.enums import EntityType
 from tables.models import (
     TransferJob,
 )
+from tables.models.label_models import Label
 from tables.models.python_models import linked_secrets_prefetch
 from tables.serializers.serializers import BulkIdsSerializer
 from tables.serializers.transfer_job_serializers import (
@@ -193,7 +194,15 @@ class PythonCodeToolViewSet(
         super().perform_update(serializer)
 
     def get_queryset(self):
-        return super().get_queryset().order_by("-id")
+        # Only this org's labels and the built-in ones: a built-in tool carries every
+        # org's labels on the same relation. The serializer splits them in Python.
+        labels = Label.objects.filter(Q(org_id=self.get_active_org_id()) | Q(org__isnull=True))
+        return (
+            super()
+            .get_queryset()
+            .prefetch_related(Prefetch("labels", queryset=labels))
+            .order_by("-id")
+        )
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()

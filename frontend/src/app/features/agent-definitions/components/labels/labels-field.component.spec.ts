@@ -4,6 +4,9 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { ConfirmationDialogService } from '@shared/components';
 
+import { FILE_CREATE, PYTHON_TOOLS, TOOL_LABELS } from '../../../tools/utils/builtin-tool-labels.testing';
+import { toolKey } from '../../services/explorer-tools-store.service';
+import { loadedToolsStore } from '../../services/explorer-tools-store.testing';
 import { ENTERPRISE, labelScopeHarness, stubResizeObserver, SUPPORT } from '../../services/label-scope.testing';
 import { LabelsFieldComponent } from './labels-field.component';
 
@@ -72,5 +75,22 @@ describe('LabelsFieldComponent', () => {
 
         expect(overlay.querySelector('[role="dialog"]')).toBeNull();
         expect(document.activeElement).toBe(host.querySelector('button'));
+    });
+
+    it("shows a built-in tool's built-in label as a locked chip before the organization's labels", async () => {
+        const store = await loadedToolsStore(PYTHON_TOOLS, TOOL_LABELS, [
+            { provide: ConfirmationDialogService, useValue: {} },
+        ]);
+        const fixture = TestBed.createComponent(LabelsFieldComponent);
+        fixture.componentRef.setInput('scope', store.labels);
+        fixture.componentRef.setInput('itemKey', toolKey('custom', FILE_CREATE.id));
+        fixture.componentRef.setInput('editable', true);
+        fixture.detectChanges();
+
+        const chipNames = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[role="listitem"]')).map(
+            (chip) => chip.getAttribute('aria-label') ?? chip.textContent?.trim()
+        );
+
+        expect(chipNames).toEqual(['Storage/Write, built-in label', 'Alpha']);
     });
 });

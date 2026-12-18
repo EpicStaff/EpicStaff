@@ -39,6 +39,7 @@ from rbac.authorship import (
     record_last_edit,
     resolve_author,
 )
+from rbac.exceptions import BuiltInLabelImmutableError
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.mixins import (
     OrgScopedChildViewSetMixin,
@@ -1781,14 +1782,11 @@ class BaseLabelViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
         labels = list(queryset)
 
         # Build paths in memory (one extra lightweight query) to avoid N+1
-        # and to correctly resolve parents that may be filtered out. Scoped to
-        # the active org and this tree's scope (a label tree never crosses
-        # orgs or scopes).
+        # and to correctly resolve parents that may be filtered out. Scoped like
+        # the endpoint itself: this tree's scope, the active org and, for Tool
+        # labels, the built-in labels (a label tree never crosses orgs or scopes).
         id_to_row = {
-            row["id"]: row
-            for row in Label.objects.filter(
-                org_id=self.get_active_org_id(), scope=self.label_scope
-            ).values("id", "parent_id", "name")
+            row["id"]: row for row in self.get_queryset().values("id", "parent_id", "name")
         }
 
         def full_path_key(label):
@@ -1813,7 +1811,8 @@ class BaseLabelViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
             return "/".join(reversed(parts))
 
         full_paths = {label.id: full_path_key(label) for label in labels}
-        labels.sort(key=lambda label: natural_sort_key(full_paths[label.id]))
+        # Built-in labels first: they are the fixed quick filters every list shows on top.
+        labels.sort(key=lambda label: (not label.built_in, natural_sort_key(full_paths[label.id])))
 
         context = self.get_serializer_context()
         context["full_paths"] = full_paths
@@ -1838,6 +1837,19 @@ class ToolLabelViewSet(BaseLabelViewSet):
     rbac_resource_type = ResourceType.TOOLS
     label_scope = Label.Scope.TOOL
     queryset = Label.objects.filter(scope=Label.Scope.TOOL)
+
+    def get_queryset(self):
+        # Not super(): OrgScopedViewSetMixin would drop the built-in labels (org IS NULL),
+        # which every organization reads. Only this tree has built-in labels.
+        return self.queryset.filter(Q(org_id=self.get_active_org_id()) | Q(org__isnull=True))
+
+    def get_object(self):
+        # Runs after the RBAC check and before validation, so a write to a built-in
+        # label is refused the same way whatever its body holds.
+        label = super().get_object()
+        if label.built_in and self.action in {"update", "partial_update", "destroy"}:
+            raise BuiltInLabelImmutableError()
+        return label
 
 
 class AgentLabelViewSet(BaseLabelViewSet):

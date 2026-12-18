@@ -20,6 +20,7 @@ from tables.serializers.model_serializers.python_serializers import PythonCodeSe
 from tables.serializers.utils.description_sanitizer import validate_tool_description
 from tables.serializers.utils.org_scoped_labels import (
     org_scoped_label_ids,
+    prefetched_labels,
     set_org_scoped_labels,
 )
 from tables.serializers.utils.soft_delete_fields import (
@@ -55,6 +56,9 @@ class PythonCodeToolSerializer(
         required=False,
         queryset=Label.objects.filter(scope=Label.Scope.TOOL),
     )
+    # Apart from `labels`: the client sends `labels` back on every save, and a built-in
+    # label id there is refused because it belongs to no organization.
+    built_in_labels = serializers.SerializerMethodField()
 
     class Meta:
         model = PythonCodeTool
@@ -66,11 +70,20 @@ class PythonCodeToolSerializer(
             "python_code",
             "built_in",
             "labels",
+            "built_in_labels",
             "created_by",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["id", "built_in", "created_by", "created_at", "updated_at"]
+
+    def get_built_in_labels(self, instance) -> list[int]:
+        labels = prefetched_labels(instance)
+        if labels is not None:
+            return sorted(label.id for label in labels if label.org_id is None)
+        return list(
+            instance.labels.filter(org__isnull=True).order_by("id").values_list("id", flat=True)
+        )
 
     def validate_description(self, value: str) -> str:
         """See validate_tool_description: this text reaches the LLM tool schema verbatim."""

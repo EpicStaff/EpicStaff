@@ -24,6 +24,14 @@
     line-height: var(--text-body-small-line-height);
 }
 
+.labels__chip {
+    gap: 4px;
+}
+
+.labels__lock {
+    flex-shrink: 0;
+}
+
 .labels__add,
 .labels__manage {
     padding: 0 16px;

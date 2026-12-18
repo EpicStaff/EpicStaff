@@ -9,8 +9,17 @@
             role="listitem"
             [style.color]="chip.row.textColor"
             [style.background-color]="chip.row.tintColor"
+            [attr.aria-label]="chip.ariaLabel"
             [matTooltip]="chip.tooltip"
-            >{{ chip.text }}</span
+        >
+            @if (chip.row.builtIn) {
+                <app-svg-icon
+                    class="labels__lock"
+                    icon="lock"
+                    size="12px"
+                />
+            }
+            {{ chip.text }}</span
         >
     }
     @if (canEdit()) {

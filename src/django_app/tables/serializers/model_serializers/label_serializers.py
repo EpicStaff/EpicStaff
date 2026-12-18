@@ -9,6 +9,7 @@ from tables.models.label_models import MAX_LABEL_DEPTH, Label
 
 class LabelSerializer(serializers.ModelSerializer):
     full_path = serializers.SerializerMethodField()
+    built_in = serializers.ReadOnlyField()
     # A label may only be parented under another label in the active org.
     parent = OrgScopedPrimaryKeyRelatedField(
         queryset=Label.objects.all(), required=False, allow_null=True
@@ -16,8 +17,8 @@ class LabelSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Label
-        fields = ["id", "name", "parent", "created_at", "metadata", "full_path"]
-        read_only_fields = ["id", "created_at", "full_path"]
+        fields = ["id", "name", "parent", "created_at", "metadata", "full_path", "built_in"]
+        read_only_fields = ["id", "created_at", "full_path", "built_in"]
         extra_kwargs = {
             "name": {"validators": []},
         }
@@ -115,7 +116,21 @@ class LabelSerializer(serializers.ModelSerializer):
         if self.instance is not None:
             qs = qs.exclude(pk=self.instance.pk)
 
+        # An org label that already clashes with a built-in one stays editable as it is.
+        is_unchanged = (
+            self.instance is not None and name == current_name and parent == current_parent
+        )
         if parent is None:
+            # Two top-level "Storage" labels side by side could not be told apart.
+            if (
+                not is_unchanged
+                and Label.objects.filter(
+                    org__isnull=True, scope=scope, parent__isnull=True, name__iexact=name
+                ).exists()
+            ):
+                raise serializers.ValidationError(
+                    {"name": "A built-in label with this name already exists."}
+                )
             if qs.filter(parent__isnull=True).exists():
                 raise serializers.ValidationError(
                     {"name": "Top-level label with this name already exists."}

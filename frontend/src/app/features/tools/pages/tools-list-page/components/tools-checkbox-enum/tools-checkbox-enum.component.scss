@@ -71,6 +71,11 @@
     white-space: nowrap;
 }
 
+.checkbox-enum__lock {
+    flex-shrink: 0;
+    color: var(--color-text-secondary);
+}
+
 .checkbox-enum__empty {
     margin: 4px 0;
     color: var(--color-text-secondary);

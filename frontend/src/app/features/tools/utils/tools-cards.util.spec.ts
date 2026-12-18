@@ -1,6 +1,13 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+
+import { ConfigService } from '../../../services/config';
 import { AuditCondition, AuditConditionGroup, AuditFilterOp } from '../../audit/models/audit-filter.models';
 import { EMPTY_TOOLS_FILTER } from '../models/tool-filter.model';
-import { matchesToolFilter, ToolFieldMap, ToolFilterAdapter } from './tools-cards.util';
+import { CustomToolsPort } from '../pages/tools-list-page/components/tools-list/custom-tools.port';
+import { PYTHON_TOOLS, STORAGE, STORAGE_READ, TOOL_LABELS } from './builtin-tool-labels.testing';
+import { matchesToolFilter, ToolFieldMap, ToolFilterAdapter, ToolFilterContext } from './tools-cards.util';
 
 interface FakeTool {
     id: number;
@@ -102,5 +109,50 @@ describe('matchesToolFilter custom conditions', () => {
         ])('key "%s" containing "%s" matches: %s', (key, value, expected) => {
             expect(matches(fields, [group(condition('contains', value, { key }))])).toBe(expected);
         });
+    });
+});
+
+describe('matchesToolFilter label picks on the Tools page with built-in labels', () => {
+    /** The Python tools the Tools page lists for a label picked in the filter sidebar or the label sidebar. */
+    function listed(pick: Pick<ToolFilterContext, 'sidebarLabelFilter'> & { includedLabelIds?: number[] }): string[] {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                CustomToolsPort,
+            ],
+        });
+        const adapter = TestBed.inject(CustomToolsPort).filterAdapter;
+        const context: ToolFilterContext = {
+            filter: { ...EMPTY_TOOLS_FILTER, includedLabelIds: pick.includedLabelIds ?? null },
+            sidebarLabelFilter: pick.sidebarLabelFilter,
+            labelById: new Map(TOOL_LABELS.map((label) => [label.id, label])),
+            searchTerm: '',
+            usage: new Map(),
+            applySourceFilter: true,
+        };
+        return PYTHON_TOOLS.filter((tool) => matchesToolFilter(tool, context, adapter)).map((tool) => tool.name);
+    }
+
+    it.each<[string, Parameters<typeof listed>[0], string[]]>([
+        [
+            'a parent label in the filter sidebar matches the tools carrying its child labels',
+            { sidebarLabelFilter: 'all', includedLabelIds: [STORAGE] },
+            ['File Info Tool', 'File Create Tool'],
+        ],
+        [
+            'a child label in the filter sidebar matches only its tools',
+            { sidebarLabelFilter: 'all', includedLabelIds: [STORAGE_READ] },
+            ['File Info Tool'],
+        ],
+        [
+            'a parent label in the label sidebar matches the tools carrying its child labels',
+            { sidebarLabelFilter: STORAGE },
+            ['File Info Tool', 'File Create Tool'],
+        ],
+        ['Unlabeled leaves out tools with built-in labels', { sidebarLabelFilter: 'unlabeled' }, ['Bare Tool']],
+    ])('%s', (_case, pick, expected) => {
+        expect(listed(pick)).toEqual(expected);
     });
 });
