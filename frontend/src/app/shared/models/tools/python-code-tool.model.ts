@@ -33,6 +33,11 @@ export interface GetPythonCodeToolRequest extends AuthorshipFields {
      * they may. Sent only by the tool's detail and update responses, never in a list.
      */
     code_edit_locked_reason?: string | null;
+    /**
+     * Why the caller may not change what the model is told about the tool (its name, description and variables), or
+     * null when they may. Sent only by the tool's detail and update responses, never in a list.
+     */
+    model_facing_fields_locked_reason?: string | null;
     is_favorite: boolean;
     labels: number[];
     created_at: string;

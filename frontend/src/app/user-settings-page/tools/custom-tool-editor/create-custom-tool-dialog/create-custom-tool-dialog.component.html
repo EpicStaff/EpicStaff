@@ -92,6 +92,10 @@
                 class="form-pane"
                 aria-label="Tool details"
             >
+                @if (lockedReason(); as reason) {
+                    <app-hint-message>{{ reason }}</app-hint-message>
+                }
+
                 <div class="form-section">
                     @if (isBuiltIn()) {
                         <div class="readonly-field">
@@ -107,6 +111,7 @@
                                 label="Name"
                                 [required]="true"
                                 tooltipText="A unique, descriptive name for your custom tool."
+                                [readonly]="areModelFacingFieldsReadOnly()"
                                 formControlName="name"
                                 placeholder="Enter tool name..."
                             ></app-custom-input>
@@ -147,6 +152,7 @@
                             formControlName="description"
                             placeholder="Enter tool description..."
                             [rows]="3"
+                            [readonly]="areModelFacingFieldsReadOnly()"
                             [invalid]="form.controls.description.touched && form.controls.description.invalid"
                         ></app-textarea>
                     }
@@ -186,9 +192,6 @@
                         (opened)="onVenvDropdownOpened()"
                         (changed)="onVenvChanged($event)"
                     />
-                    @if (codeEditLockedReason(); as reason) {
-                        <app-hint-message>{{ reason }}</app-hint-message>
-                    }
                 </div>
 
                 @if (activeEditor() !== ActiveEditor.Python) {
@@ -291,7 +294,6 @@
                     @if (isSecretCodeLocked()) {
                         <app-hint-message>{{ secretCodeLockedMessage }}</app-hint-message>
                     }
-
                     <div class="storage-mode-switch">
                         <span>Enable Storage</span>
                         <app-help-tooltip
@@ -307,7 +309,7 @@
                     @if (parametersTableMode()) {
                         <app-parameters-table-view
                             [variables]="tableVariables()"
-                            [readOnly]="isCodeReadOnly()"
+                            [readOnly]="areVariablesReadOnly()"
                             [initialDrillStack]="tableDrillStack()"
                             (variablesChange)="onVariablesChange($event)"
                             (drillStackChange)="onDrillStackChange($event)"

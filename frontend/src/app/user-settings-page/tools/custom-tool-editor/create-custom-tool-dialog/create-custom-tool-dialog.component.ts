@@ -234,7 +234,7 @@ export class CreateCustomToolDialogComponent {
 
     public readonly jsonEditorOptions = computed<MonacoEditor.IStandaloneEditorConstructionOptions>(() => ({
         ...this.baseJsonEditorOptions,
-        readOnly: this.isCodeReadOnly(),
+        readOnly: this.areVariablesReadOnly(),
     }));
 
     public readonly form = this.fb.group({
@@ -293,11 +293,32 @@ export class CreateCustomToolDialogComponent {
      * venv and global kwargs), or null when they may. Only the tool's detail says it, so it is loaded on edit.
      */
     protected readonly codeEditLockedReason = signal<string | null>(null);
-    /** Only a tool that uses storage can be locked; until its detail answers, it is treated as locked. */
-    private readonly isCodeEditLockLoading = signal(this.mayBeCodeEditLocked());
-    /** The file access lock covers the code and its venv, not the variables: those change nothing the code runs. */
+    /** Any edited tool that is not built-in may be locked; until its detail answers, it is treated as locked. */
+    private readonly isEditLockLoading = signal(this.isEditMode() && !this.isBuiltIn());
+    /**
+     * The file access lock on the code covers the code and its venv, not the variables: those change nothing the code
+     * runs. Only the code of a tool that uses storage can be locked, so only such a tool waits for its detail here.
+     */
     protected readonly isCodeAndVenvReadOnly = computed(
-        () => this.isCodeReadOnly() || this.isCodeEditLockLoading() || this.codeEditLockedReason() !== null
+        () =>
+            this.isCodeReadOnly() ||
+            (this.mayBeCodeEditLocked() && this.isEditLockLoading()) ||
+            this.codeEditLockedReason() !== null
+    );
+    /**
+     * Why the user may not change what the model is told about the tool (its name, description and variables) because
+     * of the file access a node that allows it runs with, or null when they may. Only the tool's detail says it.
+     */
+    protected readonly modelFacingFieldsLockedReason = signal<string | null>(null);
+    protected readonly areModelFacingFieldsReadOnly = computed(
+        () => this.isEditLockLoading() || this.modelFacingFieldsLockedReason() !== null
+    );
+    protected readonly areVariablesReadOnly = computed(
+        () => this.isCodeReadOnly() || this.areModelFacingFieldsReadOnly()
+    );
+    /** Either lock's reason, shown once: the model-facing one first, as it covers the fields above the code. */
+    protected readonly lockedReason = computed(
+        () => this.modelFacingFieldsLockedReason() ?? this.codeEditLockedReason()
     );
     protected readonly copyBlockedReason = computed(() =>
         this.isSecretCodeLocked() ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE : null
@@ -413,7 +434,7 @@ export class CreateCustomToolDialogComponent {
         });
 
         this.loadVenvs();
-        this.loadCodeEditLock();
+        this.loadEditLocks();
 
         const parsedDefault = parseToolVariablesJson(this.form.controls.variablesJson.value);
         this.tableVariables.set(parsedDefault.valid ? parsedDefault.variables : []);
@@ -558,7 +579,7 @@ export class CreateCustomToolDialogComponent {
         }
 
         const tableView = this.parametersTableView();
-        if (tableView && !this.isCodeReadOnly() && !tableView.isValid()) {
+        if (tableView && !this.areVariablesReadOnly() && !tableView.isValid()) {
             tableView.validate();
             this.confirmDialog
                 .confirm({
@@ -591,7 +612,7 @@ export class CreateCustomToolDialogComponent {
         writeParametersTableModeToStorage(false);
         this.parametersTableMode.set(false);
         this.parametersSwitchOn.set(false);
-        if (!this.isCodeReadOnly()) {
+        if (!this.areVariablesReadOnly()) {
             this.form.controls.variablesJson.setValue(
                 JSON.stringify(serializeVariables(this.tableVariables()), null, 2)
             );
@@ -756,7 +777,7 @@ export class CreateCustomToolDialogComponent {
         }
 
         // Read-only variables go back exactly as loaded: a re-serialized table could differ from what is stored.
-        if (this.parametersTableMode() && !this.isCodeReadOnly()) {
+        if (this.parametersTableMode() && !this.areVariablesReadOnly()) {
             this.parametersTableView()?.validate();
             this.form.controls.variablesJson.setValue(
                 JSON.stringify(serializeVariables(this.tableVariables()), null, 2)
@@ -850,26 +871,30 @@ export class CreateCustomToolDialogComponent {
     }
 
     /**
-     * A built-in tool is read-only as a whole, a new one runs nothing yet, and the backend never locks a tool that
-     * does not use storage: only an edited tool that uses storage can be locked.
+     * A built-in tool is read-only as a whole, a new one runs nothing yet, and the backend never locks the code of a
+     * tool that does not use storage: only an edited tool that uses storage can have its code locked.
      */
     private mayBeCodeEditLocked(): boolean {
         const tool = this.selectedTool();
         return tool !== null && !tool.built_in && tool.use_storage === true;
     }
 
-    private loadCodeEditLock(): void {
+    /** Any edited tool that is not built-in can have its model-facing fields locked, with storage or without. */
+    private loadEditLocks(): void {
         const tool = this.selectedTool();
-        if (!tool || !this.mayBeCodeEditLocked()) return;
+        if (!tool || tool.built_in) return;
         this.customToolsService
             .getPythonCodeToolById(tool.id)
             .pipe(
-                finalize(() => this.isCodeEditLockLoading.set(false)),
+                finalize(() => this.isEditLockLoading.set(false)),
                 takeUntilDestroyed(this.destroyRef)
             )
             // Unlocked when the detail cannot be loaded: the backend still refuses a change it does not allow.
             .subscribe({
-                next: (detail) => this.codeEditLockedReason.set(detail.code_edit_locked_reason ?? null),
+                next: (detail) => {
+                    this.codeEditLockedReason.set(detail.code_edit_locked_reason ?? null);
+                    this.modelFacingFieldsLockedReason.set(detail.model_facing_fields_locked_reason ?? null);
+                },
                 error: () => {},
             });
     }
@@ -972,7 +997,11 @@ export class CreateCustomToolDialogComponent {
         if (this.form.invalid) {
             return 'Please fill in all required fields';
         }
-        if (this.parametersTableMode() && !this.isCodeReadOnly() && !(this.parametersTableView()?.isValid() ?? true)) {
+        if (
+            this.parametersTableMode() &&
+            !this.areVariablesReadOnly() &&
+            !(this.parametersTableView()?.isValid() ?? true)
+        ) {
             return 'Please fix the parameter errors before saving';
         }
         if (!this.isJsonValid()) {

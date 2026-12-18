@@ -175,23 +175,31 @@ class PythonCodeSerializer(ContentHashWritableMixin, serializers.ModelSerializer
 
 # Where a view puts the `PythonToolCodeLock` of its caller, for a response about one tool.
 _CODE_EDIT_LOCK_CONTEXT_KEY = "python_tool_code_lock"
+# Where the reason fields keep the `ToolLockReasons` they read, by tool id, for one response.
+_LOCK_REASONS_CONTEXT_KEY = "python_tool_lock_reasons"
 
 
-class _CodeEditLockedReasonField(serializers.CharField):
-    """Why the caller may not change what the tool runs (spec 8.2), or null when they may.
+class _ToolLockReasonField(serializers.CharField):
+    """Why the caller may not change part of the tool (spec 8.2), or null when they may.
 
-    Rendered only when the view put a lock in the context; left out otherwise, never
-    computed per row of a list.
+    `part` names a field of the `ToolLockReasons` the view's `PythonToolCodeLock`
+    returns. Rendered only when the view put a lock in the context; left out otherwise,
+    never computed per row of a list.
     """
 
-    def __init__(self):
+    def __init__(self, part: str):
         super().__init__(read_only=True, allow_null=True)
+        self._part = part
 
     def get_attribute(self, instance) -> str | None:
         lock = self.context.get(_CODE_EDIT_LOCK_CONTEXT_KEY)
         if lock is None:
             raise SkipField()
-        return lock.lock_reason(instance)
+        # Every reason field reads the same reach: read it once per tool and response.
+        reasons_by_tool = self.context.setdefault(_LOCK_REASONS_CONTEXT_KEY, {})
+        if instance.pk not in reasons_by_tool:
+            reasons_by_tool[instance.pk] = lock.lock_reasons(instance)
+        return getattr(reasons_by_tool[instance.pk], self._part)
 
 
 class PythonCodeToolSerializer(
@@ -203,7 +211,8 @@ class PythonCodeToolSerializer(
     python_code = PythonCodeSerializer()
     built_in = serializers.ReadOnlyField()
     is_favorite = serializers.BooleanField(read_only=True, default=False)
-    code_edit_locked_reason = _CodeEditLockedReasonField()
+    code_edit_locked_reason = _ToolLockReasonField("code")
+    model_facing_fields_locked_reason = _ToolLockReasonField("model_facing_fields")
     # Per-org unique name → clean 400 instead of a DB IntegrityError (500).
     name = serializers.CharField(
         validators=[
@@ -233,6 +242,7 @@ class PythonCodeToolSerializer(
             "built_in",
             "use_storage",
             "code_edit_locked_reason",
+            "model_facing_fields_locked_reason",
             "labels",
             "created_by",
             "created_at",

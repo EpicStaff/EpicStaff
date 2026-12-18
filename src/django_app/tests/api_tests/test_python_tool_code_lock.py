@@ -56,6 +56,8 @@ READ, CREATE, UPDATE, DELETE = (
 )
 EDIT_ROW = {"can_view": "allow", "can_edit": "allow"}
 LOCKED = "Can't edit 'CSV parser': it runs with file access you don't have"
+# Why the reader may not change the tool's name, description and variables, or null.
+MODEL_FACING_REASON = "model_facing_fields_locked_reason"
 NEW_CODE = {"python_code": {"code": "def main(): return 2", "entrypoint": "main"}}
 TOOLS_URL = "/api/python-code-tool/"
 MISSING_ID = 999_999
@@ -437,6 +439,69 @@ def test_detail_carries_the_reason_and_list_does_not(
     assert detail_of_a_holder.json()["code_edit_locked_reason"] is None
     (listed_tool,) = (row for row in rows_of(listed) if row["id"] == tool.pk)
     assert "code_edit_locked_reason" not in listed_tool
+    assert MODEL_FACING_REASON not in listed_tool
+
+
+def _detail(client, tool):
+    return client.get(f"{TOOLS_URL}{tool.pk}/").json()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "use_storage",
+    [pytest.param(True, id="tool-with-storage"), pytest.param(False, id="tool-without-storage")],
+)
+def test_detail_tells_whether_what_the_model_is_told_about_the_tool_is_locked(
+    use_storage, editor_client, admin_client, acme, flow, tool, report
+):
+    # Unlike the code, the name, description and variables are locked with or without storage.
+    tool.use_storage = use_storage
+    tool.save()
+    _catalog_surface_on_a_task_node(flow, tool, report)
+    unused = make_python_tool("Unused parser", org=acme, use_storage=use_storage)
+
+    locked = _detail(editor_client, tool)
+    held = _detail(admin_client, tool)
+    of_an_unused_tool = _detail(editor_client, unused)
+
+    assert isinstance(locked[MODEL_FACING_REASON], str)
+    assert locked[MODEL_FACING_REASON] != ""
+    assert locked["code_edit_locked_reason"] == (LOCKED if use_storage else None)
+    assert held[MODEL_FACING_REASON] is None
+    assert of_an_unused_tool[MODEL_FACING_REASON] is None
+
+
+@pytest.mark.django_db
+def test_the_model_facing_lock_reason_names_nothing_the_reader_cannot_see(
+    django_user_model, acme, flow, tool, report
+):
+    # The surface belongs to an agent the reader cannot view; they see no flow either.
+    agent = AgentDefinition.objects.create(org=acme, name="Accountant")
+    surface = Surface.objects.create(org=acme, name="Reports", owner_agent=agent)
+    SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode="allow")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=report, **EDIT_ROW)
+    TaskNode.objects.create(graph=flow, node_name="reporter").surface_list.add(surface)
+
+    reason = _detail(_client_shown_surfaces_not_agents(django_user_model, acme), tool)[
+        MODEL_FACING_REASON
+    ]
+
+    assert isinstance(reason, str)
+    for hidden in ("report.csv", "Accountant", "Reports", "reporter", flow.name):
+        assert hidden not in reason
+    # Nor counts them.
+    assert not any(character.isdigit() for character in reason)
+
+
+@pytest.mark.django_db
+def test_the_model_facing_lock_reason_is_not_written_by_a_save(editor_client, flow, tool, report):
+    _catalog_surface_on_a_task_node(flow, tool, report)
+
+    response = _patch(editor_client, tool.pk, {MODEL_FACING_REASON: None})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert isinstance(response.json()[MODEL_FACING_REASON], str)
+    assert _what_the_model_is_told(tool) == ("CSV parser", "", [])
 
 
 @pytest.mark.django_db

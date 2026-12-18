@@ -558,7 +558,8 @@ class PythonCodeToolViewSet(
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
-        # Only a response about one tool tells why its code is locked: a list would read
+        # Only a response about one tool tells why its code, name, description or variables
+        # are locked: a list would read
         # the reach of every tool on the page.
         if self.action in ("retrieve", "update", "partial_update"):
             context[_CODE_EDIT_LOCK_CONTEXT_KEY] = self._code_lock()

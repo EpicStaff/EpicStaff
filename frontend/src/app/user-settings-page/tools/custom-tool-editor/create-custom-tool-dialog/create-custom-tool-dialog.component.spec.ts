@@ -503,6 +503,120 @@ describe('CreateCustomToolDialogComponent code locked by file access', () => {
     });
 });
 
+describe('CreateCustomToolDialogComponent name, description and variables locked by file access', () => {
+    const REASON = "Can't edit 'Fetch orders': it runs with file access you don't have";
+    // Stored in a shape the table would rewrite on save: keys in another order and one the table drops.
+    const LOADED_VARIABLES = [
+        {
+            type: 'string',
+            name: 'path',
+            input_type: 'agent_input',
+            description: 'The CSV file to parse',
+            required: true,
+            default_value: null,
+            ui_collapsed: true,
+        },
+    ];
+    // A tool without storage: its code is not locked, what the model is told about it can be.
+    const TOOL = { ...STORED_TOOL, use_storage: false, variables: LOADED_VARIABLES };
+
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        localStorage.removeItem('tools:parametersTableMode');
+    });
+
+    /** Opens the tool, then answers its detail; only the detail says why the fields are locked. */
+    function openWithDetail(lockedReason: string | null, tableMode = true): ReturnType<typeof openDialog> {
+        localStorage.setItem('tools:parametersTableMode', String(tableMode));
+        const detail = new Subject<GetPythonCodeToolRequest>();
+        const opened = openDialog(TOOL, true, undefined, detail);
+        const answer = { ...TOOL, code_edit_locked_reason: null, model_facing_fields_locked_reason: lockedReason };
+        detail.next(answer);
+        detail.complete();
+        opened.fixture.detectChanges();
+        return opened;
+    }
+
+    function canType(field: HTMLInputElement | HTMLTextAreaElement | null): boolean {
+        return field !== null && !field.disabled && !field.readOnly;
+    }
+
+    function nameCanBeTyped(fixture: ComponentFixture<CreateCustomToolDialogComponent>): boolean {
+        return canType(dialogElement(fixture).querySelector('[data-test="custom-tool-name-input"] input'));
+    }
+
+    function descriptionCanBeTyped(fixture: ComponentFixture<CreateCustomToolDialogComponent>): boolean {
+        return canType(dialogElement(fixture).querySelector('[data-test="custom-tool-description-input"] textarea'));
+    }
+
+    function variablesAreReadOnly(fixture: ComponentFixture<CreateCustomToolDialogComponent>): boolean {
+        const element = dialogElement(fixture);
+        const table = element.querySelector('app-parameters-table-view') as
+            | (HTMLElement & { readOnly: boolean })
+            | null;
+        if (table) return table.readOnly;
+        const json = element.querySelector('app-json-editor') as HTMLElement & {
+            editorOptions: { readOnly?: boolean };
+        };
+        return json.editorOptions.readOnly === true;
+    }
+
+    it.each([
+        ['table', true],
+        ['JSON', false],
+    ])(
+        'shows the reason and makes the name, description and variables (%s mode) read-only, leaving the code free',
+        (_mode, tableMode) => {
+            const { fixture } = openWithDetail(REASON, tableMode);
+            const element = dialogElement(fixture);
+
+            expect(element.textContent).toContain(REASON);
+            expect(nameCanBeTyped(fixture)).toBe(false);
+            expect(descriptionCanBeTyped(fixture)).toBe(false);
+            expect(variablesAreReadOnly(fixture)).toBe(true);
+            expect((element.querySelector('app-code-editor') as HTMLElement & { readOnly: boolean }).readOnly).toBe(
+                false
+            );
+            expect(element.querySelector('app-select .selector__readonly-value')).toBeNull();
+        }
+    );
+
+    it('sends the variables exactly as loaded and the name and description unchanged', () => {
+        const { fixture, customTools } = openWithDetail(REASON);
+
+        clickSave(fixture);
+
+        const payload = sentPayload(customTools.updatePythonCodeToolV2);
+        expect(payload.variables).toEqual(LOADED_VARIABLES);
+        expect(payload.name).toBe(STORED_TOOL.name);
+        expect(payload.description).toBe(STORED_TOOL.description);
+    });
+
+    it('keeps the name, description and variables read-only while the detail is loading, and unlocks if it fails', () => {
+        localStorage.setItem('tools:parametersTableMode', 'true');
+        const detail = new Subject<GetPythonCodeToolRequest>();
+        const { fixture } = openDialog(TOOL, true, undefined, detail);
+
+        const whileLoading = [nameCanBeTyped(fixture), descriptionCanBeTyped(fixture), variablesAreReadOnly(fixture)];
+        detail.error(new HttpErrorResponse({ status: 500 }));
+        fixture.detectChanges();
+
+        expect(whileLoading).toEqual([false, false, true]);
+        expect(nameCanBeTyped(fixture)).toBe(true);
+        expect(descriptionCanBeTyped(fixture)).toBe(true);
+        expect(variablesAreReadOnly(fixture)).toBe(false);
+    });
+
+    it('leaves the name, description and variables editable when nothing locks them', () => {
+        const { fixture } = openWithDetail(null);
+
+        expect(nameCanBeTyped(fixture)).toBe(true);
+        expect(descriptionCanBeTyped(fixture)).toBe(true);
+        expect(variablesAreReadOnly(fixture)).toBe(false);
+    });
+});
+
 describe('CreateCustomToolDialogComponent per-item rules', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());

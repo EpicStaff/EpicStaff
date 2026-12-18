@@ -83,6 +83,18 @@ class _ToolReach(NamedTuple):
         }
 
 
+class ToolLockReasons(NamedTuple):
+    """Why the saver may not change parts of a python tool; None for a part they may change.
+
+    Attributes:
+        code: What the tool runs (`PythonToolCodeLock.assert_may_change_tool_code`).
+        model_facing_fields: `TOOL_FIELDS_THE_MODEL_IS_TOLD`.
+    """
+
+    code: str | None
+    model_facing_fields: str | None
+
+
 class PythonToolCodeLock:
     """Who may change what a python tool or a virtual environment's code executes.
 
@@ -248,15 +260,22 @@ class PythonToolCodeLock:
             ) from refusal
 
     def lock_reason(self, tool: PythonCodeTool) -> str | None:
-        """Return why the saver may not change what the tool runs, or None when they may.
+        """Return why the saver may not change what the tool runs, or None when they may."""
+        return self.lock_reasons(tool).code
 
+    def lock_reasons(self, tool: PythonCodeTool) -> ToolLockReasons:
+        """Return why the saver may not change the tool's code or what the model is told about it.
+
+        One read of the tool's reach, judged on the same rows as the save
+        (`assert_may_change_tool_code`); the text names the tool only. The code reason is
         None for a tool that does not use storage: its code runs with no file. Turning
         storage on is still checked on save.
         """
-        if not tool.use_storage:
-            return None
         rows = self.rows_reached_by_tool([tool.pk], tool.org_id).get(tool.pk, [])
-        return _tool_locked(tool) if self._ceiling.keys_refused({tool.pk: rows}) else None
+        reason = _tool_locked(tool) if self._ceiling.keys_refused({tool.pk: rows}) else None
+        return ToolLockReasons(
+            code=reason if tool.use_storage else None, model_facing_fields=reason
+        )
 
     def _refusal_of_changing(self, tool: PythonCodeTool) -> MachineFileAccessDeniedError | None:
         """The refusal of every row the tool runs with, or None when the saver holds them all."""
