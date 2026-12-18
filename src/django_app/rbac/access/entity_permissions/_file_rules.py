@@ -12,6 +12,7 @@ from django.db.models import (
     Case,
     F,
     IntegerField,
+    Model,
     OuterRef,
     Q,
     QuerySet,
@@ -124,7 +125,9 @@ def _passes_rule_inside_q(prefix: str = "") -> Q:
 _BATCH_ROOT = "storage_bin_batch_root"
 
 
-def _batch_root_expression(row: Callable[[str], OuterRef] = OuterRef) -> Subquery:
+def _batch_root_expression(
+    storage_model: type[Model], row: Callable[[str], OuterRef] = OuterRef
+) -> Subquery:
     """The path of the top-level item a binned row comes back with; null for a stored row.
 
     The outermost row of the row's batch that is the row itself or a folder above it,
@@ -133,15 +136,15 @@ def _batch_root_expression(row: Callable[[str], OuterRef] = OuterRef) -> Subquer
     the entry `StorageRecycleBinService.top_level` lists. A legacy batch may lack a row
     for a deleted folder between the two; then the item found is the outermost folder
     row the batch has above the row, so no folder of another place is taken for it.
-    """
-    # Imported here: the tables models import the rbac app, which imports this module.
-    from tables.models import StorageFile
 
+    Args:
+        storage_model: The model of the stored items, as the storage kind resolves it.
+    """
     the_row_or_a_folder_above = Q(path=row("path")) | (
         Q(path__endswith="/") & Q(StartsWith(row("path"), F("path")))
     )
     return Subquery(
-        StorageFile._base_manager.filter(
+        storage_model._base_manager.filter(
             the_row_or_a_folder_above,
             org_id=row("org_id"),
             soft_delete_batch=row("soft_delete_batch"),
@@ -157,11 +160,11 @@ def _top_level_item_strictly_below(path: str) -> Q:
     return Q(GreaterThan(Length(_BATCH_ROOT), len(path)))
 
 
-def _root_of_the_outer_row() -> Subquery:
+def _root_of_the_outer_row(storage_model: type[Model]) -> Subquery:
     """`_batch_root_expression` of the row a rule subquery decides for, read from its own
     columns: a reference to the row's `_BATCH_ROOT` annotation is mislabelled by Django
     once that row's query is itself nested (`pk__in`, `Exists`)."""
-    return _batch_root_expression(lambda name: OuterRef(OuterRef(name)))
+    return _batch_root_expression(storage_model, lambda name: OuterRef(OuterRef(name)))
 
 
 # A mask that takes nothing away when combined with AND.
@@ -559,7 +562,11 @@ class _RoleFileRules:
                 row_is_binned
                 & Q(**{f"{item}__path__in": binned_folder_paths})
                 & Q(**{f"{item}__active": False, f"{item}__item_type": _FOLDER})
-                & Q(GreaterThan(Length(_root_of_the_outer_row()), Length(f"{item}__path")))
+                & Q(
+                    GreaterThan(
+                        Length(_root_of_the_outer_row(self._kind.model)), Length(f"{item}__path")
+                    )
+                )
             )
             .order_by()
             .values(f"{item}__org_id")
@@ -604,7 +611,11 @@ class _RoleFileRules:
             ~row_is_binned
             | (
                 row_is_binned
-                & Q(GreaterThan(Length(_root_of_the_outer_row()), Length(f"{item}__path")))
+                & Q(
+                    GreaterThan(
+                        Length(_root_of_the_outer_row(self._kind.model)), Length(f"{item}__path")
+                    )
+                )
             )
         )
         rule_of_the_row_batch = row_is_binned & Q(

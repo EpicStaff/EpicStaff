@@ -310,7 +310,9 @@ class StorageEntityPermissionKind(EntityPermissionKind):
 
     def _rule_point_rows(self) -> QuerySet:
         # A binned point is judged within its batch (see `_RoleFileRules`).
-        return super()._rule_point_rows().annotate(**{_BATCH_ROOT: _batch_root_expression()})
+        return (
+            super()._rule_point_rows().annotate(**{_BATCH_ROOT: _batch_root_expression(self.model)})
+        )
 
     def _rows_narrowed_below(self, points: Sequence[Model], org_id: int) -> list[Model]:
         # A binned folder's rule narrows the binned rows of other batches below it, and
@@ -392,7 +394,7 @@ class StorageEntityPermissionKind(EntityPermissionKind):
     ) -> QuerySet:
         if include_binned:
             # The rules of binned items reach within their batch, which this row names.
-            queryset = queryset.annotate(**{_BATCH_ROOT: _batch_root_expression()})
+            queryset = queryset.annotate(**{_BATCH_ROOT: _batch_root_expression(self.model)})
         # What a rule gives depends on the item: a folder rule may hold Create, a file
         # never takes it. So the flat formula does not apply and `_RoleFileRules` decides.
         # NOTE: the role's rules are read here on every call, one small query before the
