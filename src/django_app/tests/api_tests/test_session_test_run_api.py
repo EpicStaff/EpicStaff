@@ -93,11 +93,17 @@ def _published_session_data(redis_client_mock) -> dict:
 @pytest.mark.django_db
 class TestWebhookTriggerTestRun:
     def test_starts_session_at_the_node_with_the_payload(
-        self, acme_client, admin_acme, webhook_node, redis_client_mock
+        self,
+        acme_client,
+        admin_acme,
+        webhook_node,
+        redis_client_mock,
+        django_capture_on_commit_callbacks,
     ):
-        response = acme_client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = acme_client.post(
+                URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
+            )
 
         assert response.status_code == status.HTTP_201_CREATED, response.content
         session = Session.objects.get(pk=response.data["session_id"])
@@ -173,11 +179,16 @@ class TestWebhookTriggerTestRun:
         assert principal.user_id == admin_acme.id
 
     def test_published_session_data_carries_payload_but_never_the_stored_test_payload(
-        self, acme_client, webhook_node, redis_client_mock
+        self,
+        acme_client,
+        webhook_node,
+        redis_client_mock,
+        django_capture_on_commit_callbacks,
     ):
-        response = acme_client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = acme_client.post(
+                URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
+            )
 
         assert response.status_code == status.HTTP_201_CREATED, response.content
         published = _published_session_data(redis_client_mock)
@@ -424,14 +435,19 @@ class TestTriggerTestRunRequestValidation:
 @pytest.mark.django_db
 class TestTelegramTriggerTestRun:
     def test_starts_session_with_telegram_payload_and_chat_id(
-        self, acme_client, telegram_node, redis_client_mock
+        self,
+        acme_client,
+        telegram_node,
+        redis_client_mock,
+        django_capture_on_commit_callbacks,
     ):
         # A real Telegram update carries update_id beside the picked fields; it is kept.
         payload = {"update_id": 123456789, "message": {"text": "hello", "chat": {"id": 1001}}}
 
-        response = acme_client.post(
-            URL, _body(telegram_node, "telegram-trigger", payload), format="json"
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = acme_client.post(
+                URL, _body(telegram_node, "telegram-trigger", payload), format="json"
+            )
 
         assert response.status_code == status.HTTP_201_CREATED, response.content
         session = Session.objects.get(pk=response.data["session_id"])

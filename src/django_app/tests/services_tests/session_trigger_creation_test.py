@@ -137,7 +137,7 @@ def test_telegram_trigger_creates_session_trigger_row_with_chat_id(
 
 @pytest.mark.django_db
 def test_schedule_triggered_session_enters_the_graph_at_the_trigger_node(
-    default_org, monkeypatch
+    default_org, monkeypatch, django_capture_on_commit_callbacks
 ):
     graph = Graph.objects.create(name="sched-entry", org=default_org)
     node = ScheduleTriggerNode.objects.create(graph=graph, node_name="nightly", node_number=7)
@@ -148,7 +148,8 @@ def test_schedule_triggered_session_enters_the_graph_at_the_trigger_node(
         lambda session_data, **kwargs: published.append(session_data) or 1,
     )
 
-    ScheduleTriggerService()._start_session(node)
+    with django_capture_on_commit_callbacks(execute=True):
+        ScheduleTriggerService()._start_session(node)
 
     session = Session.objects.get(graph=graph)
     [session_data] = published
