@@ -351,6 +351,28 @@ def test_tool_used_by_a_hidden_agent_still_locks_without_naming_it(
     assert "report.csv" not in response.content.decode()
 
 
+def _client_shown_surfaces_not_agents(django_user_model, acme):
+    """A tool and venv editor who may view every file but edit none, and sees surfaces but no agent.
+
+    A surface an agent owns is therefore not shown to them; an unowned one is.
+    """
+    role = make_role(
+        acme,
+        "Tool editor who sees surfaces",
+        **{
+            ResourceType.TOOLS.value: int(READ | CREATE | UPDATE | DELETE),
+            ResourceType.VENVS.value: int(READ | CREATE | UPDATE | DELETE),
+            ResourceType.SURFACES.value: int(READ),
+            ResourceType.FILES.value: int(READ),
+        },
+    )
+    user = django_user_model.objects.create_user(
+        email="surface-viewer@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=acme, role=role)
+    return client_of(user, acme)
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "owned_by_a_hidden_agent",
@@ -362,20 +384,6 @@ def test_tool_used_by_a_hidden_agent_still_locks_without_naming_it(
 def test_a_tool_refusal_names_files_only_from_surfaces_the_caller_is_shown(
     django_user_model, acme, flow, tool, report, owned_by_a_hidden_agent
 ):
-    # The caller sees surfaces but no agent: a surface an agent owns is not shown to them.
-    role = make_role(
-        acme,
-        "Tool editor who sees surfaces",
-        **{
-            ResourceType.TOOLS.value: int(READ | CREATE | UPDATE | DELETE),
-            ResourceType.SURFACES.value: int(READ),
-            ResourceType.FILES.value: int(READ),
-        },
-    )
-    user = django_user_model.objects.create_user(
-        email="surface-viewer@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=user, org=acme, role=role)
     owner = (
         AgentDefinition.objects.create(org=acme, name="Accountant")
         if owned_by_a_hidden_agent
@@ -386,7 +394,7 @@ def test_a_tool_refusal_names_files_only_from_surfaces_the_caller_is_shown(
     SurfaceStorageItem.objects.create(surface=surface, storage_file=report, **EDIT_ROW)
     TaskNode.objects.create(graph=flow, node_name="reporter").surface_list.add(surface)
 
-    response = _patch(client_of(user, acme), tool.pk, NEW_CODE)
+    response = _patch(_client_shown_surfaces_not_agents(django_user_model, acme), tool.pk, NEW_CODE)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     context = error_context(response.json())
@@ -432,25 +440,41 @@ def test_detail_carries_the_reason_and_list_does_not(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "reach",
+    [
+        pytest.param(_catalog_surface_on_a_task_node, id="surface-shown-to-the-caller"),
+        pytest.param(_agent_owned_surface, id="surface-of-an-agent-the-caller-cannot-view"),
+    ],
+)
 def test_venv_libraries_locked_by_a_tool_running_in_it(
-    editor_client, admin_client, acme, flow, tool, report
+    django_user_model, admin_client, acme, flow, tool, report, reach
 ):
+    # The refusal names files only from surfaces the caller is shown.
     venv = SandboxVenvBinding.objects.create(org_id=acme.id, resource_id="9301")
     tool.python_code.venv = venv
     tool.python_code.save()
-    _agent_owned_surface(flow, tool, report)
+    reach(flow, tool, report)
+    client = _client_shown_surfaces_not_agents(django_user_model, acme)
     url = f"/api/venvs/{venv.pk}/"
 
     with (
         patch("proxies.sandbox.services.VenvService.update", return_value={"libs": []}),
         patch("proxies.sandbox.services.VenvService.retrieve", return_value={"libs": []}),
     ):
-        refused = editor_client.patch(url, {"libs": [{"name": "requests"}]}, format="json")
-        renamed = editor_client.patch(url, {"name": "renamed"}, format="json")
+        refused = client.patch(url, {"libs": [{"name": "requests"}]}, format="json")
+        renamed = client.patch(url, {"name": "renamed"}, format="json")
         allowed = admin_client.patch(url, {"libs": [{"name": "requests"}]}, format="json")
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert error_context(refused.json())["denied_entities"][0]["name"] == "report.csv"
+    context = error_context(refused.json())
+    named_files = [entity["name"] for entity in context["denied_entities"]]
+    if reach is _agent_owned_surface:
+        assert named_files == []
+        assert context["has_hidden_denied_entities"] is True
+        assert "report.csv" not in refused.content.decode()
+    else:
+        assert "report.csv" in named_files
     assert renamed.status_code == status.HTTP_200_OK, renamed.content
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
 
