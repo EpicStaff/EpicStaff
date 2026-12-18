@@ -1544,10 +1544,20 @@ services:
       - type: volume
         source: sandbox_venvs
         target: ${SANDBOX_VENVS_DIR:?}
+    # A custom library's source archive is built here, and its build backend is user
+    # code: the manager runs it as sandboxbuild in a Landlock jail behind a per-uid
+    # egress firewall (manager/infrastructure/providers/build_isolation.py).
+    # The build user holds none of these. No DAC_OVERRIDE/FOWNER: the build user empties
+    # its own files.
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - SETUID  # run the build, and the kill of its leftovers, as sandboxbuild.
+      - SETGID  # set sandboxbuild's group and drop the supplementary groups.
+      - CHOWN  # hand the build's workspace to sandboxbuild.
+      - NET_ADMIN  # install the build user's egress firewall at startup; dropped once that setup ends, failed or not; the manager does not start if it cannot be.
 
   sandbox_worker:
     mem_limit: ${SANDBOX_WORKER_MEMORY:?}

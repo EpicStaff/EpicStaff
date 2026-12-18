@@ -1,6 +1,9 @@
 # The sandbox MANAGER image: the Litestar API, venv builds and result publishing.
-# No user code ever runs here -- that is Dockerfile.worker's job -- so this image
-# carries no sandboxuser, no ffmpeg/git for tools and no iptables.
+# Executions run in Dockerfile.worker, so this image carries no sandboxuser and no
+# ffmpeg/git for tools. One kind of user code does run here: the build backend of an
+# uploaded custom-library source archive. It runs as sandboxbuild, in a Landlock jail,
+# behind a per-uid egress firewall (manager/infrastructure/providers/build_isolation.py),
+# hence the iptables below.
 
 # --- Stage 1: Builder ---
 FROM python:3.12.10-slim@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5d1805692d11588db AS builder
@@ -91,6 +94,15 @@ FROM python:3.12.10-slim@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5
 # the builder's system python and is not part of the copied /app, so install it
 # into the runtime image too.
 RUN pip install --no-cache-dir uv==0.13.8
+
+# iptables installs the source-build egress firewall at startup (CAP_NET_ADMIN).
+# sandboxbuild is the user source-archive builds run as; uid and gid 1001, apart from the
+# worker's sandboxuser (1000).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends iptables=1.8.9-2 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 1001 sandboxbuild \
+    && useradd --system --no-create-home --uid 1001 --gid 1001 sandboxbuild
 
 # Copy built app from builder
 COPY --from=builder /app /app
