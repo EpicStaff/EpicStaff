@@ -38,10 +38,10 @@
 .presets__name-input {
     flex: 1;
     min-width: 0;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 8px;
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background-color: var(--color-background-body);
     color: var(--color-text-primary);
     font-size: 12px;
@@ -61,10 +61,10 @@
     flex-shrink: 0;
     align-items: center;
     gap: 4px;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 10px;
     border: 1px solid var(--color-input-border);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background-color: transparent;
     color: var(--color-text-primary);
     font-size: 0.75rem;
@@ -149,11 +149,11 @@
     }
 }
 
-// Keeps the room the actions take over the top right of the apply button: three 24px buttons, 2px apart, 8px off.
+// Keeps the room the actions take over the top right of the apply button: three 28px buttons, 2px apart, 8px off.
 .preset-card__header {
     display: flex;
-    min-height: 24px;
-    padding-right: calc(3 * 24px + 2 * 2px + 8px);
+    min-height: var(--control-height-sm);
+    padding-right: calc(3 * var(--control-height-sm) + 2 * 2px + 8px);
 }
 
 .preset-card__name {
@@ -183,11 +183,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     padding: 0;
     border: none;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--color-text-secondary);
     cursor: pointer;
@@ -213,11 +213,11 @@
 .preset-card__rename {
     flex: 1;
     min-width: 0;
-    height: 32px;
+    height: var(--control-height-sm);
     margin: 2px;
     padding: 0 8px;
     border: 1px solid var(--accent-color);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background-color: var(--color-background-body);
     color: var(--color-text-primary);
     font-size: 12px;

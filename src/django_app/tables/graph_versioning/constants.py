@@ -38,6 +38,9 @@ _DEPENDENCY_ENTITY_TYPES = {
     EntityType.SYSTEM_ONE_CONFIG.value: EntityType.SYSTEM_ONE_CONFIG,
 }
 
+#: Every dependency model is org-owned. A restore links only the rows visible to the
+#: flow's organization; an id of another organization reads as missing, the same as a
+#: deleted row, because purged ids can be reissued to another organization.
 _DEPENDENCY_MODELS = {
     EntityType.LLM_CONFIG.value: LLMConfig,
     EntityType.WEBHOOK_TRIGGER.value: WebhookTrigger,
@@ -49,12 +52,6 @@ _DEPENDENCY_MODELS = {
     EntityType.VENV.value: SandboxVenvBinding,
     EntityType.SYSTEM_ONE_CONFIG.value: SystemOneConfig,
 }
-
-#: Dependencies a restore may only link while they are visible to the flow's organization;
-#: one of another organization reads as missing.
-_ORG_CHECKED_DEPENDENCY_TYPES = frozenset(
-    {EntityType.VENV.value, EntityType.SYSTEM_ONE_CONFIG.value}
-)
 
 
 def _node_type_for_model(model: type) -> NodeType | None:

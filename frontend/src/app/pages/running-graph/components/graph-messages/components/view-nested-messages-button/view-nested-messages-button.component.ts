@@ -49,10 +49,10 @@ import { AppSvgIconComponent } from '../../../../../../shared/components/app-svg
             .view-nested-button {
                 background-color: var(--message-accent-color, var(--color-nodes-flow-link));
                 color: var(--graphite-900);
-                height: 28px;
+                height: var(--control-height-sm);
                 border: 2px solid
                     color-mix(in srgb, var(--message-accent-color, var(--color-nodes-flow-link)) 40%, transparent);
-                border-radius: 6px;
+                border-radius: var(--radius-sm);
                 padding: 0.125rem 0.5rem;
                 font-size: var(--text-body-medium-size);
                 font-weight: var(--text-body-medium-weight);

@@ -135,6 +135,7 @@ let nextInputId = 0;
 
                 .text-input {
                     width: 100%;
+                    height: var(--control-height-md);
                     padding: 8px 12px;
 
                     &::-ms-reveal {
@@ -142,7 +143,7 @@ let nextInputId = 0;
                     }
                     background-color: var(--color-input-background);
                     border: 1px solid var(--color-input-border);
-                    border-radius: 4px;
+                    border-radius: var(--radius-lg);
                     color: var(--color-text-primary);
                     font-size: 0.875rem;
                     transition: border-color 0.2s ease;

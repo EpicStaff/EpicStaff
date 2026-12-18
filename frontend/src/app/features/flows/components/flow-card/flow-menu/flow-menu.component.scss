@@ -16,12 +16,12 @@
     border: none;
     color: var(--color-text-secondary);
     cursor: pointer;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     display: flex;
     align-items: center;
     justify-content: center;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     transition: all 0.2s ease;
     margin-bottom: 2px;
     &:is(:hover, :focus-visible) {

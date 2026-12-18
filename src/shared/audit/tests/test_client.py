@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections import namedtuple
 from datetime import datetime, timezone
 
 import httpx
@@ -329,3 +330,99 @@ async def test_disabled_client_never_sends_and_starts_no_background_task():
         make_event("should-not-send")
     )  # must not raise even though disabled
     await client.shutdown()  # must not raise
+
+
+def make_event_with_details(id_: str, details: dict) -> SessionAuditEvent:
+    return make_event(id_).model_copy(update={"details": details})
+
+
+@pytest.mark.asyncio
+async def test_lone_surrogate_in_one_event_does_not_drop_the_rest_of_the_batch():
+    """A node output can carry a lone surrogate (json.loads brings "\\ud800"
+    back as one), which UTF-8 cannot encode. The shared client batches events
+    from every organization's runs, so that one event must not cost the batch:
+    every event is sent, and the bad characters arrive as U+FFFD."""
+    transport = RecordingTransportHandler()
+    client = build_client(transport, batch_size=3, batch_interval_seconds=10)
+
+    await client.emit(make_event("before"))
+    await client.emit(
+        make_event_with_details(
+            "with-surrogate", {"text": "ab" + chr(0xD800) + "cd", "key" + chr(0xDC00): "v"}
+        )
+    )
+    await client.emit(make_event("after"))
+    await asyncio.sleep(0.3)
+
+    assert len(transport.calls) == 1
+    sent = transport.calls[0]
+    assert [event["id"] for event in sent] == ["before", "with-surrogate", "after"]
+    assert sent[1]["details"] == {"text": "ab�cd", "key�": "v"}
+
+    await client.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_lone_surrogate_inside_a_namedtuple_is_cleaned_not_dropped():
+    """A node's output may hold a namedtuple; one with a lone surrogate in it
+    must still be sent, cleaned, like any other value."""
+    Pair = namedtuple("Pair", ["name", "text"])
+    transport = RecordingTransportHandler()
+    client = build_client(transport, batch_size=2, batch_interval_seconds=10)
+
+    await client.emit(make_event_with_details("tuple", {"pair": Pair("x", chr(0xD800))}))
+    await client.emit(make_event("after"))
+    await asyncio.sleep(0.3)
+
+    assert len(transport.calls) == 1
+    sent = transport.calls[0]
+    assert [event["id"] for event in sent] == ["tuple", "after"]
+    assert sent[0]["details"] == {"pair": ["x", "\ufffd"]}
+
+    await client.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_event_that_cannot_be_encoded_is_dropped_alone():
+    """An event whose details hold a value with no JSON form is dropped on its
+    own; the rest of the batch still goes out in one request."""
+    transport = RecordingTransportHandler()
+    client = build_client(transport, batch_size=3, batch_interval_seconds=10)
+
+    await client.emit(make_event("first"))
+    await client.emit(make_event_with_details("unencodable", {"value": object()}))
+    await client.emit(make_event("last"))
+    await asyncio.sleep(0.3)
+
+    assert len(transport.calls) == 1
+    assert [event["id"] for event in transport.calls[0]] == ["first", "last"]
+
+    await client.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_retry_after_207_resends_only_retryable_events_with_sanitised_values():
+    """The retry of a partially failed batch carries only the still-failing
+    event, and still in its cleaned, valid UTF-8 form."""
+    transport = PartialFailureTransportHandler(
+        always_failing_ids={"with-surrogate"}, fail_count=1
+    )
+    raw_bodies: list[bytes] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raw_bodies.append(request.content)
+        return await transport(request)
+
+    client = build_client(handler, batch_size=2, batch_interval_seconds=10)
+
+    await client.emit(make_event("ok"))
+    await client.emit(make_event_with_details("with-surrogate", {"text": "x" + chr(0xD800)}))
+    await asyncio.sleep(2)
+
+    assert transport.attempts == 2
+    assert [event["id"] for event in transport.payloads[0]] == ["ok", "with-surrogate"]
+    assert [event["id"] for event in transport.payloads[1]] == ["with-surrogate"]
+    assert transport.payloads[1][0]["details"] == {"text": "x�"}
+    raw_bodies[1].decode("utf-8")  # strict decode: the retry body is valid UTF-8
+
+    await client.shutdown()

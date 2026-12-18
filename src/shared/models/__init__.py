@@ -97,6 +97,7 @@ from .knowledge_new import (
 from .sandbox_execution import (
     ExecutionRequest,
     ExecutionStorageCredentials,
+    sandbox_scope,
 )
 from .sessions import (
     GraphSessionMessageData,
@@ -311,6 +312,7 @@ __all__ = [
     "json_schema_node_to_nested_variable",
     "nested_variable_to_json_schema_node",
     "parse_trigger_config_id",
+    "sandbox_scope",
     "trigger_config_id",
     "variable_adapter",
     "variables_to_args_schema",

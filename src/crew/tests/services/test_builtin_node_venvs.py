@@ -1,7 +1,8 @@
 """The built-in file and audio nodes run in the venvs the sandbox builds for them.
 
 Their code imports libraries the default venv does not carry, so a node that names no
-system venv fails on its first import.
+system venv fails on its first import. They are submitted under their session's
+organization, so the sandbox counts them against that organization's share.
 """
 
 import asyncio
@@ -23,11 +24,12 @@ pytestmark = pytest.mark.asyncio
         (AudioTranscriptionNode, "audio_transcription"),
     ],
 )
-async def test_builtin_node_submits_its_system_venv(
+async def test_builtin_node_submits_its_system_venv_and_organization(
     run_python_code_service, sandbox, node_class, system_venv
 ):
     node = node_class(
         session_id=1,
+        org_id=5,
         node_name="node",
         stop_event=StopEvent(),
         input_map={"file": "variables.file"},
@@ -48,4 +50,4 @@ async def test_builtin_node_submits_its_system_venv(
     await sandbox.reply(task["execution_id"], result_data='{"file": "text"}')
     await asyncio.wait_for(running, timeout=5)
 
-    assert (task["system_venv"], task["venv_id"]) == (system_venv, None)
+    assert (task["system_venv"], task["venv_id"], task["scope"]) == (system_venv, None, "5")

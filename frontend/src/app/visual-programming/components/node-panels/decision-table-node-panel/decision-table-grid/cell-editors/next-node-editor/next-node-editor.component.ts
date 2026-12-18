@@ -78,10 +78,10 @@ interface NextNodeEditorParams extends ICellEditorParams {
                 overflow-y: auto;
             }
             .nne-item {
-                height: 36px;
+                height: var(--control-height-md);
                 background: #2b2d30;
                 border: 1px solid rgba(217, 217, 222, 0.16);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 padding: 0 12px;
                 display: flex;
                 align-items: center;
@@ -114,16 +114,19 @@ interface NextNodeEditorParams extends ICellEditorParams {
                 align-items: center;
                 justify-content: center;
                 align-self: flex-start;
-                padding: 4px 12px;
-                height: 28px;
+                padding: 0 16px;
+                height: var(--control-height-md);
                 background: transparent;
                 border: 1px solid var(--accent-color);
-                border-radius: 6px;
+                border-radius: var(--radius-lg);
                 color: var(--accent-color);
-                font-size: 0.8125rem;
+                font-size: var(--text-body-size);
+                font-weight: var(--text-body-weight);
+                line-height: 1;
                 cursor: pointer;
                 box-shadow: none;
                 transition: background 0.15s;
+                box-sizing: border-box;
             }
             .nne-clear:hover {
                 background: rgba(104, 95, 255, 0.08);

@@ -4,10 +4,13 @@ Shared test doubles for auditor tests. Not itself a test module (no
 it's only ever imported by the real test modules.
 """
 
+import json
 import operator
 import re
 from datetime import datetime, timedelta, timezone
 
+from opensearchpy import AsyncOpenSearch
+from opensearchpy._async.http_aiohttp import AsyncConnection
 from src.shared.models import SessionAuditEvent
 
 _RANGE_OPERATORS = {"lt": operator.lt, "lte": operator.le, "gt": operator.gt, "gte": operator.ge}
@@ -114,3 +117,36 @@ class InMemoryFakeRepository:
     async def distinct_values(self, query: dict, field: str, limit: int) -> list[str]:
         values = {getattr(event, field, None) for event in self._matching(query)}
         return sorted(value for value in values if value)[:limit]
+
+
+def build_recording_opensearch_client() -> tuple[AsyncOpenSearch, dict[str, dict]]:
+    """A real AsyncOpenSearch client whose only connection records each bulk
+    request instead of sending it, and answers that every document was indexed.
+
+    The client's own serializer and body encoding still run, so a document the
+    real cluster could never receive (one holding a lone surrogate, say) fails
+    here exactly as it does in production. Returns the client and a dict that
+    fills with each indexed `_source`, keyed by document id.
+    """
+    indexed_sources: dict[str, dict] = {}
+
+    class _RecordingConnection(AsyncConnection):
+        async def perform_request(
+            self, method, url, params=None, body=None, timeout=None, ignore=(), headers=None
+        ):
+            lines = [json.loads(line) for line in body.decode("utf-8").splitlines() if line]
+            items = []
+            for action_line, source in zip(lines[::2], lines[1::2], strict=True):
+                document_id = action_line["index"]["_id"]
+                indexed_sources[document_id] = source
+                items.append({"index": {"_id": document_id, "status": 201}})
+            return 200, {}, json.dumps({"took": 1, "errors": False, "items": items})
+
+        async def close(self):
+            pass
+
+    client = AsyncOpenSearch(
+        hosts=[{"host": "opensearch.test", "port": 9200}],
+        connection_class=_RecordingConnection,
+    )
+    return client, indexed_sources

@@ -41,11 +41,11 @@
     gap: 0.5rem;
     flex: 1;
     min-width: 0;
-    height: 40px;
+    height: var(--control-height-md);
     padding: 0 16px;
     background-color: var(--graphite-750);
     border: 1px solid var(--fog-alpha-16);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-secondary);
 
     // The input draws no border of its own, so the box shows its focus.
@@ -116,11 +116,11 @@
     align-items: center;
     gap: 0.375rem;
     flex-shrink: 0;
-    height: 40px;
+    height: var(--control-height-md);
     padding: 0 0.75rem;
     background: var(--accent-color);
     border: none;
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     font-size: 0.8rem;
     font-family: inherit;
@@ -141,7 +141,7 @@
     // Square, as tall as the search input beside it.
     &--icon-only {
         justify-content: center;
-        width: 40px;
+        width: var(--control-height-md);
         padding: 0;
     }
 }
@@ -162,12 +162,12 @@
     align-items: center;
     gap: 0.5rem;
     width: 100%;
-    height: 40px;
+    height: var(--control-height-md);
     flex-shrink: 0;
     padding: 0 16px;
     background-color: var(--graphite-750);
     border: 1px solid var(--fog-alpha-16);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     font-size: 0.875rem;
     font-family: inherit;
@@ -234,11 +234,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.75rem;
-    height: 1.75rem;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     padding: 0;
     border: 1px solid var(--color-divider-subtle);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--color-text-secondary);
     cursor: pointer;

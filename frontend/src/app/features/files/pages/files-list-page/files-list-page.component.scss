@@ -159,7 +159,7 @@
 
     .search-container {
         position: relative;
-        height: 28px;
+        height: var(--control-height-sm);
         width: 280px !important;
 
         .search-icon {

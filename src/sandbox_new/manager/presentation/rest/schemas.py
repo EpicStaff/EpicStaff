@@ -182,6 +182,10 @@ class ExecutionSubmitSchema(Schema):
     timeout: float | None = None
     # Asks for the result on crew's private result channel instead of the shared one.
     reply_to_crew_channel: bool = False
+    # The organization the run belongs to, set by the producer. Intake caps what one
+    # organization has accepted by it and the job queue serves organizations in turn by
+    # it; absent leaves the run to the global caps and one shared queue lane.
+    scope: Scope | None = None
 
     @model_validator(mode="after")
     def reject_two_venvs(self) -> Self:

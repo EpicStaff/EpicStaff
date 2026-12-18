@@ -113,8 +113,8 @@
     }
 
     &__action {
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         border-radius: var(--radius-sm);
         border: 1px solid var(--purple-alpha-40);
         background: transparent;

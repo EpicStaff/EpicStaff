@@ -66,10 +66,10 @@
     flex-shrink: 0;
     align-items: center;
     gap: 4px;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 10px;
     border: 1px solid var(--color-input-border);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background-color: transparent;
     color: var(--color-text-primary);
     font-size: 12px;
@@ -92,7 +92,6 @@
 }
 
 .presets__btn--small {
-    height: 24px;
     padding: 0 8px;
 }
 
@@ -223,12 +222,12 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     margin: 4px 4px 0 0;
     padding: 0;
     border: none;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--accent-color);
     cursor: pointer;
@@ -367,10 +366,10 @@
 }
 
 .preset-form__input {
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 8px;
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background-color: var(--color-background-body);
     color: var(--color-text-primary);
     font-size: 12px;
@@ -392,11 +391,11 @@
     align-self: flex-start;
     overflow: hidden;
     border: 1px solid var(--color-input-border);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
 }
 
 .preset-form__toggle-option {
-    height: 26px;
+    height: calc(var(--control-height-sm) - 2px);
     padding: 0 12px;
     border: none;
     background: transparent;
@@ -423,7 +422,7 @@
     min-height: 88px;
     padding: 6px 8px;
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     background-color: var(--color-background-body);
     color: var(--color-text-primary);
     font-family: monospace;

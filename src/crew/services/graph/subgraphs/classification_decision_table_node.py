@@ -429,6 +429,7 @@ class ClassificationDecisionTableNodeSubgraph:
             python_code_data=PythonCodeData(
                 code=_EVALUATE_UNTIL_MATCH_CODE,
                 entrypoint="main",
+                org_id=self.org_id,
             ),
             inputs={
                 "expressions": expressions,
@@ -492,6 +493,7 @@ def main(**kwargs) -> dict:
         python_code_data = PythonCodeData(
             code=code,
             entrypoint="main",
+            org_id=self.org_id,
         )
 
         variables_dict = state["variables"].model_dump()

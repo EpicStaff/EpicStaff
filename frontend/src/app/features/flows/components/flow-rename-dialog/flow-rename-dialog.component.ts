@@ -148,12 +148,17 @@ interface FlowRenameData {
                 padding: 0.625rem;
                 background-color: var(--color-input-background);
                 border: 1px solid var(--color-input-border);
-                border-radius: 6px;
+                border-radius: var(--radius-lg);
                 color: var(--color-text-primary);
                 font-size: 0.875rem;
                 transition: border-color 0.2s;
                 resize: vertical;
                 box-sizing: border-box;
+            }
+
+            input.form-control {
+                height: var(--control-height-md);
+                padding-block: 0;
             }
 
             .form-control:focus {
