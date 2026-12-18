@@ -11,7 +11,7 @@ export const STATUS_BADGE_TONE_COLORS: Readonly<Record<StatusBadgeTone, string>>
     warning: 'var(--color-status-warning)',
     orange: 'var(--color-status-waiting)',
     info: 'var(--color-status-info)',
-    neutral: 'var(--color-text-secondary)',
+    neutral: 'var(--color-text-primary)',
     accent: 'var(--accent-color)',
 };
 

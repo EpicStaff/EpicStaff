@@ -30,7 +30,7 @@
     background: none;
 }
 
-// The tint is the status colour at 8%. The neutral colour is itself translucent, so its tint is its own token.
+// The tint is the status colour at 8%.
 .status-badge--success {
     --status-badge-color: var(--color-ks-status-new);
     --status-badge-background: var(--transparent-green-8);
@@ -58,7 +58,7 @@
 }
 
 .status-badge--neutral {
-    --status-badge-color: var(--color-text-secondary);
+    --status-badge-color: var(--color-text-primary);
     --status-badge-background: var(--transparent-white-8);
 }
 
