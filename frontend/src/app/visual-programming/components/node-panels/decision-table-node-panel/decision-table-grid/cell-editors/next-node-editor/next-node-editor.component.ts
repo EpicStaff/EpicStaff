@@ -114,16 +114,19 @@ interface NextNodeEditorParams extends ICellEditorParams {
                 align-items: center;
                 justify-content: center;
                 align-self: flex-start;
-                padding: 0 12px;
-                height: var(--control-height-sm);
+                padding: 0 16px;
+                height: var(--control-height-md);
                 background: transparent;
                 border: 1px solid var(--accent-color);
-                border-radius: var(--radius-sm);
+                border-radius: var(--radius-lg);
                 color: var(--accent-color);
-                font-size: 0.8125rem;
+                font-size: var(--text-body-size);
+                font-weight: var(--text-body-weight);
+                line-height: 1;
                 cursor: pointer;
                 box-shadow: none;
                 transition: background 0.15s;
+                box-sizing: border-box;
             }
             .nne-clear:hover {
                 background: rgba(104, 95, 255, 0.08);
