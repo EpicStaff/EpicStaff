@@ -613,69 +613,6 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-  # The old sandbox is replaced by sandbox_new and is not started any more.
-  # Kept, commented out, until it is deleted; the body below is developer's
-  # current one, so uncommenting it would not hit a removed env var.
-  # sandbox:
-  #   restart: unless-stopped
-  #   image: ghcr.io/epicstaff/sandbox:${IMAGE_TAG:?}
-  #   build:
-  #     context: .
-  #     dockerfile: ./sandbox/Dockerfile.sandbox
-  #   container_name: sandbox
-  #   init: true
-  #   environment:
-  #     # Deliberately no *storage-env here: sandbox must never hold the admin
-  #     # STORAGE_USER/STORAGE_PASSWORD credential. Only the non-secret
-  #     # endpoint/bucket connection details are passed explicitly below;
-  #     # per-execution credentials arrive inside the task payload, already
-  #     # minted and scoped by django_app.
-  #     <<: [*docker-env, *redis-env, *communication-env]
-  #     SANDBOX_BASE_VENV_PATH: ${SANDBOX_BASE_VENV_PATH:?}
-  #     SANDBOX_OUTPUT_PATH: ${SANDBOX_OUTPUT_PATH:?}
-  #     SANDBOX_MASK_SECRET: ${SANDBOX_MASK_SECRET:?}
-  #     SANDBOX_REQUIRE_ISOLATION: ${SANDBOX_REQUIRE_ISOLATION:?}
-  #     SANDBOX_REQUIRE_SIGNAL_ISOLATION: ${SANDBOX_REQUIRE_SIGNAL_ISOLATION:?}
-  #     SANDBOX_BLOCK_NETWORK: ${SANDBOX_BLOCK_NETWORK:?}
-  #     SANDBOX_BLOCK_PRIVATE_NETWORK: ${SANDBOX_BLOCK_PRIVATE_NETWORK:?}
-  #     SANDBOX_MAX_EXECUTION_TIMEOUT: ${SANDBOX_MAX_EXECUTION_TIMEOUT:?}
-  #     SANDBOX_DEFAULT_EXECUTION_TIMEOUT: ${SANDBOX_DEFAULT_EXECUTION_TIMEOUT:?}
-  #     SANDBOX_LOG_LEVEL: ${SANDBOX_LOG_LEVEL:?}
-  #     STORAGE_HOST: ${STORAGE_HOST:?}
-  #     STORAGE_PORT: ${STORAGE_PORT:?}
-  #     STORAGE_SSL: ${STORAGE_SSL:?}
-  #     STORAGE_BUCKET: ${STORAGE_BUCKET:?}
-  #   volumes:
-  #     - sandbox_venvs:${SANDBOX_BASE_VENV_PATH:?}
-  #   networks:
-  #     - sandbox-network
-  #   tty: true
-  #   stdin_open: true
-  #   mem_limit: "2g"
-  #   # Security hardening: drop all Linux capabilities except those the root
-  #   # parent process needs. pip/venv run as root (they install internal local
-  #   # packages from root-owned /app/src/shared/* source dirs where egg-info is
-  #   # written in-place, and sandboxuser cannot write there). Only the final
-  #   # code-execution subprocess is dropped to sandboxuser.
-  #   security_opt:
-  #     - no-new-privileges:true
-  #   cap_drop:
-  #     - ALL
-  #   cap_add:
-  #     - SETUID  # setuid/setgid before spawning the user-code child.
-  #     - SETGID
-  #     - CHOWN  # chown per-exec output and home dirs to sandboxuser.
-  #     - DAC_OVERRIDE  # read/write/cleanup across the root<->sandboxuser ownership boundary.
-  #     - FOWNER  # rmtree of sandboxuser-owned files during per-exec cleanup.
-  #     - KILL  # signal the dropped-privilege user-code child's process group on execution timeout.
-  #     - NET_ADMIN  # install the per-uid egress firewall at startup. User code drops to sandboxuser and never holds it; root pip does (same accepted risk as pip itself).
-  #   depends_on:
-  #     redis:
-  #       condition: service_healthy
-  #     # The egress firewall resolves the storage IP once at startup for its carve-out.
-  #     storage:
-  #       condition: service_started
-
   storage:
     mem_limit: 256m
     pids_limit: 512
@@ -1612,7 +1549,7 @@ services:
         source: sandbox_venvs
         target: ${SANDBOX_VENVS_DIR:?}
         read_only: true
-    # Same hardening as the old sandbox: the root parent needs just enough to
+    # The root parent needs just enough to
     # drop the user-code child to sandboxuser, chown per-exec dirs, and kill its
     # process group on timeout. Everything else is dropped.
     security_opt:
