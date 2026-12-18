@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from agents.models import Surface
+from django.test import TestCase
 from agents.models.surface_models import (
     InlineSurface,
     InlineSurfaceStorageItem,
@@ -124,9 +125,12 @@ def _chain(flow, *nodes) -> None:
 
 
 def _run(flow, user=None) -> Session:
-    session_id = SessionManagerService().run_session(
-        graph_id=flow.pk, variables={}, user=user, trigger=TriggerSpec.manual()
-    )
+    # The session is published to crew once its transaction commits; the test's never does.
+    # The same mechanism as pytest-django's `django_capture_on_commit_callbacks` fixture.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        session_id = SessionManagerService().run_session(
+            graph_id=flow.pk, variables={}, user=user, trigger=TriggerSpec.manual()
+        )
     return Session.objects.get(pk=session_id)
 
 
