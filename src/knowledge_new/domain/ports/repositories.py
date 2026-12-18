@@ -55,6 +55,24 @@ class AbstractNaiveRagRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def get_interrupted_rags(self) -> list[Rag]:
+        """Lock and return the RAGs a service restart left mid-run, ordered by id.
+
+        A RAG qualifies when its status is PROCESSING or it still lists documents
+        being indexed. Rows in the recycle bin are included, as this service's ORM does
+        not filter them: a restored RAG must not come back stuck.
+        """
+
+    @abc.abstractmethod
+    async def reset_processing_documents(self) -> None:
+        """Move every PROCESSING document of every RAG out of that status.
+
+        The status from before the run is not stored, so it is inferred: a document that
+        was never indexed becomes NEW, any other OUTDATED. A document that had failed
+        becomes new or outdated too; the next run indexes it either way.
+        """
+
+    @abc.abstractmethod
     async def get_embedding_config(self, rag_id: int) -> EmbeddingConfig | None:
         """Return the `EmbeddingConfig` for `rag_id`, or `None` if not found.
 
@@ -187,6 +205,15 @@ class AbstractGraphRagRepository(abc.ABC):
         Args:
             rag_id: Primary key of the RAG collection.
             run: What the finished, failed or cancelled index run consumed.
+        """
+
+    @abc.abstractmethod
+    async def get_interrupted_rags(self) -> list[Rag]:
+        """Lock and return the RAGs a service restart left mid-run, ordered by id.
+
+        A RAG qualifies when its status is PROCESSING or it still lists documents
+        being indexed. Rows in the recycle bin are included, as this service's ORM does
+        not filter them: a restored RAG must not come back stuck.
         """
 
     @abc.abstractmethod

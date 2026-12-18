@@ -219,6 +219,8 @@ async def test_live_events_reach_on_event_in_order_and_others_are_skipped(servic
         ("agent.tool_call", {"id": "call_1", "name": "search", "arguments": "{}"}),
         ("agent.heartbeat", {}),
         ("agent.knowledge_search", {"collection_id": 7, "chunks": []}),
+        ("agent.llm_request", {"task": {"name": "task_a", "order": 0}, "messages": []}),
+        ("agent.llm_reply", {"task": {"name": "task_a", "order": 0}, "llm_call": 1, "message": {}}),
         ("agent.tool_result", {"tool_call_id": "call_1", "content": "result"}),
         ("agent.task_finish", {"task": {"name": "task_a", "order": 0}, "message": "done"}),
     ]
@@ -230,7 +232,7 @@ async def test_live_events_reach_on_event_in_order_and_others_are_skipped(servic
 
     assert collected == [
         "agent.task_start", "agent.tool_call", "agent.knowledge_search",
-        "agent.tool_result", "agent.task_finish",
+        "agent.llm_request", "agent.llm_reply", "agent.tool_result", "agent.task_finish",
     ]
     assert result["final_text"] == "done"
 

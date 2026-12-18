@@ -40,12 +40,17 @@ import {
     skip,
     Subscription,
     switchMap,
+    tap,
     timer,
 } from 'rxjs';
 
+import { TransferExportService } from '../../../../core/services/transfer-export.service';
+import { TransferJobsService } from '../../../../core/services/transfer-jobs.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ListSortMemoryService } from '../../../../services/list-sort-memory.service';
 import { ToastService } from '../../../../services/notifications';
+import { ImportWithReviewService } from '../../../flows/components/import-review-dialog/import-with-review.service';
+import { ActionsMenuComponent, ActionsMenuItem } from '../../components/actions-menu/actions-menu.component';
 import { VenvCardComponent } from '../../components/venv-card/venv-card.component';
 import { VenvDialogComponent, VenvDialogData } from '../../components/venv-dialog/venv-dialog.component';
 import { BUILDING_STATUSES, Venv, VenvListQuery, VenvSortOrder } from '../../models/venv.model';
@@ -58,6 +63,9 @@ import { VENVS_SORT_MENU_ITEMS, VenvsSortMenuComponent } from './components/venv
 /** Which list the page shows. Held here rather than in the URL: the page is one route and both
  *  lists share its header. */
 export type VenvsPageTab = 'venvs' | 'custom-libraries';
+
+/** What the venvs list's Bulk Actions menu can do. */
+type VenvsBulkAction = 'select-all' | 'deselect-all' | 'update-libraries' | 'export-selected';
 
 const POLL_INTERVAL_MS = 2_000;
 // Written in ASD-STE100 Simplified Technical English: short sentences, one idea each.
@@ -81,6 +89,7 @@ const SEARCH_DEBOUNCE_MS = 300;
         TabButtonComponent,
         HasPermissionDirective,
         HideInlineSubtitleOnOverflowDirective,
+        ActionsMenuComponent,
         CustomLibrariesListPageComponent,
         VenvCardComponent,
         VenvsFilterMenuComponent,
@@ -103,9 +112,9 @@ export class VenvsListPageComponent implements OnInit {
     readonly deletePending = signal(false);
     // A library update is on its way (confirmation, save): a second one is ignored until it ends.
     readonly updatePending = signal(false);
-    // Picking venvs to update their libraries together.
-    readonly selectionMode = signal(false);
+    // The venvs picked for a bulk action; `exporting` is the header's export picking, as on the Tools list.
     readonly selectedIds = signal<ReadonlySet<number>>(new Set());
+    readonly exporting = signal(false);
 
     // Opens with the sort the user last chose here.
     readonly sortOrder = signal<VenvSortOrder>(
@@ -153,7 +162,6 @@ export class VenvsListPageComponent implements OnInit {
     readonly allSelected = computed(
         () => this.venvs().length > 0 && this.selectedVenvIds().length === this.venvs().length
     );
-    readonly selectionLabel = computed(() => `${this.selectedVenvIds().length} selected`);
     // The selected venvs a bulk update covers: those with updates whose libraries may change now.
     readonly updatableSelectedVenvs = computed(() =>
         this.venvs().filter(
@@ -167,6 +175,31 @@ export class VenvsListPageComponent implements OnInit {
 
     readonly canUpdate = computed(() => this.permissions.can(ResourceCode.Venvs, ActionCode.Update));
     readonly canDelete = computed(() => this.permissions.can(ResourceCode.Venvs, ActionCode.Delete));
+    readonly canExport = computed(() => this.permissions.can(ResourceCode.Venvs, ActionCode.Export));
+    // Select and Bulk Actions only for someone with a bulk action to take.
+    readonly selectable = computed(() => this.canUpdate() || this.canExport());
+    // The cards show their checkboxes while something is picked, or while the header's Export picks; picking the
+    // last one off ends it.
+    readonly selectionMode = computed(() => this.exporting() || this.selectedVenvIds().length > 0);
+    readonly bulkActions = computed<ActionsMenuItem<VenvsBulkAction>[]>(() => {
+        if (!this.selectable() || !this.venvs().length) return [];
+        if (!this.selectedVenvIds().length) return [{ label: 'Select all', value: 'select-all' }];
+        // Deselect all is always there once something is picked: it is how the picking ends.
+        const actions: ActionsMenuItem<VenvsBulkAction>[] = this.allSelected()
+            ? [{ label: 'Deselect all', value: 'deselect-all' }]
+            : [
+                  { label: 'Select all', value: 'select-all' },
+                  { label: 'Deselect all', value: 'deselect-all' },
+              ];
+        if (this.canUpdate()) {
+            actions.push({
+                label: `Update libraries (${this.updatableSelectedVenvs().length})`,
+                value: 'update-libraries',
+            });
+        }
+        if (this.canExport()) actions.push({ label: 'Export selected', value: 'export-selected' });
+        return actions;
+    });
     readonly canReadCustomLibraries = computed(() =>
         this.permissions.can(ResourceCode.CustomLibraries, ActionCode.Read)
     );
@@ -178,8 +211,8 @@ export class VenvsListPageComponent implements OnInit {
     ];
 
     // Present only while its tab is active, which is also the only time the create button it
-    // answers is on screen.
-    private readonly customLibrariesPage = viewChild(CustomLibrariesListPageComponent);
+    // answers is on screen. The header reads its export selection.
+    protected readonly customLibrariesPage = viewChild(CustomLibrariesListPageComponent);
 
     private readonly venvsApi = inject(VenvsApiService);
     private readonly listSortMemory = inject(ListSortMemoryService);
@@ -187,6 +220,9 @@ export class VenvsListPageComponent implements OnInit {
     private readonly dialog = inject(Dialog);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
     private readonly toastService = inject(ToastService);
+    private readonly importWithReview = inject(ImportWithReviewService);
+    private readonly transferJobs = inject(TransferJobsService);
+    private readonly transferExport = inject(TransferExportService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly injector = inject(Injector);
     private readonly route = inject(ActivatedRoute);
@@ -221,6 +257,7 @@ export class VenvsListPageComponent implements OnInit {
         if (this.activeTab() === tab) return;
         this.activeTab.set(tab);
         this.endSelection();
+        this.customLibrariesPage()?.endSelection();
         // Nothing behind the custom libraries tab reads venv statuses, so the poll does not keep
         // running there; coming back reloads the list and starts it again if a build is under way.
         if (tab === 'venvs') {
@@ -233,6 +270,78 @@ export class VenvsListPageComponent implements OnInit {
     /** The create button lives in the page header, the dialog it opens belongs to the tab. */
     openCreateCustomLibrary(): void {
         this.customLibrariesPage()?.openCreateDialog();
+    }
+
+    /** The import button lives in the page header; the custom libraries tab imports into its own list. */
+    onImport(): void {
+        if (this.activeTab() === 'custom-libraries') {
+            this.customLibrariesPage()?.openImportDialog();
+            return;
+        }
+        this.importWithReview
+            .pickAndImport({
+                entityLabel: 'virtual environment',
+                entityLabelPlural: 'virtual environments',
+                inspect: (file) => this.venvsApi.inspectVenv(file),
+                importFile: (file) => this.venvsApi.importVenv(file),
+                accept: '.zip',
+            })
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => {
+                this.toastService.success('Virtual environments imported successfully.');
+                this.loadVenvs();
+                // The file may have carried custom libraries the venvs install.
+                this.customLibrariesPage()?.reload();
+            });
+    }
+
+    /** The export button picks the venvs to export first, as on the Tools list. */
+    startExport(): void {
+        this.exporting.set(true);
+    }
+
+    onBulkAction(action: VenvsBulkAction): void {
+        switch (action) {
+            case 'select-all':
+                this.selectedIds.set(new Set(this.venvs().map((venv) => venv.id)));
+                return;
+            case 'deselect-all':
+                this.selectedIds.set(new Set());
+                return;
+            case 'update-libraries':
+                this.updateSelectedVenvs();
+                return;
+            case 'export-selected':
+                this.exportSelected();
+                return;
+        }
+    }
+
+    /** Exports one venv from its card's menu. */
+    exportOne(venv: Venv): void {
+        this.startExportJob([venv.id]);
+    }
+
+    /**
+     * Exports the selected venvs as a background job, which outlives this page; a venv gone meanwhile refreshes
+     * the list.
+     */
+    exportSelected(): void {
+        const ids = this.selectedVenvIds();
+        if (ids.length === 0) return;
+        this.endSelection();
+        this.startExportJob(ids);
+    }
+
+    private startExportJob(ids: number[]): void {
+        const start = this.transferJobs.startExport('venvs', { ids }).pipe(
+            tap({
+                error: (error: unknown) => {
+                    if (error instanceof HttpErrorResponse && error.status === 404) this.loadVenvs();
+                },
+            })
+        );
+        this.transferExport.export(start).subscribe();
     }
 
     toggleFilterMenu(): void {
@@ -355,7 +464,11 @@ export class VenvsListPageComponent implements OnInit {
      *  confirmation, one rebuild per venv. */
     updateSelectedVenvs(): void {
         const venvs = this.updatableSelectedVenvs();
-        if (!venvs.length || this.updatePending()) return;
+        if (this.updatePending()) return;
+        if (!venvs.length) {
+            this.toastService.info('None of the selected virtual environments has library updates.');
+            return;
+        }
         this.updatePending.set(true);
         const noun = venvs.length === 1 ? 'virtual environment' : 'virtual environments';
         this.confirmationDialogService
@@ -414,12 +527,8 @@ export class VenvsListPageComponent implements OnInit {
             });
     }
 
-    startSelection(): void {
-        this.selectionMode.set(true);
-    }
-
     endSelection(): void {
-        this.selectionMode.set(false);
+        this.exporting.set(false);
         this.selectedIds.set(new Set());
     }
 

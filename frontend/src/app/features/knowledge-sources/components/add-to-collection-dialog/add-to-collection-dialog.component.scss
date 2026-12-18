@@ -17,18 +17,19 @@
 
     .title {
         margin: 0;
-        font-size: 1.125rem;
-        font-weight: 500;
+        font-size: var(--text-h3-size);
+        font-weight: var(--text-h3-weight);
+        line-height: var(--text-h3-line-height);
     }
 
     .close {
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 36px;
-        height: 36px;
+        width: 28px;
+        height: 28px;
         padding: 0;
-        border-radius: 50%;
+        border-radius: var(--radius-sm);
         border: 1px solid var(--accent-color);
         background: transparent;
         color: var(--accent-color);

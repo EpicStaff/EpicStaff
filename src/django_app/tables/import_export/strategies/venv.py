@@ -13,9 +13,9 @@ would also re-create every tool running in it.
 from django.db.models import Q
 from packaging.utils import canonicalize_name
 from proxies.sandbox.models import SandboxVenvBinding
-from proxies.sandbox.services import VenvService
+from proxies.sandbox.services import CustomLibraryService, VenvService
 from rbac.authorship import resolve_author
-from rest_framework.exceptions import ValidationError
+from user_audit.targets import TargetDescription, target_type
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
@@ -41,23 +41,39 @@ class VenvStrategy(EntityImportExportStrategy):
         venv = VenvService().retrieve(instance)
         return {"id": instance.pk, "name": venv.get("name")}
 
+    def describe_target(self, instance: SandboxVenvBinding) -> TargetDescription:
+        """Name the binding after the environment the sandbox stores: the binding has no name."""
+        return TargetDescription(
+            type=target_type(SandboxVenvBinding),
+            id=str(instance.pk),
+            name=self.get_preview_data(instance)["name"],
+        )
+
     def extract_dependencies_from_instance(self, instance: SandboxVenvBinding) -> dict:
-        return {}
+        """The custom libraries the environment installs, so the archive carries them.
+
+        Looked up by name in the environment's own organization: a library name is
+        unique only there.
+        """
+        names = {
+            canonicalize_name(library["name"])
+            for library in VenvService().retrieve(instance).get("libs") or []
+            if library.get("is_custom") and library.get("name")
+        }
+        if not names or instance.org_id is None:
+            return {}
+        bindings = CustomLibraryService().bindings_by_name(instance.org_id)
+        return {
+            EntityType.CUSTOM_LIBRARY: [bindings[name].pk for name in names if name in bindings]
+        }
 
     def export_entity(self, instance: SandboxVenvBinding) -> dict:
-        """The environment as the file carries it.
-
-        Raises:
-            ValidationError: It installs a custom library, which no file can carry.
-                Rendered as 400.
-        """
+        """The environment as the file carries it."""
         venv = VenvService().retrieve(instance)
-        libs = venv.get("libs") or []
-        self._assert_no_custom_libraries(venv.get("name"), libs)
         return {
             "id": instance.pk,
             "name": venv.get("name"),
-            "libs": [self._export_lib(lib) for lib in libs],
+            "libs": [self._export_lib(lib) for lib in venv.get("libs") or []],
         }
 
     def get_org_scope_q(self, org_id: int) -> Q:
@@ -120,40 +136,25 @@ class VenvStrategy(EntityImportExportStrategy):
         return binding
 
     @staticmethod
-    def _assert_no_custom_libraries(name: str | None, libs: list[dict]) -> None:
-        """Refuse to write out an environment built on a package stored here.
-
-        A custom library is a package this installation holds itself, so it exists
-        only for the organization that uploaded it. A file can carry the name but
-        never the package, and on the other side that name would be resolved against
-        a package index -- another package entirely, or nothing at all. Refused while
-        the file format cannot carry the library with the environment.
-
-        Raises:
-            ValidationError: Some library of the environment is a custom one.
-        """
-        custom_names = [str(lib.get("name")) for lib in libs if lib.get("is_custom")]
-        if not custom_names:
-            return
-        raise ValidationError(
-            f"Venv '{name}' uses custom libraries ({', '.join(custom_names)}). "
-            "Exporting a venv that uses custom libraries is not supported yet, "
-            "because the file cannot carry the packages themselves."
-        )
-
-    @staticmethod
     def _export_lib(lib: dict) -> dict:
         """One library as the file carries it: a name and what to resolve it against.
 
         `version` is not carried: it holds the author's pin and the build's own
         result in one field, so a pin with no specification of its own is written
         out as a specifier instead, and a resolved version is dropped.
+
+        A custom library is marked `is_custom`, so the importing side installs the
+        stored package rather than whatever a package index answers to that name.
+        An ordinary library keeps the shape files of earlier releases have.
         """
         specification = lib.get("specification") or ""
         version = lib.get("version")
         if not specification and version:
             specification = f"=={version}"
-        return {"name": lib.get("name"), "specification": specification}
+        exported = {"name": lib.get("name"), "specification": specification}
+        if lib.get("is_custom"):
+            exported["is_custom"] = True
+        return exported
 
     @staticmethod
     def _library_key(libs: list[dict]) -> frozenset[tuple[str, str, bool]]:

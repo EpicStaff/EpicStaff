@@ -6,13 +6,23 @@ carrying collections sent to a synchronous import is refused with `use_import_jo
 
 import io
 import json
+import os
 import zipfile
+from unittest.mock import patch
 
 import pytest
+from proxies.sandbox.models import SandboxCustomLibraryBinding
 
 from tables.import_export.archive import ENVELOPE_MEMBER
 from tables.import_export.constants import IMPORT_VERSION, MAIN_ENTITY_KEY
 from tables.import_export.enums import EntityType
+from tables.import_export.export_format_strategies import ArchiveExportFormatStrategy
+from tables.import_export.registry import entity_registry
+from tables.import_export.services.export_service import ExportService
+from tables.import_export.services.partial_export_service import (
+    GraphPartialExportService,
+    NodeRef,
+)
 from tables.models import (
     ClassificationDecisionTableNode,
     Graph,
@@ -24,6 +34,16 @@ from tables.services.transfer_jobs import job_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.transfer_job_helpers import export_via_job
 from tests.error_envelope import error_codes
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tests.import_export_tests.test_custom_library_export import custom_venv, tool_on
+from tests.import_export_tests.venv_fakes import (
+    LIBRARY_CLIENT,
+    SANDBOX_CLIENT,
+    FakeLibrarySandbox,
+    FakeSandbox,
+    upstream_library,
+    upstream_wheel,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -237,3 +257,126 @@ def test_a_partial_import_refuses_what_it_cannot_paste(client, target_flow, cont
 
     assert response.status_code == 400
     assert response.json()["errors"][0]["code"] == code
+
+
+# --- custom libraries ------------------------------------------------------------------------
+#
+# The wheels of a custom library are archive members, so a synchronous import must read
+# them out of the uploaded `.zip`, not only its `export.json`. Each archive is exported
+# from `beta`, where the library lives, and imported into `acme`, where it does not.
+
+
+@pytest.fixture
+def sandbox():
+    fake = FakeSandbox()
+    with patch(SANDBOX_CLIENT, fake):
+        yield fake
+
+
+@pytest.fixture
+def library_sandbox():
+    fake = FakeLibrarySandbox()
+    with patch(LIBRARY_CLIENT, fake):
+        yield fake
+
+
+@pytest.fixture
+def beta_venv(beta, sandbox, library_sandbox):
+    """A venv of `beta` installing its custom library `acme-core` 1.0."""
+    upstream_library(library_sandbox, beta, library_id=77)
+    upstream_wheel(library_sandbox, 77, "1.0", wheel_id=501)
+    return custom_venv(sandbox, beta, venv_id=4711)
+
+
+def _archive_upload(result, name: str) -> io.BytesIO:
+    path = ArchiveExportFormatStrategy().render_to_file(result)
+    try:
+        with open(path, "rb") as file:
+            return _upload(file.read(), name)
+    finally:
+        os.unlink(path)
+
+
+def _export(entity_type, ids, org):
+    return ExportService(entity_registry).export_entities(
+        entity_type, ids, org_id=org.id, policy=UNRESTRICTED_EXPORT_POLICY
+    )
+
+
+def _acme_library_uploads(acme, library_sandbox) -> list[str]:
+    """The wheel files uploaded to custom libraries of `acme`."""
+    library_ids = {
+        int(binding.resource_id)
+        for binding in SandboxCustomLibraryBinding.objects.filter(org_id=acme.id)
+    }
+    return [filename for library_id, filename in library_sandbox.uploads if library_id in library_ids]
+
+
+def test_a_tool_zip_brings_its_custom_library(client, acme, beta, beta_venv, library_sandbox):
+    tool = tool_on(beta, beta_venv)
+
+    response = client.post(
+        "/api/python-code-tool/import/",
+        {"file": _archive_upload(_export(EntityType.PYTHON_CODE_TOOL, [tool.id], beta), "tool.zip")},
+        format="multipart",
+    )
+
+    assert response.status_code == 200, response.content
+    assert _acme_library_uploads(acme, library_sandbox) == ["acme_core-1.0-py3-none-any.whl"]
+
+
+def test_a_flow_zip_brings_its_custom_library(client, acme, beta, beta_venv, library_sandbox):
+    flow = Graph.objects.create(name="Beta flow", metadata={"nodes": [], "edges": []}, org=beta)
+    PythonNode.objects.create(
+        graph=flow,
+        python_code=PythonCode.objects.create(code="# uses acme-core", venv=beta_venv),
+        node_name="py",
+    )
+
+    response = client.post(
+        "/api/graphs/import/",
+        {"file": _archive_upload(_export(EntityType.GRAPH, [flow.id], beta), "flow.zip")},
+        format="multipart",
+    )
+
+    assert response.status_code == 200, response.content
+    assert _acme_library_uploads(acme, library_sandbox) == ["acme_core-1.0-py3-none-any.whl"]
+
+
+def test_nodes_pasted_from_a_zip_bring_their_custom_library(
+    client, acme, beta, beta_venv, target_flow, library_sandbox
+):
+    flow = Graph.objects.create(name="Beta flow", metadata={"nodes": [], "edges": []}, org=beta)
+    node = PythonNode.objects.create(
+        graph=flow,
+        python_code=PythonCode.objects.create(code="# uses acme-core", venv=beta_venv),
+        node_name="py",
+    )
+    result = GraphPartialExportService(entity_registry).export(
+        [NodeRef(EntityType.PYTHON_NODE, node.id)], org_id=beta.id, policy=UNRESTRICTED_EXPORT_POLICY
+    )
+
+    response = client.post(
+        f"/api/graphs/{target_flow.id}/partial-import/",
+        {"file": _archive_upload(result, "nodes.zip")},
+        format="multipart",
+    )
+
+    assert response.status_code == 200, response.content
+    assert _acme_library_uploads(acme, library_sandbox) == ["acme_core-1.0-py3-none-any.whl"]
+
+
+def test_a_tool_json_naming_a_custom_library_needs_the_archive(client, beta, beta_venv):
+    tool = tool_on(beta, beta_venv)
+    envelope = _export(EntityType.PYTHON_CODE_TOOL, [tool.id], beta).data
+
+    response = client.post(
+        "/api/python-code-tool/import/",
+        {"file": _upload(json.dumps(envelope).encode(), "tool.json")},
+        format="multipart",
+    )
+
+    assert response.status_code == 400
+    [error] = response.json()["errors"]
+    assert error["code"] == "archive_required"
+    assert error["attr"] is None

@@ -179,7 +179,7 @@ export interface ColumnHeaderMenuParams extends IHeaderParams {
                 cursor: pointer;
                 background: rgba(104, 95, 255, 0.25);
                 border: 1px solid rgba(104, 95, 255, 0.5);
-                border-radius: 50%;
+                border-radius: var(--radius-sm);
                 width: 20px;
                 height: 20px;
                 display: flex;

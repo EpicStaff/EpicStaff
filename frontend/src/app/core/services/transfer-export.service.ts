@@ -4,12 +4,12 @@ import { defer, EMPTY, Observable } from 'rxjs';
 import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
 import { ToastService } from '../../services/notifications';
-import { TransferJob } from '../models/transfer-job.model';
+import { TransferJob, transferJobName } from '../models/transfer-job.model';
 import { describeTransferError, StartedTransferJob, TransferJobsService } from './transfer-jobs.service';
 
 /**
- * Exports as a background job: downloads the archive once it is ready and warns about what was left out. A failure
- * is shown as a toast and the observable completes without emitting.
+ * Exports as a background job: downloads the archive once it is ready, says so, and warns about what was left out. A
+ * failure is shown as a toast and the observable completes without emitting.
  *
  * Not tied to the page that started it: an export the user started still downloads after they leave. Every job
  * started here also shows in the jobs panel (TransferJobsStoreService follows each start and announces it).
@@ -66,6 +66,9 @@ export class TransferExportService {
                     )
             ),
             tap((job) => {
+                this.toastService.success(
+                    `The export of "${transferJobName(job)}" is ready. Its archive is also in Exports and imports.`
+                );
                 const excluded = job.kind === 'export' ? (job.result?.excluded ?? []) : [];
                 showExportExclusionWarning(this.toastService, groupExcludedExportItems(excluded));
             }),

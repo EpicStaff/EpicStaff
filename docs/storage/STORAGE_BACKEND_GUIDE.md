@@ -406,9 +406,13 @@ Minting itself (`_mint_and_persist()`):
   IAM reads them as wildcards or a policy variable, so a folder named `*`
   would grant the whole org prefix. A bare `$` is allowed.
 - Calls `create_service_account()` with that policy and an expiration derived
-  from `STORAGE_TEMP_CREDENTIALS_TTL_HOURS` (default 24h; `<= 0` means no
-  expiration — the `expiration` argument is omitted from the request
-  entirely, not set to some very long value).
+  from `STORAGE_TEMP_CREDENTIALS_TTL_HOURS` (default 24h). Every account gets
+  one: the backend's own expiry is what ends an account whose revoke failed.
+  A value `<= 0` is not supported — `django_app/settings/storage.py` logs a
+  warning at startup and uses 24h. Accounts minted before that, while a
+  deployment ran with a value `<= 0`, have no expiration: if their revoke
+  failed they stay valid until an admin deletes them in the storage backend's
+  service-account list.
 - Persists `(access_key, issued_at)` in the `TemporaryStorageAccount` Postgres
   table (`storage_credentials/models.py`), keyed to exactly one of
   `session` / `python_code_result` / `realtime_agent_chat` via a
@@ -433,11 +437,12 @@ natural end-of-life signal for its owner:
 Each looks up the row by its owner's id, calls
 `StorageAdminGateway.delete_service_account()`, and deletes the
 `TemporaryStorageAccount` row only after a successful revoke. A failed
-revoke leaves the row in place, but nothing retries it: the manager's daily
-cleanup job (`src/manager/services/storage_account_cleanup_service.py`) and
-its session retention delete remove rows of finished owners without calling
-the storage backend, so with `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` that
-service account outlives its row.
+revoke leaves the row in place and is not retried: the backend ends that
+service account when it expires after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`.
+The manager's daily cleanup job
+(`src/manager/services/storage_account_cleanup_service.py`) and its session
+retention delete remove rows of finished owners without calling the storage
+backend.
 Revocation failure is logged and swallowed: it never blocks the caller's own
 completion (status update, result persistence, or chat teardown).
 
@@ -448,8 +453,8 @@ a voice chat delete), and the `pre_delete` receiver in
 still exists. After the delete commits, `session_credential_service.revoke_access_key()`
 deletes each of those service accounts; a delete that rolls back revokes nothing. This
 revoke is also best-effort and never fails the delete, but with the row gone a
-failure is not retried: it is logged with the access key, and only a positive
-`STORAGE_TEMP_CREDENTIALS_TTL_HOURS` ends that account. An owner that reaches no
+failure is not retried: it is logged with the access key, and the account ends
+when it expires after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`. An owner that reaches no
 organization (a session without a graph) is logged and not revoked. In an
 organization delete the org's storage credential goes in the same transaction, so
 nothing is revoked one by one: deprovisioning the org's storage user after commit

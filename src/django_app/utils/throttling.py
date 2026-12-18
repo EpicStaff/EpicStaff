@@ -30,7 +30,7 @@ def count_request_in_window(
         the next window starts.
     """
     window_index = int(now // window_seconds)
-    window_key = f"{key}:{window_index}"
+    window_key = _window_counter_key(key, window_index)
     timeout = window_seconds + WINDOW_COUNTER_GRACE_SECONDS
     cache.add(window_key, 0, timeout=timeout)
     try:
@@ -41,6 +41,24 @@ def count_request_in_window(
         cache.add(window_key, 0, timeout=timeout)
         requests_in_window = cache.incr(window_key)
     return WindowCount(requests_in_window, (window_index + 1) * window_seconds - now)
+
+
+def clear_window_counts(cache: BaseCache, key: str, window_seconds: int, now: float) -> None:
+    """Forget every request counted against `key` in the window holding `now`.
+
+    The previous window's counter is cleared too: it outlives its window by
+    `WINDOW_COUNTER_GRACE_SECONDS`, and a request that read the clock just before the boundary
+    is still judged against it. Requests counted after this call fill the counter again, so it
+    lifts a limit once without switching it off.
+    """
+    window_index = int(now // window_seconds)
+    cache.delete_many(
+        [_window_counter_key(key, window_index), _window_counter_key(key, window_index - 1)]
+    )
+
+
+def _window_counter_key(key: str, window_index: int) -> str:
+    return f"{key}:{window_index}"
 
 
 class FixedWindowRateThrottle(SimpleRateThrottle):

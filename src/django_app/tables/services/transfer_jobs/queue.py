@@ -25,7 +25,7 @@ def job_lane(job: TransferJob) -> TransferLane:
 
 
 def enqueue_transfer_job(job: TransferJob, redis_client: redis.Redis | None = None) -> None:
-    """Ask a django_app container to run `job`, on the stream of its lane.
+    """Ask django_jobs to run `job`, on the stream of its lane.
 
     Call it from `transaction.on_commit`: the consumer must find the job row.
     """

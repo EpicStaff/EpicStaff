@@ -5,10 +5,14 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { extractHttpErrorMessage } from '@shared/utils';
-import { catchError, EMPTY, filter, finalize, repeat, Subscription, switchMap, timer } from 'rxjs';
+import { catchError, EMPTY, filter, finalize, repeat, Subscription, switchMap, tap, timer } from 'rxjs';
 
+import { TransferExportService } from '../../../../core/services/transfer-export.service';
+import { TransferJobsService } from '../../../../core/services/transfer-jobs.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import { ImportWithReviewService } from '../../../flows/components/import-review-dialog/import-with-review.service';
+import { ActionsMenuItem } from '../../components/actions-menu/actions-menu.component';
 import { CustomLibraryCardComponent } from '../../components/custom-library-card/custom-library-card.component';
 import {
     CustomLibraryDialogComponent,
@@ -20,6 +24,9 @@ import { VenvSortOrder } from '../../models/venv.model';
 import { CustomLibrariesApiService } from '../../services/custom-libraries-api.service';
 
 const POLL_INTERVAL_MS = 2_000;
+
+/** What the custom libraries list's Bulk Actions menu can do. */
+type LibrariesBulkAction = 'select-all' | 'deselect-all' | 'export-selected';
 
 @Component({
     selector: 'app-custom-libraries-list-page',
@@ -38,8 +45,13 @@ export class CustomLibrariesListPageComponent {
     // A delete is on its way (confirmation, delete): a second request for any library is ignored
     // until it ends, so a double click cannot open two dialogs or send two deletes.
     readonly deletePending = signal(false);
+    // The libraries picked for a bulk action; `exporting` is the header's export picking, as on the Tools list.
+    // The header and its Bulk Actions belong to the page that owns the tab, which drives both through this component.
+    readonly selectedIds = signal<ReadonlySet<number>>(new Set());
+    readonly exporting = signal(false);
 
     readonly canDelete = computed(() => this.permissions.can(ResourceCode.CustomLibraries, ActionCode.Delete));
+    readonly canExport = computed(() => this.permissions.can(ResourceCode.CustomLibraries, ActionCode.Export));
 
     /** The libraries as the page shows them: narrowed by the search, then ordered. A library a
      *  build has not named yet matches nothing and sorts last, having no name to sort by. */
@@ -50,12 +62,40 @@ export class CustomLibrariesListPageComponent {
             : this.libraries();
         return this.ordered(matching);
     });
+    // Only what is on screen counts: a library selected and then searched away is not exported.
+    readonly selectedLibraryIds = computed(() =>
+        this.visibleLibraries()
+            .filter((library) => this.selectedIds().has(library.id))
+            .map((library) => library.id)
+    );
+    readonly allSelected = computed(
+        () => this.visibleLibraries().length > 0 && this.selectedLibraryIds().length === this.visibleLibraries().length
+    );
+    // The cards show their checkboxes while something is picked, or while the header's Export picks; picking the
+    // last one off ends it.
+    readonly selectionMode = computed(() => this.exporting() || this.selectedLibraryIds().length > 0);
+    readonly bulkActions = computed<ActionsMenuItem<LibrariesBulkAction>[]>(() => {
+        // Export is the only bulk action, so without it there is nothing to pick for.
+        if (!this.canExport() || !this.visibleLibraries().length) return [];
+        if (!this.selectedLibraryIds().length) return [{ label: 'Select all', value: 'select-all' }];
+        // Deselect all is always there once something is picked: it is how the picking ends.
+        const actions: ActionsMenuItem<LibrariesBulkAction>[] = this.allSelected()
+            ? [{ label: 'Deselect all', value: 'deselect-all' }]
+            : [
+                  { label: 'Select all', value: 'select-all' },
+                  { label: 'Deselect all', value: 'deselect-all' },
+              ];
+        return [...actions, { label: 'Export selected', value: 'export-selected' }];
+    });
 
     private readonly customLibrariesApi = inject(CustomLibrariesApiService);
     private readonly permissions = inject(PermissionsService);
     private readonly dialog = inject(Dialog);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
     private readonly toastService = inject(ToastService);
+    private readonly importWithReview = inject(ImportWithReviewService);
+    private readonly transferJobs = inject(TransferJobsService);
+    private readonly transferExport = inject(TransferExportService);
     private readonly destroyRef = inject(DestroyRef);
 
     private pollSubscription: Subscription | null = null;
@@ -80,6 +120,109 @@ export class CustomLibrariesListPageComponent {
                 }
                 this.loadLibraries();
             });
+    }
+
+    /** Called by the page that owns the tab, where the import button lives. */
+    openImportDialog(): void {
+        this.importWithReview
+            .pickAndImport({
+                entityLabel: 'custom library',
+                entityLabelPlural: 'custom libraries',
+                inspect: (file) => this.customLibrariesApi.inspectCustomLibrary(file),
+                importFile: (file) => this.customLibrariesApi.importCustomLibrary(file),
+                // A library travels only with its wheels, which only an archive carries.
+                accept: '.zip',
+            })
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => {
+                this.toastService.success('Custom libraries imported successfully.');
+                this.loadLibraries();
+            });
+    }
+
+    /** Called after an import elsewhere on the page may have added libraries. */
+    reload(): void {
+        this.loadLibraries();
+    }
+
+    /** Called by the page that owns the tab, where the export buttons live. */
+    startExport(): void {
+        this.exporting.set(true);
+    }
+
+    endSelection(): void {
+        this.exporting.set(false);
+        this.selectedIds.set(new Set());
+    }
+
+    onBulkAction(action: LibrariesBulkAction): void {
+        switch (action) {
+            case 'select-all':
+                this.selectedIds.set(new Set(this.visibleLibraries().map((library) => library.id)));
+                return;
+            case 'deselect-all':
+                this.selectedIds.set(new Set());
+                return;
+            case 'export-selected':
+                this.exportSelected();
+                return;
+        }
+    }
+
+    /** Exports one library from its card's menu. */
+    exportOne(library: CustomLibrary): void {
+        this.startExportJob([library.id]);
+    }
+
+    onFavoriteChange(library: CustomLibrary, favorite: boolean): void {
+        // The star answers the click, not the request; a refusal puts it back.
+        this.setFavoriteLocally(library.id, favorite);
+        this.customLibrariesApi
+            .setFavorite(library.id, favorite)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                error: (error: HttpErrorResponse) => {
+                    this.setFavoriteLocally(library.id, !favorite);
+                    this.toastService.error(extractHttpErrorMessage(error));
+                },
+            });
+    }
+
+    toggleSelectAll(): void {
+        this.selectedIds.set(
+            this.allSelected() ? new Set() : new Set(this.visibleLibraries().map((library) => library.id))
+        );
+    }
+
+    onSelectedChange(library: CustomLibrary, selected: boolean): void {
+        this.selectedIds.update((ids) => {
+            const next = new Set(ids);
+            if (selected) next.add(library.id);
+            else next.delete(library.id);
+            return next;
+        });
+    }
+
+    /**
+     * Exports the selected libraries as a background job, which outlives this page; a library gone meanwhile
+     * refreshes the list.
+     */
+    exportSelected(): void {
+        const ids = this.selectedLibraryIds();
+        if (ids.length === 0) return;
+        this.endSelection();
+        this.startExportJob(ids);
+    }
+
+    private startExportJob(ids: number[]): void {
+        const start = this.transferJobs.startExport('customLibraries', { ids }).pipe(
+            tap({
+                error: (error: unknown) => {
+                    if (error instanceof HttpErrorResponse && error.status === 404) this.loadLibraries();
+                },
+            })
+        );
+        this.transferExport.export(start).subscribe();
     }
 
     onOpen(library: CustomLibrary): void {
@@ -118,6 +261,12 @@ export class CustomLibrariesListPageComponent {
                 },
                 error: (error: HttpErrorResponse) => this.toastService.error(extractHttpErrorMessage(error)),
             });
+    }
+
+    private setFavoriteLocally(id: number, favorite: boolean): void {
+        this.libraries.update((libraries) =>
+            libraries.map((library) => (library.id === id ? { ...library, is_favorite: favorite } : library))
+        );
     }
 
     private ordered(libraries: CustomLibrary[]): CustomLibrary[] {

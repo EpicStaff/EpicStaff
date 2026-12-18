@@ -29,7 +29,7 @@ async def request_plugin_market_sync_tick(redis_service: RedisService) -> None:
     Manager has no ORM and no network access to markets, so it only ticks; one django_app
     consumer reads the tick through a consumer group, queues the market sources that are due
     and recovers syncs that stopped, so a tick is handled once per deployment however many
-    django_app containers there are. Safe to call any number of times: a source already queued
+    consumers read the stream. Safe to call any number of times: a source already queued
     or syncing is not queued again, and the stream is capped.
 
     Raises whatever the Redis call raises, so a caller with retries (a Celery task) can retry;

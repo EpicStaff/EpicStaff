@@ -27,7 +27,7 @@ async def request_transfer_job_sweep(redis_service: RedisService) -> None:
     Manager has no ORM or object-storage access, so it only asks; one django_app
     consumer reads the request through a consumer group and deletes expired jobs and
     their archives and fails stale ones, so the sweep runs once per deployment however
-    many django_app containers there are. Safe to call any number of times: the sweep
+    many consumers read the stream. Safe to call any number of times: the sweep
     itself is idempotent and the stream is capped.
 
     Raises whatever the Redis call raises, so a caller with retries (a Celery task) can

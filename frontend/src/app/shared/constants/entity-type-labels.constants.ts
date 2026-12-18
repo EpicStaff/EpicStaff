@@ -7,6 +7,7 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
     AgentDefinition: 'Agent',
     AgentTag: 'Agent Tag',
     CrewTag: 'Project Tag',
+    CustomLibrary: 'Custom Library',
     ElevenLabsRealtimeConfig: 'ElevenLabs Realtime Model Configuration',
     EmbeddingConfig: 'Embedding Model Configuration',
     EmbeddingModel: 'Embedding Model',

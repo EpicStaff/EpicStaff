@@ -21,3 +21,10 @@ class SandboxCustomLibraryBinding(AbstractBinding):
     wheel only under its library and checks the pair, so a wheel is reachable
     exactly where the library is, and this binding is what scopes both.
     """
+
+    # Personal, like a venv favorite: each member of the organization has their own.
+    favorited_by = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        related_name="favorited_custom_libraries",
+        blank=True,
+    )

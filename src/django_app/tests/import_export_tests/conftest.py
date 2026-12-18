@@ -4,7 +4,12 @@ from unittest.mock import patch
 import pytest
 
 from tests.fixtures import *  # noqa: F401,F403
-from tests.import_export_tests.venv_fakes import SANDBOX_CLIENT, FakeSandbox
+from tests.import_export_tests.venv_fakes import (
+    LIBRARY_CLIENT,
+    SANDBOX_CLIENT,
+    FakeLibrarySandbox,
+    FakeSandbox,
+)
 
 from tables.models import (
     Agent,
@@ -39,6 +44,13 @@ from tables.import_export.registry import entity_registry
 def sandbox():
     fake = FakeSandbox()
     with patch(SANDBOX_CLIENT, fake):
+        yield fake
+
+
+@pytest.fixture
+def library_sandbox():
+    fake = FakeLibrarySandbox()
+    with patch(LIBRARY_CLIENT, fake):
         yield fake
 
 
