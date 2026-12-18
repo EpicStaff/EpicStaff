@@ -28,6 +28,12 @@ const NO_AGENT_BADGE: NodeWarningBadge = {
     tooltip: 'This node has no agent assigned (the agent may have been deleted). Assign an agent to this node.',
 };
 
+const RUN_CHECKED_NODE_TYPES = new Set<NodeType>([
+    NodeType.FILE_EXTRACTOR,
+    NodeType.AUDIO_TO_TEXT,
+    NodeType.KNOWLEDGE_RETRIEVER,
+]);
+
 @Injectable({ providedIn: 'root' })
 export class FlowIssuesService {
     private readonly flowService = inject(FlowService);
@@ -45,16 +51,19 @@ export class FlowIssuesService {
     public readonly issues = computed<Issue[]>(() => {
         const runRefusal = this.runRefusal();
         const nodes = this.flowService.nodes();
+        const refusedNode = nodes.find((node) => runRefusal?.includes(`"${formatNodeLabel(node)}"`));
+        const checkedLive = !!refusedNode && RUN_CHECKED_NODE_TYPES.has(refusedNode.type);
+        const inSubflow = !!runRefusal?.includes(' in flow "');
         return [
             ...nodes.flatMap((node) => this.nodeIssues(node)),
-            ...(runRefusal
+            ...(runRefusal && !(checkedLive && !inSubflow)
                 ? [
                       {
                           id: 'run-refusal',
                           type: 'error' as const,
                           title: "The flow can't run",
                           message: runRefusal,
-                          path: nodes.find((node) => runRefusal.includes(`"${formatNodeLabel(node)}"`))?.id,
+                          path: checkedLive ? undefined : refusedNode?.id,
                       },
                   ]
                 : []),
@@ -145,10 +154,28 @@ export class FlowIssuesService {
         ]);
     }
 
+    /** What the server's run check refuses a node for that a flow save still lets through. */
+    private runMissingFields(node: NodeModel): string[] {
+        switch (node.type) {
+            case NodeType.FILE_EXTRACTOR:
+            case NodeType.AUDIO_TO_TEXT:
+                return presentMessages([Object.keys(node.input_map ?? {}).length === 0 && 'input file']);
+            case NodeType.KNOWLEDGE_RETRIEVER:
+                return presentMessages([
+                    node.data?.source_collection == null && 'collection',
+                    (node.data?.rag_type == null || node.data?.rag_id == null) && 'RAG',
+                    !node.data?.query?.trim() && 'query',
+                ]);
+            default:
+                return [];
+        }
+    }
+
     private nodeIssues(node: NodeModel): Issue[] {
-        const missingFields = missingNodeFields(node).filter(
-            (field) => field !== 'agent' || !this.hasMissingAgent(node)
-        );
+        const missingFields = [
+            ...missingNodeFields(node).filter((field) => field !== 'agent' || !this.hasMissingAgent(node)),
+            ...this.runMissingFields(node),
+        ];
         const minTimeoutSeconds = this.executionTimeoutLimits.limits().minSeconds;
         const issues: (Pick<Issue, 'type' | 'title' | 'message'> | false)[] = [
             ...this.nodeWarnings(node).map((badge) => ({
